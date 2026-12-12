@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -135,7 +135,7 @@
+                     break;
+                 }
+                 const fs::path given = item.AsString("");
+-                files.push_back(given.is_absolute() ? given.generic_string() : (folder / given).generic_string());
++                files.push_back(given.generic_string());
+             }
+         }
+         if (!good) {

@@ -574,6 +574,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Anchor\": " << static_cast<int>(text->anchor) << ",\n";
         out << indent << "  \"Offset\": [" << text->offset.x << ", " << text->offset.y << "],\n";
         out << indent << "  \"FontSize\": " << text->fontSize << ",\n";
+        // Only when named, so a scene whose labels name no face saves again byte for byte (S13, core/UIFonts.hpp).
+        if (!text->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(text->font) << "\",\n";
         out << indent << "  \"Color\": [" << text->color.x << ", " << text->color.y << ", "
              << text->color.z << ", " << text->color.w << "],\n";
         out << indent << "  \"WrapWidth\": " << text->wrapWidth << ",\n";
@@ -609,6 +611,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Offset\": [" << button->offset.x << ", " << button->offset.y << "],\n";
         out << indent << "  \"Size\": [" << button->size.x << ", " << button->size.y << "],\n";
         out << indent << "  \"FontSize\": " << button->fontSize << ",\n";
+        if (!button->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(button->font) << "\",\n";
         out << indent << "  \"CornerRadius\": " << button->cornerRadius << ",\n";
         out << indent << "  \"Color\": [" << button->color.x << ", " << button->color.y << ", "
              << button->color.z << ", " << button->color.w << "],\n";
@@ -640,6 +643,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Offset\": [" << field->offset.x << ", " << field->offset.y << "],\n";
         out << indent << "  \"Size\": [" << field->size.x << ", " << field->size.y << "],\n";
         out << indent << "  \"FontSize\": " << field->fontSize << ",\n";
+        if (!field->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(field->font) << "\",\n";
         out << indent << "  \"CornerRadius\": " << field->cornerRadius << ",\n";
         out << indent << "  \"MaxLength\": " << field->maxLength << ",\n";
         out << indent << "  \"Color\": [" << field->color.x << ", " << field->color.y << ", "
@@ -1327,6 +1331,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         text.anchor = readAnchor(t["Anchor"], text.anchor);
         text.offset = readVec2(t["Offset"], text.offset);
         text.fontSize = t["FontSize"].AsFloat(32.0f);
+        text.font = t["Font"].AsString("");
         text.color = readVec4(t["Color"], text.color);
 
         // Zero for a scene written before wrapping existed, which is the value
@@ -1354,6 +1359,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.offset = readVec2(b["Offset"], button.offset);
         button.size = readVec2(b["Size"], button.size);
         button.fontSize = b["FontSize"].AsFloat(28.0f);
+        button.font = b["Font"].AsString("");
         button.cornerRadius = b["CornerRadius"].AsFloat(10.0f);
         button.color = readVec4(b["Color"], button.color);
         button.hoverColor = readVec4(b["HoverColor"], button.hoverColor);
@@ -1373,6 +1379,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.offset = readVec2(f["Offset"], field.offset);
         field.size = readVec2(f["Size"], field.size);
         field.fontSize = f["FontSize"].AsFloat(26.0f);
+        field.font = f["Font"].AsString("");
         field.cornerRadius = f["CornerRadius"].AsFloat(8.0f);
         field.maxLength = asI32(f["MaxLength"].AsFloat(24.0f));
         field.color = readVec4(f["Color"], field.color);

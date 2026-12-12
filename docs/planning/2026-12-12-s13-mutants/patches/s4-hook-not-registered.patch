@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -160,7 +160,6 @@
+         ImGuiContextHook hook;
+         hook.Type = ImGuiContextHookType_Shutdown;
+         hook.Callback = &onContextShutdown;
+-        ImGui::AddContextHook(context, &hook);
+         hookedContext() = context;
+     }
+     if (builtInto() != context) {

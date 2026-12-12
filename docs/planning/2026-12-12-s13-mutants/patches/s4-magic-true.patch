@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -72,7 +72,7 @@
+     if (bytes.size() < 12) return false;
+     const auto at = [&bytes](size_t i) { return static_cast<unsigned char>(bytes[i]); };
+     const uint32_t tag = (uint32_t(at(0)) << 24) | (uint32_t(at(1)) << 16) | (uint32_t(at(2)) << 8) | uint32_t(at(3));
+-    return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */ || tag == 0x74727565u /* true */ || tag == 0x74746366u /* ttcf */;
++    return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */ || tag == 0x74746366u /* ttcf */;
+ }
+ 
+ bool readFile(const std::string& path, std::vector<char>& out) {

@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -87,7 +87,7 @@
+ bool Define(const std::string& name, const std::vector<std::string>& files) {
+     if (name.empty() || files.empty()) return false;
+     for (const std::string& file : files) {
+-        if (file.empty()) return false;
++        (void)file;
+     }
+     auto& all = faces();
+     const auto found = all.find(name);

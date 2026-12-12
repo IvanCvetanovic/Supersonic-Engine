@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -110,7 +110,7 @@
+     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+     Json::Value root;
+     std::string error;
+-    if (!Json::Parse(text, root, error) || !root.IsObject()) {
++    if (!Json::Parse(text, root, error)) {
+         result.message = "the font table '" + path + "' is not a JSON object" + (error.empty() ? "" : ": " + error);
+         return result;
+     }

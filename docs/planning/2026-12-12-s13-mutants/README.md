@@ -161,3 +161,244 @@ Survivors of the first pass and what became of them:
 - **Pre-existing lines inside the swept ranges, not S13's and left alone:** `AssetRepointer.cpp:62` (`++result.componentFields` of the audio-source loop, which S13 sits beside) and, in
   `UIImageStore.cpp`, `Create` (`:61` `return 0` after a refused descriptor, `:65` `entry.handle = handle`), `Update` (`:129`, `:134`, `:140`) and `Destroy` (`:159`, `:178`, `:179`: the
   early return, `ImGui_ImplVulkan_RemoveTexture` and the image reset). They are the store as it was before S13 and nothing in S13's tests asks about them.
+
+# S13 mutants, stage 4 (named UI font faces)
+
+Same harness, same scratch worktree and the same rules as stage 3 above, with the mutants of this stage in `tools/mutants4.py` (`MUTANTS_MODULE=mutants4 python3 tools/run_mutants.py WT OUT [ids]`;
+`run_mutants.py` takes the module from that variable and defaults to `mutants`, so the stage-3 run is as it was). `patches/s4-*.patch` holds the mutation alone for every one of them.
+The code is `UIFonts.cpp` (the table, the faces, the build into a context and the hook that forgets a context that goes away), the face lookup at each place `UISystem.cpp` measures
+or draws text, the codec's `Font` key, `GameRuntime`'s table rule, `--fonts`, and the packager. Logs are in `/home/user/w2-evidence/S13/` (`mutants4/run-first-pass.tsv`,
+`mutants4b/run.tsv`, `mutants4c/` and `mutants4d/` (the re-runs after the hook test and after the sweep), `mutants4app.tsv`, `sweep-uifonts.tsv`).
+
+## What the first run found, and what was done
+
+The first run of 108 mutants killed 73. The 35 that did not (some of them did not compile under `-Werror`, an unused parameter or variable, and were rewritten with `(void)x;`, which is a
+mutation of the same line) led to code and to tests, and the list was run again as the 110 below:
+
+- **A face with no name in a table was skipped without a word** (`s4-table-name-empty-accepted`): `"": [...]` was defined as a face nobody can name, and the table said ok. It is refused
+  now, with the same kind of sentence as the other refusals, and a case.
+- **The context hook did the face re-queuing itself** (a loop over every face that the next flush also does): the duplicate was dropped, which left the hook with one job (forget the
+  context that went away), and the mutants of the dropped half went with it.
+- **Cases that were not there:** a face defined again after it was built (built again from its new file, and the stale font is not handed out meanwhile), two live contexts (each gets
+  the faces and only a destroyed one forgets them), every kind of font file let through and only those (an OpenType file with CFF outlines, a collection, the old Mac `true` tag, a web
+  font, zero-body magic files, a short file) with a fixture of each, the label's drop shadow in its face glyph for glyph, the caret placed by the field's face, a face file that is a
+  folder, a missing file said once however many contexts name it, `Reset` leaving no ghost, the parser's own reason in the message, the codec's escaping of a face name in all three
+  components, the manifest rule with no existence check given, packaging a loose font in `assets/fonts` and a face that is not there.
+- **The magic-byte guard was tested with junk behind the tag**, and stb_truetype reads a junk table directory past the end of the buffer (which is undefined, and in one red run accepted
+  the file): the fixtures are zero bytes behind the tag now.
+
+## The 110 mutants (106 killed, 4 equivalent)
+
+### UIFonts::Define and the order of the faces
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-define-empty-name` | a face with no name is defined | `test_uitext` |
+| `s4-define-no-files` | a face with no file is defined | `test_uitext` |
+| `s4-define-empty-file-name` | a face with an empty file name in its list is defined | `test_uitext` |
+| `s4-define-order-lost` | a new face is not put in the definition order (Files() and the build lose it) | `test_uitext`, `test_packaging` |
+| `s4-define-order-duplicated` | a face defined again is listed twice in the definition order | EQUIVALENT: `Files()` lists each file once and the flush skips a face already queued, so the doubled entry is never seen |
+| `s4-define-keeps-built-font` | a face defined again keeps the font it was built with | `test_uitext` |
+| `s4-define-not-requeued` | a face defined again is not built again | `test_uitext` |
+| `s4-define-files-not-replaced` | a face defined again keeps its old files | `test_uitext`, `test_packaging` |
+| `s4-define-generation-not-bumped` | defining a face does not move Generation() | `test_uitext` |
+
+### UIFonts::LoadTable (the JSON table)
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-table-cwd-relative` | a face file is relative to the working directory and not to the table | `test_uitext` |
+| `s4-table-path-not-kept` | TablePath() does not say where the table was read from (the packager cannot copy it) | `test_uitext`, `test_packaging` |
+| `s4-table-root-not-object` | a table that is JSON and not an object is not refused here | `test_uitext` |
+| `s4-table-no-fonts-key` | the Has() half of the Fonts check is gone | EQUIVALENT: a missing key reads as null and is not an object, so the second half of the check refuses it with the same sentence |
+| `s4-table-fonts-not-object` | a Fonts value that is not an object is accepted | `test_uitext` |
+| `s4-table-empty-list-ok` | a face with an empty file list is accepted | `test_uitext` |
+| `s4-table-non-string-file-ok` | a file name that is a number is accepted (read as an empty name, refused: the check is doubled) | EQUIVALENT: a number reads as an empty name through `AsString("")` and the empty-name check refuses it, with the same sentence |
+| `s4-table-empty-file-ok` | an empty file name is accepted in a table | `test_uitext` |
+| `s4-table-bad-face-not-refused` | a face that is not a list of file names is passed over without a word | `test_uitext` |
+| `s4-table-bad-face-not-stopped` | a bad face sets the message and the table goes on and says ok | `test_uitext` |
+| `s4-table-count-none` | no face is counted | `test_uitext` |
+| `s4-table-not-defined` | a face of a good table is counted and not defined | `test_uitext` |
+| `s4-table-open-reason` | a table that cannot be opened is refused without a reason | `test_uitext` |
+| `s4-table-parse-reason` | the parser's own reason is dropped from the message | `test_uitext` |
+| `s4-table-name-empty-accepted` | a face with no name in a table is skipped and the table says ok | `test_uitext` |
+
+### UIFonts::FlushPending (the build into a context)
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-flush-no-default-first` | the first face of the table becomes the default font of every label that names none | `test_uitext` |
+| `s4-flush-default-added-again` | the default font is added again before every face | `test_uitext` |
+| `s4-flush-merge-always` | the first file of a face is merged into the font before it (the default) | `test_uitext` |
+| `s4-flush-merge-never` | the later files of a face are separate fonts and not a fallback | `test_uitext` |
+| `s4-flush-owned-by-atlas-false` | the atlas does not free the font bytes (a leak: only LeakSanitizer sees it) | `test_uitext` |
+| `s4-flush-no-magic-check` | a file that is not a font reaches ImGui's loader | `test_uitext` |
+| `s4-magic-otto` | an OpenType file with CFF outlines is not a font | `test_uitext` |
+| `s4-magic-true` | an old Mac TrueType file is not a font | `test_uitext` |
+| `s4-magic-ttcf` | a collection is not a font | `test_uitext` |
+| `s4-magic-truetype` | a TrueType file is not a font | `test_uitext` |
+| `s4-magic-length` | a file of 4 to 11 bytes is read as having a font header | `test_uitext` |
+| `s4-flush-said-every-time-unreadable` | a file that cannot be read is said again at every build | `test_uitext` |
+| `s4-flush-said-every-time-not-font` | a file that is not a font is said again at every build | `test_uitext` |
+| `s4-flush-said-every-time-imgui` | a file ImGui refuses is said again at every build | `test_uitext` |
+| `s4-flush-nothing-said-unreadable` | a file that cannot be read is never said | `test_uitext` |
+| `s4-flush-no-primary` | no file becomes the face (every face resolves to nothing) | `test_uitext` |
+| `s4-flush-context-not-recorded` | the context the faces were built into is not remembered | `test_uitext` |
+| `s4-flush-no-context-guard` | a flush with no ImGui context is not a no-op | `test_uitext` |
+| `s4-flush-generation-always` | a flush that built nothing moves Generation() | `test_uitext` |
+| `s4-flush-generation-never` | a flush that built faces does not move Generation() | `test_uitext` |
+| `s4-flush-new-context-not-requeued` | a second live context starts with the faces marked built | `test_uitext` |
+
+### The context hook, Resolve, Has, Files, MissingFiles, Reset
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-hook-not-registered` | a context that goes away is not heard: its faces are believed built into the next one at its address | `test_uitext` |
+| `s4-hook-keeps-record` | a context that goes away leaves the build record pointing at its address | `test_uitext` |
+| `s4-hook-any-context` | the end of ANY hooked context forgets the build record, the live one's too | `test_uitext` |
+| `s4-hook-hooked-not-cleared` | a context that was hooked and went away is believed still hooked | `test_uitext` (SURVIVED the first run: only two contexts in a row; the test now makes four, and the mutant is killed on context 3) |
+| `s4-resolve-ignores-context` | a face built into another context is handed out | `test_uitext` |
+| `s4-has-never` | Has() says no to every name | `test_uitext` |
+| `s4-files-not-deduped` | a file two faces share is listed twice | `test_uitext` |
+| `s4-files-alphabetical` | Files() lists in alphabetical order of the faces and not as they were defined | `test_uitext` |
+| `s4-missing-directory-ok` | a directory named as a font file counts as there | `test_uitext` |
+| `s4-missing-never` | MissingFiles() finds nothing missing | `test_uitext` |
+| `s4-reset-keeps-faces` | Reset forgets the order and keeps the faces | `test_uitext` |
+| `s4-reset-keeps-order` | Reset keeps the order and forgets the faces | `test_uitext` |
+| `s4-reset-keeps-table-path` | Reset keeps the table path | `test_packaging` |
+| `s4-reset-keeps-reported` | Reset keeps the list of files already said unreadable | `test_uitext` |
+
+### The face a component draws and measures in (UISystem)
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-face-ignores-name` | no component's face is looked up | `test_uitext` |
+| `s4-face-unknown-is-null` | a name that is not a built face gives a null font | `test_uitext` |
+| `s4-stack-measure-default` | a stack row measures a label in the default font | `test_uitext` |
+| `s4-button-face-default` | a button's caption is measured and drawn in the default font | `test_uitext` |
+| `s4-button-draw-default` | a button's caption is measured in its face and drawn in the default font | `test_uitext` |
+| `s4-field-face-default` | a field is measured and drawn in the default font | `test_uitext` |
+| `s4-field-draw-default` | a field's text is measured in its face and drawn in the default font | `test_uitext` |
+| `s4-field-caret-default` | the caret is placed by the default font's widths | `test_uitext` |
+| `s4-text-face-default` | a label is measured and drawn in the default font | `test_uitext` |
+| `s4-text-draw-default` | a label is measured in its face and drawn in the default font | `test_uitext` |
+| `s4-text-shadow-default` | a label's shadow is drawn in the default font | `test_uitext` |
+
+### The codec: the Font key of a label, a button and a field
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-codec-text-font-not-written` | a label's face is not saved | `test_serialize`, `test_undo` |
+| `s4-codec-text-font-always-written` | a label that names no face is saved with an empty Font key (every old scene would change on save) | `test_serialize` |
+| `s4-codec-text-font-unescaped` | a label's face name is written without escaping | `test_serialize` |
+| `s4-codec-button-font-not-written` | a button's face is not saved | `test_serialize`, `test_undo` |
+| `s4-codec-button-font-always-written` | a button that names no face is saved with an empty Font key | `test_serialize` |
+| `s4-codec-button-font-unescaped` | a button's face name is written without escaping | `test_serialize` |
+| `s4-codec-field-font-not-written` | a field's face is not saved | `test_serialize`, `test_undo` |
+| `s4-codec-field-font-always-written` | a field that names no face is saved with an empty Font key | `test_serialize` |
+| `s4-codec-field-font-unescaped` | a field's face name is written without escaping | `test_serialize` |
+| `s4-codec-text-font-not-read` | a label's face is not read | `test_serialize`, `test_undo` |
+| `s4-codec-button-font-not-read` | a button's face is not read | `test_serialize`, `test_undo` |
+| `s4-codec-field-font-not-read` | a field's face is not read | `test_serialize`, `test_undo` |
+| `s4-codec-text-font-default-name` | a label with no Font key reads as naming a face | `test_serialize` |
+
+### The manifest's Fonts key and the rule that picks the table (GameRuntime)
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-manifest-key-ignored` | the manifest's Fonts key is not read | `test_gameruntime` |
+| `s4-manifest-key-always-written` | a manifest with no font table is written with an empty Fonts key | `test_gameruntime` |
+| `s4-manifest-key-never-written` | a font table is not written to the manifest | `test_gameruntime` |
+| `s4-manifest-key-unescaped` | the table's path is written to the manifest without escaping | `test_gameruntime` |
+| `s4-pick-option-ignored` | --fonts does not beat the manifest | `test_gameruntime` |
+| `s4-pick-manifest-beats-option` | the manifest's table beats --fonts | `test_gameruntime` |
+| `s4-pick-no-game-folder` | the manifest's table is never looked for in the game's folder | `test_gameruntime` |
+| `s4-pick-folder-unchecked` | the game folder's copy is taken whether it is there or not | `test_gameruntime` |
+| `s4-pick-folder-needs-no-exists-fn` | a null existence check is called | `test_gameruntime` |
+| `s4-pick-manifest-fallback-lost` | a manifest table that is not in the game folder is not used as written | `test_gameruntime` |
+| `s4-pick-convention-ignored` | assets/fonts/fonts.json is not found by convention | `test_gameruntime` |
+| `s4-pick-convention-always` | the conventional path is returned whether it is there or not | `test_gameruntime` |
+| `s4-pick-convention-path` | the conventional path is another | `test_gameruntime` |
+
+### --fonts (LaunchOptions)
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-flag-no-value-guard` | --fonts at the end of the line is not refused | EQUIVALENT: the value is also refused when it is empty, and a missing value reads as empty (the same doubled guard `--screenshot` has) |
+| `s4-flag-empty-value-guard` | --fonts with an empty path is not refused | `test_launchoptions` |
+| `s4-flag-wrong-target` | --fonts is stored as the UI screenshot's path | `test_launchoptions` |
+| `s4-flag-not-in-usage` | --fonts is not in the usage text | `test_launchoptions` |
+
+### Packaging (GamePackager)
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-pack-fonts-dir` | assets/fonts is not packaged | `test_packaging` |
+| `s4-pack-outside-assets-ok` | a table or face under another folder is "packaged" to the same relative place | `test_packaging` |
+| `s4-pack-missing-ok` | a face file that is not there is packaged as if it were | `test_packaging` |
+| `s4-pack-no-overwrite` | a table or face already copied by assets/fonts fails the package | `test_packaging` |
+| `s4-pack-no-parent-dirs` | a face under a folder the tree copy did not make cannot be placed | `test_packaging` |
+| `s4-pack-face-failure-ignored` | a face that could not be packaged does not fail the package | `test_packaging` |
+| `s4-pack-table-failure-ignored` | a table that could not be packaged does not fail the package | `test_packaging` |
+| `s4-pack-key-always` | a table at the conventional path is named in the manifest | `test_packaging` |
+| `s4-pack-key-never` | a table elsewhere under assets/ is not named in the manifest (the game would not find it) | `test_packaging` |
+| `s4-pack-no-faces` | the faces a table names are not copied | `test_packaging` |
+
+
+## Survivors of the final run
+
+Four survive and each is **equivalent** (no input of the program tells it from the original):
+
+- `s4-define-order-duplicated`: a face defined again would be listed twice in the definition order, and `Files()` lists each file once and the flush skips a face already queued.
+- `s4-table-no-fonts-key`: a table with no `"Fonts"` key reads that key as null, which is not an object, and the second half of the check refuses it with the same sentence.
+- `s4-table-non-string-file-ok`: a number in a face's list reads as an empty name through `AsString("")`, and the empty-name check refuses it, with the same sentence.
+- `s4-flag-no-value-guard`: `--fonts` at the end of the line has no value, which reads as an empty one, which is refused; the two guards are one (the same shape `--screenshot` has).
+
+The fifth survivor of the run before this one, `s4-hook-hooked-not-cleared` (the hook's record that it is installed on a context is not cleared when the context goes away), was not
+equivalent: it needed three contexts one after another at one address, and the test made two. It makes four now (`testAFaceIsRebuiltIntoANewContextAndANewContextStartsWithNone`) and the mutant,
+re-run with the other two of the hook, is killed on the third context.
+
+## The application level, through the real engine
+
+A suite cannot start `SupersonicApp`, so the lines of `SupersonicApp.cpp` and `VulkanRenderer.cpp` that carry fonts are mutated in the tree itself by `tools/run_app_mutants.py` (it
+edits the file, builds the engine, runs `tools/verify-ui-fonts.sh` and restores the file in a `finally`), and the verdict is the script's.
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s4-app-no-table-load` | the app never loads a table | `tools/verify-ui-fonts.sh` F1 |
+| `s4-app-option-ignored` | --fonts is not passed to the rule that picks the table | `tools/verify-ui-fonts.sh` F1 |
+| `s4-app-manifest-ignored` | the manifest's Fonts key is not passed to the rule | `tools/verify-ui-fonts.sh` F3 |
+| `s4-app-game-not-fatal` | a game that lost its fonts starts anyway | `tools/verify-ui-fonts.sh` F4 |
+| `s4-app-editor-fatal` | the editor stops for a table that is not there | `tools/verify-ui-fonts.sh` F6 |
+| `s4-app-missing-files-unchecked` | a face file that is not there is not looked for at startup | `tools/verify-ui-fonts.sh` F5 |
+| `s4-app-no-count-line` | the table's load is not logged | `tools/verify-ui-fonts.sh` F1 |
+| `s4-renderer-no-flush` | the faces are never built into the real atlas (every label falls back to the default font) | `tools/verify-ui-fonts.sh` F2 |
+| `s4-renderer-flush-after-newframe` | the faces are built after the backend's own NewFrame | SURVIVED (a step on a real GPU: see below) |
+
+## The statement-deletion sweep over `UIFonts.cpp`
+
+`tools/sweep.py` over the whole file (lines 1-285, `test_uitext` only): 122 candidate statements, 68 of them do not build without the statement (a declaration, a `return` of a value
+the function needs) and are not mutants, 42 were killed, and 12 survived. What became of the 12:
+
+| Line | Statement | What it is |
+|---|---|---|
+| 80 | `if (!file) return false;` (`readFile`) | **equivalent**: a stream that failed to open reads as empty, and `!out.empty()` refuses it on the next line with the same answer |
+| 135 | `break;` (the table's file loop) | **equivalent**: the face is already refused by `good = false`, the loop only stops looking at the rest of its names |
+| 164 | `hookedContext() = context;` | **a defect** (a hook added to the context at every flush, which is every frame): the new `testTheShutdownHookIsAddedOnceAndNotAtEveryFlush` counts the context's hooks; mutant `s4-hook-added-every-flush` is killed |
+| 170 | `face.font = nullptr;` (a new context's reset loop) | **equivalent**: the flush's own loop below assigns `face.font` of every queued face (`primary`, null when nothing built), and `Resolve` answers only for the context the faces were built into; the line keeps the invariant "a queued face holds no font" in the one place that queues it |
+| 197 | `continue;` after the "cannot be read" line | **equivalent**: the empty buffer then fails `looksLikeAFont`, whose line is not said again (the path is already in `reported()`) |
+| 204 | `continue;` after the "is not a font file" line | **a defect** (the file was then handed to ImGui and to stb_truetype, which reads bytes as a table directory): `testAFileThatIsNotAFontIsNeverHandedToImGui` counts the allocations of the junk file's size at ImGui's allocator, with a control that a file with a font's first bytes IS copied; `s4-flush-junk-reaches-imgui` is killed |
+| 210 | `config.FontDataOwnedByAtlas = true;` | **equivalent**: `ImFontConfig` defaults to `true`; the line says what the code relies on (the mutant that sets it `false` is `s4-flush-owned-by-atlas-false`, killed) |
+| 218 | `continue;` after ImGui refused a font | **equivalent**: `primary = added` with a null `added` changes nothing |
+| 228 | `if (name.empty()) return nullptr;` (`Resolve`) | **equivalent**: no face can be named "" (`Define` refuses it), so the lookup finds nothing |
+| 250 | `if (found == faces().end()) continue;` (`Files`) | **equivalent**: `order()` and `faces()` hold the same names (`Define` adds to both, `Reset` clears both) |
+| 278 | `tablePath().clear();` (`Reset`) | **a hole in the test**: the check "Reset forgets the table" ran with no table loaded. A table is loaded first now; `s4-reset-keeps-table-path` is killed by `test_uitext` as well as by `test_packaging` |
+| 281 | `++g_generation;` (`Reset`) | **a defect** (a memo of text measured in a face that is gone would be kept): the case now compares `Generation()` across `Reset`; `s4-reset-keeps-generation` is killed |
+
+The three new mutants and the re-run of `s4-reset-keeps-table-path` are in `tools/mutants4.py` (113 in all) and `/home/user/w2-evidence/S13/mutants4d/`.
+
+**`s4-renderer-flush-after-newframe` survives, and the survival is a finding for a real GPU, not a defect of the gate.** `FlushPending` is called at the top of `NewImGuiFrame`,
+before `ImGui::NewFrame` and (in that function) before or after the backend's own `NewFrame`; a face added after the backend's NewFrame of a frame that then draws with it is the thing
+the card warns about under validation. On lavapipe the order cannot be seen: the picture, the log and the exit are the same. It is item 5 of the S13 local handoff (the faces are built
+into a real atlas, on a real GPU, under validation and under synchronization validation).
+

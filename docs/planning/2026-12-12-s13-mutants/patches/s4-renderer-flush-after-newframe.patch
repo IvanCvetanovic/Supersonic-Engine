@@ -1,0 +1,12 @@
+--- a/src/renderer/VulkanRenderer.cpp
++++ b/src/renderer/VulkanRenderer.cpp
+@@ -1522,8 +1522,8 @@
+     // the one point in the frame where adding a font cannot land inside a frame ImGui is building. The comment at the top of the setup above is about adding
+     // fonts BEFORE the backend exists; the backend this engine vendors makes and updates its font texture from the atlas as it changes, which is what makes
+     // an add here sound on paper. That it is sound on a real GPU under the validation layers is a step of the local handoff.
++    ImGui_ImplVulkan_NewFrame();
+     UIFonts::FlushPending();
+-    ImGui_ImplVulkan_NewFrame();
+ #if SUPERSONIC_WINDOW_GLFW
+     ImGui_ImplGlfw_NewFrame();
+ #else

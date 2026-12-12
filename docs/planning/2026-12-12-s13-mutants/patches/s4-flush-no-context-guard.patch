@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -151,7 +151,6 @@
+ 
+ void FlushPending() {
+     ImGuiContext* context = ImGui::GetCurrentContext();
+-    if (context == nullptr) return;
+     auto& all = faces();
+ 
+     // A face built into an ImGui context that is gone is not built: its ImFont went with the atlas. (A suite makes and destroys contexts; a process that does

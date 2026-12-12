@@ -4833,6 +4833,59 @@ reads has to come off `clickedThisTick` instead, because that is what a replay
 assigns and no frame count is ever recorded. The one live consumer still without
 a guard is the editor viewport's pick test.
 
+#### 10a. The scale model (S13)
+
+The two passes used to take `screenSize.y / 1080` in two places. They now ask one function, `UICanvas::ScaleOf(registry, gameRect)`, which reads a
+`UICanvas::UIScaleSettings` from the registry CONTEXT (not from a scene: it is a game's choice, or the player's, and a scene saved on one machine must not carry
+another's). Absent, the answer is `ScaleFor(size)`, the old rule, to the bit, over every window size the suite sweeps; that is what a game that publishes
+nothing gets, and why none of the pinned pictures moved. The modes are Height (the old rule), Width (`width / referenceWidth`), Shrink (the smaller of the two,
+so a portrait phone does not get a 2.2x HUD) and Match (Unity's `exp(lerp(log(w / refW), log(h / refH), match))`); `userScale` multiplies in last, and `minScale`
+and `maxScale` are 0 by default and **0 means no limit**, because a clamp as a default would have moved today's scale for any panel under 270 pixels tall. Match
+calls `std::exp` and `std::log`, which may differ in the last bit between C libraries: that is fine for the UI, which never reaches the simulation, and the rule in 10d
+is why it must stay so.
+
+#### 10b. A HUD image by asset path, and the sampler it is drawn with (S13)
+
+`UIImageComponent` named only a texture HANDLE, which belongs to the renderer and is not saved. It now has `path`, an asset path the scene saves (with the file's
+identity, like every other asset reference, so a renamed PNG is followed), and a handle that is ignored while a path is set. The layering is the engine's usual
+one. `core/UISystem` may not name a renderer type (the headless programs link it with no Vulkan), so it asks a `UIImageResolver` (`std::function<UIImageInfo(path)>`)
+published in the registry context; `UIImageStore` (renderer) is what answers it, decoding the file through `UIImageFiles::Load` (the decoder and the `.meta`'s
+settings, in `core`, so the decode is testable with no device) and caching by the NORMALISED path. A picture that is not yet read, or cannot be, answers `texture 0`
+and is not drawn, and a failure is cached and said once; the asset watcher's `Invalidate` forgets one path so an edited PNG is read again. The size a nine-slice is
+cut against is the authored `textureSize` when both axes are set and the file's own otherwise (it is never written back into the component). `PrefetchImages` asks for
+every path of a loaded scene so no HUD image first appears a frame late.
+
+The sampler needed a finding of its own. The vendored ImGui Vulkan backend draws every texture with ONE sampler and ignores the one a texture was made with, so a
+`.meta` that asks for `Nearest` (pixel art) would have done nothing. `UISystem` therefore brackets a Nearest picture with `ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest`
+and `_SetSamplerLinear`, and adds none when the backend published none (a headless context, where the list is only inspected). That the callbacks reach a real
+queue's sampler under the validation layers is the local handoff's.
+
+#### 10c. Named faces (S13)
+
+The engine ships one ImGui font. `core/UIFonts` is a table of NAMED FACES, each a list of font files: the first is the face and each later one is merged
+under it (`ImFontConfig::MergeMode`), so ImGui falls back file by file for any code point the files before it lack. That is the engine's whole answer to "Latin and
+Japanese and Arabic in one HUD": no glyph ranges, because the 1.92 atlas builds glyphs on demand. A UI component names a face by NAME (`font`, empty meaning the
+default), never by a pointer: an `ImFont` belongs to an atlas, and the atlas is rebuilt, so `UIFonts::Resolve(name)` is asked every frame and answers null for a name
+that is not defined, a face none of whose files could be used, and any context the faces were not built into; the draw falls back to the default font in each case.
+
+The table is loaded once, by `SupersonicApp`'s constructor, from `--fonts`, the manifest's `Fonts` key or `assets/fonts/fonts.json` (`GameRuntime::ResolveFontTable`,
+a pure function), with its file paths relative to the table's own folder so the table travels with its fonts. Loading QUEUES; the faces are built into the atlas at the
+top of `VulkanRenderer::NewImGuiFrame` (`UIFonts::FlushPending`), the one point where adding a font cannot land inside a frame being built, and after the backend exists
+(which is why the default font must be added first there: ImGui takes the first font of the atlas as the default). A context that goes away tells `UIFonts`
+(`ImGui::AddContextHook`, shutdown): comparing context ADDRESSES is not enough, because a context made after another was destroyed can be allocated where it was, and
+its faces would be believed built. A game (`isGame`) whose table cannot be read, or whose face file is missing, stops at startup naming the file; the editor logs it and
+draws the default. The packager copies `assets/fonts` and any table or face the editor loaded from elsewhere under `assets/`, names the table in the manifest when it is
+not at the conventional path, and fails the package, naming the file, for a table or face outside `assets/`.
+
+#### 10d. The rule: what the UI measures does not enter the tick (S13)
+
+`UISystem::LayoutStacks` and every text measure (`ImFont::CalcTextSizeA`, the faces above) answer in FLOATS from a font atlas and a window size, and they differ with the
+window, the display scaling, the font files, the GPU's rasteriser and (for `Match`) the C library. **A game's C++ must not feed them into the tick**: not a rectangle a
+stack placed, not a measured width to decide whether a label fits, not a scale. The tick is the same on every machine and every window shape (replays, the state hash and
+the pinned checkpoints rest on it); the UI is a view of it. What a script may do is READ the UI's input events, which are recorded (`clickedThisTick`, the text field's
+submit), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
+The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call.
+
 ### 11. Audio
 
 `AudioEngine` is one class with four compile-time bodies. The preprocessor in

@@ -43,6 +43,7 @@
 #                                 game.manifest, a scene that does not load: tools/verify-startup-paths.sh, held to what the unmodified app printed, with controls); a
 #                                 start that cannot succeed exits 1 with its error, and so does
 #                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host)
+#                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped)
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
@@ -341,10 +342,15 @@ check_docs() {
 .github/workflows/apple.yml
 tools/build_android.sh
 docs/planning/2026-09-10-magic-portals-spike.md
+assets/fonts
+assets/fonts/fonts.json
 EXTERNAL
 )
     # apple.yml and build_android.sh: the Penumbra repository. The spike note: the
-    # Magic-Portals-Remake repository, as ARCHITECTURE.md says beside it.
+    # Magic-Portals-Remake repository, as ARCHITECTURE.md says beside it. assets/fonts
+    # and assets/fonts/fonts.json (S13): where a GAME's project keeps the UI font table
+    # the runtime finds by convention; the engine's own tree has none (its editor fonts
+    # are compiled in, and the test fixtures are under tests/fixtures/ui).
     for f in README.md ARCHITECTURE.md AGENTS.md CONTRIBUTING.md; do
         test -f "$f" || continue
         while IFS= read -r ref; do
@@ -748,6 +754,16 @@ check_frames() {
     case "$code" in
         0)  ;;
         77) echo "frames: the startup paths are NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
+    # And the UI font table through the real app (S13): loaded at startup, built into the atlas of a real backend, drawn (a picture that differs from the one with no table, and
+    # repeatable), a game that lost its fonts stopped at startup naming them, the editor logging it and going on.
+    code=0
+    bash tools/verify-ui-fonts.sh --exe "$BUILD_ROOT/release/SupersonicEngine" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "frames: the UI fonts are NOT CHECKED (above). This is not a pass."
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
         *)  return "$code" ;;
     esac

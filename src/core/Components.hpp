@@ -2518,6 +2518,9 @@ struct UITextComponent {
     // text keeps its proportion of the screen rather than shrinking to nothing
     // on a large display.
     float fontSize{32.0f};
+    // The named face (core/UIFonts.hpp) this label is drawn in, with that face's per-script fallback chain; empty is the ImGui default font, exactly as
+    // before. A name nothing defined (or whose files could not be read) is the default too: a scene authored against a table does not break without it.
+    std::string font;
 
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
 
@@ -2715,6 +2718,8 @@ struct UIButtonComponent {
     glm::vec2 size{280.0f, 64.0f};
 
     float fontSize{28.0f};
+    // The caption's face (core/UIFonts.hpp); empty is the ImGui default font, as before.
+    std::string font;
     float cornerRadius{10.0f};
 
     glm::vec4 color{0.16f, 0.17f, 0.21f, 0.96f};
@@ -2777,6 +2782,8 @@ struct UITextFieldComponent {
     glm::vec2 size{360.0f, 56.0f};
 
     float fontSize{26.0f};
+    // The face (core/UIFonts.hpp) the text, the placeholder and the caret are measured and drawn in; empty is the ImGui default font, as before.
+    std::string font;
     float cornerRadius{8.0f};
 
     // CHARACTERS, not bytes, because that is what the author counting them can

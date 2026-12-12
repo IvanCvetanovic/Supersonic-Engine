@@ -60,6 +60,9 @@ add_engine_test(test_tilecollision)
 # WORKING_DIRECTORY: it loads tests/smoke/tile_world.scene (the scene of tools/verify-replay.sh's tile run), which resolves against the repository root.
 set_tests_properties(test_tilecollision PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_uilayer)
+# The UI's text (S13): the named font faces (core/UIFonts.hpp) built into an ImGui context with no backend from the fixture fonts of tests/fixtures/ui, and what
+# measures and draws a label, a button caption and a field in the face they name.
+add_engine_test(test_uitext)
 
 # The simulation's own sin, cos, asin, atan2 and pow, pinned bit for bit so the
 # determinism claim holds across C runtimes (DetMath.hpp).
@@ -376,6 +379,7 @@ set_tests_properties(
     test_timecontrol # assets/scenes/TimeStutter.scene, the scene tools/verify-replay.sh records to show a stuttering run replays
     test_random     # assets/scenes/RandomWalk.scene, the scene tools/check.sh replay records to show a script's draws replay
     test_packaging  # copies assets/, and now checks the .meta files come too
+    test_uitext     # tests/fixtures/ui/fonts.json and the fixture fonts beside it
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and
                     # that its 2D sprite switches, light mask shift and

@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -45,7 +45,7 @@
+         return false;
+     }
+     fs::create_directories((out / relative).parent_path(), ec);
+-    fs::copy_file(relative, out / relative, fs::copy_options::overwrite_existing, ec);
++    fs::copy_file(relative, out / relative, fs::copy_options::none, ec);
+     if (ec) {
+         note += " (failed copying " + named + ": " + ec.message() + ")";
+         return false;

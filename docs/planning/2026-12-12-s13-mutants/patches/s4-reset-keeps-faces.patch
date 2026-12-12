@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -273,7 +273,6 @@
+ }
+ 
+ void Reset() {
+-    faces().clear();
+     order().clear();
+     tablePath().clear();
+     reported().clear();

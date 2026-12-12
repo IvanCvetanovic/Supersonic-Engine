@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-# (Harness of the S13 mutants, from the S2 one: a mutant may name the suites that can see it, and the suites that need a device run under xvfb-run -a with SUPERSONIC_REQUIRE_DEVICE=1.) Applies each mutant of mutants.py to the scratch worktree, builds, runs the suites, restores. One line per mutant on stdout (TSV) and a patch per mutant in OUT/patches.
+# (MUTANTS_MODULE=mutants4 python3 run_mutants.py WT OUT [ids|all] runs the stage-4 list.) (Harness of the S13 mutants, from the S2 one: a mutant may name the suites that can see it, and the suites that need a device run under xvfb-run -a with SUPERSONIC_REQUIRE_DEVICE=1.) Applies each mutant of mutants.py to the scratch worktree, builds, runs the suites, restores. One line per mutant on stdout (TSV) and a patch per mutant in OUT/patches.
 import subprocess, sys, os, time, json, difflib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 WT = sys.argv[1]
 OUT = sys.argv[2]
 ONLY = sys.argv[3].split(',') if len(sys.argv) > 3 and sys.argv[3] != 'all' else None
-import mutants
-SUITES = ['test_serialize', 'test_undo', 'test_assetdatabase', 'test_uilayer']   # the default; a mutant of the renderer's store names test_gpupass
+import importlib
+mutants = importlib.import_module(os.environ.get('MUTANTS_MODULE', 'mutants'))   # mutants.py is stage 3's, mutants4.py stage 4's
+SUITES = getattr(mutants, 'DEFAULT_SUITES', ['test_serialize', 'test_undo', 'test_assetdatabase', 'test_uilayer'])   # the default; a mutant of the renderer's store names test_gpupass
 os.makedirs(OUT + '/patches', exist_ok=True)
 
 def sh(cmd, timeout=1800, cwd=WT):

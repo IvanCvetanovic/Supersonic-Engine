@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -575,7 +575,7 @@
+         out << indent << "  \"Offset\": [" << text->offset.x << ", " << text->offset.y << "],\n";
+         out << indent << "  \"FontSize\": " << text->fontSize << ",\n";
+         // Only when named, so a scene whose labels name no face saves again byte for byte (S13, core/UIFonts.hpp).
+-        if (!text->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(text->font) << "\",\n";
++        if (!text->font.empty()) out << indent << "  \"Font\": \"" << text->font << "\",\n";
+         out << indent << "  \"Color\": [" << text->color.x << ", " << text->color.y << ", "
+              << text->color.z << ", " << text->color.w << "],\n";
+         out << indent << "  \"WrapWidth\": " << text->wrapWidth << ",\n";

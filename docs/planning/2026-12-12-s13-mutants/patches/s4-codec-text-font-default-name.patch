@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1331,7 +1331,7 @@
+         text.anchor = readAnchor(t["Anchor"], text.anchor);
+         text.offset = readVec2(t["Offset"], text.offset);
+         text.fontSize = t["FontSize"].AsFloat(32.0f);
+-        text.font = t["Font"].AsString("");
++        text.font = t["Font"].AsString("body");
+         text.color = readVec4(t["Color"], text.color);
+ 
+         // Zero for a scene written before wrapping existed, which is the value

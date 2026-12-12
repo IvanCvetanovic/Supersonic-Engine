@@ -1,0 +1,88 @@
+{
+  "Version": 3,
+  "Scene": "ui_text",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 2.6, 7.0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [0, 2.6, 7.0],
+        "Yaw": -90,
+        "Pitch": -16,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Default Font",
+      "UIText": {"Text": "Default font: Latin only, Hello", "Anchor": 0, "Offset": [40, 40], "FontSize": 36, "Color": [1, 1, 1, 1], "Shadow": true, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Body Face",
+      "UIText": {"Text": "body: Latin, ﺍﻟﻌﺮﺑﻴﺔ, あいう カタカナ 日本語", "Anchor": 0, "Offset": [40, 100], "FontSize": 36, "Font": "body", "Color": [0.9, 1, 0.8, 1], "Shadow": true, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Arabic Face",
+      "UIText": {"Text": "arabic: ﺳﻼﻡ ﺑﺎﻟﻌﺎﻟﻢ 123", "Anchor": 0, "Offset": [40, 160], "FontSize": 36, "Font": "arabic", "Color": [1, 0.9, 0.7, 1], "Shadow": true, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Japanese Face",
+      "UIText": {"Text": "japanese: 日本語のテキスト、ひらがな。", "Anchor": 0, "Offset": [40, 220], "FontSize": 36, "Font": "japanese", "Color": [0.8, 0.9, 1, 1], "Shadow": true, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Unknown Face",
+      "UIText": {"Text": "A name the table does not define falls back", "Anchor": 0, "Offset": [40, 280], "FontSize": 30, "Font": "not_in_the_table", "Color": [1, 0.8, 0.8, 1], "Shadow": true, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Button",
+      "UIButton": {"Label": "あいう ボタン", "Anchor": 0, "Offset": [40, 350], "Size": [420, 80], "FontSize": 34, "Font": "japanese", "CornerRadius": 10, "Enabled": true, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Field",
+      "UITextField": {"Text": "", "Placeholder": "ひらがな", "Anchor": 0, "Offset": [40, 450], "Size": [420, 72], "FontSize": 32, "Font": "japanese", "CornerRadius": 8, "MaxLength": 32, "Visible": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Pixel Art",
+      "UIImage": {
+        "Path": "tests/fixtures/ui/pixel8.png",
+        "PathGuid": "5c1e0a7d9b2f4e68a3d1c7b05f9e8a21",
+        "Anchor": 2,
+        "Offset": [-60, 60],
+        "Size": [320, 320],
+        "UvMin": [0, 0],
+        "UvMax": [1, 1],
+        "Tint": [1, 1, 1, 1],
+        "CornerRadius": 0,
+        "Border": [0, 0, 0, 0],
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Pixel Art Caption",
+      "UIText": {"Text": "8x8 pixels, Filter Nearest", "Anchor": 2, "Offset": [-60, 400], "FontSize": 28, "Color": [1, 1, 1, 1], "Shadow": true, "Visible": true},
+      "HasRenderable": false
+    }
+  ]
+}

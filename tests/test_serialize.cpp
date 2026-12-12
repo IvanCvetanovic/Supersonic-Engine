@@ -424,6 +424,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     hud.shadow = false;
     hud.align = UITextComponent::Align::Right;
     hud.worldSpace = true;   // S13: a flag every save used to lose
+    hud.font = "body";       // S13: a named face (core/UIFonts.hpp)
 
     // S13: a picture named by path. The handle is runtime, set here on purpose: the round trip must NOT bring it back.
     auto& icon = registry.emplace<UIImageComponent>(entity);
@@ -452,6 +453,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     menuButton.anchor = UIAnchor::MiddleLeft;
     menuButton.size = glm::vec2(220.0f, 48.0f);
     menuButton.fontSize = 26.0f;
+    menuButton.font = "title";
     menuButton.enabled = false;
 
     auto& nameBox = registry.emplace<UITextFieldComponent>(entity);
@@ -460,6 +462,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     nameBox.anchor = UIAnchor::BottomCenter;
     nameBox.size = glm::vec2(420.0f, 52.0f);
     nameBox.fontSize = 30.0f;
+    nameBox.font = "mono";
     nameBox.maxLength = 12;
     nameBox.enabled = false;
     // Runtime state, set here on purpose: the round trip must NOT bring it
@@ -982,6 +985,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_MSG(hud->align == UITextComponent::Align::Right,
                       "an alignment that resets to Center moves every world label");
             CHECK_MSG(hud->worldSpace, "a world-space label comes back from a prefab world-space (S13)");
+            CHECK_MSG(hud->font == "body", "and in the face it names (S13): " + hud->font);
         }
 
         const auto* icon = registry.try_get<UIImageComponent>(clone);
@@ -1007,6 +1011,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK(menu->anchor == UIAnchor::MiddleLeft);
             CHECK_NEAR(menu->size.x, 220.0f);
             CHECK_MSG(!menu->enabled, "a disabled button must come back disabled");
+            CHECK_MSG(menu->font == "title", "and in its face (S13): " + menu->font);
             // Interaction state is derived; a clone must not arrive pressed.
             CHECK_MSG(!menu->pressed && !menu->clicked,
                       "a clone must not inherit a press that was in flight");
@@ -1021,6 +1026,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_NEAR(nameBox->size.x, 420.0f);
             CHECK_EQ(nameBox->maxLength, 12);
             CHECK_MSG(!nameBox->enabled, "a disabled field must come back disabled");
+            CHECK_MSG(nameBox->font == "mono", "and in its face (S13): " + nameBox->font);
 
             // Derived state, and the reason it is not in the format: a field
             // that came back focused would hold the keyboard the moment the
@@ -2677,6 +2683,45 @@ static void testATextLabelsAlignmentIsWrittenOnlyWhenChosen() {
               "an unknown alignment loads as Center");
 }
 
+// S13: the face a label, a button and a field are drawn in (core/UIFonts.hpp) is saved by NAME, under "Font", and only when it is named, so a scene whose UI names no
+// face is written byte for byte as it was. A name the table does not define is kept (the scene may be authored against a table this run was not given).
+static void testAFontNameIsSavedOnlyWhenNamed() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Everything");
+    registry.emplace<UITextComponent>(entity).font = "bo\\dy";
+    registry.emplace<UIButtonComponent>(entity).font = "ti\"tle";
+    registry.emplace<UITextFieldComponent>(entity).font = "mo\"no";
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    size_t keys = 0;
+    for (size_t at = saved.find("\"Font\":"); at != std::string::npos; at = saved.find("\"Font\":", at + 1)) ++keys;
+    CHECK_MSG(keys == 3, "each of the three components writes a Font key (" + std::to_string(keys) + "): " + saved);
+    CHECK_MSG(saved.find("\"Font\": \"bo\\\\dy\"") != std::string::npos && saved.find("\"Font\": \"ti\\\"tle\"") != std::string::npos && saved.find("\"Font\": \"mo\\\"no\"") != std::string::npos,
+              "escaped as any string is, in all three (a backslash and a quote)");
+
+    entt::registry loaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(loaded, saved).ok, "the scene loads");
+    CHECK_MSG(loaded.view<UITextComponent>().size() == 1 && loaded.get<UITextComponent>(loaded.view<UITextComponent>().front()).font == "bo\\dy", "the label's face is read back");
+    CHECK_MSG(loaded.get<UIButtonComponent>(loaded.view<UIButtonComponent>().front()).font == "ti\"tle", "and the button's");
+    CHECK_MSG(loaded.get<UITextFieldComponent>(loaded.view<UITextFieldComponent>().front()).font == "mo\"no", "and the field's");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == saved, "and a second save is the first, byte for byte");
+
+    // Not named: no key, in any of the three.
+    entt::registry plain;
+    const auto bare = plain.create();
+    plain.emplace<UITextComponent>(bare);
+    plain.emplace<UIButtonComponent>(bare);
+    plain.emplace<UITextFieldComponent>(bare);
+    CHECK_MSG(SceneSerializer::SerializeToString(plain).find("\"Font\"") == std::string::npos, "a UI that names no face writes no Font key");
+
+    // A scene written before the key existed, and a key of the wrong type, are both "no face".
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIText": {"Text": "Gold", "Font": 7}, "UIButton": {"Label": "Go"}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "the old scene loads");
+    CHECK_MSG(legacy.get<UITextComponent>(legacy.view<UITextComponent>().front()).font.empty() && legacy.get<UIButtonComponent>(legacy.view<UIButtonComponent>().front()).font.empty(),
+              "and names no face");
+}
+
 // S13: a world-space label is still a world-space label after a save and a load. UITextComponent::worldSpace was neither written nor read, so every save, load,
 // undo step and Play/Stop turned a name plate into a screen-space label in the corner. A screen-space label writes no key, so a scene written before the fix is
 // written again byte for byte.
@@ -3895,6 +3940,7 @@ static void runTests() {
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
     // S13.
     testAWorldSpaceLabelSurvivesASaveAndALoad();
+    testAFontNameIsSavedOnlyWhenNamed();
     testAUiImageKeepsItsPathAndSlices();
 }
 

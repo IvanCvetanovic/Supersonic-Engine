@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -69,7 +69,7 @@
+ // rather than answering no, so a file that is plainly not one (a text file saved as .ttf, an HTML error page) is turned away here, with its name, instead of
+ // reaching it. A file with the right first bytes and nothing behind them is still ImGui's to refuse.
+ bool looksLikeAFont(const std::vector<char>& bytes) {
+-    if (bytes.size() < 12) return false;
++    if (bytes.size() < 4) return false;
+     const auto at = [&bytes](size_t i) { return static_cast<unsigned char>(bytes[i]); };
+     const uint32_t tag = (uint32_t(at(0)) << 24) | (uint32_t(at(1)) << 16) | (uint32_t(at(2)) << 8) | uint32_t(at(3));
+     return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */ || tag == 0x74727565u /* true */ || tag == 0x74746366u /* ttcf */;

@@ -1,6 +1,7 @@
 #include "editor/GamePackager.hpp"
 
 #include "core/GameRuntime.hpp"
+#include "core/UIFonts.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <filesystem>
@@ -24,6 +25,29 @@ bool copyTreeIfPresent(const fs::path& from, const fs::path& to, std::string& no
     fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
     if (ec) {
         note += " (failed copying " + from.string() + ": " + ec.message() + ")";
+        return false;
+    }
+    return true;
+}
+
+// One file to the same place under the output, for a file the project names that lies under assets/ (a font table, a font). A path outside assets/ is not
+// shipped, and the note says so: a game that starts without the face it was authored with would otherwise look like a game with the wrong font.
+bool copyAssetFile(const std::string& named, const fs::path& out, std::string& note) {
+    const fs::path relative = fs::path(named).lexically_normal();
+    const std::string text = relative.generic_string();
+    if (relative.is_absolute() || text.rfind("assets/", 0) != 0) {
+        note += " (the font file '" + named + "' is not under assets/, so it was not packaged)";
+        return false;
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(relative, ec)) {
+        note += " (the font file '" + named + "' is not there, so it was not packaged)";
+        return false;
+    }
+    fs::create_directories((out / relative).parent_path(), ec);
+    fs::copy_file(relative, out / relative, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        note += " (failed copying " + named + ": " + ec.message() + ")";
         return false;
     }
     return true;
@@ -103,7 +127,7 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
     // materials and no prefabs - every one of which a scene file names by
     // path and expects to find.
     for (const char* directory : { "shaders", "scenes", "textures", "models",
-                                   "materials", "audio", "prefabs", "branding" }) {
+                                   "materials", "audio", "prefabs", "branding", "fonts" }) {
         ok &= copyTreeIfPresent(fs::path("assets") / directory,
                                 out / "assets" / directory, note);
     }
@@ -130,6 +154,21 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
     manifest.title = out.filename().empty() ? std::string("Supersonic Game")
                                             : out.filename().string();
     manifest.startupScene = startupScene;
+
+    // S13: the UI font table the editor loaded and the faces it names go with the game, or a packaged game starts without them and every label falls back to
+    // the default font (and the folder would look right to anyone who never saw the original). assets/fonts is copied above; a table or a face anywhere
+    // else under assets/ is copied one file at a time, and a table that is not at the convention's path is named in the manifest. A table from outside
+    // assets/ (a --fonts for one capture) is not shipped, and says so.
+    if (!UIFonts::TablePath().empty()) {
+        const std::string table = UIFonts::TablePath();
+        if (copyAssetFile(table, out, note)) {
+            const std::string normalised = fs::path(table).lexically_normal().generic_string();
+            if (normalised != "assets/fonts/fonts.json") manifest.fontTable = normalised;
+            for (const std::string& face : UIFonts::Files()) ok &= copyAssetFile(face, out, note);
+        } else {
+            ok = false;
+        }
+    }
 
     {
         std::ofstream file(out / GameRuntime::kManifestFilename);

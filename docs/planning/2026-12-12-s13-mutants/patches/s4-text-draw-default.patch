@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -879,7 +879,7 @@
+         // wrapped where the measurement did not would overflow the box the
+         // stack reserved for it, and a shadow that wrapped differently from
+         // its own glyphs would read as two overlapping paragraphs.
+-        draw->AddText(face, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
++        draw->AddText(font, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
+                       nullptr, wrap);
+     }
+ 

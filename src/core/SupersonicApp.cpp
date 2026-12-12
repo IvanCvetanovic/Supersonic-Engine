@@ -6,6 +6,7 @@
 #include "core/FrameTiming.hpp"
 #include "core/ScriptPluginPath.hpp"
 #include "core/StartupWorld.hpp"
+#include "core/UIFonts.hpp"
 #include "core/UIImageFiles.hpp"
 
 #include "core/WorldShapes.hpp"
@@ -148,6 +149,36 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     std::filesystem::create_directories("assets/scenes", ec);
     if (ec) {
         SUPERSONIC_LOG_ERROR("SupersonicApp") << "Could not create assets/scenes: " << ec.message() << std::endl;
+    }
+
+    // THE TABLE OF UI FONT FACES (S13), from the first of --fonts, the manifest's "Fonts" key and assets/fonts/fonts.json (GameRuntime::ResolveFontTable). Read
+    // here because it needs the asset root settled above and nothing else; only QUEUED here (UIFonts::LoadTable opens no font), and built into the atlas at the
+    // top of the first frame (VulkanRenderer::NewImGuiFrame). The editor and a packaged game take the same route, so a HUD authored in the editor draws with
+    // the faces it ships with. A table that cannot be read, or a face whose file is not there, is a LOG LINE in the editor (the label falls back to the default
+    // font) and a STARTUP ERROR in a game, naming the file: a shipped game that lost its fonts must not look like one that never had them.
+    {
+        const std::string table = GameRuntime::ResolveFontTable(
+            m_manifest, m_options.fontTable, AssetRoot().generic_string(),
+            [](const std::string& path) {
+                std::error_code probe;
+                return std::filesystem::is_regular_file(path, probe);
+            });
+        if (!table.empty()) {
+            const UIFonts::TableResult loaded = UIFonts::LoadTable(table);
+            std::string problem;
+            if (!loaded.ok) {
+                problem = loaded.message;
+            } else {
+                SUPERSONIC_LOG_INFO("SupersonicApp") << "UI fonts: " << loaded.faces << " face(s) from " << table << ".";
+                for (const std::string& missing : UIFonts::MissingFiles()) {
+                    problem += (problem.empty() ? "" : "; ") + std::string("the font file '") + missing + "' is not there";
+                }
+            }
+            if (!problem.empty()) {
+                if (m_manifest.isGame) throw std::runtime_error("UI fonts (" + table + "): " + problem);
+                SUPERSONIC_LOG_ERROR("SupersonicApp") << "UI fonts (" << table << "): " << problem << " - those labels use the default font." << std::endl;
+            }
+        }
     }
 
     // Workers come up before anything that might dispatch to them: mesh

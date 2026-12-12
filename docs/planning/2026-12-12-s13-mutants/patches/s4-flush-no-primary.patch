@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -217,7 +217,7 @@
+                 }
+                 continue;
+             }
+-            if (primary == nullptr) primary = added;
++
+         }
+         face.font = primary;
+     }

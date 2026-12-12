@@ -1,0 +1,12 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -221,7 +221,8 @@
+         }
+         face.font = primary;
+     }
+-    if (any) ++g_generation;
++    (void)any;
++    ++g_generation;
+ }
+ 
+ ImFont* Resolve(const std::string& name) {

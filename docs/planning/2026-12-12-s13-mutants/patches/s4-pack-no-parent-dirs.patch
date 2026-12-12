@@ -1,0 +1,10 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -44,7 +44,6 @@
+         note += " (the font file '" + named + "' is not there, so it was not packaged)";
+         return false;
+     }
+-    fs::create_directories((out / relative).parent_path(), ec);
+     fs::copy_file(relative, out / relative, fs::copy_options::overwrite_existing, ec);
+     if (ec) {
+         note += " (failed copying " + named + ": " + ec.message() + ")";

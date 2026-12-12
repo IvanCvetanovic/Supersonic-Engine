@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1379,7 +1379,6 @@
+         field.offset = readVec2(f["Offset"], field.offset);
+         field.size = readVec2(f["Size"], field.size);
+         field.fontSize = f["FontSize"].AsFloat(26.0f);
+-        field.font = f["Font"].AsString("");
+         field.cornerRadius = f["CornerRadius"].AsFloat(8.0f);
+         field.maxLength = asI32(f["MaxLength"].AsFloat(24.0f));
+         field.color = readVec4(f["Color"], field.color);

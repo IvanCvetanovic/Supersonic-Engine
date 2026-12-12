@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -42,7 +42,7 @@
+     std::error_code ec;
+     if (!fs::is_regular_file(relative, ec)) {
+         note += " (the font file '" + named + "' is not there, so it was not packaged)";
+-        return false;
++        return true;
+     }
+     fs::create_directories((out / relative).parent_path(), ec);
+     fs::copy_file(relative, out / relative, fs::copy_options::overwrite_existing, ec);

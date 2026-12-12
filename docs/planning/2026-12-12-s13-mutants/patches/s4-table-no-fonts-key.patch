@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -114,7 +114,7 @@
+         result.message = "the font table '" + path + "' is not a JSON object" + (error.empty() ? "" : ": " + error);
+         return result;
+     }
+-    if (!root.Has("Fonts") || !root["Fonts"].IsObject()) {
++    if (!root["Fonts"].IsObject()) {
+         result.message = "the font table '" + path + "' has no \"Fonts\" object";
+         return result;
+     }

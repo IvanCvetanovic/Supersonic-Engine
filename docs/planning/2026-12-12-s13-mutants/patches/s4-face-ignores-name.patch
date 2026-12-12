@@ -1,0 +1,13 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -61,8 +61,8 @@
+ // The face a component names (core/UIFonts.hpp), or `fallback` (the ImGui default font) when it names none, or names one that is not built. The empty name
+ // answers at once without looking anything up, so a scene that names no font draws and measures with exactly the font it always did.
+ ImFont* faceOr(const std::string& name, ImFont* fallback) {
+-    ImFont* named = UIFonts::Resolve(name);
+-    return named != nullptr ? named : fallback;
++    (void)name;
++    return fallback;
+ }
+ 
+ // The rectangle the layout pass assigned, or the one the element places for

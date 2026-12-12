@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -798,7 +798,7 @@
+         const std::string before = field.text.substr(
+             0, static_cast<size_t>(std::max(0, field.caret)));
+         const float caretX = origin.x +
+-            face->CalcTextSizeA(size, FLT_MAX, 0.0f, before.c_str()).x;
++            font->CalcTextSizeA(size, FLT_MAX, 0.0f, before.c_str()).x;
+ 
+         // Blinking on the wall clock rather than on a frame counter, so it
+         // keeps time when the frame rate does not - and it stays lit for the

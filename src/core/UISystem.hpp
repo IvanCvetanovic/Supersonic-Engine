@@ -59,6 +59,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 //
 // `scale` is UICanvas::ScaleOf(registry, gameRect) and nothing else (S13): the registry's UIScaleSettings decide it, and the input pass reads it from the same
 // call. A caller that hands in another number lays out a HUD that the input pass cannot hit.
+//
+// **THE ANSWER IS A VIEW AND NEVER ENTERS THE TICK (S13, ARCHITECTURE.md 10d).** Every number this returns is a float made from a font atlas, the window's size, the display's
+// scaling and the C library, and none of them is the same on two machines. A game's C++ (a layer's OnUpdate, a script) must not read a rectangle from here, nor a measured
+// width from UIText, to decide anything the simulation does: the tick, the state hash and the replay checkpoints rest on the tick being the same on every machine and every
+// window shape. Place a marker or a tooltip in the DRAW pass from this answer; make a decision in the tick from the world's own state, which is the same everywhere.
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale);
 

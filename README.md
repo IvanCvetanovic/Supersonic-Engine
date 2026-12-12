@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-84%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-85%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -458,6 +458,8 @@ MainScene, TimeStutter, RandomWalk and SignalDemo are reproduced by it exactly a
 [AGENTS.md](AGENTS.md#running-with-no-window-device-or-audio-at-all---headless) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 
+**UI fonts.** The engine ships one ImGui font; a game that shows Arabic or Japanese names faces in a table (`{"Fonts": {"body": ["fonts/Latin.ttf", "fonts/Japanese.ttf"]}}`, file paths relative to the table's own folder, each later file filling in the code points the ones before it lack) and a label, button or text field names one in its `font`. The table is read from `--fonts <path>` (one run), else the manifest's `"Fonts"` key, else `assets/fonts/fonts.json` when that file exists; a packaged game carries it and its faces (`assets/fonts` is packaged, and a table or face outside `assets/` fails the package), and one whose face file is missing stops at startup naming the file. No table and no `font` is what it was. The contract is in [ARCHITECTURE.md](ARCHITECTURE.md) section 10.
+
 ### Building a game against the engine
 
 A game lives in its own repository and builds the engine as a subproject — a
@@ -562,7 +564,7 @@ assets/
 plugins/       Hot-reloadable C++ gameplay scripts
 platform/      Android and Apple target scaffolding
 tests/         Pure-logic regression suites
-tools/         check.sh, CI's checks run locally; fixtures.py, md5 baselines of the fixture scenes keyed by GPU; speed.py, the four speed scenes counted exactly and timed per machine (bench/ holds the benchmarks, speed_bench among them); verify-replay.sh and .ps1, which prove a corrupted replay checkpoint is caught (and, with `--headless` / `-Headless`, through `SupersonicHeadless`); verify-sim-corpus.sh, the simulation corpus (HU17) held to the unmodified app's traces and, since `modes`, the windowed run to the headless one; verify-headless-link.sh, -two-process.sh and -exit-table.sh and verify-startup-paths.sh, the gates of `tools/check.sh headless` and `frames`
+tools/         check.sh, CI's checks run locally; fixtures.py, md5 baselines of the fixture scenes keyed by GPU; speed.py, the four speed scenes counted exactly and timed per machine (bench/ holds the benchmarks, speed_bench among them); verify-replay.sh and .ps1, which prove a corrupted replay checkpoint is caught (and, with `--headless` / `-Headless`, through `SupersonicHeadless`); verify-sim-corpus.sh, the simulation corpus (HU17) held to the unmodified app's traces and, since `modes`, the windowed run to the headless one; verify-headless-link.sh, -two-process.sh and -exit-table.sh and verify-startup-paths.sh and verify-ui-fonts.sh, the gates of `tools/check.sh headless` and `frames`
 docs/          Screenshots, and the planning records under docs/planning/
 cmake/         The suite rule and harness a game builds against, the Vulkan import library
 .github/       CI: manual-dispatch only (Actions -> CI -> Run workflow)
@@ -595,7 +597,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Eighty-four suites, each a plain executable with no test framework behind it —
+Eighty-five suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -732,6 +734,7 @@ verified by a screenshot of geometry it never touched.
 | `test_detmath` | The simulation's transcendental functions against a golden table any conforming platform must reproduce bit for bit |
 | `test_draworder` | Explicit draw order for surfaces depth cannot separate: that a scene setting no key records in exactly the order it always did, and one that does is re-ordered by it |
 | `test_uilayer` | When the HUD is drawn rather than where: the order the coloured rectangles appear in ImGui's vertex buffer, with no device. And the screen overlay placed on the window (`renderer/WindowOverlay.hpp`): the renderer's callback, carrying a copy of its call, right after the picture's image and the backend's reset right after it, found after `Render` and only where placed, a later window's list after the game view's, and nothing placed where the backend offers no reset |
+| `test_uitext` | The UI's text (S13): the named font faces (`core/UIFonts.hpp`): a table read relative to its own folder and every way it can be wrong refused with its reason, faces built into an ImGui context with no backend from the fixture fonts of `tests/fixtures/ui` (a face of two files serves each script from the file that has it, the default font stays first, a new context is built afresh, a file that is not a font is said once, and the four things a font file starts with - TrueType, OpenType with CFF outlines, an old Mac TrueType and a collection - are let through while a web font and a file that starts like one and holds nothing are not), and a label, a button caption, a field and a stack row measured and drawn in the face they name |
 | `test_userdata` | Where a game writes what belongs to the player: the name sanitiser, and a per-user directory that is absolute, exists afterwards and does not collide |
 | `test_particles` | What an emitter is allowed to ask for: a scene's maxParticles is clamped to a ceiling rather than becoming a 200 GB allocation, and an ordinary emitter is left exactly as it asked. Also what an emitter THROWS: the same particles the second time it is played (the generator was a process-static that the first run advanced), whatever other emitters the scene has, at any frame rate (the k-th spawn's velocity is a stateless draw keyed by the run seed, the emitter's identity and k), the first eight pinned as float bit patterns computed in another language, that a Stop then Play restarts an emitter through the scene load in one registry, and that engine particles never touch the hash or make a random service |
 | `test_random` | The engine's random numbers, which are the same on every machine: SplitMix64 streams, their conversions (a float on the 2^-24 grid, never 1.0) and their ranges (an inclusive unbiased integer range over all of `int`, a closed float range, Fisher-Yates), pinned by golden tables that `tools/random_ref.py` generates in Python (sixteen outputs of four seeds, the stateless hash, the key of a named salted stream, every conversion at its edges, a 600,000-draw die, a thousand shuffles); and the service around them: streams independent and unaffected by creation order, a scene load (and so Stop then Play) restarts every stream from the root seed, a per-entity stream keyed by the entity's stable id (its slot when it has none, never its handle), a claimed seed that yields to a pinned one, is a no-op after the first draw and is kept apart from the root a game derives from it, a pin or a scene with no `Simulation` block that drops every stream, `Range` at its highest draw never past `hi`, the shipped `RandomWalk.scene` re-saving to its own bytes, and the bytes a save-game keeps |

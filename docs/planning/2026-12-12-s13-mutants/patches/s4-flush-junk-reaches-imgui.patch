@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -201,7 +201,6 @@
+                     SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': '" << path << "' is not a font file"
+                                                     << (primary != nullptr ? "; the face is built without it." : ".") << std::endl;
+                 }
+-                continue;
+             }
+             // Handed to the atlas, which owns and frees it (FontDataOwnedByAtlas), so it is made by ImGui's own allocator.
+             void* memory = ImGui::MemAlloc(bytes.size());

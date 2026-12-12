@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -784,7 +784,7 @@
+         if (!shown.empty()) {
+             draw->PushClipRect(ImVec2(rect.min.x + padding * 0.5f, rect.min.y),
+                                ImVec2(rect.max.x - padding * 0.5f, rect.max.y), true);
+-            draw->AddText(face, size, origin,
++            draw->AddText(font, size, origin,
+                           toColor(empty ? field.placeholderColor : field.textColor),
+                           shown.c_str());
+             draw->PopClipRect();

@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -142,7 +142,6 @@
+             result.message = "the font table '" + path + "' face '" + name + "' is not a non-empty list of file names";
+             return result;
+         }
+-        Define(name, files);   // cannot be refused: the name and every file name were checked above
+         ++result.faces;
+     }
+     result.ok = true;

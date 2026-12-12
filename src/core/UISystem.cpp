@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/UISystem.hpp"
+#include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
 #include "core/UIImageFiles.hpp"
@@ -55,6 +56,13 @@ std::vector<int32_t> layersPresent(const entt::registry& registry) {
     std::sort(layers.begin(), layers.end());
     layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
     return layers;
+}
+
+// The face a component names (core/UIFonts.hpp), or `fallback` (the ImGui default font) when it names none, or names one that is not built. The empty name
+// answers at once without looking anything up, so a scene that names no font draws and measures with exactly the font it always did.
+ImFont* faceOr(const std::string& name, ImFont* fallback) {
+    ImFont* named = UIFonts::Resolve(name);
+    return named != nullptr ? named : fallback;
 }
 
 // The rectangle the layout pass assigned, or the one the element places for
@@ -303,8 +311,8 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
             const ImVec2 measured =
-                font->CalcTextSizeA(text->fontSize * scale, FLT_MAX, text->wrapWidth * scale,
-                                    text->text.c_str());
+                faceOr(text->font, font)->CalcTextSizeA(text->fontSize * scale, FLT_MAX, text->wrapWidth * scale,
+                                                         text->text.c_str());
             out = glm::vec2(measured.x, measured.y) / scale;
             return true;
         }
@@ -723,7 +731,8 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         if (!button.label.empty()) {
             const float size = button.fontSize * scale;
             if (size >= 1.0f) {
-                const ImVec2 measured = font->CalcTextSizeA(size, FLT_MAX, 0.0f,
+                ImFont* face = faceOr(button.font, font);
+                const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f,
                                                             button.label.c_str());
                 // Centred on the button rather than placed by anchor: a label
                 // is part of the button, not an element in its own right.
@@ -734,7 +743,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                 glm::vec4 textColor = button.textColor;
                 if (!button.enabled) textColor.a *= 0.45f;
 
-                draw->AddText(font, size, origin, toColor(textColor), button.label.c_str());
+                draw->AddText(face, size, origin, toColor(textColor), button.label.c_str());
             }
         }
     }
@@ -767,14 +776,15 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const std::string& shown = empty ? field.placeholder : field.text;
 
         const float padding = 10.0f * scale;
-        const ImVec2 measured = font->CalcTextSizeA(size, FLT_MAX, 0.0f, shown.c_str());
+        ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
+        const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, shown.c_str());
         const float baseline = (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f;
         const ImVec2 origin(rect.min.x + padding, baseline);
 
         if (!shown.empty()) {
             draw->PushClipRect(ImVec2(rect.min.x + padding * 0.5f, rect.min.y),
                                ImVec2(rect.max.x - padding * 0.5f, rect.max.y), true);
-            draw->AddText(font, size, origin,
+            draw->AddText(face, size, origin,
                           toColor(empty ? field.placeholderColor : field.textColor),
                           shown.c_str());
             draw->PopClipRect();
@@ -788,7 +798,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const std::string before = field.text.substr(
             0, static_cast<size_t>(std::max(0, field.caret)));
         const float caretX = origin.x +
-            font->CalcTextSizeA(size, FLT_MAX, 0.0f, before.c_str()).x;
+            face->CalcTextSizeA(size, FLT_MAX, 0.0f, before.c_str()).x;
 
         // Blinking on the wall clock rather than on a frame counter, so it
         // keeps time when the frame rate does not - and it stays lit for the
@@ -818,7 +828,8 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // different word on every display, which is the bug the whole authored-
         // units convention exists to prevent.
         const float wrap = text.wrapWidth * scale;
-        const ImVec2 measured = font->CalcTextSizeA(size, FLT_MAX, wrap, text.text.c_str());
+        ImFont* face = faceOr(text.font, font);
+        const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, wrap, text.text.c_str());
 
         UIRect rect;
         if (text.worldSpace) {
@@ -858,7 +869,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             // the shadow stays proportional at every resolution. White text
             // over a bright sky is unreadable without it.
             const float drop = std::max(1.0f, size * 0.06f);
-            draw->AddText(font, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
+            draw->AddText(face, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
                           IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)),
                           text.text.c_str(), nullptr, wrap);
         }
@@ -868,7 +879,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // wrapped where the measurement did not would overflow the box the
         // stack reserved for it, and a shadow that wrapped differently from
         // its own glyphs would read as two overlapping paragraphs.
-        draw->AddText(font, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
+        draw->AddText(face, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
                       nullptr, wrap);
     }
 

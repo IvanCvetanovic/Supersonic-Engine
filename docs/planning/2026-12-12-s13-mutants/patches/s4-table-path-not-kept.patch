@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -119,7 +119,6 @@
+         return result;
+     }
+ 
+-    tablePath() = path;
+     const fs::path folder = fs::path(path).parent_path();
+     for (const auto& [name, list] : root["Fonts"].AsObject()) {
+         if (name.empty()) {

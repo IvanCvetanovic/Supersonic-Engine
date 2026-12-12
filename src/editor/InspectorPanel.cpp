@@ -29,6 +29,7 @@
 #include "core/ConvexHullCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
+#include "core/UIFonts.hpp"
 #include "core/MovingPlatformSystem.hpp"
 #include "core/TerrainGenerator.hpp"
 
@@ -459,6 +460,28 @@ bool drawAnchorCombo(const char* label, UIAnchor& anchor) {
         return true;
     }
     return false;
+}
+
+// The face a UI label, button or field is drawn in (core/UIFonts.hpp): "(default)" is the empty name, and a name the table does not define is kept and shown
+// as such rather than silently rewritten, because the scene may be authored against a table this run was not given (--fonts, or a game's manifest).
+bool drawFontCombo(const char* label, std::string& font) {
+    const bool unknown = !font.empty() && !UIFonts::Has(font);
+    const std::string preview = font.empty() ? std::string("(default)") : (unknown ? font + " (not defined)" : font);
+    bool changed = false;
+    if (ImGui::BeginCombo(label, preview.c_str())) {
+        if (ImGui::Selectable("(default)", font.empty())) {
+            font.clear();
+            changed = true;
+        }
+        for (const std::string& name : UIFonts::Names()) {
+            if (ImGui::Selectable(name.c_str(), font == name)) {
+                font = name;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
 }
 
 } // namespace
@@ -2103,6 +2126,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             drawAnchorCombo("Anchor", text.anchor);
             ImGui::DragFloat2("Offset", glm::value_ptr(text.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat("Font Size", &text.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font", text.font);
             ImGui::ColorEdit4("Text Color", glm::value_ptr(text.color));
             ImGui::DragFloat("Wrap Width", &text.wrapWidth, 1.0f, 0.0f, 4000.0f);
             ImGui::TextDisabled(text.wrapWidth > 0.0f
@@ -2308,6 +2332,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat2("Offset##button", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat2("Size##button", glm::value_ptr(button.size), 1.0f, 8.0f, 4000.0f);
             ImGui::DragFloat("Font Size##button", &button.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font##button", button.font);
             ImGui::DragFloat("Corner Radius##button", &button.cornerRadius, 0.5f, 0.0f, 64.0f);
 
             ImGui::ColorEdit4("Normal", glm::value_ptr(button.color));
@@ -2352,6 +2377,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat2("Size##field", glm::value_ptr(field.size), 1.0f, 8.0f, 4000.0f);
             ImGui::DragFloat("Font Size##field", &field.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font##field", field.font);
             ImGui::DragFloat("Corner Radius##field", &field.cornerRadius, 0.5f, 0.0f, 64.0f);
             ImGui::DragInt("Max Length", &field.maxLength, 1.0f, 0, 512);
             if (ImGui::IsItemHovered()) {

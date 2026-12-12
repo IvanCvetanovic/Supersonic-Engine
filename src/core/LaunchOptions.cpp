@@ -156,6 +156,9 @@ const char* LaunchOptions::Usage() {
            "  --cursor-mode <m>  start by asking for the pointer to be normal, hidden, locked or\n"
            "                  confined (visible, fenced in the window); a request, not a pin: it holds\n"
            "                  while the window is focused and a game or script has not asked for another\n"
+           "  --fonts <path>  load this table of UI font faces ({\"Fonts\": {name: [files]}}, files\n"
+           "                  relative to the table) for this run, over the game manifest's Fonts key and\n"
+           "                  assets/fonts/fonts.json (a headless run has nothing to draw and ignores it)\n"
            "  --headless      run with no window, no device and no audio, in virtual time: --frames <n>\n"
            "                  frames of --scene, or the ticks of a --replay, then one [Headless] line\n"
            "                  (scene, step, frames, ticks, hash, result). Exits 0 (it ran, and a replay\n"
@@ -354,6 +357,9 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
         } else if (arg == "--screenshot") {
             if (!value(options.screenshotPath)) return fail("--screenshot needs a path");
             if (options.screenshotPath.empty()) return fail("--screenshot needs a path");
+        } else if (arg == "--fonts") {
+            if (!value(options.fontTable)) return fail("--fonts needs a path");
+            if (options.fontTable.empty()) return fail("--fonts needs a path");
         } else if (arg == "--screenshot-ui") {
             if (!value(options.screenshotUiPath)) return fail("--screenshot-ui needs a path");
             if (options.screenshotUiPath.empty()) return fail("--screenshot-ui needs a path");

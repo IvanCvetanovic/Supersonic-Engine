@@ -1,0 +1,11 @@
+--- a/src/core/GameRuntime.cpp
++++ b/src/core/GameRuntime.cpp
+@@ -122,7 +122,7 @@
+ 
+ std::string ResolveFontTable(const GameManifest& manifest, const std::string& optionPath, const std::string& gameFolder,
+                              const std::function<bool(const std::string&)>& exists) {
+-    if (!optionPath.empty()) return optionPath;
++    if (!optionPath.empty() && manifest.fontTable.empty()) return optionPath;
+     if (!manifest.fontTable.empty()) {
+         if (!gameFolder.empty()) {
+             const std::string beside = (std::filesystem::path(gameFolder) / manifest.fontTable).generic_string();

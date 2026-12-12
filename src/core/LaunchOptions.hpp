@@ -185,6 +185,10 @@ struct LaunchOptions {
     bool cursorModeGiven = false;
     CursorMode cursorMode{};
 
+    // --fonts <path>: the table of UI font faces this run loads (core/UIFonts.hpp), for one run: it wins over the game manifest's `Fonts` key and over
+    // assets/fonts/fonts.json (GameRuntime::ResolveFontTable). Empty is not given. A headless run draws nothing, so it has no font to load and ignores it.
+    std::string fontTable;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

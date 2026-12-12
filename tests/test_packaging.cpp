@@ -17,6 +17,7 @@
 
 #include "editor/GamePackager.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/UIFonts.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <filesystem>
@@ -321,6 +322,94 @@ static void testAPackagedGameShipsAssetIdentities() {
     cleanup();
 }
 
+// The UI fonts a game was authored with must travel with it (S13). A packaged game that started without its faces would draw every label in the default font and the
+// folder would look right to anyone who had never seen the original, so the packager copies the table the editor loaded and every face it names, names the table in
+// the manifest when it is not at the conventional path, and refuses to say it succeeded when a face is somewhere it cannot copy from.
+// A scratch PROJECT: the packager reads `assets/` relative to the working directory, so the case moves there and back (and puts back the editor's own table).
+static void testAPackagedGameCarriesItsFonts() {
+    cleanup();
+    struct Back {
+        fs::path was = fs::current_path();
+        ~Back() {
+            std::error_code ec;
+            fs::current_path(was, ec);
+            UIFonts::Reset();
+        }
+    } back;
+
+    const fs::path project = scratchRoot() / "project";
+    std::error_code ec;
+    fs::create_directories(project / "assets" / "fonts", ec);
+    fs::create_directories(project / "assets" / "ui", ec);
+    fs::create_directories(project / "elsewhere", ec);
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    write(project / "assets" / "fonts" / "Body.ttf", "body-face");
+    write(project / "assets" / "fonts" / "Fallback.ttf", "fallback-face");
+    write(project / "assets" / "ui" / "Odd.ttf", "face-in-another-folder-of-assets");
+    write(project / "elsewhere" / "Loose.ttf", "face-outside-assets");
+    fs::current_path(project, ec);
+    CHECK_MSG(!ec, "the scratch project is entered");
+
+    const auto package = [&](const std::string& name) { return GamePackager::PackageStandaloneGame((scratchRoot() / name).string(), "assets/scenes/MainScene.scene"); };
+    const auto manifestOf = [&](const std::string& name) { return readFile(scratchRoot() / name / GameRuntime::kManifestFilename); };
+
+    // No table loaded: nothing about fonts anywhere, and the manifest is the one it always was.
+    UIFonts::Reset();
+    const auto none = package("NoFonts");
+    CHECK_MSG(none.ok, none.message);
+    CHECK_MSG(manifestOf("NoFonts").find("\"Fonts\":") == std::string::npos && !fs::exists(scratchRoot() / "NoFonts" / "assets" / "fonts" / "fonts.json"),
+              "a project with no table ships none, and its manifest has no Fonts key");
+    CHECK_MSG(readFile(scratchRoot() / "NoFonts" / "assets" / "fonts" / "Body.ttf") == "body-face",
+              "but a font file lying in assets/fonts that no table names is carried with the assets, as every other asset folder is");
+
+    // A table at the conventional path: shipped by the copy of assets/fonts, and the manifest says nothing (the runtime finds it there).
+    write(project / "assets" / "fonts" / "fonts.json", "{\"Fonts\": {\"body\": [\"Body.ttf\", \"Fallback.ttf\"]}}");
+    UIFonts::Reset();
+    CHECK_MSG(UIFonts::LoadTable("assets/fonts/fonts.json").ok, "the table loads");
+    const auto conventional = package("Conventional");
+    CHECK_MSG(conventional.ok, conventional.message);
+    const fs::path shipped = scratchRoot() / "Conventional" / "assets" / "fonts";
+    CHECK_MSG(fs::exists(shipped / "fonts.json") && readFile(shipped / "Body.ttf") == "body-face" && readFile(shipped / "Fallback.ttf") == "fallback-face",
+              "the table and both faces are in the packaged assets");
+    CHECK_MSG(manifestOf("Conventional").find("\"Fonts\":") == std::string::npos, "and the manifest needs no key for the conventional path");
+
+    // A table somewhere else under assets/, naming a face in yet another folder of assets/: all three are copied, and the manifest names the table.
+    write(project / "assets" / "ui" / "ui_fonts.json", "{\"Fonts\": {\"title\": [\"Odd.ttf\"]}}");
+    UIFonts::Reset();
+    CHECK_MSG(UIFonts::LoadTable("assets/ui/ui_fonts.json").ok, "that table loads");
+    const auto elsewhere = package("Elsewhere");
+    CHECK_MSG(elsewhere.ok, elsewhere.message);
+    CHECK_MSG(fs::exists(scratchRoot() / "Elsewhere" / "assets" / "ui" / "ui_fonts.json") && readFile(scratchRoot() / "Elsewhere" / "assets" / "ui" / "Odd.ttf") == "face-in-another-folder-of-assets",
+              "the table and its face are copied from where they are");
+    CHECK_MSG(manifestOf("Elsewhere").find("\"Fonts\": \"assets/ui/ui_fonts.json\"") != std::string::npos, "and the manifest names the table: " + manifestOf("Elsewhere"));
+    const GameManifest reread = GameRuntime::Parse(manifestOf("Elsewhere"));
+    CHECK_MSG(reread.fontTable == "assets/ui/ui_fonts.json", "which the runtime reads back");
+
+    // A face outside assets/ cannot be shipped: the package says so and does not call itself a success, because the game would start without it.
+    write(project / "assets" / "ui" / "loose_fonts.json", "{\"Fonts\": {\"title\": [\"../../elsewhere/Loose.ttf\"]}}");
+    UIFonts::Reset();
+    CHECK_MSG(UIFonts::LoadTable("assets/ui/loose_fonts.json").ok, "a table naming a face outside assets/ loads");
+    const auto loose = package("Loose");
+    CHECK_MSG(!loose.ok && loose.message.find("Loose.ttf") != std::string::npos, "its package fails and names the face: " + loose.message);
+
+    // And a table that is itself outside assets/ (a --fonts for one run) is not shipped either.
+    write(project / "elsewhere" / "table.json", "{\"Fonts\": {\"title\": [\"Loose.ttf\"]}}");
+    UIFonts::Reset();
+    CHECK_MSG(UIFonts::LoadTable("elsewhere/table.json").ok, "a table outside assets/ loads");
+    const auto outside = package("Outside");
+    CHECK_MSG(!outside.ok && outside.message.find("table.json") != std::string::npos, "its package fails and names the table: " + outside.message);
+
+    // A face the table names under assets/ that is not there is not a success either: the package would start without it.
+    write(project / "assets" / "ui" / "missing_fonts.json", "{\"Fonts\": {\"title\": [\"Absent.ttf\"]}}");
+    UIFonts::Reset();
+    CHECK_MSG(UIFonts::LoadTable("assets/ui/missing_fonts.json").ok, "a table naming a face that is not there loads (the loader reads no font)");
+    const auto missing = package("Missing");
+    CHECK_MSG(!missing.ok && missing.message.find("Absent.ttf") != std::string::npos, "its package fails and names the face: " + missing.message);
+
+    fs::current_path(back.was, ec);
+    cleanup();
+}
+
 // The packaged folder has to be one the RUNTIME will recognise.
 //
 // A game anchors its working directory to its own folder so it survives being
@@ -365,6 +454,7 @@ static void testAPackagedFolderIsOneTheRuntimeWillAnchorTo() {
 }
 
 static void runTests() {
+    testAPackagedGameCarriesItsFonts();
     testAPackagedFolderIsOneTheRuntimeWillAnchorTo();
     testTheManifestNamesTheSceneItWasGiven();
     testAPackagedGameShipsAssetIdentities();

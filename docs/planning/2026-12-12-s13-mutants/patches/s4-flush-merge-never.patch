@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -208,7 +208,7 @@
+             std::memcpy(memory, bytes.data(), bytes.size());
+             ImFontConfig config;
+             config.FontDataOwnedByAtlas = true;
+-            config.MergeMode = primary != nullptr;   // later files go under the first: ImGui falls back file by file for a code point
++            config.MergeMode = false;   // later files go under the first: ImGui falls back file by file for a code point
+             std::snprintf(config.Name, sizeof(config.Name), "%s", (name + ":" + fs::path(path).filename().string()).c_str());
+             ImFont* added = io.Fonts->AddFontFromMemoryTTF(memory, static_cast<int>(bytes.size()), 0.0f, &config);
+             if (added == nullptr) {

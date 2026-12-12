@@ -69,6 +69,7 @@ GameManifest Parse(const std::string& text) {
     }
 
     manifest.fullscreen = root["Fullscreen"].AsBool(false);
+    manifest.fontTable = root["Fonts"].AsString("");
 
     return manifest;
 }
@@ -93,6 +94,11 @@ std::string Serialize(const GameManifest& manifest) {
         out << ",\n  \"Fullscreen\": true";
     }
 
+    // The same: only a game that ships a font table somewhere other than the convention says so.
+    if (!manifest.fontTable.empty()) {
+        out << ",\n  \"Fonts\": \"" << Json::Escape(manifest.fontTable) << "\"";
+    }
+
     out << "\n}\n";
     return out.str();
 }
@@ -112,6 +118,21 @@ void ResolveWindowSize(const GameManifest& manifest, uint32_t optionWidth,
         outWidth = optionWidth;
         outHeight = optionHeight;
     }
+}
+
+std::string ResolveFontTable(const GameManifest& manifest, const std::string& optionPath, const std::string& gameFolder,
+                             const std::function<bool(const std::string&)>& exists) {
+    if (!optionPath.empty()) return optionPath;
+    if (!manifest.fontTable.empty()) {
+        if (!gameFolder.empty()) {
+            const std::string beside = (std::filesystem::path(gameFolder) / manifest.fontTable).generic_string();
+            if (exists && exists(beside)) return beside;
+        }
+        return manifest.fontTable;
+    }
+    const std::string convention = "assets/fonts/fonts.json";
+    if (exists && exists(convention)) return convention;
+    return std::string();
 }
 
 uint32_t ResolveVulkanMinor(const GameManifest& manifest) {

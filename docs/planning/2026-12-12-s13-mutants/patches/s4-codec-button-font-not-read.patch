@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1359,7 +1359,6 @@
+         button.offset = readVec2(b["Offset"], button.offset);
+         button.size = readVec2(b["Size"], button.size);
+         button.fontSize = b["FontSize"].AsFloat(28.0f);
+-        button.font = b["Font"].AsString("");
+         button.cornerRadius = b["CornerRadius"].AsFloat(10.0f);
+         button.color = readVec4(b["Color"], button.color);
+         button.hoverColor = readVec4(b["HoverColor"], button.hoverColor);

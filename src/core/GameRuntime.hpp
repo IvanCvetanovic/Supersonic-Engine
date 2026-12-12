@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "core/DynamicResolution.hpp"
@@ -56,6 +57,12 @@ struct GameManifest {
     // it once running. False is what every manifest written before this says
     // by having no such key.
     bool fullscreen{false};
+
+    // The table of UI font faces this game ships (core/UIFonts.hpp), as a path relative to the game folder: {"Fonts": {"body": ["A.ttf", "B.ttf"]}}. Empty,
+    // the default and what every manifest written before this says by having no such key, means "by convention": assets/fonts/fonts.json if that file is
+    // there, and no table (the ImGui default font for every label) if it is not. Read from and written to game.manifest's "Fonts" key, which is written only
+    // when this is set, so every existing manifest serialises byte for byte as before. `--fonts <path>` is the same for one run and wins over it.
+    std::string fontTable;
 
     // Opt-in, for a game whose window should match whatever monitor it opens
     // on: a fraction in (0, 1] opens a windowed start fitted to the monitor
@@ -244,6 +251,15 @@ void ResolveWindowSize(const GameManifest& manifest, uint32_t optionWidth,
 // answer SupersonicApp reaches is ResolveStartWindow's, below: a caller that
 // needs to agree with the window the engine really opened asks that instead.
 bool ResolveFullscreen(const GameManifest& manifest, bool optionFullscreen, bool optionWindowed);
+
+// Which table of UI fonts (core/UIFonts.hpp) a run loads, the first of: `--fonts <path>` (for one run: how a capture or a test points at a table of its
+// own), the manifest's `Fonts` key (relative to the game folder, the one a packaged game says), and assets/fonts/fonts.json when that file exists (the
+// convention, so a project that follows it needs to say nothing). Empty when none applies. `exists` answers whether a file is there, so the rule is held
+// without a file system: SupersonicApp passes the real one. A path from the command line is used as given; the manifest's is looked for in `gameFolder`
+// first (beside the executable, where a packaged game's table is) and as written otherwise. A command-line or manifest path that does not exist is still
+// returned (the load reports it by name; a fallback to the convention would hide a typo).
+std::string ResolveFontTable(const GameManifest& manifest, const std::string& optionPath, const std::string& gameFolder,
+                             const std::function<bool(const std::string&)>& exists);
 
 // How the window starts, decided before the device and the first swapchain.
 struct StartWindow {

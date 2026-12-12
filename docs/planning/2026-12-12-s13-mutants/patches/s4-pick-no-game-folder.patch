@@ -1,0 +1,11 @@
+--- a/src/core/GameRuntime.cpp
++++ b/src/core/GameRuntime.cpp
+@@ -124,7 +124,7 @@
+                              const std::function<bool(const std::string&)>& exists) {
+     if (!optionPath.empty()) return optionPath;
+     if (!manifest.fontTable.empty()) {
+-        if (!gameFolder.empty()) {
++        if (false) {
+             const std::string beside = (std::filesystem::path(gameFolder) / manifest.fontTable).generic_string();
+             if (exists && exists(beside)) return beside;
+         }
