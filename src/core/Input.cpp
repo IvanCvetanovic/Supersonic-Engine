@@ -1,6 +1,7 @@
 #include "core/Input.hpp"
 
 #include "core/DetMath.hpp"
+#include "core/InputMap.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -454,6 +455,110 @@ void Input::SetStickProcessing(Stick stick, const StickProcessing& processing) {
 }
 
 StickProcessing Input::GetStickProcessing(Stick stick) { return g_sticks[stick == Stick::Left ? 0 : 1]; }
+
+namespace {
+
+// Whether a source is one the live tables can hold and the file format can say: a source of the right kind for
+// the list it is in, with every number in the range its reader guards. ApplyMap refuses the rest one by one (a
+// hand-built map is not trusted any more than a parsed one) and CurrentMap leaves them out (a Bind* call made
+// with an out-of-range key kept a source that reads nothing, which a file cannot say).
+bool sourceIsBindable(const InputSource& source, bool forAxis) {
+    if (!slotInRange(source.pad)) return false;
+    const bool finite = std::isfinite(source.value);
+    switch (source.kind) {
+        case InputSource::Kind::Key: return !forAxis && keyInRange(source.a);
+        case InputSource::Kind::MouseButton: return !forAxis && source.a >= 0 && source.a < MouseButton::Count;
+        case InputSource::Kind::PadButton: return !forAxis && source.a >= 0 && source.a < Pad::ButtonCount;
+        case InputSource::Kind::PadAxis:
+            if (source.a < 0 || source.a >= Pad::AxisCount || !finite) return false;
+            return forAxis ? std::fabs(source.value) <= 16.0f : (source.value != 0.0f && std::fabs(source.value) <= 1.0f);
+        case InputSource::Kind::KeyPair:
+            return forAxis && (source.a < 0 || keyInRange(source.a)) && (source.b < 0 || keyInRange(source.b)) &&
+                   (source.a >= 0 || source.b >= 0);
+        case InputSource::Kind::PadButtonPair:
+            return forAxis && source.a < Pad::ButtonCount && source.b < Pad::ButtonCount && (source.a >= 0 || source.b >= 0);
+    }
+    return false;
+}
+
+// A list of names and their sources, taken from a map: the unbindable sources dropped, an action's PadAxis
+// threshold brought to one the reader treats the same as the file says, a name that is empty skipped, and two
+// entries of one name merged in file order.
+void adoptBindings(const std::vector<InputBinding>& from, bool forAxis, std::unordered_map<std::string, SourceList>& table,
+                   std::vector<std::string>& names) {
+    for (const InputBinding& binding : from) {
+        if (binding.name.empty()) continue;
+        SourceList& list = listFor(table, names, binding.name);
+        for (InputSource source : binding.sources) {
+            // The threshold of an action's pad axis reads as BindActionPadAxis reads it: nothing, 0 and NaN are 0.5.
+            if (!forAxis && source.kind == InputSource::Kind::PadAxis) source.value = sanitisedThreshold(source.value);
+            if (!sourceIsBindable(source, forAxis)) continue;
+            list.push_back(source);
+        }
+    }
+}
+
+// What the current bindings of one kind say, in binding order, as map entries.
+std::vector<InputBinding> bindingsOf(const std::unordered_map<std::string, SourceList>& table,
+                                     const std::vector<std::string>& names, bool forAxis) {
+    std::vector<InputBinding> out;
+    out.reserve(names.size());
+    for (const std::string& name : names) {
+        InputBinding binding;
+        binding.name = name;
+        const auto it = table.find(name);
+        if (it != table.end()) {
+            for (const InputSource& source : it->second) {
+                if (sourceIsBindable(source, forAxis)) binding.sources.push_back(source);
+            }
+        }
+        out.push_back(std::move(binding));
+    }
+    return out;
+}
+
+} // namespace
+
+bool Input::ApplyMap(const InputMap& map) {
+    // A replay is feeding the actions from a recording: swapping the tables under it would answer the rest of
+    // the run from controls the recording was not made with. Nothing is changed.
+    if (g_replayingTick) return false;
+
+    std::unordered_map<std::string, SourceList> actions;
+    std::unordered_map<std::string, SourceList> axes;
+    std::vector<std::string> actionNames;
+    std::vector<std::string> axisNames;
+    adoptBindings(map.actions, false, actions, actionNames);
+    adoptBindings(map.axes, true, axes, axisNames);
+
+    g_actions = std::move(actions);
+    g_axes = std::move(axes);
+    g_actionNames = std::move(actionNames);
+    g_axisNames = std::move(axisNames);
+    g_sticks[0] = sanitised(map.sticks[0]);
+    g_sticks[1] = sanitised(map.sticks[1]);
+
+    // An action that is no longer there has no state: its held flag, its edges and its latches go, so a name that
+    // comes back later does not report a press from before.
+    const auto gone = [](const auto& entry) { return g_actions.find(entry.first) == g_actions.end(); };
+    std::erase_if(g_actionCurrent, gone);
+    std::erase_if(g_actionPrevious, gone);
+    const auto goneName = [](const std::string& name) { return g_actions.find(name) == g_actions.end(); };
+    std::erase_if(g_pendingPress, goneName);
+    std::erase_if(g_pendingRelease, goneName);
+    std::erase_if(g_tickPress, goneName);
+    std::erase_if(g_tickRelease, goneName);
+    return true;
+}
+
+InputMap Input::CurrentMap() {
+    InputMap map;
+    map.actions = bindingsOf(g_actions, g_actionNames, false);
+    map.axes = bindingsOf(g_axes, g_axisNames, true);
+    map.sticks[0] = g_sticks[0];
+    map.sticks[1] = g_sticks[1];
+    return map;
+}
 
 void Input::LoadDefaultBindings() {
     ClearBindings();

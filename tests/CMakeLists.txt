@@ -71,6 +71,10 @@ add_engine_test(test_frustum)
 add_engine_test(test_input)
 # The four pad slots (S12): the rule that keeps player 2 player 2 when player 1 puts the pad down, and the hidden run's empty list.
 add_engine_test(test_pads)
+# The input map asset (S12): the .inputmap file's reader, writer and limits, Input::ApplyMap and CurrentMap, the player's overrides,
+# and the shipped default map held equal to the default bindings. WORKING_DIRECTORY: it reads assets/input/default.inputmap.
+add_engine_test(test_inputmap)
+set_tests_properties(test_inputmap PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_spotlight)
 add_engine_test(test_lightselection)
 add_engine_test(test_clustergrid)

@@ -1,0 +1,659 @@
+// The input map (S12 stage B): the engine's bindings as a file.
+//
+// An InputMap is the list of sources the Bind* calls build, written down: parsed from JSON that may be hand-edited
+// or hostile, applied as the live bindings without wiping the input state, and read back. What this suite holds:
+//   - the names (core/InputNames.hpp) are a bijection with the codes they name, and an unknown one is an error;
+//   - a valid map parses, a bad one is refused with the path of the first bad element, and a refused parse leaves
+//     the destination exactly as it was;
+//   - Serialize is a fixed point (Serialize(Parse(x)) written again is the same bytes) and numbers survive it as the
+//     same floats;
+//   - assets/input/default.inputmap is the default bindings, byte for byte what Serialize makes of them, so the file
+//     cannot drift from LoadDefaultBindings;
+//   - ApplyMap swaps the tables without the wipe ClearBindings does (a held key makes no phantom edge, a removed name is
+//     gone) and is refused while a tick is replayed;
+//   - the startup rule: a manifest's map is applied, one that cannot be read leaves the defaults, a packaged game that
+//     names none gets none.
+// WORKING_DIRECTORY is the repository root: it reads assets/input/default.inputmap.
+
+#include "TestHarness.hpp"
+#include "core/Input.hpp"
+#include "core/InputMap.hpp"
+#include "core/InputNames.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+
+namespace {
+
+void frame(const RawInputState& state) { Input::Update(state); }
+
+void reset() {
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::SetTextCaptureActive(false);
+    frame(RawInputState{});
+    frame(RawInputState{});
+}
+
+RawInputState withKey(int key) {
+    RawInputState state{};
+    state.keys[key] = true;
+    return state;
+}
+
+bool sameBits(float a, float b) {
+    std::uint32_t x = 0, y = 0;
+    std::memcpy(&x, &a, sizeof x);
+    std::memcpy(&y, &b, sizeof y);
+    return x == y;
+}
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+std::string readFile(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+// A small map that uses one of every source kind.
+const char* kSampleMap = R"({
+  "Version": 1,
+  "Sticks": {
+    "Left": { "Shape": "Radial", "Deadzone": 0.25, "Saturation": 0.9, "Exponent": 2 },
+    "Right": { "Deadzone": 0.1 }
+  },
+  "Actions": [
+    { "Name": "Jump", "Sources": [
+      { "Type": "Key", "Key": "Space" },
+      { "Type": "PadButton", "Button": "A", "Pad": 0 },
+      { "Type": "MouseButton", "Button": "Right" },
+      { "Type": "PadAxis", "Axis": "RightTrigger", "Threshold": 0.75, "Pad": 1 } ] },
+    { "Name": "Back", "Sources": [ { "Type": "Key", "Key": 340 } ] },
+    { "Name": "Empty", "Sources": [] }
+  ],
+  "Axes": [
+    { "Name": "MoveX", "Sources": [
+      { "Type": "KeyPair", "Positive": "D", "Negative": "A" },
+      { "Type": "PadAxis", "Axis": "LeftX", "Scale": -1 },
+      { "Type": "PadButtonPair", "Positive": "DpadRight", "Negative": "DpadLeft", "Pad": 2 } ] }
+  ]
+})";
+
+// The text of the sample with one piece swapped, to make a bad map out of a good one.
+std::string sampleWith(const std::string& from, const std::string& to) {
+    std::string text = kSampleMap;
+    const std::size_t at = text.find(from);
+    if (at != std::string::npos) text.replace(at, from.size(), to);
+    return text;
+}
+
+} // namespace
+
+static void testTheNamesAreABijectionWithTheCodes() {
+    int named = 0;
+    for (int key = 0; key <= Key::Last; ++key) {
+        const char* name = InputNames::KeyName(key);
+        if (name == nullptr) continue;
+        ++named;
+        int back = -1;
+        CHECK_MSG(InputNames::KeyFromName(name, back) && back == key, std::string("key ") + name);
+    }
+    CHECK_MSG(named > 100, "the table names the keys the polling layer reads");
+    CHECK_MSG(InputNames::KeyName(-1) == nullptr && InputNames::KeyName(Key::Last + 1) == nullptr, "no name outside the range");
+
+    // Spot checks of the spelling, which is part of the file format.
+    const std::pair<const char*, int> spellings[] = {{"Space", Key::Space}, {"A", Key::A}, {"Num0", Key::Num0},
+                                                     {"Escape", Key::Escape}, {"LeftShift", Key::LeftShift},
+                                                     {"F11", Key::F11}, {"F25", Key::F25}, {"Keypad5", Key::Keypad5},
+                                                     {"Menu", Key::Menu}, {"PageDown", Key::PageDown}};
+    for (const auto& [name, code] : spellings) {
+        int out = -1;
+        CHECK_MSG(InputNames::KeyFromName(name, out) && out == code, name);
+    }
+
+    // Unknown words are errors, case matters, and a bare number is a key only when it is a plausible code.
+    int out = 12345;
+    CHECK(!InputNames::KeyFromName("Spcae", out));
+    CHECK(!InputNames::KeyFromName("space", out));
+    CHECK(!InputNames::KeyFromName("", out));
+    CHECK(!InputNames::KeyFromName("0x41", out));
+    CHECK(!InputNames::KeyFromName("-1", out));
+    CHECK(!InputNames::KeyFromName("31", out));
+    CHECK(!InputNames::KeyFromName("349", out));
+    CHECK(!InputNames::KeyFromName("65536", out));
+    CHECK(!InputNames::KeyFromName("6 5", out));
+    CHECK_EQ(out, 12345);   // untouched on every refusal
+    CHECK(InputNames::KeyFromName("65", out));
+    CHECK_EQ(out, 65);
+    CHECK(InputNames::KeyFromName("32", out) && out == 32);
+    CHECK(InputNames::KeyFromName("348", out) && out == 348);
+
+    // A code the table has no word for still travels as a number: 33 is no key GLFW defines.
+    CHECK(InputNames::KeyName(33) == nullptr);
+
+    for (int button = 0; button < MouseButton::Count; ++button) {
+        const char* name = InputNames::MouseButtonName(button);
+        CHECK_MSG(name != nullptr, "every mouse button the engine reads has a name");
+        int back = -1;
+        CHECK(name != nullptr && InputNames::MouseButtonFromName(name, back) && back == button);
+    }
+    for (int button = 0; button < Pad::ButtonCount; ++button) {
+        const char* name = InputNames::PadButtonName(button);
+        CHECK_MSG(name != nullptr, "every pad button has a name");
+        int back = -1;
+        CHECK(name != nullptr && InputNames::PadButtonFromName(name, back) && back == button);
+    }
+    for (int axis = 0; axis < Pad::AxisCount; ++axis) {
+        const char* name = InputNames::PadAxisName(axis);
+        CHECK_MSG(name != nullptr, "every pad axis has a name");
+        int back = -1;
+        CHECK(name != nullptr && InputNames::PadAxisFromName(name, back) && back == axis);
+    }
+    CHECK(InputNames::PadButtonName(Pad::ButtonCount) == nullptr && InputNames::PadButtonName(-1) == nullptr);
+    CHECK(InputNames::PadAxisName(Pad::AxisCount) == nullptr);
+    CHECK(InputNames::MouseButtonName(MouseButton::Count) == nullptr);
+    CHECK(!InputNames::PadButtonFromName("a", out) && !InputNames::PadAxisFromName("LeftTriggers", out));
+    CHECK(!InputNames::MouseButtonFromName("Button9", out));
+    CHECK(InputNames::PadButtonFromName("DpadLeft", out) && out == Pad::DpadLeft);
+    CHECK(InputNames::PadAxisFromName("RightTrigger", out) && out == Pad::RightTrigger);
+    CHECK(InputNames::MouseButtonFromName("Middle", out) && out == MouseButton::Middle);
+}
+
+static void testAValidMapParses() {
+    InputMap map;
+    std::string error;
+    CHECK_MSG(InputMap::Parse(kSampleMap, map, error), error);
+
+    CHECK_EQ(static_cast<int>(map.actions.size()), 3);
+    CHECK_EQ(static_cast<int>(map.axes.size()), 1);
+    if (map.actions.size() == 3 && map.axes.size() == 1) {
+        CHECK_MSG(map.actions[0].name == "Jump" && map.actions[1].name == "Back" && map.actions[2].name == "Empty", "file order is kept");
+        const std::vector<InputSource>& jump = map.actions[0].sources;
+        CHECK_EQ(static_cast<int>(jump.size()), 4);
+        if (jump.size() == 4) {
+            CHECK(jump[0].kind == InputSource::Kind::Key && jump[0].a == Key::Space && jump[0].pad == Pad::kAnyPad);
+            CHECK(jump[1].kind == InputSource::Kind::PadButton && jump[1].a == Pad::A && jump[1].pad == 0);
+            CHECK(jump[2].kind == InputSource::Kind::MouseButton && jump[2].a == MouseButton::Right);
+            CHECK(jump[3].kind == InputSource::Kind::PadAxis && jump[3].a == Pad::RightTrigger && jump[3].value == 0.75f && jump[3].pad == 1);
+        }
+        CHECK_MSG(map.actions[1].sources.size() == 1 && map.actions[1].sources[0].a == Key::LeftShift, "a bare number is a key code");
+        CHECK(map.actions[2].sources.empty());
+
+        const std::vector<InputSource>& moveX = map.axes[0].sources;
+        CHECK_EQ(static_cast<int>(moveX.size()), 3);
+        if (moveX.size() == 3) {
+            CHECK(moveX[0].kind == InputSource::Kind::KeyPair && moveX[0].a == Key::D && moveX[0].b == Key::A);
+            CHECK(moveX[1].kind == InputSource::Kind::PadAxis && moveX[1].a == Pad::LeftX && moveX[1].value == -1.0f);
+            CHECK(moveX[2].kind == InputSource::Kind::PadButtonPair && moveX[2].a == Pad::DpadRight && moveX[2].b == Pad::DpadLeft && moveX[2].pad == 2);
+        }
+    }
+    CHECK(map.sticks[0].shape == StickProcessing::Shape::Radial);
+    CHECK(map.sticks[0].deadzone == 0.25f && map.sticks[0].saturation == 0.9f && map.sticks[0].exponent == 2.0f);
+    CHECK_MSG(map.sticks[1].shape == StickProcessing::Shape::Axial && map.sticks[1].deadzone == 0.1f &&
+                  map.sticks[1].saturation == 1.0f && map.sticks[1].exponent == 1.0f,
+              "a stick that names some keys keeps the defaults of the others");
+
+    // The smallest map, and a map with nothing but a version, are maps.
+    InputMap tiny;
+    CHECK_MSG(InputMap::Parse("{}", tiny, error), error);
+    CHECK(tiny.actions.empty() && tiny.axes.empty() && tiny.sticks[0].deadzone == 0.18f);
+    CHECK(InputMap::Parse(R"({"Version": 1})", tiny, error));
+    CHECK_MSG(InputMap::Parse("\xEF\xBB\xBF{}", tiny, error), "a byte order mark is read through, as the other JSON assets are");
+}
+
+static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
+    struct Case {
+        std::string text;
+        const char* mentions;
+        const char* why;
+    };
+    const std::string deep = std::string(100, '[') + std::string(100, ']');
+    const Case cases[] = {
+        {"", "not valid JSON", "empty text"},
+        {"{", "not valid JSON", "truncated"},
+        {"[1,2]", "(root)", "a non-object root"},
+        {"3", "(root)", "a number root"},
+        {sampleWith("\"Key\": \"Space\"", "\"Key\": \"Spcae\""), "Actions[0].Sources[0].Key", "an unknown key name"},
+        {sampleWith("\"Key\": \"Space\"", "\"Key\": 7"), "Actions[0].Sources[0].Key", "a key code below the table"},
+        {sampleWith("\"Key\": \"Space\"", "\"Key\": 65.5"), "Actions[0].Sources[0].Key", "a fractional key code"},
+        {sampleWith("\"Key\": \"Space\"", "\"Key\": true"), "Actions[0].Sources[0].Key", "a key that is not a name or a number"},
+        {sampleWith("\"Pad\": 0 }", "\"Pad\": 7 }"), "Actions[0].Sources[1].Pad", "a pad slot of 7"},
+        {sampleWith("\"Pad\": 0 }", "\"Pad\": -1 }"), "Actions[0].Sources[1].Pad", "a pad slot of -1 (absent means every pad)"},
+        {sampleWith("\"Pad\": 0 }", "\"Pad\": 0.5 }"), "Actions[0].Sources[1].Pad", "a fractional pad slot"},
+        {sampleWith("\"Pad\": 0 }", "\"Pad\": \"0\" }"), "Actions[0].Sources[1].Pad", "a pad slot that is a string"},
+        {sampleWith("\"Threshold\": 0.75", "\"Threshold\": 1e999"), "Actions[0].Sources[3].Threshold", "a threshold that is not finite"},
+        {sampleWith("\"Threshold\": 0.75", "\"Threshold\": 0"), "Actions[0].Sources[3].Threshold", "a threshold of zero"},
+        {sampleWith("\"Threshold\": 0.75", "\"Threshold\": 2"), "Actions[0].Sources[3].Threshold", "a threshold past 1"},
+        {sampleWith("\"Threshold\": 0.75", "\"Threshold\": \"x\""), "Actions[0].Sources[3].Threshold", "a threshold that is a string"},
+        {sampleWith("\"Scale\": -1", "\"Scale\": 99"), "Axes[0].Sources[1].Scale", "a scale far outside 16"},
+        {sampleWith("\"Scale\": -1", "\"Threshold\": 0.5"), "Axes[0].Sources[1].Threshold", "a threshold on an axis's source"},
+        {sampleWith("\"Threshold\": 0.75", "\"Scale\": 1"), "Actions[0].Sources[3].Scale", "a scale on an action's source"},
+        {sampleWith("\"Axis\": \"RightTrigger\"", "\"Axis\": \"RightTriger\""), "Actions[0].Sources[3].Axis", "an unknown pad axis"},
+        {sampleWith("\"Button\": \"A\"", "\"Button\": \"a\""), "Actions[0].Sources[1].Button", "an unknown pad button"},
+        {sampleWith("\"Button\": \"Right\"", "\"Button\": \"Fourth\""), "Actions[0].Sources[2].Button", "an unknown mouse button"},
+        {sampleWith("\"Type\": \"KeyPair\"", "\"Type\": \"Key\""), "Axes[0].Sources[0].Type", "an action's source in an axis"},
+        {sampleWith("\"Type\": \"PadButton\"", "\"Type\": \"PadButtonPair\""), "Actions[0].Sources[1].Type", "an axis's source in an action"},
+        {sampleWith("\"Type\": \"Key\"", "\"Type\": \"Keyboard\""), "Actions[0].Sources[0].Type", "an unknown source type"},
+        {sampleWith("{ \"Type\": \"Key\", \"Key\": \"Space\" }", "{ \"Key\": \"Space\" }"), "Actions[0].Sources[0].Type", "a source with no type"},
+        {sampleWith("\"Key\": \"Space\" }", "\"Key\": \"Space\", \"Extra\": 1 }"), "Actions[0].Sources[0].Extra", "a member nothing reads"},
+        {sampleWith("\"Name\": \"Back\"", "\"Name\": \"Jump\""), "Actions[1].Name", "a duplicate action"},
+        {sampleWith("\"Name\": \"Back\"", "\"Name\": \"\""), "Actions[1].Name", "an empty name"},
+        {sampleWith("\"Name\": \"Back\"", "\"Name\": 4"), "Actions[1].Name", "a name that is a number"},
+        {sampleWith("\"Name\": \"Back\"", "\"Name\": \"" + std::string(65, 'n') + "\""), "Actions[1].Name", "a name past 64 characters"},
+        {sampleWith("\"Sources\": [] }", "\"Sources\": 3 }"), "Actions[2].Sources", "sources that are not an array"},
+        {sampleWith("\"Name\": \"Empty\", \"Sources\": []", "\"Name\": \"Empty\""), "Actions[2].Sources", "no sources key"},
+        {sampleWith("\"Actions\": [", "\"Actions\": {}, \"X\": ["), "(root).X", "a root member nothing reads"},
+        {R"({"Actions": 3})", "Actions", "actions that are not an array"},
+        {R"({"Axes": {"Name": "x"}})", "Axes", "axes that are not an array"},
+        {sampleWith("\"Deadzone\": 0.25", "\"Deadzone\": 0.99"), "Sticks.Left.Deadzone", "a dead zone past 0.95"},
+        {sampleWith("\"Deadzone\": 0.25", "\"Deadzone\": -0.1"), "Sticks.Left.Deadzone", "a negative dead zone"},
+        {sampleWith("\"Saturation\": 0.9", "\"Saturation\": 0.2"), "Sticks.Left.Saturation", "a saturation under the dead zone"},
+        {sampleWith("\"Exponent\": 2", "\"Exponent\": 9"), "Sticks.Left.Exponent", "an exponent past 8"},
+        {sampleWith("\"Exponent\": 2", "\"Exponent\": 0"), "Sticks.Left.Exponent", "an exponent of zero"},
+        {sampleWith("\"Shape\": \"Radial\"", "\"Shape\": \"Round\""), "Sticks.Left.Shape", "an unknown shape"},
+        {sampleWith("\"Left\": {", "\"Middle\": {"), "Sticks.Middle", "a stick nothing reads"},
+        {R"({"Sticks": [1]})", "Sticks", "sticks that are not an object"},
+        {R"({"Sticks": {"Left": 3}})", "Sticks.Left", "a stick that is not an object"},
+        {sampleWith("\"Positive\": \"D\", \"Negative\": \"A\"", "\"Type2\": 1"), "Axes[0].Sources[0]", "a key pair naming neither key"},
+        {sampleWith("\"Positive\": \"DpadRight\", \"Negative\": \"DpadLeft\"", "\"Positive\": \"DpadLeftt\""), "Axes[0].Sources[2].Positive", "an unknown button in a pair"},
+        {deep, "not valid JSON", "nesting past the parser's limit"},
+    };
+    for (const Case& c : cases) {
+        InputMap map;
+        map.actions.push_back({"Untouched", {}});
+        std::string error;
+        const bool ok = InputMap::Parse(c.text, map, error);
+        CHECK_MSG(!ok, std::string("refused: ") + c.why);
+        CHECK_MSG(contains(error, c.mentions), std::string(c.why) + " says where: " + error);
+        CHECK_MSG(map.actions.size() == 1 && map.actions[0].name == "Untouched", std::string("a refused parse leaves the destination alone: ") + c.why);
+    }
+
+    // The control: the unmodified sample is accepted, so every refusal above is its edit's.
+    InputMap control;
+    std::string error;
+    CHECK_MSG(InputMap::Parse(kSampleMap, control, error), error);
+
+    // A map with more bindings or more sources than anything real asks for is refused.
+    std::string many = "{\"Actions\":[";
+    for (std::size_t i = 0; i <= InputMap::kMaxBindings; ++i) {
+        many += std::string(i == 0 ? "" : ",") + "{\"Name\":\"n" + std::to_string(i) + "\",\"Sources\":[]}";
+    }
+    many += "]}";
+    InputMap big;
+    CHECK_MSG(!InputMap::Parse(many, big, error) && contains(error, "Actions"), "too many bindings: " + error);
+    std::string crowded = "{\"Actions\":[{\"Name\":\"a\",\"Sources\":[";
+    for (std::size_t i = 0; i <= InputMap::kMaxSources; ++i) crowded += std::string(i == 0 ? "" : ",") + "{\"Type\":\"Key\",\"Key\":\"A\"}";
+    crowded += "]}]}";
+    CHECK_MSG(!InputMap::Parse(crowded, big, error) && contains(error, "Actions[0].Sources"), "too many sources: " + error);
+}
+
+static void testANewerVersionIsRefusedAndAnOlderOneReads() {
+    InputMap map;
+    std::string error;
+    CHECK(!InputMap::Parse(R"({"Version": 2})", map, error));
+    CHECK_MSG(contains(error, "written by a newer build") && contains(error, "format version 2") && contains(error, "up to 1"), error);
+    CHECK(!InputMap::Parse(R"({"Version": 1e20})", map, error));
+    CHECK_MSG(InputMap::Parse(R"({"Version": 0})", map, error), "a file from before there was a version reads");
+    CHECK_MSG(InputMap::Parse(R"({})", map, error), "and so does one that says nothing");
+    // The version is checked before anything else: a future file with a shape this build cannot read says "newer", not "bad element".
+    CHECK_MSG(!InputMap::Parse(R"({"Version": 3, "Actions": 7})", map, error) && contains(error, "newer build"), error);
+}
+
+static void testSerializeIsAFixedPointAndKeepsEveryValue() {
+    InputMap first;
+    std::string error;
+    CHECK_MSG(InputMap::Parse(kSampleMap, first, error), error);
+    const std::string once = InputMap::Serialize(first);
+    InputMap second;
+    CHECK_MSG(InputMap::Parse(once, second, error), error);
+    CHECK_MSG(first == second, "the same map comes back");
+    CHECK_MSG(InputMap::Serialize(second) == once, "and writes the same bytes again");
+    CHECK_MSG(contains(once, "\"Version\": 1"), "the writer says the newest version");
+    CHECK_MSG(contains(once, "\"Key\": 340") == false && contains(once, "\"Key\": \"LeftShift\""), "a key with a name is written by its name");
+
+    // A key the table has no word for is written as its number and reads back.
+    InputMap odd;
+    odd.actions.push_back({"Odd", {InputSource{InputSource::Kind::Key, 33, -1, Pad::kAnyPad, 1.0f}}});
+    const std::string oddText = InputMap::Serialize(odd);
+    CHECK(contains(oddText, "\"Key\": 33"));
+    InputMap oddBack;
+    CHECK_MSG(InputMap::Parse(oddText, oddBack, error) && oddBack == odd, error);
+
+    // Floats are the same bits after a round trip, including ones with no short decimal.
+    InputMap floats;
+    StickProcessing stick;
+    stick.deadzone = 0.3333333f;
+    stick.saturation = 0.9999999f;
+    stick.exponent = 1.0000001f;
+    floats.sticks[0] = stick;
+    floats.axes.push_back({"A", {InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, -0.3f}}});
+    floats.actions.push_back({"B", {InputSource{InputSource::Kind::PadAxis, Pad::LeftTrigger, -1, 2, 0.1f}}});
+    InputMap floatsBack;
+    CHECK_MSG(InputMap::Parse(InputMap::Serialize(floats), floatsBack, error), error);
+    CHECK_MSG(sameBits(floatsBack.sticks[0].deadzone, stick.deadzone) && sameBits(floatsBack.sticks[0].saturation, stick.saturation) &&
+                  sameBits(floatsBack.sticks[0].exponent, stick.exponent),
+              "stick numbers are the same floats");
+    CHECK(floatsBack == floats);
+
+    // A name with characters JSON escapes survives.
+    InputMap named;
+    named.actions.push_back({"Quote\"Back\\slash\tTab", {InputSource{InputSource::Kind::Key, Key::A, -1, Pad::kAnyPad, 1.0f}}});
+    InputMap namedBack;
+    CHECK_MSG(InputMap::Parse(InputMap::Serialize(named), namedBack, error) && namedBack == named, error);
+
+    // A value that is not a number (a map built by hand) is written as its field's default, never as text no reader accepts.
+    InputMap nan;
+    nan.sticks[1].deadzone = std::nanf("");
+    nan.axes.push_back({"X", {InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, std::nanf("")}}});
+    InputMap nanBack;
+    CHECK_MSG(InputMap::Parse(InputMap::Serialize(nan), nanBack, error), "what Serialize writes always parses: " + error);
+    CHECK(nanBack.sticks[1].deadzone == 0.18f && nanBack.axes.size() == 1 && nanBack.axes[0].sources[0].value == 1.0f);
+
+    // Empty lists are written as empty lists.
+    CHECK_MSG(InputMap::Parse(InputMap::Serialize(InputMap{}), nanBack, error) && nanBack == InputMap{}, error);
+}
+
+static void testTheShippedDefaultMapIsTheDefaultBindings() {
+    Input::LoadDefaultBindings();
+    const InputMap defaults = Input::CurrentMap();
+
+    InputMap shipped;
+    std::string error;
+    CHECK_MSG(InputMap::Load("assets/input/default.inputmap", shipped, error), error);
+    CHECK_MSG(shipped == defaults, "assets/input/default.inputmap is what LoadDefaultBindings binds, in the same order");
+    CHECK_MSG(readFile("assets/input/default.inputmap") == InputMap::Serialize(defaults),
+              "and it is exactly the text Serialize makes of them, so it cannot drift by a comma");
+
+    // It names every default the engine has had since the start.
+    const char* actions[] = {"Jump", "Fire", "AltFire", "Sprint", "Interact", "Crouch", "Pause"};
+    for (const char* name : actions) {
+        bool found = false;
+        for (const InputBinding& binding : shipped.actions) found = found || binding.name == name;
+        CHECK_MSG(found, name);
+    }
+    CHECK_EQ(static_cast<int>(shipped.axes.size()), 4);
+
+    // And applying it to a state of defaults changes no answer, over every key and stick a default reads.
+    reset();
+    Input::LoadDefaultBindings();
+    CHECK(Input::ApplyMap(shipped));
+    CHECK(Input::CurrentMap() == defaults);
+    CHECK_MSG(Input::ActionNames().size() == defaults.actions.size() && Input::ActionNames()[0] == defaults.actions[0].name,
+              "the names keep the order a recording writes them in");
+}
+
+static void testApplyMapReplacesTheBindingsWithoutWipingTheState() {
+    reset();
+    Input::BindActionKey("Old", Key::Z);
+    Input::BindActionKey("Held", Key::H);
+    Input::BindAxisKeys("OldAxis", Key::Q, Key::E);
+
+    // H is held and was already down, so its action is down with no edge pending.
+    RawInputState heldH{};
+    heldH.keys[Key::H] = true;
+    frame(heldH);
+    frame(heldH);
+    CHECK(Input::IsDown("Held"));
+    Input::BeginTickInput();
+    CHECK(!Input::TickWasPressed("Held"));
+
+    // A key is pressed in a frame no tick has consumed, for a name the new map drops: its edge goes with it.
+    RawInputState both = heldH;
+    both.keys[Key::Z] = true;
+    frame(both);
+    CHECK(Input::WasPressed("Old"));
+
+    InputMap map;
+    map.actions.push_back({"Held", {InputSource{InputSource::Kind::Key, Key::H, -1, Pad::kAnyPad, 1.0f}}});
+    map.actions.push_back({"New", {InputSource{InputSource::Kind::Key, Key::N, -1, Pad::kAnyPad, 1.0f}}});
+    map.axes.push_back({"NewAxis", {InputSource{InputSource::Kind::KeyPair, Key::D, Key::A, Pad::kAnyPad, 1.0f}}});
+    CHECK(Input::ApplyMap(map));
+
+    CHECK_MSG(Input::ActionNames().size() == 2 && Input::ActionNames()[0] == "Held" && Input::ActionNames()[1] == "New", "the map's names, in the map's order");
+    CHECK_MSG(Input::AxisNames().size() == 1 && Input::AxisNames()[0] == "NewAxis", "and its axes");
+    CHECK_MSG(Input::IsDown("Held"), "the held state of a name that survives is kept");
+    CHECK_MSG(!Input::IsDown("Old") && !Input::WasPressed("Old"), "a removed name is gone, and so is its pending edge");
+    CHECK_MSG(sameBits(Input::GetAxis("OldAxis"), 0.0f), "a removed axis reads as unbound");
+
+    // The next frame: H is still held, and a surviving name has no phantom press; N is new and seeds from what it sees.
+    RawInputState next = heldH;
+    next.keys[Key::N] = true;   // held at the moment the name first exists: no press either
+    frame(next);
+    CHECK_MSG(!Input::WasPressed("Held"), "no phantom press for a key held across the swap");
+    CHECK_MSG(Input::IsDown("Held") && Input::IsDown("New"), "both are down");
+    CHECK_MSG(!Input::WasPressed("New"), "a name first seen already held makes no press (the seeding every new name has)");
+    Input::BeginTickInput();
+    const Input::TickInput captured = Input::CaptureTickInput();
+    bool anyPressed = !captured.pressed.empty();
+    CHECK_MSG(!anyPressed, "and the tick is handed none");
+    CHECK_EQ(static_cast<int>(captured.axes.size()), 1);
+
+    // Releasing a key the new map no longer binds to anything: the action it drove goes up, once.
+    InputMap rebound;
+    rebound.actions.push_back({"Held", {InputSource{InputSource::Kind::Key, Key::J, -1, Pad::kAnyPad, 1.0f}}});
+    CHECK(Input::ApplyMap(rebound));
+    frame(heldH);
+    CHECK_MSG(!Input::IsDown("Held") && Input::WasReleased("Held"), "rebinding the held key away releases the action: that is an edge somebody did cause");
+
+    // The sticks are the map's.
+    InputMap sticky;
+    sticky.sticks[0].shape = StickProcessing::Shape::Radial;
+    sticky.sticks[0].deadzone = 0.4f;
+    sticky.sticks[1].exponent = 2.0f;
+    CHECK(Input::ApplyMap(sticky));
+    CHECK(Input::GetStickProcessing(Stick::Left).shape == StickProcessing::Shape::Radial && Input::GetStickProcessing(Stick::Left).deadzone == 0.4f);
+    CHECK(Input::GetStickProcessing(Stick::Right).exponent == 2.0f);
+    CHECK_MSG(Input::CurrentMap().sticks[0].deadzone == 0.4f, "and CurrentMap reads them back");
+    reset();
+}
+
+static void testApplyMapSkipsWhatABindCallWouldRefuse() {
+    reset();
+    InputMap map;
+    map.actions.push_back({"Mixed", {InputSource{InputSource::Kind::Key, 9999, -1, Pad::kAnyPad, 1.0f},
+                                     InputSource{InputSource::Kind::Key, Key::M, -1, Pad::kAnyPad, 1.0f},
+                                     InputSource{InputSource::Kind::PadButton, Pad::A, -1, 9, 1.0f},
+                                     InputSource{InputSource::Kind::KeyPair, Key::D, Key::A, Pad::kAnyPad, 1.0f},
+                                     InputSource{InputSource::Kind::PadAxis, Pad::LeftTrigger, -1, Pad::kAnyPad, std::nanf("")}}});
+    map.actions.push_back({"Mixed", {InputSource{InputSource::Kind::Key, Key::N, -1, Pad::kAnyPad, 1.0f}}});   // a repeated name adds to the first
+    CHECK(Input::ApplyMap(map));
+    const InputMap now = Input::CurrentMap();
+    CHECK_EQ(static_cast<int>(now.actions.size()), 1);
+    if (now.actions.size() == 1) {
+        CHECK_MSG(now.actions[0].sources.size() == 3, "the out-of-range key, the slot 9 and the axis kind are skipped; the NaN threshold becomes 0.5");
+        if (now.actions[0].sources.size() == 3) {
+            CHECK(now.actions[0].sources[0].a == Key::M && now.actions[0].sources[1].kind == InputSource::Kind::PadAxis && now.actions[0].sources[1].value == 0.5f &&
+                  now.actions[0].sources[2].a == Key::N);
+        }
+    }
+    reset();
+}
+
+static void testApplyMapIsRefusedWhileATickIsReplayed() {
+    reset();
+    Input::BindActionKey("Keep", Key::K);
+    InputMap map;
+    map.actions.push_back({"Other", {InputSource{InputSource::Kind::Key, Key::O, -1, Pad::kAnyPad, 1.0f}}});
+
+    Input::BeginReplayedTick(Input::TickInput{});
+    CHECK_MSG(!Input::ApplyMap(map), "a replay reads recorded values by name: rebinding under it would change which names exist");
+    Input::EndReplayedTick();
+    CHECK_MSG(Input::ActionNames().size() == 1 && Input::ActionNames()[0] == "Keep", "and nothing was changed");
+    CHECK(Input::ApplyMap(map));
+    reset();
+}
+
+static void testAFailedParseChangesNoBinding() {
+    reset();
+    Input::LoadDefaultBindings();
+    const InputMap before = Input::CurrentMap();
+    InputMap map;
+    std::string error;
+    CHECK(!InputMap::Parse(sampleWith("\"Key\": \"Space\"", "\"Key\": \"Spcae\""), map, error));
+    CHECK(Input::CurrentMap() == before);
+    reset();
+}
+
+static std::filesystem::path scratchFolder(const char* name) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_inputmap" / name;
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder, ec);
+    return folder;
+}
+
+static void testSaveAndLoadRoundTripThroughAFile() {
+    const std::filesystem::path folder = scratchFolder("saveload");
+    InputMap map;
+    std::string error;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+
+    const std::string path = (folder / "deeper" / "controls.inputmap").string();
+    CHECK_MSG(InputMap::Save(map, path, error), error);   // makes the folder
+    CHECK_MSG(readFile(path) == InputMap::Serialize(map), "the file is the serialized text");
+    InputMap back;
+    CHECK_MSG(InputMap::Load(path, back, error) && back == map, error);
+
+    // A file that is not there, a directory and a file of garbage are errors, and leave the destination alone.
+    InputMap untouched;
+    untouched.actions.push_back({"Mine", {}});
+    CHECK_MSG(!InputMap::Load((folder / "nothing.inputmap").string(), untouched, error) && contains(error, "cannot open"), error);
+    {
+        std::ofstream garbage(folder / "garbage.inputmap", std::ios::binary);
+        garbage << "\x01\x02 not json";
+    }
+    CHECK_MSG(!InputMap::Load((folder / "garbage.inputmap").string(), untouched, error), error);
+    CHECK(untouched.actions.size() == 1 && untouched.actions[0].name == "Mine");
+
+    // A save over an existing file replaces it whole; a path that cannot be made says so.
+    InputMap other;
+    other.actions.push_back({"Other", {}});
+    CHECK(InputMap::Save(other, path, error));
+    CHECK(InputMap::Load(path, back, error) && back == other);
+    const std::string blocked = (folder / "garbage.inputmap" / "inside.inputmap").string();   // a file where a folder is needed
+    CHECK_MSG(!InputMap::Save(other, blocked, error) && !error.empty(), "a path that cannot be written is a false with a reason");
+
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testTheStartupRuleAppliesAManifestsMapAndNothingElse() {
+    const std::filesystem::path folder = scratchFolder("startup");
+    const std::string good = (folder / "game.inputmap").string();
+    const std::string bad = (folder / "bad.inputmap").string();
+    std::string error;
+    InputMap map;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+    CHECK(InputMap::Save(map, good, error));
+    {
+        std::ofstream broken(bad, std::ios::binary);
+        broken << sampleWith("\"Key\": \"Space\"", "\"Key\": \"Spcae\"");
+    }
+
+    // A manifest that names a map gets it, over the defaults.
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(good, true));
+    CHECK_MSG(Input::ActionNames().size() == 3 && Input::ActionNames()[0] == "Jump" && Input::AxisNames().size() == 1, "the map replaced the defaults");
+
+    // One that is refused, or missing, leaves the defaults exactly as they were: LOGGED, never half applied.
+    Input::LoadDefaultBindings();
+    const InputMap defaults = Input::CurrentMap();
+    CHECK(!ApplyStartupInputMap(bad, true));
+    CHECK(Input::CurrentMap() == defaults);
+    CHECK(!ApplyStartupInputMap((folder / "missing.inputmap").string(), true));
+    CHECK(Input::CurrentMap() == defaults);
+
+    // A packaged game that names none has none: nothing is applied, whatever sits in assets/input.
+    CHECK_MSG(!ApplyStartupInputMap("", true), "a game that names no map gets no map");
+    CHECK(Input::CurrentMap() == defaults);
+
+    // The editor (not a game) applies the shipped default when it is there, which is the defaults.
+    Input::LoadDefaultBindings();
+    CHECK_MSG(ApplyStartupInputMap("", false), "the editor applies assets/input/default.inputmap");
+    CHECK_MSG(Input::CurrentMap() == defaults, "which changes nothing, as a test above holds");
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testAnAppliedMapDrivesTheAxesLikeTheBindCallsDo() {
+    reset();
+    InputMap map;
+    std::string error;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+    CHECK(Input::ApplyMap(map));
+
+    // MoveX: D is +1 on the key pair; the stick is bound at scale -1.
+    frame(withKey(Key::D));
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    frame(withKey(Key::A));
+    CHECK_NEAR(Input::GetAxis("MoveX"), -1.0f);
+
+    // The d-pad pair names slot 2 only.
+    RawInputState dpad{};
+    dpad.pads[0].connected = true;
+    dpad.pads[0].buttons[Pad::DpadRight] = true;
+    frame(dpad);
+    CHECK_MSG(sameBits(Input::GetAxis("MoveX"), 0.0f), "slot 0's d-pad is not slot 2's");
+    dpad.pads[0].buttons[Pad::DpadRight] = false;
+    dpad.pads[2].connected = true;
+    dpad.pads[2].buttons[Pad::DpadRight] = true;
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+
+    // Jump: the trigger source names slot 1 and a threshold of 0.75.
+    RawInputState trigger{};
+    trigger.pads[1].connected = true;
+    trigger.pads[1].axes[Pad::RightTrigger] = 0.4f;   // reads 0.7
+    frame(trigger);
+    CHECK(!Input::IsDown("Jump"));
+    trigger.pads[1].axes[Pad::RightTrigger] = 0.6f;   // reads 0.8
+    frame(trigger);
+    CHECK(Input::IsDown("Jump"));
+
+    // The left stick is Radial with the dead zone the map gave it.
+    CHECK(Input::GetStickProcessing(Stick::Left).shape == StickProcessing::Shape::Radial);
+    reset();
+}
+
+// A packaged game is the folders of assets/ the packager lists: a map the manifest names lives in assets/input, so a folder
+// list that forgot it would ship a game whose map is missing. Read from the source because the packager's copy needs a built
+// engine and an output folder; this holds the one line.
+static void testThePackagerCopiesTheInputFolder() {
+    const std::string packager = readFile("src/editor/GamePackager.cpp");
+    CHECK_MSG(!packager.empty(), "src/editor/GamePackager.cpp is read from the repository root");
+    CHECK_MSG(packager.find("\"branding\", \"input\" }") != std::string::npos,
+              "the packager's list of asset folders names input, where a manifest's InputMap lives");
+}
+
+static void runTests() {
+    testTheNamesAreABijectionWithTheCodes();
+    testAValidMapParses();
+    testABadMapIsRefusedWithThePathOfTheFirstBadElement();
+    testANewerVersionIsRefusedAndAnOlderOneReads();
+    testSerializeIsAFixedPointAndKeepsEveryValue();
+    testTheShippedDefaultMapIsTheDefaultBindings();
+    testApplyMapReplacesTheBindingsWithoutWipingTheState();
+    testApplyMapSkipsWhatABindCallWouldRefuse();
+    testApplyMapIsRefusedWhileATickIsReplayed();
+    testAFailedParseChangesNoBinding();
+    testSaveAndLoadRoundTripThroughAFile();
+    testTheStartupRuleAppliesAManifestsMapAndNothingElse();
+    testAnAppliedMapDrivesTheAxesLikeTheBindCallsDo();
+    testThePackagerCopiesTheInputFolder();
+}
+
+TEST_MAIN("test_inputmap", 477)

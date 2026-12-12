@@ -31,6 +31,15 @@ struct GameManifest {
     // Shown in the window title bar.
     std::string title{"Supersonic Game"};
 
+    // The input map this game starts with (S12), a path relative to the game's folder such as
+    // "assets/input/default.inputmap", or empty for none. Read from and written to game.manifest's text
+    // key "InputMap", and written only when set, so a manifest from before this existed serialises byte for
+    // byte as it did. A game that declares its manifest in code sets it there, since a declared manifest
+    // skips the file lookup. The map is applied right after the default bindings and before any layer
+    // attaches, so the game's own Bind* calls still add on top; a map that cannot be read is logged and
+    // the defaults stay (core/InputMap.hpp: ApplyStartupInputMap). Empty, a packaged game gets no map.
+    std::string inputMap;
+
     // The window it opens at, in pixels.
     //
     // A game had no way to say this at all: the size was one hardcoded literal

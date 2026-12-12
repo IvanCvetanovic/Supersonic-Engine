@@ -46,6 +46,23 @@ constexpr int Backspace = 259;
 constexpr int Right = 262, Left = 263, Down = 264, Up = 265;
 constexpr int LeftShift = 340, LeftControl = 341, LeftAlt = 342;
 constexpr int RightShift = 344, RightControl = 345, RightAlt = 346;
+
+// The rest of GLFW's key table, which the polling layer has always read and which a game could only name by a bare
+// number until S12's input map had to say them in a file (core/InputNames.hpp). Each mirrors GLFW's value, as the
+// ones above do, and nothing that exists moves.
+constexpr int Semicolon = 59, Equal = 61;
+constexpr int LeftBracket = 91, Backslash = 92, RightBracket = 93, GraveAccent = 96;
+constexpr int Insert = 260, Delete = 261;
+constexpr int PageUp = 266, PageDown = 267, Home = 268, End = 269;
+constexpr int CapsLock = 280, ScrollLock = 281, NumLock = 282, PrintScreen = 283, Pause = 284;
+constexpr int F1 = 290, F2 = 291, F3 = 292, F4 = 293, F5 = 294, F6 = 295, F7 = 296, F8 = 297, F9 = 298;
+constexpr int F10 = 299, F11 = 300, F12 = 301, F13 = 302, F14 = 303, F15 = 304, F16 = 305, F17 = 306;
+constexpr int F18 = 307, F19 = 308, F20 = 309, F21 = 310, F22 = 311, F23 = 312, F24 = 313, F25 = 314;
+constexpr int Keypad0 = 320, Keypad1 = 321, Keypad2 = 322, Keypad3 = 323, Keypad4 = 324;
+constexpr int Keypad5 = 325, Keypad6 = 326, Keypad7 = 327, Keypad8 = 328, Keypad9 = 329;
+constexpr int KeypadDecimal = 330, KeypadDivide = 331, KeypadMultiply = 332, KeypadSubtract = 333;
+constexpr int KeypadAdd = 334, KeypadEnter = 335, KeypadEqual = 336;
+constexpr int LeftSuper = 343, RightSuper = 347, Menu = 348;
 constexpr int Last = 348;
 } // namespace Key
 
@@ -268,6 +285,8 @@ struct StickProcessing {
     float exponent{1.0f};      // 0.25..8: 1 is linear, 2 is a gentler start (x squared)
 };
 
+struct InputMap;   // core/InputMap.hpp: the bindings as data, which includes this header
+
 class Input {
 public:
     // Installs a default set of bindings: WASD/arrows and the left stick for
@@ -328,6 +347,18 @@ public:
     // ClearBindings puts both sticks back to the defaults.
     static void SetStickProcessing(Stick stick, const StickProcessing& processing);
     static StickProcessing GetStickProcessing(Stick stick);
+
+    // The bindings as DATA (core/InputMap.hpp): ApplyMap makes a map the live bindings and the live sticks, and
+    // CurrentMap reads them back, in binding order, so CurrentMap() after LoadDefaultBindings is the default map
+    // (assets/input/default.inputmap, which test_inputmap holds equal). ApplyMap is the one place a hand-edited or
+    // player-edited file becomes controls, so it trusts nothing: a source of the wrong kind for its list, a key or
+    // button out of range or a threshold that is not a number is skipped (the rest of the map applies), an empty
+    // name is skipped and two entries of one name merge. It returns false and changes NOTHING while a replay is
+    // feeding the ticks (ReplayingTick): the recording's actions would be answered from other controls. An action
+    // that the new map no longer has loses its held flag and pending edges. Neither call is in a scene, a recording or
+    // a hash.
+    static bool ApplyMap(const InputMap& map);
+    static InputMap CurrentMap();
 
     static void ClearBindings();
 

@@ -182,6 +182,40 @@ static void testAGameThatStatedNoSizeGetsTheManifestItAlwaysDid() {
     CHECK_EQ(reparsed.width, uint32_t{0});
 }
 
+// --- The input map's manifest key (S12) -------------------------------------
+
+static void testTheInputMapKeyIsReadAndWrittenOnlyWhenSet() {
+    // Absent, the manifest names no map: every manifest written before S12 reads exactly as it did.
+    const auto old = GameRuntime::Parse(R"({ "Game": true, "Title": "Old" })");
+    CHECK_MSG(old.isGame && old.inputMap.empty(), "no InputMap key is no map");
+
+    const auto named = GameRuntime::Parse(R"({ "Game": true, "InputMap": "assets/input/default.inputmap" })");
+    CHECK_MSG(named.inputMap == "assets/input/default.inputmap", "the key is read");
+
+    // A value that is not a string is no path, and says nothing.
+    CHECK_MSG(GameRuntime::Parse(R"({ "Game": true, "InputMap": 7 })").inputMap.empty(), "a number is no path");
+    CHECK_MSG(GameRuntime::Parse(R"({ "Game": true, "InputMap": null })").inputMap.empty(), "nor is null");
+
+    // Written only when set, so a manifest written before this change comes out byte for byte the same.
+    GameManifest plain;
+    plain.isGame = true;
+    plain.title = "Plain";
+    const std::string before = GameRuntime::Serialize(plain);
+    CHECK_MSG(before.find("InputMap") == std::string::npos, "an unset map writes no key: " + before);
+    CHECK_MSG(before ==
+                  "{\n  \"Game\": true,\n  \"Title\": \"Plain\",\n  \"StartupScene\": \"assets/scenes/MainScene.scene\"\n}\n",
+              "and the text is the one the writer always made: " + before);
+
+    GameManifest with = plain;
+    with.inputMap = "assets/input/my \"quoted\" map.inputmap";
+    const std::string text = GameRuntime::Serialize(with);
+    CHECK_MSG(text.find("\"InputMap\"") != std::string::npos, "a set map is written: " + text);
+    CHECK_MSG(GameRuntime::Parse(text).inputMap == with.inputMap, "and reads back, escapes and all");
+    CHECK_MSG(GameRuntime::Parse(text).title == "Plain", "the other keys are as they were");
+
+    // A manifest that is not a game ignores the key, like every other.
+    CHECK_MSG(GameRuntime::Parse(R"({ "Game": false, "InputMap": "x" })").inputMap.empty(), "no game, no map");
+}
 
 // --- Which of the three answers wins --------------------------------------
 
@@ -4340,6 +4374,8 @@ static void runTests() {
     testHidingAConfinedPointerLeavesItAlone();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
+
+    testTheInputMapKeyIsReadAndWrittenOnlyWhenSet();
 
     testAPackagedFolderOutranksEverything();
     testARunFromTheEnginesRootIsLeftAsItWas();

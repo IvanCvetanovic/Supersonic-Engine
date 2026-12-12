@@ -1644,6 +1644,32 @@ nothing.** `PadDevice(slot)` (the buttons and sticks as the polling layer last r
 FRAME-level, answered live even during a replayed tick, for a menu or a tool; none is on the script table, so a plugin cannot reach
 one. A game's own C++ layer can still call them from `OnFixedUpdate`, and the engine cannot stop that.
 
+### 6e. The input map: bindings as a file (S12)
+
+The ordered source lists the `Bind*` calls build (`InputSource`, `core/InputSource.hpp`) are also a **data format**: a `.inputmap`
+file is the same lists written down (`InputMap`, `core/InputMap.hpp`), JSON with a `Version`, the two `Sticks`' four numbers each, and
+`Actions` and `Axes` that each name an ordered list of sources. Names for keys, mouse buttons, pad buttons and pad axes are one table
+(`core/InputNames.hpp`, a bijection `test_inputmap` walks), and a key may also be a bare number. `Input::ApplyMap` makes a map the live
+bindings and `Input::CurrentMap` reads them back, in binding order, so `CurrentMap()` right after `LoadDefaultBindings()` is
+`assets/input/default.inputmap` byte for byte (the test holds the file to the code, so neither can drift).
+
+**The file is read as hostile input**: strict (a member nothing reads is an error, with its path: `Actions[2].Sources[0].Key: 'Spcae' is
+not a key name`, so a typo is a refused file and never a control that quietly does nothing), bounded (512 bindings, 32 sources each,
+64-character names, the JSON reader's depth and size limits), duplicate names refused, a newer `Version` refused with the engine's
+standard message, and a refused parse leaves the destination exactly as it was. `ApplyMap` trusts nothing either, since the editor's
+panel and a player's overrides hand it maps that never went through the parser: a source of the wrong kind for its list or with a number
+out of range is skipped and the rest applies, an action's pad-axis threshold is read as `BindActionPadAxis` reads it, and while a replay
+feeds the ticks it refuses and changes nothing. It does NOT wipe state the way `ClearBindings` does: a held key makes no phantom edge
+across the swap, and an action the new map lacks loses its held flag and pending edges.
+
+**What a map is not**: it is in no scene, no recording and no hash. A recording stores the RESOLVED action and axis values by name, so a
+replay survives a rebind of the controls, and a replay of an old recording under a map that renamed an action reads that action as
+never pressed (the recording's own names are what it asks for). The manifest's `InputMap` key (a path, empty for none) names the map a
+packaged game starts with: `ApplyStartupInputMap`, called right after `LoadDefaultBindings` in `SupersonicApp` and `SimulationHost` and
+before any layer attaches, so a game's own `Bind*` calls still add on top. A file that cannot be read leaves the defaults and logs why;
+a packaged game that names none gets none, and the editor and a headless run of a scene (not a packaged game) apply the shipped default
+map, which the test holds equal to the defaults. The packager copies `assets/input`.
+
 ### 7. Physics
 
 `PhysicsSystem` is stateless — static functions over the registry, like every
