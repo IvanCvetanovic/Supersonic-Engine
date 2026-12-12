@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..e483828 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -263,7 +263,6 @@ void AudioMixer::rebalance() {
+         for (Voice& voice : m_voices) {
+             if (voice.finished || voice.dying || !voice.capHeld) continue;
+             const float gain = targetGain(voice);
+-            if (gain <= 0.0f) continue;   // it would take a slot it could not use
+             if (!best || voice.priority > best->priority || (voice.priority == best->priority && gain > bestGain)) {
+                 best = &voice;
+                 bestGain = gain;

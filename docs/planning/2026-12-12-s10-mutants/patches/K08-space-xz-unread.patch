@@ -1,0 +1,12 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..208bdbc 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -175,7 +175,6 @@ const char* listenerSpaceWord(ListenerSpace space) {
+ ListenerSpace readListenerSpace(const Json::Value& value) {
+     const std::string word = value.AsString("3d");
+     if (word == "xy") return ListenerSpace::PlaneXY;
+-    if (word == "xz") return ListenerSpace::PlaneXZ;
+     return ListenerSpace::Spatial3D;
+ }
+ 

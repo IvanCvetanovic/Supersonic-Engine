@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..f897013 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -111,7 +111,7 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+     }
+ 
+     // No listener: the scene's primary camera, with its own position and right axis exactly as the engine always read them.
+-    if (const entt::entity camEntity = FindPrimaryCamera(registry); camEntity != entt::null) {
++    if (const entt::entity camEntity = FindPrimaryCamera(registry); false && camEntity != entt::null) {
+         const CameraComponent& camera = registry.get<CameraComponent>(camEntity);
+         pose.position = camera.position;
+         pose.right = camera.right;

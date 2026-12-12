@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..7dcea3c 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -162,7 +162,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+         const bool takesThePlace = victim != nullptr &&
+             (victim->priority < voice.priority || (victim->priority == voice.priority && targetGain(*victim) <= gain));
+         if (takesThePlace) {
+-            if (victim->loop) {
++            if (false && victim->loop) {
+                 demote(*victim);
+                 ++m_virtualisedCount;
+             } else {

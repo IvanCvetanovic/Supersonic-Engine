@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..b61a00c 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -204,7 +204,6 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+     // A headless engine has no device to pull frames from it, so the frame's delta is how much sound goes by: the
+     // voices of the last frame are rendered before this frame touches them, as a device's thread would have done
+     // while the frame was being made (AudioEngine::PumpHeadlessFor carries the fraction of a frame).
+-    if (audio.AutoPumps()) audio.PumpHeadlessFor(static_cast<double>(deltaTime));
+ 
+     // Where the sources are heard from: the primary AudioListener, else the primary camera (FindListener).
+     const AudioListenerPose listener = FindListener(registry);

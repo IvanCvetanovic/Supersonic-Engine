@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..5955161 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -853,7 +853,7 @@ size_t AudioEngine::PumpHeadless(size_t frames, float* interleavedOut) {
+     if (!m_headless || !m_mixer) return 0;
+     if (frames == 0) return 0;
+ 
+-    if (interleavedOut) {
++    if (false && interleavedOut) {
+         m_mixer->Mix(interleavedOut, frames);
+     } else {
+         // Rendered and thrown away, in blocks, so a long pump does not allocate its whole length. A ramp runs

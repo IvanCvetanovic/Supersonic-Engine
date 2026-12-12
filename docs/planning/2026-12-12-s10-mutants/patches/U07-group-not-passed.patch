@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..cdfd752 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -278,7 +278,8 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+             params.pitch = source.pitch;
+             params.pan = pan;
+             const uint8_t group = audio.GroupByName(source.group);
+-            params.group = group == AudioGroups::Invalid ? AudioGroups::Sfx : group;
++            (void)group;
++            params.group = AudioGroups::Sfx;
+             params.priority = source.priority;
+             AudioPlayStatus status = AudioPlayStatus::Started;
+             source.voice = audio.Play(source.soundFile, params, &status);

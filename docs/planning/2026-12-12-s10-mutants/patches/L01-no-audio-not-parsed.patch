@@ -1,0 +1,13 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 5b83c02..a7da3c8 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -260,7 +260,7 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+         } else if (arg == "--hidden") {
+             options.hidden = true;
+         } else if (arg == "--no-audio") {
+-            options.noAudio = true;
++            options.noAudio = false;
+         } else if (arg == "--headless") {
+             options.headless = true;
+         } else if (arg == "--vulkan-1-0") {

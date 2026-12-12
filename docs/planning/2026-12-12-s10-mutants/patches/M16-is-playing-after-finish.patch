@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..e408f1d 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -349,7 +349,7 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
+ bool AudioMixer::IsPlaying(VoiceId voice) const {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const Voice* v = find(voice);
+-    return v && !v->finished;
++    return v != nullptr;
+ }
+ 
+ double AudioMixer::PositionOf(VoiceId voice) const {

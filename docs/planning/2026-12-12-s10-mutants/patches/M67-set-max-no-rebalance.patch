@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..2f24991 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -278,7 +278,6 @@ void AudioMixer::SetMaxVoices(uint32_t maxAudible) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     m_maxAudible = std::clamp<uint32_t>(maxAudible, 1u, AudioVoiceLimits::kMaxAudible);
+     // A larger cap has room the held voices can have; a smaller one takes nothing back (it acts when a voice is added).
+-    rebalance();
+ }
+ 
+ uint32_t AudioMixer::MaxVoices() const {

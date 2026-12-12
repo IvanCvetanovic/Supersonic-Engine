@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..f5b7b57 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -924,7 +924,7 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, bool loop, float
+     params.volume = volume;
+     params.pitch = pitch;
+     // A loop is music or ambience, which a listener misses far more than a footstep: it is kept at 192.
+-    params.priority = loop ? 192 : 128;
++    params.priority = 128;
+     return Play(path, params, nullptr);
+ }
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..4ec40c7 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -106,7 +106,6 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+         pose.position = glm::vec3(world[3]);
+         pose.right = unitAxis(glm::vec3(world[0]), pose.right);
+         pose.forward = -unitAxis(glm::vec3(world[2]), -pose.forward);
+-        pose.space = listener.space;
+         return pose;
+     }
+ 

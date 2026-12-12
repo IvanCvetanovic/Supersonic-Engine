@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..49c8261 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -245,7 +245,6 @@ void AudioMixer::takeFrom(VoiceId id) {
+         it->dying = true;
+         it->volume.retarget(0.0f);
+     } else {
+-        m_voices.erase(it);
+     }
+ }
+ 

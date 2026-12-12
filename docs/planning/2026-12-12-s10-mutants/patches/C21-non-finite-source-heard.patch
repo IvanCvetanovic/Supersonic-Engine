@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..9011c43 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -143,7 +143,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+ 
+     // A source that is not anywhere (a NaN, an infinity) is not heard, and is never a NaN handed to a voice.
+     const float distance = glm::length(toSource);
+-    if (!std::isfinite(distance)) return silent;
++    (void)silent;
+ 
+     const float reference = std::max(numberOr(referenceDistance, 0.0f), 1e-4f);
+     const float maximum = numberOr(maxDistance, 0.0f);

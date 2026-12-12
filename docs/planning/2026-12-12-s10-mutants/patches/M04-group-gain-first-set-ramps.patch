@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..bd9166b 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -371,8 +371,7 @@ void AudioMixer::SetGroupGain(uint8_t group, float gain) {
+ 
+     std::lock_guard<std::mutex> lock(m_mutex);
+     // Before the first frame has been rendered there is nothing to be continuous with, as for a voice.
+-    if (m_framesRendered == 0) m_groups[group].setNow(target);
+-    else m_groups[group].retarget(target);
++    m_groups[group].retarget(target);
+     // A group taken to zero frees the slots of its voices, and one brought back may have held voices to return to.
+     rebalance();
+ }

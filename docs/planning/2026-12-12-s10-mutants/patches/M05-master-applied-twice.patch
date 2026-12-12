@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..f014505 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -386,7 +386,6 @@ float AudioMixer::GroupGain(uint8_t group) const {
+ float AudioMixer::chainAt(uint8_t group, uint32_t p) const {
+     const float master = m_groups[AudioGroups::Master].at(m_groups[AudioGroups::Master].pos + p);
+     // Master is a group like the others, and a voice in it is scaled by it once.
+-    if (group == AudioGroups::Master) return master;
+     return m_groups[group].at(m_groups[group].pos + p) * master;
+ }
+ 

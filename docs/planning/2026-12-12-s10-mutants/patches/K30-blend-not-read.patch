@@ -1,0 +1,12 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..bff72c6 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1339,7 +1339,6 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         audio.referenceDistance = a["ReferenceDistance"].AsFloat(1.5f);
+         audio.maxDistance = a["MaxDistance"].AsFloat(40.0f);
+         // S10. A scene written before these keys existed has none of them and reads as it always did.
+-        audio.spatialBlend = a["SpatialBlend"].AsFloat(1.0f);
+         audio.rolloff = readRolloff(a["Rolloff"]);
+         audio.rolloffFactor = a["RolloffFactor"].AsFloat(1.0f);
+         audio.group = a["Group"].AsString("Sfx");

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..76c66ab 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -318,7 +318,6 @@ void AudioMixer::Remove(VoiceId voice) {
+     if (!found) return;
+     m_voices.erase(m_voices.begin() + (found - m_voices.data()));
+     // The slot it held is free for a voice the cap was holding.
+-    rebalance();
+ }
+ 
+ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float pan) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..18f0ba9 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -284,7 +284,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+             source.voice = audio.Play(source.soundFile, params, &status);
+             if (source.voice == AudioEngine::kInvalidVoice) {
+                 switch (status) {
+-                case AudioPlayStatus::Refused:
++                case AudioPlayStatus::Virtualised:
+                     // The cap is full, which is true for a moment and says nothing about the file. A loop tries again soon;
+                     // a one-shot that could not be made room for is over, as one the cap took the place of is.
+                     if (source.loop) source.retryAfter = kRefusedRetrySeconds;

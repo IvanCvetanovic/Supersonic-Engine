@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..091e28e 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -262,7 +262,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+         const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
+                                                           source.referenceDistance, source.maxDistance);
+         const float volume = std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);
+-        const float pan = spatial.pan;
++        const float pan = 0.0f;
+ 
+         if (needsVoice) {
+             if (source.voice != AudioEngine::kInvalidVoice) {

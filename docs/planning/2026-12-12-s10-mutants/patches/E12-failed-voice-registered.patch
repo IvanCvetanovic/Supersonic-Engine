@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..c306be6 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -936,7 +936,7 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayP
+     if (m_mixer) {
+         for (const VoiceId taken : m_mixer->TakeStolen()) m_voicePaths.erase(taken);
+     }
+-    if (id != kInvalidVoice) m_voicePaths.emplace(id, path);
++    m_voicePaths.emplace(id, path);
+     return id;
+ }
+ 

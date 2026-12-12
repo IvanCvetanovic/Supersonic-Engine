@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..488b561 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -165,7 +165,7 @@ AudioRolloff readRolloff(const Json::Value& value) {
+ 
+ const char* listenerSpaceWord(ListenerSpace space) {
+     switch (space) {
+-    case ListenerSpace::PlaneXY: return "xy";
++    case ListenerSpace::PlaneXY: return "xz";
+     case ListenerSpace::PlaneXZ: return "xz";
+     case ListenerSpace::Spatial3D: break;
+     }

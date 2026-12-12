@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..36080ff 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -361,7 +361,7 @@ double AudioMixer::PositionOf(VoiceId voice) const {
+ size_t AudioMixer::VoiceCount() const {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     size_t count = 0;
+-    for (const Voice& voice : m_voices) count += voice.dying ? 0 : 1;
++    for (const Voice& voice : m_voices) { (void)voice; count += 1; }
+     return count;
+ }
+ 

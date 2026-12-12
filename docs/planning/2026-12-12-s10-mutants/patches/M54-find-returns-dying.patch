@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..4f2f547 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -103,7 +103,7 @@ AudioMixer::Voice* AudioMixer::find(VoiceId id) {
+     // there for any caller: every public call reaches a voice through this.
+     const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
+                                      [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
+-    return (it != m_voices.end() && it->id == id && !it->dying) ? &*it : nullptr;
++    return (it != m_voices.end() && it->id == id) ? &*it : nullptr;
+ }
+ 
+ const AudioMixer::Voice* AudioMixer::find(VoiceId id) const {

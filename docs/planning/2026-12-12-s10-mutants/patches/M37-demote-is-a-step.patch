@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..bea53fe 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -227,7 +227,7 @@ AudioMixer::Voice* AudioMixer::lowestRankedAudible() {
+ void AudioMixer::demote(Voice& voice) {
+     voice.capHeld = true;
+     // A voice nobody has heard has nothing to fade from.
+-    if (voice.mixed) voice.cap.retarget(0.0f); else voice.cap.setNow(0.0f);
++    voice.cap.setNow(0.0f);
+ }
+ 
+ void AudioMixer::promote(Voice& voice) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..4987018 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -596,7 +596,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         // S10: each key only when it is not the default, so a source that does not use the new fields is the text it always
+         // was. finishedFile and retryAfter are runtime state, like voice and failedToLoad, and are never written.
+         if (audio->spatialBlend != 1.0f) out << ",\n" << indent << "  \"SpatialBlend\": " << audio->spatialBlend;
+-        if (audio->rolloff != AudioRolloff::Inverse) out << ",\n" << indent << "  \"Rolloff\": \"" << rolloffWord(audio->rolloff) << "\"";
++        if (true) out << ",\n" << indent << "  \"Rolloff\": \"" << rolloffWord(audio->rolloff) << "\"";
+         if (audio->rolloffFactor != 1.0f) out << ",\n" << indent << "  \"RolloffFactor\": " << audio->rolloffFactor;
+         if (audio->group != "Sfx") out << ",\n" << indent << "  \"Group\": \"" << Json::Escape(audio->group) << "\"";
+         if (audio->priority != 128) out << ",\n" << indent << "  \"Priority\": " << static_cast<int>(audio->priority);

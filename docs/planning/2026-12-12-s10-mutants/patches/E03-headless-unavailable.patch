@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..ce43c94 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -840,7 +840,6 @@ void AudioEngine::initHeadless(const AudioEngineOptions& options) {
+     m_headless = true;
+     m_autoPump = options.autoPump;
+     m_mixer = std::make_unique<AudioMixer>(options.sampleRate ? options.sampleRate : 48000u, uint16_t{2});
+-    m_available = true;
+     m_status = "headless (no device)";
+     SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;
+ }

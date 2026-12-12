@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..888949c 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -172,7 +172,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+             // THE TAIL BAND. Inverse distance is still 0.0375 a hair inside maxDistance and then exactly 0 at it, which is
+             // a click as a source walks out of range; so for the last tenth (or from the reference distance, if that is
+             // later) every model also falls on a straight line to 0 at maxDistance.
+-            const float fadeStart = std::max(reference, 0.9f * maximum);
++            const float fadeStart = std::max(reference, 0.5f * maximum);
+             if (distance > fadeStart) attenuation *= (maximum - distance) / (maximum - fadeStart);
+             attenuation = std::clamp(attenuation, 0.0f, 1.0f);
+         }

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..bc945e0 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -137,7 +137,6 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+         break;
+     case ListenerSpace::PlaneXZ:
+         toSource.y = 0.0f;
+-        right = unitAxis(glm::vec3(right.x, 0.0f, right.z), glm::vec3(1.0f, 0.0f, 0.0f));
+         break;
+     }
+ 

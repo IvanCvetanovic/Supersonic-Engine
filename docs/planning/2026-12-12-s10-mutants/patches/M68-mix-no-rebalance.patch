@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..a826b91 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -463,7 +463,6 @@ void AudioMixer::Mix(float* out, size_t frames) {
+ 
+     // A block is where the cap's bookkeeping lands: a voice taken from has faded out, a one-shot has ended and left a slot.
+     sweepDying();
+-    rebalance();
+ 
+     // The groups' ramps move by the frames this call rendered, once, whatever the voices did.
+     for (Ramp& group : m_groups) group.advance(frames);

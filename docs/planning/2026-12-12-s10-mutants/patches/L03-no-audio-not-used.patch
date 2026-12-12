@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 67e74d6..67c0f52 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -158,7 +158,6 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+ 
+     // `--no-audio` builds the engine headless: the same voices, a mixer with no device, pumped by the frame's delta.
+     AudioEngineOptions audioOptions;
+-    audioOptions.headless = options.noAudio;
+     m_audioEngine = std::make_unique<AudioEngine>(audioOptions);
+     m_animationLibrary = std::make_unique<AnimationLibrary>();
+     m_materialLibrary = std::make_unique<MaterialLibrary>();

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..01ee196 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -366,7 +366,7 @@ size_t AudioMixer::VoiceCount() const {
+ }
+ 
+ void AudioMixer::SetGroupGain(uint8_t group, float gain) {
+-    if (group >= AudioGroups::kSlots || std::isnan(gain)) return;
++    if (group >= AudioGroups::kSlots) return;
+     const float target = std::clamp(gain, 0.0f, 1.0f);
+ 
+     std::lock_guard<std::mutex> lock(m_mutex);

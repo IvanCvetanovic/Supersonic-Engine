@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..029e996 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -839,7 +839,7 @@ void AudioEngine::initHeadless(const AudioEngineOptions& options) {
+     // No device and no thread: the mixer is built at once, at the rate asked for, and the caller pumps it.
+     m_headless = true;
+     m_autoPump = options.autoPump;
+-    m_mixer = std::make_unique<AudioMixer>(options.sampleRate ? options.sampleRate : 48000u, uint16_t{2});
++    m_mixer = std::make_unique<AudioMixer>(options.sampleRate ? options.sampleRate : 48000u, uint16_t{1});
+     m_available = true;
+     m_status = "headless (no device)";
+     SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;

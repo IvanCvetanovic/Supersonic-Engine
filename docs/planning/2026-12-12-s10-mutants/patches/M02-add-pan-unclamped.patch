@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..cd91c5c 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -137,7 +137,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     voice.step = stepFor(clip, params.pitch);
+     // A first value is a value, not a ramp: there is nothing yet to be continuous with.
+     voice.volume.setNow(std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f));
+-    const float pan = std::clamp(numberOr(params.pan, 0.0f), -1.0f, 1.0f);
++    const float pan = numberOr(params.pan, 0.0f);
+     voice.left.setNow(leftSideOf(pan));
+     voice.right.setNow(rightSideOf(pan));
+     // A group that is not one of the sixteen is the default's.

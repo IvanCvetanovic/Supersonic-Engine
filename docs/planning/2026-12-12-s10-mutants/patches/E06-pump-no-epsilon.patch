@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..4e4b931 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -884,7 +884,7 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
+     // 1e-4 of a frame (two microseconds of sound), and the carry may be that much negative: what is rendered never
+     // drifts from what elapsed by more than a frame.
+     m_pumpCarry += seconds * static_cast<double>(m_mixer->SampleRate());
+-    const double whole = std::floor(m_pumpCarry + 1e-4);
++    const double whole = std::floor(m_pumpCarry);
+     m_pumpCarry -= whole;
+     return PumpHeadless(static_cast<size_t>(whole));
+ }

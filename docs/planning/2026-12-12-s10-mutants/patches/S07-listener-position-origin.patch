@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..9070dc5 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -103,7 +103,6 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+         // The resolved world matrix when the transform pass has run, else the local model matrix, so a source and a listener
+         // made this frame are both where they are.
+         const glm::mat4 world = TransformSystem::GetWorldMatrix(registry, entity);
+-        pose.position = glm::vec3(world[3]);
+         pose.right = unitAxis(glm::vec3(world[0]), pose.right);
+         pose.forward = -unitAxis(glm::vec3(world[2]), -pose.forward);
+         pose.space = listener.space;

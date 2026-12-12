@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..d034c5c 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -893,7 +893,6 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioP
+     status = AudioPlayStatus::NoDevice;
+     if (!m_available) return kInvalidVoice;
+ 
+-    status = AudioPlayStatus::ClipUnavailable;
+     const AudioClip* clip = LoadClip(path);
+     if (!clip) return kInvalidVoice;
+ 

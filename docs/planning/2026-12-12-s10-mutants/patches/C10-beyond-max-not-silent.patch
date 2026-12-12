@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..b91bfa9 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -152,7 +152,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+     // What each model says at this distance, between the reference distance (full volume) and maxDistance (silent).
+     float attenuation = 1.0f;
+     if (distance > reference) {
+-        if (distance >= maximum) {
++        if (false) {
+             attenuation = 0.0f;
+         } else {
+             // maximum > distance > reference here, so every division below is by a positive number.

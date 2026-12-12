@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..9c89085 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -216,7 +216,7 @@ AudioMixer::Voice* AudioMixer::lowestRankedAudible() {
+         if (!countsAsAudible(voice)) continue;
+         const float gain = targetGain(voice);
+         // The list is in id order, so on a tie the first (the oldest) is kept.
+-        if (!lowest || voice.priority < lowest->priority || (voice.priority == lowest->priority && gain < lowestGain)) {
++        if (!lowest || voice.priority < lowest->priority || (voice.priority == lowest->priority && gain <= lowestGain)) {
+             lowest = &voice;
+             lowestGain = gain;
+         }

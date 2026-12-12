@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..e9e62df 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -146,7 +146,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+     if (!std::isfinite(distance)) return silent;
+ 
+     const float reference = std::max(numberOr(referenceDistance, 0.0f), 1e-4f);
+-    const float maximum = numberOr(maxDistance, 0.0f);
++    const float maximum = numberOr(maxDistance, 1e9f);
+     const float factor = std::max(numberOr(rolloffFactor, 1.0f), 0.0f);
+ 
+     // What each model says at this distance, between the reference distance (full volume) and maxDistance (silent).

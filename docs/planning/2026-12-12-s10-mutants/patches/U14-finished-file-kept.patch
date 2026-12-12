@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..ef5a29b 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -242,7 +242,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+             audio.Stop(source.voice);
+             source.voice = AudioEngine::kInvalidVoice;
+         }
+-        if (source.loop || source.finishedFile != source.soundFile) source.finishedFile.clear();
++        if (source.loop) source.finishedFile.clear();
+         if (!source.loop && !source.finishedFile.empty()) continue;   // played through, and the file is still the one it played
+ 
+         // Start, or replace a voice that is reading the wrong file.

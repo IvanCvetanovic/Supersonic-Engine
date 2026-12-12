@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..67e1f21 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -934,7 +934,7 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayP
+     const VoiceId id = playImpl(path, params, said);
+     // The one-shots the cap took the place of are gone from the mixer: they are not what anything is reading any more.
+     if (m_mixer) {
+-        for (const VoiceId taken : m_mixer->TakeStolen()) m_voicePaths.erase(taken);
++        (void)m_mixer->TakeStolen();
+     }
+     if (id != kInvalidVoice) m_voicePaths.emplace(id, path);
+     return id;

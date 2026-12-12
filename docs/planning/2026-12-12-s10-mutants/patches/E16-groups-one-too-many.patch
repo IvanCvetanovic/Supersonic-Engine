@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..08ed87d 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -980,7 +980,7 @@ uint8_t AudioEngine::DefineGroup(const std::string& name) {
+     if (name.empty()) return AudioGroups::Invalid;
+     const uint8_t existing = GroupByName(name);
+     if (existing != AudioGroups::Invalid) return existing;
+-    if (kBuiltinGroupCount + m_userGroups.size() >= AudioGroups::kSlots) return AudioGroups::Invalid;
++    if (kBuiltinGroupCount + m_userGroups.size() > AudioGroups::kSlots) return AudioGroups::Invalid;
+     m_userGroups.push_back(name);
+     return static_cast<uint8_t>(kBuiltinGroupCount + m_userGroups.size() - 1);
+ }

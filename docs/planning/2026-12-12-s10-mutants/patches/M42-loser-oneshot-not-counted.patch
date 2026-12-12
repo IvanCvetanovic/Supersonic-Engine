@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..57a7789 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -175,7 +175,6 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+             ++m_virtualisedCount;
+             if (status) *status = AudioPlayStatus::Virtualised;
+         } else {
+-            ++m_refusedCount;
+             if (status) *status = AudioPlayStatus::Refused;
+             return kInvalidVoice;
+         }

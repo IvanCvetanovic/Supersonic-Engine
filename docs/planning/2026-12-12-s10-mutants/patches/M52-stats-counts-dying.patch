@@ -1,0 +1,16 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..e019f35 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -290,10 +290,7 @@ AudioStats AudioMixer::Stats() const {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     AudioStats stats;
+     for (const Voice& voice : m_voices) {
+-        if (voice.dying) {
+-            ++stats.fading;
+-            continue;
+-        }
++        if (voice.dying) ++stats.fading;
+         if (voice.finished) continue;
+         ++stats.voices;
+         if (voice.capHeld || targetGain(voice) <= 0.0f) ++stats.virtualVoices;

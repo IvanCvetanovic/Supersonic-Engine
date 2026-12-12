@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..3408e8d 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -421,7 +421,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+             const float right = voice.right.now();
+             // Times the cap's own ramp, which is exactly 1.0f for a voice the cap has never touched.
+             const float gain = (groupsSettled ? groupGain
+-                                              : chainAt(voice.group, static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames)))) *
++                                              : 1.0f) *
+                                voice.cap.now();
+ 
+             for (uint16_t channel = 0; channel < channels; ++channel) {
