@@ -2,6 +2,10 @@
 
 #include "platform/GamepadScan.hpp"
 
+#if defined(_WIN32)
+#include "platform/GamepadsWin32.hpp"
+#endif
+
 #include <cstring>
 
 #include <GLFW/glfw3.h>
@@ -37,6 +41,26 @@ int identityOf(const char* guid, int ordinal) {
     return static_cast<int>(hash & 0x7FFFFFFFu);
 }
 
+#if defined(_WIN32)
+// The GUID prefix GLFW gives an XInput pad (win32_joystick.c writes "78696e707574", the ASCII of "xinput", at the head of it).
+constexpr char kXInputGuidPrefix[] = "78696e707574";
+
+// Rumble (S12): how many joysticks GLFW lists whose GUID says XInput, and which one when it is only one. EVERY present joystick, not
+// only the ones the slots hold: a second XInput pad that did not fit a slot still makes "which user index is mine" unanswerable.
+void refreshRumbleBackend() {
+    int xinputCount = 0;
+    int onlyJid = -1;
+    for (int jid = GLFW_JOYSTICK_1; jid <= GLFW_JOYSTICK_LAST; ++jid) {
+        if (glfwJoystickPresent(jid) != GLFW_TRUE) continue;
+        const char* guid = glfwGetJoystickGUID(jid);
+        if (guid == nullptr || std::strncmp(guid, kXInputGuidPrefix, sizeof(kXInputGuidPrefix) - 1) != 0) continue;
+        ++xinputCount;
+        onlyJid = jid;
+    }
+    Win32::Refresh(xinputCount, xinputCount == 1 ? onlyJid : -1);
+}
+#endif
+
 void scan() {
     int keys[kJoystickCount];
     int jids[kJoystickCount];
@@ -67,6 +91,10 @@ void scan() {
         }
     }
 
+#if defined(_WIN32)
+    refreshRumbleBackend();
+#endif
+
     // A slot that gained, lost or changed its pad is said once: the one place a person can see that the second
     // controller stayed the second controller (docs/planning/2026-12-09-s12-local-handoff.md, step 4).
     for (int slot = 0; slot < kMaxGamepads; ++slot) {
@@ -80,6 +108,17 @@ void scan() {
                                          << " (joystick " << g_jidOfSlot[slot] << ")." << std::endl;
         }
     }
+}
+
+
+// Whether the pad in a slot has a motor this backend can drive: XInput on Windows, nothing elsewhere.
+bool slotCanRumble(int slot) {
+#if defined(_WIN32)
+    return Win32::CanRumble(g_jidOfSlot[slot]);
+#else
+    (void)slot;
+    return false;
+#endif
 }
 
 // What a query answers from: the frame's scan, or one of its own if nobody has polled yet.
@@ -114,6 +153,7 @@ void PollSlots(RawInputState& state) {
         RawPadState& out = state.pads[slot];
         out.connected = true;
         out.deviceId = jid;
+        out.canRumble = slotCanRumble(slot);
         for (int button = 0; button < Pad::ButtonCount; ++button) out.buttons[button] = pad.buttons[button];
         for (int axis = 0; axis < Pad::AxisCount; ++axis) out.axes[axis] = pad.axes[axis];
     }
@@ -152,6 +192,7 @@ bool GetSlot(int slot, GamepadState& out, GamepadInfo* info) {
         *info = GamepadInfo{};
         info->deviceId = jid;
         info->mapped = true;
+        info->rumble = slotCanRumble(slot);
         const char* name = glfwGetGamepadName(jid);
         if (name == nullptr) name = glfwGetJoystickName(jid);
         if (name != nullptr) std::strncpy(info->name, name, sizeof(info->name) - 1);
@@ -169,10 +210,19 @@ uint32_t SlotMask() {
     return mask;
 }
 
-// Rumble (S12). Desktop has no portable motor API: GLFW exposes none. The one backend is XInput on Windows, added where it
-// can know which pad is meant (platform/GamepadsWin32.cpp); everywhere else a pad does not shake and the phone's motor is
-// not there, which the pump takes as "not taken" and goes on.
-bool SetMotors(int, float, float) { return false; }
+// Rumble (S12). Desktop has no portable motor API: GLFW exposes none. The one backend is XInput on Windows (platform/GamepadsWin32.cpp),
+// and it drives a pad only when exactly one XInput pad is connected (it cannot know which user index is which joystick otherwise);
+// everywhere else a pad does not shake and the phone's motor is not there, which the pump takes as "not taken" and goes on.
+bool SetMotors(int slot, float low, float high) {
+    if (Input::LiveDevicesIgnored() || slot < 0 || slot >= kMaxGamepads) return false;
+#if defined(_WIN32)
+    return Win32::SetMotors(g_jidOfSlot[slot], low, high);
+#else
+    (void)low;
+    (void)high;
+    return false;
+#endif
+}
 
 void Vibrate(float, float) {}
 
