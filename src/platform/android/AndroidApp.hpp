@@ -144,6 +144,11 @@ bool GetGamepad(int index, GamepadState& out);
 bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info);
 uint32_t GamepadSlotMask();
 
+// Rumble and the phone's motor (S12, stage E), through SupersonicActivity.vibrateDevice: the pad in `slot` (the stronger of the two motors, held
+// until the next call, 0 and 0 cancels) and the device's own. False when there is no such pad or the activity is not a SupersonicActivity.
+bool SetPadMotors(int slot, float low, float high);
+void Vibrate(float seconds, float strength);
+
 // Monotonic seconds.
 double Now();
 

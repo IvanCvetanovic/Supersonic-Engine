@@ -16,9 +16,9 @@ bool GetSlot(int slot, GamepadState& out, GamepadInfo* info) { return Android::G
 
 uint32_t SlotMask() { return Android::GamepadSlotMask(); }
 
-// S12 stage E: rumble and the phone's motor. Not wired yet in this commit; the Android commit that follows replaces both.
-bool SetMotors(int, float, float) { return false; }
+// S12 stage E: rumble and the phone's motor, through SupersonicActivity.vibrateDevice.
+bool SetMotors(int slot, float low, float high) { return Android::SetPadMotors(slot, low, high); }
 
-void Vibrate(float, float) {}
+void Vibrate(float seconds, float strength) { Android::Vibrate(seconds, strength); }
 
 } // namespace Supersonic::Gamepads

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -655,6 +656,49 @@ float askActivityForRefreshRate(float hz) {
     return chosen;
 }
 
+// SupersonicActivity.vibrateDevice(deviceId, millis, strength) through JNI (S12, stage E), from the game's thread, as askActivityForRefreshRate
+// is: the activity by the object the glue holds. deviceId is an Android input device id for a pad's own motor and below 0 for the phone's;
+// millis 0 or strength 0 cancels. True when the activity took the call (a vibrator was there and the call did not throw).
+// NOT COMPILED by the cloud (no NDK): read twice.
+bool askActivityToVibrate(int deviceId, long millis, float strength) {
+    if (!g.app || !g.app->activity || !g.app->activity->vm || !g.app->activity->clazz) return false;
+    JavaVM* vm = g.app->activity->vm;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    const jint state = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (state == JNI_EDETACHED) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        attached = true;
+    } else if (state != JNI_OK) {
+        return false;
+    }
+
+    bool taken = false;
+    jobject activity = g.app->activity->clazz;
+    jclass type = env->GetObjectClass(activity);
+    jmethodID method = type ? env->GetMethodID(type, "vibrateDevice", "(IJF)Z") : nullptr;
+    if (!method) {
+        // A plain NativeActivity: no such method, and a pending exception that must not reach the next JNI call.
+        env->ExceptionClear();
+        static bool said = false;
+        if (!said) {
+            said = true;
+            SUPERSONIC_LOG_INFO("Android") << "Vibration: the activity is not SupersonicActivity; no pad or phone will vibrate.";
+        }
+    } else {
+        taken = env->CallBooleanMethod(activity, method, static_cast<jint>(deviceId), static_cast<jlong>(millis), static_cast<jfloat>(strength)) == JNI_TRUE;
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            taken = false;
+            SUPERSONIC_LOG_WARN("Android") << "Vibration: the activity threw.";
+        }
+    }
+    if (type) env->DeleteLocalRef(type);
+    if (attached) vm->DetachCurrentThread();
+    return taken;
+}
+
 void onAppCmd(android_app* app, int32_t cmd) {
     if (const char* name = commandName(cmd)) {
         SUPERSONIC_LOG_INFO("Android") << "Lifecycle: " << name << ".";
@@ -1085,6 +1129,24 @@ uint32_t GamepadSlotMask() {
     uint32_t mask = 0;
     for (int slot = 0; slot < g.padCount && slot < Pad::kMaxPads; ++slot) mask |= 1u << slot;
     return mask;
+}
+
+// Rumble (S12, stage E). A phone's pad has ONE vibrator behind its input device (InputDevice.getVibrator), so the two motors the engine
+// commands become the stronger of the two; a command is held until the next one, so it is asked for the longest a request can last
+// (PadRumble::kMaxSeconds, with a second to spare) and a command of nothing cancels. NOT COMPILED by the cloud.
+bool SetPadMotors(int slot, float low, float high) {
+    if (slot < 0 || slot >= g.padCount || slot >= Pad::kMaxPads) return false;
+    const int deviceId = g.pads[static_cast<std::size_t>(slot)].deviceId;
+    const float strength = std::max(low, high);
+    if (!(strength > 0.0f)) return askActivityToVibrate(deviceId, 0, 0.0f);
+    const long millis = static_cast<long>(PadRumble::kMaxSeconds * 1000.0f) + 1000;
+    return askActivityToVibrate(deviceId, millis, std::min(strength, 1.0f));
+}
+
+// The phone's own motor, for `seconds` at `strength` 0 to 1. NOT COMPILED by the cloud.
+void Vibrate(float seconds, float strength) {
+    if (!(seconds > 0.0f) || !(strength > 0.0f)) return;
+    askActivityToVibrate(-1, std::lround(seconds * 1000.0f), std::min(strength, 1.0f));
 }
 
 double Now() {
