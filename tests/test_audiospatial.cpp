@@ -11,6 +11,7 @@
 #include "core/AudioSystem.hpp"
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/Log.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
@@ -1180,6 +1181,72 @@ static void testAComponentSourcesPitchIsStartedWith() {
     CHECK_MSG(engine.IsVoicePlaying(normalVoice), "and at pitch 1 it is not");
 }
 
+// The four-argument Play every game calls (path, loop, volume, pitch) hands its pitch to the voice it starts: read by how fast a 4800-frame clip is used up.
+static void testTheLegacyPlayStartsAVoiceAtItsPitch() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:short", sawClip(4800));
+    const AudioEngine::VoiceId fast = engine.Play("generated:short", false, 1.0f, 2.0f);
+    const AudioEngine::VoiceId normal = engine.Play("generated:short", false, 1.0f, 1.0f);
+    CHECK(fast != AudioEngine::kInvalidVoice && normal != AudioEngine::kInvalidVoice);
+    engine.PumpHeadless(2600);
+    CHECK_MSG(!engine.IsVoicePlaying(fast), "pitch 2 uses 5200 clip frames in 2600 output frames: over");
+    CHECK_MSG(engine.IsVoicePlaying(normal), "pitch 1 uses 2600 of 4800: still playing");
+}
+
+// What the engine says in the log, read from the log's own ring: that it has no device, and (once, at the end) that the cap acted.
+static size_t countLogLines(const std::string& category, const std::string& startsWith) {
+    size_t count = 0;
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == category && entry.message.rfind(startsWith, 0) == 0) ++count;
+    }
+    return count;
+}
+
+static void testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed() {
+    Log::Clear();
+    {
+        AudioEngine quiet(headless(48000));
+        CHECK_EQ(countLogLines("AudioEngine", "headless (no device)."), size_t{1});
+        quiet.AddClip("generated:one", sawClip(4800));
+        (void)quiet.Play("generated:one", loopParams(0.5f, 128));
+    }
+    CHECK_MSG(countLogLines("AudioEngine", "The voice cap acted") == 0, "an engine the cap never acted in says nothing about it");
+
+    Log::Clear();
+    {
+        AudioEngine busy(headless(48000));
+        busy.AddClip("generated:one", sawClip(4800));
+        busy.SetMaxVoices(1);
+        AudioPlayParams oneShot;
+        oneShot.priority = 128;
+        (void)busy.Play("generated:one", oneShot);
+        busy.PumpHeadless(64);
+        (void)busy.Play("generated:one", oneShot);   // takes the first one's place
+        CHECK_MSG(countLogLines("AudioEngine", "The voice cap acted") == 0, "it is said once, when the engine ends, not each time");
+    }
+    CHECK_MSG(countLogLines("AudioEngine", "The voice cap acted: 1 one-shot(s) taken from") == 1, "an engine the cap acted in says so once, with the numbers, as it ends");
+    Log::Clear();
+}
+
+// PumpHeadless and PumpHeadlessFor are the headless engine's alone: a device engine's mixer is pulled by its own thread, and a caller that pumps it
+// as well would be a second puller. Whatever this machine's default engine is (a device, or none), it must answer 0 and render nothing.
+static void testPumpingIsForTheHeadlessEngineOnly() {
+    AudioEngine device;   // the platform's own backend: ALSA here, XAudio2, AAudio or CoreAudio elsewhere
+    CHECK_MSG(!device.IsHeadless(), "a default engine is not headless");
+    float out[16];
+    for (float& f : out) f = 0.5f;
+    CHECK_EQ(device.PumpHeadless(8, out), size_t{0});
+    CHECK_MSG(out[0] == 0.5f && out[15] == 0.5f, "and writes nothing into the caller's buffer");
+    CHECK_EQ(device.PumpHeadlessFor(0.01), size_t{0});
+    CHECK_EQ(device.HeadlessFramesPumped(), uint64_t{0});
+
+    AudioEngine headlessEngine(headless(48000));
+    CHECK_EQ(headlessEngine.PumpHeadless(0), size_t{0});
+    CHECK_EQ(headlessEngine.PumpHeadless(8), size_t{8});
+    CHECK_EQ(headlessEngine.PumpHeadlessFor(0.001), size_t{48});
+    CHECK_EQ(headlessEngine.HeadlessFramesPumped(), uint64_t{56});
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
@@ -1210,6 +1277,9 @@ static void runTests() {
     testTheCameraFallbackPoseIsThePrimaryCamerasWholePose();
     testASourceSwitchedOffForgetsItsRetryWait();
     testAComponentSourcesPitchIsStartedWith();
+    testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed();
+    testPumpingIsForTheHeadlessEngineOnly();
+    testTheLegacyPlayStartsAVoiceAtItsPitch();
 }
 
-TEST_MAIN("test_audiospatial", 219)
+TEST_MAIN("test_audiospatial", 235)
