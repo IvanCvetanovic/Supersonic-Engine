@@ -5016,27 +5016,29 @@ flag straight back. In Edit mode it does not even do that, because
 `AudioSystem::Update` only runs while playing: the red line vanishes on the
 click and returns on the next frame that simulates.
 
-Positioning is deliberately modest. The listener is a camera: its position and
-its right vector. Volume is inverse-distance — full inside `referenceDistance`,
-`referenceDistance / distance` beyond it, silent past `maxDistance` — which is
-better behaved near the listener than the `1/(1 + 0.1*d^2)` falloff it replaced.
-Pan is the dot product of the direction to the source with the listener's right
-vector, so turning the camera moves a sound between the speakers. A voice is
-started at volume zero and given its attenuated volume by `SetVoiceParameters`
-later in the same update, so nothing gets a frame at full volume before its
-distance is known.
+**Positioning (S10).** The listener (`AudioSystem::FindListener`) is the first active, primary `AudioListenerComponent` whose entity
+has a transform, read from its WORLD matrix (`TransformSystem::GetWorldMatrix`: the resolved one, or the local model matrix when no
+transform pass has run): position is column 3, right is the normalised column 0, forward is minus the normalised column 2, and a
+zero-length axis is the default axis, so a listener of scale 3 or scale 0 pans like one of scale 1 and makes no NaN. With no listener
+it is the primary camera (`FindPrimaryCamera`, which falls back to the first active camera; before S10 it was the first camera in
+pool order whether or not it was primary), with the camera's own position and right axis, and with neither the origin looking
+down -Z. `AudioListenerComponent::space` is `Spatial3D`, or `PlaneXY` / `PlaneXZ` for a 2D game: the depth axis is dropped from the
+distance and the listener's right axis is projected onto the plane (an axis across the plane is the default axis), so a camera ten
+units in front of a sprite plane hears a sprite at its own x and y at full volume.
 
-Two things are reserved rather than done: the listener's forward vector is read
-and then discarded, the code marking it reserved for cone attenuation and
-Doppler, and delta time is accepted by `Update` and discarded too, which is the
-other half of what a Doppler term would need. Three more are simply not wired
-up. The listener is whichever camera the view yields first — pool order, not
-the `isPrimary` flag that `FindPrimaryCamera` exists to honour.
-`AudioListenerComponent` is serialised and round-tripped and read by nothing:
-no panel adds it and no system consults it. And source positions come from
-`TransformComponent`, which is local to the parent, so a source attached to a
-moving vehicle attenuates and pans from its offset rather than from where it
-actually is.
+`AudioSystem::ComputeSpatial(listener, sourcePosition, blend, rolloff, factor, reference, max)` is pure (no registry, no engine; the
+voice a positional one-shot will own can call it too) and returns `{gain, pan}`. The attenuation is `Inverse` `ref / (ref + factor *
+(d - ref))` (the old `ref / d` at factor 1), `Linear` `1 - factor * (d - ref) / (max - ref)`, `Logarithmic` `1 - ln(1 + factor * (d -
+ref) / ref) / ln(max / ref)`, or `None`; all are 1 inside the reference distance, and ALL have a tail band: from `fadeStart =
+max(ref, 0.9 * max)` the gain is also multiplied by `(max - d) / (max - fadeStart)`, so it is continuous there and exactly 0 at
+`maxDistance` (the old curve was still 0.0375 a hair inside it and then 0, a click as a source walked out of range). `spatialBlend`
+mixes the source's own volume with the attenuated one, `gain = 1 - blend + blend * attenuation`, and scales the pan, so 0 is a sound
+heard the same everywhere (music, a UI click) and 1 is fully positional (the default, and what every scene authored before the field
+existed is). The pan is the direction to the source dotted with the listener's right axis, as before. A source whose position is not
+a number is silent, never a NaN handed to a voice. A source's position is its WORLD position, so one parented to a moving vehicle is
+heard where it is, not at its offset. The volume is the source's own times that gain, and it is the first volume and pan the voice is
+STARTED with; later updates ramp it (the voice core). Still reserved, not done: the forward axis is in the pose and nothing reads it
+(cone attenuation, Doppler, occlusion and reverb zones are not in S10), and `deltaTime` feeds only the headless pump and the retry timer.
 
 Voice lifetime is tied to the entity, not to the sound. `AudioSystem::Attach`
 stores the `AudioEngine*` in the registry context and connects

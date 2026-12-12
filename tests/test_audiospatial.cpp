@@ -9,12 +9,17 @@
 #include "TestHarness.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioSystem.hpp"
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <iterator>
+#include <limits>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -68,6 +73,64 @@ AudioPlayParams loopParams(float volume = 0.5f, uint8_t priority = 128) {
     params.volume = volume;
     params.priority = priority;
     return params;
+}
+
+
+// What a component source was handed, read back the way a listener would hear it: a voice's first frame takes its first
+// volume and pan at once (no ramp), so frame 0 of a mono saw clip is `sample * side * volume` on each side with the
+// mixer's constant-power sides, from which both numbers follow. The source plays a looping clip, so it is still playing.
+struct Heard {
+    bool playing{false};
+    float volume{0.0f};
+    float pan{0.0f};
+};
+
+// `pumped`, when given, is how many frames of this engine's voice have been rendered so far (a second look at the same engine
+// passes the count the first left), and `settle` is how many to let go by after the Update so that a parameter change (which
+// ramps over 128 frames) has arrived.
+Heard hear(entt::registry& registry, AudioEngine& engine, size_t* pumped = nullptr, size_t settle = 0) {
+    AudioSystem::Update(registry, engine, 0.016f);
+    size_t index = pumped ? *pumped : 0;
+    if (settle > 0) {
+        engine.PumpHeadless(settle);
+        index += settle;
+    }
+    // Read where the saw is far from zero, so that the division below is well conditioned.
+    while (std::abs(sawSample(index % 4800)) < 200) {
+        engine.PumpHeadless(1);
+        ++index;
+    }
+    float out[2] = {0.0f, 0.0f};
+    engine.PumpHeadless(1, out);
+    if (pumped) *pumped = index + 1;
+    Heard heard;
+    const float sample = std::abs(static_cast<float>(sawSample(index % 4800))) / 32768.0f;
+    const float energy = out[0] * out[0] + out[1] * out[1];
+    heard.playing = energy > 0.0f;
+    heard.volume = std::sqrt(energy) / sample;
+    // out0^2 = s^2 * v^2 * (1 - pan) / 2 and out1^2 = s^2 * v^2 * (1 + pan) / 2, so pan is their normalised difference.
+    heard.pan = energy > 0.0f ? (out[1] * out[1] - out[0] * out[0]) / energy : 0.0f;
+    return heard;
+}
+
+// A camera as the old code read it: a position, a right axis and a primary flag, on an entity with no transform at all.
+entt::entity addCamera(entt::registry& registry, glm::vec3 position, glm::vec3 right, bool primary) {
+    const entt::entity entity = registry.create();
+    auto& camera = registry.emplace<CameraComponent>(entity);
+    camera.position = position;
+    camera.right = right;
+    camera.isPrimary = primary;
+    return entity;
+}
+
+// An audio listener entity at `position` turned `yaw` radians about +Y (right = (cos, 0, -sin)), flagged `primary`.
+entt::entity addListener(entt::registry& registry, glm::vec3 position, float yaw = 0.0f, bool primary = true) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = position;
+    transform.rotation = glm::vec3(0.0f, yaw, 0.0f);
+    registry.emplace<AudioListenerComponent>(entity).isPrimary = primary;
+    return entity;
 }
 
 } // namespace
@@ -537,6 +600,363 @@ static void testAComponentSourcePlaysInItsGroupAtItsPriority() {
     }
 }
 
+
+// The pin of what a scene with no AudioListener hears: the volume and pan the OLD AudioSystem::Update computed from the
+// first camera (inverse distance, no tail), as literals taken from that code before it was changed. Every position is
+// below 0.9 * maxDistance, where the new tail band is not yet in play.
+static void testNoListenerFallsBackToTheCameraAsToday() {
+    struct Row {
+        glm::vec3 position;
+        float volume;
+        float pan;
+    };
+    // Camera 1 sits at (0, 1, 4) looking down -Z with +X to its right.
+    const Row rowsA[] = {
+        {{0.0f, 1.0f, 4.0f}, 0.9f, 0.0f},                 // on the camera: full volume, centred
+        {{0.5f, 1.0f, 4.0f}, 0.9f, 1.0f},                 // inside the reference distance: full volume, hard right
+        {{3.0f, 1.0f, 4.0f}, 0.45f, 1.0f},                // 3 away: 1.5 / 3 of 0.9
+        {{-10.0f, 1.0f, 4.0f}, 0.135f, -1.0f},            // 10 away to the left: 1.5 / 10 of 0.9
+        {{0.0f, 0.0f, 0.0f}, 0.327423096f, 0.0f},         // in front and below
+        {{5.0f, 5.0f, -20.0f}, 0.054348953f, 0.201292396f},
+        {{0.0f, 1.0f, -30.0f}, 0.039705884f, 0.0f},       // 34 away: still below 0.9 * 40
+    };
+    // Camera 2 sits at (-2, 0.5, 3) with its right axis turned to (0.6, 0, 0.8).
+    const Row rowsB[] = {
+        {{0.0f, 0.5f, 3.0f}, 0.675f, 0.6f},
+        {{-2.0f, 0.5f, 5.0f}, 0.674999952f, 0.799999952f},
+        {{8.0f, 2.0f, 9.0f}, 0.114815682f, 0.918525517f},
+        {{-20.0f, 0.5f, -12.0f}, 0.057616588f, -0.973080218f},
+    };
+    for (int camera = 0; camera < 2; ++camera) {
+        const Row* rows = camera == 0 ? rowsA : rowsB;
+        const size_t count = camera == 0 ? std::size(rowsA) : std::size(rowsB);
+        std::string report;
+        bool all = true;
+        for (size_t i = 0; i < count; ++i) {
+            AudioEngine engine(headless(48000));
+            engine.AddClip("generated:saw", sawClip(4800));
+            entt::registry registry;
+            if (camera == 0) addCamera(registry, glm::vec3(0.0f, 1.0f, 4.0f), glm::vec3(1.0f, 0.0f, 0.0f), true);
+            else addCamera(registry, glm::vec3(-2.0f, 0.5f, 3.0f), glm::vec3(0.6f, 0.0f, 0.8f), true);
+            const entt::entity entity = addSource(registry, "generated:saw", true, rows[i].position);
+            registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+            const Heard heard = hear(registry, engine);
+            char line[160];
+            std::snprintf(line, sizeof(line), "{camera %d row %zu: volume %.9ff pan %.9ff}\n", camera, i, static_cast<double>(heard.volume), static_cast<double>(heard.pan));
+            report += line;
+            all = all && heard.playing && std::abs(heard.volume - rows[i].volume) < 2e-6f && std::abs(heard.pan - rows[i].pan) < 2e-6f;
+        }
+        CHECK_MSG(all, "the camera fallback hears what the old code heard\n" + report);
+    }
+}
+
+
+// A source heard from the listener at the origin (facing -Z, +X to its right) is what most of the cases below ask.
+static Heard hearSourceAt(glm::vec3 position, float blend = 1.0f, float volume = 0.9f) {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    entt::registry registry;
+    addListener(registry, glm::vec3(0.0f));
+    const entt::entity entity = addSource(registry, "generated:saw", true, position);
+    auto& source = registry.get<AudioSourceComponent>(entity);
+    source.volume = volume;
+    source.spatialBlend = blend;
+    return hear(registry, engine);
+}
+
+static void testListenerIsThePrimaryAudioListenerNotTheFirstCamera() {
+    // Two cameras far from the source, and a listener entity beside it: the source is heard from the LISTENER, to its
+    // right, 3 away. (Heard from either camera it is out of range and silent, which is what the old code did.)
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addCamera(registry, glm::vec3(50.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), false);
+        addCamera(registry, glm::vec3(0.0f, 0.0f, 50.0f), glm::vec3(1.0f, 0.0f, 0.0f), true);
+        const entt::entity listener = addListener(registry, glm::vec3(0.0f));
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        size_t pumped = 0;
+        const Heard heard = hear(registry, engine, &pumped);
+        CHECK_MSG(heard.playing && std::abs(heard.volume - 0.45f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f,
+                  "a source to the listener's right, 3 away, is heard at 1.5 / 3 of its volume, hard right: volume " + std::to_string(heard.volume) +
+                      " pan " + std::to_string(heard.pan));
+
+        // The listener moves and turns: the voice follows (this is the SetVoiceParameters path, ramped, so it is read
+        // after the ramp). Turned a quarter turn about +Y its right axis is -Z, and the same source is dead centre-left.
+        auto& transform = registry.get<TransformComponent>(listener);
+        transform.rotation.y = 1.57079632679f;
+        const Heard turned = hear(registry, engine, &pumped, 300);
+        CHECK_MSG(std::abs(turned.volume - 0.45f) < 1e-5f && std::abs(turned.pan) < 1e-5f,
+                  "turned a quarter turn the source is straight ahead of the listener's right: pan " + std::to_string(turned.pan));
+        transform.position = glm::vec3(0.0f, 0.0f, 3.0f);   // now the source is 3 to the listener's front-left... right axis -Z
+        const Heard moved = hear(registry, engine, &pumped, 300);
+        // The listener is at (0, 0, 3) with right = -Z; the source at (3, 0, 0): to = (3, 0, -3), distance 4.2426, pan = (3 * 0 + (-3) * -1) / d = 0.7071.
+        CHECK_MSG(std::abs(moved.volume - 0.9f * 1.5f / 4.24264069f) < 1e-5f && std::abs(moved.pan - 0.70710678f) < 1e-5f,
+                  "and moved: volume " + std::to_string(moved.volume) + " pan " + std::to_string(moved.pan));
+    }
+
+    // A listener that is not primary is ignored: the primary camera is heard from instead.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addCamera(registry, glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(1.0f, 0.0f, 0.0f), true);
+        addListener(registry, glm::vec3(0.0f), 0.0f, false);
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        const Heard heard = hear(registry, engine);
+        const float d = std::sqrt(3.0f * 3.0f + 10.0f * 10.0f);
+        CHECK_MSG(std::abs(heard.volume - 0.9f * 1.5f / d) < 1e-5f && std::abs(heard.pan - 3.0f / d) < 1e-5f,
+                  "a listener with isPrimary off is not the listener: volume " + std::to_string(heard.volume) + " pan " + std::to_string(heard.pan));
+    }
+}
+
+static void testAListenerThatCannotHearIsSkipped() {
+    // Each listener below is the only one, and is no listener; the camera at (0, 0, 10) is heard from instead.
+    const float d = std::sqrt(3.0f * 3.0f + 10.0f * 10.0f);
+    const float expectedVolume = 0.9f * 1.5f / d;
+    const float expectedPan = 3.0f / d;
+    for (int kind = 0; kind < 3; ++kind) {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addCamera(registry, glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(1.0f, 0.0f, 0.0f), true);
+        if (kind == 0) {
+            // Switched off in the hierarchy.
+            Activation::SetActive(registry, addListener(registry, glm::vec3(0.0f)), false);
+        } else if (kind == 1) {
+            // An entity with the component and no transform at all: it has nowhere to be.
+            registry.emplace<AudioListenerComponent>(registry.create());
+        } else {
+            // A primary one that is not the first: the first primary listener wins, and a second one is not consulted.
+            addListener(registry, glm::vec3(0.0f), 0.0f, false);
+        }
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        const Heard heard = hear(registry, engine);
+        CHECK_MSG(std::abs(heard.volume - expectedVolume) < 1e-5f && std::abs(heard.pan - expectedPan) < 1e-5f,
+                  "listener kind " + std::to_string(kind) + " is skipped: volume " + std::to_string(heard.volume) + " pan " + std::to_string(heard.pan));
+    }
+}
+
+static void testNoListenerFallbackUsesThePrimaryCamera() {
+    // Two cameras, one primary, in both orders of creation (a pool is walked in an order a test should not depend on):
+    // the primary one is where the source is heard from. The other is 30 away, so heard from it the source is far quieter.
+    for (const bool primaryFirst : {true, false}) {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        if (primaryFirst) {
+            addCamera(registry, glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), true);
+            addCamera(registry, glm::vec3(-20.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), false);
+        } else {
+            addCamera(registry, glm::vec3(-20.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), false);
+            addCamera(registry, glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), true);
+        }
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(13.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        const Heard heard = hear(registry, engine);
+        CHECK_MSG(std::abs(heard.volume - 0.45f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f,
+                  std::string("heard from the primary camera (created ") + (primaryFirst ? "first" : "last") + "): volume " + std::to_string(heard.volume) +
+                      " pan " + std::to_string(heard.pan));
+    }
+
+    // No camera and no listener at all: the origin, looking down -Z, as before.
+    const Heard heard = [] {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        return hear(registry, engine);
+    }();
+    CHECK_MSG(std::abs(heard.volume - 0.45f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f, "with nothing to listen from, the origin is");
+}
+
+static void testParentedSourceUsesItsWorldPosition() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    entt::registry registry;
+    addListener(registry, glm::vec3(0.0f));
+    const entt::entity parent = registry.create();
+    registry.emplace<TransformComponent>(parent).position = glm::vec3(20.0f, 0.0f, 0.0f);
+    const entt::entity child = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+    registry.emplace<HierarchyComponent>(child, parent);
+    registry.get<AudioSourceComponent>(child).volume = 0.9f;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    // The child is at (23, 0, 0) in the world: 23 from the listener, on its right. Its LOCAL position is (3, 0, 0), which is
+    // where the old code heard it from.
+    const Heard heard = hear(registry, engine);
+    CHECK_MSG(std::abs(heard.volume - 0.9f * 1.5f / 23.0f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f,
+              "a parented source is heard from where it is, 23 away and not 3: volume " + std::to_string(heard.volume) + " pan " + std::to_string(heard.pan));
+}
+
+static void testPosesFallBackToTheLocalTransformAndAreNormalised() {
+    // (a) No transform pass has run, so no WorldTransformComponent exists: the local transform is the pose. With the pass
+    // it is the same numbers.
+    auto build = [](bool resolve, float listenerScale, float yaw, entt::registry& registry, AudioEngine& engine) {
+        engine.AddClip("generated:saw", sawClip(4800));
+        const entt::entity listener = addListener(registry, glm::vec3(1.0f, 0.0f, -2.0f), yaw);
+        registry.get<TransformComponent>(listener).scale = glm::vec3(listenerScale);
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(4.0f, 1.0f, -3.0f));
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        if (resolve) TransformSystem::UpdateWorldTransforms(registry);
+    };
+    Heard results[4];
+    int i = 0;
+    for (const bool resolve : {false, true}) {
+        for (const float scale : {1.0f, 3.0f}) {
+            AudioEngine engine(headless(48000));
+            entt::registry registry;
+            build(resolve, scale, 0.5f, registry, engine);
+            results[i++] = hear(registry, engine);
+        }
+    }
+    bool same = true;
+    for (int k = 1; k < 4; ++k) same = same && std::abs(results[k].volume - results[0].volume) < 1e-5f && std::abs(results[k].pan - results[0].pan) < 1e-5f;
+    // The listener is at (1, 0, -2) turned 0.5 rad about +Y (right = (cos, 0, -sin)); the source at (4, 1, -3).
+    const glm::vec3 to(3.0f, 1.0f, -1.0f);
+    const float d = glm::length(to);
+    const float expectedPan = (to.x * std::cos(0.5f) + to.z * -std::sin(0.5f)) / d;
+    CHECK_MSG(same && std::abs(results[0].pan - expectedPan) < 1e-5f && std::abs(results[0].volume - 0.9f * 1.5f / d) < 1e-5f,
+              "scale 3 pans like scale 1, and the unresolved local transform like the resolved world one: pan " + std::to_string(results[0].pan) +
+                  " vs " + std::to_string(expectedPan) + ", volume " + std::to_string(results[0].volume));
+
+    // (b) A listener of no size at all has no axes: the default ones are used, and the answer is a number.
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    entt::registry registry;
+    const entt::entity listener = addListener(registry, glm::vec3(0.0f), 1.0f);
+    registry.get<TransformComponent>(listener).scale = glm::vec3(0.0f);
+    const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+    registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const Heard flat = hear(registry, engine);
+    CHECK_MSG(std::isfinite(flat.volume) && std::isfinite(flat.pan) && std::abs(flat.pan - 1.0f) < 1e-5f && std::abs(flat.volume - 0.45f) < 1e-5f,
+              "a zero-scale listener is heard from with the default axes: volume " + std::to_string(flat.volume) + " pan " + std::to_string(flat.pan));
+}
+
+static void testSpatialBlendZeroIsUnattenuatedAndCentred() {
+    // 30 away to the right: positional it is 1.5 / 30 = 0.05 of the volume, hard right.
+    const Heard none = hearSourceAt(glm::vec3(30.0f, 0.0f, 0.0f), 0.0f);
+    CHECK_MSG(std::abs(none.volume - 0.9f) < 1e-5f && std::abs(none.pan) < 1e-6f,
+              "blend 0 is the source's own volume, centred, at any distance: volume " + std::to_string(none.volume) + " pan " + std::to_string(none.pan));
+    const Heard half = hearSourceAt(glm::vec3(30.0f, 0.0f, 0.0f), 0.5f);
+    CHECK_MSG(std::abs(half.volume - 0.9f * 0.525f) < 1e-5f && std::abs(half.pan - 0.5f) < 1e-5f,
+              "blend 0.5 is the midpoint of the two: volume " + std::to_string(half.volume) + " pan " + std::to_string(half.pan));
+    const Heard full = hearSourceAt(glm::vec3(30.0f, 0.0f, 0.0f), 1.0f);
+    CHECK_MSG(std::abs(full.volume - 0.045f) < 1e-5f && std::abs(full.pan - 1.0f) < 1e-5f, "blend 1 is fully positional");
+    // Far past the range, a blend of 0 still sounds: it is not positional at all.
+    const Heard beyond = hearSourceAt(glm::vec3(500.0f, 0.0f, 0.0f), 0.0f);
+    CHECK_MSG(std::abs(beyond.volume - 0.9f) < 1e-5f, "and a source out of range is as loud as it is authored when it is not positional");
+}
+
+static void testAttenuationIsContinuousAtMaxDistance() {
+    const AudioListenerPose listener;   // the origin, facing -Z, +X to its right
+    constexpr float ref = 2.0f;
+    constexpr float max = 100.0f;
+    const AudioRolloff models[] = {AudioRolloff::Inverse, AudioRolloff::Linear, AudioRolloff::Logarithmic, AudioRolloff::None};
+    const char* const names[] = {"inverse", "linear", "logarithmic", "none"};
+    // The untailed value of each model at reference, midpoint (51) and fadeStart (90), written out by hand here.
+    const double atMid[] = {2.0 / 51.0, 0.5, 0.17212182861129988, 1.0};
+    const double atFade[] = {2.0 / 90.0, 1.0 - 88.0 / 98.0, 0.026932488769016105, 1.0};
+
+    for (int m = 0; m < 4; ++m) {
+        const AudioRolloff model = models[m];
+        auto gainAt = [&](float d, float factor = 1.0f) {
+            return AudioSystem::ComputeSpatial(listener, glm::vec3(d, 0.0f, 0.0f), 1.0f, model, factor, ref, max).gain;
+        };
+        const std::string name = names[m];
+        CHECK_MSG(gainAt(max) == 0.0f && gainAt(max + 5.0f) == 0.0f, name + ": exactly silent at maxDistance and past it");
+        CHECK_MSG(gainAt(max - 1e-3f) >= 0.0f && gainAt(max - 1e-3f) < 1e-3f, name + ": a hair inside maxDistance is within 1e-3 of silent, not a jump: " + std::to_string(gainAt(max - 1e-3f)));
+        CHECK_MSG(gainAt(0.0f) == 1.0f && gainAt(ref) == 1.0f, name + ": full inside the reference distance");
+        CHECK_MSG(std::abs(gainAt(51.0f) - atMid[m]) < 1e-5 && std::abs(gainAt(90.0f) - atFade[m]) < 1e-5,
+                  name + ": its closed form at the midpoint and at fadeStart: " + std::to_string(gainAt(51.0f)) + " and " + std::to_string(gainAt(90.0f)));
+        // Halfway into the tail band the gain is half of what the model alone says.
+        const double untailed95 = m == 0 ? 2.0 / 95.0 : m == 1 ? 1.0 - 93.0 / 98.0 : m == 2 ? 1.0 - std::log(1.0 + 93.0 / 2.0) / std::log(50.0) : 1.0;
+        CHECK_MSG(std::abs(gainAt(95.0f) - 0.5 * untailed95) < 1e-5, name + ": halfway through the last tenth the gain is half of the model's: " + std::to_string(gainAt(95.0f)));
+        // No jump anywhere: the step between samples 0.01 apart never exceeds what the steepest slope allows.
+        float worst = 0.0f;
+        float previous = gainAt(0.0f);
+        bool nonIncreasing = true;
+        for (int step = 1; step <= 11000; ++step) {
+            const float g = gainAt(static_cast<float>(step) * 0.01f);
+            worst = std::max(worst, std::abs(g - previous));
+            nonIncreasing = nonIncreasing && g <= previous + 1e-6f;
+            previous = g;
+        }
+        CHECK_MSG(worst < 0.01f && nonIncreasing, name + ": continuous and never louder farther away (largest step " + std::to_string(worst) + ")");
+    }
+
+    // The factor multiplies the distance past the reference: inverse at 10 with factor 2 is 2 / (2 + 2 * 8); linear with factor 2
+    // reaches silence at the midpoint.
+    const float inverseTwo = AudioSystem::ComputeSpatial(listener, glm::vec3(10.0f, 0.0f, 0.0f), 1.0f, AudioRolloff::Inverse, 2.0f, ref, max).gain;
+    const float linearTwo = AudioSystem::ComputeSpatial(listener, glm::vec3(51.0f, 0.0f, 0.0f), 1.0f, AudioRolloff::Linear, 2.0f, ref, max).gain;
+    const float inverseOne = AudioSystem::ComputeSpatial(listener, glm::vec3(10.0f, 0.0f, 0.0f), 1.0f, AudioRolloff::Inverse, 1.0f, ref, max).gain;
+    CHECK_MSG(std::abs(inverseTwo - 2.0f / 18.0f) < 1e-6f && linearTwo == 0.0f && std::abs(inverseOne - 0.2f) < 1e-6f, "rolloffFactor scales the distance past the reference");
+
+    // A reference distance past 0.9 * max: the tail band starts at the reference, and is still continuous there.
+    const float edge = AudioSystem::ComputeSpatial(listener, glm::vec3(97.5f, 0.0f, 0.0f), 1.0f, AudioRolloff::Inverse, 1.0f, 95.0f, 100.0f).gain;
+    CHECK_MSG(std::abs(edge - (95.0f / 97.5f) * 0.5f) < 1e-5f, "with the reference past 0.9 of the maximum the band runs from the reference");
+
+    // The blend is a mix of the source's own volume (gain 1) and the attenuated one, and the pan follows it; blends out of
+    // range are the nearest end and a NaN one is fully positional.
+    auto spatial = [&](float blend) { return AudioSystem::ComputeSpatial(listener, glm::vec3(30.0f, 0.0f, 0.0f), blend, AudioRolloff::Inverse, 1.0f, 1.5f, 40.0f); };
+    CHECK_MSG(spatial(0.0f).gain == 1.0f && spatial(0.0f).pan == 0.0f && spatial(5.0f).gain == spatial(1.0f).gain && spatial(-3.0f).gain == 1.0f &&
+                  spatial(std::nanf("")).gain == spatial(1.0f).gain && std::abs(spatial(1.0f).gain - 0.05f) < 1e-6f && std::abs(spatial(0.25f).pan - 0.25f) < 1e-6f,
+              "blend 0 is unity and centred, 1 is positional, out of range is clamped, NaN is positional");
+
+    // Hostile numbers make silence, never a NaN: a position that is not a number, an infinity, a maximum that is not above the
+    // reference.
+    const float nan = std::nanf("");
+    const float inf = std::numeric_limits<float>::infinity();
+    bool finite = true;
+    for (const glm::vec3 where : {glm::vec3(nan, 0.0f, 0.0f), glm::vec3(inf, 0.0f, 0.0f), glm::vec3(0.0f, -inf, 0.0f)}) {
+        const AudioSpatialResult r = AudioSystem::ComputeSpatial(listener, where, 1.0f, AudioRolloff::Logarithmic, 1.0f, ref, max);
+        finite = finite && std::isfinite(r.gain) && std::isfinite(r.pan) && r.gain == 0.0f && r.pan == 0.0f;
+    }
+    for (const AudioRolloff model : models) {
+        const AudioSpatialResult r = AudioSystem::ComputeSpatial(listener, glm::vec3(3.0f, 0.0f, 0.0f), 1.0f, model, 1.0f, 5.0f, 1.0f);
+        const AudioSpatialResult z = AudioSystem::ComputeSpatial(listener, glm::vec3(3.0f, 0.0f, 0.0f), 1.0f, model, 1.0f, 0.0f, 0.0f);
+        finite = finite && std::isfinite(r.gain) && std::isfinite(z.gain) && r.gain >= 0.0f && r.gain <= 1.0f && z.gain >= 0.0f && z.gain <= 1.0f;
+    }
+    CHECK_MSG(finite, "no position or range makes a NaN or an infinite gain");
+}
+
+static void testPlanarListenerIgnoresDepth() {
+    // A 2D game: the sprites are at z = 0 and the camera, with its listener, is 10 in front of them.
+    auto planar = [](ListenerSpace space, glm::vec3 listenerAt, float yaw, glm::vec3 sourceAt) {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        const entt::entity listener = addListener(registry, listenerAt, yaw);
+        registry.get<AudioListenerComponent>(listener).space = space;
+        const entt::entity entity = addSource(registry, "generated:saw", true, sourceAt);
+        registry.get<AudioSourceComponent>(entity).volume = 0.9f;
+        return hear(registry, engine);
+    };
+    // At its own x and y, a source is at full volume however far in front of it the listener is; heard in 3D it is 10 away.
+    const Heard onTop = planar(ListenerSpace::PlaneXY, glm::vec3(0.0f, 0.0f, 10.0f), 0.0f, glm::vec3(0.0f));
+    const Heard onTop3d = planar(ListenerSpace::Spatial3D, glm::vec3(0.0f, 0.0f, 10.0f), 0.0f, glm::vec3(0.0f));
+    CHECK_MSG(std::abs(onTop.volume - 0.9f) < 1e-5f && std::abs(onTop.pan) < 1e-6f, "a planar listener 10 in front hears a source at its own x and y at full volume: " + std::to_string(onTop.volume));
+    CHECK_MSG(std::abs(onTop3d.volume - 0.9f * 1.5f / 10.0f) < 1e-5f, "a 3D listener there hears it from 10 away, as before: " + std::to_string(onTop3d.volume));
+
+    // Off to the side the distance is the one in the plane, and the pan is the direction in it.
+    const Heard side = planar(ListenerSpace::PlaneXY, glm::vec3(0.0f, 0.0f, 10.0f), 0.0f, glm::vec3(3.0f, 4.0f, 0.0f));
+    CHECK_MSG(std::abs(side.volume - 0.9f * 1.5f / 5.0f) < 1e-5f && std::abs(side.pan - 0.6f) < 1e-5f, "in the plane: distance 5, pan 3/5: " + std::to_string(side.volume) + " " + std::to_string(side.pan));
+
+    // The ground plane of a top-down game: y is the depth.
+    const Heard ground = planar(ListenerSpace::PlaneXZ, glm::vec3(0.0f, 10.0f, 0.0f), 0.0f, glm::vec3(3.0f, 0.0f, 4.0f));
+    CHECK_MSG(std::abs(ground.volume - 0.9f * 1.5f / 5.0f) < 1e-5f && std::abs(ground.pan - 0.6f) < 1e-5f, "XZ drops y: " + std::to_string(ground.volume) + " " + std::to_string(ground.pan));
+
+    // A listener turned so that its right axis lies across the plane has no right in it: the default axis is used and the
+    // answer is a number (turned a quarter turn about +Y, its right is -Z, which is straight into an XY plane).
+    const Heard across = planar(ListenerSpace::PlaneXY, glm::vec3(0.0f, 0.0f, 10.0f), 1.57079632679f, glm::vec3(3.0f, 0.0f, 0.0f));
+    CHECK_MSG(std::isfinite(across.pan) && std::abs(across.pan - 1.0f) < 1e-5f && std::abs(across.volume - 0.45f) < 1e-5f, "an axis across the plane is the default axis: " + std::to_string(across.pan));
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
@@ -549,6 +969,15 @@ static void runTests() {
     testARefusedLoopingSourceRetriesAndIsNotMarkedFailedToLoad();
     testAStolenOneShotComponentIsOverNotRestarted();
     testAComponentSourcePlaysInItsGroupAtItsPriority();
+    testNoListenerFallsBackToTheCameraAsToday();
+    testListenerIsThePrimaryAudioListenerNotTheFirstCamera();
+    testAListenerThatCannotHearIsSkipped();
+    testNoListenerFallbackUsesThePrimaryCamera();
+    testParentedSourceUsesItsWorldPosition();
+    testPosesFallBackToTheLocalTransformAndAreNormalised();
+    testSpatialBlendZeroIsUnattenuatedAndCentred();
+    testAttenuationIsContinuousAtMaxDistance();
+    testPlanarListenerIgnoresDepth();
 }
 
-TEST_MAIN("test_audiospatial", 135)
+TEST_MAIN("test_audiospatial", 187)

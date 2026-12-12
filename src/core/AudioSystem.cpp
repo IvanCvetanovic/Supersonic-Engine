@@ -1,7 +1,9 @@
 #include "core/Activation.hpp"
+#include "core/AudioMixer.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,12 +12,11 @@ namespace Supersonic {
 
 namespace {
 
-// Inverse-distance attenuation with a reference distance, which is better
-// behaved near the listener than the old 1/(1 + 0.1*d^2).
-float attenuationFor(float distance, float referenceDistance, float maxDistance) {
-    if (distance <= referenceDistance) return 1.0f;
-    if (distance >= maxDistance) return 0.0f;
-    return referenceDistance / distance;
+// A column of a world matrix as a unit axis, or `fallback` when it has no direction (a zero scale) or is not a number.
+glm::vec3 unitAxis(const glm::vec3& column, const glm::vec3& fallback) {
+    const float length = glm::length(column);
+    if (!std::isfinite(length) || !(length > 1e-6f)) return fallback;
+    return column / length;
 }
 
 // How long a LOOPING source the voice cap refused (only possible at the 256-voice ceiling, where nothing can be silenced
@@ -86,6 +87,113 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
     return interrupted;
 }
 
+AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+    AudioListenerPose pose;
+
+    // The first ACTIVE primary listener that has somewhere to be. A listener switched off in the hierarchy does not hear
+    // (core/Activation.hpp), a non-primary one is not the listener, and an entity with the component and no transform has
+    // no position to hear from.
+    const bool anyInactive = Activation::Any(registry);
+    for (const entt::entity entity : registry.view<AudioListenerComponent>()) {
+        const AudioListenerComponent& listener = registry.get<AudioListenerComponent>(entity);
+        if (!listener.isPrimary) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (!registry.all_of<TransformComponent>(entity) && !registry.all_of<WorldTransformComponent>(entity)) continue;
+
+        // The resolved world matrix when the transform pass has run, else the local model matrix, so a source and a listener
+        // made this frame are both where they are.
+        const glm::mat4 world = TransformSystem::GetWorldMatrix(registry, entity);
+        pose.position = glm::vec3(world[3]);
+        pose.right = unitAxis(glm::vec3(world[0]), pose.right);
+        pose.forward = -unitAxis(glm::vec3(world[2]), -pose.forward);
+        pose.space = listener.space;
+        return pose;
+    }
+
+    // No listener: the scene's primary camera, with its own position and right axis exactly as the engine always read them.
+    if (const entt::entity camEntity = FindPrimaryCamera(registry); camEntity != entt::null) {
+        const CameraComponent& camera = registry.get<CameraComponent>(camEntity);
+        pose.position = camera.position;
+        pose.right = camera.right;
+        pose.forward = camera.front;
+    }
+    return pose;
+}
+
+AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener, const glm::vec3& sourcePosition, float spatialBlend,
+                                               AudioRolloff rolloff, float rolloffFactor, float referenceDistance, float maxDistance) {
+    const AudioSpatialResult silent{0.0f, 0.0f};
+
+    glm::vec3 toSource = sourcePosition - listener.position;
+    glm::vec3 right = listener.right;
+    switch (listener.space) {
+    case ListenerSpace::Spatial3D:
+        break;
+    case ListenerSpace::PlaneXY:
+        // A 2D game in the XY plane: depth is not distance, and the listener's right axis is the part of it that lies in
+        // the plane (an axis that points across the plane has none, and is the default axis).
+        toSource.z = 0.0f;
+        right = unitAxis(glm::vec3(right.x, right.y, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        break;
+    case ListenerSpace::PlaneXZ:
+        toSource.y = 0.0f;
+        right = unitAxis(glm::vec3(right.x, 0.0f, right.z), glm::vec3(1.0f, 0.0f, 0.0f));
+        break;
+    }
+
+    // A source that is not anywhere (a NaN, an infinity) is not heard, and is never a NaN handed to a voice.
+    const float distance = glm::length(toSource);
+    if (!std::isfinite(distance)) return silent;
+
+    const float reference = std::max(numberOr(referenceDistance, 0.0f), 1e-4f);
+    const float maximum = numberOr(maxDistance, 0.0f);
+    const float factor = std::max(numberOr(rolloffFactor, 1.0f), 0.0f);
+
+    // What each model says at this distance, between the reference distance (full volume) and maxDistance (silent).
+    float attenuation = 1.0f;
+    if (distance > reference) {
+        if (distance >= maximum) {
+            attenuation = 0.0f;
+        } else {
+            // maximum > distance > reference here, so every division below is by a positive number.
+            switch (rolloff) {
+            case AudioRolloff::Inverse:
+                attenuation = reference / (reference + factor * (distance - reference));
+                break;
+            case AudioRolloff::Linear:
+                attenuation = 1.0f - factor * (distance - reference) / (maximum - reference);
+                break;
+            case AudioRolloff::Logarithmic:
+                attenuation = 1.0f - std::log(1.0f + factor * (distance - reference) / reference) / std::log(maximum / reference);
+                break;
+            case AudioRolloff::None:
+                break;
+            }
+            // THE TAIL BAND. Inverse distance is still 0.0375 a hair inside maxDistance and then exactly 0 at it, which is
+            // a click as a source walks out of range; so for the last tenth (or from the reference distance, if that is
+            // later) every model also falls on a straight line to 0 at maxDistance.
+            const float fadeStart = std::max(reference, 0.9f * maximum);
+            if (distance > fadeStart) attenuation *= (maximum - distance) / (maximum - fadeStart);
+            attenuation = std::clamp(attenuation, 0.0f, 1.0f);
+        }
+    }
+
+    // The blend: 0 is the source as authored (unattenuated, centred), 1 is fully positional. A blend that is not a number is
+    // positional, which is what a source authored before the field existed is.
+    const float blend = std::clamp(numberOr(spatialBlend, 1.0f), 0.0f, 1.0f);
+
+    // Pan from the component of the direction to the source along the listener's right axis, so turning the listener moves
+    // the sound between speakers.
+    float pan = 0.0f;
+    if (distance > 0.0001f) pan = glm::dot(toSource / distance, right);
+    if (!std::isfinite(pan)) pan = 0.0f;
+
+    AudioSpatialResult result;
+    result.gain = std::clamp(1.0f - blend + blend * attenuation, 0.0f, 1.0f);
+    result.pan = std::clamp(pan * blend, -1.0f, 1.0f);
+    return result;
+}
+
 bool AudioSystem::ShouldSound(const entt::registry& registry, entt::entity entity, const AudioSourceComponent& source,
                               bool anyInactive) {
     if (!source.isPlaying) return false;
@@ -98,27 +206,12 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
     // while the frame was being made (AudioEngine::PumpHeadlessFor carries the fraction of a frame).
     if (audio.AutoPumps()) audio.PumpHeadlessFor(static_cast<double>(deltaTime));
 
-    // Listener: the active camera. It carries a TransformComponent now, which
-    // is why this query used to match nothing at all.
-    glm::vec3 listenerPos(0.0f);
-    glm::vec3 listenerRight(1.0f, 0.0f, 0.0f);
-    glm::vec3 listenerForward(0.0f, 0.0f, -1.0f);
-
-    // The first ACTIVE camera: a camera that is switched off does not hear (core/Activation.hpp). It is not the primary
-    // camera today and that stays the audio card's question.
-    if (const auto camEntity = FirstActiveEntityOf(registry, registry.view<CameraComponent>());
-        camEntity != entt::null) {
-        const auto& camera = registry.get<CameraComponent>(camEntity);
-        listenerPos = camera.position;
-        listenerRight = camera.right;
-        listenerForward = camera.front;
-    }
-    (void)listenerForward; // reserved for cone attenuation / doppler
+    // Where the sources are heard from: the primary AudioListener, else the primary camera (FindListener).
+    const AudioListenerPose listener = FindListener(registry);
 
     const bool anyInactive = Activation::Any(registry);
 
     for (auto entity : registry.view<TransformComponent, AudioSourceComponent>()) {
-        const auto& transform = registry.get<TransformComponent>(entity);
         auto& source = registry.get<AudioSourceComponent>(entity);
 
         // AUDIO IS A REACTION, NOT A SKIP: a source on a switched-off entity is treated as not playing, so the branch
@@ -164,18 +257,12 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         const bool needsVoice = source.voice == AudioEngine::kInvalidVoice ||
                                 audio.PathOf(source.voice) != source.soundFile;
 
-        const glm::vec3 toSource = transform.position - listenerPos;
-        const float distance = glm::length(toSource);
-
-        const float attenuation = attenuationFor(distance, source.referenceDistance, source.maxDistance);
-        const float volume = std::clamp(source.volume * attenuation, 0.0f, 1.0f);
-
-        // Pan from the component of the source direction along the listener's
-        // right vector, so turning the camera moves the sound between speakers.
-        float pan = 0.0f;
-        if (distance > 0.0001f) {
-            pan = glm::dot(toSource / distance, listenerRight);
-        }
+        // From where the source IS in the world, not from its local position: a source under a moved parent is heard there.
+        const glm::vec3 sourcePosition = glm::vec3(TransformSystem::GetWorldMatrix(registry, entity)[3]);
+        const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
+                                                          source.referenceDistance, source.maxDistance);
+        const float volume = std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);
+        const float pan = spatial.pan;
 
         if (needsVoice) {
             if (source.voice != AudioEngine::kInvalidVoice) {
