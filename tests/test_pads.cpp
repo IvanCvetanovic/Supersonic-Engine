@@ -476,6 +476,17 @@ static void testBadRequestsAreDroppedAndTheEarlierOneStands() {
     CHECK_MSG(!rumble.TakeVibrate(seconds, strength), "a request for a pad that does not exist asks nothing of the phone");
     Step later = advance(rumble, 1.0);
     CHECK_MSG(later.changed == 0b1u && later.command[0].IsStop(), "it ran its one second and stopped");
+
+    // The same with the clock already running: a request for the slot after the last would be written over the member that follows the array, which is the clock
+    // (on the layouts where it does), and the countdown of the request that stands would be measured from a clock of about zero and end at once. The probe is
+    // layout dependent: where that member is another one the request for slot 4 is dropped by the same guard and nothing here can tell, and slot -1 writes before
+    // the object, which only a sanitiser sees.
+    PadRumble clocked;
+    clocked.Request(0, 0.5f, 0.5f, 1.0f);
+    advance(clocked, 100.0);
+    clocked.Request(Pad::kMaxPads, 0.9f, 0.9f, 1.0f);
+    CHECK_MSG(advance(clocked, 100.5).changed == 0u, "half a second of its second has run, whatever else was asked for");
+    CHECK_MSG(advance(clocked, 101.0).changed == 0b1u, "and it ends when its second is up");
 }
 
 static void testStrengthsAreHeldToZeroToOneAndALengthToTheMaximum() {
@@ -1036,4 +1047,4 @@ static void runTests() {
     testPadAxisValueIsWhatABindingWouldRead();
 }
 
-TEST_MAIN("test_pads", 371)
+TEST_MAIN("test_pads", 373)

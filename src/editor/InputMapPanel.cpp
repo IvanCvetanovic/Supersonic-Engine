@@ -12,7 +12,7 @@
 namespace Supersonic {
 
 void InputMapPanel::reset() {
-    m_working = InputMap{};
+    // (The working copy is not cleared here: Open, the only caller, replaces it with what it loaded on the next line.)
     m_dirty = false;
     m_changedOnDisk = false;
     CancelListen();
