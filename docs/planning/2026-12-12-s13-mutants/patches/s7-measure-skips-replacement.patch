@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -260,7 +260,7 @@
+             ++lines;
+             continue;
+         }
+-        if (const FontGlyph* glyph = Find(codepoint)) {
++        if (const FontGlyph* glyph = codepoint == 0xFFFDu ? nullptr : Find(codepoint)) {
+             pen += static_cast<float>(glyph->xadvance);
+         }
+     }

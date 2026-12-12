@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -212,7 +212,7 @@
+     int continuations = 0;
+     uint32_t codepoint = 0;
+     unsigned char low = 0x80, high = 0xBF;
+-    if (lead >= 0xC2 && lead <= 0xDF) {
++    if (lead >= 0xC2 && lead <= 0xDE) {
+         continuations = 1;
+         codepoint = lead & 0x1Fu;
+     } else if (lead >= 0xE0 && lead <= 0xEF) {

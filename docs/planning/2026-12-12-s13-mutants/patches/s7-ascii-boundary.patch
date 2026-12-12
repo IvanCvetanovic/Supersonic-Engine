@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -204,7 +204,7 @@
+ 
+     const auto byteAt = [&text](std::size_t at) { return static_cast<unsigned char>(text[at]); };
+     const unsigned char lead = byteAt(index++);
+-    if (lead < 0x80) return lead;
++    if (lead <= 0x80) return lead;
+ 
+     // How many continuation bytes the lead byte asks for, its payload bits, and the range the FIRST continuation byte must be in. Only the first is narrower than 0x80 to
+     // 0xBF, and it is what keeps out the overlong forms (0xE0 with 0x80 to 0x9F, 0xF0 with 0x80 to 0x8F), the surrogates (0xED with 0xA0 to 0xBF) and everything past

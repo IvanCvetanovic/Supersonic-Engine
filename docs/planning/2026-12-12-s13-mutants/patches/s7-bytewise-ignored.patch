@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -242,7 +242,7 @@
+ }
+ 
+ uint32_t BitmapFont::NextCodepoint(const std::string& text, std::size_t& index) const {
+-    if (m_byteWise) return static_cast<unsigned char>(text[index++]);
++    if (false && m_byteWise) return static_cast<unsigned char>(text[index++]);
+     return DecodeUtf8(text, index);
+ }
+ 

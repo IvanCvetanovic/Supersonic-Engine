@@ -4886,6 +4886,16 @@ the pinned checkpoints rest on it); the UI is a view of it. What a script may do
 submit), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
 The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call.
 
+#### 10e. World text in a bitmap font reads UTF-8 (S13)
+
+`BitmapFont` is not the UI's text (that is ImGui's, above); it is the geometry of a string over a font somebody already baked (a BMFont `.fnt` and its pages), drawn as a
+textured mesh in the world. `Measure` and `BuildText` used to look up each BYTE of the string as a glyph id; they now decode UTF-8 and look up each code point, which is how
+a string reaches them in a game that stores its text as UTF-8. The decoder (`BitmapFont::DecodeUtf8`, public) follows the maximal-subpart rule of Unicode table 3-7: a
+malformed sequence is ONE U+FFFD per maximal prefix of a well-formed one, the byte that broke it is not eaten, and a byte that starts nothing is a U+FFFD of its own. It cannot
+read past the end, always moves, and never returns a surrogate or a value past U+10FFFF. A font without a glyph for U+FFFD draws nothing for it, the same as for any character
+it lacks. `SetByteWise(true)` is the switch back to one byte, one glyph id, for a caller that keeps a single-byte encoding. ASCII is the same one byte it was: nothing a replay,
+a hash or a picture reads depends on it.
+
 ### 11. Audio
 
 `AudioEngine` is one class with four compile-time bodies. The preprocessor in

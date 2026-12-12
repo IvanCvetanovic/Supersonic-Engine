@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.hpp
++++ b/src/core/BitmapFont.hpp
+@@ -136,7 +136,7 @@
+     int m_base = 0;
+     int m_scaleW = 0;
+     int m_scaleH = 0;
+-    bool m_byteWise = false;
++    bool m_byteWise = true;
+ };
+ 
+ } // namespace Supersonic

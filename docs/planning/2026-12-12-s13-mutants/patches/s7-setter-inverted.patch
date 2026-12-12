@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.hpp
++++ b/src/core/BitmapFont.hpp
+@@ -97,7 +97,7 @@
+     //
+     // A caller that keeps Latin-1 (or any single-byte encoding the font's glyph ids follow) calls SetByteWise(true), which restores the old behaviour exactly: every byte is a glyph id.
+     // It is a property of the font object and not of a call, because a font is loaded for one encoding of one game.
+-    void SetByteWise(bool byteWise) { m_byteWise = byteWise; }
++    void SetByteWise(bool byteWise) { m_byteWise = !byteWise; }
+     bool ByteWise() const { return m_byteWise; }
+ 
+     // The decoder, public so that a caller reading the same text decodes it the same way (and so that the rule is tested on its own). Reads the code point that starts at

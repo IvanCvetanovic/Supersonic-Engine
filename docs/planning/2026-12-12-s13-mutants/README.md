@@ -402,3 +402,84 @@ before `ImGui::NewFrame` and (in that function) before or after the backend's ow
 the card warns about under validation. On lavapipe the order cannot be seen: the picture, the log and the exit are the same. It is item 5 of the S13 local handoff (the faces are built
 into a real atlas, on a real GPU, under validation and under synchronization validation).
 
+# S13 mutants, stage 7 (BitmapFont decodes UTF-8)
+
+Same harness (`MUTANTS_MODULE=mutants7 python3 tools/run_mutants.py WT OUT [ids]`, mutants in `tools/mutants7.py`, patches in `patches/s7-*.patch`), one suite, `test_bitmapfont`, which needs no
+device. Logs in `/home/user/w2-evidence/S13/` (`mutants7.tsv`, `mutants7b` for the three re-runs, `sweep-bitmapfont.tsv` and `sweep-bitmapfont2.tsv`).
+
+## What the first run found
+
+39 mutants, 36 killed, 2 that did not build (`s7-low-ignored` and `s7-high-ignored`: the variable they stop reading is then unused, which `-Werror` refuses; rewritten to keep the
+variable in use, and killed) and one survivor: `s7-buildtext-skips-replacement` (a `BuildText` that draws no glyph for U+FFFD). The suite had asked `Measure` what a malformed byte is
+worth and `BuildText` only about glyphs the font has; it now draws every case of the decoder's table with a font that has a glyph for U+FFFD and one that has not and counts the quads.
+The mutants that hang (a decoder that does not move past the lead byte) are not kept as mutants, since the harness has no timeout for a hang: the statement sweep, which counts a run
+over two minutes as a kill, deletes that `++` and kills it. **All 39 are killed.**
+
+## The 39 mutants
+
+### The decoder, one rule of table 3-7 at a time
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s7-ascii-boundary` | a stray continuation byte 0x80 is a character (U+0080), not a replacement | `test_bitmapfont` |
+| `s7-c0-accepted` | an overlong two-byte form (0xC0, 0xC1) is accepted | `test_bitmapfont` |
+| `s7-c2-rejected` | the lowest two-byte lead (0xC2, U+0080 to U+00BF) is refused | `test_bitmapfont` |
+| `s7-df-rejected` | the highest two-byte lead (0xDF) is refused | `test_bitmapfont` |
+| `s7-e0-overlong` | an overlong three-byte form (0xE0 0x80..0x9F) is accepted | `test_bitmapfont` |
+| `s7-ed-surrogates` | a surrogate (0xED 0xA0..0xBF) is accepted | `test_bitmapfont` |
+| `s7-ef-rejected` | the highest three-byte lead (0xEF, which holds U+FFFD itself) is refused | `test_bitmapfont` |
+| `s7-f0-overlong` | an overlong four-byte form (0xF0 0x80..0x8F) is accepted | `test_bitmapfont` |
+| `s7-f4-beyond` | a code point above U+10FFFF (0xF4 0x90..0xBF) is accepted | `test_bitmapfont` |
+| `s7-f5-accepted` | a lead byte 0xF5 to 0xF7 starts a four-byte sequence | `test_bitmapfont` |
+| `s7-lead-f4-rejected` | the highest four-byte lead (0xF4, U+100000 to U+10FFFF) is refused | `test_bitmapfont` |
+| `s7-two-byte-needs-two` | a two-byte lead asks for two continuation bytes | `test_bitmapfont` |
+| `s7-three-byte-needs-one` | a three-byte lead asks for one continuation byte | `test_bitmapfont` |
+| `s7-four-byte-needs-two` | a four-byte lead asks for two continuation bytes | `test_bitmapfont` |
+| `s7-two-byte-mask` | the payload bits of a two-byte lead are one short | `test_bitmapfont` |
+| `s7-four-byte-mask` | the payload bits of a four-byte lead are one short | `test_bitmapfont` |
+| `s7-shift-five` | a continuation byte is shifted in by five bits and not six | `test_bitmapfont` |
+| `s7-continuation-mask` | a continuation byte contributes five bits and not six | `test_bitmapfont` |
+| `s7-bad-byte-consumed` | the byte that did not fit is eaten with the sequence it broke | `test_bitmapfont` |
+| `s7-truncated-no-replacement` | a sequence cut off by the end of the text is a NUL and not a replacement | `test_bitmapfont` |
+| `s7-range-never-reset` | the narrow range of the FIRST continuation byte binds the later ones too | `test_bitmapfont` |
+| `s7-low-ignored` | the lower bound of the first continuation byte is ignored (overlong forms) | `test_bitmapfont` |
+| `s7-high-ignored` | the upper bound of the first continuation byte is ignored (surrogates, past U+10FFFF) | `test_bitmapfont` |
+| `s7-replacement-value` | a malformed byte is U+FFFE | `test_bitmapfont` |
+| `s7-end-guard-lost` | an index at the end of the text is read (a NUL), moves past it, and is a character | `test_bitmapfont` |
+| `s7-end-guard-moves` | an index at the end is moved on | `test_bitmapfont` |
+
+### The switch and the two loops
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s7-bytewise-ignored` | SetByteWise(true) has no effect | `test_bitmapfont` |
+| `s7-bytewise-always` | the font is always byte-wise | `test_bitmapfont` |
+| `s7-bytewise-sign` | a byte-wise byte above 0x7F is sign-extended to a huge glyph id | `test_bitmapfont` |
+| `s7-setter-inverted` | SetByteWise stores the opposite | `test_bitmapfont` |
+| `s7-default-bytewise` | a font is byte-wise until told otherwise (the change would reach no caller) | `test_bitmapfont` |
+| `s7-measure-bytes` | Measure still reads bytes | `test_bitmapfont` |
+| `s7-buildtext-bytes` | BuildText still reads bytes | `test_bitmapfont` |
+| `s7-measure-newline-lost` | Measure no longer breaks a line at a newline | `test_bitmapfont` |
+| `s7-buildtext-newline-lost` | BuildText no longer breaks a line at a newline | `test_bitmapfont` |
+| `s7-measure-skips-replacement` | Measure gives a malformed byte no width even when the font has a glyph for U+FFFD | `test_bitmapfont` |
+| `s7-buildtext-skips-replacement` | BuildText draws no glyph for U+FFFD | `test_bitmapfont` (SURVIVED the first run: only `Measure` was asked about U+FFFD; `BuildText` is asked now) |
+| `s7-measure-ascii-only` | Measure knows no glyph above U+00FF | `test_bitmapfont` |
+| `s7-buildtext-ascii-only` | BuildText knows no glyph above U+00FF | `test_bitmapfont` |
+
+
+Mutants that would have been equivalent, and so were not written: the payload mask of a three-byte lead as `0x1F` (no three-byte lead has bit 4), a continuation byte masked with `0x7F`
+(bit 6 of 0x80..0xBF is zero), and a decoder with no "cut off" check (`text[size]` of a `std::string` is a NUL, which is not a continuation byte, so it comes back the same way).
+
+## The statement-deletion sweep over the decoder and the two loops
+
+`tools/sweep.py` over `BitmapFont.cpp` lines 196-345 (the decoder, `Measure`, `BuildText`): 79 candidates, 35 killed, 37 do not build, and 7 survived at first (the lines below), which are
+lines of `Measure` and `BuildText` S13 did not write but now sits next to. A second sweep over 250-340 after the new cases: 51 candidates, 25 killed, 24 do not build, **2 survive, both
+equivalent and both pre-existing**.
+
+| Line | Statement | What it is |
+|---|---|---|
+| 250, 273 | `if (!IsLoaded()) return ...;` (`Measure`, `BuildText`) | **equivalent**: an unloaded font has a line height of 0 and no glyph, so the loop makes the same `(0, 0)` and the same `false` without the guard |
+| 261, 287 | the `continue;` after a newline (`Measure`, `BuildText`) | **a hole in the tests, now covered**: a font that has a glyph for the newline (some BMFont writers describe one) was never tried; `testAMalformedByteIsOneReplacementPerMaximalSubpart` loads one and requires a newline to break the line and never to advance the pen |
+| 272 | `out.clear();` (`BuildText`) | **a hole, now covered**: the case builds into a mesh that already holds a text |
+| 285 | `pen = 0.0f;` after a newline (`BuildText`) | **a hole, now covered**: the second line's left edge is required to be 0 |
+| 333 | `out.computeTangents();` | **a hole, now covered**: the handedness of a quad of text (-1: texture v runs down the page, y runs up) is required, which the default tangent is not |
