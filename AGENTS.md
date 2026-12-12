@@ -419,6 +419,9 @@ a windowed packaged game under Xvfb does have focus, and `tools/check.sh validat
 never the sound. The engine is built with `AudioEngineOptions::headless`, so every voice call works exactly as with a device and nothing
 is heard; audio is outside the state hash and the replay format, so it changes nothing a run computes. It is accepted beside
 `--headless`, which has no audio at all and where it changes nothing.
+`tools/verify-no-audio.sh --exe build-check/release/SupersonicEngine` (run by `tools/check.sh frames`) holds the one line that reads the flag: the run with it
+logs `[AudioEngine] headless (no device).` and exits 0, the run without it does not log that, and three stand-ins (one that logs the line and exits 1, one that
+logs nothing, one that always says it) must each fail a check first; NOT CHECKED, exit 77, with nowhere to open a window.
 
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
@@ -538,7 +541,7 @@ tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
