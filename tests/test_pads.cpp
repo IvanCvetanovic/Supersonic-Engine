@@ -314,6 +314,47 @@ static void testAPadThatComesAndGoesDoesNotCrowdTheOthersOutOfTheMemory() {
     CHECK_EQ(slots.SlotOf(101), 1);
 }
 
+static void testAPadThatTookAnotherSlotIsRememberedAtTheNewOne() {
+    // 10 had slot 0; 20 took slot 0 while it was away; back, 10 has to take slot 1. From then on slot 1 is where 10 belongs: when both go and both return,
+    // in the order 10 then 20, 10 is not handed slot 0 because that is where its memory was before.
+    PadSlots slots;
+    update(slots, {10});
+    update(slots, {});
+    update(slots, {20});
+    update(slots, {20, 10});
+    CHECK_MSG(slots.SlotOf(20) == 0 && slots.SlotOf(10) == 1, "10 came back to the lowest free slot");
+    update(slots, {});
+    update(slots, {10, 20});
+    CHECK_MSG(slots.SlotOf(10) == 1 && slots.SlotOf(20) == 0, "and its memory of its slot is the new one");
+}
+
+static void testAPadThatStaysConnectedKeepsItsSlotWhateverTheMemoryHolds() {
+    // The slot of a pad that is still connected is not a matter of memory: twenty strangers pass through slot 2 and push every remembered slot out of the
+    // sixteen, and the two pads that stayed are listed in the other order. A device that was no longer "present" would be freed and handed the lowest free slot.
+    PadSlots slots;
+    update(slots, {1, 2});               // 1 at slot 0, 2 at slot 1
+    for (int i = 0; i < 2 * PadSlots::kRemembered; ++i) {
+        update(slots, {1, 2, 300 + i});
+        CHECK_EQ(slots.SlotOf(300 + i), 2);
+        update(slots, {1, 2});
+    }
+    update(slots, {2, 1});
+    CHECK_MSG(slots.SlotOf(1) == 0 && slots.SlotOf(2) == 1, "connected pads do not move because they were listed in another order");
+}
+
+static void testAPadThatGetsNoSlotTakesNoPlaceInTheMemory() {
+    // A fifth pad has no slot to be remembered at, and must not cost an entry of the sixteen either: one that did would push out a pad that WAS remembered, which
+    // then comes back as a stranger. The sequence is the shortest of a search over random ones (and the fifth in its third step is 7, which is refused there and
+    // then has a slot, the one its memory should still hold, in the fourth).
+    PadSlots slots;
+    update(slots, {4, 5, 7, 17, 2});
+    update(slots, {6, 13, 14, 12});
+    update(slots, {10, 20, 11, 7, 14});
+    CHECK_MSG(slots.IdAt(0) == 10 && slots.IdAt(1) == 20 && slots.IdAt(2) == 14 && slots.IdAt(3) == 11, "the fifth, 7, is the one without a slot");
+    update(slots, {22, 7, 21, 16, 23});
+    CHECK_MSG(slots.IdAt(0) == 22 && slots.IdAt(1) == 21 && slots.IdAt(2) == 7 && slots.IdAt(3) == 16, "and the memory of the others was not crowded by it");
+}
+
 static void testTheSameSequenceGivesTheSameSlotsEveryTime() {
     const std::vector<std::vector<int>> script = {{1}, {1, 2}, {2}, {2, 3, 4}, {}, {4, 3, 2, 1}, {3, 1}, {1, 3, 9, 8, 7}};
     PadSlots a, b;
@@ -429,6 +470,12 @@ static void testBadRequestsAreDroppedAndTheEarlierOneStands() {
     CHECK(!rumble.Active(Pad::kMaxPads));
     CHECK(rumble.LastSent(-1).IsStop());
     CHECK(rumble.LastSent(Pad::kMaxPads).IsStop());
+    // The earlier request stands with its own length too (a second): the dropped ones left no seconds of theirs behind (a NaN or an infinite length would have been ten or none),
+    // and the slot that is not one touched no other state (a request for slot 4 would be written over the clock and the phone's pending vibrate).
+    float seconds = 0.0f, strength = 0.0f;
+    CHECK_MSG(!rumble.TakeVibrate(seconds, strength), "a request for a pad that does not exist asks nothing of the phone");
+    Step later = advance(rumble, 1.0);
+    CHECK_MSG(later.changed == 0b1u && later.command[0].IsStop(), "it ran its one second and stopped");
 }
 
 static void testStrengthsAreHeldToZeroToOneAndALengthToTheMaximum() {
@@ -599,17 +646,16 @@ static void testInputRumbleReachesOnlyAPadThatCanShake() {
     Input::Rumble(3, 1.0f, 1.0f, 1.0f);                            // nobody there
     Input::Rumble(-1, 1.0f, 1.0f, 1.0f);
     Input::Rumble(Pad::kMaxPads, 1.0f, 1.0f, 1.0f);
-    Step step = inputAdvance(2000.0);
-    CHECK_EQ(step.changed, 0b1u);
-    CHECK_EQ(step.command[0].low, 0.5f);
-    CHECK_EQ(step.command[0].high, 0.25f);
-
-    // The dropped ones were dropped, not postponed: a pad that arrives (or learns to shake) later is not given them.
+    // The dropped ones were dropped AT ONCE, not held for the pump to drop: a pad that arrives (or learns to shake) before the next advance is not given them.
     RawInputState later = padsSnapshot();
     later.pads[1].canRumble = true;
     later.pads[3].connected = true;
     later.pads[3].canRumble = true;
     Input::Update(later);
+    Step step = inputAdvance(2000.0);
+    CHECK_EQ(step.changed, 0b1u);
+    CHECK_EQ(step.command[0].low, 0.5f);
+    CHECK_EQ(step.command[0].high, 0.25f);
     CHECK_EQ(inputAdvance(2000.25).changed, 0u);
 
     Input::StopRumble(-1);
@@ -956,6 +1002,9 @@ static void runTests() {
     testDuplicatesAndNegativeIdsAreIgnored();
     testTheMemoryIsBoundedAndForgetsTheOldestFirst();
     testAPadThatComesAndGoesDoesNotCrowdTheOthersOutOfTheMemory();
+    testAPadThatTookAnotherSlotIsRememberedAtTheNewOne();
+    testAPadThatStaysConnectedKeepsItsSlotWhateverTheMemoryHolds();
+    testAPadThatGetsNoSlotTakesNoPlaceInTheMemory();
     testTheSameSequenceGivesTheSameSlotsEveryTime();
     testAHiddenRunListsNoPadAtAnyDoor();
     testARequestLastsExactlyItsSecondsAndOnlyChangesAreReported();
@@ -987,4 +1036,4 @@ static void runTests() {
     testPadAxisValueIsWhatABindingWouldRead();
 }
 
-TEST_MAIN("test_pads", 332)
+TEST_MAIN("test_pads", 371)

@@ -451,11 +451,7 @@ bool InputMap::Load(const std::string& path, InputMap& out, std::string& error) 
         return false;
     }
     std::ostringstream text;
-    text << file.rdbuf();
-    if (!file.good() && !file.eof()) {
-        error = "cannot read " + path;
-        return false;
-    }
+    text << file.rdbuf();   // read straight from the buffer: a read that fails part way is a text that is cut short, which Parse refuses with its own words
     return Parse(text.str(), out, error);
 }
 

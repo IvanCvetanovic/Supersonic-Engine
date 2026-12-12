@@ -11,6 +11,7 @@
 // the test hands over a RawInputState instead of driving real hardware.
 
 #include "TestHarness.hpp"
+#include "core/DetMath.hpp"
 #include "core/Input.hpp"
 
 #include <algorithm>
@@ -1641,6 +1642,36 @@ static void testATriggerThresholdMakesAnActionAndTheDpadMakesAnAxis() {
     CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);   // no pad: only the key is left
 }
 
+// A source is heard as the kind it is. The switch that evaluates them has one case a kind, and the same index means three different things (mouse button 0, pad button 0 = A and pad
+// axis 0 = LeftX), so a case that ran on into the next would hear a mouse click as a pad's A, and a pad button as the left stick pushed right.
+static void testASourceIsHeardAsTheKindItIsAndNotTheNextKind() {
+    reset();
+    Input::BindActionMouseButton("Click", MouseButton::Left);
+    Input::BindActionPadButton("Face", Pad::A);
+    Input::BindActionKey("Space", Key::Space);
+    Input::BindActionPadAxis("Right", Pad::LeftX, 0.5f);
+
+    RawInputState pad = padInSlot(0);
+    pad.pads[0].buttons[Pad::A] = true;                // pad button 0 is down: the mouse button 0 is not
+    frame(pad);
+    CHECK_MSG(Input::IsDown("Face"), "the pad button is heard");
+    CHECK_MSG(!Input::IsDown("Click"), "a mouse button is not the pad button of the same number");
+    CHECK(!Input::IsDown("Right") && !Input::IsDown("Space"));
+
+    RawInputState stick = padInSlot(0);
+    stick.pads[0].axes[Pad::LeftX] = 1.0f;             // pad axis 0 is full: the pad button 0 is not
+    frame(stick);
+    CHECK_MSG(Input::IsDown("Right"), "the axis is heard");
+    CHECK_MSG(!Input::IsDown("Face"), "a pad button is not the pad axis of the same number");
+    CHECK(!Input::IsDown("Click") && !Input::IsDown("Space"));
+
+    RawInputState mouse = padInSlot(0);
+    mouse.mouseButtons[MouseButton::Left] = true;
+    frame(mouse);
+    CHECK_MSG(Input::IsDown("Click") && !Input::IsDown("Face") && !Input::IsDown("Right") && !Input::IsDown("Space"), "and a mouse button only the action it is bound to");
+    reset();
+}
+
 static void testRadialDeadzoneIsCircularAndSaturationAndExponentApply() {
     reset();
     Input::BindAxisPad("X", Pad::LeftX);
@@ -1675,8 +1706,10 @@ static void testRadialDeadzoneIsCircularAndSaturationAndExponentApply() {
     CHECK_NEAR(Input::GetAxis("X"), 0.0f);
     CHECK_NEAR(Input::GetAxis("Y"), 0.0f);
 
-    // Saturation: full deflection is reached before the rim.
+    // Saturation: full deflection is reached before the rim. (RADIAL: a fresh StickProcessing is Axial, and the first version of this case set the shape to Axial
+    // here without meaning to, so the radial branch's saturation and curve were held by nothing: the statement sweep found it.)
     StickProcessing saturating;
+    saturating.shape = StickProcessing::Shape::Radial;
     saturating.saturation = 0.8f;
     Input::SetStickProcessing(Stick::Left, saturating);
     state.pads[0].axes[Pad::LeftX] = 0.8f;
@@ -1686,9 +1719,35 @@ static void testRadialDeadzoneIsCircularAndSaturationAndExponentApply() {
     state.pads[0].axes[Pad::LeftX] = 0.5f;
     frame(state);
     CHECK_NEAR(Input::GetAxis("X"), (0.5f - 0.18f) / (0.8f - 0.18f));
+    // Past the saturation the length stays at one: it is held, not extrapolated.
+    state.pads[0].axes[Pad::LeftX] = 0.95f;
+    frame(state);
+    CHECK_EQ(Input::GetAxis("X"), 1.0f);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftX), 1.0f);
+    state.pads[0].axes[Pad::LeftX] = 0.6f;
+    state.pads[0].axes[Pad::LeftY] = 0.6f;     // length 0.85, past 0.8: a vector of length one along the diagonal
+    frame(state);
+    CHECK_NEAR(Input::PadAxisValue(0, Pad::LeftX), 0.70710678f);
+    CHECK_NEAR(Input::PadAxisValue(0, Pad::LeftY), 0.70710678f);
+    state.pads[0].axes[Pad::LeftY] = 0.0f;
+
+    // The corner of the square a stick's gate may reach is not past one: the default saturation holds a full diagonal to a vector of length one too.
+    StickProcessing radialDefault;
+    radialDefault.shape = StickProcessing::Shape::Radial;
+    Input::SetStickProcessing(Stick::Left, radialDefault);
+    state.pads[0].axes[Pad::LeftX] = 1.0f;
+    state.pads[0].axes[Pad::LeftY] = 1.0f;
+    frame(state);
+    {
+        const float cx = Input::PadAxisValue(0, Pad::LeftX), cy = Input::PadAxisValue(0, Pad::LeftY);
+        CHECK_NEAR(std::sqrt(cx * cx + cy * cy), 1.0f);
+        CHECK(cx <= 0.7072f && cy <= 0.7072f);
+    }
+    state.pads[0].axes[Pad::LeftY] = 0.0f;
 
     // Exponent 2 is a gentler start: the live part squared.
     StickProcessing gentle;
+    gentle.shape = StickProcessing::Shape::Radial;
     gentle.exponent = 2.0f;
     Input::SetStickProcessing(Stick::Left, gentle);
     state.pads[0].axes[Pad::LeftX] = 0.59f;   // linear 0.5
@@ -1697,6 +1756,17 @@ static void testRadialDeadzoneIsCircularAndSaturationAndExponentApply() {
     state.pads[0].axes[Pad::LeftX] = -0.59f;
     frame(state);
     CHECK_NEAR(Input::GetAxis("X"), -0.25f);
+    // The curve is applied to the LENGTH and the direction kept: a diagonal push squares its length, not each axis.
+    state.pads[0].axes[Pad::LeftX] = 0.6f;
+    state.pads[0].axes[Pad::LeftY] = 0.3f;
+    frame(state);
+    {
+        const float len = std::sqrt(0.6f * 0.6f + 0.3f * 0.3f);
+        const float live = (len - 0.18f) / (1.0f - 0.18f);
+        CHECK_NEAR(Input::PadAxisValue(0, Pad::LeftX), 0.6f / len * live * live);
+        CHECK_NEAR(Input::PadAxisValue(0, Pad::LeftY), 0.3f / len * live * live);
+    }
+    state.pads[0].axes[Pad::LeftY] = 0.0f;
 
     // A custom dead zone moves where rest ends.
     StickProcessing wide;
@@ -1824,6 +1894,16 @@ static void testStickSettingsAtTheEdgesOfTheirRanges() {
         if (!sameBits(Input::PadAxisValue(0, Pad::LeftX), magnitude * magnitude)) ++tiesNotBitEqual;
     }
     CHECK_EQ(tiesNotBitEqual, 0);
+
+    // Exponent 1 has its own early return in the curve, and no value tells it from the engine's pow: for a float, exp(1 * log m) in double is within 2^-52 of m and
+    // rounds back to it. That is why it is a shortcut (it spares an exp and a log on every default stick read) and not a rule; the claim is held here so that a pow
+    // which stopped being exact at 1 would turn it into one.
+    int powMoved = 0;
+    for (int i = 0; i <= 40000; ++i) {
+        const float magnitude = static_cast<float>(i) * 0.0001f;
+        if (!sameBits(DetMath::pow(magnitude, 1.0f), magnitude)) ++powMoved;
+    }
+    CHECK_EQ(powMoved, 0);
     reset();
 }
 
@@ -1865,6 +1945,54 @@ static void testGetVectorIsHeldToLengthOne() {
         worst = std::max(worst, std::sqrt(got.x * got.x + got.y * got.y));
     }
     CHECK_MSG(worst <= 1.0f, "no direction of a full stick reads longer than 1");
+
+    // The pairs found by search whose first division by the length leaves one ulp over 1 (the premise is checked on each: a pair that stopped being one would make this
+    // vacuous), with no dead zone so that the stick reads the number that was put in.
+    StickProcessing bare;
+    bare.deadzone = 0.0f;
+    Input::SetStickProcessing(Stick::Left, bare);
+    const float pairs[][2] = {{0.910613775f, 0.878890157f}, {0.566236973f, 0.899040699f}, {0.823127031f, 0.640440106f},
+                              {0.947072625f, 0.814028859f}, {0.867020369f, 0.501312196f}, {0.678331017f, 0.921147704f}};
+    for (const auto& pair : pairs) {
+        const float length = std::sqrt(pair[0] * pair[0] + pair[1] * pair[1]);
+        const float nx = pair[0] / length, ny = pair[1] / length;
+        CHECK_MSG(std::sqrt(nx * nx + ny * ny) > 1.0f, "premise: one division leaves this pair one ulp long");
+        RawInputState state = padInSlot(0);
+        state.pads[0].axes[Pad::LeftX] = pair[0];
+        state.pads[0].axes[Pad::LeftY] = pair[1];
+        frame(state);
+        CHECK_EQ(Input::GetAxis("X"), pair[0]);
+        const glm::vec2 got = Input::GetVector("X", "Y");
+        CHECK_MSG(std::sqrt(got.x * got.x + got.y * got.y) <= 1.0f, "and the vector read is held to exactly one");
+    }
+    reset();
+}
+
+// What an axis does with its sources (S12's axis evaluation reads three kinds from one list, and a case that ran on into the next would read a pad button pair as a stick).
+static void testAnAxisReadsEachOfItsSourcesAsTheKindItIs() {
+    reset();
+    Input::BindAxisPadButtons("Pair", Pad::A, Pad::B);
+    RawInputState stick = padInSlot(0);
+    stick.pads[0].axes[Pad::LeftX] = 1.0f;       // pad axis 0 is full; pad button 0 (the pair's positive) is not down
+    frame(stick);
+    CHECK_MSG(Input::GetAxis("Pair") == 0.0f, "a pad button pair is not the pad axis of the same number");
+    RawInputState button = padInSlot(0);
+    button.pads[0].buttons[Pad::A] = true;
+    frame(button);
+    CHECK_EQ(Input::GetAxis("Pair"), 1.0f);
+
+    // Two key pairs held positive make 2 and the digital value is held to 1 BEFORE it meets the stick: a stick at scale -1.5 pushed full is the harder push, not the clamped keys.
+    reset();
+    Input::BindAxisKeys("Mixed", Key::D, Key::A);
+    Input::BindAxisKeys("Mixed", Key::Right, Key::Left);
+    Input::BindAxisPad("Mixed", Pad::LeftX, -1.5f);
+    RawInputState both = padInSlot(0);
+    both.keys[Key::D] = true;
+    both.keys[Key::Right] = true;
+    both.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(both);
+    CHECK_MSG(Input::GetAxis("Mixed") == -1.0f, "the stick (-1.5 at full) beats the keys (2 held to 1), and the result is held to -1");
+    reset();
 }
 
 static void testABindingNamesTheSlotItWasGivenAndNothingElse() {
@@ -1949,10 +2077,12 @@ static void runTests() {
     testASlotOutOfRangeBindsNothing();
     testASlotlessAxisTakesTheStrongestPadAndTheLowerSlotWinsATie();
     testATriggerThresholdMakesAnActionAndTheDpadMakesAnAxis();
+    testASourceIsHeardAsTheKindItIsAndNotTheNextKind();
     testRadialDeadzoneIsCircularAndSaturationAndExponentApply();
     testStickSettingsAtTheEdgesOfTheirRanges();
     testGetVectorIsHeldToLengthOne();
+    testAnAxisReadsEachOfItsSourcesAsTheKindItIs();
     testABindingNamesTheSlotItWasGivenAndNothingElse();
 }
 
-TEST_MAIN("test_input", 334)
+TEST_MAIN("test_input", 371)

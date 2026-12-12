@@ -24,12 +24,15 @@
 #include "imgui.h"
 
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -138,6 +141,8 @@ static void testTheNamesAreABijectionWithTheCodes() {
     CHECK(!InputNames::KeyFromName("31", out));
     CHECK(!InputNames::KeyFromName("349", out));
     CHECK(!InputNames::KeyFromName("65536", out));
+    CHECK_MSG(!InputNames::KeyFromName("00065", out) && !InputNames::KeyFromName("000065", out), "a number is at most four digits, so leading zeros do not make a longer spelling of a key");
+    CHECK_MSG(!InputNames::KeyFromName("99999999999999999999", out), "and a very long one is refused before it can overflow");
     // Digits only: a character below '0' (a sign, a space, a point...) in any place is refused, whatever number its
     // code would make ("7/" would add up to 69 if it were counted as a digit).
     for (int c = 1; c < '0'; ++c) {
@@ -150,6 +155,7 @@ static void testTheNamesAreABijectionWithTheCodes() {
     CHECK(!InputNames::KeyFromName("6 5", out));
     CHECK_EQ(out, 12345);   // untouched on every refusal
     CHECK(InputNames::KeyFromName("65", out));
+    CHECK_MSG(InputNames::KeyFromName("0065", out) && out == 65, "four digits are enough for the largest code, with a zero in front");
     CHECK_EQ(out, 65);
     CHECK(InputNames::KeyFromName("32", out) && out == 32);
     CHECK(InputNames::KeyFromName("348", out) && out == 348);
@@ -219,6 +225,16 @@ static void testAValidMapParses() {
                   map.sticks[1].saturation == 1.0f && map.sticks[1].exponent == 1.0f,
               "a stick that names some keys keeps the defaults of the others");
 
+    // A threshold that is not written is half (an action's pad axis), and a scale that is not written is one (an axis's).
+    {
+        InputMap defaults;
+        const std::string text = R"({"Actions": [ {"Name": "T", "Sources": [ {"Type": "PadAxis", "Axis": "RightTrigger"} ]} ],
+                                     "Axes": [ {"Name": "S", "Sources": [ {"Type": "PadAxis", "Axis": "LeftX"} ]} ]})";
+        CHECK_MSG(InputMap::Parse(text, defaults, error), error);
+        CHECK(defaults.actions.size() == 1 && defaults.actions[0].sources.size() == 1 && defaults.actions[0].sources[0].value == 0.5f);
+        CHECK(defaults.axes.size() == 1 && defaults.axes[0].sources.size() == 1 && defaults.axes[0].sources[0].value == 1.0f);
+    }
+
     // The smallest map, and a map with nothing but a version, are maps.
     InputMap tiny;
     CHECK_MSG(InputMap::Parse("{}", tiny, error), error);
@@ -262,6 +278,20 @@ static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
         {sampleWith("\"Type\": \"Key\"", "\"Type\": \"Keyboard\""), "Actions[0].Sources[0].Type", "an unknown source type"},
         {sampleWith("{ \"Type\": \"Key\", \"Key\": \"Space\" }", "{ \"Key\": \"Space\" }"), "Actions[0].Sources[0].Type", "a source with no type"},
         {sampleWith("\"Key\": \"Space\" }", "\"Key\": \"Space\", \"Extra\": 1 }"), "Actions[0].Sources[0].Extra", "a member nothing reads"},
+        {sampleWith("{ \"Type\": \"Key\", \"Key\": \"Space\" }", "3"), "Actions[0].Sources[0]", "a source that is a number"},
+        {sampleWith("{ \"Type\": \"Key\", \"Key\": \"Space\" }", "{ \"Type\": \"Key\" }"), "Actions[0].Sources[0].Key", "a Key source with no key"},
+        {sampleWith("{ \"Type\": \"MouseButton\", \"Button\": \"Right\" }", "{ \"Type\": \"MouseButton\" }"), "Actions[0].Sources[2].Button", "a MouseButton source with no button"},
+        {sampleWith("\"Button\": \"A\", \"Pad\": 0 }", "\"Pad\": 0 }"), "Actions[0].Sources[1].Button", "a PadButton source with no button"},
+        {sampleWith("\"Axis\": \"RightTrigger\", ", ""), "Actions[0].Sources[3].Axis", "a PadAxis source with no axis"},
+        {sampleWith("\"Button\": \"Right\" }", "\"Button\": \"Right\", \"Extra\": 1 }"), "Actions[0].Sources[2].Extra", "a member nothing reads on a MouseButton"},
+        {sampleWith("\"Button\": \"Right\" }", "\"Button\": \"Right\", \"Pad\": 0 }"), "Actions[0].Sources[2].Pad", "a mouse button has no pad"},
+        {sampleWith("\"Button\": \"A\", \"Pad\": 0 }", "\"Button\": \"A\", \"Pad\": 0, \"Extra\": 1 }"), "Actions[0].Sources[1].Extra", "a member nothing reads on a PadButton"},
+        {sampleWith("\"Negative\": \"A\" }", "\"Negative\": \"A\", \"Pad\": 0 }"), "Axes[0].Sources[0].Pad", "a key pair has no pad"},
+        {sampleWith("\"Negative\": \"A\" }", "\"Negative\": \"A\", \"Extra\": 1 }"), "Axes[0].Sources[0].Extra", "a member nothing reads on a key pair"},
+        {sampleWith("\"Negative\": \"DpadLeft\", \"Pad\": 2 }", "\"Negative\": \"DpadLeft\", \"Pad\": 2, \"Extra\": 1 }"), "Axes[0].Sources[2].Extra", "a member nothing reads on a pad button pair"},
+        {R"({"Actions": [3]})", "Actions[0]", "an action that is a number"},
+        {R"({"Axes": ["x"]})", "Axes[0]", "an axis that is a string"},
+        {sampleWith("\"Name\": \"Empty\", \"Sources\": []", "\"Name\": \"Empty\", \"Sources\": [], \"Extra\": 1"), "Actions[2].Extra", "a member nothing reads on an action"},
         {sampleWith("\"Name\": \"Back\"", "\"Name\": \"Jump\""), "Actions[1].Name", "a duplicate action"},
         {sampleWith("\"Name\": \"Back\"", "\"Name\": \"\""), "Actions[1].Name", "an empty name"},
         {sampleWith("\"Name\": \"Back\"", "\"Name\": 4"), "Actions[1].Name", "a name that is a number"},
@@ -278,6 +308,7 @@ static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
         {sampleWith("\"Exponent\": 2", "\"Exponent\": 0"), "Sticks.Left.Exponent", "an exponent of zero"},
         {sampleWith("\"Shape\": \"Radial\"", "\"Shape\": \"Round\""), "Sticks.Left.Shape", "an unknown shape"},
         {sampleWith("\"Left\": {", "\"Middle\": {"), "Sticks.Middle", "a stick nothing reads"},
+        {sampleWith("\"Deadzone\": 0.1 }", "\"Deadzone\": 0.1, \"Extra\": 1 }"), "Sticks.Right.Extra", "a member nothing reads on a stick"},
         {R"({"Sticks": [1]})", "Sticks", "sticks that are not an object"},
         {R"({"Sticks": {"Left": 3}})", "Sticks.Left", "a stick that is not an object"},
         {sampleWith("\"Positive\": \"D\", \"Negative\": \"A\"", "\"Type2\": 1"), "Axes[0].Sources[0]", "a key pair with a member nothing reads"},
@@ -296,6 +327,18 @@ static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
         CHECK_MSG(!ok, std::string("refused: ") + c.why);
         CHECK_MSG(contains(error, c.mentions), std::string(c.why) + " says where: " + error);
         CHECK_MSG(map.actions.size() == 1 && map.actions[0].name == "Untouched", std::string("a refused parse leaves the destination alone: ") + c.why);
+    }
+
+    // A source missing its one required member says it is missing (and the error is not left empty).
+    {
+        InputMap incomplete;
+        std::string missing;
+        CHECK(!InputMap::Parse(sampleWith("{ \"Type\": \"Key\", \"Key\": \"Space\" }", "{ \"Type\": \"Key\" }"), incomplete, missing));
+        CHECK_MSG(contains(missing, "is missing"), missing);
+        CHECK(!InputMap::Parse(sampleWith("{ \"Type\": \"MouseButton\", \"Button\": \"Right\" }", "{ \"Type\": \"MouseButton\" }"), incomplete, missing));
+        CHECK_MSG(contains(missing, "is missing"), missing);
+        CHECK(!InputMap::Parse(sampleWith("{ \"Type\": \"Key\", \"Key\": \"Space\" }", "3"), incomplete, missing));
+        CHECK_MSG(contains(missing, "is not an object"), missing);
     }
 
     // A pair that names nothing says so in its own words (the table above only holds where it points).
@@ -396,6 +439,40 @@ static void testSerializeIsAFixedPointAndKeepsEveryValue() {
 
     // Empty lists are written as empty lists.
     CHECK_MSG(InputMap::Parse(InputMap::Serialize(InputMap{}), nanBack, error) && nanBack == InputMap{}, error);
+}
+
+// The writer says a point whatever the locale of the C library says: a game that calls setlocale(LC_ALL, "") on a machine set to German or Serbian would otherwise write
+// "0,25", which is not JSON, and the player's controls file would not read back. This case runs where a locale with a comma for a decimal point is installed (the cloud box has
+// none, and makes one for this with `localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8` and LOCPATH=<dir>); without one it says so and checks nothing, which is a line in the log and not
+// a pass of the statement that forces the point (the handoff lists it for a machine that has the locale).
+static void testTheWriterSaysAPointWhateverTheLocaleSays() {
+    const char* names[] = {"de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "fr_FR", "sr_RS@latin", "German_Germany.1252", "German"};
+    const char* before = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string saved = before ? before : "C";
+    bool commaLocale = false;
+    for (const char* name : names) {
+        if (std::setlocale(LC_NUMERIC, name) && *std::localeconv()->decimal_point == ',') {
+            commaLocale = true;
+            break;
+        }
+    }
+    if (!commaLocale) {
+        std::setlocale(LC_NUMERIC, saved.c_str());
+        std::printf("test_inputmap: no locale with a decimal comma is installed here: the writer's forced point was NOT exercised by this run\n");
+        return;
+    }
+    InputMap map;
+    map.sticks[0].deadzone = 0.25f;
+    map.sticks[0].saturation = 0.9f;
+    map.actions.push_back({"T", {InputSource{InputSource::Kind::PadAxis, Pad::LeftTrigger, -1, Pad::kAnyPad, 0.75f}}});
+    map.axes.push_back({"S", {InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, -1.5f}}});
+    const std::string text = InputMap::Serialize(map);
+    InputMap back;
+    std::string error;
+    const bool parsed = InputMap::Parse(text, back, error);
+    std::setlocale(LC_NUMERIC, saved.c_str());
+    CHECK_MSG(text.find("0.25") != std::string::npos && text.find("0,") == std::string::npos && text.find("1,5") == std::string::npos, text);
+    CHECK_MSG(parsed && back == map, error);
 }
 
 static void testTheShippedDefaultMapIsTheDefaultBindings() {
@@ -499,10 +576,39 @@ static void testApplyMapSkipsWhatABindCallWouldRefuse() {
                                      InputSource{InputSource::Kind::Key, Key::M, -1, Pad::kAnyPad, 1.0f},
                                      InputSource{InputSource::Kind::PadButton, Pad::A, -1, 9, 1.0f},
                                      InputSource{InputSource::Kind::KeyPair, Key::D, Key::A, Pad::kAnyPad, 1.0f},
-                                     InputSource{InputSource::Kind::PadAxis, Pad::LeftTrigger, -1, Pad::kAnyPad, std::nanf("")}}});
+                                     InputSource{InputSource::Kind::PadAxis, Pad::LeftTrigger, -1, Pad::kAnyPad, std::nanf("")},
+                                     // And what no Bind call would take: an axis, a button and a mouse button that are not there, a slot below the first, a threshold that is not a number.
+                                     InputSource{InputSource::Kind::PadAxis, 99, -1, Pad::kAnyPad, 0.5f},
+                                     InputSource{InputSource::Kind::PadAxis, -1, -1, Pad::kAnyPad, 0.5f},
+                                     InputSource{InputSource::Kind::PadButton, 99, -1, Pad::kAnyPad, 1.0f},
+                                     InputSource{InputSource::Kind::PadButton, -1, -1, Pad::kAnyPad, 1.0f},
+                                     InputSource{InputSource::Kind::MouseButton, 99, -1, Pad::kAnyPad, 1.0f},
+                                     InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, -2, 0.5f}}});
     map.actions.push_back({"Mixed", {InputSource{InputSource::Kind::Key, Key::N, -1, Pad::kAnyPad, 1.0f}}});   // a repeated name adds to the first
+    map.actions.push_back({"", {InputSource{InputSource::Kind::Key, Key::Q, -1, Pad::kAnyPad, 1.0f}}});        // a name that is empty is no name
+    map.axes.push_back({"Look", {InputSource{InputSource::Kind::PadAxis, Pad::RightX, -1, Pad::kAnyPad, 20.0f},          // a scale past 16
+                                 InputSource{InputSource::Kind::PadAxis, 99, -1, Pad::kAnyPad, 1.0f},                   // an axis that is not there
+                                 InputSource{InputSource::Kind::PadAxis, -1, -1, Pad::kAnyPad, 1.0f},
+                                 InputSource{InputSource::Kind::PadAxis, Pad::RightX, -1, Pad::kAnyPad, std::numeric_limits<float>::infinity()},   // a scale that is not a number
+                                 InputSource{InputSource::Kind::PadAxis, Pad::RightX, -1, Pad::kAnyPad, std::nanf("")},
+                                 InputSource{InputSource::Kind::KeyPair, -1, -1, Pad::kAnyPad, 1.0f},                   // a pair of nothing
+                                 InputSource{InputSource::Kind::PadButtonPair, 99, -1, Pad::kAnyPad, 1.0f},             // a button that is not there
+                                 InputSource{InputSource::Kind::PadButtonPair, Pad::DpadRight, -1, Pad::kAnyPad, 1.0f}}});
     CHECK(Input::ApplyMap(map));
     const InputMap now = Input::CurrentMap();
+    CHECK_MSG(now.axes.size() == 1 && now.axes[0].name == "Look" && now.axes[0].sources.size() == 1 && now.axes[0].sources[0].kind == InputSource::Kind::PadButtonPair,
+              "an axis keeps only the one source it can read");
+    {
+        // And the live table holds no more than the map says: the right stick pushed reads nothing on "Look" (its scale-20 and not-a-number sources were not kept).
+        RawInputState pushed{};
+        pushed.pads[0].connected = true;
+        pushed.pads[0].axes[Pad::RightX] = 0.6f;
+        frame(pushed);
+        CHECK_EQ(Input::GetAxis("Look"), 0.0f);
+        pushed.pads[0].buttons[Pad::DpadRight] = true;
+        frame(pushed);
+        CHECK_EQ(Input::GetAxis("Look"), 1.0f);
+    }
     CHECK_EQ(static_cast<int>(now.actions.size()), 1);
     if (now.actions.size() == 1) {
         CHECK_MSG(now.actions[0].sources.size() == 3, "the out-of-range key, the slot 9 and the axis kind are skipped; the NaN threshold becomes 0.5");
@@ -511,6 +617,33 @@ static void testApplyMapSkipsWhatABindCallWouldRefuse() {
                   now.actions[0].sources[2].a == Key::N);
         }
     }
+    reset();
+}
+
+// A Bind call that is refused leaves nothing behind, the NAME included: the list a name stands for is made by the call that adds to it, and a name with no source is a binding
+// the map would then carry and the panel would show (a hand-written action nobody can press).
+static void testABindCallThatIsRefusedLeavesNoNameBehind() {
+    reset();
+    Input::ClearBindings();
+    Input::BindActionKey("BadKey", 9999);
+    Input::BindActionMouseButton("BadMouse", 99);
+    Input::BindActionPadButton("BadButton", 99);
+    Input::BindActionPadButton("BadButtonLow", -1);
+    Input::BindActionPadButton("BadSlot", Pad::A, 7);
+    Input::BindActionPadAxis("BadAxis", 99);
+    Input::BindActionPadAxis("BadAxisLow", -1);
+    Input::BindActionPadAxis("BadAxisSlot", Pad::LeftX, 0.5f, 7);
+    Input::BindAxisPad("BadScaleAxis", 99);
+    Input::BindAxisPad("BadScaleAxisLow", -1);
+    Input::BindAxisPad("BadScaleSlot", Pad::LeftX, 1.0f, 7);
+    Input::BindAxisPadButtons("BadPairSlot", Pad::DpadRight, Pad::DpadLeft, 7);
+    const InputMap map = Input::CurrentMap();
+    CHECK_MSG(map.actions.empty() && map.axes.empty(), "no name was made by a call that was refused");
+    // The control: the same calls in range make their names.
+    Input::BindActionPadButton("Good", Pad::A, 3);
+    Input::BindAxisPadButtons("GoodPair", Pad::DpadRight, Pad::DpadLeft, 3);
+    const InputMap after = Input::CurrentMap();
+    CHECK(after.actions.size() == 1 && after.axes.size() == 1);
     reset();
 }
 
@@ -713,6 +846,22 @@ static void testListeningIgnoresWhatWasHeldAndReturnsTheFirstNewPressOnce() {
     frame(withKey(Key::Enter));
     CHECK_MSG(Input::PollListened(got) && got.a == Key::Enter, "released and pressed again is a press");
 
+    // A pad button held at arming counts again once it has been let go, as a key does.
+    reset();
+    frame(restingPad(1));
+    {
+        RawInputState held = restingPad(1);
+        held.pads[1].buttons[Pad::X] = true;
+        frame(held);
+        Input::BeginListening();
+        frame(held);
+        CHECK_MSG(!Input::PollListened(got), "the button that was down when it armed is not an answer");
+        frame(restingPad(1));
+        CHECK(!Input::PollListened(got));
+        frame(held);
+        CHECK_MSG(Input::PollListened(got) && got.kind == InputSource::Kind::PadButton && got.a == Pad::X, "let go and pressed again is a press");
+    }
+
     // Two new presses in one frame: the lower key code wins, which is the order the frame reads them in.
     reset();
     Input::BeginListening();
@@ -769,8 +918,30 @@ static void testListeningIgnoresWhatWasHeldAndReturnsTheFirstNewPressOnce() {
     any.pads[0].buttons[Pad::A] = true;
     frame(any);
     CHECK(!Input::PollListened(got));
+    any.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(any);
+    CHECK_MSG(!Input::PollListened(got), "nor does it hear a pad's stick");
     frame(withKey(Key::T));
     CHECK_MSG(Input::PollListened(got) && got.a == Key::T, "the keys still answer");
+
+    // A pad that is unplugged while a prompt is waiting says nothing: its axes read as zero, which a trigger (rest -1) would otherwise turn into half a press.
+    reset();
+    frame(restingPad(0));
+    Input::BeginListening();
+    frame(RawInputState{});
+    CHECK_MSG(!Input::PollListened(got) && Input::Listening(), "an unplugged pad is not a trigger pulled half way");
+
+    // A listen begun again starts from nothing: what the first one had seen held is not carried into the second. A stick held at the first arming and let go before the
+    // second is a new push when it is pushed again.
+    reset();
+    RawInputState pushed = restingPad(0);
+    pushed.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(pushed);
+    Input::BeginListening();               // armed with the stick held
+    frame(restingPad(0));                  // let go, with nobody asking
+    Input::BeginListening();               // armed again, now at rest
+    frame(pushed);
+    CHECK_MSG(Input::PollListened(got) && got.kind == InputSource::Kind::PadAxis && got.a == Pad::LeftX, "the second listen heard the push as new");
     reset();
 }
 
@@ -925,6 +1096,10 @@ static void testConflictsNameEveryOtherUserOfAnInput() {
     Input::BindActionKey("Dual", Key::U);
     Input::BindAxisKeys("Dual", Key::U, Key::I);
     CHECK(names(Input::Conflicts(key(Key::U), "")) == "Dual");
+    // A name whose two sources both share the input is still listed once.
+    Input::BindActionKey("Twice", Key::Y);
+    Input::BindActionKey("Twice", Key::Y);
+    CHECK_MSG(names(Input::Conflicts(key(Key::Y), "")) == "Twice", "a name is listed once however many of its sources share the input: " + names(Input::Conflicts(key(Key::Y), "")));
     CHECK(Input::Conflicts(InputSource{InputSource::Kind::KeyPair, -1, -1, Pad::kAnyPad, 1.0f}, "").empty());
     reset();
 }
@@ -948,6 +1123,14 @@ static void testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas() {
     CHECK_MSG(diff.axes.empty(), "an axis nobody touched is not in it");
     CHECK_MSG(diff.sticks[0].deadzone == 0.4f && diff.sticks[1] .deadzone == StickProcessing{}.deadzone, "the stick that changed, and the other at the default");
     CHECK_MSG(base.Overlay(diff) == changed, "Overlay(base, Diff(x)) is x");
+
+    // Axes go the same way: a changed one whole, a new one at the end.
+    InputMap axisChanged = base;
+    axisChanged.axes[0].sources.pop_back();
+    axisChanged.axes.push_back({"NewAxis", {InputSource{InputSource::Kind::KeyPair, Key::J, Key::L, Pad::kAnyPad, 1.0f}}});
+    const InputMap axisDiff = axisChanged.DiffAgainst(base);
+    CHECK_MSG(axisDiff.actions.empty() && axisDiff.axes.size() == 2 && axisDiff.axes[0].name == "MoveX" && axisDiff.axes[1].name == "NewAxis", "the axes that changed or are new, and no action");
+    CHECK_MSG(base.Overlay(axisDiff) == axisChanged, "and Overlay puts them back");
 
     // Whole replacement: a name overlaid is replaced, not merged.
     InputMap emptied = base;
@@ -1042,6 +1225,18 @@ static void testARemovedNameLeavesNoEdgeInThePendingSetsOrTheTicksLatches() {
     // A name that comes back later does not report the press from before.
     CHECK(Input::ApplyMap(back));
     CHECK_MSG(!Input::TickWasPressed("Old") && !Input::TickWasReleased("Old") && !Input::WasPressed("Old"), "and a name that returns starts clean");
+
+    // Nor does it report the RELEASE of a key that was down when the name went: its last frame's state goes with it, so the first frame after it returns has no "before" to
+    // compare with (a name seen first makes no edge).
+    reset();
+    Input::BindActionKey("Old", Key::Z);
+    frame(z);
+    frame(z);                                  // held for two frames: the last frame's state is "down"
+    CHECK(Input::ApplyMap(other));
+    frame(RawInputState{});                    // let go while the name is not there
+    CHECK(Input::ApplyMap(back));
+    frame(RawInputState{});
+    CHECK_MSG(!Input::WasReleased("Old") && !Input::WasPressed("Old") && !Input::IsDown("Old"), "a returning name makes no release for a key let go while it was away");
     reset();
 }
 
@@ -1093,12 +1288,17 @@ static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
     CHECK(!ApplyStartupInputMap("", true, "Test Game", overridesPath));
     CHECK_MSG(Input::CurrentMap() == defaults, "no map named, no controls file read");
     CHECK_MSG(AuthoredInputMap().IsEmpty(), "and no authored map is kept");
-    CHECK_MSG(!SaveControlOverrides(overridesPath, error) && !error.empty(), "so there is nothing for a save to differ from, and it says so");
+    error.clear();
+    CHECK_MSG(!SaveControlOverrides(overridesPath, error) && contains(error, "no authored map"), "so there is nothing for a save to differ from, and it says so: " + error);
+    error.clear();
+    CHECK_MSG(!ResetControlOverrides(overridesPath, error) && contains(error, "no authored map"), "nor for a reset to put back: " + error);
 
     // Putting the controls back removes the file and applies the authored map.
     Input::LoadDefaultBindings();
     CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
     CHECK(Input::CurrentMap() == player);
+    error.clear();
+    CHECK_MSG(!SaveControlOverrides("", error) && contains(error, "nowhere to save"), "with an authored map and no place to write, a save says so: " + error);
     CHECK_MSG(ResetControlOverrides(overridesPath, error), error);
     CHECK(Input::CurrentMap() == authored);
     CHECK_MSG(!std::filesystem::exists(overridesPath), "the player's file is gone");
@@ -1110,7 +1310,8 @@ static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
 
     // A reset during a replay is refused and changes nothing.
     Input::BeginReplayedTick(Input::TickInput{});
-    CHECK(!ResetControlOverrides(overridesPath, error));
+    error.clear();
+    CHECK_MSG(!ResetControlOverrides(overridesPath, error) && contains(error, "replay"), "a reset during a replay says why: " + error);
     Input::EndReplayedTick();
 
     // Save will not write what would not read back.
@@ -1140,6 +1341,8 @@ static void testDescribeReadsASourceTheWayAPersonWould() {
     CHECK(DescribeInputSource(InputSource{InputSource::Kind::KeyPair, Key::D, -1, Pad::kAnyPad, 1.0f}, true) == "Keys +D -none");
     CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadButtonPair, Pad::DpadRight, Pad::DpadLeft, Pad::kAnyPad, 1.0f}, true) == "Pad buttons +DpadRight -DpadLeft");
     CHECK(DescribeInputSource(key(1000), false) == "Key 1000");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadButtonPair, -1, Pad::DpadLeft, Pad::kAnyPad, 1.0f}, true) == "Pad buttons +none -DpadLeft");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadButtonPair, Pad::DpadRight, -1, 2, 1.0f}, true) == "Pad buttons +DpadRight -none (pad 3)");
 }
 
 static void testAdoptingAHeardControlMakesTheKindTheListWants() {
@@ -1184,18 +1387,23 @@ static void testAdoptingAHeardControlMakesTheKindTheListWants() {
     if (map.axes[0].sources.size() != 3) return;
     CHECK(map.axes[0].sources[2].kind == InputSource::Kind::PadButtonPair && map.axes[0].sources[2].a == Pad::X && map.axes[0].sources[2].pad == 1);
 
-    // Refusals say why and change nothing.
+    // Refusals say why, in words that name the cause, and change nothing.
     const InputMap before = map;
-    CHECK_MSG(!AdoptListenedSource(map, true, 0, -1, SourcePart::Whole, heardMouse, why) && !why.empty(), "an axis has no use for a mouse button");
-    CHECK(!AdoptListenedSource(map, true, 0, -1, SourcePart::Whole, heardKey, why));
-    CHECK_MSG(!AdoptListenedSource(map, true, 0, 1, SourcePart::Positive, heardKey, why), "a pad axis is not a pair of keys");
-    CHECK(!AdoptListenedSource(map, true, 0, 0, SourcePart::Positive, heardButton, why));
-    CHECK(!AdoptListenedSource(map, true, 7, -1, SourcePart::Whole, heardLeft, why));
-    CHECK(!AdoptListenedSource(map, false, 0, 9, SourcePart::Whole, heardKey, why));
-    CHECK_MSG(!AdoptListenedSource(map, false, 0, static_cast<int>(map.actions[0].sources.size()), SourcePart::Whole, heardKey, why) &&
-                  contains(why, "does not exist"),
-              "the index one past the last source is not a source (adding is -1)");
-    CHECK(!AdoptListenedSource(map, false, 0, -1, SourcePart::Whole, InputSource{InputSource::Kind::KeyPair, Key::A, Key::B, Pad::kAnyPad, 1.0f}, why));
+    const auto refused = [&](bool isAxis, std::size_t binding, int index, SourcePart part, const InputSource& heard, const char* phrase, const char* label) {
+        why.clear();
+        const bool taken = AdoptListenedSource(map, isAxis, binding, index, part, heard, why);
+        CHECK_MSG(!taken && contains(why, phrase), std::string(label) + ": '" + why + "'");
+    };
+    refused(true, 0, -1, SourcePart::Whole, heardMouse, "not a mouse button", "an axis has no use for a mouse button");
+    refused(true, 0, -1, SourcePart::Whole, heardKey, "choose the positive or the negative side", "a key on an axis is one side of a pair");
+    refused(true, 0, -1, SourcePart::Whole, heardButton, "choose the positive or the negative side", "and so is a pad button");
+    refused(true, 0, 1, SourcePart::Positive, heardKey, "not a pair of keys", "a pad axis is not a pair of keys");
+    refused(true, 0, 0, SourcePart::Positive, heardButton, "not a pair of pad buttons", "a pair of keys is not a pair of pad buttons");
+    refused(true, 0, 0, SourcePart::Whole, heardLeft, "not a pad axis", "a pair of keys is not a pad axis");
+    refused(true, 7, -1, SourcePart::Whole, heardLeft, "binding does not exist", "a binding that is not there");
+    refused(false, 0, 9, SourcePart::Whole, heardKey, "source does not exist", "a source that is not there");
+    refused(false, 0, static_cast<int>(map.actions[0].sources.size()), SourcePart::Whole, heardKey, "source does not exist", "the index one past the last source (adding is -1)");
+    refused(false, 0, -1, SourcePart::Whole, InputSource{InputSource::Kind::KeyPair, Key::A, Key::B, Pad::kAnyPad, 1.0f}, "an action listens to", "an action has no use for a pair");
     CHECK_MSG(map == before, "none of them touched the map");
 }
 
@@ -1210,6 +1418,8 @@ static void testThePanelKeepsItsOwnCopyUntilSaved() {
     InputMapPanel panel;
     CHECK(!panel.IsOpen());
     CHECK_MSG(!panel.Open((folder / "missing.inputmap").string(), error) && !error.empty() && !panel.IsOpen(), "a file that is not there does not open");
+    error.clear();
+    CHECK_MSG(!panel.Save(error) && contains(error, "no file is open"), "there is nothing to save before a file is open");
     CHECK_MSG(panel.Open(path, error), error);
     CHECK(panel.IsOpen() && panel.Path() == path && !panel.Dirty() && panel.Working() == map);
 
@@ -1230,7 +1440,8 @@ static void testThePanelKeepsItsOwnCopyUntilSaved() {
     CHECK(panel.ApplyToRunning(error));
     CHECK_MSG(Input::CurrentMap() == panel.Working(), "Apply makes the copy the live bindings");
     Input::BeginReplayedTick(Input::TickInput{});
-    CHECK_MSG(!panel.ApplyToRunning(error) && !error.empty(), "and is refused while a replay runs");
+    error.clear();
+    CHECK_MSG(!panel.ApplyToRunning(error) && contains(error, "replay"), "and is refused while a replay runs, and says why");
     Input::EndReplayedTick();
 
     // Save writes the file and the copy is clean; what is on disk is what the panel holds.
@@ -1238,6 +1449,13 @@ static void testThePanelKeepsItsOwnCopyUntilSaved() {
     CHECK(!panel.Dirty());
     InputMap onDisk;
     CHECK(InputMap::Load(path, onDisk, error) && onDisk == panel.Working());
+
+    // A path that cannot be written (its folder is a file) is refused with the path in the words.
+    {
+        const std::string blocked = (folder / "pad.inputmap" / "inside.inputmap").string();
+        error.clear();
+        CHECK_MSG(!InputMap::Save(map, blocked, error) && contains(error, "cannot write"), error);
+    }
 
     // A copy that will not read back is refused at Save, the file stays, and the panel stays dirty.
     for (std::size_t i = 0; i <= InputMap::kMaxBindings; ++i) panel.Working().axes.push_back({"A" + std::to_string(i), {}});
@@ -1269,6 +1487,17 @@ static void testThePanelKeepsItsOwnCopyUntilSaved() {
     }
     panel.OnFileChanged(path);
     CHECK_MSG(panel.Working() == other && panel.ChangedOnDisk(), "a file left half written is not taken over the copy");
+    // The file is made whole again: the next change to it is read, and the note that the disk had moved on is gone.
+    CHECK(InputMap::Save(theirs, path, error));
+    panel.OnFileChanged(path);
+    CHECK_MSG(panel.Working() == theirs && !panel.ChangedOnDisk(), "a whole file after a half written one is taken, and the note goes");
+    // A note on an edited copy goes when the copy is saved (it is now what the disk says).
+    panel.Working().actions.push_back({"Mine", {}});
+    panel.MarkDirty();
+    CHECK(InputMap::Save(other, path, error));
+    panel.OnFileChanged(path);
+    CHECK(panel.ChangedOnDisk() && panel.Dirty());
+    CHECK_MSG(panel.Save(error) && !panel.ChangedOnDisk() && !panel.Dirty(), "saving takes the note away");
 
     // Close leaves nothing listening.
     panel.Listen(false, 0, 0, SourcePart::Whole);
@@ -1334,6 +1563,43 @@ static void testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange() {
     fs::remove_all(folder, ec);
 }
 
+// Opening a file starts a clean session: whatever the last file left (edits not saved, a note that the disk moved on, a listen armed for one of its sources) is not
+// carried to the next.
+static void testOpeningAnotherFileLeavesNothingOfTheLastOne() {
+    const std::filesystem::path folder = scratchFolder("panelopen");
+    const std::string first = (folder / "first.inputmap").string();
+    const std::string second = (folder / "second.inputmap").string();
+    std::string error;
+    InputMap one, two;
+    CHECK(InputMap::Parse(kSampleMap, one, error));
+    two = one;
+    two.actions.push_back({"Second", {}});
+    CHECK(InputMap::Save(one, first, error));
+    CHECK(InputMap::Save(two, second, error));
+
+    InputMapPanel panel;
+    CHECK(panel.Open(first, error));
+    panel.Working().actions.push_back({"Edited", {}});
+    panel.MarkDirty();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.Dirty() && panel.Listening() && Input::Listening());
+    CHECK_MSG(panel.Open(second, error), error);
+    CHECK_MSG(panel.Working() == two && panel.Path() == second, "the second file is what the panel holds");
+    CHECK_MSG(!panel.Dirty(), "the first file's unsaved edits are not the second file's");
+    CHECK_MSG(!panel.Listening() && !Input::Listening(), "and its listen is not armed over it");
+    // And a note that the first file changed on disk is not one about the second.
+    panel.Working().actions.push_back({"Mine", {}});
+    panel.MarkDirty();
+    panel.OnFileChanged(second);
+    CHECK(panel.ChangedOnDisk());
+    CHECK(panel.Open(first, error));
+    CHECK_MSG(!panel.ChangedOnDisk() && !panel.Dirty(), "a fresh session starts with no note");
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 static void testAListenFromThePanelRebindsTheSourceItWasAskedFor() {
     const std::filesystem::path folder = scratchFolder("panellisten");
     const std::string path = (folder / "pad.inputmap").string();
@@ -1353,6 +1619,38 @@ static void testAListenFromThePanelRebindsTheSourceItWasAskedFor() {
     CHECK_MSG(!panel.Listening() && panel.Dirty(), "it heard a key and stopped");
     CHECK(!panel.Working().actions[0].sources.empty() && panel.Working().actions[0].sources[0] == (InputSource{InputSource::Kind::Key, Key::J, -1, Pad::kAnyPad, 1.0f}));
     CHECK_MSG(panel.Working().actions[0].sources.size() == map.actions[0].sources.size(), "one source was replaced, none added");
+
+    // The listen is for the binding it was asked for (not the first): Back is the second action, and its one source (Left Shift) becomes the key that was pressed.
+    reset();
+    const InputMap beforeBack = panel.Working();
+    panel.Listen(false, 1, 0, SourcePart::Whole);
+    frame(withKey(Key::H));
+    CHECK(panel.Pump().empty());
+    CHECK_MSG(panel.Working().actions[1].name == "Back" && panel.Working().actions[1].sources.size() == 1 &&
+                  panel.Working().actions[1].sources[0] == (InputSource{InputSource::Kind::Key, Key::H, -1, Pad::kAnyPad, 1.0f}),
+              "the second action took the key");
+    CHECK_MSG(panel.Working().actions[0] == beforeBack.actions[0], "and the first was left alone");
+
+    // An axis's key is one SIDE of a pair, the side the listen was asked for: positive sets the first, negative the second, and the other side stays.
+    reset();
+    panel.Listen(true, 0, 0, SourcePart::Negative);   // MoveX's first source is the key pair D and A
+    frame(withKey(Key::J));
+    CHECK(panel.Pump().empty());
+    CHECK_MSG(panel.Working().axes[0].sources[0] == (InputSource{InputSource::Kind::KeyPair, Key::D, Key::J, Pad::kAnyPad, 1.0f}), "the negative side took the key and the positive stayed");
+    reset();
+    panel.Listen(true, 0, 0, SourcePart::Positive);
+    frame(withKey(Key::K));
+    CHECK(panel.Pump().empty());
+    CHECK_MSG(panel.Working().axes[0].sources[0] == (InputSource{InputSource::Kind::KeyPair, Key::K, Key::J, Pad::kAnyPad, 1.0f}), "the positive side took the key and the negative stayed");
+
+    // A panel that is not listening leaves another listener's answer alone.
+    reset();
+    Input::BeginListening();
+    frame(withKey(Key::M));
+    CHECK(panel.Pump().empty() && !panel.Listening());
+    InputSource theirs;
+    CHECK_MSG(Input::PollListened(theirs) && theirs.a == Key::M, "the press is still there for whoever armed the listen");
+    reset();
 
     // What does not suit says so, and the copy is as it was.
     reset();
@@ -1540,10 +1838,12 @@ static void runTests() {
     testABadMapIsRefusedWithThePathOfTheFirstBadElement();
     testANewerVersionIsRefusedAndAnOlderOneReads();
     testSerializeIsAFixedPointAndKeepsEveryValue();
+    testTheWriterSaysAPointWhateverTheLocaleSays();
     testTheShippedDefaultMapIsTheDefaultBindings();
     testApplyMapReplacesTheBindingsWithoutWipingTheState();
     testARemovedNameLeavesNoEdgeInThePendingSetsOrTheTicksLatches();
     testApplyMapSkipsWhatABindCallWouldRefuse();
+    testABindCallThatIsRefusedLeavesNoNameBehind();
     testApplyMapIsRefusedWhileATickIsReplayed();
     testAFailedParseChangesNoBinding();
     testSaveAndLoadRoundTripThroughAFile();
@@ -1560,10 +1860,11 @@ static void runTests() {
     testDescribeReadsASourceTheWayAPersonWould();
     testAdoptingAHeardControlMakesTheKindTheListWants();
     testThePanelKeepsItsOwnCopyUntilSaved();
+    testOpeningAnotherFileLeavesNothingOfTheLastOne();
     testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange();
     testAListenFromThePanelRebindsTheSourceItWasAskedFor();
     testThePadMonitorReadsTheLiveSticksAndButtons();
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 829)
+TEST_MAIN("test_inputmap", 937)
