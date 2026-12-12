@@ -1699,7 +1699,73 @@ static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
 static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {}
 #endif
 
+// ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
+
+namespace {
+struct PadProbe {
+    int connected[6]{-9, -9, -9, -9, -9, -9};   // slots 0 to 3, then -1 and 4
+    bool hadBlock{false};
+} g_padProbe;
+
+void padOutputProbe(SupersonicScriptContext* ctx) {
+    g_padProbe.hadBlock = ctx->input != nullptr && ctx->input->padConnected != nullptr && ctx->input->rumble != nullptr && ctx->input->vibrate != nullptr;
+    if (!g_padProbe.hadBlock) return;
+    const SupersonicScriptInput* in = ctx->input;
+    const int slots[6] = {0, 1, 2, 3, -1, 4};
+    for (int i = 0; i < 6; ++i) g_padProbe.connected[i] = in->padConnected(in->opaque, slots[i]);
+    in->rumble(in->opaque, 0, 0.7f, 0.3f, 2.0f);        // pad 0: heavy 0.7, light 0.3, two seconds
+    in->vibrate(in->opaque, 0.5f, 0.25f);               // half a second at a quarter strength
+}
+} // namespace
+
+// The three pad calls as the ENGINE'S table delivers them (S12, ABI 14.10), by a script registered in this suite and not by the sample plugin: padConnected answers per slot and nothing for a
+// slot that is not one, rumble reaches the pad it names with its heavy and light strengths the right way round, and vibrate hands the phone its SECONDS first and its STRENGTH second.
+static void testTheEnginesPadCallsReachTheInputWithTheirArgumentsInOrder() {
+    ScriptRegistry::Get().Register("PadOutputProbe", &padOutputProbe, ScriptRegistry::Origin::Plugin);
+    Input::LoadDefaultBindings();
+    Input::IgnoreLiveDevices(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::StopRumble(-1);
+    RumbleCommand sink[Pad::kMaxPads];
+    Input::AdvanceRumble(60000.0, sink);
+    float seconds = 0.0f, strength = 0.0f;
+    while (Input::TakeVibrate(seconds, strength)) {}
+    RawInputState raw;
+    raw.pads[0].connected = true;
+    raw.pads[0].canRumble = true;
+    raw.pads[2].connected = true;
+    Input::Update(raw);
+    Input::BeginTickInput();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "PadOutputProbe";
+    script.isEnabled = true;
+    g_padProbe = PadProbe{};
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+
+    CHECK_MSG(g_padProbe.hadBlock, "the context carries the three pad calls");
+    CHECK_MSG(g_padProbe.connected[0] == 1 && g_padProbe.connected[1] == 0 && g_padProbe.connected[2] == 1 && g_padProbe.connected[3] == 0, "padConnected answers per slot");
+    CHECK_MSG(g_padProbe.connected[4] == 0 && g_padProbe.connected[5] == 0, "and says no to a slot that is not one");
+
+    CHECK_EQ(Input::AdvanceRumble(60000.5, sink), 0b1u);
+    CHECK_EQ(sink[0].low, 0.7f);
+    CHECK_EQ(sink[0].high, 0.3f);
+    CHECK_MSG(Input::TakeVibrate(seconds, strength), "vibrate reached the phone's motor");
+    CHECK_EQ(seconds, 0.5f);
+    CHECK_EQ(strength, 0.25f);
+    CHECK_MSG(!Input::TakeVibrate(seconds, strength), "once");
+
+    Input::StopRumble(-1);
+    Input::AdvanceRumble(60001.0, sink);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 static void runTests() {
+    testTheEnginesPadCallsReachTheInputWithTheirArgumentsInOrder();
     testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst();
     testAScriptMovesItsOwnEntityThroughTheCharacterBlock();
     testTheCharacterBlocksOtherCallsAndTheirRefusals();
@@ -1728,12 +1794,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (239 checks); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 205 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (259 checks, S12 included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 216 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 230)
+TEST_MAIN("test_scripts", 259)
 #else
-TEST_MAIN("test_scripts", 200)
+TEST_MAIN("test_scripts", 216)
 #endif

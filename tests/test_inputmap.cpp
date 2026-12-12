@@ -16,17 +16,20 @@
 // WORKING_DIRECTORY is the repository root: it reads assets/input/default.inputmap.
 
 #include "TestHarness.hpp"
+#include "core/AssetWatcher.hpp"
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/InputNames.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "imgui.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -135,6 +138,15 @@ static void testTheNamesAreABijectionWithTheCodes() {
     CHECK(!InputNames::KeyFromName("31", out));
     CHECK(!InputNames::KeyFromName("349", out));
     CHECK(!InputNames::KeyFromName("65536", out));
+    // Digits only: a character below '0' (a sign, a space, a point...) in any place is refused, whatever number its
+    // code would make ("7/" would add up to 69 if it were counted as a digit).
+    for (int c = 1; c < '0'; ++c) {
+        const std::string before = std::string(1, static_cast<char>(c)) + "65";
+        const std::string between = std::string("6") + static_cast<char>(c) + "5";
+        const std::string after = std::string("7") + static_cast<char>(c);
+        CHECK_MSG(!InputNames::KeyFromName(before, out) && !InputNames::KeyFromName(between, out) && !InputNames::KeyFromName(after, out),
+                  std::string("a name with the character ") + std::to_string(c) + " in it is not a number");
+    }
     CHECK(!InputNames::KeyFromName("6 5", out));
     CHECK_EQ(out, 12345);   // untouched on every refusal
     CHECK(InputNames::KeyFromName("65", out));
@@ -268,7 +280,11 @@ static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
         {sampleWith("\"Left\": {", "\"Middle\": {"), "Sticks.Middle", "a stick nothing reads"},
         {R"({"Sticks": [1]})", "Sticks", "sticks that are not an object"},
         {R"({"Sticks": {"Left": 3}})", "Sticks.Left", "a stick that is not an object"},
-        {sampleWith("\"Positive\": \"D\", \"Negative\": \"A\"", "\"Type2\": 1"), "Axes[0].Sources[0]", "a key pair naming neither key"},
+        {sampleWith("\"Positive\": \"D\", \"Negative\": \"A\"", "\"Type2\": 1"), "Axes[0].Sources[0]", "a key pair with a member nothing reads"},
+        {sampleWith(", \"Positive\": \"D\", \"Negative\": \"A\"", ""), "Axes[0].Sources[0]", "a key pair naming neither key"},
+        {sampleWith(", \"Positive\": \"DpadRight\", \"Negative\": \"DpadLeft\"", ""), "Axes[0].Sources[2]", "a pad button pair naming neither button"},
+        {sampleWith("\"Pad\": 0 }", "\"Pad\": 4 }"), "Actions[0].Sources[1].Pad", "a pad slot of 4, one past the last"},
+        {sampleWith("\"Pad\": 2 }", "\"Pad\": 4 }"), "Axes[0].Sources[2].Pad", "a pad slot of 4 on a button pair"},
         {sampleWith("\"Positive\": \"DpadRight\", \"Negative\": \"DpadLeft\"", "\"Positive\": \"DpadLeftt\""), "Axes[0].Sources[2].Positive", "an unknown button in a pair"},
         {deep, "not valid JSON", "nesting past the parser's limit"},
     };
@@ -280,6 +296,21 @@ static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
         CHECK_MSG(!ok, std::string("refused: ") + c.why);
         CHECK_MSG(contains(error, c.mentions), std::string(c.why) + " says where: " + error);
         CHECK_MSG(map.actions.size() == 1 && map.actions[0].name == "Untouched", std::string("a refused parse leaves the destination alone: ") + c.why);
+    }
+
+    // A pair that names nothing says so in its own words (the table above only holds where it points).
+    {
+        InputMap pairless;
+        std::string pairError;
+        CHECK(!InputMap::Parse(sampleWith(", \"Positive\": \"D\", \"Negative\": \"A\"", ""), pairless, pairError));
+        CHECK_MSG(contains(pairError, "neither a Positive nor a Negative key"), pairError);
+        CHECK(!InputMap::Parse(sampleWith(", \"Positive\": \"DpadRight\", \"Negative\": \"DpadLeft\"", ""), pairless, pairError));
+        CHECK_MSG(contains(pairError, "neither a Positive nor a Negative button"), pairError);
+        CHECK(!InputMap::Parse(sampleWith("\"Pad\": 0 }", "\"Pad\": 4 }"), pairless, pairError));
+        CHECK_MSG(contains(pairError, "not a pad slot (0 to 3)"), pairError);
+        // One member is enough: a pair with only a Negative key, and the last slot, are read.
+        CHECK_MSG(InputMap::Parse(sampleWith("\"Positive\": \"D\", ", ""), pairless, pairError), pairError);
+        CHECK_MSG(InputMap::Parse(sampleWith("\"Pad\": 0 }", "\"Pad\": 3 }"), pairless, pairError), pairError);
     }
 
     // The control: the unmodified sample is accepted, so every refusal above is its edit's.
@@ -936,6 +967,84 @@ static void testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas() {
     CHECK_MSG(reread == diff, "the diff is a map like any other: " + error);
 }
 
+static bool sameStick(const StickProcessing& a, const StickProcessing& b) {
+    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
+}
+
+static void testEachFieldOfAStickIsSeenByDiffAgainstAndOverlay() {
+    // A stick differs from the base in ANY of its four fields, and the player's file carries it; each is tried alone, on each stick.
+    const std::function<void(StickProcessing&)> edits[] = {
+        [](StickProcessing& s) { s.shape = StickProcessing::Shape::Radial; },
+        [](StickProcessing& s) { s.deadzone = 0.4f; },
+        [](StickProcessing& s) { s.saturation = 0.9f; },
+        [](StickProcessing& s) { s.exponent = 2.0f; },
+    };
+    for (int field = 0; field < 4; ++field) {
+        for (int i = 0; i < 2; ++i) {
+            const InputMap base;
+            InputMap changed;
+            edits[field](changed.sticks[i]);
+            const std::string what = "field " + std::to_string(field) + " of stick " + std::to_string(i);
+            const InputMap diff = changed.DiffAgainst(base);
+            CHECK_MSG(sameStick(diff.sticks[i], changed.sticks[i]) && !diff.IsEmpty(), "the diff carries " + what);
+            CHECK_MSG(sameStick(diff.sticks[1 - i], StickProcessing{}), "and nothing of the other stick, " + what);
+            CHECK_MSG(base.Overlay(diff) == changed, "overlay puts back " + what);
+
+            // Against a base that already moved the stick: the field that differs from THE BASE is what counts, not what differs from the default.
+            InputMap moved = changed;
+            moved.sticks[i].deadzone = 0.3f;
+            moved.sticks[i].exponent = 3.0f;
+            InputMap again = moved;
+            edits[field](again.sticks[i]);
+            const bool same = sameStick(again.sticks[i], moved.sticks[i]);
+            CHECK_MSG(again.DiffAgainst(moved).IsEmpty() == same, "the diff against a moved base is empty exactly when the stick is the same: " + what);
+        }
+    }
+}
+
+static void testARemovedNameLeavesNoEdgeInThePendingSetsOrTheTicksLatches() {
+    InputMap other;
+    other.actions.push_back({"Other", {InputSource{InputSource::Kind::Key, Key::N, -1, Pad::kAnyPad, 1.0f}}});
+    InputMap back;
+    back.actions.push_back({"Old", {InputSource{InputSource::Kind::Key, Key::Z, -1, Pad::kAnyPad, 1.0f}}});
+    RawInputState z{};
+    z.keys[Key::Z] = true;
+
+    // A press and a release of a name that has been seen before (a name first seen held makes no press), pending for the next tick.
+    const auto pressAndRelease = [&] {
+        reset();
+        Input::BindActionKey("Old", Key::Z);
+        frame(RawInputState{});
+        frame(z);
+        frame(RawInputState{});
+    };
+
+    // The control: nothing in between, and the next tick is handed both.
+    pressAndRelease();
+    Input::BeginTickInput();
+    CHECK_MSG(Input::TickWasPressed("Old") && Input::TickWasReleased("Old"), "control: the tick is handed the press and the release");
+
+    // Pending: an edge a tick has not taken yet goes with the name, and the next tick is not handed it.
+    pressAndRelease();
+    CHECK(Input::ApplyMap(other));
+    Input::BeginTickInput();
+    CHECK_MSG(!Input::TickWasPressed("Old"), "the pending press of a removed name is not handed to the next tick");
+    CHECK_MSG(!Input::TickWasReleased("Old"), "nor its pending release");
+
+    // Latched: a tick that already began is not left with a name the swap removed.
+    pressAndRelease();
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Old") && Input::TickWasReleased("Old"));
+    CHECK(Input::ApplyMap(other));
+    CHECK_MSG(!Input::TickWasPressed("Old"), "a removed name's press is not in the tick's latch");
+    CHECK_MSG(!Input::TickWasReleased("Old"), "a removed name's release is not in the tick's latch");
+
+    // A name that comes back later does not report the press from before.
+    CHECK(Input::ApplyMap(back));
+    CHECK_MSG(!Input::TickWasPressed("Old") && !Input::TickWasReleased("Old") && !Input::WasPressed("Old"), "and a name that returns starts clean");
+    reset();
+}
+
 static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
     const std::filesystem::path folder = scratchFolder("overrides");
     const std::string authoredPath = (folder / "game.inputmap").string();
@@ -1083,6 +1192,9 @@ static void testAdoptingAHeardControlMakesTheKindTheListWants() {
     CHECK(!AdoptListenedSource(map, true, 0, 0, SourcePart::Positive, heardButton, why));
     CHECK(!AdoptListenedSource(map, true, 7, -1, SourcePart::Whole, heardLeft, why));
     CHECK(!AdoptListenedSource(map, false, 0, 9, SourcePart::Whole, heardKey, why));
+    CHECK_MSG(!AdoptListenedSource(map, false, 0, static_cast<int>(map.actions[0].sources.size()), SourcePart::Whole, heardKey, why) &&
+                  contains(why, "does not exist"),
+              "the index one past the last source is not a source (adding is -1)");
     CHECK(!AdoptListenedSource(map, false, 0, -1, SourcePart::Whole, InputSource{InputSource::Kind::KeyPair, Key::A, Key::B, Pad::kAnyPad, 1.0f}, why));
     CHECK_MSG(map == before, "none of them touched the map");
 }
@@ -1167,6 +1279,59 @@ static void testThePanelKeepsItsOwnCopyUntilSaved() {
     reset();
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
+}
+
+// The panel and the engine's AssetWatcher, the way the editor wires them: opening a file watches it, somebody else's write reaches a clean copy through the watcher's own poll,
+// and the panel's own Save is not read back as somebody else's write. A reload ends a listen that was armed over the map it replaced.
+static void testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange() {
+    namespace fs = std::filesystem;
+    const fs::path folder = scratchFolder("panelwatch");
+    const std::string path = (folder / "pad.inputmap").string();
+    std::string error;
+    InputMap map;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+    CHECK(InputMap::Save(map, path, error));
+
+    AssetWatcher watcher;
+    InputMapPanel panel;
+    watcher.SetCallback([&panel](const std::string& changed) { panel.OnFileChanged(changed); });
+    panel.SetAssetWatcher(&watcher);
+    CHECK(watcher.WatchedCount() == 0);
+    CHECK_MSG(panel.Open(path, error), error);
+    CHECK_MSG(watcher.WatchedCount() == 1 && watcher.WatchedPaths()[0] == path, "opening the file watches it");
+    CHECK_MSG(watcher.Poll() == 0, "and the first poll finds nothing to say");
+
+    // Somebody else writes the file (its time moved well past the one recorded: file systems keep it coarsely): the clean copy follows.
+    InputMap theirs = map;
+    theirs.actions.push_back({"Theirs", {}});
+    CHECK(InputMap::Save(theirs, path, error));
+    std::error_code ec;
+    fs::last_write_time(path, fs::last_write_time(path, ec) + std::chrono::seconds(30), ec);
+    CHECK_MSG(watcher.Poll() == 1 && panel.Working() == theirs && !panel.ChangedOnDisk(), "a write by somebody else reaches the panel through the poll");
+    CHECK(watcher.Poll() == 0);
+
+    // The panel's own save is acknowledged: the time the file has now is the one the watcher holds, though it is not the one it had.
+    panel.Working().actions.push_back({"Mine", {}});
+    panel.MarkDirty();
+    CHECK_MSG(panel.Save(error), error);
+    CHECK_MSG(watcher.Poll() == 0, "the panel's own Save is not a change somebody made");
+    CHECK(!panel.Dirty() && !panel.ChangedOnDisk());
+
+    // A reload takes the file over the copy, and takes a listen that was armed over the replaced map with it.
+    reset();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.Listening() && Input::Listening());
+    CHECK_MSG(panel.Reload(error), error);
+    CHECK_MSG(!panel.Listening() && !Input::Listening(), "a reload leaves no listen armed over the map it replaced");
+    // A reload that fails (the file is gone) changes nothing, the listen included.
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    fs::remove(path, ec);
+    CHECK(!panel.Reload(error) && panel.Listening());
+    panel.Close();
+    CHECK(!Input::Listening());
+
+    reset();
+    fs::remove_all(folder, ec);
 }
 
 static void testAListenFromThePanelRebindsTheSourceItWasAskedFor() {
@@ -1266,6 +1431,19 @@ static void testThePadMonitorReadsTheLiveSticksAndButtons() {
     CHECK_EQ(right.processed.x, 0.0f);
     CHECK_EQ(right.processed.y, 0.0f);
 
+    // A stick pushed along ONE axis is out of its dead zone: the other axis at rest does not put it back (inside means both axes read zero).
+    for (const bool alongX : {true, false}) {
+        RawInputState one;
+        one.pads[1].connected = true;
+        one.pads[1].axes[alongX ? Pad::RightX : Pad::RightY] = 0.9f;
+        frame(one);
+        const StickReading single = ReadStick(1, Stick::Right);
+        CHECK_MSG(!single.inDeadzone, alongX ? "pushed along x only" : "pushed along y only");
+        CHECK((alongX ? single.processed.x : single.processed.y) > 0.8f);
+        CHECK_EQ(alongX ? single.processed.y : single.processed.x, 0.0f);
+    }
+    frame(state);
+
     // The settings drawn are the live stick's: a ring in the shape and the size the running game has.
     StickProcessing radial;
     radial.shape = StickProcessing::Shape::Radial;
@@ -1364,6 +1542,7 @@ static void runTests() {
     testSerializeIsAFixedPointAndKeepsEveryValue();
     testTheShippedDefaultMapIsTheDefaultBindings();
     testApplyMapReplacesTheBindingsWithoutWipingTheState();
+    testARemovedNameLeavesNoEdgeInThePendingSetsOrTheTicksLatches();
     testApplyMapSkipsWhatABindCallWouldRefuse();
     testApplyMapIsRefusedWhileATickIsReplayed();
     testAFailedParseChangesNoBinding();
@@ -1376,13 +1555,15 @@ static void runTests() {
     testEscapeAndCancelDisarmAndAReplayIsNeverListenedTo();
     testConflictsNameEveryOtherUserOfAnInput();
     testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas();
+    testEachFieldOfAStickIsSeenByDiffAgainstAndOverlay();
     testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn();
     testDescribeReadsASourceTheWayAPersonWould();
     testAdoptingAHeardControlMakesTheKindTheListWants();
     testThePanelKeepsItsOwnCopyUntilSaved();
+    testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange();
     testAListenFromThePanelRebindsTheSourceItWasAskedFor();
     testThePadMonitorReadsTheLiveSticksAndButtons();
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 696)
+TEST_MAIN("test_inputmap", 829)

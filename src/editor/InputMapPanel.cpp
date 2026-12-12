@@ -13,7 +13,6 @@ namespace Supersonic {
 
 void InputMapPanel::reset() {
     m_working = InputMap{};
-    m_onDisk = InputMap{};
     m_dirty = false;
     m_changedOnDisk = false;
     CancelListen();
@@ -25,7 +24,6 @@ bool InputMapPanel::Open(const std::string& path, std::string& error) {
     reset();
     m_path = path;
     m_working = loaded;
-    m_onDisk = loaded;
     m_open = true;
     if (m_watcher) m_watcher->Watch(path);
     return true;
@@ -42,7 +40,6 @@ bool InputMapPanel::Save(std::string& error) {
         return false;
     }
     if (!InputMap::Save(m_working, m_path, error)) return false;
-    m_onDisk = m_working;
     m_dirty = false;
     m_changedOnDisk = false;
     if (m_watcher) m_watcher->Acknowledge(m_path);
@@ -71,7 +68,6 @@ void InputMapPanel::OnFileChanged(const std::string& path) {
         return;
     }
     m_working = reloaded;
-    m_onDisk = reloaded;
     m_changedOnDisk = false;
 }
 
@@ -80,7 +76,6 @@ bool InputMapPanel::Reload(std::string& error) {
     if (!InputMap::Load(m_path, reloaded, error)) return false;
     CancelListen();
     m_working = reloaded;
-    m_onDisk = reloaded;
     m_dirty = false;
     m_changedOnDisk = false;
     return true;

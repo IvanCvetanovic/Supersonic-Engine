@@ -1727,6 +1727,106 @@ static void testRadialDeadzoneIsCircularAndSaturationAndExponentApply() {
     reset();
 }
 
+static void testStickSettingsAtTheEdgesOfTheirRanges() {
+    reset();
+    const auto kept = [](const StickProcessing& wanted) {
+        Input::SetStickProcessing(Stick::Left, wanted);
+        return Input::GetStickProcessing(Stick::Left);
+    };
+
+    // The dead zone: 0 to 0.95, both ends in, nothing outside.
+    StickProcessing p;
+    p.deadzone = 0.95f;
+    CHECK_EQ(kept(p).deadzone, 0.95f);
+    p.deadzone = std::nextafter(0.95f, 1.0f);
+    CHECK_EQ(kept(p).deadzone, 0.18f);
+    p.deadzone = 1.0f;
+    CHECK_EQ(kept(p).deadzone, 0.18f);
+    p.deadzone = 0.0f;
+    CHECK_EQ(kept(p).deadzone, 0.0f);
+    p.deadzone = -0.001f;
+    CHECK_EQ(kept(p).deadzone, 0.18f);
+
+    // The saturation must be PAST the dead zone (equal would divide by nothing) and at most 1.
+    p = StickProcessing{};
+    p.deadzone = 0.5f;
+    p.saturation = 0.5f;
+    CHECK_EQ(kept(p).saturation, 1.0f);
+    p.saturation = std::nextafter(0.5f, 1.0f);
+    CHECK_EQ(kept(p).saturation, std::nextafter(0.5f, 1.0f));
+    p.saturation = std::nextafter(1.0f, 2.0f);
+    CHECK_EQ(kept(p).saturation, 1.0f);
+
+    // The exponent: 0.25 to 8, both ends in.
+    p = StickProcessing{};
+    p.exponent = 0.25f;
+    CHECK_EQ(kept(p).exponent, 0.25f);
+    p.exponent = 8.0f;
+    CHECK_EQ(kept(p).exponent, 8.0f);
+    p.exponent = std::nextafter(0.25f, 0.0f);
+    CHECK_EQ(kept(p).exponent, 1.0f);
+    p.exponent = std::nextafter(8.0f, 9.0f);
+    CHECK_EQ(kept(p).exponent, 1.0f);
+
+    // A radial stick with NO dead zone, at rest, reads exactly zero (the direction of nothing is not NaN), and a push reads as itself.
+    StickProcessing radial;
+    radial.shape = StickProcessing::Shape::Radial;
+    radial.deadzone = 0.0f;
+    Input::SetStickProcessing(Stick::Left, radial);
+    RawInputState state = padInSlot(0);
+    frame(state);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftX), 0.0f);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftY), 0.0f);
+    state.pads[0].axes[Pad::LeftX] = 0.3f;
+    frame(state);
+    CHECK_NEAR(Input::PadAxisValue(0, Pad::LeftX), 0.3f);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftY), 0.0f);
+
+    // The default (Axial, saturation 1) does not clamp a device that reports past 1, as the arithmetic it replaced did not: GetAxis clamps at the
+    // end, and a binding at a scale below 1 sees the unclamped value. A saturation below 1 clamps, to exactly 1.
+    Input::SetStickProcessing(Stick::Left, StickProcessing{});
+    state.pads[0].axes[Pad::LeftX] = 1.5f;
+    frame(state);
+    CHECK_MSG(sameBits(Input::PadAxisValue(0, Pad::LeftX), (1.5f - 0.18f) / (1.0f - 0.18f)), "the default keeps the old arithmetic past 1");
+    StickProcessing saturating;
+    saturating.saturation = 0.9f;
+    Input::SetStickProcessing(Stick::Left, saturating);
+    frame(state);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftX), 1.0f);
+
+    // Exponent 2 is a multiply, to the bit (the engine's pow is for the other exponents).
+    StickProcessing squared;
+    squared.exponent = 2.0f;
+    Input::SetStickProcessing(Stick::Left, squared);
+    int notBitEqual = 0;
+    for (int i = 19; i <= 100; ++i) {
+        const float magnitude = static_cast<float>(i) * 0.01f;
+        const float live = (magnitude - 0.18f) / (1.0f - 0.18f);
+        for (const float sign : {1.0f, -1.0f}) {
+            state.pads[0].axes[Pad::LeftX] = sign * magnitude;
+            frame(state);
+            if (!sameBits(Input::PadAxisValue(0, Pad::LeftX), sign * (live * live))) ++notBitEqual;
+        }
+    }
+    CHECK_EQ(notBitEqual, 0);
+
+    // The inputs that tell the multiply from a pow through exp and log: n/8192 for odd n from 4097 to 5791, whose square has exactly 25 bits and so falls EXACTLY half way
+    // between two floats. The multiply rounds it to even; a pow whose double result is a hair off the tie lands on either side, which a smooth run of magnitudes never shows.
+    StickProcessing noDeadzone;
+    noDeadzone.deadzone = 0.0f;
+    noDeadzone.exponent = 2.0f;
+    Input::SetStickProcessing(Stick::Left, noDeadzone);
+    int tiesNotBitEqual = 0;
+    for (int n = 4097; n < 5792; n += 2) {
+        const float magnitude = static_cast<float>(n) / 8192.0f;
+        state.pads[0].axes[Pad::LeftX] = magnitude;
+        frame(state);
+        if (!sameBits(Input::PadAxisValue(0, Pad::LeftX), magnitude * magnitude)) ++tiesNotBitEqual;
+    }
+    CHECK_EQ(tiesNotBitEqual, 0);
+    reset();
+}
+
 static void testGetVectorIsHeldToLengthOne() {
     reset();
     Input::BindAxisKeys("X", Key::D, Key::A);
@@ -1850,8 +1950,9 @@ static void runTests() {
     testASlotlessAxisTakesTheStrongestPadAndTheLowerSlotWinsATie();
     testATriggerThresholdMakesAnActionAndTheDpadMakesAnAxis();
     testRadialDeadzoneIsCircularAndSaturationAndExponentApply();
+    testStickSettingsAtTheEdgesOfTheirRanges();
     testGetVectorIsHeldToLengthOne();
     testABindingNamesTheSlotItWasGivenAndNothingElse();
 }
 
-TEST_MAIN("test_input", 314)
+TEST_MAIN("test_input", 334)

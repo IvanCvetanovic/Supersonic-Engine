@@ -75,7 +75,6 @@ private:
     bool m_open{false};
     std::string m_path;
     InputMap m_working;
-    InputMap m_onDisk;       // what the file said when it was last read or written
     bool m_dirty{false};
     bool m_changedOnDisk{false};
 

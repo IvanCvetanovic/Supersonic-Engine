@@ -300,6 +300,20 @@ static void testTheMemoryIsBoundedAndForgetsTheOldestFirst() {
     }
 }
 
+static void testAPadThatComesAndGoesDoesNotCrowdTheOthersOutOfTheMemory() {
+    // 101 took slot 1 once. A pad that is plugged in and out again and again is ONE entry of the sixteen, however often it returns: if each return took a
+    // new entry, twenty of them would push 101 out, and 101 would come back as a stranger to the lowest free slot.
+    PadSlots slots;
+    update(slots, {100, 101});
+    update(slots, {});
+    for (int i = 0; i < 2 * PadSlots::kRemembered; ++i) {
+        update(slots, {100});
+        update(slots, {});
+    }
+    update(slots, {101});
+    CHECK_EQ(slots.SlotOf(101), 1);
+}
+
 static void testTheSameSequenceGivesTheSameSlotsEveryTime() {
     const std::vector<std::vector<int>> script = {{1}, {1, 2}, {2}, {2, 3, 4}, {}, {4, 3, 2, 1}, {3, 1}, {1, 3, 9, 8, 7}};
     PadSlots a, b;
@@ -426,6 +440,13 @@ static void testStrengthsAreHeldToZeroToOneAndALengthToTheMaximum() {
     CHECK_EQ(advance(rumble, PadRumble::kMaxSeconds - 0.5).changed, 0u);   // a hundred seconds is ten
     CHECK_EQ(advance(rumble, PadRumble::kMaxSeconds).changed, 0b1u);
     CHECK_EQ(PadRumble::kMaxSeconds, 10.0f);
+
+    // The other way round: the light motor is held to 1 and the heavy one to 0 (the mutation pass found only the heavy motor's bound held).
+    PadRumble other;
+    other.Request(1, -2.0f, 9.0f, 1.0f);
+    const Step second = advance(other, 0.0);
+    CHECK_EQ(second.command[1].low, 0.0f);
+    CHECK_EQ(second.command[1].high, 1.0f);
 }
 
 static void testNoStrengthIsAStopOfThatSlot() {
@@ -934,6 +955,7 @@ static void runTests() {
     testARememberedSlotBeatsListOrderForANewcomer();
     testDuplicatesAndNegativeIdsAreIgnored();
     testTheMemoryIsBoundedAndForgetsTheOldestFirst();
+    testAPadThatComesAndGoesDoesNotCrowdTheOthersOutOfTheMemory();
     testTheSameSequenceGivesTheSameSlotsEveryTime();
     testAHiddenRunListsNoPadAtAnyDoor();
     testARequestLastsExactlyItsSecondsAndOnlyChangesAreReported();
@@ -965,4 +987,4 @@ static void runTests() {
     testPadAxisValueIsWhatABindingWouldRead();
 }
 
-TEST_MAIN("test_pads", 329)
+TEST_MAIN("test_pads", 332)
