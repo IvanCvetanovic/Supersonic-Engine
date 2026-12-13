@@ -814,6 +814,11 @@ static void testRepointAlsoMovesWidgetImagePaths() {
     bar.trackImage = "assets/ui/a.png";
     bar.fillImage = "assets/ui/a.png";
     bar.handleImage = "assets/ui/b.png";
+    // The two pictures the pair above leaves out: a toggle's OFF picture and a slider's HANDLE, each on a widget of its own.
+    const auto offOnly = registry.create();
+    registry.emplace<UIToggleComponent>(offOnly).offImage = "assets/ui/a.png";
+    const auto handleOnly = registry.create();
+    registry.emplace<UISliderComponent>(handleOnly).handleImage = "assets/ui/a.png";
 
     std::vector<AssetDatabase::Move> moves;
     moves.push_back(AssetDatabase::Move{"abc", "assets/ui/a.png", "assets/ui/moved.png"});
@@ -831,7 +836,9 @@ static void testRepointAlsoMovesWidgetImagePaths() {
     CHECK_MSG(registry.get<UISliderComponent>(slider).trackImage == "assets/ui/moved.png", "a slider's track picture");
     CHECK_MSG(registry.get<UISliderComponent>(slider).fillImage == "assets/ui/moved.png", "its fill picture");
     CHECK_MSG(registry.get<UISliderComponent>(slider).handleImage == "assets/ui/b.png", "its handle picture, which names another file, is left alone");
-    CHECK_EQ(repointed.componentFields, size_t{5 + 1 + 2});
+    CHECK_MSG(registry.get<UIToggleComponent>(offOnly).offImage == "assets/ui/moved.png", "a toggle's off picture follows the file too");
+    CHECK_MSG(registry.get<UISliderComponent>(handleOnly).handleImage == "assets/ui/moved.png", "and a slider's handle picture");
+    CHECK_EQ(repointed.componentFields, size_t{5 + 1 + 2 + 2});
 }
 
 namespace {
@@ -946,4 +953,4 @@ void runTests() {
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 165)
+TEST_MAIN("test_assetdatabase", 167)

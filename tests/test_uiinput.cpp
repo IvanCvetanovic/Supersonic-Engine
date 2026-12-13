@@ -1808,6 +1808,90 @@ static void testASliderThatCannotBeUsedIsNotMoved() {
     }
 }
 
+// Written for the mutation pass of stages 1 and 2 (docs/planning/2026-12-13-s14-mutants): what the first tests left alive.
+static void testAToggleClippedAwayAtThePointerIsNotUnderItAndTheClickReachesWhatIsBeneath() {
+    entt::registry registry;
+    const auto under = addButton(registry, "Under", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), glm::vec2(200.0f, 48.0f));
+    const auto entity = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));   // (40,40) to (240,88)
+    UICanvas::StackedLayout clipped;
+    clipped.clips[entity] = UIRect{glm::vec2(140.0f, 40.0f), glm::vec2(240.0f, 88.0f)};    // only its right half shows
+    const auto click = [&](const glm::vec2& at) {
+        UIInput::Update(registry, screen(), pointerAt(at, false, false), noKeyboard(), clipped);
+        UIInput::Update(registry, screen(), pointerAt(at, true, false), noKeyboard(), clipped);
+        UIInput::Update(registry, screen(), pointerAt(at, false, true), noKeyboard(), clipped);
+    };
+    click(glm::vec2(100.0f, 60.0f));   // inside the toggle's rectangle, outside what shows of it
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "a click where the toggle is clipped away does not flip it");
+    CHECK_MSG(registry.get<UIButtonComponent>(under).clicked, "and reaches the button beneath, which the clipped toggle does not cover");
+    click(glm::vec2(200.0f, 60.0f));   // inside what shows
+    CHECK_MSG(registry.get<UIToggleComponent>(entity).checked, "a click where it shows flips it");
+}
+
+static void testADisabledToggleIsNotFlippedByAClickAndStillCoversWhatIsBeneathIt() {
+    entt::registry registry;
+    const auto under = addButton(registry, "Under", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), glm::vec2(200.0f, 48.0f));
+    const auto entity = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    registry.get<UIToggleComponent>(entity).enabled = false;
+    clickAt(registry, kOnToggle);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "a disabled toggle is not flipped by a click");
+    CHECK(!registry.get<UIToggleComponent>(entity).changedPending);
+    CHECK(!registry.get<UIToggleComponent>(entity).hovered && !registry.get<UIToggleComponent>(entity).pressed);
+    CHECK_MSG(!registry.get<UIButtonComponent>(under).clicked, "but it is still drawn, so it still covers the button beneath");
+}
+
+static void testAToggleSwitchedOffWhileHeldLetsGoOfThePress() {
+    entt::registry registry;
+    const auto entity = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    frameAt(registry, kOnToggle, false, false);
+    frameAt(registry, kOnToggle, true, false);
+    CHECK(registry.get<UIToggleComponent>(entity).pressed && registry.get<UIToggleComponent>(entity).hovered);
+    registry.get<UIToggleComponent>(entity).visible = false;
+    frameAt(registry, kOnToggle, true, true);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).pressed && !registry.get<UIToggleComponent>(entity).hovered, "a hidden toggle is neither held nor hovered");
+    registry.get<UIToggleComponent>(entity).visible = true;
+    frameAt(registry, kOnToggle, false, true);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "and a release over it, when it comes back, is not the end of a click it no longer held");
+}
+
+static void testASliderSwitchedOffMidDragDoesNotResumeTheDragWhenItComesBack() {
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto slider = [&]() -> const UISliderComponent& { return registry.get<UISliderComponent>(entity); };
+    frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+    CHECK(slider().dragging);
+    const float held = slider().value;
+    registry.get<UISliderComponent>(entity).visible = false;
+    frameAt(registry, glm::vec2(100.0f, 58.0f), true, true);
+    CHECK_MSG(!slider().dragging && !slider().hovered, "a hidden slider holds nothing");
+    registry.get<UISliderComponent>(entity).visible = true;
+    frameAt(registry, glm::vec2(100.0f, 58.0f), true, true);
+    CHECK_MSG(!slider().dragging, "back again, with the button still down, it is not dragged");
+    CHECK_NEAR(slider().value, held);
+}
+
+static void testADragKeepsWhereTheHandleWasTakenThroughTheComponent() {
+    // The handle is at 202..238 (centre 220) at 0.5. Taken 10 right of its centre and moved 20: it moves 20, and does not jump to the pointer.
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    frameAt(registry, glm::vec2(230.0f, 58.0f), true, false);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.5f);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).grabOffset, 10.0f);
+    frameAt(registry, glm::vec2(250.0f, 58.0f), true, true);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.5f + 20.0f / 324.0f);
+}
+
+static void testAGameRectWithNoAreaOwnsNothingEvenAtItsOrigin() {
+    // The ownership pass of a minimised window: a rectangle with no area is no screen, and a button placed at its origin is not under a pointer that is there.
+    entt::registry registry = registryWithAViewport();
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(0.0f, 0.0f));
+    const UIRect none{glm::vec2(0.0f), glm::vec2(0.0f)};
+    UIInput::ResolvePointerOwner(registry, none, pointerAt(glm::vec2(0.0f), false, false), kNoStacks);
+    UIInput::ResolvePointerOwner(registry, none, pointerAt(glm::vec2(0.0f), true, false), kNoStacks);
+    CHECK_MSG(!UIInput::PointerOwner(registry).pointerOverUI && !UIInput::PointerOwner(registry).owned && !UIInput::PointerOwner(registry).pressedOnUI,
+              "a zero-size game area has nothing under the pointer");
+    CHECK(UIInput::PointerOwner(registry).topmost == entt::null);
+}
+
 static void testAStepAndAnAuthoredRangeAreHonouredByThePointer() {
     entt::registry registry;
     const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 20.0f);
@@ -2367,6 +2451,12 @@ static void runTests() {
     testASliderFollowsADragThatLeavesItAndEndsWhenThePointerComesUp();
     testASliderThatCannotBeUsedIsNotMoved();
     testAStepAndAnAuthoredRangeAreHonouredByThePointer();
+    testAToggleClippedAwayAtThePointerIsNotUnderItAndTheClickReachesWhatIsBeneath();
+    testADisabledToggleIsNotFlippedByAClickAndStillCoversWhatIsBeneathIt();
+    testAToggleSwitchedOffWhileHeldLetsGoOfThePress();
+    testASliderSwitchedOffMidDragDoesNotResumeTheDragWhenItComesBack();
+    testADragKeepsWhereTheHandleWasTakenThroughTheComponent();
+    testAGameRectWithNoAreaOwnsNothingEvenAtItsOrigin();
     testAButtonAToggleAndASliderThatOverlapHaveOneTopmost();
     testOfTwoToggleInOnePlaceTheOneDrawnLastAnswersAndOnlyThatOne();
     testAPressOnAToggleOrASliderIsTheUisAndADragThatLeftTheSliderStaysSo();
@@ -2385,4 +2475,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 397)
+TEST_MAIN("test_uiinput", 416)

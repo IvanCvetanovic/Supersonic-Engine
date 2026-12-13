@@ -1708,6 +1708,31 @@ Extent extentOfColour(ImU32 colour) {
     return out;
 }
 
+// The area of the triangles whose three corners are all this colour: what a shape of one colour covers, which an extent cannot tell (a disc and a box share a square).
+float areaOfColour(ImU32 colour) {
+    float total = 0.0f;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (const ImDrawCmd& cmd : commands->CmdBuffer) {
+            if (cmd.UserCallback != nullptr) continue;
+            for (unsigned int e = 0; e + 2 < cmd.ElemCount; e += 3) {
+                ImVec2 corner[3];
+                bool all = true;
+                for (unsigned int k = 0; k < 3; ++k) {
+                    const ImDrawIdx index = commands->IdxBuffer[static_cast<int>(cmd.IdxOffset + e + k)];
+                    const ImDrawVert& vertex = commands->VtxBuffer[static_cast<int>(cmd.VtxOffset) + index];
+                    all = all && vertex.col == colour;
+                    corner[k] = vertex.pos;
+                }
+                if (!all) continue;
+                total += 0.5f * std::fabs((corner[1].x - corner[0].x) * (corner[2].y - corner[0].y) - (corner[2].x - corner[0].x) * (corner[1].y - corner[0].y));
+            }
+        }
+    }
+    return total;
+}
+
 UICanvas::UIPointer pointerAtPoint(float x, float y, bool down = false) {
     UICanvas::UIPointer pointer;
     pointer.position = glm::vec2(x, y);
@@ -1807,6 +1832,41 @@ int quadsOf(ImTextureID id) { return imageDrawnWith(id).quads; }
 
 } // namespace
 
+// Found by the stage-1 mutation pass: the wrapper hands the pass the button's state, and a wrapper that said "up" for every frame passed every case that was decided by the
+// hover alone. A press that began on empty space and is held over a button is the GAME's, and only the pressed state can say so.
+static void testAPressThatBeganOnEmptySpaceStaysTheGamesWhenItIsDraggedOverAButton() {
+    HeadlessImGui imgui;
+    ImGui::NewFrame();
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    entt::registry registry;
+    const auto button = registry.create();
+    auto& face = registry.emplace<UIButtonComponent>(button);
+    face.label.clear();
+    face.anchor = UIAnchor::TopLeft;
+    face.offset = glm::vec2(100.0f, 100.0f);
+    face.size = glm::vec2(200.0f, 60.0f);
+    const auto published = [&] { registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true}); };
+
+    published();
+    UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(900.0f, 900.0f), false, true);
+    published();
+    UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(900.0f, 900.0f), true, true);
+    CHECK_MSG(!UIInput::PointerOwner(registry).owned && !UIInput::PointerOwner(registry).pressedOnUI, "a press on empty space is the game's");
+    published();
+    UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(200.0f, 130.0f), true, true);
+    CHECK_MSG(!UIInput::PointerOwner(registry).owned, "and stays the game's when it is dragged over a button while it is held");
+    CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
+
+    // Released over the button, and a new press on it, is the UI's.
+    published();
+    UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(200.0f, 130.0f), false, true);
+    published();
+    UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(200.0f, 130.0f), true, true);
+    CHECK_MSG(UIInput::PointerOwner(registry).owned && UIInput::PointerOwner(registry).pressedOnUI, "a press that begins on the button is the UI's");
+    ImGui::End();
+    ImGui::EndFrame();
+}
+
 static void testAToggleDrawsItsBoxItsMarkAndItsLabel() {
     HeadlessImGui imgui;
     entt::registry registry;
@@ -1870,6 +1930,104 @@ static void testARadioIsADiscWithADiscInsideIt() {
     CHECK_MSG(dot.vertices > 0 && std::fabs((dot.minX + dot.maxX) * 0.5f - 64.0f) <= 1.5f && std::fabs((dot.minY + dot.maxY) * 0.5f - 64.0f) <= 1.5f,
               "the chosen radio has a dot at the middle of its disc: " + show(dot));
     CHECK_MSG(dot.width() < 36.0f && dot.width() > 12.0f, "smaller than the disc: " + show(dot));
+}
+
+// Written for the mutation pass of stage 2 (docs/planning/2026-12-13-s14-mutants): what the first draw tests could not tell apart.
+static void testARadioCoversAboutAnEighthLessThanTheCheckboxBoxOfTheSameSquare() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto radio = makeToggle(registry, 1, false);
+    renderWithPointer(registry, kAway);
+    const float disc = areaOfColour(kBoxFill);
+    registry.clear();
+    makeToggle(registry, 0, false);
+    renderWithPointer(registry, kAway);
+    const float box = areaOfColour(kBoxFill);
+    (void)radio;
+    // The 48 square: a rounded box covers about 2200 square pixels, a disc about 1800 (3.14 x 24 x 24).
+    CHECK_MSG(disc > 1500.0f && disc < 1950.0f, "a radio's box is a disc: " + std::to_string(disc));
+    CHECK_MSG(box > 2050.0f && box <= 2304.0f, "a checkbox's box is a rounded square: " + std::to_string(box));
+}
+
+static void testANarrowToggleDrawsABoxNoWiderThanItself() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeToggle(registry, 0, true);
+    registry.get<UIToggleComponent>(entity).size = glm::vec2(30.0f, 48.0f);
+    renderWithPointer(registry, kAway);
+    const Extent box = extentOfColour(kBoxFill);
+    CHECK_MSG(is(box, 40.0f, 40.0f, 70.0f, 70.0f), "the box is the 30 square the narrow rectangle's width allows, at its top-left: " + show(box));
+    CHECK_MSG(within(extentOfColour(kMarkColour), 40.0f, 40.0f, 70.0f, 70.0f), "and the mark is in it");
+    // A rectangle too narrow for a pixel draws no box, and no mark.
+    registry.get<UIToggleComponent>(entity).size = glm::vec2(0.5f, 48.0f);
+    renderWithPointer(registry, kAway);
+    CHECK(extentOfColour(kBoxFill).vertices == 0 && extentOfColour(kMarkColour).vertices == 0);
+}
+
+static void testTheGapBetweenABoxAndItsLabelScalesWithTheWindow() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    makeToggle(registry, 0, false);
+    const auto gapAt = [&](const glm::vec2& screen) {
+        const Extent box = measureDrawn(registry, kBoxFill, screen);
+        const Extent label = measureDrawn(registry, kLabelColour, screen);
+        CHECK(box.vertices > 0 && label.vertices > 0);
+        return label.minX - box.maxX;
+    };
+    const float full = gapAt(glm::vec2(1920.0f, 1080.0f));
+    const float half = gapAt(glm::vec2(960.0f, 540.0f));
+    // The box is a 48 square at 1080 and a 24 one at 540; the label's own first pixel is its glyph's bearing, which halves too. The gap is 10 and 5 plus that.
+    CHECK_MSG(full > 9.0f && full < 14.0f, "ten pixels and a glyph's bearing at the reference height: " + std::to_string(full));
+    CHECK_MSG(full - half > 4.0f, "and about half of it at half the height (" + std::to_string(full) + " against " + std::to_string(half) + ")");
+}
+
+static void testAToggleAndASliderAreDrawnOnTheirOwnLayerOnly() {
+    HeadlessImGui imgui;
+    entt::registry alone;
+    makeToggle(alone, 0, false);
+    makeSlider(alone, true, 0.5f);
+    renderWithPointer(alone, kAway);
+    const int boxVertices = extentOfColour(kBoxFill).vertices;
+    const int trackVertices = extentOfColour(kTrackColour).vertices;
+    const int handleVertices = extentOfColour(kHandleColour).vertices;
+    CHECK(boxVertices > 0 && trackVertices > 0 && handleVertices > 0);
+
+    // On layer 2, with other layers present, each is still drawn once.
+    entt::registry raised;
+    const auto toggle = makeToggle(raised, 0, false);
+    const auto slider = makeSlider(raised, true, 0.5f);
+    raised.emplace<UIOrderComponent>(toggle).layer = 2;
+    raised.emplace<UIOrderComponent>(slider).layer = 2;
+    const auto backdrop = raised.create();
+    raised.emplace<UIPanelComponent>(backdrop);
+    raised.emplace<UIOrderComponent>(backdrop).layer = 1;
+    renderWithPointer(raised, kAway);
+    CHECK_MSG(extentOfColour(kBoxFill).vertices == boxVertices, "a toggle on layer 2 is drawn once, not once per layer");
+    CHECK_MSG(extentOfColour(kTrackColour).vertices == trackVertices && extentOfColour(kHandleColour).vertices == handleVertices, "and so is a slider");
+}
+
+static void testAFillShorterThanAPixelIsNotDrawn() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSlider(registry, true, 0.0f);
+    registry.get<UISliderComponent>(entity).size = glm::vec2(100.0f, 1.5f);   // the handle is 1.5 long: at the minimum the fill reaches its middle, 0.75
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kFillColour).vertices == 0, "a fill under a pixel is left out, not drawn as a sliver");
+    CHECK(extentOfColour(kTrackColour).vertices > 0);
+    registry.get<UISliderComponent>(entity).value = 0.5f;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kFillColour).vertices > 0, "half way there is a fill");
+}
+
+static void testAnIdleButtonIsNotDrawnFocusedBecauseItHasAFocusedPicture() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSkinnedButton(registry);
+    registry.get<UIButtonComponent>(entity).skin.focused = "assets/ui/focused.png";
+    registry.ctx().emplace<UIImageResolver>(skinResolver());
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA5)) == 0, "nothing has the focus, so the focused picture is not drawn");
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA1)) == 1, "the normal one is");
 }
 
 static void testAToggleDrawsItsPictureForTheValueInPlaceOfTheBox() {
@@ -2236,9 +2394,16 @@ static void runTests() {
 
     // S14.
     testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt();
+    testAPressThatBeganOnEmptySpaceStaysTheGamesWhenItIsDraggedOverAButton();
     testAToggleDrawsItsBoxItsMarkAndItsLabel();
     testAToggleTakesItsBoxColourFromItsState();
     testARadioIsADiscWithADiscInsideIt();
+    testARadioCoversAboutAnEighthLessThanTheCheckboxBoxOfTheSameSquare();
+    testANarrowToggleDrawsABoxNoWiderThanItself();
+    testTheGapBetweenABoxAndItsLabelScalesWithTheWindow();
+    testAToggleAndASliderAreDrawnOnTheirOwnLayerOnly();
+    testAFillShorterThanAPixelIsNotDrawn();
+    testAnIdleButtonIsNotDrawnFocusedBecauseItHasAFocusedPicture();
     testAToggleDrawsItsPictureForTheValueInPlaceOfTheBox();
     testASliderDrawsItsTrackItsFillAndItsHandleWhereTheValueSays();
     testAVerticalSliderFillsFromTheBottom();
@@ -2251,4 +2416,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 193)
+TEST_MAIN("test_uilayer", 214)

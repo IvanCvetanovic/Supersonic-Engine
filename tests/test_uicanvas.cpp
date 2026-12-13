@@ -2123,6 +2123,91 @@ static void testASliderSnapsWhileItDrags() {
     CHECK_MSG(!nudged.changed, "the same snapped value is not a change");
 }
 
+// Written for the mutation pass of stage 2 (docs/planning/2026-12-13-s14-mutants): five behaviours the first tests held only for a range that starts at zero.
+static void testAValueThatIsNotANumberIsTheMinimumOfARangeThatDoesNotStartAtZero() {
+    UICanvas::UISliderRange range;
+    range.minValue = 2.0f;
+    range.maxValue = 4.0f;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, nan), 2.0f);
+    range.step = 0.5f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, nan), 2.0f);
+    // A step from nowhere is a step from the start, up or down.
+    CHECK_NEAR(UICanvas::StepSlider(range, nan, 1), 2.5f);
+    CHECK_NEAR(UICanvas::StepSlider(range, nan, -1), 2.0f);
+    CHECK_NEAR(UICanvas::StepSlider(range, nan, 0), 2.0f);
+}
+
+static void testARangeTooWideToMeasureIsHeldAtItsMinimum() {
+    // Both ends are numbers, and the distance between them is not one a float can hold: there is nothing to clamp a value to, so it is the minimum, step or none.
+    UICanvas::UISliderRange wide;
+    wide.minValue = -3.0e38f;
+    wide.maxValue = 3.0e38f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(wide, 0.5f), -3.0e38f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(wide, 2.0e38f), -3.0e38f);
+    wide.step = 1.0e30f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(wide, 0.5f), -3.0e38f);
+    CHECK_NEAR(UICanvas::StepSlider(wide, 0.5f, 1), -3.0e38f);
+}
+
+static void testAPressOnTheHandleLeavesAValueOffTheGridWhereItWas() {
+    // A value a script set between two steps is what the slider holds until something moves it: taking the handle does not snap it, and says nothing changed.
+    UICanvas::UISliderRange range;
+    range.step = 0.25f;
+    for (const float held : {0.3f, 0.5f, 0.61f, 0.9f, 0.01f}) {
+        UICanvas::UISliderState idle;
+        idle.value = held;
+        const float centre = 100.0f + (held * 324.0f) + 18.0f;
+        for (const float offset : {-17.0f, -5.0f, 0.0f, 6.0f, 17.0f}) {
+            const UICanvas::UISliderState taken = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(centre + offset, 118.0f, true, false));
+            CHECK(taken.dragging);
+            CHECK(!taken.changed);
+            CHECK_NEAR(taken.value, held);
+            CHECK_NEAR(taken.grabOffset, offset);
+        }
+    }
+}
+
+static void testAPressOnTheTrackAfterADragStartsFromTheCentreAgain() {
+    // The state a drag leaves holds its grab offset; a press on the TRACK that follows is taken at the handle's centre, whatever the last drag held.
+    const UICanvas::UISliderRange range;
+    UICanvas::UISliderState before;
+    before.value = 0.5f;
+    before.grabOffset = 7.0f;
+    const UICanvas::UISliderState pressed = UICanvas::UpdateSlider(before, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK(pressed.dragging);
+    CHECK_NEAR(pressed.grabOffset, 0.0f);
+    CHECK_NEAR(pressed.value, (400.0f - 100.0f - 18.0f) / 324.0f);
+    // And the drag that follows measures from the centre.
+    const UICanvas::UISliderState moved = UICanvas::UpdateSlider(pressed, range, kBar, sliderPointer(300.0f, 110.0f, true, true));
+    CHECK_NEAR(moved.value, (300.0f - 100.0f - 18.0f) / 324.0f);
+}
+
+static void testAStateThatIsNotDraggingKeepsNoOffsetAcrossAnInactivePointer() {
+    // An inactive pointer (the UI does not own it) drops a drag in progress and moves nothing, and a held button over the bar without a press edge starts nothing.
+    const UICanvas::UISliderRange range;
+    UICanvas::UISliderState dragging;
+    dragging.value = 0.4f;
+    dragging.dragging = true;
+    dragging.grabOffset = 3.0f;
+    const UICanvas::UISliderState dropped = UICanvas::UpdateSlider(dragging, range, kBar, sliderPointer(400.0f, 118.0f, true, true, false));
+    CHECK(!dropped.dragging);
+    CHECK(!dropped.changed);
+    CHECK(!dropped.hovered);
+    CHECK_NEAR(dropped.value, 0.4f);
+
+    UICanvas::UISliderState idle;
+    idle.value = 0.4f;
+    const UICanvas::UISliderState passing = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 118.0f, true, true));
+    CHECK(passing.hovered);
+    CHECK_MSG(!passing.dragging && !passing.changed, "a button already held when the pointer arrived presses nothing");
+    CHECK_NEAR(passing.value, 0.4f);
+    // An inactive pointer does not press either.
+    const UICanvas::UISliderState refused = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 118.0f, true, false, false));
+    CHECK(!refused.dragging && !refused.changed && !refused.hovered);
+    CHECK_NEAR(refused.value, 0.4f);
+}
+
 static void testAVerticalSliderRunsFromTheBottom() {
     UICanvas::UISliderRange range;
     range.horizontal = false;
@@ -2425,6 +2510,11 @@ static void runTests() {
     testAPressOnTheTrackJumpsTheHandleAndTheDragFollows();
     testAPressOnTheHandleKeepsWhereItWasTaken();
     testASliderSnapsWhileItDrags();
+    testAValueThatIsNotANumberIsTheMinimumOfARangeThatDoesNotStartAtZero();
+    testARangeTooWideToMeasureIsHeldAtItsMinimum();
+    testAPressOnTheHandleLeavesAValueOffTheGridWhereItWas();
+    testAPressOnTheTrackAfterADragStartsFromTheCentreAgain();
+    testAStateThatIsNotDraggingKeepsNoOffsetAcrossAnInactivePointer();
     testAVerticalSliderRunsFromTheBottom();
     testASliderIgnoresWhatDidNotPressItAndWhatTheUiDoesNotOwn();
     testARadioGroupHasOneCheckedAndACheckboxFlips();
@@ -2433,4 +2523,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uicanvas", 1353)
+TEST_MAIN("test_uicanvas", 1475)
