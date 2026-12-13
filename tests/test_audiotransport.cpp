@@ -4751,7 +4751,12 @@ void testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt() {
     // Off Windows what plays IS the portable decode, and says so; on Windows it is Media Foundation's and the two are told apart.
 #if defined(_WIN32)
     CHECK_MSG(!AudioClip::LoadMatchesLoadForLength(file), "on Windows an MP3 is played by Media Foundation, which is not what is measured");
-    ::test::notChecked("this machine is Windows and this case was written on Linux: that Load's clip of the fixture differs from the measured 13230 frames (the card's figure is 15600) was not looked at here");
+    // What plays is Media Foundation's clip. Its length is read here and printed, not asserted: the card recorded 15600 frames for this fixture, which
+    // nothing here could check (written on Linux), and the number is what the owner decides card step 8 with. The ledger's own answer above does not depend on it.
+    AudioClip played;
+    CHECK_MSG(AudioClip::Load(file, played, error), error);
+    std::printf("  Media Foundation decodes the stereo MP3 fixture to %llu frames; the ledger measures it as 13230 (the card recorded 15600 for Media Foundation)\n",
+                static_cast<unsigned long long>(played.frames()));
 #else
     CHECK(AudioClip::LoadMatchesLoadForLength(file));
     AudioClip loaded;
