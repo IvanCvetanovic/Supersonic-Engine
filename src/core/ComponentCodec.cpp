@@ -624,6 +624,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"TextColor\": [" << button->textColor.x << ", " << button->textColor.y << ", "
              << button->textColor.z << ", " << button->textColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (button->enabled ? "true" : "false") << ",\n";
+        if (!button->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14: written only when it is not the default, so a scene that never mentions it saves byte for byte
         out << indent << "  \"Visible\": " << (button->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -661,6 +662,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
              << field->placeholderColor.y << ", " << field->placeholderColor.z << ", "
              << field->placeholderColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (field->enabled ? "true" : "false") << ",\n";
+        if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -681,6 +683,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"FillHeight\": " << (panel->fillHeight ? "true" : "false") << ",\n";
         out << indent << "  \"ClipsChildren\": "
              << (panel->clipsChildren ? "true" : "false") << ",\n";
+        if (panel->blocksGame) out << indent << "  \"BlocksGame\": true,\n";   // S14: a panel is decoration unless it asks to be a lid, so only true is written
         out << indent << "  \"Visible\": " << (panel->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -1367,6 +1370,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.disabledColor = readVec4(b["DisabledColor"], button.disabledColor);
         button.textColor = readVec4(b["TextColor"], button.textColor);
         button.enabled = b["Enabled"].AsBool(true);
+        button.blocksGame = b["BlocksGame"].AsBool(true);
         button.visible = b["Visible"].AsBool(true);
     }
 
@@ -1389,6 +1393,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.textColor = readVec4(f["TextColor"], field.textColor);
         field.placeholderColor = readVec4(f["PlaceholderColor"], field.placeholderColor);
         field.enabled = f["Enabled"].AsBool(true);
+        field.blocksGame = f["BlocksGame"].AsBool(true);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that
@@ -1415,6 +1420,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // value that confines nothing - so no saved HUD loses an element to a
         // clip it never asked for.
         panel.clipsChildren = p["ClipsChildren"].AsBool(false);
+        panel.blocksGame = p["BlocksGame"].AsBool(false);
         panel.visible = p["Visible"].AsBool(true);
     }
 

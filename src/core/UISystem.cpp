@@ -5,6 +5,7 @@
 #include "core/Components.hpp"
 #include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
+#include "core/ViewportInfo.hpp"
 
 #include "imgui.h"
 
@@ -496,6 +497,30 @@ glm::vec3 worldPositionOf(const entt::registry& registry, entt::entity entity) {
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale) {
     return layoutStacksImpl(registry, gameRect, font, scale);
+}
+
+bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
+                         bool pointerDown, bool cursorFree) {
+    const auto* viewport = registry.ctx().find<ViewportInfo>();
+
+    UICanvas::UIPointer pointer;
+    pointer.position = pointerPosition;
+    pointer.down = pointerDown;
+    // Active only while the window says the pointer is over the game, and the cursor is a cursor at all. The rectangle is the one the frame before published.
+    pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree;
+    const UIRect rect = viewport != nullptr ? viewport->rect : UIRect{};
+
+    // The layout, only when something can own the pointer and there is a rectangle to lay it out in. An empty one is not read by UIInput in the other case.
+    UICanvas::StackedLayout stacked;
+    bool laidOut = false;
+    const glm::vec2 size = rect.size();
+    if (viewport != nullptr && size.x >= 1.0f && size.y >= 1.0f && UIInput::PointerOwnerNeeded(registry)) {
+        stacked = layoutStacksImpl(registry, rect, font, UICanvas::ScaleOf(registry, rect));
+        laidOut = true;
+    }
+
+    UIInput::ResolvePointerOwner(registry, rect, pointer, stacked);
+    return laidOut;
 }
 
 void Render(entt::registry& registry, const UIRect& gameRect,

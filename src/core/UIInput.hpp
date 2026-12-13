@@ -133,6 +133,64 @@ void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_
 // of a window, and its tests need no reset.
 bool AnyTextFieldFocused(const entt::registry& registry);
 
+// --- Who owns the pointer (S14) ---------------------------------------------
+//
+// The question a game has to ask before it acts on a tap is not "is the pointer over a button now" but "who owned the pointer when it went DOWN": the click
+// of a button lands on the RELEASE, a world tap fires on the PRESS, and a drag that began on a slider stays the slider's after the pointer leaves it. This is the
+// answer, decided ONCE PER FRAME BEFORE THE TICKS RUN, because the ticks of a frame read the ViewportInfo the frame before published (BuildUI runs after the ticks)
+// and a touch screen makes that visible: the pointer jumps to the finger at the press and stays where it lifted, so a tap on empty space right after a tap on a
+// button would be swallowed, and a tap on a button right after a tap in the world would not be guarded.
+//
+// The rule, and it is the whole of it. `blocks` is true when the TOPMOST element under the pointer (the same Topmost Update uses: layer, then type rank, then position
+// in its view) is a button, a text field, a toggle or a slider whose own blocksGame is true, or a panel whose blocksGame is true. A panel with it false never
+// blocks the game (and still covers a lower-layer button for the UI, exactly as before); a hidden or clipped element is not under the pointer at all; a pointer that
+// is not active (off the viewport, locked) is under nothing. A DISABLED button still blocks: it is drawn and it covers. At a press edge (down now, not down at the
+// last call) pressedOnUI = blocks; it is kept while the pointer is down OR was down at the last call, so the RELEASE frame still belongs to the press, and cleared on
+// the first frame with neither. `owned` = (down or was down) ? pressedOnUI : blocks. A drag that starts on empty space and crosses a button is therefore the
+// game's throughout and presses nothing; one that starts on a slider and leaves it is the UI's until the release.
+//
+// FRAME SCOPE, NEVER RECORDED. The struct is in the registry's context and is overwritten by the next call; a tick must not read it. What a tick reads is
+// ViewportInfo::pointerOverGame, which ResolvePointerOwner FOLDS this into (set false while the UI owns the pointer) and which the recording already carries, so a replay
+// overwrites the fold with what the recording says and the live pointer cannot change it.
+struct UIPointerOwnership {
+    // The topmost element under the pointer blocks the game, THIS frame (the `blocks` above), whatever a held press began on.
+    bool pointerOverUI{false};
+    // The press this frame is in began on a blocking element. Kept through the release frame.
+    bool pressedOnUI{false};
+    // Whether the pointer was down at the previous call, which is how a press edge is told (the caller's own `wasDown` is not read: a replay, a pause and a
+    // frame that never called this would each make it wrong).
+    bool lastDown{false};
+    // The answer: the UI owns the pointer this frame, and a game must not act on it.
+    bool owned{false};
+    // A press that began on the UI has not been handed to a tick yet (BeginTickClicks does that): a tap shorter than the gap between two ticks - a 20 Hz game on a
+    // 144 Hz display - ends before the tick that reads its latched press edge, and without this that tick would be told the pointer is over the game. Cleared by
+    // BeginTickClicks and by DiscardPendingClicks, as a click's latch is.
+    bool pressPending{false};
+    // The element under the pointer that decided it, or none. Informational: it is a handle, which survives a scene load in the context, so it is only as
+    // good as the frame it was written in.
+    entt::entity topmost{entt::null};
+};
+
+// Whether the registry holds anything that can own the pointer: a button, a text field, a toggle or a slider, or a panel with blocksGame. A registry with none (a
+// scene of labels, a game that draws its own menus) needs no layout and no hit test, and the caller that would compute the layout asks this first.
+bool PointerOwnerNeeded(const entt::registry& registry);
+
+// The ONE writer of UIPointerOwnership (see above). `gameRect` is the rectangle the UI is laid out in, `stacked` its layout (the caller computes it for the
+// same rectangle and scale as UIInput::Update's, and does not when PointerOwnerNeeded is false: it may then pass an empty one, which this does not read). Only
+// `pointer.position`, `pointer.down` and `pointer.active` are read; `wasDown` is ignored, for the reason `lastDown` gives.
+//
+// Then the FOLD: when the registry's context holds a ViewportInfo whose pointerOverGame is true, it is set false while the UI owns the pointer. Nothing is
+// written to ViewportInfo otherwise, and a registry with none is left without one.
+//
+// Early out: PointerOwnerNeeded false clears the struct (all but lastDown, which keeps following the pointer) and does nothing else.
+void ResolvePointerOwner(entt::registry& registry, const UIRect& gameRect,
+                         const UICanvas::UIPointer& pointer,
+                         const UICanvas::StackedLayout& stacked);
+
+// The ownership as of the start of this frame. A registry that never had one is not owned. FOR FRAME-SCOPE USERS (the editor's pick and tile brush); NOT FOR A
+// TICK: a tick reads ViewportInfo::pointerOverGame, which is what a recording keeps.
+const UIPointerOwnership& PointerOwner(const entt::registry& registry);
+
 } // namespace UIInput
 
 } // namespace Supersonic

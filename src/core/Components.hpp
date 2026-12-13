@@ -2702,6 +2702,12 @@ struct UIPanelComponent {
     bool fillHeight{false};
 
     bool visible{true};
+
+    // Whether the game's tap is ITS: false (the default) for a panel, which is decoration - a health bar must not eat the taps meant for the world under it. A
+    // panel that IS a lid, the dim behind a modal, sets it true and then takes the tap the way a button does. Either way a panel still covers what is beneath it
+    // on a LOWER layer for the UI's own pointer (UIInput::Update): this decides only what the GAME sees, through ViewportInfo::pointerOverGame
+    // (UIInput::ResolvePointerOwner, S14). Saved only when true, so a scene without the key keeps the default.
+    bool blocksGame{false};
 };
 
 // A button: a panel that knows it was touched.
@@ -2733,6 +2739,11 @@ struct UIButtonComponent {
     // A disabled button still draws - greyed - because a menu item that
     // vanishes when unavailable moves everything below it.
     bool enabled{true};
+
+    // Whether a tap on this button is the UI's alone and the game under it does not see it (ViewportInfo::pointerOverGame is false for a tick that pointer owns:
+    // UIInput::ResolvePointerOwner, S14). True by default, which is what a player expects of a menu; false makes the button click-through for the GAME (the button
+    // itself still answers). A disabled button still blocks: it is drawn and it covers. Saved only when false.
+    bool blocksGame{true};
 
     // Rebuilt from the pointer every frame and deliberately NOT serialised: a
     // button saved mid-press would come back stuck, and a click restored from
@@ -2799,6 +2810,9 @@ struct UITextFieldComponent {
 
     bool visible{true};
     bool enabled{true};
+
+    // As UIButtonComponent::blocksGame: a tap on the field is the UI's and not the game's. True by default; saved only when false.
+    bool blocksGame{true};
 
     // Runtime, and absent from the scene format for the same reason a button's
     // press flags are: a field saved mid-edit would come back focused, with a

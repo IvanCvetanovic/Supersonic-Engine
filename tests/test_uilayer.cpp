@@ -19,6 +19,7 @@
 #include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
+#include "core/ViewportInfo.hpp"
 #include "renderer/WindowOverlay.hpp"
 
 #include <entt/entt.hpp>
@@ -1563,6 +1564,98 @@ static void testAnImageByPathUsesTheResolverAndItsSize() {
     }
 }
 
+static void testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt() {
+    HeadlessImGui imgui;
+    ImGui::NewFrame();
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+
+    // A scene of labels: nothing can own the pointer, so no layout is computed, the struct is clear and the ViewportInfo is as published.
+    {
+        entt::registry registry;
+        registry.emplace<UITextComponent>(registry.create());
+        registry.ctx().emplace<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+        CHECK_MSG(!UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(100.0f, 100.0f), true, true),
+                  "a scene with nothing interactive computes no layout");
+        CHECK(!UIInput::PointerOwner(registry).owned);
+        CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
+    }
+
+    // With a ViewportInfo and a button inside a clipping list: a press on the reachable row is the UI's, and one where the clipped-away row is, is the game's.
+    {
+        entt::registry registry;
+        const ClipFixture fixture = buildClippedList(registry, true);
+        const auto reachable = registry.create();
+        auto& shown = registry.emplace<UIButtonComponent>(reachable);
+        shown.label.clear();
+        shown.anchor = UIAnchor::TopLeft;
+        shown.offset = glm::vec2(120.0f, 140.0f);
+        shown.size = glm::vec2(200.0f, 40.0f);
+        registry.emplace<HierarchyComponent>(reachable).parent = fixture.viewport;
+        const auto clippedAway = registry.create();
+        auto& hidden = registry.emplace<UIButtonComponent>(clippedAway);
+        hidden.label.clear();
+        hidden.anchor = UIAnchor::TopLeft;
+        hidden.offset = glm::vec2(120.0f, 400.0f);
+        hidden.size = glm::vec2(200.0f, 40.0f);
+        registry.emplace<HierarchyComponent>(clippedAway).parent = fixture.viewport;
+
+        registry.ctx().emplace<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+        CHECK(UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), true, true));
+        CHECK_MSG(UIInput::PointerOwner(registry).owned, "a press on a row inside the viewport is the UI's");
+        CHECK(!registry.ctx().get<ViewportInfo>().pointerOverGame);
+
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), false, true);   // up: the release frame is still the UI's
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});   // BuildUI
+        CHECK(UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 420.0f), true, true));
+        CHECK_MSG(!UIInput::PointerOwner(registry).owned, "a press where a row was clipped out of sight is the game's");
+        CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
+
+        // A pointer that is not free (locked), or a viewport that says the pointer is not over the game, is under nothing.
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), false, true);
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), true, false);
+        CHECK_MSG(!UIInput::PointerOwner(registry).owned, "a locked cursor is not on the UI");
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, false});
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), false, true);
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), true, true);
+        CHECK_MSG(!UIInput::PointerOwner(registry).owned, "nor is a pointer the window says is over something else");
+    }
+
+    // The layout is made at the registry's scale and not at 1: the same list in a window half the size lands every authored unit at half the pixels.
+    {
+        entt::registry registry;
+        const ClipFixture fixture = buildClippedList(registry, true);
+        const auto reachable = registry.create();
+        auto& shown = registry.emplace<UIButtonComponent>(reachable);
+        shown.label.clear();
+        shown.anchor = UIAnchor::TopLeft;
+        shown.offset = glm::vec2(120.0f, 140.0f);
+        shown.size = glm::vec2(200.0f, 40.0f);
+        registry.emplace<HierarchyComponent>(reachable).parent = fixture.viewport;
+        registry.ctx().emplace<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(960.0f, 540.0f)}, true});
+        // Authored (220,160) is the middle of the button at 1080 high; at 540 high it is (110,80), and (220,160) is no longer on it.
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), true, true);
+        CHECK_MSG(!UIInput::PointerOwner(registry).owned, "at half the window height the button has moved: where it was at full size is the game's");
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(220.0f, 160.0f), false, true);
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(960.0f, 540.0f)}, true});
+        UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(110.0f, 80.0f), true, true);
+        CHECK_MSG(UIInput::PointerOwner(registry).owned, "and where the half-size layout puts it, the UI owns the pointer");
+    }
+
+    // No ViewportInfo at all: nothing is under the pointer, and none is made.
+    {
+        entt::registry registry;
+        registry.emplace<UIButtonComponent>(registry.create());
+        CHECK(!UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(960.0f, 540.0f), true, true));
+        CHECK(!UIInput::PointerOwner(registry).owned);
+        CHECK(registry.ctx().find<ViewportInfo>() == nullptr);
+    }
+
+    ImGui::End();
+    ImGui::EndFrame();
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -1596,7 +1689,10 @@ static void runTests() {
     // S13.
     testTheDrawPassFollowsTheScaleSettings();
     testAnImageByPathUsesTheResolverAndItsSize();
+
+    // S14.
+    testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 109)
+TEST_MAIN("test_uilayer", 125)

@@ -7690,8 +7690,44 @@ void testTheDriverOnlyCasesWereRun(int checks) {
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
+// S14: the two call sites nothing but the real app can run. The pre-tick ownership pass is called by SupersonicApp::Run (a suite cannot construct the app, so the order
+// it is called in is read from the text: after the devices are polled, before PreSimulate and the tick, with the engine's own pointer snapshot and not ImGui's), and the
+// editor's pick and tile brush are handed the guard by EditorLayer (ImGui::IsItemClicked cannot be driven without a window). Spelling, never meaning: the unit cases of
+// test_uiinput and test_uilayer hold what the pass DECIDES.
+void testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded() {
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    const std::string editor = withoutComments(readFile("src/editor/EditorLayer.cpp"));
+    CHECK_MSG(!editor.empty(), "src/editor/EditorLayer.cpp is read");
+    if (source.empty() || editor.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
+    const size_t pass = run.find(squeezed("UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),"));
+    const size_t preSimulate = run.find(squeezed("m_driver.PreSimulate("));
+    const size_t simulate = run.find(squeezed("m_driver.Simulate("));
+    CHECK_MSG(poll != std::string::npos && pass != std::string::npos && preSimulate != std::string::npos && simulate != std::string::npos,
+              "the poll, the ownership pass, PreSimulate and Simulate are all in Run");
+    CHECK_MSG(poll < pass && pass < preSimulate && preSimulate < simulate,
+              "the ownership pass runs after the devices are polled and before PreSimulate (which may discard what it latched) and the tick that reads what it folded");
+    CHECK_MSG(run.find(squeezed("Input::IsMouseButtonDown(MouseButton::Left),"), pass) != std::string::npos &&
+                  run.find(squeezed("Input::EffectiveCursorMode() != CursorMode::Locked);"), pass) != std::string::npos,
+              "and it is handed the engine's snapshot (the left button and the cursor mode), not ImGui's");
+    size_t calls = 0;
+    for (size_t at = run.find("UISystem::ResolvePointerOwner("); at != std::string::npos; at = run.find("UISystem::ResolvePointerOwner(", at + 1)) ++calls;
+    CHECK_MSG(calls == 1, "once per frame, from one place");
+
+    CHECK_MSG(editor.find(squeezed("const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;")) != std::string::npos,
+              "the editor reads who owns the pointer from the registry's ownership");
+    CHECK_MSG(editor.find(squeezed("paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick,")) != std::string::npos,
+              "and the tile brush is not handed a click that began on UI");
+    CHECK_MSG(editor.find(squeezed("ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick")) != std::string::npos,
+              "nor does the pick take one");
+}
+
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 228;
+    constexpr int kSourceTextChecks = 238;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7802,6 +7838,7 @@ static void runTests() {
     testRunHeadlessRunsTheCardsLoopAndReadsItsVerdictAfterFinish();
     testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt();
     testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
+    testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
@@ -7810,4 +7847,5 @@ static void runTests() {
 // S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
 // At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
 // With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
-TEST_MAIN("test_simdriver", 1870)
+// S14's source-text case (the pre-tick ownership pass and the editor's guard): ten checks, so 1880 with no plugin beside the binary and 1894 where there is one.
+TEST_MAIN("test_simdriver", 1880)

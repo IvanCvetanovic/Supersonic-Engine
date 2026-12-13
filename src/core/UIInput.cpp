@@ -4,6 +4,7 @@
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/ViewportInfo.hpp"
 
 namespace Supersonic {
 
@@ -77,10 +78,16 @@ struct Topmost {
     DrawPosition where{};
     bool any{false};
 
-    void consider(const DrawPosition& candidate) {
+    // Who it is and whether the GAME's tap is its (the element's own blocksGame), for the pointer-ownership pass; Update does not read either.
+    entt::entity entity{entt::null};
+    bool blocksGame{false};
+
+    void consider(const DrawPosition& candidate, entt::entity candidateEntity, bool candidateBlocksGame) {
         if (!any || where < candidate) {
             where = candidate;
             any = true;
+            entity = candidateEntity;
+            blocksGame = candidateBlocksGame;
         }
     }
     bool is(const DrawPosition& candidate) const { return any && where == candidate; }
@@ -108,7 +115,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
             gameRect, panel.fillWidth, panel.fillHeight);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at});
+            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at}, entity, panel.blocksGame);
         }
     }
 
@@ -122,7 +129,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     button.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at});
+            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at}, entity, button.blocksGame);
         }
     }
 
@@ -134,7 +141,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     field.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kFieldType, at});
+            topmost.consider(DrawPosition{layerOf(registry, entity), kFieldType, at}, entity, field.blocksGame);
         }
     }
 
@@ -288,6 +295,73 @@ void Update(entt::registry& registry, const UIRect& gameRect,
     }
 }
 
+bool PointerOwnerNeeded(const entt::registry& registry) {
+    // Anything that can be the topmost element AND take the game's tap. Shapes, images, stacks and labels never are: a label is a caption and not a lid (Topmost's
+    // comment), and the others are not hit-tested at all.
+    if (registry.view<const UIButtonComponent>().size() != 0) return true;
+    if (registry.view<const UITextFieldComponent>().size() != 0) return true;
+    for (auto [entity, panel] : registry.view<const UIPanelComponent>().each()) {
+        if (panel.blocksGame) return true;
+    }
+    return false;
+}
+
+void ResolvePointerOwner(entt::registry& registry, const UIRect& gameRect,
+                         const UICanvas::UIPointer& pointer,
+                         const UICanvas::StackedLayout& stacked) {
+    auto* found = registry.ctx().find<UIPointerOwnership>();
+    UIPointerOwnership& owner = found != nullptr ? *found : registry.ctx().emplace<UIPointerOwnership>();
+
+    // Our own memory of the last call, never the caller's `wasDown`: a replay, a pause and a frame that never called this would each make that one wrong.
+    const bool wasDown = owner.lastDown;
+    owner.lastDown = pointer.down;
+
+    owner.pointerOverUI = false;
+    owner.owned = false;
+    owner.topmost = entt::null;
+
+    // Nothing here can own the pointer: clear what a scene that had something left behind, and stop. The caller has not computed a layout either.
+    if (!PointerOwnerNeeded(registry)) {
+        owner.pressedOnUI = false;
+        owner.pressPending = false;
+        return;
+    }
+
+    // The same rule as Update's: a rectangle with no area is no screen.
+    Topmost topmost;
+    const glm::vec2 screenSize = gameRect.size();
+    if (screenSize.x >= 1.0f && screenSize.y >= 1.0f) {
+        topmost = topmostUnderPointer(registry, gameRect, UICanvas::ScaleOf(registry, gameRect), stacked, pointer);
+    }
+
+    const bool blocks = topmost.any && topmost.blocksGame;
+    owner.pointerOverUI = blocks;
+    owner.topmost = topmost.any ? topmost.entity : entt::null;
+
+    const bool pressEdge = pointer.down && !wasDown;
+    if (pressEdge) {
+        owner.pressedOnUI = blocks;
+        // Held for the tick that reads this press (BeginTickClicks), whichever frame that is.
+        if (blocks) owner.pressPending = true;
+    } else if (!pointer.down && !wasDown) {
+        owner.pressedOnUI = false;
+    }
+
+    owner.owned = (pointer.down || wasDown) ? owner.pressedOnUI : blocks;
+
+    // THE FOLD. What a tick reads is ViewportInfo::pointerOverGame, which BuildUI of the frame before published as true, and which a replay overwrites from the
+    // recording. Only ever lowered: this never makes a pointer the game's that the window said was not.
+    if (owner.owned) {
+        if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
+    }
+}
+
+const UIPointerOwnership& PointerOwner(const entt::registry& registry) {
+    if (const auto* owner = registry.ctx().find<UIPointerOwnership>()) return *owner;
+    static const UIPointerOwnership none;
+    return none;
+}
+
 void BeginTickClicks(entt::registry& registry) {
     // The mirror of Input::BeginTickInput, and it is here rather than beside
     // that one because a click belongs to an entity and Input deliberately
@@ -301,6 +375,14 @@ void BeginTickClicks(entt::registry& registry) {
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
         field.submittedThisTick = field.submitPending;
         field.submitPending = false;
+    }
+
+    // A press the UI took (ResolvePointerOwner) that no tick has read yet is read by THIS one: the tick is told the pointer is not the game's, even if the press
+    // and its release both fit between two ticks and the frame's own answer is the game's by now. Once - the ticks after it read what the frame decided - and
+    // through ViewportInfo, which a recording keeps, so a replay's tick has the same bit from the file.
+    if (auto* owner = registry.ctx().find<UIPointerOwnership>(); owner != nullptr && owner->pressPending) {
+        owner->pressPending = false;
+        if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
     }
 }
 
@@ -369,6 +451,8 @@ void DiscardPendingClicks(entt::registry& registry) {
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
         field.submitPending = false;
     }
+    // And a press the UI took: no tick is coming to be told about it, and it must not fold the first tick after Play.
+    if (auto* owner = registry.ctx().find<UIPointerOwnership>()) owner->pressPending = false;
 }
 
 } // namespace UIInput

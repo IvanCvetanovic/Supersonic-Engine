@@ -2192,6 +2192,15 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                     "somebody presses empty space and a button fires.");
             }
 
+            ImGui::Checkbox("Blocks Game##panel", &panel.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "Whether a tap on this panel is the UI's alone and never the game's\n"
+                    "(ViewportInfo::pointerOverGame is false while it is).\n\n"
+                    "Off by default: a panel is decoration, and a health bar must not eat\n"
+                    "the taps meant for the world under it. Turn it on for the dim behind a\n"
+                    "modal. Either way the panel still covers a button on a lower layer.");
+            }
             ImGui::Checkbox("Visible##panel", &panel.visible);
         }
     }
@@ -2348,6 +2357,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Enabled", &button.enabled);
             ImGui::SameLine();
             ImGui::Checkbox("Visible##button", &button.visible);
+            ImGui::Checkbox("Blocks Game##button", &button.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "On: a tap on this button is the UI's alone and the game under it\n"
+                    "does not see it (ViewportInfo::pointerOverGame is false for it), and in\n"
+                    "the editor a click on it does not pick the object behind it.\n"
+                    "Off: the game sees the tap as well. A disabled button still blocks.");
+            }
 
             // Live state, so it is obvious the button is actually reacting
             // rather than merely drawn.
@@ -2399,6 +2416,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Enabled##field", &field.enabled);
             ImGui::SameLine();
             ImGui::Checkbox("Visible##field", &field.visible);
+            ImGui::Checkbox("Blocks Game##field", &field.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("On: a tap on this field is the UI's alone and the game under it does not see it.");
+            }
 
             ImGui::TextDisabled("%s", field.focused ? "focused - typing goes here"
                                                     : "not focused");

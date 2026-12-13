@@ -16,6 +16,7 @@
 #include "core/EntityIds.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
+#include "core/ViewportInfo.hpp"
 
 #include <string>
 #include <vector>
@@ -1120,6 +1121,388 @@ static void testTheInputPassFollowsTheScaleSettings() {
     CHECK_MSG(!hoverAt(shrunk, second, inHeightOnly), "and no longer where the height rule put it");
 }
 
+
+namespace {
+
+// --- Who owns the pointer (S14, stage 1) ---------------------------------------------------------------------------------------------------------------------
+//
+// These drive the order the app really runs a frame in: the PRE-TICK pass (ResolvePointerOwner, after the devices are polled and before the ticks), then what a
+// tick of the frame reads (ViewportInfo::pointerOverGame), then BuildUI's UISystem::Render (UIInput::Update, then the republication of ViewportInfo as true, which
+// is what the ticks of the NEXT frame would read if nothing folded it). A test that read the flag after the republication would pass on code with no pre-tick
+// pass at all, and that is the defect the card exists to fix.
+
+const glm::vec2 kOnButton(140.0f, 70.0f);   // inside the (40,40)-(240,100) button addButton makes at TopLeft 40,40
+const glm::vec2 kOnEmptySpace(1000.0f, 600.0f);
+
+// One frame, in the app's order. Returns what a tick of this frame reads.
+bool gameSees(entt::registry& registry, const UICanvas::UIPointer& pointer,
+              const UICanvas::StackedLayout& stacked = kNoStacks) {
+    UIInput::ResolvePointerOwner(registry, screen(), pointer, stacked);
+    const auto* viewport = registry.ctx().find<ViewportInfo>();
+    const bool seen = viewport != nullptr && viewport->pointerOverGame;
+    UIInput::Update(registry, screen(), pointer, noKeyboard(), stacked);
+    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen(), true});   // BuildUI, after the ticks
+    return seen;
+}
+
+entt::registry registryWithAViewport() {
+    entt::registry registry;
+    registry.ctx().emplace<ViewportInfo>(ViewportInfo{screen(), true});
+    return registry;
+}
+
+entt::entity addPanel(entt::registry& registry, bool blocksGame, int32_t layer = 0) {
+    const auto entity = registry.create();
+    auto& panel = registry.emplace<UIPanelComponent>(entity);
+    panel.anchor = UIAnchor::TopLeft;
+    panel.offset = glm::vec2(0.0f, 0.0f);
+    panel.size = glm::vec2(1920.0f, 1080.0f);
+    panel.blocksGame = blocksGame;
+    if (layer != 0) registry.emplace<UIOrderComponent>(entity).layer = layer;
+    return entity;
+}
+
+} // namespace
+
+static void testATapOnAButtonIsNotTheGamesOnTheTickOfThePress() {
+    entt::registry registry = registryWithAViewport();
+    const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+    // Frame N-1: the pointer is on empty space, up. The ticks read what the frame before published, which is true.
+    CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+
+    // Frame N: the finger comes down on the button. THE TICK OF THIS FRAME is told the game does not own the pointer, which is only possible if something
+    // decided it before the tick ran: BuildUI of frame N-1 published true.
+    CHECK_MSG(!gameSees(registry, pointerAt(kOnButton, true, false)),
+              "the tick of the press frame must read pointerOverGame false: the press went to the button");
+    CHECK(UIInput::PointerOwner(registry).owned);
+    CHECK(UIInput::PointerOwner(registry).pressedOnUI);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).pressed, "the button is pressed, as it always was");
+
+    // Held.
+    CHECK(!gameSees(registry, pointerAt(kOnButton, true, true)));
+
+    // The release frame still belongs to the press: the button is clicked on it, and a game that acted on a release would otherwise act on a click the UI took.
+    CHECK_MSG(!gameSees(registry, pointerAt(kOnButton, false, true)),
+              "the RELEASE frame belongs to the press that began on the button");
+    CHECK(registry.get<UIButtonComponent>(button).clicked);
+    CHECK_MSG(UIInput::PointerOwner(registry).owned, "ownership is still the UI's on the release frame");
+
+    // And a press on empty space leaves it the game's.
+    CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+    CHECK(gameSees(registry, pointerAt(kOnEmptySpace, true, false)));
+    CHECK(!UIInput::PointerOwner(registry).owned);
+    CHECK(gameSees(registry, pointerAt(kOnEmptySpace, true, true)));
+    CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, true)));
+}
+
+static void testATouchThatJumpsIsJudgedWhereItLanded() {
+    // A touch pointer jumps to the finger at the press and STAYS where it lifted, so what the pointer was doing last frame says nothing about the next press.
+    {
+        entt::registry registry = registryWithAViewport();
+        addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+        // A tap on the button, then the finger lifts and the pointer rests on the button.
+        gameSees(registry, pointerAt(kOnButton, true, false));
+        gameSees(registry, pointerAt(kOnButton, false, true));
+        CHECK(!gameSees(registry, pointerAt(kOnButton, false, false)));   // resting over a blocking element: the game does not own it
+
+        // The next tap lands on EMPTY space elsewhere: it is the game's, and not swallowed because the last one was on a button.
+        CHECK_MSG(gameSees(registry, pointerAt(kOnEmptySpace, true, false)),
+                  "a tap in the world right after a tap on a button must reach the game");
+        CHECK(!UIInput::PointerOwner(registry).owned);
+    }
+    {
+        entt::registry registry = registryWithAViewport();
+        addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+        // A tap in the world, the finger lifts, the pointer rests on empty space.
+        gameSees(registry, pointerAt(kOnEmptySpace, true, false));
+        gameSees(registry, pointerAt(kOnEmptySpace, false, true));
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+
+        // The next tap lands on the button: guarded, though the pointer was over the game a frame before.
+        CHECK_MSG(!gameSees(registry, pointerAt(kOnButton, true, false)),
+                  "a tap on a button right after a tap in the world must be guarded");
+        CHECK(UIInput::PointerOwner(registry).owned);
+    }
+}
+
+static void testADragThatStartedOnUiStaysTheUis() {
+    // Begins on the button, leaves it while held, is released over empty space: the UI's through the release frame, the game's again on the next frame.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+        gameSees(registry, pointerAt(kOnEmptySpace, false, false));
+        CHECK(!gameSees(registry, pointerAt(kOnButton, true, false)));
+        CHECK_MSG(!gameSees(registry, pointerAt(kOnEmptySpace, true, true)),
+                  "a drag that began on UI stays the UI's after the pointer leaves it");
+        CHECK(!gameSees(registry, pointerAt(kOnEmptySpace, false, true)));   // the release frame, over empty space
+        CHECK_MSG(gameSees(registry, pointerAt(kOnEmptySpace, false, false)),
+                  "and the game owns the pointer again on the first frame with the button up");
+        CHECK(!registry.get<UIButtonComponent>(button).clicked);
+    }
+    // Begins on empty space, crosses the button, is released on it: the game's throughout, and it presses nothing.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+        gameSees(registry, pointerAt(kOnEmptySpace, false, false));
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, true, false)));
+        CHECK_MSG(gameSees(registry, pointerAt(kOnButton, true, true)),
+                  "a drag that began on empty space and crosses a button is still the game's");
+        CHECK(!registry.get<UIButtonComponent>(button).pressed);
+        CHECK_MSG(gameSees(registry, pointerAt(kOnButton, false, true)), "and so is the release over it");
+        CHECK_MSG(!registry.get<UIButtonComponent>(button).clicked, "which presses nothing");
+    }
+}
+
+static void testPanelsOnlyBlockTheGameWhenAskedTo() {
+    // A decorative panel never takes the game's tap.
+    {
+        entt::registry registry = registryWithAViewport();
+        addPanel(registry, false);
+        CHECK_MSG(gameSees(registry, pointerAt(kOnEmptySpace, true, false)), "a panel with blocksGame false is decoration");
+        CHECK(!UIInput::PointerOwner(registry).owned);
+    }
+    // ...but still covers a button beneath it on a lower layer, for the UI's own pointer (today's UI-versus-UI rule): the game gets the tap, the button does not.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        addPanel(registry, false, 1);
+        gameSees(registry, pointerAt(kOnButton, false, false));
+        CHECK_MSG(gameSees(registry, pointerAt(kOnButton, true, false)), "the decorative panel over the button does not take the game's tap");
+        gameSees(registry, pointerAt(kOnButton, false, true));
+        CHECK_MSG(!registry.get<UIButtonComponent>(button).clicked, "and it still covers the button beneath it for the UI");
+        CHECK(!UIInput::PointerOwner(registry).owned);
+    }
+    // A backdrop that asks to block does take it.
+    {
+        entt::registry registry = registryWithAViewport();
+        addPanel(registry, true);
+        CHECK_MSG(!gameSees(registry, pointerAt(kOnEmptySpace, true, false)), "a panel with blocksGame true is a lid");
+        CHECK(UIInput::PointerOwner(registry).owned);
+    }
+    // A button on its own layer under a decorative panel on the SAME layer: the panel is drawn under the button, so the button is the topmost and blocks.
+    {
+        entt::registry registry = registryWithAViewport();
+        addPanel(registry, false);
+        addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        CHECK(!gameSees(registry, pointerAt(kOnButton, true, false)));
+    }
+    // A button that lets the game through (blocksGame false) still answers the UI.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        registry.get<UIButtonComponent>(button).blocksGame = false;
+        CHECK(gameSees(registry, pointerAt(kOnButton, true, false)));
+        CHECK(registry.get<UIButtonComponent>(button).pressed);
+        gameSees(registry, pointerAt(kOnButton, false, true));
+        CHECK_MSG(registry.get<UIButtonComponent>(button).clicked, "a click-through button is still a button");
+    }
+    // A text field blocks by default and not when it says so.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto field = registry.create();
+        auto& box = registry.emplace<UITextFieldComponent>(field);
+        box.anchor = UIAnchor::TopLeft;
+        box.offset = glm::vec2(40.0f, 40.0f);
+        box.size = glm::vec2(200.0f, 60.0f);
+        CHECK(!gameSees(registry, pointerAt(kOnButton, true, false)));
+        gameSees(registry, pointerAt(kOnEmptySpace, false, false));
+        box.blocksGame = false;
+        CHECK(gameSees(registry, pointerAt(kOnButton, true, false)));
+    }
+    // A DISABLED button is drawn and covers, so it blocks.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        registry.get<UIButtonComponent>(button).enabled = false;
+        CHECK_MSG(!gameSees(registry, pointerAt(kOnButton, true, false)), "a disabled button still covers what is under it");
+    }
+    // Hidden never blocks, nor does an element hidden by its container.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        registry.get<UIButtonComponent>(button).visible = false;
+        CHECK_MSG(gameSees(registry, pointerAt(kOnButton, true, false)), "an invisible button is not under the pointer");
+
+        entt::registry inStack = registryWithAViewport();
+        const auto inner = addButton(inStack, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        UICanvas::StackedLayout hiddenByItsContainer;
+        hiddenByItsContainer.hidden.insert(inner);
+        CHECK_MSG(gameSees(inStack, pointerAt(kOnButton, true, false), hiddenByItsContainer), "nor is one a hidden container swallowed");
+    }
+    // Clipped never blocks: a row scrolled out of its panel's window.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        UICanvas::StackedLayout clipped;
+        clipped.clips[button] = UIRect{glm::vec2(1500.0f, 800.0f), glm::vec2(1600.0f, 900.0f)};   // a window that does not include the pointer
+        CHECK_MSG(gameSees(registry, pointerAt(kOnButton, true, false), clipped), "a button clipped away is not under the pointer");
+    }
+    // A pointer that is not active (off the viewport, or locked) is under nothing, and a press with it owns nothing.
+    {
+        entt::registry registry = registryWithAViewport();
+        addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        CHECK(gameSees(registry, pointerAt(kOnButton, true, false, false)));
+        CHECK(!UIInput::PointerOwner(registry).owned);
+    }
+}
+
+static void testALabelOnlySceneClearsTheOwnershipAndFoldsNothing() {
+    entt::registry registry = registryWithAViewport();
+    const auto label = registry.create();
+    registry.emplace<UITextComponent>(label);
+    CHECK(!UIInput::PointerOwnerNeeded(registry));
+
+    // A struct left over from a scene that had a button.
+    registry.ctx().emplace<UIInput::UIPointerOwnership>(UIInput::UIPointerOwnership{true, true, true, true, true, label});
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, false, false), kNoStacks);
+    const auto& owner = UIInput::PointerOwner(registry);
+    CHECK_MSG(!owner.pointerOverUI && !owner.pressedOnUI && !owner.owned && !owner.pressPending && owner.topmost == entt::null,
+              "a scene with nothing interactive clears the ownership");
+    CHECK_MSG(!owner.lastDown, "while lastDown keeps following the pointer (it was up)");
+    CHECK_MSG(registry.ctx().get<ViewportInfo>().pointerOverGame, "and the fold leaves the flag alone");
+
+    // lastDown follows a held pointer through the early out, so a button that appears under a held pointer is not a press.
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, true, false), kNoStacks);
+    CHECK(UIInput::PointerOwner(registry).lastDown);
+
+    // What makes a registry need it.
+    CHECK(UIInput::PointerOwnerNeeded([] { entt::registry r; r.emplace<UIButtonComponent>(r.create()); return r; }()) == true);
+}
+
+static void testOnlyTheRightComponentsMakeARegistryNeedTheOwnerPass() {
+    {
+        entt::registry registry;
+        CHECK(!UIInput::PointerOwnerNeeded(registry));
+        registry.emplace<UIShapeComponent>(registry.create());
+        registry.emplace<UIImageComponent>(registry.create());
+        registry.emplace<UIStackComponent>(registry.create());
+        CHECK_MSG(!UIInput::PointerOwnerNeeded(registry), "shapes, images and stacks never own the pointer");
+    }
+    {
+        entt::registry registry;
+        registry.emplace<UIPanelComponent>(registry.create());   // blocksGame false: decoration
+        CHECK_MSG(!UIInput::PointerOwnerNeeded(registry), "a panel that does not block needs no pass");
+        auto& lid = registry.emplace<UIPanelComponent>(registry.create());
+        lid.blocksGame = true;
+        CHECK(UIInput::PointerOwnerNeeded(registry));
+    }
+    {
+        entt::registry registry;
+        registry.emplace<UITextFieldComponent>(registry.create());
+        CHECK(UIInput::PointerOwnerNeeded(registry));
+    }
+}
+
+static void testTheFoldNeitherCreatesNorRaisesAViewportInfo() {
+    entt::registry registry;
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, true, false), kNoStacks);
+    CHECK_MSG(registry.ctx().find<ViewportInfo>() == nullptr, "no ViewportInfo published: none is made");
+    CHECK(UIInput::PointerOwner(registry).owned);
+
+    // One that says the pointer is not over the game stays that way when the UI does not own it.
+    registry.ctx().emplace<ViewportInfo>(ViewportInfo{screen(), false});
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);
+    CHECK(!registry.ctx().get<ViewportInfo>().pointerOverGame);
+}
+
+static void testPointerOwnerIsNotOwnedUntilSomethingResolvedIt() {
+    entt::registry registry;
+    const auto& owner = UIInput::PointerOwner(registry);
+    CHECK(!owner.owned && !owner.pointerOverUI && !owner.pressedOnUI && !owner.lastDown && !owner.pressPending && owner.topmost == entt::null);
+}
+
+static void testTheTopmostElementIsReportedAndFollowsTheFrame() {
+    entt::registry registry = registryWithAViewport();
+    const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    gameSees(registry, pointerAt(kOnButton, false, false));
+    CHECK(UIInput::PointerOwner(registry).topmost == button);
+    CHECK(UIInput::PointerOwner(registry).pointerOverUI);
+    gameSees(registry, pointerAt(kOnEmptySpace, false, false));
+    CHECK(UIInput::PointerOwner(registry).topmost == entt::null);
+    CHECK(!UIInput::PointerOwner(registry).pointerOverUI);
+}
+
+static void testTheOwnershipPassFollowsTheScaleSettings() {
+    // The same two points as testTheInputPassFollowsTheScaleSettings, asked of the pre-tick pass: it must hit-test where the draw and input passes put the button, at
+    // UICanvas::ScaleOf and not at a scale of its own.
+    const UIRect portrait{glm::vec2(0.0f), glm::vec2(720.0f, 1280.0f)};
+    const glm::vec2 inHeightOnly(500.0f, 1200.0f);   // height rule: x 454..692, y 1180..1252
+    const glm::vec2 inShrinkOnly(700.0f, 1260.0f);   // shrink rule: x 636..711, y 1248.5..1271
+    const auto blocksAt = [&](entt::registry& registry, const glm::vec2& point) {
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{portrait, true});
+        UIInput::ResolvePointerOwner(registry, portrait, pointerAt(point, false, false), kNoStacks);
+        return UIInput::PointerOwner(registry).owned && !registry.ctx().get<ViewportInfo>().pointerOverGame;
+    };
+
+    entt::registry plain;
+    addButton(plain, "Go", UIAnchor::BottomRight, glm::vec2(24.0f, 24.0f));
+    CHECK_MSG(blocksAt(plain, inHeightOnly), "with no settings published the height rule places the button, and the pass owns the pointer there");
+    CHECK_MSG(!blocksAt(plain, inShrinkOnly), "and not where only the shrink rule would");
+
+    entt::registry shrunk;
+    UICanvas::UIScaleSettings settings;
+    settings.mode = UICanvas::UIScaleSettings::Mode::Shrink;
+    shrunk.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+    addButton(shrunk, "Go", UIAnchor::BottomRight, glm::vec2(24.0f, 24.0f));
+    CHECK_MSG(blocksAt(shrunk, inShrinkOnly), "under the shrink rule the pass owns the pointer where that rule puts the button");
+    CHECK_MSG(!blocksAt(shrunk, inHeightOnly), "and no longer where the height rule put it");
+}
+
+static void testAPressThatEndsBeforeTheNextTickIsStillTheUis() {
+    // A 20 Hz game on a 144 Hz display: the press and the release both fit between two ticks, so the first tick that follows reads a latched press edge with
+    // the pointer already up. The ownership of the FRAME is the game's by then; the latch is what says the press was the UI's.
+    entt::registry registry = registryWithAViewport();
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+    CHECK(!gameSees(registry, pointerAt(kOnButton, true, false)));   // no tick this frame (nothing calls BeginTickClicks)
+    CHECK(UIInput::PointerOwner(registry).pressPending);
+    gameSees(registry, pointerAt(kOnEmptySpace, false, true));
+    CHECK_MSG(gameSees(registry, pointerAt(kOnEmptySpace, false, false)), "the frame itself is the game's again");
+
+    // The tick that finally runs (this frame's pre-tick pass already folded true).
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(!registry.ctx().get<ViewportInfo>().pointerOverGame, "the first tick after a press the UI took is told the pointer is not the game's");
+    CHECK(!UIInput::PointerOwner(registry).pressPending);
+
+    // Once: the next tick is back to the frame's answer (the pre-tick pass of the next frame re-folds it).
+    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen(), true});
+    UIInput::BeginTickClicks(registry);
+    CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
+}
+
+static void testAPressTheUiTookWhileNoTickIsComingForIsDropped() {
+    entt::registry registry = registryWithAViewport();
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    gameSees(registry, pointerAt(kOnButton, true, false));
+    CHECK(UIInput::PointerOwner(registry).pressPending);
+
+    UIInput::DiscardPendingClicks(registry);   // a frame that runs no tick: a pause menu, the editor, a scrub
+    CHECK(!UIInput::PointerOwner(registry).pressPending);
+
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(registry.ctx().get<ViewportInfo>().pointerOverGame, "a press nothing was ticking for does not fold the first tick after Play");
+}
+
+static void testATickWithNoPressPendingLeavesTheViewportAlone() {
+    entt::registry registry = registryWithAViewport();
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    gameSees(registry, pointerAt(kOnEmptySpace, true, false));   // the game's press
+    UIInput::BeginTickClicks(registry);
+    CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
+
+    entt::registry none;   // and a registry with no ownership struct and no viewport is untouched
+    UIInput::BeginTickClicks(none);
+    CHECK(none.ctx().find<ViewportInfo>() == nullptr);
+}
+
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -1169,7 +1552,22 @@ static void runTests() {
 
     // S13.
     testTheInputPassFollowsTheScaleSettings();
+
+    // S14, stage 1: who owns the pointer.
+    testATapOnAButtonIsNotTheGamesOnTheTickOfThePress();
+    testATouchThatJumpsIsJudgedWhereItLanded();
+    testADragThatStartedOnUiStaysTheUis();
+    testPanelsOnlyBlockTheGameWhenAskedTo();
+    testALabelOnlySceneClearsTheOwnershipAndFoldsNothing();
+    testOnlyTheRightComponentsMakeARegistryNeedTheOwnerPass();
+    testTheFoldNeitherCreatesNorRaisesAViewportInfo();
+    testPointerOwnerIsNotOwnedUntilSomethingResolvedIt();
+    testTheTopmostElementIsReportedAndFollowsTheFrame();
+    testTheOwnershipPassFollowsTheScaleSettings();
+    testAPressThatEndsBeforeTheNextTickIsStillTheUis();
+    testAPressTheUiTookWhileNoTickIsComingForIsDropped();
+    testATickWithNoPressPendingLeavesTheViewportAlone();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 99)
+TEST_MAIN("test_uiinput", 182)

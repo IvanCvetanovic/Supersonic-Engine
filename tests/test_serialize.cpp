@@ -447,6 +447,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     bar.fill = 0.35f;
     bar.drawTrack = true;
     bar.cornerRadius = 12.0f;
+    bar.blocksGame = true;   // S14: not the default (a panel is decoration), so the key is in the file
 
     auto& menuButton = registry.emplace<UIButtonComponent>(entity);
     menuButton.label = "Resume";
@@ -455,6 +456,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     menuButton.fontSize = 26.0f;
     menuButton.font = "title";
     menuButton.enabled = false;
+    menuButton.blocksGame = false;   // S14: not the default (a button takes the game's tap), so the key is in the file
 
     auto& nameBox = registry.emplace<UITextFieldComponent>(entity);
     nameBox.text = "Ivan";
@@ -465,6 +467,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     nameBox.font = "mono";
     nameBox.maxLength = 12;
     nameBox.enabled = false;
+    nameBox.blocksGame = false;   // S14
     // Runtime state, set here on purpose: the round trip must NOT bring it
     // back. A field saved mid-edit would come back focused, with a caret in
     // the middle of a name nobody is typing.
@@ -1002,6 +1005,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_NEAR(bar->fill, 0.35f);
             CHECK(bar->drawTrack);
             CHECK_NEAR(bar->size.x, 480.0f);
+            CHECK_MSG(bar->blocksGame, "a panel that asks to be a lid still does (S14)");
         }
 
         const auto* menu = registry.try_get<UIButtonComponent>(clone);
@@ -1011,6 +1015,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK(menu->anchor == UIAnchor::MiddleLeft);
             CHECK_NEAR(menu->size.x, 220.0f);
             CHECK_MSG(!menu->enabled, "a disabled button must come back disabled");
+            CHECK_MSG(!menu->blocksGame, "and one that lets the game's tap through (S14)");
             CHECK_MSG(menu->font == "title", "and in its face (S13): " + menu->font);
             // Interaction state is derived; a clone must not arrive pressed.
             CHECK_MSG(!menu->pressed && !menu->clicked,
@@ -1026,6 +1031,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_NEAR(nameBox->size.x, 420.0f);
             CHECK_EQ(nameBox->maxLength, 12);
             CHECK_MSG(!nameBox->enabled, "a disabled field must come back disabled");
+            CHECK_MSG(!nameBox->blocksGame, "and one that lets the game's tap through (S14)");
             CHECK_MSG(nameBox->font == "mono", "and in its face (S13): " + nameBox->font);
 
             // Derived state, and the reason it is not in the format: a field
@@ -2722,6 +2728,43 @@ static void testAFontNameIsSavedOnlyWhenNamed() {
               "and names no face");
 }
 
+// S14: whether a tap on a button, a field or a panel is the game's too (blocksGame) is saved only when it is NOT the default - a button and a field take the tap, a panel does
+// not - so a scene that never mentions it is written byte for byte as before and one written before the key existed loads with the defaults.
+static void testBlocksGameIsSavedOnlyWhenItIsNotTheDefault() {
+    entt::registry plain;
+    const auto bare = plain.create();
+    plain.emplace<UIButtonComponent>(bare);
+    plain.emplace<UITextFieldComponent>(bare);
+    plain.emplace<UIPanelComponent>(bare);
+    CHECK_MSG(SceneSerializer::SerializeToString(plain).find("BlocksGame") == std::string::npos, "the defaults write no BlocksGame key");
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<UIButtonComponent>(entity).blocksGame = false;
+    registry.emplace<UITextFieldComponent>(entity).blocksGame = false;
+    registry.emplace<UIPanelComponent>(entity).blocksGame = true;
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    size_t keys = 0;
+    for (size_t at = saved.find("\"BlocksGame\":"); at != std::string::npos; at = saved.find("\"BlocksGame\":", at + 1)) ++keys;
+    CHECK_MSG(keys == 3, "each of the three writes the key when it is not the default (" + std::to_string(keys) + "): " + saved);
+    CHECK_MSG(saved.find("\"BlocksGame\": false") != std::string::npos && saved.find("\"BlocksGame\": true") != std::string::npos, "with the value it holds");
+
+    entt::registry loaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(loaded, saved).ok, "the scene loads");
+    CHECK_MSG(!loaded.get<UIButtonComponent>(loaded.view<UIButtonComponent>().front()).blocksGame, "the button's flag is read back");
+    CHECK_MSG(!loaded.get<UITextFieldComponent>(loaded.view<UITextFieldComponent>().front()).blocksGame, "and the field's");
+    CHECK_MSG(loaded.get<UIPanelComponent>(loaded.view<UIPanelComponent>().front()).blocksGame, "and the panel's");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == saved, "and a second save is the first, byte for byte");
+
+    // A scene written before the key existed, and a key of the wrong type, are both the defaults.
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIButton": {"Label": "Go"}, "UITextField": {"Text": "x", "BlocksGame": 7}, "UIPanel": {"Fill": 0.5}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "the old scene loads");
+    CHECK_MSG(legacy.get<UIButtonComponent>(legacy.view<UIButtonComponent>().front()).blocksGame, "its button takes the tap");
+    CHECK_MSG(legacy.get<UITextFieldComponent>(legacy.view<UITextFieldComponent>().front()).blocksGame, "its field takes the tap, a key of the wrong type being no key");
+    CHECK_MSG(!legacy.get<UIPanelComponent>(legacy.view<UIPanelComponent>().front()).blocksGame, "and its panel is decoration");
+}
+
 // S13: a world-space label is still a world-space label after a save and a load. UITextComponent::worldSpace was neither written nor read, so every save, load,
 // undo step and Play/Stop turned a name plate into a screen-space label in the corner. A screen-space label writes no key, so a scene written before the fix is
 // written again byte for byte.
@@ -3941,8 +3984,9 @@ static void runTests() {
     // S13.
     testAWorldSpaceLabelSurvivesASaveAndALoad();
     testAFontNameIsSavedOnlyWhenNamed();
+    testBlocksGameIsSavedOnlyWhenItIsNotTheDefault();
     testAUiImageKeepsItsPathAndSlices();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1001)
+TEST_MAIN("test_serialize", 1016)

@@ -1765,6 +1765,15 @@ void SupersonicApp::Run() {
         // the same frame, and edge detection would fire more than once.
         InputPolling::Poll(*m_window);
 
+        // WHO OWNS THE POINTER, decided here and not in BuildUI (S14, UIInput.hpp): the ticks below read the ViewportInfo the frame before published, and BuildUI
+        // runs after them, so a decision made there reaches a tick one frame late - which a touch pointer, jumping to the finger at the press, makes wrong at once.
+        // This lowers ViewportInfo::pointerOverGame while the UI owns the pointer (a press on, or a drag that began on, a button, field or blocking panel) and is
+        // overwritten by the next BuildUI publication and re-decided by the next frame's pass. The pointer is the ENGINE's snapshot (it is what a recording keeps),
+        // never ImGui's. A scene with nothing interactive lays nothing out.
+        UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),
+                                      Input::IsMouseButtonDown(MouseButton::Left),
+                                      Input::EffectiveCursorMode() != CursorMode::Locked);
+
         const ImGuiIO& io = ImGui::GetIO();
 
         // Edit mode flies the editor's own camera; play mode drives the

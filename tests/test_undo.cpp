@@ -899,6 +899,10 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         label.font = "body";   // S13: a named face (core/UIFonts.hpp) is part of what an undo and a Play/Stop must keep
         registry.emplace<UIButtonComponent>(plate).font = "title";
         registry.emplace<UITextFieldComponent>(plate).font = "mono";
+        // S14: whether a tap on each is the game's too is authored state, and an undo and a Play/Stop must keep it.
+        registry.get<UIButtonComponent>(plate).blocksGame = false;
+        registry.get<UITextFieldComponent>(plate).blocksGame = false;
+        registry.emplace<UIPanelComponent>(plate).blocksGame = true;
         // And a HUD image by path (the second half of the case: an image used to be written by no codec at all).
         auto& crest = registry.emplace<UIImageComponent>(plate);
         crest.path = "assets/ui/crest.png";
@@ -928,6 +932,8 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         CHECK_MSG(label->text == "Town Hall" && label->align == UITextComponent::Align::Left && label->fontSize == 41.0f, when + ": and the rest of it is as authored");
         CHECK_MSG(label->font == "body" && registry.get<UIButtonComponent>(find("Plate")).font == "title" && registry.get<UITextFieldComponent>(find("Plate")).font == "mono",
                   when + ": and every face it names");
+        CHECK_MSG(!registry.get<UIButtonComponent>(find("Plate")).blocksGame && !registry.get<UITextFieldComponent>(find("Plate")).blocksGame && registry.get<UIPanelComponent>(find("Plate")).blocksGame,
+                  when + ": and whether a tap on each is the game's too (S14)");
         const auto* crest = registry.try_get<UIImageComponent>(find("Plate"));
         CHECK_MSG(crest != nullptr, when + ": the image is there");
         if (crest == nullptr) return;
@@ -1028,4 +1034,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_undo", 312)
+TEST_MAIN("test_undo", 317)

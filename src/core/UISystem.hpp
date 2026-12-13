@@ -67,6 +67,19 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale);
 
+// THE PRE-TICK OWNERSHIP PASS (S14, UIInput.hpp "Who owns the pointer"): once per frame, after the devices are polled and BEFORE the ticks run, decides whether the
+// UI owns the pointer and folds the answer into the ViewportInfo the ticks are about to read. UIInput itself needs a layout it cannot make (no ImGui there), so this is
+// the half that does: it lays the stacks out afresh, against the rectangle the ViewportInfo in the context names (the one the previous frame's BuildUI published, which
+// is right unless the window was resized this very frame) and at UICanvas::ScaleOf, the number Render's two passes use, so a hit target is where it was drawn.
+//
+// `pointerPosition` and `pointerDown` are the ENGINE's snapshot (Input::MousePosition, Input::IsMouseButtonDown), not ImGui's, and `cursorFree` is false for a
+// locked pointer; the pointer is active only while the ViewportInfo says it is over the game and the cursor is free. With no ViewportInfo published nothing is under
+// the pointer. Nothing is laid out unless UIInput::PointerOwnerNeeded: a scene of labels pays no more than the call.
+//
+// Returns whether it computed a layout, which is what the early out is tested by. `font` is ImGui::GetFont(); it is read only for text inside a stack.
+bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
+                         bool pointerDown, bool cursorFree);
+
 // Asks the registry context's UIImageResolver (core/UIImageFiles.hpp) for every image that names a path, so the files are read and uploaded now and not on the
 // first frame that draws them (a new path costs one synchronous read and upload, which is a hitch where a player can see it). Called by the app after a
 // scene load. Does nothing with no resolver published, and an image with no path is not asked about.
