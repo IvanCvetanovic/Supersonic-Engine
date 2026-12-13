@@ -182,6 +182,13 @@ Marked `SUPERSONIC PATCH` in the source, so an upgrade can find and re-apply or 
   `test_gltf`) used to index far outside the vector - undefined behaviour, and a modal CRT
   assertion under MSVC's debug STL that hung a CI job for 86 minutes. A view outside its
   buffer is passed to the image callback as no bytes; a view inside it is unchanged.
+- `third_party/stb/stb_vorbis.c`, the comment header's parse (`start_decoder`, after the vendor string): a damaged
+  Ogg's count of user comments, or a comment's length, could leave `comment_list_length` above what was allocated
+  (the list's byte size wrapped the 32-bit size `setup_malloc` takes, or the allocation failed, or a comment's
+  allocation failed with entries behind it never set), and `vorbis_deinit` then freed through a null or garbage
+  pointer: a segmentation fault on a damaged file. The count now says only what is allocated and set to NULL, a count
+  over 2^20 and a length that is negative or past 0x7ffffff0 are refused as `VORBIS_invalid_setup`. Nothing on the
+  path of a valid file changed. Held by `testADamagedOggCommentHeaderIsRefusedAndNeverCrashes` in `tests/test_audio.cpp`.
 
 Dear ImGui embeds the ProggyClean bitmap font by Tristan Grimmer, covered by
 ImGui's own MIT licence.

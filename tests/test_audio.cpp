@@ -3001,6 +3001,67 @@ static void testAnOggWithLoopTagsHasItsLoop() {
     CHECK_EQ(toTheEnd.frames(), uint64_t{6000});
 }
 
+// ---- A damaged Ogg comment header (S11 review, finding 23) ----------------------------------------------------------------
+
+// `fixture` with its comment header's count of user comments, and optionally the length of the first of them, rewritten. The comment header is the packet that
+// begins 0x03 "vorbis"; after that come the vendor string (a 32-bit length and its bytes), the count (32 bits) and each comment as a 32-bit length and its bytes.
+static Bytes oggWithCommentCount(Bytes bytes, uint32_t count, bool setFirstLength, uint32_t firstLength) {
+    static const uint8_t kMarker[7] = {0x03, 'v', 'o', 'r', 'b', 'i', 's'};
+    const auto at = std::search(bytes.begin(), bytes.end(), std::begin(kMarker), std::end(kMarker));
+    CHECK_MSG(at != bytes.end(), "the fixture holds a comment header");
+    if (at == bytes.end()) return bytes;
+    size_t pos = static_cast<size_t>(at - bytes.begin()) + 7;
+    const auto get32 = [&](size_t where) {
+        return static_cast<uint32_t>(bytes[where]) | (static_cast<uint32_t>(bytes[where + 1]) << 8) | (static_cast<uint32_t>(bytes[where + 2]) << 16) |
+               (static_cast<uint32_t>(bytes[where + 3]) << 24);
+    };
+    const auto put32 = [&](size_t where, uint32_t v) {
+        for (size_t k = 0; k < 4; ++k) bytes[where + k] = static_cast<uint8_t>((v >> (8 * k)) & 0xFFu);
+    };
+    pos += 4 + get32(pos);   // the vendor string
+    put32(pos, count);
+    if (setFirstLength) put32(pos + 4, firstLength);
+    return bytes;
+}
+
+static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
+    // The file says how many comments it holds and how long each is. A count the allocator cannot give (its size overflows the 32-bit size stb_vorbis
+    // hands setup_malloc) left the count in place and the list null, and vorbis_deinit then walked the count's worth of null entries: a segmentation
+    // fault on a damaged file (found by the decoders' fuzzing, in vendored stb_vorbis, and not fixed until this review pass; a SUPERSONIC PATCH now).
+    // The cases below are the file's own bytes with that field rewritten, so they need nothing but the fixture the loop-tag cases use. On the unpatched
+    // library the first four END THE PROCESS; the last (a comment too long to allocate with entries behind it never given a value) is unpredictable
+    // there and is a clean refusal here.
+    const Bytes good = fixtureBytes(kLoopOgg);
+    {
+        AudioClip clip;
+        std::string error;
+        CHECK_MSG(loadFromAFile(good, ".ogg", clip, error), "the undamaged fixture loads: " + error);
+    }
+    struct Case {
+        const char* what;
+        uint32_t count;
+        bool setLength;
+        uint32_t length;
+    };
+    const Case cases[] = {
+        {"a count whose list cannot be allocated (2^31 - 1 comments)", 0x7FFFFFFFu, false, 0},
+        {"a count whose list size wraps a 32-bit size to zero (2^29 comments)", 0x20000000u, false, 0},
+        {"a count of 2^30 comments", 0x40000000u, false, 0},
+        {"a count of 2^28 + 1 comments, a list of two gigabytes", 0x10000001u, false, 0},
+        {"a count that is negative as a signed 32-bit number", 0xFFFFFFFFu, false, 0},
+        {"three comments, the first longer than anything can be allocated", 3u, true, 0x7FFFFFFFu},
+        {"three comments, the first of a negative length", 3u, true, 0xFFFFFFF0u},
+    };
+    for (const Case& c : cases) {
+        AudioClip clip = aClipWithALoop();
+        std::string error;
+        const bool ok = loadFromAFile(oggWithCommentCount(good, c.count, c.setLength, c.length), ".ogg", clip, error);
+        CHECK_MSG(!ok, std::string(c.what) + " is refused");
+        CHECK_MSG(!error.empty(), std::string(c.what) + " is refused with a reason");
+        CHECK_MSG(isEmptyClip(clip), std::string(c.what) + " leaves the clip empty");
+    }
+}
+
 static void testVorbisLoopTagsAreParsedStrictly() {
     // Fails under: any of the shapes below read as a loop (or, where one is wanted, not read).
     using AudioLoopPoints::FromVorbisTags;
@@ -3348,6 +3409,7 @@ static void runFormatTests() {
     testTheLoopIsInFramesWhateverTheDepthAndChannels();
     testARefusedWavLeavesNoLoopBehind();
     testAnOggWithLoopTagsHasItsLoop();
+    testADamagedOggCommentHeaderIsRefusedAndNeverCrashes();
     testVorbisLoopTagsAreParsedStrictly();
     testTheLoopHelpersAgreeOnWhatIsUsable();
     testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould();
