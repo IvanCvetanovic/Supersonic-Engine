@@ -1,0 +1,12 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..a76a61a 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -56,7 +56,6 @@ bool PadRumble::TakeVibrate(float& seconds, float& strength) {
+     if (!m_vibratePending) return false;
+     seconds = m_vibrateSeconds;
+     strength = m_vibrateStrength;
+-    m_vibratePending = false;
+     return true;
+ }
+ 

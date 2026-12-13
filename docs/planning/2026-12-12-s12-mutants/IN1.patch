@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..cef22b2 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -218,7 +218,7 @@ float processedPadAxis(const RawPadState& pad, int padAxis) {
+     const int stick = stickOf(padAxis);
+     if (stick < 0) {
+         // A trigger rests at -1 and travels to +1 at the device; a binding reads 0..1, +0.0f at rest.
+-        return (pad.axes[padAxis] + 1.0f) * 0.5f;
++        return pad.axes[padAxis];
+     }
+ 
+     const StickProcessing& settings = g_sticks[stick];

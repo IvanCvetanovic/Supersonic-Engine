@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..b9c3207 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -685,7 +685,6 @@ bool Input::ApplyMap(const InputMap& map) {
+     std::erase_if(g_pendingPress, goneName);
+     std::erase_if(g_pendingRelease, goneName);
+     std::erase_if(g_tickPress, goneName);
+-    std::erase_if(g_tickRelease, goneName);
+     return true;
+ }
+ 

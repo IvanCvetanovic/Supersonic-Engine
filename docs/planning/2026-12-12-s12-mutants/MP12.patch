@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..eb2780b 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -102,7 +102,7 @@ bool keyOf(const Json::Value& object, const char* key, const std::string& path,
+     }
+     double code = 0.0;
+     if (!number(value, path + "." + key, code, error)) return false;
+-    if (code != std::floor(code) || code < Key::Space || code > Key::Last) {
++    if (code < Key::Space || code > Key::Last) {
+         std::ostringstream message;
+         message << "is " << code << ", not a key code (" << Key::Space << " to " << Key::Last << ")";
+         error = at(path + "." + key, message.str());

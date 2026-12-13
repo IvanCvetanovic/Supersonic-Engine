@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..0334230 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -135,7 +135,6 @@ std::string DescribePadButtonsDown(int slot) {
+     for (int button = 0; button < Pad::ButtonCount; ++button) {
+         if (!pad.buttons[button]) continue;
+         const char* name = InputNames::PadButtonName(button);
+-        if (!text.empty()) text += ", ";
+         text += name ? name : std::to_string(button);
+     }
+     return text.empty() ? "none" : text;

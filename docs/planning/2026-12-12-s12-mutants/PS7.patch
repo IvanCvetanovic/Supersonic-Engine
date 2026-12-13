@@ -1,0 +1,12 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index 17faa87..8df5a43 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -13,7 +13,6 @@ void PadSlots::remember(int id, int slot) {
+     for (Memory& entry : m_memory) {
+         if (entry.id == id) {
+             entry.slot = slot;
+-            return;
+         }
+     }
+     // A ring: the oldest entry goes first, so the table never grows.

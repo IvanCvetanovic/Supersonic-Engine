@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..a1f0549 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -502,7 +502,7 @@ void overlayList(std::vector<InputBinding>& list, const std::vector<InputBinding
+         bool found = false;
+         for (InputBinding& binding : list) {
+             if (binding.name == change.name) {
+-                binding.sources = change.sources;
++                (void)change;
+                 found = true;
+                 break;
+             }

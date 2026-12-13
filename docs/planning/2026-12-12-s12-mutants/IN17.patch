@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..c388713 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -660,8 +660,6 @@ std::vector<std::string> Input::Conflicts(const InputSource& source, const std::
+ bool Input::ApplyMap(const InputMap& map) {
+     // A replay is feeding the actions from a recording: swapping the tables under it would answer the rest of
+     // the run from controls the recording was not made with. Nothing is changed.
+-    if (g_replayingTick) return false;
+-
+     std::unordered_map<std::string, SourceList> actions;
+     std::unordered_map<std::string, SourceList> axes;
+     std::vector<std::string> actionNames;

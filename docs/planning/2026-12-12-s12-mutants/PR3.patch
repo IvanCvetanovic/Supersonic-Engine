@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..429fb02 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -85,7 +85,7 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
+             if (!entry.started) {
+                 // The countdown begins now, whenever the request was made.
+                 entry.started = true;
+-            } else if (focused) {
++            } else {
+                 entry.remaining -= elapsed;
+             }
+             if (entry.remaining <= 0.0) {

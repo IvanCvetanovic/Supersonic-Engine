@@ -1,0 +1,13 @@
+diff --git a/src/core/InputRecording.cpp b/src/core/InputRecording.cpp
+index 32c3e06..c240ec1 100644
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -764,7 +764,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
+                                                     std::to_string(fileVersion));
+                     }
+                     uint64_t mask = 0;
+-                    if (!parseHex(value, 8, mask) || mask >= (uint64_t{1} << Pad::kMaxPads)) {
++                    if (!parseHex(value, 8, mask) || mask > (uint64_t{1} << Pad::kMaxPads)) {
+                         return fail(lineNumber, "'" + value + "' is not a mask of the " + std::to_string(Pad::kMaxPads) +
+                                                     " pad slots");
+                     }

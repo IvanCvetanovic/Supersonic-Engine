@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..eeb9ef7 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -55,7 +55,7 @@ bool InputMapPanel::ApplyToRunning(std::string& error) {
+ }
+ 
+ void InputMapPanel::OnFileChanged(const std::string& path) {
+-    if (!m_open || path != m_path) return;
++    if (!m_open) return;
+     if (m_dirty) {
+         m_changedOnDisk = true;
+         return;

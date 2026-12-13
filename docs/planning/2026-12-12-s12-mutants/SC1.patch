@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 8ddd7fc..c2fb79e 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -106,7 +106,7 @@ int scriptCursorMode(void*) {
+ // from the frame's snapshot live, and is false for a slot outside 0 to 3. rumble and vibrate are OUTPUTS and return nothing, so a tick cannot
+ // learn whether a motor exists or ran (the rules, and the drops, are Input::Rumble's).
+ int scriptPadConnected(void*, int pad) {
+-    return Input::PadConnected(pad) ? 1 : 0;
++    return Input::IsGamepadConnected() ? 1 : 0;
+ }
+ void scriptRumble(void*, int pad, float low, float high, float seconds) {
+     Input::Rumble(pad, low, high, seconds);

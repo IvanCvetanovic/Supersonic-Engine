@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..d11396c 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -25,7 +25,7 @@ bool InputMapPanel::Open(const std::string& path, std::string& error) {
+     m_path = path;
+     m_working = loaded;
+     m_open = true;
+-    if (m_watcher) m_watcher->Watch(path);
++
+     return true;
+ }
+ 

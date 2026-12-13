@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..6783d34 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -1145,7 +1145,7 @@ void Input::PumpRumble(double nowSeconds, const RumbleSink& sink) {
+     // Always drained, so a request made while the window was away is dropped and not remembered until it came back.
+     float seconds = 0.0f;
+     float strength = 0.0f;
+-    if (TakeVibrate(seconds, strength) && g_windowFocused && sink.vibrate) sink.vibrate(seconds, strength);
++    if (TakeVibrate(seconds, strength) && sink.vibrate) sink.vibrate(seconds, strength);
+ }
+ 
+ const std::vector<std::string>& Input::ActionNames() { return g_actionNames; }

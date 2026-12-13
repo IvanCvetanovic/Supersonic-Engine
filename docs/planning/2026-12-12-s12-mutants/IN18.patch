@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..296cd5b 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -674,7 +674,7 @@ bool Input::ApplyMap(const InputMap& map) {
+     g_actionNames = std::move(actionNames);
+     g_axisNames = std::move(axisNames);
+     g_sticks[0] = sanitised(map.sticks[0]);
+-    g_sticks[1] = sanitised(map.sticks[1]);
++    g_sticks[1] = sanitised(map.sticks[0]);
+ 
+     // An action that is no longer there has no state: its held flag, its edges and its latches go, so a name that
+     // comes back later does not report a press from before.

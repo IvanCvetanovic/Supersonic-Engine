@@ -1,0 +1,13 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index 17faa87..16a5f1a 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -33,7 +33,7 @@ void PadSlots::Update(const int* presentIds, int count) {
+ 
+     // A slot is freed the Update its device is gone.
+     for (int& id : m_ids) {
+-        if (id >= 0 && !present(id)) id = -1;
++        if (id >= 0 && present(id)) id = -1;
+     }
+ 
+     // Newcomers, in two passes so that the list's order cannot decide who gets a remembered slot: first

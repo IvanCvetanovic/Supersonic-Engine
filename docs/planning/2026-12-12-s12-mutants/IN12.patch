@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..db88307 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -964,7 +964,6 @@ glm::vec2 Input::MouseDelta() { return g_replayingTick ? g_replayMouseDelta : g_
+ float Input::Scroll() { return g_current.scroll; }
+ 
+ uint32_t Input::PadMask() {
+-    if (g_replayingTick) return g_replayPadMask;
+     uint32_t mask = 0;
+     for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+         if (g_current.pads[slot].connected) mask |= 1u << slot;

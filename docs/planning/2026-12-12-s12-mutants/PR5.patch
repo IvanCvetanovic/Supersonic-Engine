@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..1bfaa78 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -88,7 +88,7 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
+             } else if (focused) {
+                 entry.remaining -= elapsed;
+             }
+-            if (entry.remaining <= 0.0) {
++            if (entry.remaining < 0.0) {
+                 entry.active = false;
+                 entry.started = false;
+             } else if (focused) {

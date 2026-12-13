@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..c675403 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -603,7 +603,7 @@ InputMap InputMap::DiffAgainst(const InputMap& base) const {
+     for (int i = 0; i < 2; ++i) {
+         const StickProcessing& a = sticks[i];
+         const StickProcessing& b = base.sticks[i];
+-        if (a.shape != b.shape || a.deadzone != b.deadzone || a.saturation != b.saturation || a.exponent != b.exponent) result.sticks[i] = a;
++        if (a.shape != b.shape || a.deadzone != b.deadzone || a.saturation != b.saturation) result.sticks[i] = a;
+     }
+     return result;
+ }

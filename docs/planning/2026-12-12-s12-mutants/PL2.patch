@@ -1,0 +1,12 @@
+diff --git a/src/core/PlayMode.cpp b/src/core/PlayMode.cpp
+index f23334b..5407422 100644
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -65,7 +65,6 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
+ 
+     m_state = State::Edit;
+     m_singleStepRequested = false;
+-    Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
+ 
+     if (m_snapshot.empty()) {
+         return { false, "No snapshot to restore; the scene is left as it is." };

@@ -1,0 +1,13 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index 17faa87..d70623c 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -78,7 +78,7 @@ int PadSlots::IdAt(int slot) const {
+ uint32_t PadSlots::Mask() const {
+     uint32_t mask = 0;
+     for (int s = 0; s < Pad::kMaxPads; ++s) {
+-        if (m_ids[s] >= 0) mask |= 1u << s;
++        if (m_ids[s] >= 0) mask |= 1u << (Pad::kMaxPads - 1 - s);
+     }
+     return mask;
+ }

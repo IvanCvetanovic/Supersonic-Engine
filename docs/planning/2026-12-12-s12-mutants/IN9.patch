@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..53f06ad 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -252,7 +252,7 @@ void forEachPad(const RawInputState& state, int pad, Visit&& visit) {
+     const int first = pad == Pad::kAnyPad ? 0 : pad;
+     const int last = pad == Pad::kAnyPad ? Pad::kMaxPads - 1 : pad;
+     for (int slot = first; slot <= last; ++slot) {
+-        if (state.pads[slot].connected) visit(state.pads[slot]);
++        visit(state.pads[slot]);
+     }
+ }
+ 

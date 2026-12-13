@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..93c0b91 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -633,7 +633,7 @@ std::string DescribeInputSource(const InputSource& source, bool forAxis) {
+         const char* name = InputNames::PadButtonName(code);
+         return name ? name : std::to_string(code);
+     };
+-    const auto slot = [&](int pad) { return pad == Pad::kAnyPad ? std::string() : " (pad " + std::to_string(pad + 1) + ")"; };
++    const auto slot = [&](int pad) { return pad == Pad::kAnyPad ? std::string() : " (pad " + std::to_string(pad) + ")"; };
+     switch (source.kind) {
+         case InputSource::Kind::Key: return "Key " + key(source.a);
+         case InputSource::Kind::MouseButton: {

@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..87cdaf0 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -189,7 +189,7 @@ bool keyInRange(int key) { return key >= 0 && key <= Key::Last; }
+ StickProcessing sanitised(StickProcessing p) {
+     const StickProcessing defaults;
+     if (p.shape != StickProcessing::Shape::Axial && p.shape != StickProcessing::Shape::Radial) p.shape = defaults.shape;
+-    if (!(p.deadzone >= 0.0f && p.deadzone <= 0.95f)) p.deadzone = defaults.deadzone;
++    if (!(p.deadzone >= 0.0f && p.deadzone <= 1.0f)) p.deadzone = defaults.deadzone;
+     if (!(p.saturation > p.deadzone && p.saturation <= 1.0f)) p.saturation = defaults.saturation;
+     if (!(p.exponent >= 0.25f && p.exponent <= 8.0f)) p.exponent = defaults.exponent;
+     return p;

@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..6268f49 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -200,7 +200,6 @@ StickProcessing sanitised(StickProcessing p) {
+ // value is the same on every machine (DetMath: a libm pow is not).
+ float curved(float magnitude, float exponent) {
+     if (exponent == 1.0f) return magnitude;
+-    if (exponent == 2.0f) return magnitude * magnitude;
+     return DetMath::pow(magnitude, exponent);
+ }
+ 

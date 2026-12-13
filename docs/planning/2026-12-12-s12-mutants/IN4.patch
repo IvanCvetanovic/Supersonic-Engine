@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..978c20c 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -241,7 +241,7 @@ float processedPadAxis(const RawPadState& pad, int padAxis) {
+     float scaled = (length - settings.deadzone) / (settings.saturation - settings.deadzone);
+     if (scaled > 1.0f) scaled = 1.0f;
+     scaled = curved(scaled, settings.exponent);
+-    return (padAxis == xIndex ? x : y) / length * scaled;
++    return (padAxis == xIndex ? y : x) / length * scaled;
+ }
+ 
+ bool slotInRange(int pad) { return pad == Pad::kAnyPad || (pad >= 0 && pad < Pad::kMaxPads); }

@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..81c696c 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -1129,7 +1129,7 @@ uint32_t Input::AdvanceRumble(double nowSeconds, RumbleCommand (&out)[Pad::kMaxP
+     for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+         if (PadCanRumble(slot)) allowed |= 1u << slot;
+     }
+-    return g_rumble.Advance(nowSeconds, g_windowFocused, allowed, out);
++    return g_rumble.Advance(nowSeconds, true, allowed, out);
+ }
+ 
+ bool Input::TakeVibrate(float& seconds, float& strength) { return g_rumble.TakeVibrate(seconds, strength); }

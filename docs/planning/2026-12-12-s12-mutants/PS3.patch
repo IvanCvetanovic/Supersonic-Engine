@@ -1,0 +1,13 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index 17faa87..2aa4a9c 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -44,7 +44,7 @@ void PadSlots::Update(const int* presentIds, int count) {
+             if (id < 0 || SlotOf(id) >= 0) continue;
+ 
+             int slot = -1;
+-            if (pass == 0) {
++            if (pass == 1) {
+                 const int last = rememberedSlot(id);
+                 if (last >= 0 && last < Pad::kMaxPads && m_ids[last] < 0) slot = last;
+             } else {

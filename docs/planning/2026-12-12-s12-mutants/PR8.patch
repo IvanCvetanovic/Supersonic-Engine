@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..a31ab9e 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -48,7 +48,7 @@ void PadRumble::RequestVibrate(float seconds, float strength) {
+         return;
+     }
+     m_vibratePending = true;
+-    m_vibrateSeconds = std::min(seconds, kMaxSeconds);
++    m_vibrateSeconds = seconds;
+     m_vibrateStrength = strength;
+ }
+ 

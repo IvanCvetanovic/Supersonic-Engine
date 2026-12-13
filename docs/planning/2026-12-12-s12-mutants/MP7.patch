@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..ae8e7ec 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -558,7 +558,7 @@ bool sharesAnInput(const std::vector<Atom>& wanted, const InputSource& source) {
+ void conflictsIn(const std::vector<InputBinding>& list, const std::vector<Atom>& wanted, const std::string& exceptName,
+                  std::vector<std::string>& out) {
+     for (const InputBinding& binding : list) {
+-        if (binding.name == exceptName || std::find(out.begin(), out.end(), binding.name) != out.end()) continue;
++        if (std::find(out.begin(), out.end(), binding.name) != out.end()) continue;
+         for (const InputSource& other : binding.sources) {
+             if (sharesAnInput(wanted, other)) {
+                 out.push_back(binding.name);

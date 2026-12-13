@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..b94b208 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -285,7 +285,7 @@ bool evaluateBinding(const SourceList& sources, const RawInputState& state) {
+                 forEachPad(state, source.pad, [&](const RawPadState& pad) {
+                     if (source.a < 0 || source.a >= Pad::AxisCount) return;
+                     const float value = processedPadAxis(pad, source.a);
+-                    if (source.value > 0.0f ? value >= source.value : value <= source.value) down = true;
++                    if (source.value > 0.0f ? value > source.value : value < source.value) down = true;
+                 });
+                 if (down) return true;
+                 break;

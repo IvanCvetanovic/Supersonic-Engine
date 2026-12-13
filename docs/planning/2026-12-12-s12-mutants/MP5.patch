@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..c97c29b 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -548,7 +548,7 @@ bool sharesAnInput(const std::vector<Atom>& wanted, const InputSource& source) {
+     atomsOf(source, mine);
+     for (const Atom& a : wanted) {
+         for (const Atom& b : mine) {
+-            const bool samePad = a.pad == Pad::kAnyPad || b.pad == Pad::kAnyPad || a.pad == b.pad;
++            const bool samePad = a.pad == b.pad;
+             if (a.type == b.type && a.id == b.id && samePad) return true;
+         }
+     }

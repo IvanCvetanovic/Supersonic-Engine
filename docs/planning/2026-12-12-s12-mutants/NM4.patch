@@ -1,0 +1,13 @@
+diff --git a/src/core/InputNames.cpp b/src/core/InputNames.cpp
+index 876412f..5b0445c 100644
+--- a/src/core/InputNames.cpp
++++ b/src/core/InputNames.cpp
+@@ -51,7 +51,7 @@ constexpr Entry kKeys[] = {
+ 
+ constexpr Entry kMouseButtons[] = {
+     {MouseButton::Left, "Left"}, {MouseButton::Right, "Right"}, {MouseButton::Middle, "Middle"},
+-    {3, "Button4"}, {4, "Button5"}, {5, "Button6"}, {6, "Button7"}, {7, "Button8"},
++    {3, "Button5"}, {4, "Button5"}, {5, "Button6"}, {6, "Button7"}, {7, "Button8"},
+ };
+ 
+ constexpr Entry kPadButtons[] = {
