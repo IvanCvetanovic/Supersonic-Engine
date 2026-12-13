@@ -144,6 +144,32 @@ static void testTheSidewaysOffsetCountsDouble() {
     CHECK_EQ(number(NavigateFocus({from, bu, eu}, id(10), UINavDirection::Up, false)), 41u);
 }
 
+// The weight is 2 and not 1 and not 3: two pairs, each straddling one of the neighbours. Going right from the origin, P is 100 along and 40 off, Q 200 along and straight.
+// Counted double P costs 180 against Q's 200 (P is nearer); counted triple it would cost 220 (Q is). R is 100 along and 60 off: counted double 220 against 200 (Q), counted once 160 (R).
+static void testTheSidewaysOffsetCountsExactlyTwiceAndNotOnceOrThrice() {
+    const UINavCandidate from = candidate(10, around(0, 0));
+    const UINavCandidate p = candidate(11, around(100, 40));
+    const UINavCandidate q = candidate(12, around(200, 0));
+    const UINavCandidate r = candidate(13, around(100, 60));
+    CHECK_EQ(number(NavigateFocus({from, p, q}, id(10), UINavDirection::Right, false)), 11u);
+    CHECK_EQ(number(NavigateFocus({from, r, q}, id(10), UINavDirection::Right, false)), 12u);
+}
+
+// A wrap counts the sideways offset against a candidate too (the farthest AND straightest on the far side), and it is only for when nothing lies ahead.
+static void testAWrapChoosesTheFarthestStraightestAndNeverBeatsANeighbourAhead() {
+    const UINavCandidate from = candidate(10, around(0, 0));
+    // Nothing to the right. C is 100 left and 30 off, D 80 left and straight: by the weighting of the near side turned round (100 - 2 * 30 = 40 against 80) D is the farther-and-straighter.
+    const UINavCandidate c = candidate(11, around(-100, 30));
+    const UINavCandidate d = candidate(12, around(-80, 0));
+    CHECK_EQ(number(NavigateFocus({from, c, d}, id(10), UINavDirection::Right, true)), 12u);
+    CHECK_EQ(number(NavigateFocus({from, c, d}, id(10), UINavDirection::Right, false)), 10u);
+    // With a neighbour ahead the wrap is not asked: from the middle of a column, down goes to the bottom one and not round to the top.
+    const UINavCandidate ahead = candidate(13, around(50, 0));
+    CHECK_EQ(number(NavigateFocus({from, c, d, ahead}, id(10), UINavDirection::Right, true)), 13u);
+    CHECK_EQ(number(NavigateFocus(column(), id(2), UINavDirection::Down, true)), 3u);
+    CHECK_EQ(number(NavigateFocus(column(), id(2), UINavDirection::Up, true)), 1u);
+}
+
 static void testATieGoesToTheSmallerSidewaysOffsetThenToTheEarlierCandidate() {
     const UINavCandidate from = candidate(10, around(0, 0));
     // P: 100 along, 50 off (cost 200). Q: 200 along, 0 off (cost 200). The same cost; Q is straight ahead.
@@ -334,6 +360,18 @@ static void testADirectionAlongASlidersAxisStepsItAndTheOthersMoveFocus() {
     CHECK_MSG(rightV.stepped == entt::null && rightV.state.focused == id(3), "right leaves a vertical slider");
     const UINavResult leftV = UICanvas::UpdateNavigation(focusOn(2, true), enabledSettings(), pressed(false, false, true), sideBySide);
     CHECK_MSG(leftV.stepped == entt::null && leftV.state.focused == id(1), "and so does left");
+}
+
+// A step is a slider's alone: the flag that says which way a slider runs means nothing on a button or a toggle, whatever it holds.
+static void testOnlyASliderStepsWhateverTheAxisFlagOfAnotherKindSays() {
+    for (const UINavKind kind : {UINavKind::Button, UINavKind::Toggle}) {
+        const std::vector<UINavCandidate> cells = {candidate(1, box(40, 40, 200, 60)), candidate(2, box(40, 140, 200, 60), kind, 0, false),
+                                                   candidate(3, box(40, 240, 200, 60))};
+        const UINavResult down = UICanvas::UpdateNavigation(focusOn(2, true), enabledSettings(), pressed(false, true), cells);
+        CHECK_MSG(down.stepped == entt::null && down.stepDirection == 0 && down.state.focused == id(3), "down leaves a button or a toggle, even one flagged vertical");
+        const UINavResult up = UICanvas::UpdateNavigation(focusOn(2, true), enabledSettings(), pressed(true), cells);
+        CHECK_MSG(up.stepped == entt::null && up.state.focused == id(1), "and so does up");
+    }
 }
 
 static void testOneDirectionWinsPerFrameInTheOrderUpDownLeftRight() {
@@ -731,6 +769,121 @@ static void testHiddenDisabledAndClippedElementsCannotBeFocused() {
     CHECK(focusedOf(registry) == first);
 }
 
+// The three kinds are candidates by one rule: a toggle and a slider that are invisible, disabled, hidden by their container or clipped away are passed over as a button is.
+static void testAToggleAndASliderAreCandidatesByTheSameRulesAsAButton() {
+    for (int kind = 0; kind < 2; ++kind) {
+        for (int condition = 0; condition < 4; ++condition) {
+            entt::registry registry;
+            const auto first = addButton(registry, glm::vec2(40.0f, 40.0f));
+            const auto subject = kind == 0 ? addToggle(registry, glm::vec2(40.0f, 140.0f)) : addSlider(registry, glm::vec2(40.0f, 140.0f));
+            // As wide as the buttons round it: a slider's own 360 would put its centre 80 pixels off theirs, and the sideways offset (counted twice) would make the button below
+            // the nearer one even where the slider is perfectly able to be focused, so the case would pass a slider no rule excluded.
+            if (kind == 1) registry.get<UISliderComponent>(subject).size = glm::vec2(200.0f, 36.0f);
+            const auto last = addButton(registry, glm::vec2(40.0f, 240.0f));
+            UICanvas::StackedLayout stacked;
+            switch (condition) {
+            case 0: if (kind == 0) registry.get<UIToggleComponent>(subject).visible = false; else registry.get<UISliderComponent>(subject).visible = false; break;
+            case 1: if (kind == 0) registry.get<UIToggleComponent>(subject).enabled = false; else registry.get<UISliderComponent>(subject).enabled = false; break;
+            case 2: stacked.hidden.insert(subject); break;
+            default: stacked.clips[subject] = UIRect{glm::vec2(10.0f, 10.0f), glm::vec2(10.0f, 10.0f)}; break;
+            }
+            turnNavigationOn(registry);
+            const std::string what = std::string(kind == 0 ? "a toggle" : "a slider") + (condition == 0 ? " that is invisible" : condition == 1 ? " that is disabled" : condition == 2 ? " that is hidden by its container" : " that is clipped away");
+            frame(registry, pressed(false, true), stacked);
+            CHECK_MSG(focusedOf(registry) == first, what + ": the first focus is the button above it");
+            frame(registry, pressed(false, true), stacked);
+            CHECK_MSG(focusedOf(registry) == last, what + " is passed over by down");
+        }
+    }
+    // The controls: with nothing wrong with it the subject IS reached, so the cases above pass over something that was there to be reached.
+    for (int kind = 0; kind < 2; ++kind) {
+        entt::registry registry;
+        addButton(registry, glm::vec2(40.0f, 40.0f));
+        const auto subject = kind == 0 ? addToggle(registry, glm::vec2(40.0f, 140.0f)) : addSlider(registry, glm::vec2(40.0f, 140.0f));
+        if (kind == 1) registry.get<UISliderComponent>(subject).size = glm::vec2(200.0f, 36.0f);
+        addButton(registry, glm::vec2(40.0f, 240.0f));
+        turnNavigationOn(registry);
+        frame(registry, pressed(false, true));
+        frame(registry, pressed(false, true));
+        CHECK_MSG(focusedOf(registry) == subject, kind == 0 ? "the control: a toggle with nothing wrong is reached" : "the control: a slider with nothing wrong is reached");
+    }
+}
+
+// A menu on a raised layer owns navigation whatever kind its elements are: a toggle and a slider carry their layer to the navigation as a button does.
+static void testAToggleAndASliderOnARaisedLayerOwnNavigationToo() {
+    for (int kind = 0; kind < 2; ++kind) {
+        entt::registry registry;
+        addButton(registry, glm::vec2(40.0f, 40.0f));   // the HUD, layer 0
+        const auto raised = kind == 0 ? addToggle(registry, glm::vec2(700.0f, 300.0f)) : addSlider(registry, glm::vec2(700.0f, 300.0f));
+        registry.emplace<UIOrderComponent>(raised).layer = 9;
+        const auto below = addButton(registry, glm::vec2(700.0f, 400.0f), glm::vec2(200.0f, 60.0f), 9);
+        turnNavigationOn(registry);
+        frame(registry, pressed(false, true));
+        CHECK_MSG(focusedOf(registry) == raised, std::string(kind == 0 ? "a raised toggle" : "a raised slider") + " is the first thing a raised menu focuses: it is on the menu's layer");
+        frame(registry, pressed(false, true));
+        CHECK(focusedOf(registry) == below);
+    }
+}
+
+// Every kind is measured at the UI's scale, as the layout and input passes measure it: with the player's factor at 2 the neighbours are where twice their offsets put them, and the subject is too.
+// The answer is held against an oracle built from UICanvas::Place at that scale, and against the answer the same candidates give with the SUBJECT measured at scale 1, which must differ (a case that cannot
+// tell the two apart would pass a pass that forgot the scale).
+static void testEveryKindIsMeasuredAtTheScaleOfTheUI() {
+    enum Kind { kButton, kToggle, kSlider };
+    const glm::vec2 sizes[] = {glm::vec2(200.0f, 60.0f), glm::vec2(200.0f, 48.0f), glm::vec2(360.0f, 36.0f)};
+    for (const Kind subjectKind : {kButton, kToggle, kSlider}) {
+        const Kind otherKind = subjectKind == kButton ? kToggle : kButton;
+        entt::registry registry;
+        UICanvas::UIScaleSettings scale;
+        scale.userScale = 2.0f;
+        registry.ctx().insert_or_assign(scale);
+        const auto add = [&](Kind kind, const glm::vec2& offset) {
+            return kind == kButton ? addButton(registry, offset) : kind == kToggle ? addToggle(registry, offset) : addSlider(registry, offset);
+        };
+        const glm::vec2 at[] = {glm::vec2(100.0f, 100.0f), glm::vec2(0.0f, 300.0f), glm::vec2(100.0f, 300.0f)};
+        const auto subject = add(subjectKind, at[0]);
+        const auto a = add(otherKind, at[1]);
+        const auto b = add(otherKind, at[2]);
+        const Kind kinds[] = {subjectKind, otherKind, otherKind};
+
+        const auto oracle = [&](float subjectScale) {
+            std::vector<UINavCandidate> cells;
+            for (uint32_t i = 0; i < 3; ++i) {
+                const float s = i == 0 ? subjectScale : 2.0f;
+                cells.push_back(candidate(i + 1, UICanvas::Place(UIAnchor::TopLeft, at[i] * s, sizes[kinds[i]] * s, screen())));
+            }
+            return number(NavigateFocus(cells, id(1), UINavDirection::Down, false));
+        };
+        const uint32_t expected = oracle(2.0f);
+        CHECK_MSG(expected != oracle(1.0f), "the case can tell a subject measured at the scale from one measured at 1");
+
+        turnNavigationOn(registry);
+        frame(registry, pressed(false, true));
+        CHECK(focusedOf(registry) == subject);
+        frame(registry, pressed(false, true));
+        const entt::entity want = expected == 2u ? a : b;
+        CHECK_MSG(focusedOf(registry) == want, "down goes where the scaled rectangles say, whatever kind the subject is");
+    }
+}
+
+// Navigation turned off puts the focus away even while a text field holds the keyboard: a field suspends a navigation that is on, and has no say in one that is off.
+static void testTurningNavigationOffWhileAFieldHoldsTheKeyboardStillPutsTheFocusAway() {
+    entt::registry registry;
+    const auto play = addButton(registry, glm::vec2(40.0f, 40.0f));
+    const auto name = registry.create();
+    auto& field = registry.emplace<UITextFieldComponent>(name);
+    field.anchor = UIAnchor::TopLeft;
+    field.offset = glm::vec2(500.0f, 500.0f);
+    field.size = glm::vec2(300.0f, 50.0f);
+    turnNavigationOn(registry);
+    frame(registry, pressed(false, true));
+    CHECK(focusedOf(registry) == play && ringOf(registry));
+    field.focused = true;
+    registry.ctx().insert_or_assign(UINavigationSettings{});
+    frame(registry, UINavInput{});
+    CHECK_MSG(focusedOf(registry) == entt::null && !ringOf(registry), "off clears the focus, a field or no field");
+}
+
 static void testAnElementsRectIsTheOneTheLayoutPassGaveIt() {
     entt::registry registry;
     // Both anchored at the same place: only the layout pass tells them apart, and puts the second ABOVE the first.
@@ -1060,6 +1213,19 @@ static void testThePointerMovingOrPressedIsPublishedAndALockedOneIsNot() {
     UIInput::PublishNavigationInput(registry, true);
     CHECK_MSG(!published(registry).pointerMoved, "and only on the frame it moved");
 
+    // Up and down is movement too: a pointer that only moved vertically is in use.
+    RawInputState movedDown = moved;
+    movedDown.mousePosition = glm::vec2(140.0f, 160.0f);
+    Input::Update(movedDown);
+    UIInput::PublishNavigationInput(registry, true);
+    CHECK_MSG(published(registry).pointerMoved, "a pointer that moved only vertically is moving");
+    Input::Update(movedDown);
+    UIInput::PublishNavigationInput(registry, true);
+    Input::Update(moved);   // back to where the rest of the case expects it
+    UIInput::PublishNavigationInput(registry, true);
+    Input::Update(moved);
+    UIInput::PublishNavigationInput(registry, true);
+
     RawInputState held = moved;
     held.mouseButtons[MouseButton::Left] = true;
     Input::Update(held);
@@ -1109,6 +1275,8 @@ static void runTests()
     testARowStepsSidewaysAndHasNothingAboveOrBelow();
     testAGridStepsToTheCellBesideAndNeverTheDiagonal();
     testTheSidewaysOffsetCountsDouble();
+    testTheSidewaysOffsetCountsExactlyTwiceAndNotOnceOrThrice();
+    testAWrapChoosesTheFarthestStraightestAndNeverBeatsANeighbourAhead();
     testATieGoesToTheSmallerSidewaysOffsetThenToTheEarlierCandidate();
     testWrapGoesToTheFarSideAndOnlyWhenAskedFor();
     testAnElementAloneStaysFocusedEvenWithWrap();
@@ -1121,6 +1289,7 @@ static void runTests()
     testADirectionMovesFocusWhileTheRingShows();
     testAcceptActivatesAButtonAndAToggleAndNotASlider();
     testADirectionAlongASlidersAxisStepsItAndTheOthersMoveFocus();
+    testOnlyASliderStepsWhateverTheAxisFlagOfAnotherKindSays();
     testOneDirectionWinsPerFrameInTheOrderUpDownLeftRight();
     testOnlyTheHighestLayerIsNavigable();
     testAFocusThatIsNoLongerACandidateIsLost();
@@ -1139,12 +1308,16 @@ static void runTests()
     testAStepReachesTheTickAsAChangeAndAsAnEvent();
     testMixedElementsAreReachedByPosition();
     testHiddenDisabledAndClippedElementsCannotBeFocused();
+    testAToggleAndASliderAreCandidatesByTheSameRulesAsAButton();
+    testAToggleAndASliderOnARaisedLayerOwnNavigationToo();
+    testEveryKindIsMeasuredAtTheScaleOfTheUI();
     testAnElementsRectIsTheOneTheLayoutPassGaveIt();
     testAMenuOnARaisedLayerOwnsNavigationAndGivesItBack();
     testAFocusedElementThatHidesLosesItAndDoesNotGetItBack();
     testADestroyedElementIsNotFocusedAnyMore();
     testThePointerMovingHidesTheRingAndTheNextPressOnlyShowsIt();
     testATextFieldHoldingTheKeyboardSuspendsNavigation();
+    testTurningNavigationOffWhileAFieldHoldsTheKeyboardStillPutsTheFocusAway();
     testSomethingTheGameCannotSeeIsNotACandidateOfAFieldOrAPanelOrALabel();
     testTheGameKeepsItsKeysUntilTheRingShows();
     testResetNavigationForgetsFocusRingAndWaitingInput();
@@ -1157,4 +1330,4 @@ static void runTests()
 }
 
 // The floor is the count (GCC 13.3, Linux x64): raised in step with the cases, never lowered.
-TEST_MAIN("test_uinav", 271)
+TEST_MAIN("test_uinav", 316)

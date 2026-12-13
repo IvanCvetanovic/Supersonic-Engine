@@ -2464,7 +2464,7 @@ static void testTheFocusRingIsAnOutlineAroundTheFocusedElementAtItsPadding() {
     renderWithPointer(registry, kAway);
     CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "no ring with nothing focused");
     focusWithRing(registry, entity, true);
-    registry.ctx().insert_or_assign(UICanvas::UINavigationSettings{});
+    registry.ctx().get<UICanvas::UINavigationSettings>().enabled = false;   // the ring's colour and thickness are still the test's: only `enabled` is off
     renderWithPointer(registry, kAway);
     CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "no ring when navigation is off, whatever the state says");
     focusWithRing(registry, entity, true, 0.0f, 6.0f);
@@ -2474,6 +2474,146 @@ static void testTheFocusRingIsAnOutlineAroundTheFocusedElementAtItsPadding() {
     focusWithRing(registry, entity, true);
     renderWithPointer(registry, kAway);
     CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "and none around an element that is not drawn");
+}
+
+namespace {
+
+// A frame of the whole canvas at twice the reference height, where an authored unit is two pixels.
+void renderAtTwiceTheHeight(entt::registry& registry) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(3840.0f, 2160.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(3840.0f, 2160.0f)}, kAway, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+}
+
+// How far the bottom-right corner of a colour's bounding box is from the nearest vertex of that colour: 0 for a square outline, and for corners rounded with a radius R about
+// R * (sqrt(2) - 1) (the arc's midpoint is that far in from the corner of the box that holds it).
+float cornerGapOf(ImU32 colour) {
+    const Extent box = extentOfColour(colour);
+    float best = 1e9f;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (int v = 0; v < commands->VtxBuffer.Size; ++v) {
+            const ImDrawVert& vertex = commands->VtxBuffer[v];
+            if (vertex.col != colour) continue;
+            best = std::min(best, std::hypot(box.maxX - vertex.pos.x, box.maxY - vertex.pos.y));
+        }
+    }
+    return best;
+}
+
+}  // namespace
+
+// A ring follows the corners of the thing it rings: a button's own radius (scaled with the UI) stood off by the padding; a toggle's box and a slider's bar are square and so is their ring,
+// and so is the ring of a button with no radius. Measured as how far the corner of the ring's box is from the nearest vertex it was drawn with (0 for a square outline, R * (sqrt(2) - 1) for
+// a corner of radius R: the opaque stroke runs half its thickness and half a pixel beyond the path, so R is the radius, the padding, and 2.5 at a thickness of 4 (4.5 at twice the height)).
+static void testTheRingFollowsTheCornersOfARoundedButtonAndIsSquareAroundTheRest() {
+    HeadlessImGui imgui;
+    constexpr float kRoot2MinusOne = 0.41421356f;
+    const auto roundedButton = [](entt::registry& registry, float radius) {
+        const auto entity = makePlainButton(registry, glm::vec2(100.0f, 100.0f));
+        auto& button = registry.get<UIButtonComponent>(entity);
+        button.size = glm::vec2(300.0f, 200.0f);
+        button.cornerRadius = radius;
+        return entity;
+    };
+    {
+        entt::registry registry;
+        focusWithRing(registry, roundedButton(registry, 40.0f), true, 4.0f, 20.0f);
+        renderWithPointer(registry, kAway);
+        const float gap = cornerGapOf(kRingColour);
+        CHECK_MSG(std::fabs(gap - (40.0f + 20.0f + 2.5f) * kRoot2MinusOne) <= 1.0f, "a button of radius 40 with a padding of 20 is ringed at a radius of 60: gap " + std::to_string(gap));
+    }
+    {
+        entt::registry registry;
+        focusWithRing(registry, roundedButton(registry, 40.0f), true, 4.0f, 20.0f);
+        renderAtTwiceTheHeight(registry);
+        const float gap = cornerGapOf(kRingColour);
+        CHECK_MSG(std::fabs(gap - (80.0f + 40.0f + 4.5f) * kRoot2MinusOne) <= 1.0f, "at twice the height the radius and the padding are both twice as many pixels: gap " + std::to_string(gap));
+    }
+    {
+        entt::registry registry;
+        focusWithRing(registry, roundedButton(registry, 0.0f), true, 4.0f, 20.0f);
+        renderWithPointer(registry, kAway);
+        CHECK_MSG(cornerGapOf(kRingColour) < 0.5f, "a button with no radius has a square ring, whatever the padding");
+    }
+    {
+        entt::registry registry;
+        focusWithRing(registry, makeToggle(registry, 0, false), true, 4.0f, 20.0f);
+        renderWithPointer(registry, kAway);
+        CHECK_MSG(cornerGapOf(kRingColour) < 0.5f, "a toggle's ring is square");
+    }
+    {
+        entt::registry registry;
+        focusWithRing(registry, makeSlider(registry, true, 0.5f), true, 4.0f, 20.0f);
+        renderWithPointer(registry, kAway);
+        CHECK_MSG(cornerGapOf(kRingColour) < 0.5f, "and so is a slider's");
+    }
+}
+
+// The ring's thickness is authored units like its padding: at twice the height a 12-unit stroke is 24 pixels, 12 each side of its path (and half a pixel for the soft edge).
+static void testTheRingsThicknessScalesWithTheUI() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makePlainButton(registry, glm::vec2(100.0f, 100.0f));   // (200,200) to (600,320) at twice the height
+    focusWithRing(registry, entity, true, 12.0f, 6.0f);
+    renderAtTwiceTheHeight(registry);
+    const Extent ring = extentOfColour(kRingColour);
+    // The path stands 12 off: (188,188)-(612,332); the stroke is 24 wide.
+    CHECK_MSG(is(ring, 188.0f - 12.5f, 188.0f - 12.5f, 612.0f + 12.5f, 332.0f + 12.5f, 1.0f), "a thickness of 12 is 24 pixels at twice the height: " + show(ring));
+}
+
+// A toggle and a slider are ringed where the layout put them at the UI's scale, as a button is.
+static void testAToggleAndASliderAreRingedWhereTheyAreAtTwiceTheHeight() {
+    HeadlessImGui imgui;
+    {
+        entt::registry registry;
+        const auto toggle = makeToggle(registry, 0, false);   // (40,40) 300 x 48: (80,80)-(680,176) at twice the height
+        focusWithRing(registry, toggle, true, 4.0f, 20.0f);
+        renderAtTwiceTheHeight(registry);
+        const Extent ring = extentOfColour(kRingColour);
+        CHECK_MSG(is(ring, 35.5f, 35.5f, 724.5f, 220.5f, 1.0f), "a toggle's ring at twice the height: " + show(ring));
+    }
+    {
+        entt::registry registry;
+        const auto slider = makeSlider(registry, true, 0.5f);   // (40,40) 360 x 36: (80,80)-(800,152) at twice the height
+        focusWithRing(registry, slider, true, 4.0f, 20.0f);
+        renderAtTwiceTheHeight(registry);
+        const Extent ring = extentOfColour(kRingColour);
+        CHECK_MSG(is(ring, 35.5f, 35.5f, 844.5f, 196.5f, 1.0f), "a slider's ring at twice the height: " + show(ring));
+    }
+}
+
+// The ring is drawn ONCE, on the layer of its element, however many layers there are: the same number of vertices with a menu raised above it and a panel between as with nothing else.
+static void testTheRingIsDrawnOnceHoweverManyLayersThereAre() {
+    HeadlessImGui imgui;
+    int alone = 0;
+    {
+        entt::registry registry;
+        const auto entity = makePlainButton(registry, glm::vec2(100.0f, 100.0f));
+        focusWithRing(registry, entity);
+        renderWithPointer(registry, kAway);
+        alone = extentOfColour(kRingColour).vertices;
+    }
+    CHECK_MSG(alone > 0, "the ring is drawn");
+    entt::registry registry;
+    const auto entity = makePlainButton(registry, glm::vec2(100.0f, 100.0f));
+    for (const int32_t layer : {3, 5, 7}) {
+        const auto cover = registry.create();
+        auto& panel = registry.emplace<UIPanelComponent>(cover);
+        panel.anchor = UIAnchor::TopLeft;
+        panel.offset = glm::vec2(900.0f, 100.0f * static_cast<float>(layer));
+        panel.size = glm::vec2(100.0f, 50.0f);
+        panel.color = toVec4(kHigherPanel);
+        registry.emplace<UIOrderComponent>(cover).layer = layer;
+    }
+    focusWithRing(registry, entity);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kRingColour).vertices == alone, "with three more layers above it the ring is still drawn once (" + std::to_string(extentOfColour(kRingColour).vertices) + " vertices against " + std::to_string(alone) + ")");
 }
 
 static void testTheRingAndItsPaddingScaleWithTheScreenAndTakeTheSettingsColour() {
@@ -2631,6 +2771,10 @@ static void runTests() {
     // S14, stage 4: the focus ring and the focused picture.
     testAFocusedButtonShowsItsFocusedPictureOnlyWhileTheRingShows();
     testTheFocusRingIsAnOutlineAroundTheFocusedElementAtItsPadding();
+    testTheRingFollowsTheCornersOfARoundedButtonAndIsSquareAroundTheRest();
+    testTheRingsThicknessScalesWithTheUI();
+    testAToggleAndASliderAreRingedWhereTheyAreAtTwiceTheHeight();
+    testTheRingIsDrawnOnceHoweverManyLayersThereAre();
     testTheRingAndItsPaddingScaleWithTheScreenAndTakeTheSettingsColour();
     testAToggleAndASliderAreRingedToo();
     testTheRingIsDrawnOnTheLayerOfItsElementOverWhatIsBelowAndUnderWhatIsAbove();
@@ -2638,4 +2782,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 234)
+TEST_MAIN("test_uilayer", 244)
