@@ -3552,6 +3552,10 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
 // a loop started by its parameters turned off by one edit, a priority raised and put back, a voice started in a muted group
 // moved out of it, a group that does not exist taken for Sfx): 12 checks, 160 before the MP3 group and 207 in it.
 //
+// Raised from 682 to 727 with S11's review pass, so that the floor is again the count this executable prints from the build folder on a machine with
+// no sound card (730 from the repository root, which is where three checks that read the working directory find their files): the folder tool's
+// self-test, which reads what the tool printed back from a file, and the damaged Ogg comment headers (eight cases, three checks each).
+//
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
 // runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
@@ -3581,5 +3585,5 @@ int main(int argc, char** argv) {
     std::printf("  %d checks before the MP3 group, %d in it\n", before, afterMp3 - before);
     runFormatTests();
     std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
-    return ::test::summary("test_audio", 682);
+    return ::test::summary("test_audio", 727);
 }
