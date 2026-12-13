@@ -31,6 +31,7 @@
 #include <cmath>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -353,6 +354,116 @@ static void testAPadThatGetsNoSlotTakesNoPlaceInTheMemory() {
     CHECK_MSG(slots.IdAt(0) == 10 && slots.IdAt(1) == 20 && slots.IdAt(2) == 14 && slots.IdAt(3) == 11, "the fifth, 7, is the one without a slot");
     update(slots, {22, 7, 21, 16, 23});
     CHECK_MSG(slots.IdAt(0) == 22 && slots.IdAt(1) == 21 && slots.IdAt(2) == 7 && slots.IdAt(3) == 16, "and the memory of the others was not crowded by it");
+}
+
+// --- Identities of same-model pads (S12 review): the scan's id for PadSlots, with no device -----------------------------
+
+// What the desktop scan does, minus GLFW: the GUID of each joystick id (null for none) through PadIdentities, the present identities in id order through
+// PadSlots, and the slot each joystick id ends up in.
+struct IdentityRig {
+    PadIdentities identities;
+    PadSlots slots;
+    int identityOfId[PadIdentities::kMaxDevices];
+
+    void scan(std::vector<std::pair<int, const char*>> present) {
+        const char* guids[PadIdentities::kMaxDevices] = {};
+        for (const auto& [id, guid] : present) guids[id] = guid;
+        identities.Update(guids, identityOfId);
+        std::vector<int> keys;
+        for (int id = 0; id < PadIdentities::kMaxDevices; ++id) {
+            if (identityOfId[id] >= 0) keys.push_back(identityOfId[id]);
+        }
+        slots.Update(keys.data(), static_cast<int>(keys.size()));
+    }
+    int slotOfId(int id) const { return identityOfId[id] < 0 ? -1 : slots.SlotOf(identityOfId[id]); }
+};
+
+// The GUID every XInput pad reports on Windows: the model, not the unit.
+constexpr const char* kXbox = "78696e707574010000000000000000000000000000000000";
+constexpr const char* kOther = "030000005e040000ea02000000007200";
+
+static void testTwoPadsOfOneModelKeepTheirSlotsWhenTheFirstIsUnplugged() {
+    IdentityRig rig;
+    rig.scan({{0, kXbox}, {1, kXbox}});
+    CHECK_MSG(rig.slotOfId(0) == 0 && rig.slotOfId(1) == 1, "two pads of one model take slots 0 and 1");
+    // Player 1 puts the pad down: player 2's, still joystick 1, is still player 2 and slot 0 is free.
+    rig.scan({{1, kXbox}});
+    CHECK_EQ(rig.slotOfId(1), 1);
+    CHECK_EQ(rig.slots.IdAt(0), -1);
+    CHECK_EQ(rig.slots.Mask(), 0b0010u);
+}
+
+static void testThreePadsOfOneModelKeepTheirSlotsWhenTheFirstLeavesAndComesBack() {
+    IdentityRig rig;
+    rig.scan({{0, kXbox}, {1, kXbox}, {2, kXbox}});
+    rig.scan({{1, kXbox}, {2, kXbox}});
+    CHECK_MSG(rig.slotOfId(1) == 1 && rig.slotOfId(2) == 2, "the survivors did not move (they were renumbered when the first left)");
+    // The first returns: GLFW lists it under the lowest free id, which is 0 again, and it is player 1 again, and the others still did not move.
+    rig.scan({{0, kXbox}, {1, kXbox}, {2, kXbox}});
+    CHECK_MSG(rig.slotOfId(0) == 0 && rig.slotOfId(1) == 1 && rig.slotOfId(2) == 2, "and the first took its own slot back");
+}
+
+static void testAMiddlePadOfOneModelLeavingMovesNobody() {
+    IdentityRig rig;
+    rig.scan({{0, kXbox}, {1, kXbox}, {2, kXbox}});
+    rig.scan({{0, kXbox}, {2, kXbox}});
+    CHECK_MSG(rig.slotOfId(0) == 0 && rig.slotOfId(2) == 2, "the pad after the one that left kept its slot");
+    CHECK_EQ(rig.slots.IdAt(1), -1);
+}
+
+static void testANewPadOfAModelAlreadyHereDoesNotRenumberTheOnesThatAreHere() {
+    IdentityRig rig;
+    rig.scan({{3, kXbox}, {5, kXbox}});
+    const int a = rig.identityOfId[3];
+    const int b = rig.identityOfId[5];
+    // A third pad of the model is listed under a LOWER id than both. If identities followed the order of the list it would be the first of its model and push
+    // the others down one.
+    rig.scan({{1, kXbox}, {3, kXbox}, {5, kXbox}});
+    CHECK_MSG(rig.identityOfId[3] == a && rig.identityOfId[5] == b, "the two that were here are the same devices as before");
+    CHECK_MSG(rig.slotOfId(3) == 0 && rig.slotOfId(5) == 1 && rig.slotOfId(1) == 2, "and the newcomer took the next free slot");
+}
+
+static void testPadsOfOtherModelsNeverShareAnIdentityAndAReturningOneComesBackOnAnyJoystickId() {
+    IdentityRig rig;
+    rig.scan({{0, kXbox}, {1, kOther}});
+    CHECK_MSG(rig.identityOfId[0] != rig.identityOfId[1], "two models, two identities");
+    CHECK_MSG(rig.slotOfId(0) == 0 && rig.slotOfId(1) == 1, "slots in order");
+    rig.scan({{1, kOther}});
+    // The Xbox pad returns under another joystick id (the low ones are taken in the meantime): it is the same model and the first of it, so slot 0 is its own.
+    rig.scan({{1, kOther}, {7, kXbox}});
+    CHECK_EQ(rig.slotOfId(7), 0);
+    CHECK_EQ(rig.slotOfId(1), 1);
+}
+
+static void testADeviceThatChangesModelUnderTheSameIdIsANewDevice() {
+    IdentityRig rig;
+    rig.scan({{0, kXbox}});
+    const int before = rig.identityOfId[0];
+    rig.scan({{0, kOther}});
+    CHECK_MSG(rig.identityOfId[0] != before, "another model in the same id is another device");
+    CHECK_EQ(rig.slotOfId(0), 0);
+}
+
+static void testIdentitiesArePositiveAndAbsentIdsAreMinusOne() {
+    IdentityRig rig;
+    rig.scan({{2, kXbox}, {9, kXbox}, {15, kOther}});
+    for (int id = 0; id < PadIdentities::kMaxDevices; ++id) {
+        const bool here = id == 2 || id == 9 || id == 15;
+        CHECK_MSG(here ? rig.identityOfId[id] > 0 : rig.identityOfId[id] == -1, "positive where a pad is, -1 where none");
+    }
+}
+
+static void testTheSameScansGiveTheSameIdentitiesEveryTime() {
+    const std::vector<std::vector<std::pair<int, const char*>>> script = {
+        {{0, kXbox}}, {{0, kXbox}, {1, kXbox}}, {{1, kXbox}}, {{1, kXbox}, {4, kOther}}, {{4, kOther}}, {}, {{2, kXbox}, {3, kXbox}}};
+    IdentityRig a;
+    IdentityRig b;
+    for (const auto& scan : script) {
+        a.scan(scan);
+        b.scan(scan);
+        for (int id = 0; id < PadIdentities::kMaxDevices; ++id) CHECK_EQ(a.identityOfId[id], b.identityOfId[id]);
+        CHECK_EQ(a.slots.Mask(), b.slots.Mask());
+    }
 }
 
 static void testTheSameSequenceGivesTheSameSlotsEveryTime() {
@@ -1017,6 +1128,14 @@ static void runTests() {
     testAPadThatStaysConnectedKeepsItsSlotWhateverTheMemoryHolds();
     testAPadThatGetsNoSlotTakesNoPlaceInTheMemory();
     testTheSameSequenceGivesTheSameSlotsEveryTime();
+    testTwoPadsOfOneModelKeepTheirSlotsWhenTheFirstIsUnplugged();
+    testThreePadsOfOneModelKeepTheirSlotsWhenTheFirstLeavesAndComesBack();
+    testAMiddlePadOfOneModelLeavingMovesNobody();
+    testANewPadOfAModelAlreadyHereDoesNotRenumberTheOnesThatAreHere();
+    testPadsOfOtherModelsNeverShareAnIdentityAndAReturningOneComesBackOnAnyJoystickId();
+    testADeviceThatChangesModelUnderTheSameIdIsANewDevice();
+    testIdentitiesArePositiveAndAbsentIdsAreMinusOne();
+    testTheSameScansGiveTheSameIdentitiesEveryTime();
     testAHiddenRunListsNoPadAtAnyDoor();
     testARequestLastsExactlyItsSecondsAndOnlyChangesAreReported();
     testTheCountdownStartsAtTheFirstAdvanceNotAtTheRequest();

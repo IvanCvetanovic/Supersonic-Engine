@@ -2,6 +2,56 @@
 
 namespace Supersonic {
 
+namespace {
+
+// FNV-1a of the GUID mixed with the ordinal, held to a positive int. Not a security hash.
+int identityOf(const std::string& guid, int ordinal) {
+    uint32_t hash = 2166136261u;
+    for (const char c : guid) hash = (hash ^ static_cast<uint8_t>(c)) * 16777619u;
+    hash ^= static_cast<uint32_t>(ordinal) * 0x9E3779B1u;
+    return static_cast<int>(hash & 0x7FFFFFFFu);
+}
+
+} // namespace
+
+void PadIdentities::Update(const char* const (&guids)[kMaxDevices], int (&identity)[kMaxDevices]) {
+    // A device that was here and is the same model still is the same device and keeps its ordinal; everything else (gone, or a
+    // different model under the same id) is forgotten, which frees its ordinal for the newcomers below.
+    bool kept[kMaxDevices] = {};
+    for (int i = 0; i < kMaxDevices; ++i) {
+        Entry& entry = m_entries[i];
+        if (guids[i] != nullptr && entry.present && entry.guid == guids[i]) {
+            kept[i] = true;
+        } else {
+            entry.present = false;
+        }
+    }
+
+    // A newcomer, in id order, takes the lowest ordinal no present device of its model holds.
+    for (int i = 0; i < kMaxDevices; ++i) {
+        if (guids[i] == nullptr || kept[i]) continue;
+        int ordinal = 0;
+        for (bool taken = true; taken;) {
+            taken = false;
+            for (int other = 0; other < kMaxDevices; ++other) {
+                if (m_entries[other].present && m_entries[other].ordinal == ordinal && m_entries[other].guid == guids[i]) {
+                    taken = true;
+                    ++ordinal;
+                    break;
+                }
+            }
+        }
+        Entry& entry = m_entries[i];
+        entry.present = true;
+        entry.guid = guids[i];
+        entry.ordinal = ordinal;
+    }
+
+    for (int i = 0; i < kMaxDevices; ++i) {
+        identity[i] = m_entries[i].present ? identityOf(m_entries[i].guid, m_entries[i].ordinal) : -1;
+    }
+}
+
 int PadSlots::rememberedSlot(int id) const {
     for (const Memory& entry : m_memory) {
         if (entry.id == id) return entry.slot;

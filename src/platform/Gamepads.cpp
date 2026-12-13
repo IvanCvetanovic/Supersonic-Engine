@@ -27,19 +27,13 @@ int g_loggedJidOfSlot[kMaxGamepads] = {-1, -1, -1, -1};
 // Whether Poll has scanned: until it has, a query scans for itself. After it, the frame's scan is the answer.
 bool g_polled = false;
 
-// A device's identity for PadSlots: a hash of its GLFW GUID (the model, which is what stays the same when a
-// pad is unplugged and comes back on another joystick id, GLFW handing out the lowest free one) mixed with its
-// ordinal among the present devices of the same GUID. Two pads of one model are told apart by their order only,
-// which GLFW's ids do not make stable; that is as far as the platform's own numbering goes (the card's risks
-// say so, and the XInput user index it would take is private to GLFW). Not a security hash: FNV-1a, positive.
-int identityOf(const char* guid, int ordinal) {
-    uint32_t hash = 2166136261u;
-    for (const char* c = guid != nullptr ? guid : ""; *c != '\0'; ++c) {
-        hash = (hash ^ static_cast<uint8_t>(*c)) * 16777619u;
-    }
-    hash ^= static_cast<uint32_t>(ordinal) * 0x9E3779B1u;
-    return static_cast<int>(hash & 0x7FFFFFFFu);
-}
+// The identity PadSlots keys on is the pad's model and an ordinal given when it appears and kept while it is present
+// (core/PadSlots.hpp, PadIdentities). It is NOT the joystick id, which GLFW hands to a returning pad as the lowest free one, so a
+// pad that returned under another id would be a stranger; and it is NOT the pad's position among those of its model, which
+// renumbers the survivors when an earlier pad is unplugged (the first version did, and two Xbox pads, which share one GUID,
+// swapped slots whenever player 1 put theirs down).
+PadIdentities g_identities;
+static_assert(PadIdentities::kMaxDevices == kJoystickCount, "PadIdentities is sized for GLFW's joystick ids");
 
 #if defined(_WIN32)
 // The GUID prefix GLFW gives an XInput pad (win32_joystick.c writes "78696e707574", the ASCII of "xinput", at the head of it).
@@ -62,21 +56,22 @@ void refreshRumbleBackend() {
 #endif
 
 void scan() {
-    int keys[kJoystickCount];
-    int jids[kJoystickCount];
-    const char* guids[kJoystickCount];
-    int count = 0;
-
+    const char* guids[kJoystickCount] = {};
+    int identity[kJoystickCount];
     for (int jid = GLFW_JOYSTICK_1; jid <= GLFW_JOYSTICK_LAST; ++jid) {
         if (glfwJoystickIsGamepad(jid) != GLFW_TRUE) continue;
         const char* guid = glfwGetJoystickGUID(jid);
-        int ordinal = 0;
-        for (int earlier = 0; earlier < count; ++earlier) {
-            if (guid != nullptr && guids[earlier] != nullptr && std::strcmp(guids[earlier], guid) == 0) ++ordinal;
-        }
-        keys[count] = identityOf(guid, ordinal);
+        guids[jid] = guid != nullptr ? guid : "";
+    }
+    g_identities.Update(guids, identity);
+
+    int keys[kJoystickCount];
+    int jids[kJoystickCount];
+    int count = 0;
+    for (int jid = GLFW_JOYSTICK_1; jid <= GLFW_JOYSTICK_LAST; ++jid) {
+        if (identity[jid] < 0) continue;
+        keys[count] = identity[jid];
         jids[count] = jid;
-        guids[count] = guid;
         ++count;
     }
 

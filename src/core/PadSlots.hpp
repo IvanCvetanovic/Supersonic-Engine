@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "core/InputSource.hpp"
 
@@ -57,6 +58,40 @@ private:
     };
     Memory m_memory[kRemembered]{};
     int m_memoryNext{0};
+};
+
+// What a desktop backend hands PadSlots as a device's id (S12 review).
+//
+// GLFW lists a pad by joystick id and by a GUID that names its MODEL, not the unit: two Xbox pads (every XInput pad
+// reports one GUID) or two DualShocks are told apart by nothing but the order they were plugged in. The first version
+// numbered same-model pads by their position among the present ones, which renumbers the survivors when an earlier pad
+// leaves: unplug player 1's pad and player 2's, still in its own joystick id, became the first of its model and took
+// slot 0. The ordinal is therefore given to a pad when it APPEARS and kept for as long as it is present:
+//   - a pad's identity is its model and an ordinal, the lowest one no other present pad of that model holds;
+//   - a pad that stays present keeps its ordinal, whatever leaves or arrives (so the second of two same-model pads is
+//     still the second after the first is unplugged, and PadSlots, which keys on the identity, does not move it);
+//   - a pad that goes and returns takes the lowest ordinal free at that moment, so it comes back as the identity it had
+//     if nobody took it meanwhile, and PadSlots gives it its slot back; two same-model pads that both leave and return in
+//     the other order swap, which a platform with no serial number cannot tell (the handoff lists it);
+//   - a pad of another model never shares an identity, a returning one comes back whatever joystick id it is listed under;
+//   - deterministic: the same lists give the same identities.
+// Pure, like PadSlots: the backend hands it the GUID string per joystick id, or null where there is no gamepad.
+class PadIdentities {
+public:
+    // GLFW_JOYSTICK_LAST + 1.
+    static constexpr int kMaxDevices = 16;
+
+    // `guids[i]` is the model of the gamepad listed under id i, or null for none. `identity[i]` is written for every id: a
+    // positive number for a present device and -1 for none.
+    void Update(const char* const (&guids)[kMaxDevices], int (&identity)[kMaxDevices]);
+
+private:
+    struct Entry {
+        bool present{false};
+        std::string guid;
+        int ordinal{0};
+    };
+    Entry m_entries[kMaxDevices];
 };
 
 } // namespace Supersonic
