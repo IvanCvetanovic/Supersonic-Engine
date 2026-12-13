@@ -37,6 +37,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__GLIBC__)
+#include <malloc.h>   // mallopt(M_PERTURB): see testADamagedOggCommentHeaderIsRefusedAndNeverCrashes
+#endif
+
 using namespace Supersonic;
 
 namespace {
@@ -3029,8 +3033,8 @@ static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
     // hands setup_malloc) left the count in place and the list null, and vorbis_deinit then walked the count's worth of null entries: a segmentation
     // fault on a damaged file (found by the decoders' fuzzing, in vendored stb_vorbis, and not fixed until this review pass; a SUPERSONIC PATCH now).
     // The cases below are the file's own bytes with that field rewritten, so they need nothing but the fixture the loop-tag cases use. On the unpatched
-    // library the first four END THE PROCESS; the last (a comment too long to allocate with entries behind it never given a value) is unpredictable
-    // there and is a clean refusal here.
+    // library the first four END THE PROCESS, and so do the last two on glibc (the allocator is told to fill what it hands out, so the entries behind a
+    // comment that could not be allocated are wild pointers on every run), where elsewhere they are unpredictable; here all are a clean refusal.
     const Bytes good = fixtureBytes(kLoopOgg);
     {
         AudioClip clip;
@@ -3052,6 +3056,11 @@ static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
         {"three comments, the first longer than anything can be allocated", 3u, true, 0x7FFFFFFFu},
         {"three comments, the first of a negative length", 3u, true, 0xFFFFFFF0u},
     };
+#if defined(__GLIBC__)
+    // Memory the allocator hands out is filled with a pattern, so that an entry of the comment list that nothing gave a value is a wild pointer on every run
+    // (a fresh process's heap is mostly zeros, which hides it: the pointer an unpatched decoder frees is then null and harmless). A no-op under a sanitizer.
+    mallopt(M_PERTURB, 0xA5);
+#endif
     for (const Case& c : cases) {
         AudioClip clip = aClipWithALoop();
         std::string error;
@@ -3060,6 +3069,9 @@ static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
         CHECK_MSG(!error.empty(), std::string(c.what) + " is refused with a reason");
         CHECK_MSG(isEmptyClip(clip), std::string(c.what) + " leaves the clip empty");
     }
+#if defined(__GLIBC__)
+    mallopt(M_PERTURB, 0);
+#endif
 }
 
 static void testVorbisLoopTagsAreParsedStrictly() {
