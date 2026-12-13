@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -4188,6 +4189,77 @@ void testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem() {
     }
 }
 
+// The ledger's fold of one fixed script of asks, at ten places along it, held to the numbers written below. THIS IS A PIN (S11 review, finding 10):
+// until it, nothing held the VALUE of a ledger hash anywhere (the replay checkpoints, kCanonical and the corpus all run with no ledger, which is the
+// point of the guard), so a change that moved what the fold hashes, or the order it hashes in, or the arithmetic of a tick, went unseen by every
+// gate. The script touches every command, a delay, an offset, a fade in, a pitch, a loop with points, a positional sound, a pause, a seek, a
+// stop with a fade, a group's fade, a sound that ends and is retired; every length is told, so no file and no decoder is read. The tick is 1/64
+// of a second, which is exact. A number that moves is a change to what a replay of a ledger-playing game hashes: re-pin it in the commit that
+// MEANS to, with the old and the new in UPGRADING.md, and read it on a second CPU and on MSVC (the owner's machines) before it is believed there.
+void testTheLedgersFoldOfAFixedScriptIsPinnedAtTenPlaces() {
+    rememberClip("generated:gold-long", 100000);
+    rememberClip("generated:gold-short", 3000, 44100);
+    AudioClipInfo::Remember("generated:gold-loop", AudioClipInfo::Info{10000, 48000, 1, 2000, 8000});
+    LedgerWorld w;
+    AudioLedger& l = w.ledger();
+    std::vector<uint64_t> at;
+    const auto mark = [&] { at.push_back(ledgerFold(w.registry)); };
+
+    mark();   // 0: a ledger nobody has asked anything of
+    AudioPlayParams a;
+    a.volume = 0.8f;
+    a.pitch = 1.25f;
+    a.startDelaySeconds = 0.1f;
+    a.startOffsetSeconds = 0.5f;
+    a.fadeInSeconds = 0.25f;
+    a.group = AudioGroups::Music;
+    const AudioHandle h1 = l.Play("generated:gold-long", a);
+    AudioPlayParams b;
+    b.loop = true;
+    b.volume = 0.6f;
+    const AudioHandle h2 = l.Play("generated:gold-loop", b);
+    const AudioHandle h3 = l.PlayAt("generated:gold-short", glm::vec3(1.5f, -2.0f, 3.25f), AudioPlayParams{});
+    mark();   // 1: three sounds asked for, no tick yet
+    w.tick(10);
+    mark();   // 2: the delay running out, the loop wrapping towards its end point
+    l.SetVolume(h1, 0.3f, 0.5f);
+    l.SetPitch(h2, 1.5f);
+    l.SetGroupVolume(AudioGroups::Music, 0.4f, 1.0f);
+    w.tick(20);
+    mark();   // 3: a fade, a pitch and a group's fade under way
+    l.Pause(h2, true);
+    l.Seek(h1, 0.75f);
+    w.tick(15);
+    mark();   // 4: one paused, one moved
+    l.Pause(h2, false);
+    l.Stop(h1, 0.5f);
+    w.tick(40);
+    mark();   // 5: a stop's fade ran out
+    w.tick(60);
+    mark();   // 6: the positional sound has ended and been retired
+    l.Stop(h2, 0.0f);
+    w.tick(1);
+    mark();   // 7: a stop with no fade, finished in this tick
+    w.tick(1);
+    mark();   // 8: and retired in the next: only the counter and the groups are left
+    l.SetGroupVolume(AudioGroups::Music, 1.0f, 0.0f);
+    w.tick(80);
+    mark();   // 9: the group is back at its default and the ledger is as a used one that holds nothing
+    (void)h3;
+
+    static const uint64_t kPinned[10] = {
+        0xae9ac3772f8ab9bfull, 0x20d11acb4ed1746aull, 0xd91a7b3f67472e22ull, 0xd9e685b67bf60981ull, 0xa27980bdf42afc53ull,
+        0x9993cab774e6f327ull, 0x48e7577d2f5400ceull, 0xd936121dc39e3d47ull, 0xc4cc71749088ac01ull, 0x241ee87ec16f85daull};
+    CHECK_EQ(at.size(), size_t{10});
+    for (size_t k = 0; k < at.size(); ++k) {
+        char note[80];
+        std::snprintf(note, sizeof(note), "place %zu of the script folds to 0x%016llx", k, static_cast<unsigned long long>(at[k]));
+        CHECK_MSG(at[k] == kPinned[k], note);
+    }
+    // The pin is over something: no two neighbouring places fold alike (a script that did nothing would pin ten equal numbers).
+    for (size_t k = 1; k < at.size(); ++k) CHECK_MSG(at[k] != at[k - 1], "neighbouring places of the script fold to different numbers");
+}
+
 void testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn() {
     // The sweep: the two `continue`s of Advance that end an entry's tick as it is finished (a stop with no fade; a stop whose fade has run out).
     // Without them the cursor of a sound that is over went on moving for one more tick, and the hash had it.
@@ -4870,6 +4942,7 @@ static void runTests() {
     testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks();
     testAPlayTheFullLedgerRefusedQueuesNothing();
     testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem();
+    testTheLedgersFoldOfAFixedScriptIsPinnedAtTenPlaces();
     testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn();
     testAFadeThatHasRunIsNotActiveAndIsNotFedTimeAfterIt();
     testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged();
