@@ -33,9 +33,13 @@ using AudioHandle = uint32_t;
 //     (elapsed += clipRate * pitch * dt for each unpaused entry past its start delay; a loop wraps by bounded repeated subtraction,
 //     never fmod), so the same commands on the same ticks give the same answers on every machine, with a device, a headless
 //     engine, a device with odd block sizes, or NO ENGINE AT ALL.
-//   - The clip's length comes from AudioClipInfo (core/AudioClipInfo.hpp), not from an engine. A file that cannot be decoded is
-//     ZERO frames: the entry is finished in the tick it starts, and the handle was still minted, so a missing file is the
-//     same answer on every run.
+//   - The clip's length comes from AudioClipInfo (core/AudioClipInfo.hpp), not from an engine, and a file is measured with the
+//     SAME decoder on every platform: an MP3 with dr_mp3 (AudioClip::LoadForLength), not with what plays it, which on Windows is
+//     Media Foundation and another length. (Were it measured by what plays, a recording made on Linux that played an MP3 through
+//     the ledger would diverge on Windows at the first checkpoint after the play.) A file that cannot be decoded is ZERO frames:
+//     the entry is finished in the tick it starts, and the handle was still minted, so a missing file is the same answer on every
+//     run of one machine. (What is NOT in the ledger's control is whether the file is readable when it is first asked: a game that
+//     must replay on machines that may differ in that Remembers its lengths, which is the same on all of them.)
 //   - WasFinished is a one-tick EDGE, like a button's wasPressed: true for exactly the tick after the one that finished the
 //     entry, and then the entry is retired.
 //

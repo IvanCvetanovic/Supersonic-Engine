@@ -213,9 +213,9 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
 
     // Only now is nothing reading the samples.
     audio.UnloadClip(path);
-    // The length the simulation's ledger knows for this name goes too, even when the engine never held the clip (a script's
-    // ledger voice can have asked for it first): the next ask looks at the file that changed.
-    AudioClipInfo::Forget(path);
+    // The length the simulation's ledger learnt from this FILE goes too, even when the engine never held the clip (a script's
+    // ledger voice can have asked for it first): the next ask looks at the file that changed. A length it was told (a clip a game made) stays.
+    AudioClipInfo::ForgetDecoded(path);
 
     size_t interrupted = 0;
     for (auto entity : registry.view<AudioSourceComponent>()) {

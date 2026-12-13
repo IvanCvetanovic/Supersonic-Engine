@@ -1063,8 +1063,10 @@ AudioStats AudioEngine::GetStats() const {
 }
 
 namespace {
-// What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds.
-void rememberLength(const std::string& name, const AudioClip& clip) {
+// What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds: TOLD for one a game made (AddClip,
+// which no file stands behind), and DECODED for one the engine read from a file (LoadClip), which the service forgets when the file is unloaded
+// or reloaded and which a name the game told it of never gives way to.
+void rememberLength(const std::string& name, const AudioClip& clip, bool decodedFromFile) {
     AudioClipInfo::Info info;
     info.frames = clip.frames();
     info.sampleRate = clip.sampleRate;
@@ -1073,7 +1075,8 @@ void rememberLength(const std::string& name, const AudioClip& clip) {
         info.loopStart = clip.loopStartFrame;
         info.loopEnd = clip.loopEndFrame;
     }
-    AudioClipInfo::Remember(name, info);
+    if (decodedFromFile) AudioClipInfo::RememberDecoded(name, info);
+    else AudioClipInfo::Remember(name, info);
 }
 } // namespace
 
@@ -1180,8 +1183,9 @@ bool AudioEngine::UnloadClip(const std::string& path) {
     // one a caller cannot stop).
     if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);
     m_clips.erase(clip);
-    // The length the ledger knows goes with it, a cached failure included: the next ask looks at the file again.
-    AudioClipInfo::Forget(path);
+    // The length the ledger knows of a FILE goes with it, a cached failure included: the next ask looks at the file again. A length it was TOLD
+    // (AddClip: a clip a game made, with no file behind it) stays: what the simulation sees of a name is not for a presentation-side unload to change.
+    AudioClipInfo::ForgetDecoded(path);
     return true;
 }
 
@@ -1198,12 +1202,12 @@ const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
         // holds silent, and one the cap took the place of that is fading out (which no id names any more).
         if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;
         existing->second = std::move(clip);
-        rememberLength(name, existing->second);
+        rememberLength(name, existing->second, false);
         return &existing->second;
     }
 
     auto [it, inserted] = m_clips.emplace(name, std::move(clip));
-    rememberLength(name, it->second);
+    rememberLength(name, it->second, false);
     return &it->second;
 }
 
@@ -1233,7 +1237,11 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
               << clip.durationSeconds() << "s)." << std::endl;
 
     auto [it, inserted] = m_clips.emplace(path, std::move(clip));
-    rememberLength(path, it->second);
+    // The length service is told what this decode measures only where it is what the ledger would measure (AudioClip::LoadForLength): an MP3 on
+    // Windows is decoded here by Media Foundation, whose clip is another length than dr_mp3's, and the ledger's must be the same on every machine.
+    // There the name is left to be measured the portable way on the first ask, and a stale answer for it (a cached failure) is dropped.
+    if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, true);
+    else AudioClipInfo::ForgetDecoded(path);
     return &it->second;
 }
 

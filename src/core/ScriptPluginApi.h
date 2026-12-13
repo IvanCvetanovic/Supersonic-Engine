@@ -1150,7 +1150,7 @@ typedef struct SupersonicScriptCharacter {
  *
  * THE RULE: a script may read this block and branch on it, and a replay still reproduces. `play` and `playAt` return a handle from the AUDIO LEDGER (core/AudioLedger.hpp): a plain counter that starts
  * at 1 and starts again at every scene load, entry to Play, rewind and recording or replay start, never a device's voice id. `isPlaying` and `wasFinished` are answered by that ledger from the
- * number of ticks that have gone by and the clip's length (a clip that cannot be read is ZERO frames: it finishes in the tick after it was started, the same on every machine), so they are the same
+ * number of ticks that have gone by and the clip's length (a clip that cannot be read is ZERO frames: it finishes in the tick after it was started, the same on every machine; an MP3 is measured with dr_mp3 on every platform, so its length is the same everywhere even where Windows plays it through Media Foundation and the voice ends a decoder delay earlier or later), so they are the same
  * on a machine with another sound card, another buffer size or none. WHAT YOU HEAR IS NOT WHAT THIS ANSWERS: the mixer is the truth for the ear and the ledger the truth for the simulation, and
  * they can differ by a device buffer (and by a world hold, which does not advance the ledger while the sound goes on). Do not time a branch to what you hear, and do not lip-sync to this.
  *

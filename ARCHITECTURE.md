@@ -5170,10 +5170,16 @@ on the first command and never at start-up, and answers from the tick clock and 
   of T, and a sound that ends is visible to scripts in T+1. The `dt` is the one the scripts are given, and a HELD tick (a world hold, `TimeControl`)
   does not advance the ledger, as it does not run the scripts or advance the world's seconds. A registry with no ledger is one lookup.
 - The clip's length is not the engine's to say. `AudioClipInfo` (`core/AudioClipInfo.hpp`) is a process-wide, mutex-guarded cache of three numbers a
-  name (`frames`, `sampleRate`, `channels`), filled by `AudioEngine::AddClip` and `LoadClip` (and emptied by `UnloadClip` and `AudioSystem::ReloadClip`),
-  by a game's own `Remember`, and on a miss by decoding the file through `AudioClip::Load` - the code playback uses, so the length is the voice's by
-  construction. A file that cannot be decoded is defined as ZERO frames, and the failure is cached: the entry is finished in the tick it starts,
-  a handle was still minted, and the answer is the same on every run and every machine (`Forget` makes the next ask look at the file again).
+  name (`frames`, `sampleRate`, `channels`), filled by `AudioEngine::AddClip` (TOLD: a clip a game made, which an unload or a reload of the engine's does not drop) and `LoadClip` (DECODED: dropped by `UnloadClip` and `AudioSystem::ReloadClip`, which look at the file again),
+  by a game's own `Remember`, and on a miss by decoding the file through `AudioClip::LoadForLength` - `AudioClip::Load`, the code playback uses, so the
+  length is the voice's by construction, **except that an MP3 is measured with dr_mp3 on every platform** (`AudioClip::LoadMp3Portable`): Windows plays
+  an MP3 through Media Foundation, whose clip is another length (528 samples fewer for a stream with no header, and a LAME header's Info frame played
+  as silence: 15600 frames against 13230 for the test fixture), and a ledger that measured what plays would answer differently there, so a recording made
+  on Linux would diverge on Windows at the first checkpoint after the play. On Windows the voice of an MP3 therefore ends a decoder delay (or the length of an
+  Info frame) away from the tick the ledger finishes it in: the two clocks, by design, until Windows also decodes with dr_mp3 (card step 8, not landed).
+  `AudioEngine::LoadClip` tells the service the length it decoded only where it is what would be measured (`AudioClip::LoadMatchesLoadForLength`). A file that
+  cannot be decoded is defined as ZERO frames, and the failure is cached: the entry is finished in the tick it starts,
+  a handle was still minted, and the answer is the same on every run of a machine whose file is as it was (`Forget` makes the next ask look at the file again).
   `AudioLedger::Warm(path)` pays for a first decode at a scene load and not in a tick; it cannot change an answer.
 - THE HASH. `StateHash::Compute` folds the ledger in a guarded block of its own, after the random service and before the registered contributors, only while
   `Active()` (a command has been issued since the last reset, or a group volume is off its default). It is NOT a registered contributor: a contributor
@@ -5183,8 +5189,8 @@ on the first command and never at start-up, and answers from the tick clock and 
   it: engine voice ids, mixer cursors, events, the device. A registry that never played through the ledger hashes exactly as before, which is why no
   `kCanonical`, replay checkpoint or corpus line moved. **A new readable value on the ledger must also be folded**: `FoldInto` is where, and the
   suite's every-field case fails for a field that is not.
-- RESETS (the counter back to 1, the entries dropped, the engine's voices stopped by the next `AudioSystem::Update`, a group gain the ledger set given
-  back): `PlayMode::Play`, a scene load (`SceneSerializer`, which `PlayMode::Stop` and the startup scene go through, beside `RandomService::ResetStreams`),
+- RESETS (the counter back to 1, the entries dropped, the engine's voices stopped AT ONCE when an engine is attached to the registry and by the next
+  `AudioSystem::Update` for one that was only handed to it, a group gain the ledger set given back to the gain the game had): `PlayMode::Play`, a scene load (`SceneSerializer`, which `PlayMode::Stop` and the startup scene go through, beside `RandomService::ResetStreams`),
   `RecordingSession::SetUp` and `TimeTravelDebugger::RestoreFrame` (a rewind undoes ticks, and the entries were made by them). A ledger that does not exist is
   not made by a reset. A loop a script forgot to stop does not outlive the scene.
 - THE ENGINE'S HALF is presentation, queued by the commands and drained once per frame by `AudioSystem::Update` (after the component pass, before the

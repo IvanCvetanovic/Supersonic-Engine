@@ -61,7 +61,23 @@ std::string extensionOf(const std::string& path) {
 // The whole of a file, for a decoder that reads from memory, refused the way LoadOgg and LoadMp3 refuse the same mistakes: a
 // file that is not there, one that is empty, and one too large for the decoders that count their input in an int.
 bool readWholeFile(const std::string& path, std::vector<uint8_t>& bytes, std::string& error) {
+#if defined(_WIN32)
+    // The engine's paths are UTF-8 (the Media Foundation path of LoadMp3 converts them the same way), and a narrow std::ifstream reads them in
+    // the ANSI code page: a file whose name is not ASCII was found by Media Foundation and not here. LoadMp3Portable reads through this on
+    // Windows too, now that the ledger measures an MP3 with dr_mp3 there (S11 review), so the sound the ledger could measure is the one that plays.
+    std::ifstream file;
+    const int wide = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    if (wide > 0) {
+        std::wstring wpath(static_cast<std::size_t>(wide), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath.data(), wide);
+        wpath.resize(static_cast<std::size_t>(wide - 1));   // drop the terminator
+        file.open(std::filesystem::path(wpath), std::ios::binary | std::ios::ate);
+    } else {
+        file.open(path, std::ios::binary | std::ios::ate);
+    }
+#else
     std::ifstream file(path, std::ios::binary | std::ios::ate);
+#endif
     if (!file.is_open()) {
         error = "cannot open " + path;
         return false;
@@ -396,47 +412,14 @@ bool FromVorbisTags(const std::vector<std::string>& comments, uint64_t frames, u
 
 } // namespace AudioLoopPoints
 
-bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& error) {
+bool AudioClip::LoadMp3Portable(const std::string& path, AudioClip& out, std::string& error) {
     out = AudioClip{};
 
-#if !defined(_WIN32)
-    // dr_mp3 (Mp3Decode.cpp) wherever Media Foundation is not. Windows keeps
-    // Media Foundation, below: it ships with the system, and what it decodes is
-    // what Windows games have always been given.
-    //
-    // The file is read whole and decoded from memory, as LoadOgg does, so the
-    // path is opened the way LoadWav and LoadOgg open it and the same mistakes
-    // read the same: a missing file, an empty one, one too large for the decoder
-    // to count. The decoder's own refusals say what was wrong with the bytes.
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        error = "cannot open " + path;
-        return false;
-    }
-
-    // tellg is -1 on a stream that cannot say where it is. Refused rather than
-    // truncated into a length that is not the file's.
-    const std::streamoff size = file.tellg();
-    if (size < 0) {
-        error = "cannot read the size of " + path;
-        return false;
-    }
-    if (size == 0) {
-        error = path + " is empty";
-        return false;
-    }
-    if (size > INT_MAX) {
-        error = path + " is too large to decode in one piece";
-        return false;
-    }
-
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!file) {
-        error = "read error on " + path;
-        return false;
-    }
+    // dr_mp3 (Mp3Decode.cpp), on every platform. The file is read whole and decoded from memory, as LoadOgg and LoadFlac do, so the path
+    // is opened the way they open it and the same mistakes read the same: a missing file, an empty one, one too large for the decoder to
+    // count. The decoder's own refusals say what was wrong with the bytes.
+    std::vector<uint8_t> bytes;
+    if (!readWholeFile(path, bytes, error)) return false;
 
     detail::Mp3Pcm decoded;
     std::string reason;
@@ -450,6 +433,27 @@ bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& er
     out.bitsPerSample = 16;
     out.pcm = std::move(decoded.pcm);
     return true;
+}
+
+bool AudioClip::LoadForLength(const std::string& path, AudioClip& out, std::string& error) {
+    if (extensionOf(path) == ".mp3") return LoadMp3Portable(path, out, error);
+    return Load(path, out, error);
+}
+
+bool AudioClip::LoadMatchesLoadForLength(const std::string& path) {
+#if defined(_WIN32)
+    return extensionOf(path) != ".mp3";   // Media Foundation plays an MP3 there, and its length is not the portable one
+#else
+    (void)path;
+    return true;
+#endif
+}
+
+bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& error) {
+#if !defined(_WIN32)
+    // dr_mp3 wherever Media Foundation is not. Windows keeps Media Foundation, below: it ships with the system, and what it decodes is
+    // what Windows games have always been given.
+    return LoadMp3Portable(path, out, error);
 #else
     using Microsoft::WRL::ComPtr;
 

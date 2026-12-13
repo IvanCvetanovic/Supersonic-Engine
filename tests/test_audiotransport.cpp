@@ -7,6 +7,7 @@
 // is exactly as long as the test says and a run is the same on every machine.
 
 #include "AudioFixtures.hpp"
+#include "Mp3Fixtures.hpp"
 #include "TestHarness.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioEngine.hpp"
@@ -1517,15 +1518,83 @@ void testTheEngineTeachesAndForgetsTheLengthOfWhatItHolds() {
     CHECK(engine.UnloadClip(file.string()));
     CHECK(!AudioClipInfo::Get(file.string(), info));
 
-    // ReloadClip forgets even a name the engine never held (a ledger voice can have asked for it first).
+    // ReloadClip forgets even a FILE the engine never held (a ledger voice can have asked for it first): the file changed, and the next ask looks at it.
     entt::registry registry;
+    const fs::path asked = scratchDir() / "asked-first.wav";
+    CHECK(writeWavFile(asked, sawClip(700)));
+    CHECK(AudioClipInfo::Get(asked.string(), info));
+    CHECK_EQ(info.frames, uint64_t{700});
+    CHECK(writeWavFile(asked, sawClip(900)));
+    AudioSystem::ReloadClip(registry, engine, asked.string());
+    CHECK(AudioClipInfo::Get(asked.string(), info));
+    CHECK_EQ(info.frames, uint64_t{900});
+    fs::remove(asked, ignored);
+
+    // What the game TOLD it does not go with an unload or a reload: the review of S11 (finding 2). A name a game made has no file to look at again, and
+    // the ledger reading it as zero frames after a presentation-side UnloadClip is a simulation that depends on what the frame did.
     AudioClipInfo::Remember("generated:only-told", AudioClipInfo::Info{10, 48000, 1});
-    CHECK(AudioClipInfo::Get("generated:only-told", info));
     AudioSystem::ReloadClip(registry, engine, "generated:only-told");
-    CHECK(!AudioClipInfo::Get("generated:only-told", info));
+    CHECK(AudioClipInfo::Get("generated:only-told", info));
+    CHECK_EQ(info.frames, uint64_t{10});
     AudioSystem::ReloadClip(registry, engine, "generated:added");
-    CHECK(!AudioClipInfo::Get("generated:added", info));
+    CHECK(AudioClipInfo::Get("generated:added", info));
+    CHECK_EQ(info.frames, uint64_t{2000});
 }
+
+void testWhatAGameTellsTheLengthServiceIsNotForgottenByAnUnloadOrAReload() {
+    // Review finding 2. A clip a game made (AudioEngine::AddClip: no file) is told to the length service, and a presentation-side UnloadClip or
+    // ReloadClip used to Forget it, so the NEXT ledger Play of that name read zero frames: a windowed run that unloaded and a run that never did (a
+    // headless one, one with no engine) answered differently for one recording. A length learnt from a FILE is still forgotten with the file.
+    AudioClipInfo::Clear();
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:boom", levelClip(8000, 48000));
+    {
+        LedgerWorld w;
+        const AudioHandle first = w.ledger().Play("generated:boom", AudioPlayParams{});
+        CHECK_EQ(w.ledger().Entries()[0].frames, uint64_t{48000});
+        CHECK(first != 0u);
+        CHECK(engine.UnloadClip("generated:boom"));
+        const AudioHandle second = w.ledger().Play("generated:boom", AudioPlayParams{});
+        CHECK(second != 0u);
+        CHECK_MSG(w.ledger().Entries()[1].frames == 48000u, "a clip the game made is the same length after the engine unloaded it");
+    }
+    {
+        entt::registry registry;
+        engine.AddClip("generated:boom", levelClip(8000, 48000));
+        AudioSystem::ReloadClip(registry, engine, "generated:boom");
+        AudioClipInfo::Info info;
+        CHECK_MSG(AudioClipInfo::Get("generated:boom", info) && info.frames == 48000u, "and after a reload");
+    }
+    {
+        // The game's own word is the law over what an engine decodes: a file the engine loads under a name the game told does not change its length.
+        const fs::path file = scratchDir() / "told-over-file.wav";
+        CHECK(writeWavFile(file, levelClip(1000, 3000)));
+        AudioClipInfo::Remember(file.string(), AudioClipInfo::Info{111, 48000, 1});
+        AudioEngine other(headlessOptions());
+        CHECK(other.LoadClip(file.string()) != nullptr);
+        AudioClipInfo::Info info;
+        CHECK(AudioClipInfo::Get(file.string(), info));
+        CHECK_MSG(info.frames == 111u, "a decode does not replace what the game told");
+        AudioClipInfo::Forget(file.string());
+        CHECK_MSG(AudioClipInfo::Get(file.string(), info) && info.frames == 3000u, "and an explicit Forget does, and the file is read");
+        // A decoded entry is replaced by the next decode, and forgotten by ForgetDecoded, and a failure is too.
+        AudioClipInfo::RememberDecoded(file.string(), AudioClipInfo::Info{222, 48000, 1});
+        CHECK(AudioClipInfo::Get(file.string(), info) && info.frames == 222u);
+        AudioClipInfo::ForgetDecoded(file.string());
+        CHECK_MSG(AudioClipInfo::Get(file.string(), info) && info.frames == 3000u, "ForgetDecoded drops what was decoded, so the file is read again");
+        std::error_code ignored;
+        fs::remove(file, ignored);
+        AudioClipInfo::ForgetDecoded(file.string());
+        CHECK(!AudioClipInfo::Get(file.string(), info));   // the file is gone: a failure, cached
+        CHECK(writeWavFile(file, levelClip(1000, 4000)));
+        CHECK_MSG(!AudioClipInfo::Get(file.string(), info), "a failure is cached until it is forgotten");
+        AudioClipInfo::ForgetDecoded(file.string());
+        CHECK_MSG(AudioClipInfo::Get(file.string(), info) && info.frames == 4000u, "and ForgetDecoded forgets a failure");
+        fs::remove(file, ignored);
+    }
+}
+
+
 
 void testHandlesAreACounterFromOneAndHandleZeroOrAnUnknownOneIsInert() {
     rememberClip("generated:len", 3000);
@@ -4547,6 +4616,85 @@ void testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne() {
     }
 }
 
+bool writeBytesFile(const fs::path& path, const uint8_t* bytes, size_t size) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(size));
+    return static_cast<bool>(out);
+}
+
+void testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt() {
+    // Review findings 1, 5 and 20. A clip's length is what the ledger's finish tick, its wasFinished edge and the state hash are made of, and the
+    // two MP3 decoders do not agree on it: Media Foundation (Windows) cuts 528 samples of a stream with no header and plays a LAME header's
+    // Info frame as silence (15600 frames against 13230 for kStereo44k, the card's own figure), dr_mp3 trims what the header says. A ledger
+    // that measured a file with what plays would answer differently on Windows from everywhere else, and a recording made on one would diverge
+    // on the other at the first checkpoint after the play. So a file is MEASURED with dr_mp3 on every platform.
+    AudioClipInfo::Clear();
+    const std::string file = (scratchDir() / "measured.mp3").string();
+    CHECK(writeBytesFile(file, Mp3Fixtures::kStereo44k, sizeof(Mp3Fixtures::kStereo44k)));
+
+    AudioClip portable;
+    std::string error;
+    CHECK_MSG(AudioClip::LoadMp3Portable(file, portable, error), error);
+    CHECK_EQ(portable.frames(), uint64_t{13230});   // the length that was encoded, which the LAME header's delay and padding make dr_mp3 trim to
+    CHECK_EQ(portable.sampleRate, 44100u);
+    CHECK_EQ(portable.channels, uint16_t{2});
+
+    AudioClip measured;
+    CHECK_MSG(AudioClip::LoadForLength(file, measured, error), error);
+    CHECK_MSG(measured.pcm == portable.pcm && measured.sampleRate == portable.sampleRate, "an MP3 is measured with the portable decode");
+
+    AudioClipInfo::Info info;
+    CHECK(AudioClipInfo::Get(file, info));
+    CHECK_MSG(info.frames == 13230u && info.sampleRate == 44100u && info.channels == 2,
+              "the length service reads an MP3 as dr_mp3 does, on every platform");
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play(file, AudioPlayParams{});
+        CHECK_EQ(w.ledger().Entries().size(), size_t{1});
+        if (!w.ledger().Entries().empty()) CHECK_EQ(w.ledger().Entries()[0].frames, uint64_t{13230});
+        // The tick the sound ends in is a function of those frames: 13230 frames at 44100 Hz is 0.3 s, 19.2 ticks of 1/64 s, so the 20th. (A clip of
+        // the 15600 frames Media Foundation makes of it would end in the 23rd.)
+        CHECK_EQ(w.ticksToFinish(h), 20);
+    }
+    {
+        // What the ENGINE decodes and holds does not move it: LoadClip tells the service only what agrees with the measure.
+        AudioClipInfo::Clear();
+        AudioEngine engine(headlessOptions());
+        CHECK(engine.LoadClip(file) != nullptr);
+        CHECK(AudioClipInfo::Get(file, info));
+        CHECK_MSG(info.frames == 13230u, "an engine that loaded the MP3 leaves the length the portable decode's");
+    }
+    // A file that is not an MP3 is read by Load, as it was, and the three agree for it.
+    {
+        const std::string wav = (scratchDir() / "measured.wav").string();
+        CHECK(writeWavFile(wav, levelClip(1000, 3000)));
+        AudioClip a, b;
+        CHECK(AudioClip::Load(wav, a, error) && AudioClip::LoadForLength(wav, b, error));
+        CHECK(a.pcm == b.pcm);
+        CHECK(AudioClip::LoadMatchesLoadForLength(wav));
+        std::error_code ignored;
+        fs::remove(wav, ignored);
+    }
+    // Off Windows what plays IS the portable decode, and says so; on Windows it is Media Foundation's and the two are told apart.
+#if defined(_WIN32)
+    CHECK_MSG(!AudioClip::LoadMatchesLoadForLength(file), "on Windows an MP3 is played by Media Foundation, which is not what is measured");
+    ::test::notChecked("this machine is Windows and this case was written on Linux: that Load's clip of the fixture differs from the measured 13230 frames (the card's figure is 15600) was not looked at here");
+#else
+    CHECK(AudioClip::LoadMatchesLoadForLength(file));
+    AudioClip loaded;
+    CHECK(AudioClip::Load(file, loaded, error));
+    CHECK_MSG(loaded.pcm == portable.pcm, "off Windows what plays is the portable decode, byte for byte");
+#endif
+    // A file that is not there is refused, as every loader refuses it, and measured as zero frames.
+    AudioClip none;
+    CHECK(!AudioClip::LoadMp3Portable((scratchDir() / "not-here.mp3").string(), none, error));
+    CHECK(none.pcm.empty());
+    CHECK_MSG(error.find("cannot open") != std::string::npos, error);
+    std::error_code ignored;
+    fs::remove(file, ignored);
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -4676,6 +4824,8 @@ static void runTests() {
     testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn();
     testAResetStopsTheLedgersVoicesAndGivesBackItsGroupsAtOnceNotAtTheNextFrame();
     testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne();
+    testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt();
+    testWhatAGameTellsTheLengthServiceIsNotForgottenByAnUnloadOrAReload();
 }
 
 TEST_MAIN("test_audiotransport", 1366)

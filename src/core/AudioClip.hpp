@@ -97,6 +97,23 @@ struct AudioClip {
     // they are does not.
     static bool LoadMp3(const std::string& path, AudioClip& out, std::string& error);
 
+    // Decodes an MP3 through dr_mp3 on EVERY platform, Windows included (S11 review): what LoadMp3 is off Windows, and the decode whose length
+    // is the same on every machine. LoadMp3 on Windows is Media Foundation, which cuts the first 528 samples of a stream with no header and plays a
+    // LAME header's Info frame as silence (see LoadMp3), so its clip is a different length from this one; the audio ledger, whose answers must be
+    // the same on every machine (core/AudioLedger.hpp), measures a clip with THIS and not with what plays (LoadForLength). A game that needs the
+    // same loop point on every platform decodes its MP3s here and hands the clip to AudioEngine::AddClip. The refusals are LoadMp3's off Windows
+    // (the 256 MiB cap included); the path is opened as the other loaders open theirs.
+    static bool LoadMp3Portable(const std::string& path, AudioClip& out, std::string& error);
+
+    // Load, except that an MP3 is decoded by LoadMp3Portable on every platform: how a file's LENGTH is read for the audio ledger
+    // (AudioClipInfo::Get), so that a clip is the same number of frames on every machine whatever plays it.
+    static bool LoadForLength(const std::string& path, AudioClip& out, std::string& error);
+
+    // Whether Load(path) makes the clip LoadForLength(path) would, which is to say whether what plays is what is measured: true for everything
+    // but an MP3 where LoadMp3 is Media Foundation (Windows). AudioEngine::LoadClip tells the length service the length of what it decoded only
+    // when this is true.
+    static bool LoadMatchesLoadForLength(const std::string& path);
+
     // Decodes an Ogg Vorbis file to interleaved 16-bit PCM.
     //
     // Through stb_vorbis rather than the platform, so unlike LoadMp3 on Windows
