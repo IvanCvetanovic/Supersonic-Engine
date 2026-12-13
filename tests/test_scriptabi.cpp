@@ -31,6 +31,7 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/PlayMode.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
@@ -2912,6 +2913,67 @@ static void testTheWidgetsBlocksChangeIsTheTicksAndNeverTheScriptsOwnWrite() {
     CHECK_EQ(changed(ScriptEngine::TokenOf(registry, plain)), 0);
 }
 
+// What a script writes with setNavigation and setUiScale lives in the registry's context (UINavigationSettings, UIScaleSettings): in no scene and in no snapshot, so Stop's
+// restore of the scene left it where the play session put it, and the editor, and the next Play, started from the last run's navigation and scale.
+static void testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay() {
+    entt::registry registry;
+    registry.emplace<TransformComponent>(registry.create());   // something to snapshot
+
+    // A game that made neither: whatever the script made in Play is gone at Stop, and the registry has no settings again.
+    PlayMode bare;
+    CHECK(bare.Play(registry).ok);
+    {
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        blocks.widgets.setNavigation(blocks.widgets.opaque, 1);
+        blocks.widgets.setUiScale(blocks.widgets.opaque, 1.75f);
+    }
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() != nullptr && registry.ctx().find<UICanvas::UIScaleSettings>() != nullptr, "the premise: the script made both");
+    CHECK(bare.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() == nullptr && registry.ctx().find<UICanvas::UIScaleSettings>() == nullptr,
+              "Stop leaves no navigation and no scale settings where the game had none");
+
+    // A game that had its own (a reference size, wrap, a ring colour): a script's writes are undone and nothing else is.
+    {
+        UICanvas::UIScaleSettings scale;
+        scale.mode = UICanvas::UIScaleSettings::Mode::Shrink;
+        scale.referenceHeight = 720.0f;
+        scale.userScale = 1.25f;
+        registry.ctx().insert_or_assign(scale);
+        UICanvas::UINavigationSettings navigation;
+        navigation.enabled = false;
+        navigation.wrap = true;
+        navigation.ringThickness = 5.0f;
+        registry.ctx().insert_or_assign(navigation);
+    }
+    PlayMode game;
+    CHECK(game.Play(registry).ok);
+    {
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        blocks.widgets.setNavigation(blocks.widgets.opaque, 1);
+        blocks.widgets.setUiScale(blocks.widgets.opaque, 2.0f);
+        // A pause and a resume in between are not a Stop.
+        game.Pause();
+        game.Play(registry);
+        CHECK_EQ(blocks.widgets.uiScale(blocks.widgets.opaque), 2.0f);
+    }
+    CHECK(game.Stop(registry).ok);
+    const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+    const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+    CHECK_MSG(navigation != nullptr && !navigation->enabled && navigation->wrap && navigation->ringThickness == 5.0f, "Stop gives back the navigation settings the game had before Play");
+    CHECK_MSG(scale != nullptr && scale->userScale == 1.25f && scale->mode == UICanvas::UIScaleSettings::Mode::Shrink && scale->referenceHeight == 720.0f,
+              "and the scale settings, the game's own fields included");
+
+    // Settings changed while NOT playing are the editor's and survive a Stop that was never preceded by a Play.
+    registry.ctx().get<UICanvas::UIScaleSettings>().userScale = 1.5f;
+    CHECK(game.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().get<UICanvas::UIScaleSettings>().userScale == 1.5f, "a Stop in edit mode changes nothing");
+    // And each Play takes its own copy, not the first one's.
+    CHECK(game.Play(registry).ok);
+    registry.ctx().get<UICanvas::UIScaleSettings>().userScale = 3.0f;
+    CHECK(game.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().get<UICanvas::UIScaleSettings>().userScale == 1.5f, "each Play takes its own copy: the one of the second session is 1.5, not the first's 1.25");
+}
+
 static void testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn() {
     entt::registry registry;
     const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
@@ -3318,6 +3380,7 @@ static void runTests() {
     testTheWidgetsBlockReadsAndWritesATogglesValue();
     testTheWidgetsBlocksChangeIsTheTicksAndNeverTheScriptsOwnWrite();
     testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn();
+    testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay();
     testTheUiScaleOfTheWidgetsBlockIsTheSettingsUserScale();
     testTheWidgetsBlockRefusesATokenThatNamesNothing();
     testTheWidgetsBlockToleratesAnOpaqueOfNull();
@@ -3338,4 +3401,4 @@ static void runTests() {
     testShapeCastThroughTheScriptAbi();
 }
 
-TEST_MAIN("test_scriptabi", 924)
+TEST_MAIN("test_scriptabi", 938)

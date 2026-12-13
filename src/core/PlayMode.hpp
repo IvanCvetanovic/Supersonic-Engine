@@ -1,10 +1,12 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include <entt/entt.hpp>
 
 #include "core/SceneSerializer.hpp"
+#include "core/UICanvas.hpp"
 
 namespace Supersonic {
 
@@ -46,6 +48,10 @@ public:
 private:
     State m_state{State::Edit};
     std::string m_snapshot;
+    // What a script may write that is in no scene and so in no snapshot (S14): the navigation switch and the player's UI scale, kept in the registry's context. Play takes
+    // a copy (or notes that there was none) and Stop puts it back, so a play session ends with the settings it began with, as it ends with the scene it began with.
+    std::optional<UICanvas::UINavigationSettings> m_navigationBefore;
+    std::optional<UICanvas::UIScaleSettings> m_scaleBefore;
     bool m_singleStepRequested{false};
 };
 
