@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -529,7 +529,7 @@
+ 
+     // The registry-side writer the pointer's click and a navigation accept use, so a radio group unchecks its others here too; with the change NOT latched: a script is
+     // not told about its own write, one tick later, as if the player had made it.
+-    UIInput::SetToggleChecked(*registry, entity, checked != 0, false);
++    if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->checked = checked != 0;
+ }
+ 
+ float scriptWidgetsGetValue(void* opaque, SupersonicEntity entityId) {

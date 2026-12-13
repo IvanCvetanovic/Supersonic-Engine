@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -609,7 +609,7 @@
+ 
+     UICanvas::UIPointer pointer;
+     pointer.position = pointerPosition;
+-    pointer.down = pointerDown;
++    pointer.down = pointerDown && false;
+     // Active only while the window says the pointer is over the game, and the cursor is a cursor at all. The rectangle is the one the frame before published.
+     pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree;
+     const UIRect rect = viewport != nullptr ? viewport->rect : UIRect{};

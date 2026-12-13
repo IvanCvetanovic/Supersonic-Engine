@@ -1,0 +1,12 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1770,9 +1770,6 @@
+         // This lowers ViewportInfo::pointerOverGame while the UI owns the pointer (a press on, or a drag that began on, a button, field or blocking panel) and is
+         // overwritten by the next BuildUI publication and re-decided by the next frame's pass. The pointer is the ENGINE's snapshot (it is what a recording keeps),
+         // never ImGui's. A scene with nothing interactive lays nothing out.
+-        UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),
+-                                      Input::IsMouseButtonDown(MouseButton::Left),
+-                                      Input::EffectiveCursorMode() != CursorMode::Locked);
+ 
+         const ImGuiIO& io = ImGui::GetIO();
+ 

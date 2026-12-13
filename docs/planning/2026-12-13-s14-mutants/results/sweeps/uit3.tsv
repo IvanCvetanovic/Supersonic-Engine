@@ -1,0 +1,3 @@
+# uit3 src/core/UIInput.cpp lines 0-0: 2 candidate statements; suites test_uiinput,test_uinav,test_replay
+uit3:586	KILLED	test_uiinput	if (!entries[index].checked) return false; | unchecking a radio that is not checked changes nothing and says so | 50s
+uit3:772	KILLED	test_uiinput	slider.changedThisTick = false; | and so does a slider the file does not name, whatever the live pointer queued or latched for it | 7s

@@ -9,6 +9,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <unordered_map>
 
@@ -32,9 +34,9 @@ constexpr const char* kMagic = "SUPERSONICREPLAY";
 // with nothing in it that needs 3 is version 2, byte for byte as it always was, so a
 // session recorded against a registry with no ids neither changes its file nor loses its
 // older readers. What needs 3 today: a click key that is an id, a `seed` line (the run
-// seed a game claimed, RandomService::ClaimRunSeed), and a `pads` segment (S12: which pad slots
+// seed a game claimed, RandomService::ClaimRunSeed), a `pads` segment (S12: which pad slots
 // were connected, written only by a run in which one was, so a recording made with no pad is
-// the file it always was). Every later key a version 3 grammar gains
+// the file it always was) and a `uiv` segment (a toggle's or a slider's value on a tick, S14: only a recording that holds one is version 3). Every later key a version 3 grammar gains
 // joins this list, and the number is the newest the reader knows. Anything newer than that is
 // refused. A `seed` line in a version 1 or 2 file is refused too, with its line number: the
 // file claims a grammar that has no such line, and reading it would let a hand-edited file
@@ -59,6 +61,7 @@ int versionNeededBy(const InputRecording& recording) {
             if (!isIndexKey(key)) needed = std::max(needed, 3);
         }
         if (tick.padMask != 0) needed = std::max(needed, 3);
+        if (!tick.uiValues.empty()) needed = std::max(needed, 3);
     }
     return needed;
 }
@@ -267,6 +270,14 @@ void collectNames(const InputRecording& recording, std::vector<std::string>& act
     }
 }
 
+// A widget as the file names it: the kind (0 a toggle, 1 a slider) and its key. An ordered map by this pair is the canonical order a tick's values are kept in: toggles first,
+// then sliders, each by ascending key.
+using WidgetName = std::pair<int, uint64_t>;
+
+std::string widgetEntryPrefix(const WidgetName& name) {
+    return std::string(name.first == 0 ? "t" : "s") + std::to_string(name.second) + '=';
+}
+
 } // namespace
 
 void InputRecording::CaptureRunSeed(const entt::registry& registry) {
@@ -323,6 +334,8 @@ std::string InputRecording::Write(const InputRecording& recording) {
     uint32_t previousPointerY = 0;
     std::string previousViewport = "-";
     uint32_t previousPads = 0;
+    // The widget levels last written, by (kind, key): what a `uiv` entry is a delta against. A widget that is not here is NEW to the reader, and is written in full.
+    std::map<WidgetName, uint32_t> previousWidgets;
     bool first = true;
 
     for (size_t i = 0; i < recording.ticks.size(); ++i) {
@@ -377,6 +390,42 @@ std::string InputRecording::Write(const InputRecording& recording) {
                 for (uint64_t& key : clicked) key &= ~UIInput::kIndexKeyFlag;
             }
             line << " click " << joinList(clicked);
+        }
+
+        // THE WIDGET VALUES, as levels with an explicit edge (S14, stage 3). A toggle's or a slider's level is written when it is not the one last written for it (or the widget
+        // is new, which on the first tick is all of them), and the trailing '*' is the tick's EDGE, written whenever the tick owns one even if the level did not move: a value that
+        // went away and came back between two ticks changed and its level did not. A level that moved with no edge (while nothing ticked) is written without one. A widget that
+        // was written and is not in this tick's list is written as gone ('-'), so the reader's carried level does not outlive it. The order is the canonical one whatever order the
+        // list came in.
+        {
+            std::map<WidgetName, std::pair<uint32_t, bool>> now;
+            for (const Input::UiValue& value : tick.uiValues) {
+                now[WidgetName{value.slider ? 1 : 0, value.key}] = {value.bits, value.changed};
+            }
+            std::map<WidgetName, std::string> entries;
+            for (const auto& [name, state] : now) {
+                const auto seen = previousWidgets.find(name);
+                if (seen != previousWidgets.end() && seen->second == state.first && !state.second) continue;
+                entries[name] = widgetEntryPrefix(name) + hex(state.first, 8) + (state.second ? "*" : "");
+                previousWidgets[name] = state.first;
+            }
+            for (auto it = previousWidgets.begin(); it != previousWidgets.end();) {
+                if (now.find(it->first) != now.end()) {
+                    ++it;
+                    continue;
+                }
+                entries[it->first] = widgetEntryPrefix(it->first) + "-";
+                it = previousWidgets.erase(it);
+            }
+            if (!entries.empty()) {
+                line << " uiv ";
+                bool firstEntry = true;
+                for (const auto& [name, text] : entries) {
+                    if (!firstEntry) line << ',';
+                    line << text;
+                    firstEntry = false;
+                }
+            }
         }
 
         // BITS, not value, for the test that decides whether to write it at
@@ -492,7 +541,7 @@ std::string InputRecording::Write(const InputRecording& recording) {
     return out.str();
 }
 
-InputRecording InputRecording::Parse(const std::string& text, const std::string& source) {
+InputRecording InputRecording::Parse(const std::string& text, const std::string& source, uint64_t maxWidgetLevels) {
     InputRecording recording;
 
     auto fail = [&recording, &source](size_t line, const std::string& what) {
@@ -530,6 +579,8 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     glm::vec2 currentViewportSize{0.0f};
     bool currentPointerOverGame = false;
     uint32_t currentPads = 0;
+    // The widget levels carried between tick lines, by (kind, key).
+    std::map<WidgetName, uint32_t> currentWidgets;
 
     struct PendingTick {
         uint64_t index{0};
@@ -547,6 +598,17 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         glm::vec2 viewportSize{0.0f};
         bool pointerOverGame{false};
         uint32_t pads{0};
+        // What this line did to the carried widget levels, in the order it did it (a level written, or taken away), the ones it gave an edge to (edges do not carry), and how
+        // many levels stand AFTER it. NOT a copy of the whole map: a file that names two thousand widgets and then has twenty thousand lines of something else held forty
+        // million map nodes before the budget could be looked at. The materialising loop applies the writes to the one map it carries.
+        struct WidgetWrite {
+            WidgetName name;
+            bool gone;
+            uint32_t bits;
+        };
+        std::vector<WidgetWrite> widgetWrites;
+        std::set<WidgetName> widgetEdges;
+        uint64_t widgetCount{0};
     };
     std::vector<PendingTick> pending;
     uint64_t previousTickIndex = 0;
@@ -606,6 +668,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
 
             PendingTick entry;
             entry.index = tickIndex;
+            bool sawWidgets = false;
 
             std::string segment;
             while (line >> segment) {
@@ -751,6 +814,70 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                                                         floatFrom(static_cast<uint32_t>(bits[3])));
                         currentPointerOverGame = fields[4] == "1";
                     }
+                } else if (segment == "uiv") {
+                    // Widget values: "t12=00000001*,s12=3f000000,t9=-" - a kind letter, the widget's key in decimal, '=', the level in hex, an optional '*' for the tick's edge,
+                    // or '-' for a widget that is gone. Version 3 only, gated on what the FILE declared, as `seed` is.
+                    if (fileVersion < 3) {
+                        return fail(lineNumber, "a 'uiv' segment belongs to version 3 and this file says version " +
+                                                    std::to_string(fileVersion));
+                    }
+                    if (sawWidgets) return fail(lineNumber, "a second 'uiv' segment on one tick line");
+                    sawWidgets = true;
+
+                    std::set<WidgetName> named;
+                    size_t start = 0;
+                    while (start <= value.size()) {
+                        const size_t comma = value.find(',', start);
+                        const std::string piece = value.substr(
+                            start, comma == std::string::npos ? std::string::npos : comma - start);
+                        start = comma == std::string::npos ? value.size() + 1 : comma + 1;
+
+                        const size_t equals = piece.find('=');
+                        if (equals == std::string::npos || equals == 0 || equals + 1 == piece.size()) {
+                            return fail(lineNumber, "'" + piece + "' is not a widget value");
+                        }
+                        const std::string who = piece.substr(0, equals);
+                        std::string what = piece.substr(equals + 1);
+
+                        if (who[0] != 't' && who[0] != 's') {
+                            return fail(lineNumber, "'" + piece + "' does not name a toggle (t) or a slider (s)");
+                        }
+                        const int kind = who[0] == 's' ? 1 : 0;
+                        uint64_t key = 0;
+                        if (!parseIndex(who.substr(1), key) ||
+                            !(isIndexKey(key) || (key != 0 && key <= EntityIds::kMax))) {
+                            return fail(lineNumber, "'" + who.substr(1) + "' is neither an entity id nor a button index key");
+                        }
+                        const WidgetName name{kind, key};
+                        if (!named.insert(name).second) {
+                            return fail(lineNumber, "'" + who + "' is named twice in one tick");
+                        }
+
+                        if (what == "-" || what == "-*") {
+                            if (what == "-*") return fail(lineNumber, "'" + piece + "': a widget that is gone has no edge");
+                            if (currentWidgets.erase(name) == 0) {
+                                return fail(lineNumber, "'" + piece + "': that widget never had a value to take away");
+                            }
+                            entry.widgetWrites.push_back({name, true, 0u});
+                            continue;
+                        }
+
+                        bool edge = false;
+                        if (what.back() == '*') {
+                            edge = true;
+                            what.pop_back();
+                        }
+                        uint64_t bits = 0;
+                        if (!parseHex(what, 8, bits)) {
+                            return fail(lineNumber, "'" + piece + "' is not a widget value");
+                        }
+                        if (kind == 0 && bits > 1) {
+                            return fail(lineNumber, "'" + piece + "': a toggle's level is 0 or 1");
+                        }
+                        currentWidgets[name] = static_cast<uint32_t>(bits);
+                        entry.widgetWrites.push_back({name, false, static_cast<uint32_t>(bits)});
+                        if (edge) entry.widgetEdges.insert(name);
+                    }
                 } else if (segment == "touch") {
                     if (!parseContacts(value, entry.contacts)) {
                         return fail(lineNumber, "'" + value + "' is not a list of contacts");
@@ -782,6 +909,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             entry.viewportSize = currentViewportSize;
             entry.pointerOverGame = currentPointerOverGame;
             entry.pads = currentPads;
+            entry.widgetCount = currentWidgets.size();
             pending.push_back(std::move(entry));
             continue;
         }
@@ -902,6 +1030,20 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         }
     }
 
+    // THE BUDGET OF WIDGET LEVELS, before anything is built. A level is carried into every tick after the line that wrote it, so the tick array below holds one UiValue per
+    // widget per tick and the file names the widgets and declares the ticks, each for a few bytes: two thousand widgets over the four million ticks the cap above allows were
+    // a hundred and thirty gigabytes of a sixty-kilobyte file. What a line carries lasts until the next line (or the end), and the sum cannot overflow: it is at most the
+    // widgets a file can name times the ticks it can declare.
+    uint64_t widgetLevels = 0;
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const uint64_t until = i + 1 < pending.size() ? pending[i + 1].index : declaredTicks;
+        widgetLevels += pending[i].widgetCount * (until - pending[i].index);
+    }
+    if (widgetLevels > maxWidgetLevels) {
+        return fail(lineNumber, "the widgets this file names are carried into " + std::to_string(widgetLevels) + " (widget, tick) levels, which is more than the " +
+                                    std::to_string(maxWidgetLevels) + " this reads - it asks for more memory than a session this long could have used");
+    }
+
     // Materialise. Levels carry forward across the ticks that wrote no line;
     // edges do not, which is what stops one keypress becoming a hundred.
     recording.ticks.assign(static_cast<size_t>(declaredTicks), Input::TickInput{});
@@ -914,6 +1056,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     glm::vec2 viewportSize{0.0f};
     bool pointerOverGame = false;
     uint32_t pads = 0;
+    std::map<WidgetName, uint32_t> widgets;
     size_t next = 0;
 
     for (uint64_t index = 0; index < declaredTicks; ++index) {
@@ -928,6 +1071,10 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             viewportSize = line->viewportSize;
             pointerOverGame = line->pointerOverGame;
             pads = line->pads;
+            for (const PendingTick::WidgetWrite& write : line->widgetWrites) {
+                if (write.gone) widgets.erase(write.name);
+                else widgets[write.name] = write.bits;
+            }
             ++next;
         }
 
@@ -943,6 +1090,17 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         tick.viewportSize = viewportSize;
         tick.pointerOverGame = pointerOverGame;
         tick.padMask = pads;
+
+        // The widget levels carry like the pointer's; the edge belongs to the tick that wrote it, as a click does.
+        tick.uiValues.reserve(widgets.size());
+        for (const auto& [name, bits] : widgets) {
+            Input::UiValue value;
+            value.key = name.second;
+            value.bits = bits;
+            value.slider = name.first == 1;
+            value.changed = line != nullptr && line->widgetEdges.count(name) != 0;
+            tick.uiValues.push_back(value);
+        }
 
         tick.axes.reserve(axes.size());
         for (size_t axisIdx = 0; axisIdx < axisNames.size(); ++axisIdx) {

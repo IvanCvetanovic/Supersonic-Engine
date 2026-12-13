@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -305,7 +305,6 @@
+             const bool assertsWere = io.ConfigErrorRecoveryEnableAssert;
+             const bool logWas = io.ConfigErrorRecoveryEnableDebugLog;
+             io.ConfigErrorRecoveryEnableAssert = false;
+-            io.ConfigErrorRecoveryEnableDebugLog = false;
+             ImFont* added = io.Fonts->AddFontFromMemoryTTF(memory, static_cast<int>(bytes.size()), 0.0f, &config);
+             io.ConfigErrorRecoveryEnableAssert = assertsWere;
+             io.ConfigErrorRecoveryEnableDebugLog = logWas;

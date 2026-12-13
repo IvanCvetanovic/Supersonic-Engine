@@ -1,12 +1,16 @@
 #include "renderer/UIImageStore.hpp"
 
+#include "core/AssetDatabase.hpp"
 #include "core/Log.hpp"
+#include "core/UIImageFiles.hpp"
+#include "renderer/TextureRegistry.hpp"
 #include "renderer/VulkanBuffer.hpp"
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/VulkanHandle.hpp"
 
 #include "backends/imgui_impl_vulkan.h"
 
+#include <iterator>
 #include <memory>
 
 namespace Supersonic {
@@ -63,6 +67,61 @@ uint64_t UIImageStore::Create(const uint8_t* pixels, uint32_t width, uint32_t he
     return handle;
 }
 
+UIImageStore::PathImage UIImageStore::Acquire(const std::string& path) {
+    const std::string key = AssetDatabase::NormalisePath(path);   // "" and "./" are the same nothing: not even a failure to remember
+    if (key.empty()) return PathImage{};
+    if (const auto it = m_paths.find(key); it != m_paths.end()) return it->second;
+
+    // Whatever happens next, the answer is cached under the key: a failure is a zero handle, so it is not decoded again every frame.
+    PathImage answer;
+    UIImageFiles::Decoded decoded;
+    std::string reason;
+    if (!UIImageFiles::Load(key, decoded, &reason)) {
+        SUPERSONIC_LOG_ERROR("UIImageStore") << "Could not load the UI image '" << key << "': " << reason << " - it draws nothing." << std::endl;
+    } else {
+        const uint32_t maxDimension = m_device.GetPhysicalDevice().getProperties().limits.maxImageDimension2D;
+        if (!TextureRegistry::FitsTheDevice(decoded.width, decoded.height, maxDimension)) {
+            SUPERSONIC_LOG_ERROR("UIImageStore") << "The UI image '" << key << "' is " << decoded.width << "x" << decoded.height << ", larger than the " << maxDimension
+                                                 << " this device can make an image of - it draws nothing." << std::endl;
+        } else {
+            const uint64_t handle = Create(decoded.rgba.data(), decoded.width, decoded.height);
+            if (handle != 0) {
+                answer = PathImage{handle, decoded.width, decoded.height, decoded.nearest};
+                if (decoded.nearest) {
+                    SUPERSONIC_LOG_INFO("UIImageStore") << key << ": nearest filtering, as its .meta asks." << std::endl;
+                }
+            }
+        }
+    }
+    m_paths.emplace(key, answer);
+    return answer;
+}
+
+glm::vec2 UIImageStore::SizeOf(const std::string& path) {
+    const PathImage image = Acquire(path);
+    return glm::vec2(static_cast<float>(image.width), static_cast<float>(image.height));
+}
+
+bool UIImageStore::Invalidate(const std::string& path) {
+    const auto it = m_paths.find(AssetDatabase::NormalisePath(path));
+    if (it == m_paths.end()) return false;
+    const uint64_t handle = it->second.handle;
+    m_paths.erase(it);
+    if (handle != 0) Destroy(handle);   // deferred on the device, so a frame still in flight may name it
+    return true;
+}
+
+bool UIImageStore::HasPath(const std::string& path) const {
+    return m_paths.find(AssetDatabase::NormalisePath(path)) != m_paths.end();
+}
+
+UIImageResolver UIImageStore::Resolver() {
+    return [this](const std::string& path) {
+        const PathImage image = Acquire(path);
+        return UIImageInfo{image.handle, glm::vec2(static_cast<float>(image.width), static_cast<float>(image.height)), image.nearest};
+    };
+}
+
 bool UIImageStore::Update(uint64_t handle, const uint8_t* pixels, uint32_t width,
                           uint32_t height) {
     const auto it = m_images.find(handle);
@@ -97,6 +156,11 @@ bool UIImageStore::Update(uint64_t handle, const uint8_t* pixels, uint32_t width
 void UIImageStore::Destroy(uint64_t handle) {
     const auto it = m_images.find(handle);
     if (it == m_images.end()) return;
+
+    // A path whose image this was must not keep answering with a handle that is gone: the next Acquire reads the file again.
+    for (auto path = m_paths.begin(); path != m_paths.end();) {
+        path = path->second.handle == handle ? m_paths.erase(path) : std::next(path);
+    }
 
     // Out of the store now - Has() and Count() say it is gone, which is the
     // leak-finding the header promises - and off the device once no frame in

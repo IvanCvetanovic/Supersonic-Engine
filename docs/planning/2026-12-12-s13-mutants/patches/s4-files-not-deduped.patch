@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -249,7 +249,7 @@
+         const auto found = faces().find(name);
+         if (found == faces().end()) continue;
+         for (const std::string& file : found->second.files) {
+-            if (seen.insert(file).second) files.push_back(file);
++            files.push_back(file);
+         }
+     }
+     return files;

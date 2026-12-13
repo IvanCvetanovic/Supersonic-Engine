@@ -1,0 +1,11 @@
+--- a/src/core/ScriptPluginApi.h
++++ b/src/core/ScriptPluginApi.h
+@@ -942,7 +942,7 @@
+ #define SUPERSONIC_EVENT_USER 0              /* a script (or a native layer) emitted it */
+ #define SUPERSONIC_EVENT_ENTITY_DESTROYED 1  /* source: the entity a SCRIPT destroyed, which no longer exists */
+ #define SUPERSONIC_EVENT_SCENE_LOADED 2      /* the first tick after a scene was loaded or restored; no entity */
+-#define SUPERSONIC_EVENT_UI_VALUE_CHANGED 3  /* (14.11, provisional) source: the toggle or slider whose value changed, as of the tick before; value[0] is the new
++#define SUPERSONIC_EVENT_UI_VALUE_CHANGED 4  /* (14.11, provisional) source: the toggle or slider whose value changed, as of the tick before; value[0] is the new
+                                                 value (a toggle's 1 or 0, a slider's number), value[1] 0 for a toggle and 1 for a slider; no target. The tick AFTER the
+                                                 change, like every event. The tick that took the change also reports it through widgets->wasChanged. */
+ 

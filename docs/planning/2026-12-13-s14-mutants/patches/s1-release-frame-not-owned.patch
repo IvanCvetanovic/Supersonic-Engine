@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -347,7 +347,7 @@
+         owner.pressedOnUI = false;
+     }
+ 
+-    owner.owned = (pointer.down || wasDown) ? owner.pressedOnUI : blocks;
++    owner.owned = pointer.down ? owner.pressedOnUI : blocks;
+ 
+     // THE FOLD. What a tick reads is ViewportInfo::pointerOverGame, which BuildUI of the frame before published as true, and which a replay overwrites from the
+     // recording. Only ever lowered: this never makes a pointer the game's that the window said was not.

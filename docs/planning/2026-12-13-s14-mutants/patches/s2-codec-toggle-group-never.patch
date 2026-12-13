@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -695,7 +695,7 @@
+         out << indent << "  \"FontSize\": " << jsonSafe(toggle->fontSize, "UIToggle") << ",\n";
+         if (!toggle->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(toggle->font) << "\",\n";
+         out << indent << "  \"Checked\": " << (toggle->checked ? "true" : "false") << ",\n";
+-        if (toggle->group != 0) out << indent << "  \"Group\": " << toggle->group << ",\n";
++
+         out << indent << "  \"BoxColor\": [" << jsonSafe(toggle->boxColor.x, "UIToggle") << ", " << jsonSafe(toggle->boxColor.y, "UIToggle") << ", " << jsonSafe(toggle->boxColor.z, "UIToggle") << ", " << jsonSafe(toggle->boxColor.w, "UIToggle") << "],\n";
+         out << indent << "  \"HoverColor\": [" << jsonSafe(toggle->hoverColor.x, "UIToggle") << ", " << jsonSafe(toggle->hoverColor.y, "UIToggle") << ", " << jsonSafe(toggle->hoverColor.z, "UIToggle") << ", " << jsonSafe(toggle->hoverColor.w, "UIToggle") << "],\n";
+         out << indent << "  \"PressColor\": [" << jsonSafe(toggle->pressColor.x, "UIToggle") << ", " << jsonSafe(toggle->pressColor.y, "UIToggle") << ", " << jsonSafe(toggle->pressColor.z, "UIToggle") << ", " << jsonSafe(toggle->pressColor.w, "UIToggle") << "],\n";

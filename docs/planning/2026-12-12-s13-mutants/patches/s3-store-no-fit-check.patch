@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -81,7 +81,7 @@
+         SUPERSONIC_LOG_ERROR("UIImageStore") << "Could not load the UI image '" << key << "': " << reason << " - it draws nothing." << std::endl;
+     } else {
+         const uint32_t maxDimension = m_device.GetPhysicalDevice().getProperties().limits.maxImageDimension2D;
+-        if (!TextureRegistry::FitsTheDevice(decoded.width, decoded.height, maxDimension)) {
++        if (false) {
+             SUPERSONIC_LOG_ERROR("UIImageStore") << "The UI image '" << key << "' is " << decoded.width << "x" << decoded.height << ", larger than the " << maxDimension
+                                                  << " this device can make an image of - it draws nothing." << std::endl;
+         } else {

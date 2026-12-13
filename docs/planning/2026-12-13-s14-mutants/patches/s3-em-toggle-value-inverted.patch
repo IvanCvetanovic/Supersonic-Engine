@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -671,7 +671,7 @@
+         EventQueue::Event event;
+         event.kind = EventQueue::kUiValueChanged;
+         event.source = EntityIds::Of(registry, entity);
+-        event.value[0] = toggle.checked ? 1.0f : 0.0f;
++        event.value[0] = toggle.checked ? 0.0f : 1.0f;
+         event.value[1] = 0.0f;
+         EventQueue::Emit(registry, event);
+     }

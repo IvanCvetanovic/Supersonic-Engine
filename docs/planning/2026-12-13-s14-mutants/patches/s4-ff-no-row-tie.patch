@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -704,7 +704,7 @@
+     const UINavCandidate* best = nullptr;
+     for (const UINavCandidate& candidate : candidates) {
+         if (best == nullptr || candidate.rect.min.y < best->rect.min.y ||
+-            (candidate.rect.min.y == best->rect.min.y && candidate.rect.min.x < best->rect.min.x)) {
++            false) {
+             best = &candidate;
+         }
+     }

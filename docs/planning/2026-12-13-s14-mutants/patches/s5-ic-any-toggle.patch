@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -519,7 +519,7 @@
+     if (entity == entt::null) return 0;
+ 
+     const auto* toggle = registry->try_get<UIToggleComponent>(entity);
+-    return (toggle && toggle->checked) ? 1 : 0;
++    return toggle ? 1 : 0;
+ }
+ 
+ void scriptWidgetsSetChecked(void* opaque, SupersonicEntity entityId, int checked) {

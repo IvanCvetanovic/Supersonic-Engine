@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -761,7 +761,7 @@
+     const bool horizontalSlider = focused->kind == UINavKind::Slider && focused->horizontal;
+     const bool verticalSlider = focused->kind == UINavKind::Slider && !focused->horizontal;
+     const auto move = [&](UINavDirection direction) {
+-        result.state.focused = NavigateFocus(active, focused->entity, direction, settings.wrap);
++        result.state.focused = NavigateFocus(candidates, focused->entity, direction, settings.wrap);
+     };
+     const auto step = [&](int direction) {
+         result.stepped = focused->entity;

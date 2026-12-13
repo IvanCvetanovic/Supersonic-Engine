@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -87,7 +87,7 @@
+         } else {
+             const uint64_t handle = Create(decoded.rgba.data(), decoded.width, decoded.height);
+             if (handle != 0) {
+-                answer = PathImage{handle, decoded.width, decoded.height, decoded.nearest};
++                answer = PathImage{handle, decoded.width, decoded.height, true};
+                 if (decoded.nearest) {
+                     SUPERSONIC_LOG_INFO("UIImageStore") << key << ": nearest filtering, as its .meta asks." << std::endl;
+                 }

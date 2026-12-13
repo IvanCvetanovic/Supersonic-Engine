@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -66,7 +66,7 @@
+ 
+ float ScaleOf(const entt::registry& registry, const UIRect& gameRect) {
+     const UIScaleSettings* settings = registry.ctx().find<UIScaleSettings>();
+-    return settings != nullptr ? ScaleFor(gameRect.size(), *settings) : ScaleFor(gameRect.size());
++    return ScaleFor(gameRect.size(), settings != nullptr ? *settings : UIScaleSettings{.mode = UIScaleSettings::Mode::Width});
+ }
+ 
+ glm::vec2 MeasureStack(const std::vector<glm::vec2>& sizes, bool horizontal, float spacing) {

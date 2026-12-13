@@ -1,0 +1,11 @@
+--- a/tests/test_bitmapfont.cpp
++++ b/tests/test_bitmapfont.cpp
+@@ -630,7 +630,7 @@
+     testAMalformedByteIsOneReplacementPerMaximalSubpart();
+     testTheDecoderAgreesWithTheTableOfWellFormedSequencesOnEveryEdge();
+     testAsciiIsWhatItWas();
+-    testALongTextOfMalformedBytesIsRead();
++    (void)&testALongTextOfMalformedBytesIsRead;
+ }
+ 
+ } // namespace

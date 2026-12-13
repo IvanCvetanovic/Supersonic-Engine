@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -825,7 +825,7 @@
+         slider.changedPending = false;
+     }
+     // And a press the UI took: no tick is coming to be told about it, and it must not fold the first tick after Play.
+-    if (auto* owner = registry.ctx().find<UIPointerOwnership>()) owner->pressPending = false;
++
+ }
+ 
+ } // namespace UIInput

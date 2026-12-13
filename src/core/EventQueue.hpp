@@ -70,6 +70,7 @@ enum Kind : uint32_t {
     kUser = 0,
     kEntityDestroyed = 1,
     kSceneLoaded = 2,
+    kUiValueChanged = 3,   // PROVISIONAL number (S14; script ABI 14.11): a toggle or a slider changed value on the tick before
 };
 
 // At most this many events are accepted in one tick; the rest are dropped, counted and logged once for

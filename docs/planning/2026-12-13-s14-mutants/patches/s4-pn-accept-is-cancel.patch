@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -474,7 +474,7 @@
+     input.down = Input::WasPressed(NavAction::Down);
+     input.left = Input::WasPressed(NavAction::Left);
+     input.right = Input::WasPressed(NavAction::Right);
+-    input.accept = Input::WasPressed(NavAction::Accept);
++    input.accept = Input::WasPressed(NavAction::Cancel);
+     input.cancel = Input::WasPressed(NavAction::Cancel);
+ 
+     // The pointer is in use when it moved or a button is down. A locked pointer reports a delta that is a camera and not a person pointing at a menu.

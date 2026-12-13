@@ -1,0 +1,70 @@
+# se src/core/ScriptEngine.cpp lines 0-0: 69 candidate statements; suites test_scriptabi,test_scripts
+se:489	KILLED	test_scriptabi,test_scripts	if (auto* field = registry->try_get<UITextFieldComponent>(entity)) field->visible = show; | a text field is hidden | 50s
+se:490	KILLED	test_scriptabi,test_scripts	if (auto* image = registry->try_get<UIImageComponent>(entity)) image->visible = show; | an image is hidden | 7s
+se:491	KILLED	test_scriptabi,test_scripts	if (auto* shape = registry->try_get<UIShapeComponent>(entity)) shape->visible = show; | a shape is hidden | 7s
+se:492	KILLED	test_scriptabi,test_scripts	if (auto* stack = registry->try_get<UIStackComponent>(entity)) stack->visible = show; | a stack is hidden | 7s
+se:493	KILLED	test_scriptabi,test_scripts	if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->visible = show; | a toggle is hidden | 7s
+se:494	KILLED	test_scriptabi,test_scripts	if (auto* slider = registry->try_get<UISliderComponent>(entity)) slider->visible = show; | a slider is hidden | 6s
+se:517	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:518	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:519	SURVIVED		if (entity == entt::null) return 0; |  | 8s
+se:521	NOT-A-MUTANT (does not build)	const auto* toggle = registry->try_get<UIToggleComponent>(entity);
+se:522	KILLED	test_scriptabi,test_scripts	return (toggle && toggle->checked) ? 1 : 0; | got 0, expected 1 | 7s
+se:526	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:527	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:528	KILLED	test_scriptabi	if (entity == entt::null) return; | four times the depth (a chain) costs 9.525802 times as much: that is the square of the depth, not th | 7s
+se:532	KILLED	test_scriptabi,test_scripts	UIInput::SetToggleChecked(*registry, entity, checked != 0, false); | got 0, expected 1 | 7s
+se:536	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:537	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:538	SURVIVED		if (entity == entt::null) return 0.0f; |  | 7s
+se:540	NOT-A-MUTANT (does not build)	const auto* slider = registry->try_get<UISliderComponent>(entity);
+se:541	KILLED	test_scriptabi,test_scripts	return slider ? slider->value : 0.0f; | got 0.000000, expected 0.500000 | 7s
+se:545	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:546	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:547	SURVIVED		if (entity == entt::null) return; |  | 7s
+se:550	KILLED	test_scriptabi,test_scripts	UIInput::SetSliderValue(*registry, entity, value, false); | got 0.500000, expected 0.750000 | 8s
+se:554	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:555	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:556	SURVIVED		if (entity == entt::null) return 0; |  | 8s
+se:560	KILLED	test_scriptabi,test_scripts	if (const auto* toggle = registry->try_get<UIToggleComponent>(entity)) return toggle->changedThisTic | the first tick after the change hears it | 8s
+se:561	KILLED	test_scriptabi,test_scripts	if (const auto* slider = registry->try_get<UISliderComponent>(entity)) return slider->changedThisTic | the first tick after the change hears it | 7s
+se:562	KILLED	test_scriptabi,test_scripts	return 0; | exit 139 | 7s
+se:566	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:567	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:568	SURVIVED		if (entity == entt::null) return; |  | 7s
+se:571	NOT-A-MUTANT (does not build)	const bool on = enabled != 0;
+se:572	KILLED	test_scriptabi	if (auto* button = registry->try_get<UIButtonComponent>(entity)) button->enabled = on; | setEnabled(0) disables a button, a text field, a toggle and a slider | 8s
+se:573	KILLED	test_scriptabi	if (auto* field = registry->try_get<UITextFieldComponent>(entity)) field->enabled = on; | setEnabled(0) disables a button, a text field, a toggle and a slider | 9s
+se:574	KILLED	test_scriptabi	if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->enabled = on; | setEnabled(0) disables a button, a text field, a toggle and a slider | 7s
+se:575	KILLED	test_scriptabi,test_scripts	if (auto* slider = registry->try_get<UISliderComponent>(entity)) slider->enabled = on; | setEnabled(0) disables a button, a text field, a toggle and a slider | 7s
+se:579	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+se:580	SURVIVED		if (!registry) return; |  | 8s
+se:584	KILLED	test_scriptabi	if (auto* state = registry->ctx().find<UICanvas::UINavigationState>()) state->focused = entt::null; | the token 0 takes the focus away | 7s
+se:585	SURVIVED		return; |  | 7s
+se:588	NOT-A-MUTANT (does not build)	const entt::entity entity = ScriptEngine::EntityOf(*registry, entityId);
+se:589	SURVIVED		if (entity == entt::null) return; |  | 7s
+se:591	KILLED	test_scriptabi	if (!registry->all_of<UIButtonComponent>(entity) && !registry->all_of<UIToggleComponent>(entity) &&  | a label and a text field cannot be focused: nothing changes | 7s
+se:595	NOT-A-MUTANT (does not build)	auto* state = registry->ctx().find<UICanvas::UINavigationState>();
+se:596	KILLED	test_scriptabi,test_scripts	if (!state) state = &registry->ctx().emplace<UICanvas::UINavigationState>(); | exit 139 | 7s
+se:597	KILLED	test_scriptabi,test_scripts	state->focused = entity; | setFocus puts the focus on a slider | 8s
+se:601	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+se:602	SURVIVED		if (!registry) return; |  | 8s
+se:606	NOT-A-MUTANT (does not build)	auto* settings = registry->ctx().find<UICanvas::UINavigationSettings>();
+se:607	KILLED	test_scriptabi,test_scripts	if (!settings) settings = &registry->ctx().emplace<UICanvas::UINavigationSettings>(); | four times the depth (a chain) costs 13.019978 times as much: that is the square of the depth, not t | 8s
+se:608	KILLED	test_scriptabi,test_scripts	settings->enabled = enabled != 0; | setNavigation(1) makes the settings and turns navigation on, the rest at its defaults | 10s
+se:612	NOT-A-MUTANT (does not build)	const auto* registry = static_cast<const entt::registry*>(opaque);
+se:613	SURVIVED		if (!registry) return 1.0f; |  | 9s
+se:616	NOT-A-MUTANT (does not build)	const auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+se:617	KILLED	test_scriptabi	if (!settings) return 1.0f; | exit 139 | 9s
+se:618	KILLED	test_scriptabi	return (settings->userScale > 0.0f && std::isfinite(settings->userScale)) ? settings->userScale : 1. | got 1.000000, expected 1.500000 | 9s
+se:622	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+se:623	SURVIVED		if (!registry) return; |  | 9s
+se:627	KILLED	test_scriptabi	if (!std::isfinite(scale)) return; | got 1.000000, expected 2.500000 | 9s
+se:628	NOT-A-MUTANT (does not build)	auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+se:629	KILLED	test_scriptabi,test_scripts	if (!settings) settings = &registry->ctx().emplace<UICanvas::UIScaleSettings>(); | exit 139 | 9s
+se:630	KILLED	test_scriptabi,test_scripts	settings->userScale = scale > 0.0f ? scale : 1.0f; | setUiScale writes the settings' userScale, making the settings if there are none | 9s
+se:634	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+se:635	NOT-A-MUTANT (does not build)	const auto entity = uiEntity(opaque, entityId, registry);
+se:636	KILLED	test_scriptabi	if (entity == entt::null || !path) return; | exit 139 | 9s
+se:640	KILLED	test_scriptabi	if (auto* image = registry->try_get<UIImageComponent>(entity)) image->path = path; | four times the depth (a ring) costs 20.091543 times as much: that is the square of the depth, not th | 10s
+se:1675	KILLED	test_scriptabi,test_scripts	ctx.widgets = &blocks.widgets; | a script is handed all thirteen blocks, none of them null | 9s

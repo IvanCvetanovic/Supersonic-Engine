@@ -1,9 +1,12 @@
 #include "core/UIInput.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
+#include "core/ViewportInfo.hpp"
 
 namespace Supersonic {
 
@@ -55,9 +58,13 @@ struct DrawPosition {
     }
 };
 
+// The order UISystem draws within a layer: panels, buttons, toggles, sliders, fields. Distinct values, because a button and a toggle that are both the first of their
+// own view share a per-view index and would otherwise both claim the pointer (S14).
 constexpr int32_t kPanelType = 0;
 constexpr int32_t kButtonType = 1;
-constexpr int32_t kFieldType = 2;
+constexpr int32_t kToggleType = 2;
+constexpr int32_t kSliderType = 3;
+constexpr int32_t kFieldType = 4;
 
 // The one element the pointer is actually on, or nothing.
 //
@@ -77,10 +84,16 @@ struct Topmost {
     DrawPosition where{};
     bool any{false};
 
-    void consider(const DrawPosition& candidate) {
+    // Who it is and whether the GAME's tap is its (the element's own blocksGame), for the pointer-ownership pass; Update does not read either.
+    entt::entity entity{entt::null};
+    bool blocksGame{false};
+
+    void consider(const DrawPosition& candidate, entt::entity candidateEntity, bool candidateBlocksGame) {
         if (!any || where < candidate) {
             where = candidate;
             any = true;
+            entity = candidateEntity;
+            blocksGame = candidateBlocksGame;
         }
     }
     bool is(const DrawPosition& candidate) const { return any && where == candidate; }
@@ -108,7 +121,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
             gameRect, panel.fillWidth, panel.fillHeight);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at});
+            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at}, entity, panel.blocksGame);
         }
     }
 
@@ -122,7 +135,31 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     button.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at});
+            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at}, entity, button.blocksGame);
+        }
+    }
+
+    index = 0;
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        const int32_t at = index++;
+        if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        const UIRect rect = rectFor(stacked, entity, toggle.anchor, toggle.offset,
+                                    toggle.size, gameRect, scale);
+        if (UICanvas::Contains(rect, pointer.position) &&
+            UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
+            topmost.consider(DrawPosition{layerOf(registry, entity), kToggleType, at}, entity, toggle.blocksGame);
+        }
+    }
+
+    index = 0;
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        const int32_t at = index++;
+        if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        const UIRect rect = rectFor(stacked, entity, slider.anchor, slider.offset,
+                                    slider.size, gameRect, scale);
+        if (UICanvas::Contains(rect, pointer.position) &&
+            UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
+            topmost.consider(DrawPosition{layerOf(registry, entity), kSliderType, at}, entity, slider.blocksGame);
         }
     }
 
@@ -134,7 +171,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     field.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kFieldType, at});
+            topmost.consider(DrawPosition{layerOf(registry, entity), kFieldType, at}, entity, field.blocksGame);
         }
     }
 
@@ -230,6 +267,81 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
     }
 }
 
+// ---- Focus navigation (S14, stage 4) ------------------------------------------------------------------------------------------------------
+//
+// The candidates are the elements a person can act on: visible, enabled, not hidden by a container and not clipped away, in the rectangle the layout pass gave them. A
+// disabled button is drawn and covers (the pointer rule), but focus does not rest on what cannot be pressed.
+void collectNavigationCandidates(const entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked,
+                                 std::vector<UICanvas::UINavCandidate>& out) {
+    using UICanvas::UINavCandidate;
+    using UICanvas::UINavKind;
+    for (auto [entity, button] : registry.view<const UIButtonComponent>().each()) {
+        if (!button.visible || !button.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        out.push_back(UINavCandidate{entity, UINavKind::Button, rectFor(stacked, entity, button.anchor, button.offset, button.size, gameRect, scale),
+                                     layerOf(registry, entity), true});
+    }
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        if (!toggle.visible || !toggle.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        out.push_back(UINavCandidate{entity, UINavKind::Toggle, rectFor(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale),
+                                     layerOf(registry, entity), true});
+    }
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        if (!slider.visible || !slider.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        out.push_back(UINavCandidate{entity, UINavKind::Slider, rectFor(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale),
+                                     layerOf(registry, entity), slider.horizontal});
+    }
+}
+
+// The last thing Update does: read the input the frame owner published (and spend it), run the pure state machine over the candidates, and apply what it decided with
+// the rules a pointer uses. A game that never put UINavigationSettings in the context pays for one lookup, and no state is made for it.
+void updateNavigation(entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked) {
+    UICanvas::UINavInput input;
+    if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) {
+        input = *waiting;
+        *waiting = UICanvas::UINavInput{};   // spent whether or not it is used: a press never waits for a later frame
+    }
+
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    if (settings == nullptr) return;
+    auto* held = registry.ctx().find<UICanvas::UINavigationState>();
+    if (!settings->enabled && held == nullptr) return;
+    const UICanvas::UINavigationState previous = held != nullptr ? *held : UICanvas::UINavigationState{};
+
+    UICanvas::UINavResult result;
+    if (settings->enabled && AnyTextFieldFocused(registry)) {
+        // A name is being typed: the keys are the field's, and a pad button that would activate something has to wait. The focus is kept, the ring put away.
+        result.state = previous;
+        result.state.ringVisible = false;
+    } else {
+        std::vector<UICanvas::UINavCandidate> candidates;
+        if (settings->enabled) collectNavigationCandidates(registry, gameRect, scale, stacked, candidates);
+        result = UICanvas::UpdateNavigation(previous, *settings, input, candidates);
+    }
+
+    if (held != nullptr) {
+        *held = result.state;
+    } else {
+        registry.ctx().emplace<UICanvas::UINavigationState>(result.state);
+    }
+
+    if (result.activated != entt::null) {
+        if (auto* button = registry.try_get<UIButtonComponent>(result.activated)) {
+            // Exactly what a pointer's release leaves: the frame's flag and the latch a tick reads (BeginTickClicks), so ClicksThisTick, a recording and a script's
+            // wasClicked all see an accept as they see a click.
+            button->clicked = true;
+            button->clickPending = true;
+        } else {
+            ActivateToggle(registry, result.activated);
+        }
+    }
+    if (result.stepped != entt::null) {
+        if (const auto* slider = registry.try_get<UISliderComponent>(result.stepped)) {
+            const UICanvas::UISliderRange range{slider->minValue, slider->maxValue, slider->step, slider->horizontal};
+            SetSliderValue(registry, result.stepped, UICanvas::StepSlider(range, slider->value, result.stepDirection), true);
+        }
+    }
+}
+
 } // namespace
 
 void Update(entt::registry& registry, const UIRect& gameRect,
@@ -239,7 +351,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
     const glm::vec2 screenSize = gameRect.size();
     if (screenSize.x < 1.0f || screenSize.y < 1.0f) return;
 
-    const float scale = UICanvas::ScaleFor(screenSize);
+    const float scale = UICanvas::ScaleOf(registry, gameRect);
 
     // Who the pointer belongs to, decided once for the whole scene before any
     // element is asked about itself - the same shape as focus below, and for
@@ -286,6 +398,246 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         // the frames between one tick and the next.
         if (state.clicked) button.clickPending = true;
     }
+
+    // TOGGLES (S14). A button's press and release, and a click flips the value (or chooses the radio) once every toggle has been looked at: a radio group's other
+    // members are written by the choice, and writing them under the view that is being walked is a hazard the second pass avoids.
+    std::vector<entt::entity> clickedToggles;
+    index = 0;
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        const DrawPosition at{layerOf(registry, entity), kToggleType, index++};
+
+        if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) {
+            toggle.hovered = false;
+            toggle.pressed = false;
+            continue;
+        }
+
+        const UIRect rect = rectFor(stacked, entity, toggle.anchor, toggle.offset,
+                                    toggle.size, gameRect, scale);
+        UICanvas::UIPointer effective = pointer;
+        effective.active = pointer.active && toggle.enabled && topmost.is(at);
+
+        const UICanvas::UIButtonState previous{ toggle.hovered, toggle.pressed, false };
+        const UICanvas::UIButtonState state = UICanvas::UpdateButton(previous, rect, effective);
+        toggle.hovered = state.hovered;
+        toggle.pressed = state.pressed;
+        if (state.clicked) clickedToggles.push_back(entity);
+    }
+    for (const entt::entity entity : clickedToggles) ActivateToggle(registry, entity);
+
+    // SLIDERS. The press has to land on the topmost slider, and from then on the drag is the slider's whatever is under the pointer: a thumb dragged across a
+    // button must not press it, and a thumb dragged under a panel must not be dropped.
+    index = 0;
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        const DrawPosition at{layerOf(registry, entity), kSliderType, index++};
+
+        if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) {
+            slider.hovered = false;
+            slider.dragging = false;
+            slider.grabOffset = 0.0f;
+            slider.lastPointer = glm::vec2(0.0f);
+            continue;
+        }
+
+        const UIRect rect = rectFor(stacked, entity, slider.anchor, slider.offset,
+                                    slider.size, gameRect, scale);
+        UICanvas::UIPointer effective = pointer;
+        effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
+
+        const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false, slider.lastPointer };
+        const UICanvas::UISliderState state = UICanvas::UpdateSlider(
+            previous, UICanvas::UISliderRange{slider.minValue, slider.maxValue, slider.step, slider.horizontal}, rect, effective);
+        slider.hovered = state.hovered;
+        slider.dragging = state.dragging;
+        slider.grabOffset = state.grabOffset;
+        slider.lastPointer = state.lastPointer;
+        slider.value = state.value;
+        if (state.changed) slider.changedPending = true;
+    }
+
+    // Focus navigation last: it reads the state the pointer pass left and may add a click or a step to it, and it is the same frame's.
+    updateNavigation(registry, gameRect, scale, stacked);
+}
+
+void PublishNavigationInput(entt::registry& registry, bool active) {
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    if (settings == nullptr || !settings->enabled || !active) {
+        // Off, or the keyboard is not this game's right now: nothing, and nothing left over from a frame that was.
+        if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+        return;
+    }
+
+    // The first frame it is on registers the six actions. They are looked at from the NEXT Input::Update on (an action observed for the first time has no edge), so a key
+    // already held when navigation is turned on does not press anything.
+    Input::EnsureNavigationBindings();
+
+    UICanvas::UINavInput input;
+    input.up = Input::WasPressed(NavAction::Up);
+    input.down = Input::WasPressed(NavAction::Down);
+    input.left = Input::WasPressed(NavAction::Left);
+    input.right = Input::WasPressed(NavAction::Right);
+    input.accept = Input::WasPressed(NavAction::Accept);
+    input.cancel = Input::WasPressed(NavAction::Cancel);
+
+    // The pointer is in use when it moved or a button is down. A locked pointer reports a delta that is a camera and not a person pointing at a menu.
+    const glm::vec2 delta = Input::MouseDelta();
+    input.pointerMoved = Input::EffectiveCursorMode() != CursorMode::Locked &&
+                         (delta.x != 0.0f || delta.y != 0.0f || Input::IsMouseButtonDown(MouseButton::Left));
+    registry.ctx().insert_or_assign<UICanvas::UINavInput>(std::move(input));
+}
+
+void ResetNavigation(entt::registry& registry) {
+    if (auto* state = registry.ctx().find<UICanvas::UINavigationState>()) *state = UICanvas::UINavigationState{};
+    if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+}
+
+bool NavigationCapturesGameInput(const entt::registry& registry) {
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+    return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible && state->focused != entt::null &&
+           registry.valid(state->focused);
+}
+
+bool PointerOwnerNeeded(const entt::registry& registry) {
+    // Anything that can be the topmost element AND take the game's tap. Shapes, images, stacks and labels never are: a label is a caption and not a lid (Topmost's
+    // comment), and the others are not hit-tested at all.
+    if (registry.view<const UIButtonComponent>().size() != 0) return true;
+    if (registry.view<const UITextFieldComponent>().size() != 0) return true;
+    if (registry.view<const UIToggleComponent>().size() != 0) return true;
+    if (registry.view<const UISliderComponent>().size() != 0) return true;
+    for (auto [entity, panel] : registry.view<const UIPanelComponent>().each()) {
+        if (panel.blocksGame) return true;
+    }
+    return false;
+}
+
+void ResolvePointerOwner(entt::registry& registry, const UIRect& gameRect,
+                         const UICanvas::UIPointer& pointer,
+                         const UICanvas::StackedLayout& stacked) {
+    auto* found = registry.ctx().find<UIPointerOwnership>();
+    UIPointerOwnership& owner = found != nullptr ? *found : registry.ctx().emplace<UIPointerOwnership>();
+
+    // Our own memory of the last call, never the caller's `wasDown`: a replay, a pause and a frame that never called this would each make that one wrong.
+    const bool wasDown = owner.lastDown;
+    owner.lastDown = pointer.down;
+
+    owner.pointerOverUI = false;
+    owner.owned = false;
+    owner.topmost = entt::null;
+
+    // Nothing here can own the pointer: clear what a scene that had something left behind, and stop. The caller has not computed a layout either.
+    if (!PointerOwnerNeeded(registry)) {
+        owner.pressedOnUI = false;
+        owner.pressPending = false;
+        return;
+    }
+
+    // The same rule as Update's: a rectangle with no area is no screen.
+    Topmost topmost;
+    const glm::vec2 screenSize = gameRect.size();
+    if (screenSize.x >= 1.0f && screenSize.y >= 1.0f) {
+        topmost = topmostUnderPointer(registry, gameRect, UICanvas::ScaleOf(registry, gameRect), stacked, pointer);
+    }
+
+    const bool blocks = topmost.any && topmost.blocksGame;
+    owner.pointerOverUI = blocks;
+    owner.topmost = topmost.any ? topmost.entity : entt::null;
+
+    const bool pressEdge = pointer.down && !wasDown;
+    if (pressEdge) {
+        owner.pressedOnUI = blocks;
+        // Held for the tick that reads this press (BeginTickClicks), whichever frame that is.
+        if (blocks) owner.pressPending = true;
+    } else if (!pointer.down && !wasDown) {
+        owner.pressedOnUI = false;
+    }
+
+    owner.owned = (pointer.down || wasDown) ? owner.pressedOnUI : blocks;
+
+    // THE FOLD. What a tick reads is ViewportInfo::pointerOverGame, which BuildUI of the frame before published as true, and which a replay overwrites from the
+    // recording. Only ever lowered: this never makes a pointer the game's that the window said was not.
+    if (owner.owned) {
+        if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
+    }
+}
+
+namespace {
+
+// Writes the radio rule over every toggle in the registry: `chosen` is the toggle the player (or a game) just set to `value`. Returns whether any value changed; the
+// toggles that did are latched when `markChanged`.
+bool applyToggleValue(entt::registry& registry, entt::entity chosen, bool wantChecked, bool markChanged) {
+    auto view = registry.view<UIToggleComponent>();
+    std::vector<entt::entity> members;
+    std::vector<UICanvas::UIRadioEntry> entries;
+    size_t index = 0;
+    bool found = false;
+    for (const entt::entity entity : view) {
+        if (entity == chosen) {
+            index = members.size();
+            found = true;
+        }
+        const auto& toggle = view.get<UIToggleComponent>(entity);
+        members.push_back(entity);
+        entries.push_back(UICanvas::UIRadioEntry{toggle.group, toggle.checked});
+    }
+    if (!found) return false;
+
+    bool changed = false;
+    if (entries[index].group > 0 && !wantChecked) {
+        // Unchecking a radio is the caller's to ask and ResolveRadio's rule does not cover it (the player cannot): it just unchecks.
+        if (!entries[index].checked) return false;
+        entries[index].checked = false;
+        changed = true;
+    } else if (entries[index].checked != wantChecked || entries[index].group > 0) {
+        if (entries[index].group <= 0) {
+            entries[index].checked = wantChecked;
+            changed = true;
+        } else {
+            changed = UICanvas::ResolveRadio(entries, index);
+        }
+    }
+    if (!changed) return false;
+
+    for (size_t i = 0; i < members.size(); ++i) {
+        auto& toggle = view.get<UIToggleComponent>(members[i]);
+        if (toggle.checked == entries[i].checked) continue;
+        toggle.checked = entries[i].checked;
+        if (markChanged) toggle.changedPending = true;
+    }
+    return true;
+}
+
+} // namespace
+
+bool ActivateToggle(entt::registry& registry, entt::entity entity) {
+    if (entity == entt::null || !registry.valid(entity)) return false;
+    const auto* toggle = registry.try_get<UIToggleComponent>(entity);
+    if (toggle == nullptr || !toggle->enabled) return false;
+    // A checkbox flips; a radio is chosen (which is checking it, and nothing when it is already the one).
+    const bool wantChecked = toggle->group > 0 ? true : !toggle->checked;
+    return applyToggleValue(registry, entity, wantChecked, true);
+}
+
+bool SetToggleChecked(entt::registry& registry, entt::entity entity, bool checked, bool markChanged) {
+    if (entity == entt::null || !registry.valid(entity) || !registry.all_of<UIToggleComponent>(entity)) return false;
+    return applyToggleValue(registry, entity, checked, markChanged);
+}
+
+bool SetSliderValue(entt::registry& registry, entt::entity entity, float value, bool markChanged) {
+    if (entity == entt::null || !registry.valid(entity)) return false;
+    auto* slider = registry.try_get<UISliderComponent>(entity);
+    if (slider == nullptr) return false;
+    const float snapped = UICanvas::SnapSliderValue(UICanvas::UISliderRange{slider->minValue, slider->maxValue, slider->step, slider->horizontal}, value);
+    if (snapped == slider->value) return false;
+    slider->value = snapped;
+    if (markChanged) slider->changedPending = true;
+    return true;
+}
+
+const UIPointerOwnership& PointerOwner(const entt::registry& registry) {
+    if (const auto* owner = registry.ctx().find<UIPointerOwnership>()) return *owner;
+    static const UIPointerOwnership none;
+    return none;
 }
 
 void BeginTickClicks(entt::registry& registry) {
@@ -301,6 +653,26 @@ void BeginTickClicks(entt::registry& registry) {
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
         field.submittedThisTick = field.submitPending;
         field.submitPending = false;
+    }
+
+    // A toggle's and a slider's change are too (S14): the frame that moved the value holds the news until a tick takes it, and exactly one tick hears it.
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        toggle.changedThisTick = toggle.changedPending;
+        toggle.changedPending = false;
+    }
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        slider.changedThisTick = slider.changedPending;
+        slider.changedPending = false;
+    }
+
+    // A press the UI took (ResolvePointerOwner) that no tick has read yet is read by THIS one: the tick is told the pointer is not the game's, even if the press
+    // and its release both fit between two ticks and the frame's own answer is the game's by now. The LATCH is spent once, but the bit it lowers is the frame's one
+    // ViewportInfo and nothing puts it back before the next frame's pass publishes its own answer: the rest of THIS frame's ticks read false as well, which is right (the
+    // release that ended the press is the UI's too, and a game must not be handed it as a tap on the world), and the tick after it, in the next frame, reads that frame's
+    // answer. Through ViewportInfo, which a recording keeps for every tick, so a replay's tick has the same bit from the file.
+    if (auto* owner = registry.ctx().find<UIPointerOwnership>(); owner != nullptr && owner->pressPending) {
+        owner->pressPending = false;
+        if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
     }
 }
 
@@ -355,6 +727,99 @@ void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_
     }
 }
 
+std::vector<Input::UiValue> ValuesThisTick(const entt::registry& registry) {
+    std::vector<Input::UiValue> toggles;
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        Input::UiValue value;
+        value.key = ClickKeyOf(registry, entity);
+        value.bits = toggle.checked ? 1u : 0u;
+        value.changed = toggle.changedThisTick;
+        value.slider = false;
+        toggles.push_back(value);
+    }
+    std::vector<Input::UiValue> sliders;
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        Input::UiValue value;
+        value.key = ClickKeyOf(registry, entity);
+        std::memcpy(&value.bits, &slider.value, sizeof(value.bits));
+        value.changed = slider.changedThisTick;
+        value.slider = true;
+        sliders.push_back(value);
+    }
+
+    // Canonical order, by KEY, for the reason ClicksThisTick sorts: EnTT iterates in the order components were added, which two runs holding the same state do not share, and a
+    // byte comparison of two recordings would call that a difference. Toggles first, then sliders.
+    const auto byKey = [](const Input::UiValue& a, const Input::UiValue& b) { return a.key < b.key; };
+    std::sort(toggles.begin(), toggles.end(), byKey);
+    std::sort(sliders.begin(), sliders.end(), byKey);
+    toggles.insert(toggles.end(), sliders.begin(), sliders.end());
+    return toggles;
+}
+
+void BeginReplayedTickValues(entt::registry& registry, const std::vector<Input::UiValue>& values) {
+    // Every widget assigned, not only the ones in the list, as BeginReplayedTickClicks does for buttons: a widget the file does not name hears no change, and nothing a live
+    // pointer queued reaches the tick after.
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        const uint64_t key = ClickKeyOf(registry, entity);
+        toggle.changedThisTick = false;
+        toggle.changedPending = false;
+        for (const Input::UiValue& value : values) {
+            if (value.slider || value.key != key) continue;
+            // The file's account of the group, as it is: not resolved again (UICanvas::ResolveRadio), which would let the live state of another toggle decide.
+            toggle.checked = value.bits != 0u;
+            toggle.changedThisTick = value.changed;
+            break;
+        }
+    }
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        const uint64_t key = ClickKeyOf(registry, entity);
+        slider.changedThisTick = false;
+        slider.changedPending = false;
+        for (const Input::UiValue& value : values) {
+            if (!value.slider || value.key != key) continue;
+            // The exact bits: not clamped to the range and not snapped to the step, which would make a replay of one machine's float another's.
+            std::memcpy(&slider.value, &value.bits, sizeof(slider.value));
+            slider.changedThisTick = value.changed;
+            break;
+        }
+    }
+}
+
+void EmitValueChangedEvents(entt::registry& registry) {
+    // In the canonical order of ValuesThisTick: the toggles by key, then the sliders by key. The queue sorts what it DELIVERS by a total key, so below its cap the order of
+    // emission is nobody's to see; AT the cap (EventQueue::kMaxPerTick) the rest of a tick's events are dropped in emission order, and EnTT's order is how the world was built
+    // (the order components were added), which two runs holding the same state do not share. Sorted here, the events a full queue keeps are a function of the state.
+    struct Changed {
+        bool slider;
+        uint64_t key;
+        EventQueue::Event event;
+    };
+    std::vector<Changed> changed;
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        if (!toggle.changedThisTick) continue;
+        Changed one{false, ClickKeyOf(registry, entity), {}};
+        one.event.kind = EventQueue::kUiValueChanged;
+        one.event.source = EntityIds::Of(registry, entity);
+        one.event.value[0] = toggle.checked ? 1.0f : 0.0f;
+        one.event.value[1] = 0.0f;
+        changed.push_back(one);
+    }
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        if (!slider.changedThisTick) continue;
+        Changed one{true, ClickKeyOf(registry, entity), {}};
+        one.event.kind = EventQueue::kUiValueChanged;
+        one.event.source = EntityIds::Of(registry, entity);
+        one.event.value[0] = slider.value;
+        one.event.value[1] = 1.0f;
+        changed.push_back(one);
+    }
+    std::sort(changed.begin(), changed.end(), [](const Changed& a, const Changed& b) {
+        if (a.slider != b.slider) return !a.slider;
+        return a.key < b.key;
+    });
+    for (const Changed& one : changed) EventQueue::Emit(registry, one.event);
+}
+
 void DiscardPendingClicks(entt::registry& registry) {
     // Clicks made while nothing is ticking - in the editor, on a pause menu
     // that stops the sim, during a scrub. A latch is only correct while
@@ -369,6 +834,15 @@ void DiscardPendingClicks(entt::registry& registry) {
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
         field.submitPending = false;
     }
+    // And a value moved in the same stretch, which would otherwise be heard by the first tick after Play as a change the player made before it began.
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        toggle.changedPending = false;
+    }
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        slider.changedPending = false;
+    }
+    // And a press the UI took: no tick is coming to be told about it, and it must not fold the first tick after Play.
+    if (auto* owner = registry.ctx().find<UIPointerOwnership>()) owner->pressPending = false;
 }
 
 } // namespace UIInput

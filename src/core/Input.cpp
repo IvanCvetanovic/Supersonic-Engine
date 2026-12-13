@@ -192,6 +192,9 @@ struct ListenState {
 };
 ListenState g_listen;
 
+// Focus navigation holds the game's input (S14, stage 4): see Input::SetNavigationCaptureActive.
+bool g_navCaptureActive = false;
+
 
 bool keyInRange(int key) { return key >= 0 && key <= Key::Last; }
 
@@ -268,7 +271,7 @@ void forEachPad(const RawInputState& state, int pad, Visit&& visit) {
     }
 }
 
-bool evaluateBinding(const SourceList& sources, const RawInputState& state) {
+bool evaluateBinding(const SourceList& sources, const RawInputState& state, bool navigationHolds) {
     // Any source satisfies the action, which is what lets a keyboard and a
     // gamepad drive the same game without either knowing about the other.
     //
@@ -276,15 +279,19 @@ bool evaluateBinding(const SourceList& sources, const RawInputState& state) {
     // accepting the name, and the same letters would otherwise walk the player
     // across the level while they spell it. The pad and the mouse below are not
     // gated, because nobody types with a thumbstick.
+    //
+    // Focus navigation holds the keys AND the pad buttons of every action but its own while its ring shows (`navigationHolds`, S14): the arrow keys and the D-pad that move
+    // focus must not also walk the player. The mouse buttons are the pointer's and are not held; a stick is an axis, and moves no focus, so it is not held either.
     for (const InputSource& source : sources) {
         switch (source.kind) {
             case InputSource::Kind::Key:
-                if (!g_textCaptureActive && keyInRange(source.a) && state.keys[source.a]) return true;
+                if (!g_textCaptureActive && !navigationHolds && keyInRange(source.a) && state.keys[source.a]) return true;
                 break;
             case InputSource::Kind::MouseButton:
                 if (source.a >= 0 && source.a < MouseButton::Count && state.mouseButtons[source.a]) return true;
                 break;
             case InputSource::Kind::PadButton: {
+                if (navigationHolds) break;
                 bool down = false;
                 forEachPad(state, source.pad, [&](const RawPadState& pad) {
                     if (source.a >= 0 && source.a < Pad::ButtonCount && pad.buttons[source.a]) down = true;
@@ -402,6 +409,27 @@ int Input::TypedCharacterCount() { return g_current.textCharacterCount; }
 
 void Input::SetTextCaptureActive(bool active) { g_textCaptureActive = active; }
 bool Input::TextCaptureActive() { return g_textCaptureActive; }
+
+void Input::SetNavigationCaptureActive(bool active) { g_navCaptureActive = active; }
+bool Input::NavigationCaptureActive() { return g_navCaptureActive; }
+
+bool Input::IsNavigationAction(const std::string& action) {
+    return action == NavAction::Up || action == NavAction::Down || action == NavAction::Left || action == NavAction::Right || action == NavAction::Accept ||
+           action == NavAction::Cancel;
+}
+
+void Input::EnsureNavigationBindings() {
+    struct Default { const char* action; int key; int button; };
+    static constexpr Default defaults[] = {{NavAction::Up, Key::Up, Pad::DpadUp},       {NavAction::Down, Key::Down, Pad::DpadDown},
+                                           {NavAction::Left, Key::Left, Pad::DpadLeft}, {NavAction::Right, Key::Right, Pad::DpadRight},
+                                           {NavAction::Accept, Key::Enter, Pad::A},     {NavAction::Cancel, Key::Escape, Pad::B}};
+    for (const Default& d : defaults) {
+        // An action the game already bound (S12's rebinding, or its own) keeps exactly what it was given.
+        if (g_actions.find(d.action) != g_actions.end()) continue;
+        BindActionKey(d.action, d.key);
+        BindActionPadButton(d.action, d.button);
+    }
+}
 
 void Input::SetCursorMode(CursorMode mode) { g_requestedCursor = mode; }
 CursorMode Input::RequestedCursorMode() { return g_requestedCursor; }
@@ -868,7 +896,7 @@ void Input::Update(const RawInputState& devices) {
 
     g_actionPrevious = g_actionCurrent;
     for (const auto& [name, binding] : g_actions) {
-        const bool down = evaluateBinding(binding, g_current);
+        const bool down = evaluateBinding(binding, g_current, g_navCaptureActive && !IsNavigationAction(name));
         g_actionCurrent[name] = down;
 
         // An action observed for the very first time - the first frame of the
@@ -1000,12 +1028,13 @@ float Input::GetAxis(const std::string& axis) {
     for (const InputSource& source : it->second) {
         switch (source.kind) {
             case InputSource::Kind::KeyPair:
-                if (!g_textCaptureActive) {
+                if (!g_textCaptureActive && !g_navCaptureActive) {   // focus navigation holds the arrow keys that move it (S14)
                     if (keyInRange(source.a) && g_current.keys[source.a]) digital += 1.0f;
                     if (keyInRange(source.b) && g_current.keys[source.b]) digital -= 1.0f;
                 }
                 break;
             case InputSource::Kind::PadButtonPair:
+                if (g_navCaptureActive) break;   // the D-pad that moves focus does not also steer (S14)
                 forEachPad(g_current, source.pad, [&](const RawPadState& pad) {
                     if (source.a >= 0 && source.a < Pad::ButtonCount && pad.buttons[source.a]) digital += 1.0f;
                     if (source.b >= 0 && source.b < Pad::ButtonCount && pad.buttons[source.b]) digital -= 1.0f;
@@ -1110,7 +1139,7 @@ bool Input::TickInput::operator==(const TickInput& other) const {
            mousePosition == other.mousePosition && contacts == other.contacts &&
            clicked == other.clicked && hasViewport == other.hasViewport &&
            viewportMin == other.viewportMin && viewportSize == other.viewportSize &&
-           pointerOverGame == other.pointerOverGame && scroll == other.scroll && padMask == other.padMask;
+           pointerOverGame == other.pointerOverGame && scroll == other.scroll && padMask == other.padMask && uiValues == other.uiValues;
 }
 
 Input::TickInput Input::CaptureTickInput() {

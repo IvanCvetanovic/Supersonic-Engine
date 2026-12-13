@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -569,7 +569,7 @@
+ 
+     // Whichever of the four things that can be disabled it is, for the reason setText takes both: a caller should not have to know what it is holding.
+     const bool on = enabled != 0;
+-    if (auto* button = registry->try_get<UIButtonComponent>(entity)) button->enabled = on;
++    
+     if (auto* field = registry->try_get<UITextFieldComponent>(entity)) field->enabled = on;
+     if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->enabled = on;
+     if (auto* slider = registry->try_get<UISliderComponent>(entity)) slider->enabled = on;

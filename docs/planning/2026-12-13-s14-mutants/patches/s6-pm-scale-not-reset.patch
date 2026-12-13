@@ -1,0 +1,10 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -90,7 +90,6 @@
+     if (m_scaleBefore) registry.ctx().insert_or_assign(*m_scaleBefore);
+     else registry.ctx().erase<UICanvas::UIScaleSettings>();
+     m_navigationBefore.reset();
+-    m_scaleBefore.reset();
+ 
+     if (!result.ok) {
+         // Keep the snapshot: a failed restore should not also lose the only

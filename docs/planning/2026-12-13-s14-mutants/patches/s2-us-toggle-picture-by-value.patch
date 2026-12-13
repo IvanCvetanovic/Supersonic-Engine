@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -868,7 +868,7 @@
+         const glm::vec2 centre = (box.min + box.max) * 0.5f;
+ 
+         if (side >= 1.0f) {
+-            const bool pictured = drawPicture(registry, draw, toggle.checked ? toggle.onImage : toggle.offImage, box, UIImageComponent::Border{}, glm::vec2(0.0f), scale,
++            const bool pictured = drawPicture(registry, draw, toggle.checked ? toggle.offImage : toggle.onImage, box, UIImageComponent::Border{}, glm::vec2(0.0f), scale,
+                                               glm::vec4(1.0f, 1.0f, 1.0f, dim));
+             if (!pictured) {
+                 // Pressed beats hovered, as a button's does.

@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -414,7 +414,7 @@
+                 it = previousWidgets.erase(it);
+             }
+             if (!entries.empty()) {
+-                line << " uiv ";
++                line << " ui ";
+                 bool firstEntry = true;
+                 for (const auto& [name, text] : entries) {
+                     if (!firstEntry) line << ',';

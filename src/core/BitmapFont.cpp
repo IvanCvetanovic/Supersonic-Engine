@@ -197,20 +197,70 @@ const FontGlyph* BitmapFont::Find(uint32_t codepoint) const {
     return it == m_glyphs.end() ? nullptr : &it->second;
 }
 
+uint32_t BitmapFont::DecodeUtf8(const std::string& text, std::size_t& index) {
+    constexpr uint32_t kReplacement = 0xFFFDu;
+    const std::size_t size = text.size();
+    if (index >= size) return kReplacement;
+
+    const auto byteAt = [&text](std::size_t at) { return static_cast<unsigned char>(text[at]); };
+    const unsigned char lead = byteAt(index++);
+    if (lead < 0x80) return lead;
+
+    // How many continuation bytes the lead byte asks for, its payload bits, and the range the FIRST continuation byte must be in. Only the first is narrower than 0x80 to
+    // 0xBF, and it is what keeps out the overlong forms (0xE0 with 0x80 to 0x9F, 0xF0 with 0x80 to 0x8F), the surrogates (0xED with 0xA0 to 0xBF) and everything past
+    // U+10FFFF (0xF4 with 0x90 to 0xBF): Unicode table 3-7.
+    int continuations = 0;
+    uint32_t codepoint = 0;
+    unsigned char low = 0x80, high = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        continuations = 1;
+        codepoint = lead & 0x1Fu;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        continuations = 2;
+        codepoint = lead & 0x0Fu;
+        if (lead == 0xE0) low = 0xA0;
+        else if (lead == 0xED) high = 0x9F;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        continuations = 3;
+        codepoint = lead & 0x07u;
+        if (lead == 0xF0) low = 0x90;
+        else if (lead == 0xF4) high = 0x8F;
+    } else {
+        return kReplacement; // 0x80 to 0xC1 and 0xF5 to 0xFF start no sequence: one replacement, one byte
+    }
+
+    for (int taken = 0; taken < continuations; ++taken) {
+        if (index >= size) return kReplacement; // cut off: what was read is ONE replacement
+        const unsigned char next = byteAt(index);
+        if (next < low || next > high) return kReplacement; // not consumed: it starts the next character
+        codepoint = (codepoint << 6) | (next & 0x3Fu);
+        ++index;
+        low = 0x80;
+        high = 0xBF;
+    }
+    return codepoint;
+}
+
+uint32_t BitmapFont::NextCodepoint(const std::string& text, std::size_t& index) const {
+    if (m_byteWise) return static_cast<unsigned char>(text[index++]);
+    return DecodeUtf8(text, index);
+}
+
 glm::vec2 BitmapFont::Measure(const std::string& text) const {
     if (!IsLoaded()) return glm::vec2(0.0f);
 
     float widest = 0.0f;
     float pen = 0.0f;
     int lines = 1;
-    for (const char c : text) {
-        if (c == '\n') {
+    for (std::size_t at = 0; at < text.size();) {
+        const uint32_t codepoint = NextCodepoint(text, at);
+        if (codepoint == '\n') {
             widest = pen > widest ? pen : widest;
             pen = 0.0f;
             ++lines;
             continue;
         }
-        if (const FontGlyph* glyph = Find(static_cast<uint32_t>(static_cast<unsigned char>(c)))) {
+        if (const FontGlyph* glyph = Find(codepoint)) {
             pen += static_cast<float>(glyph->xadvance);
         }
     }
@@ -229,13 +279,14 @@ bool BitmapFont::BuildText(const std::string& text, int page, MeshData& out) con
     float lineTop = 0.0f; // descends by lineHeight per newline
     uint32_t emitted = 0;
 
-    for (const char c : text) {
-        if (c == '\n') {
+    for (std::size_t at = 0; at < text.size();) {
+        const uint32_t codepoint = NextCodepoint(text, at);
+        if (codepoint == '\n') {
             pen = 0.0f;
             lineTop -= static_cast<float>(m_lineHeight);
             continue;
         }
-        const FontGlyph* glyph = Find(static_cast<uint32_t>(static_cast<unsigned char>(c)));
+        const FontGlyph* glyph = Find(codepoint);
         if (glyph == nullptr) continue; // a character this font has no glyph for
         if (glyph->page != page) {
             // Not this mesh's page. The pen still advances, so the glyphs that

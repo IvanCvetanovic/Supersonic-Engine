@@ -972,6 +972,27 @@ LaunchOptions parseVector(const std::vector<const char*>& args) {
 
 } // namespace
 
+static void testTheFontsFlagNamesATableForOneRun() {
+    // --fonts <path> (S13): the table of UI font faces this run loads, over the manifest's key and the convention. Empty is not given.
+    CHECK_MSG(parse({}).fontTable.empty(), "no flag, no table");
+    const auto given = parse({"--fonts", "tests/fixtures/ui/fonts.json"});
+    CHECK_MSG(given.ok && given.fontTable == "tests/fixtures/ui/fonts.json", "the path is read as written: " + given.error);
+    const auto combined = parse({"--scene", "a.scene", "--fonts", "f.json", "--frames", "5", "--screenshot-ui", "u.png"});
+    CHECK_MSG(combined.ok && combined.fontTable == "f.json" && combined.scenePath == "a.scene" && combined.maxFrames == 5 && combined.screenshotUiPath == "u.png",
+              "it combines with the flags of a capture and takes nothing that is not its value: " + combined.error);
+
+    const auto bare = parse({"--fonts"});
+    CHECK_MSG(!bare.ok && bare.error.find("--fonts needs a path") != std::string::npos, "a trailing --fonts is refused by name: " + bare.error);
+    const auto empty = parse({"--fonts", ""});
+    CHECK_MSG(!empty.ok && empty.error.find("--fonts needs a path") != std::string::npos, "so is an empty path: " + empty.error);
+
+    // A headless run draws nothing and has no font to load: it takes the flag and ignores it, rather than refusing a command line a script shares between modes.
+    const auto headless = parse({"--headless", "--frames", "3", "--fonts", "f.json"});
+    CHECK_MSG(headless.ok && headless.headless && headless.fontTable == "f.json", "--headless accepts it: " + headless.error);
+
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--fonts <path>") != std::string::npos, "the usage text names the flag");
+}
+
 static void testHeadlessIsOffUnlessAskedForAndImpliesAFixedStep() {
     CHECK_MSG(!parse({"--frames", "5", "--hidden"}).headless, "no run is headless unless it says so");
     CHECK_MSG(!LaunchOptions{}.headless, "and a default LaunchOptions is not");
@@ -1377,6 +1398,8 @@ static void runTests() {
     testAPresentSwitchAlwaysHasAFrameToHappenIn();
     testTheCursorModeFlagNamesTheStartingRequest();
 
+    testTheFontsFlagNamesATableForOneRun();
+
     testHiddenIsOffUnlessAskedFor();
     testNoAudioIsOffUnlessAskedForAndComposesWithTheOthers();
     testHiddenComposesWithACaptureRun();
@@ -1403,6 +1426,6 @@ static void runTests() {
     testTheLineAndTheNoteAreTheSameInEveryLocale();
 }
 
-// The floor is the count (6532 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
+// The floor is the count (6534 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6532)
+TEST_MAIN("test_launchoptions", 6534)

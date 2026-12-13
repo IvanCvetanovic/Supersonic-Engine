@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -633,7 +633,7 @@
+         w->setUiScale(w->opaque, factor);
+         ++heard;
+     }
+-    if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));
++    if (heard > 1) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));
+ }
+ 
+ } // namespace

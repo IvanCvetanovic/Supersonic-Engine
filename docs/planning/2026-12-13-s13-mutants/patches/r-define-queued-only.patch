@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -179,7 +179,7 @@
+     // Asking for what is already so costs nothing: the same name with the same files, while the face is built or waiting to be, is left as it is. (Each build puts another copy
+     // of every file into the atlas, which never gives one back, so a game that defines its faces at every level load would grow by a font file each time.) A face that was
+     // attempted and could not be built (no file of it was usable) is not "so": defining it again with the same files is how a game asks for another try.
+-    if (found != all.end() && found->second.files == files && (found->second.queued || found->second.font != nullptr)) return true;
++    if (found != all.end() && found->second.files == files && found->second.queued) return true;
+     if (found == all.end()) order().push_back(name);
+     Face& face = all[name];
+     face.files = files;

@@ -4,6 +4,7 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/TimeTravelDebugger.hpp"
+#include "core/UIInput.hpp"
 
 #include <iostream>
 
@@ -41,6 +42,15 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     // The sounds the edit mode's scripts and layers asked for are not the play session's (core/AudioLedger.hpp). Stop restores the
     // snapshot through the scene loader, which resets the ledger itself; Play restores nothing, so it does it here.
     AudioLedger::Reset(registry);
+    // A play session starts with nothing focused (S14, stage 4).
+    UIInput::ResetNavigation(registry);
+
+    // And ends with the display settings it began with. A script's setNavigation and setUiScale write the registry's context, which the snapshot does not hold, so without
+    // this the editor (and the next Play, and a recording made in it) would carry the last run's navigation switch and scale. Absent stays absent.
+    const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+    const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+    m_navigationBefore = navigation != nullptr ? std::optional<UICanvas::UINavigationSettings>(*navigation) : std::nullopt;
+    m_scaleBefore = scale != nullptr ? std::optional<UICanvas::UIScaleSettings>(*scale) : std::nullopt;
 
     m_state = State::Play;
     SUPERSONIC_LOG_INFO("PlayMode") << "Entering play mode (scene snapshotted)." << std::endl;
@@ -78,6 +88,17 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
 
     const auto result = SceneSerializer::DeserializeFromString(registry, m_snapshot);
     TimeTravelDebugger::Clear();
+
+    // The restore cleared the registry and rebuilt it: a focus handle kept in the context may name something else now (S14, stage 4).
+    UIInput::ResetNavigation(registry);
+
+    // The settings a script wrote during Play go back to what Play found (see Play). Done before the failed-restore return: they have nothing to do with the scene.
+    if (m_navigationBefore) registry.ctx().insert_or_assign(*m_navigationBefore);
+    else registry.ctx().erase<UICanvas::UINavigationSettings>();
+    if (m_scaleBefore) registry.ctx().insert_or_assign(*m_scaleBefore);
+    else registry.ctx().erase<UICanvas::UIScaleSettings>();
+    m_navigationBefore.reset();
+    m_scaleBefore.reset();
 
     if (!result.ok) {
         // Keep the snapshot: a failed restore should not also lose the only

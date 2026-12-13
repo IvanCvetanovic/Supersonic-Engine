@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -391,7 +391,7 @@
+     }
+ 
+     // With no travel (a rectangle shorter than it is thick: the handle fills it) there is nowhere to move a value to, and a drag leaves it alone.
+-    if (state.dragging && !tookTheHandle && axis.travel > 0.0f) {
++    if (state.dragging && !tookTheHandle) {
+         const float fraction = std::clamp((alongOf(range, rect, pointer.position) - state.grabOffset - axis.handle * 0.5f) / axis.travel, 0.0f, 1.0f);
+         state.value = SnapSliderValue(range, span.minValue + fraction * span.span);
+         state.changed = state.value != previous.value;

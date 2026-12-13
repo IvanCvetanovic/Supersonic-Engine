@@ -1,0 +1,11 @@
+--- a/src/core/ScriptPluginApi.h
++++ b/src/core/ScriptPluginApi.h
+@@ -286,7 +286,7 @@
+  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
+  * S9 window and fullscreen; S24 path queries. */
+ #define SUPERSONIC_SCRIPT_API_VERSION 14
+-#define SUPERSONIC_SCRIPT_API_MINOR 11   /* PROVISIONAL: S14's widgets block; 14.9 and 14.10 are the other lanes' of the wave */
++#define SUPERSONIC_SCRIPT_API_MINOR 10   /* PROVISIONAL: S14's widgets block; 14.9 and 14.10 are the other lanes' of the wave */
+ 
+ /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
+  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63

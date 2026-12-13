@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -215,7 +215,7 @@
+     if (lead >= 0xC2 && lead <= 0xDF) {
+         continuations = 1;
+         codepoint = lead & 0x1Fu;
+-    } else if (lead >= 0xE0 && lead <= 0xEF) {
++    } else if (lead >= 0xE0 && lead <= 0xEE) {
+         continuations = 2;
+         codepoint = lead & 0x0Fu;
+         if (lead == 0xE0) low = 0xA0;

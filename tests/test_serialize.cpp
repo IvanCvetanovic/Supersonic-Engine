@@ -423,6 +423,23 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     hud.fontSize = 44.0f;
     hud.shadow = false;
     hud.align = UITextComponent::Align::Right;
+    hud.worldSpace = true;   // S13: a flag every save used to lose
+    hud.font = "body";       // S13: a named face (core/UIFonts.hpp)
+
+    // S13: a picture named by path. The handle is runtime, set here on purpose: the round trip must NOT bring it back.
+    auto& icon = registry.emplace<UIImageComponent>(entity);
+    icon.path = "assets/ui/icon_sword.png";
+    icon.anchor = UIAnchor::TopRight;
+    icon.offset = glm::vec2(10.0f, 12.0f);
+    icon.size = glm::vec2(96.0f, 48.0f);
+    icon.uvMin = glm::vec2(0.25f, 0.5f);
+    icon.uvMax = glm::vec2(0.75f, 1.0f);
+    icon.tint = glm::vec4(1.0f, 0.5f, 0.25f, 0.75f);
+    icon.cornerRadius = 6.0f;
+    icon.border = UIImageComponent::Border{4.0f, 5.0f, 6.0f, 7.0f};
+    icon.textureSize = glm::vec2(64.0f, 32.0f);
+    icon.visible = false;
+    icon.texture = 123456;
 
     auto& bar = registry.emplace<UIPanelComponent>(entity);
     bar.anchor = UIAnchor::TopCenter;
@@ -430,13 +447,16 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     bar.fill = 0.35f;
     bar.drawTrack = true;
     bar.cornerRadius = 12.0f;
+    bar.blocksGame = true;   // S14: not the default (a panel is decoration), so the key is in the file
 
     auto& menuButton = registry.emplace<UIButtonComponent>(entity);
     menuButton.label = "Resume";
     menuButton.anchor = UIAnchor::MiddleLeft;
     menuButton.size = glm::vec2(220.0f, 48.0f);
     menuButton.fontSize = 26.0f;
+    menuButton.font = "title";
     menuButton.enabled = false;
+    menuButton.blocksGame = false;   // S14: not the default (a button takes the game's tap), so the key is in the file
 
     auto& nameBox = registry.emplace<UITextFieldComponent>(entity);
     nameBox.text = "Ivan";
@@ -444,13 +464,75 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     nameBox.anchor = UIAnchor::BottomCenter;
     nameBox.size = glm::vec2(420.0f, 52.0f);
     nameBox.fontSize = 30.0f;
+    nameBox.font = "mono";
     nameBox.maxLength = 12;
     nameBox.enabled = false;
+    nameBox.blocksGame = false;   // S14
     // Runtime state, set here on purpose: the round trip must NOT bring it
     // back. A field saved mid-edit would come back focused, with a caret in
     // the middle of a name nobody is typing.
     nameBox.focused = true;
     nameBox.submitted = true;
+
+    // S14: a skin on the button, and a toggle and a slider, every authored field away from its default. The runtime state set beside them (hover, press, the change
+    // latch, the drag) must NOT come back.
+    menuButton.skin.normal = "assets/ui/btn_normal.png";
+    menuButton.skin.hover = "assets/ui/btn_hover.png";
+    menuButton.skin.pressed = "assets/ui/btn_pressed.png";
+    menuButton.skin.disabled = "assets/ui/btn_disabled.png";
+    menuButton.skin.focused = "assets/ui/btn_focused.png";
+    menuButton.skin.border = UIImageComponent::Border{6.0f, 7.0f, 8.0f, 9.0f};
+    menuButton.skin.textureSize = glm::vec2(48.0f, 40.0f);
+
+    auto& subtitles = registry.emplace<UIToggleComponent>(entity);
+    subtitles.label = "Subtitles";
+    subtitles.anchor = UIAnchor::TopRight;
+    subtitles.offset = glm::vec2(-12.0f, 34.0f);
+    subtitles.size = glm::vec2(280.0f, 44.0f);
+    subtitles.fontSize = 22.0f;
+    subtitles.font = "mono";
+    subtitles.checked = true;
+    subtitles.group = 3;
+    subtitles.boxColor = glm::vec4(0.1f, 0.2f, 0.3f, 0.4f);
+    subtitles.hoverColor = glm::vec4(0.5f, 0.6f, 0.7f, 0.8f);
+    subtitles.pressColor = glm::vec4(0.9f, 0.8f, 0.7f, 0.6f);
+    subtitles.checkColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+    subtitles.textColor = glm::vec4(0.3f, 0.2f, 0.1f, 0.9f);
+    subtitles.onImage = "assets/ui/box_on.png";
+    subtitles.offImage = "assets/ui/box_off.png";
+    subtitles.enabled = false;
+    subtitles.visible = false;
+    subtitles.blocksGame = false;
+    subtitles.hovered = true;
+    subtitles.pressed = true;
+    subtitles.changedPending = true;
+    subtitles.changedThisTick = true;
+
+    auto& volume = registry.emplace<UISliderComponent>(entity);
+    volume.value = 0.75f;
+    volume.minValue = -1.0f;
+    volume.maxValue = 3.0f;
+    volume.step = 0.25f;
+    volume.horizontal = false;
+    volume.anchor = UIAnchor::MiddleRight;
+    volume.offset = glm::vec2(-20.0f, 5.0f);
+    volume.size = glm::vec2(40.0f, 300.0f);
+    volume.trackColor = glm::vec4(0.1f, 0.1f, 0.2f, 0.3f);
+    volume.fillColor = glm::vec4(0.4f, 0.5f, 0.6f, 0.7f);
+    volume.handleColor = glm::vec4(0.8f, 0.9f, 1.0f, 0.5f);
+    volume.handleHoverColor = glm::vec4(0.6f, 0.4f, 0.2f, 1.0f);
+    volume.trackImage = "assets/ui/track.png";
+    volume.fillImage = "assets/ui/fill.png";
+    volume.handleImage = "assets/ui/handle.png";
+    volume.enabled = false;
+    volume.visible = false;
+    volume.blocksGame = false;
+    volume.hovered = true;
+    volume.dragging = true;
+    volume.grabOffset = 9.0f;
+    volume.lastPointer = glm::vec2(4.0f, 5.0f);
+    volume.changedPending = true;
+    volume.changedThisTick = true;
 
     auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
     emitter.maxParticles = 512u;
@@ -965,6 +1047,16 @@ static void testPrefabRoundTripsEveryField() {
             CHECK(!hud->shadow);
             CHECK_MSG(hud->align == UITextComponent::Align::Right,
                       "an alignment that resets to Center moves every world label");
+            CHECK_MSG(hud->worldSpace, "a world-space label comes back from a prefab world-space (S13)");
+            CHECK_MSG(hud->font == "body", "and in the face it names (S13): " + hud->font);
+        }
+
+        const auto* icon = registry.try_get<UIImageComponent>(clone);
+        CHECK_MSG(icon != nullptr, "a prefab keeps the HUD image (S13)");
+        if (icon) {
+            CHECK_MSG(icon->path == "assets/ui/icon_sword.png" && icon->size == glm::vec2(96.0f, 48.0f) && icon->border.right == 6.0f && !icon->visible,
+                      "and its path, size, border and visibility");
+            CHECK_MSG(icon->texture == 0, "but never the runtime handle");
         }
 
         const auto* bar = registry.try_get<UIPanelComponent>(clone);
@@ -973,6 +1065,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_NEAR(bar->fill, 0.35f);
             CHECK(bar->drawTrack);
             CHECK_NEAR(bar->size.x, 480.0f);
+            CHECK_MSG(bar->blocksGame, "a panel that asks to be a lid still does (S14)");
         }
 
         const auto* menu = registry.try_get<UIButtonComponent>(clone);
@@ -982,9 +1075,51 @@ static void testPrefabRoundTripsEveryField() {
             CHECK(menu->anchor == UIAnchor::MiddleLeft);
             CHECK_NEAR(menu->size.x, 220.0f);
             CHECK_MSG(!menu->enabled, "a disabled button must come back disabled");
+            CHECK_MSG(!menu->blocksGame, "and one that lets the game's tap through (S14)");
+            CHECK_MSG(menu->skin.normal == "assets/ui/btn_normal.png" && menu->skin.hover == "assets/ui/btn_hover.png" && menu->skin.pressed == "assets/ui/btn_pressed.png" &&
+                          menu->skin.disabled == "assets/ui/btn_disabled.png" && menu->skin.focused == "assets/ui/btn_focused.png",
+                      "a skin's five pictures come back from a prefab (S14)");
+            CHECK_MSG(menu->skin.border.left == 6.0f && menu->skin.border.top == 7.0f && menu->skin.border.right == 8.0f && menu->skin.border.bottom == 9.0f &&
+                          menu->skin.textureSize == glm::vec2(48.0f, 40.0f),
+                      "and its border and its texture size");
+            CHECK_MSG(menu->font == "title", "and in its face (S13): " + menu->font);
             // Interaction state is derived; a clone must not arrive pressed.
             CHECK_MSG(!menu->pressed && !menu->clicked,
                       "a clone must not inherit a press that was in flight");
+        }
+
+        const auto* subtitles = registry.try_get<UIToggleComponent>(clone);
+        CHECK_MSG(subtitles != nullptr, "prefab lost its UIToggleComponent (S14)");
+        if (subtitles) {
+            CHECK_MSG(subtitles->label == "Subtitles" && subtitles->anchor == UIAnchor::TopRight && subtitles->offset == glm::vec2(-12.0f, 34.0f) &&
+                          subtitles->size == glm::vec2(280.0f, 44.0f) && subtitles->fontSize == 22.0f && subtitles->font == "mono",
+                      "a toggle's label, place, size and face");
+            CHECK_MSG(subtitles->checked && subtitles->group == 3, "its value and its group");
+            CHECK_MSG(subtitles->boxColor == glm::vec4(0.1f, 0.2f, 0.3f, 0.4f) && subtitles->hoverColor == glm::vec4(0.5f, 0.6f, 0.7f, 0.8f) &&
+                          subtitles->pressColor == glm::vec4(0.9f, 0.8f, 0.7f, 0.6f) && subtitles->checkColor == glm::vec4(0.25f, 0.5f, 0.75f, 1.0f) &&
+                          subtitles->textColor == glm::vec4(0.3f, 0.2f, 0.1f, 0.9f),
+                      "its five colours");
+            CHECK_MSG(subtitles->onImage == "assets/ui/box_on.png" && subtitles->offImage == "assets/ui/box_off.png", "its two pictures");
+            CHECK_MSG(!subtitles->enabled && !subtitles->visible && !subtitles->blocksGame, "enabled, visible and blocksGame as authored");
+            CHECK_MSG(!subtitles->hovered && !subtitles->pressed && !subtitles->changedPending && !subtitles->changedThisTick,
+                      "but never the pointer's state or a change in flight");
+        }
+
+        const auto* volume = registry.try_get<UISliderComponent>(clone);
+        CHECK_MSG(volume != nullptr, "prefab lost its UISliderComponent (S14)");
+        if (volume) {
+            CHECK_MSG(volume->value == 0.75f && volume->minValue == -1.0f && volume->maxValue == 3.0f && volume->step == 0.25f && !volume->horizontal,
+                      "a slider's value, range, step and direction");
+            CHECK_MSG(volume->anchor == UIAnchor::MiddleRight && volume->offset == glm::vec2(-20.0f, 5.0f) && volume->size == glm::vec2(40.0f, 300.0f),
+                      "its place and size");
+            CHECK_MSG(volume->trackColor == glm::vec4(0.1f, 0.1f, 0.2f, 0.3f) && volume->fillColor == glm::vec4(0.4f, 0.5f, 0.6f, 0.7f) &&
+                          volume->handleColor == glm::vec4(0.8f, 0.9f, 1.0f, 0.5f) && volume->handleHoverColor == glm::vec4(0.6f, 0.4f, 0.2f, 1.0f),
+                      "its four colours");
+            CHECK_MSG(volume->trackImage == "assets/ui/track.png" && volume->fillImage == "assets/ui/fill.png" && volume->handleImage == "assets/ui/handle.png",
+                      "its three pictures");
+            CHECK_MSG(!volume->enabled && !volume->visible && !volume->blocksGame, "enabled, visible and blocksGame as authored");
+            CHECK_MSG(!volume->hovered && !volume->dragging && volume->grabOffset == 0.0f && volume->lastPointer == glm::vec2(0.0f) && !volume->changedPending && !volume->changedThisTick,
+                      "but never a drag in flight or a change not yet taken");
         }
 
         const auto* nameBox = registry.try_get<UITextFieldComponent>(clone);
@@ -996,6 +1131,8 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_NEAR(nameBox->size.x, 420.0f);
             CHECK_EQ(nameBox->maxLength, 12);
             CHECK_MSG(!nameBox->enabled, "a disabled field must come back disabled");
+            CHECK_MSG(!nameBox->blocksGame, "and one that lets the game's tap through (S14)");
+            CHECK_MSG(nameBox->font == "mono", "and in its face (S13): " + nameBox->font);
 
             // Derived state, and the reason it is not in the format: a field
             // that came back focused would hold the keyboard the moment the
@@ -2652,6 +2789,346 @@ static void testATextLabelsAlignmentIsWrittenOnlyWhenChosen() {
               "an unknown alignment loads as Center");
 }
 
+// S13: the face a label, a button and a field are drawn in (core/UIFonts.hpp) is saved by NAME, under "Font", and only when it is named, so a scene whose UI names no
+// face is written byte for byte as it was. A name the table does not define is kept (the scene may be authored against a table this run was not given).
+static void testAFontNameIsSavedOnlyWhenNamed() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Everything");
+    registry.emplace<UITextComponent>(entity).font = "bo\\dy";
+    registry.emplace<UIButtonComponent>(entity).font = "ti\"tle";
+    registry.emplace<UITextFieldComponent>(entity).font = "mo\"no";
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    size_t keys = 0;
+    for (size_t at = saved.find("\"Font\":"); at != std::string::npos; at = saved.find("\"Font\":", at + 1)) ++keys;
+    CHECK_MSG(keys == 3, "each of the three components writes a Font key (" + std::to_string(keys) + "): " + saved);
+    CHECK_MSG(saved.find("\"Font\": \"bo\\\\dy\"") != std::string::npos && saved.find("\"Font\": \"ti\\\"tle\"") != std::string::npos && saved.find("\"Font\": \"mo\\\"no\"") != std::string::npos,
+              "escaped as any string is, in all three (a backslash and a quote)");
+
+    entt::registry loaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(loaded, saved).ok, "the scene loads");
+    CHECK_MSG(loaded.view<UITextComponent>().size() == 1 && loaded.get<UITextComponent>(loaded.view<UITextComponent>().front()).font == "bo\\dy", "the label's face is read back");
+    CHECK_MSG(loaded.get<UIButtonComponent>(loaded.view<UIButtonComponent>().front()).font == "ti\"tle", "and the button's");
+    CHECK_MSG(loaded.get<UITextFieldComponent>(loaded.view<UITextFieldComponent>().front()).font == "mo\"no", "and the field's");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == saved, "and a second save is the first, byte for byte");
+
+    // Not named: no key, in any of the three.
+    entt::registry plain;
+    const auto bare = plain.create();
+    plain.emplace<UITextComponent>(bare);
+    plain.emplace<UIButtonComponent>(bare);
+    plain.emplace<UITextFieldComponent>(bare);
+    CHECK_MSG(SceneSerializer::SerializeToString(plain).find("\"Font\"") == std::string::npos, "a UI that names no face writes no Font key");
+
+    // A scene written before the key existed, and a key of the wrong type, are both "no face".
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIText": {"Text": "Gold", "Font": 7}, "UIButton": {"Label": "Go"}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "the old scene loads");
+    CHECK_MSG(legacy.get<UITextComponent>(legacy.view<UITextComponent>().front()).font.empty() && legacy.get<UIButtonComponent>(legacy.view<UIButtonComponent>().front()).font.empty(),
+              "and names no face");
+}
+
+// S14: whether a tap on a button, a field or a panel is the game's too (blocksGame) is saved only when it is NOT the default - a button and a field take the tap, a panel does
+// not - so a scene that never mentions it is written byte for byte as before and one written before the key existed loads with the defaults.
+static void testBlocksGameIsSavedOnlyWhenItIsNotTheDefault() {
+    entt::registry plain;
+    const auto bare = plain.create();
+    plain.emplace<UIButtonComponent>(bare);
+    plain.emplace<UITextFieldComponent>(bare);
+    plain.emplace<UIPanelComponent>(bare);
+    CHECK_MSG(SceneSerializer::SerializeToString(plain).find("BlocksGame") == std::string::npos, "the defaults write no BlocksGame key");
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<UIButtonComponent>(entity).blocksGame = false;
+    registry.emplace<UITextFieldComponent>(entity).blocksGame = false;
+    registry.emplace<UIPanelComponent>(entity).blocksGame = true;
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    size_t keys = 0;
+    for (size_t at = saved.find("\"BlocksGame\":"); at != std::string::npos; at = saved.find("\"BlocksGame\":", at + 1)) ++keys;
+    CHECK_MSG(keys == 3, "each of the three writes the key when it is not the default (" + std::to_string(keys) + "): " + saved);
+    CHECK_MSG(saved.find("\"BlocksGame\": false") != std::string::npos && saved.find("\"BlocksGame\": true") != std::string::npos, "with the value it holds");
+
+    entt::registry loaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(loaded, saved).ok, "the scene loads");
+    CHECK_MSG(!loaded.get<UIButtonComponent>(loaded.view<UIButtonComponent>().front()).blocksGame, "the button's flag is read back");
+    CHECK_MSG(!loaded.get<UITextFieldComponent>(loaded.view<UITextFieldComponent>().front()).blocksGame, "and the field's");
+    CHECK_MSG(loaded.get<UIPanelComponent>(loaded.view<UIPanelComponent>().front()).blocksGame, "and the panel's");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == saved, "and a second save is the first, byte for byte");
+
+    // A scene written before the key existed, and a key of the wrong type, are both the defaults.
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIButton": {"Label": "Go"}, "UITextField": {"Text": "x", "BlocksGame": 7}, "UIPanel": {"Fill": 0.5}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "the old scene loads");
+    CHECK_MSG(legacy.get<UIButtonComponent>(legacy.view<UIButtonComponent>().front()).blocksGame, "its button takes the tap");
+    CHECK_MSG(legacy.get<UITextFieldComponent>(legacy.view<UITextFieldComponent>().front()).blocksGame, "its field takes the tap, a key of the wrong type being no key");
+    CHECK_MSG(!legacy.get<UIPanelComponent>(legacy.view<UIPanelComponent>().front()).blocksGame, "and its panel is decoration");
+}
+
+// S14: a button's skin, a toggle and a slider are saved by what is authored and by nothing else, and only what is not the default is written, so a scene that uses none of
+// them is written byte for byte as before.
+// The first component of a kind a registry holds, or null: a loader that dropped one reads as a failed check and not as a crash of the suite.
+template <typename T>
+static const T* firstOf(entt::registry& registry) {
+    auto view = registry.view<T>();
+    return view.begin() == view.end() ? nullptr : &registry.get<T>(*view.begin());
+}
+
+static void testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet() {
+    entt::registry plain;
+    const auto bare = plain.create();
+    plain.emplace<UIButtonComponent>(bare);
+    CHECK_MSG(SceneSerializer::SerializeToString(plain).find("Skin") == std::string::npos, "a button with no skin writes no Skin key");
+
+    // Something in the skin that is not a picture is still a skin: a border typed before the first picture was dropped must survive an undo step.
+    entt::registry borderOnly;
+    const auto sized = borderOnly.create();
+    borderOnly.emplace<UIButtonComponent>(sized).skin.border = UIImageComponent::Border{4.0f, 0.0f, 4.0f, 0.0f};
+    const std::string borderSaved = SceneSerializer::SerializeToString(borderOnly);
+    CHECK_MSG(borderSaved.find("\"Skin\"") != std::string::npos, "a skin with only a border is written: " + borderSaved);
+    CHECK_MSG(borderSaved.find("\"Hover\"") == std::string::npos && borderSaved.find("\"Normal\"") == std::string::npos, "with no picture keys for the pictures that are empty");
+    entt::registry borderLoaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(borderLoaded, borderSaved).ok, "and it loads");
+    const auto* borderButton = firstOf<UIButtonComponent>(borderLoaded);
+    CHECK_MSG(borderButton != nullptr, "the button is there");
+    if (borderButton != nullptr) {
+        CHECK_MSG(borderButton->skin.border.left == 4.0f && borderButton->skin.border.right == 4.0f && borderButton->skin.normal.empty(), "with its border and no picture");
+    }
+
+    // A toggle and a slider at their defaults write no optional key.
+    entt::registry defaults;
+    const auto entity = defaults.create();
+    defaults.emplace<UIToggleComponent>(entity);
+    defaults.emplace<UISliderComponent>(entity);
+    const std::string defaultsSaved = SceneSerializer::SerializeToString(defaults);
+    for (const char* key : {"\"Group\"", "\"Font\"", "\"BlocksGame\"", "\"OnImage\"", "\"OffImage\"", "\"TrackImage\"", "\"FillImage\"", "\"HandleImage\""}) {
+        CHECK_MSG(defaultsSaved.find(key) == std::string::npos, std::string("the defaults write no ") + key);
+    }
+    CHECK_MSG(defaultsSaved.find("\"UIToggle\"") != std::string::npos && defaultsSaved.find("\"UISlider\"") != std::string::npos, "but both components are written");
+    for (const char* runtime : {"hovered", "pressed", "changed", "dragging", "grab", "Hovered", "Pressed", "Changed", "Dragging", "Grab"}) {
+        CHECK_MSG(defaultsSaved.find(runtime) == std::string::npos, std::string("and nothing of the runtime state (") + runtime + ")");
+    }
+
+    // The loaded-and-saved-again text is the text, with every authored field away from its default.
+    entt::registry full;
+    makeFullyLoadedEntity(full);
+    const std::string fullSaved = SceneSerializer::SerializeToString(full);
+    entt::registry reloaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(reloaded, fullSaved).ok, "the fully loaded scene loads");
+    CHECK_MSG(SceneSerializer::SerializeToString(reloaded) == fullSaved, "and a second save is the first, byte for byte");
+    CHECK_MSG(fullSaved.find("\"Group\": 3") != std::string::npos && fullSaved.find("\"OnImage\"") != std::string::npos && fullSaved.find("\"HandleImage\"") != std::string::npos,
+              "the non-default optional keys are written");
+
+    // A scene from before any of it loads as the defaults: no skin, and a toggle and a slider that are what a new one is. Keys of the wrong type are no keys.
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIButton": {"Label": "Go"}, "UIToggle": {"Checked": "yes", "Group": "two"}, "UISlider": {"Value": true, "Horizontal": 1}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "an old scene with bare components loads");
+    const auto* oldButton = firstOf<UIButtonComponent>(legacy);
+    CHECK_MSG(oldButton != nullptr && !oldButton->skin.any(), "its button has no skin");
+    const auto* oldToggle = firstOf<UIToggleComponent>(legacy);
+    CHECK_MSG(oldToggle != nullptr, "its toggle is loaded");
+    if (oldToggle != nullptr) {
+        CHECK_MSG(!oldToggle->checked && oldToggle->group == 0 && oldToggle->enabled && oldToggle->blocksGame && oldToggle->visible && oldToggle->label == "Option" &&
+                      oldToggle->size == glm::vec2(320.0f, 48.0f),
+                  "and is a new toggle");
+    }
+    const auto* oldSlider = firstOf<UISliderComponent>(legacy);
+    CHECK_MSG(oldSlider != nullptr, "its slider is loaded");
+    if (oldSlider != nullptr) {
+        CHECK_MSG(oldSlider->value == 0.5f && oldSlider->minValue == 0.0f && oldSlider->maxValue == 1.0f && oldSlider->step == 0.0f && oldSlider->horizontal && oldSlider->blocksGame,
+                  "and is a new slider");
+    }
+
+    // A value outside its range is kept as written (the widget repairs it when something moves it), and a value that cannot be a JSON number is written as one that can.
+    entt::registry odd;
+    const auto oddEntity = odd.create();
+    auto& oddSlider = odd.emplace<UISliderComponent>(oddEntity);
+    oddSlider.value = 7.0f;
+    oddSlider.step = std::numeric_limits<float>::infinity();
+    const std::string oddSaved = SceneSerializer::SerializeToString(odd);
+    CHECK_MSG(oddSaved.find("inf") == std::string::npos && oddSaved.find("nan") == std::string::npos, "an infinite step is not written as text no reader takes");
+    entt::registry oddLoaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(oddLoaded, oddSaved).ok, "and the scene still loads");
+    const auto* oddBack = firstOf<UISliderComponent>(oddLoaded);
+    CHECK_MSG(oddBack != nullptr && oddBack->value == 7.0f, "with a value outside its range as it was");
+}
+
+// S13: a world-space label is still a world-space label after a save and a load. UITextComponent::worldSpace was neither written nor read, so every save, load,
+// undo step and Play/Stop turned a name plate into a screen-space label in the corner. A screen-space label writes no key, so a scene written before the fix is
+// written again byte for byte.
+static void testAWorldSpaceLabelSurvivesASaveAndALoad() {
+    entt::registry registry;
+    const auto plate = registry.create();
+    registry.emplace<TagComponent>(plate, "Plate");
+    {
+        auto& label = registry.emplace<UITextComponent>(plate);
+        label.text = "Town Hall";
+        label.worldSpace = true;
+        label.align = UITextComponent::Align::Left;
+    }
+    const auto corner = registry.create();
+    registry.emplace<TagComponent>(corner, "Corner");
+    registry.emplace<UITextComponent>(corner).text = "Score: 7";
+
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(saved.find("\"WorldSpace\": true") != std::string::npos, "a world-space label writes the flag: " + saved);
+
+    entt::registry loaded;
+    const auto result = SceneSerializer::DeserializeFromString(loaded, saved);
+    CHECK_MSG(result.ok, result.message);
+    bool sawPlate = false, sawCorner = false;
+    for (auto [entity, label] : loaded.view<UITextComponent>().each()) {
+        if (label.text == "Town Hall") {
+            sawPlate = true;
+            CHECK_MSG(label.worldSpace, "the world-space label is still world-space after a load");
+            CHECK_MSG(label.align == UITextComponent::Align::Left, "and keeps its alignment beside it");
+        } else if (label.text == "Score: 7") {
+            sawCorner = true;
+            CHECK_MSG(!label.worldSpace, "a screen-space label stays screen-space");
+        }
+    }
+    CHECK_MSG(sawPlate && sawCorner, "both labels came back");
+
+    // A scene written before the key existed has no WorldSpace and loads screen-space, whatever else the label says.
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIText": {"Text": "Gold", "Anchor": 2, "Align": "Right"}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "the old scene loads");
+    size_t labels = 0;
+    for (auto [entity, label] : legacy.view<UITextComponent>().each()) {
+        ++labels;
+        CHECK_MSG(!label.worldSpace, "a scene without the key loads screen-space");
+    }
+    CHECK_MSG(labels == 1, "one label");
+
+    // And a screen-space label writes no WorldSpace key at all, so a scene saved before this card saves again byte for byte: this block is what the code
+    // before the card wrote for the same label (recorded from that code, not derived from this one).
+    entt::registry plain;
+    plain.emplace<UITextComponent>(plain.create()).text = "Score: 7";
+    const std::string plainText = SceneSerializer::SerializeToString(plain);
+    CHECK_MSG(plainText.find("WorldSpace") == std::string::npos, "a screen-space label writes no WorldSpace key: " + plainText);
+    const std::string expectedBlock =
+        "      \"UIText\": {\n"
+        "        \"Text\": \"Score: 7\",\n"
+        "        \"Anchor\": 0,\n"
+        "        \"Offset\": [24, 24],\n"
+        "        \"FontSize\": 32,\n"
+        "        \"Color\": [1, 1, 1, 1],\n"
+        "        \"WrapWidth\": 0,\n"
+        "        \"Shadow\": true,\n"
+        "        \"Visible\": true\n"
+        "      }";
+    CHECK_MSG(plainText.find(expectedBlock) != std::string::npos, "the UIText block of a screen-space label is the bytes it always was: " + plainText);
+}
+
+// S13: a HUD image is a saved component. Its path is written as an asset reference (path and identity), its authored fields as numbers, its derived size
+// never (a zero texture size is not written), and the runtime handle and any filter never: how the file is sampled is its .meta's.
+static void testAUiImageKeepsItsPathAndSlices() {
+    AssetDatabase::Instance().Clear();
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Frame");
+    {
+        auto& image = registry.emplace<UIImageComponent>(entity);
+        image.path = "assets/ui/frame.png";
+        image.anchor = UIAnchor::BottomRight;
+        image.offset = glm::vec2(12.0f, 34.0f);
+        image.size = glm::vec2(300.0f, 120.0f);
+        image.uvMin = glm::vec2(0.125f, 0.25f);
+        image.uvMax = glm::vec2(0.875f, 1.0f);
+        image.tint = glm::vec4(0.5f, 0.25f, 1.0f, 0.75f);
+        image.cornerRadius = 7.5f;
+        image.border = UIImageComponent::Border{4.0f, 5.0f, 6.0f, 7.0f};
+        image.textureSize = glm::vec2(64.0f, 48.0f);
+        image.visible = false;
+        image.texture = 3735928559ull;   // a runtime handle: it must not reach the file
+    }
+    const auto bare = registry.create();
+    registry.emplace<TagComponent>(bare, "Generated");
+    registry.emplace<UIImageComponent>(bare).texture = 4242;   // a generated image: a handle and no path
+    const auto halfSized = registry.create();
+    registry.emplace<TagComponent>(halfSized, "HalfSized");
+    registry.emplace<UIImageComponent>(halfSized).textureSize = glm::vec2(40.0f, 0.0f);   // authored on one axis only: still authored, still written
+
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(saved.find("\"UIImage\"") != std::string::npos, "the component is written: " + saved);
+    CHECK_MSG(saved.find("\"Path\": \"assets/ui/frame.png\"") != std::string::npos, "with its path");
+    CHECK_MSG(saved.find("3735928559") == std::string::npos && saved.find("4242") == std::string::npos, "and never a runtime handle");
+    CHECK_MSG(saved.find("Filter") == std::string::npos, "and no filter: that is the .meta's");
+    CHECK_MSG(saved.find("\"TextureSize\"") != std::string::npos, "an authored texture size is written");
+    // The second image's block has no TextureSize: a size of zero is the derived case and writes nothing; the third has one axis authored, which is written.
+    // Count the keys over the whole scene: two.
+    size_t sizeKeys = 0;
+    for (size_t at = saved.find("\"TextureSize\""); at != std::string::npos; at = saved.find("\"TextureSize\"", at + 1)) ++sizeKeys;
+    CHECK_MSG(sizeKeys == 2, "a zero texture size is not written, one authored on a single axis is (found " + std::to_string(sizeKeys) + " keys over three images)");
+
+    entt::registry loaded;
+    const auto result = SceneSerializer::DeserializeFromString(loaded, saved);
+    CHECK_MSG(result.ok, result.message);
+    bool sawFrame = false, sawGenerated = false, sawHalf = false;
+    for (auto [e, image] : loaded.view<UIImageComponent>().each()) {
+        if (image.textureSize == glm::vec2(40.0f, 0.0f)) {
+            sawHalf = true;
+        } else if (image.path == "assets/ui/frame.png") {
+            sawFrame = true;
+            CHECK_MSG(image.anchor == UIAnchor::BottomRight && image.offset == glm::vec2(12.0f, 34.0f) && image.size == glm::vec2(300.0f, 120.0f), "the placement comes back");
+            CHECK_MSG(image.uvMin == glm::vec2(0.125f, 0.25f) && image.uvMax == glm::vec2(0.875f, 1.0f), "the UV rectangle comes back");
+            CHECK_MSG(image.tint == glm::vec4(0.5f, 0.25f, 1.0f, 0.75f) && image.cornerRadius == 7.5f, "the tint and the corner radius come back");
+            CHECK_MSG(image.border.left == 4.0f && image.border.top == 5.0f && image.border.right == 6.0f && image.border.bottom == 7.0f, "the four border widths come back, each in its place");
+            CHECK_MSG(image.textureSize == glm::vec2(64.0f, 48.0f), "the authored texture size comes back");
+            CHECK_MSG(!image.visible, "and so does the visibility");
+            CHECK_MSG(image.texture == 0, "the runtime handle does not");
+        } else {
+            sawGenerated = true;
+            CHECK_MSG(image.path.empty() && image.texture == 0 && image.textureSize == glm::vec2(0.0f) && image.visible, "a generated image comes back as the defaults: its handle was runtime");
+        }
+    }
+    CHECK_MSG(sawFrame && sawGenerated && sawHalf, "all three images came back, the half-sized one with its one authored axis");
+
+    // A scene without the key has no image, and a key with nothing in it is the defaults.
+    entt::registry none;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(none, R"({"Version": 2, "Entities": [{"Tag": "x"}]})").ok, "a scene with no UIImage loads");
+    CHECK_MSG(none.view<UIImageComponent>().size() == 0, "and has no image");
+    entt::registry sparse;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(sparse, R"({"Version": 2, "Entities": [{"Tag": "x", "UIImage": {}}]})").ok, "an empty UIImage block loads");
+    for (auto [e, image] : sparse.view<UIImageComponent>().each()) {
+        CHECK_MSG(image.path.empty() && image.size == glm::vec2(128.0f) && image.tint == glm::vec4(1.0f) && !image.border.any() && image.visible && image.cornerRadius == 0.0f && image.textureSize == glm::vec2(0.0f), "as the component's defaults (no corner rounding, no authored texture size)");
+    }
+
+    // The path travels with its identity, like a mesh's: a scene saved before a rename follows the file.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "supersonic_uiimage_identity_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "ui", ec);
+    {
+        std::ofstream file(root / "ui" / "crest.png", std::ios::binary);
+        file << "the same pixels either way";
+    }
+    auto& database = AssetDatabase::Instance();
+    database.Clear();
+    CHECK(database.Import(root.generic_string()).ok);
+    const std::string before = AssetDatabase::NormalisePath((root / "ui" / "crest.png").generic_string());
+    const std::string guid = database.GuidForPath(before);
+    CHECK_EQ(guid.size(), size_t{32});
+    entt::registry named;
+    named.emplace<UIImageComponent>(named.create()).path = before;
+    const std::string namedScene = SceneSerializer::SerializeToString(named);
+    CHECK_MSG(namedScene.find(guid) != std::string::npos && namedScene.find("\"PathGuid\"") != std::string::npos, "the saved image carries the file's identity beside its path: " + namedScene);
+    fs::rename(root / "ui" / "crest.png", root / "ui" / "emblem.png", ec);
+    CHECK_MSG(!ec, "the fixture renames the file");
+    CHECK_EQ(database.Import(root.generic_string()).adopted, size_t{1});
+    entt::registry followed;
+    CHECK(SceneSerializer::DeserializeFromString(followed, namedScene).ok);
+    size_t seen = 0;
+    for (auto [e, image] : followed.view<UIImageComponent>().each()) {
+        ++seen;
+        CHECK_MSG(image.path == AssetDatabase::NormalisePath((root / "ui" / "emblem.png").generic_string()), "a scene saved before the rename finds the picture at its new name: " + image.path);
+    }
+    CHECK_EQ(seen, size_t{1});
+    fs::remove_all(root, ec);
+    database.Clear();
+}
+
 // S2: the three opt-in RigidBody keys are written only when one is not its default (a body that sets none writes the block it always did, byte for byte, which the case above compares), a body that
 // sets them writes exactly the ones that are not default, and every one reads back to the bit; a scene written before the keys existed reads as the defaults. And the controller: its authored fields
 // under "CharacterController", none of its state, a default controller writes a block of defaults, and a scene with no such object has no component.
@@ -3799,6 +4276,69 @@ static void testRuntimeAudioStateIsNotSerialised() {
         CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad, "and a loaded source starts with none of it");
     }
     CHECK_EQ(seen, 1);
+
+// S14: the settings menu a person looks at on the laptops (docs/planning/2026-12-13-s14-local-handoff.md) is a scene file nothing else reads, so this is what keeps it from rotting:
+// it loads, it holds each widget by the NAME the sample plugin's SettingsMenuScript finds it by (a renamed Tag would leave the script finding nothing and the menu still drawing), a radio group
+// with exactly one member chosen, a skinned button with all five pictures and a disabled skinned one, and it is the same menu after a save and a load. Run from the repository root, as
+// every suite is.
+static void testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad() {
+    const std::string path = "tests/fixtures/ui/ui_widgets.scene";
+    entt::registry registry;
+    const auto result = SceneSerializer::Deserialize(registry, path);
+    CHECK_MSG(result.ok, "the fixture menu loads: " + path + " " + result.message);
+    if (!result.ok) return;
+
+    const auto named = [&](const std::string& tag) {
+        for (auto [entity, tagged] : registry.view<TagComponent>().each()) {
+            if (tagged.tag == tag) return entity;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto volume = named("MusicVolume");
+    const auto muted = named("Muted");
+    const auto scale = named("MenuScale");
+    CHECK_MSG(volume != entt::null && registry.all_of<UISliderComponent>(volume), "MusicVolume is a slider, by the name the script finds it by");
+    CHECK_MSG(muted != entt::null && registry.all_of<UIToggleComponent>(muted), "Muted is a toggle");
+    CHECK_MSG(scale != entt::null && registry.all_of<UISliderComponent>(scale), "MenuScale is a slider");
+    if (volume == entt::null || muted == entt::null || scale == entt::null) return;
+    CHECK_NEAR(registry.get<UISliderComponent>(volume).value, 0.6f);
+    CHECK_NEAR(registry.get<UISliderComponent>(scale).minValue, 0.75f);
+    CHECK_NEAR(registry.get<UISliderComponent>(scale).maxValue, 1.5f);
+    CHECK_MSG(!registry.get<UIToggleComponent>(muted).checked, "it starts unmuted");
+
+    int radios = 0;
+    int chosen = 0;
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        if (toggle.group > 0) {
+            ++radios;
+            if (toggle.checked) ++chosen;
+        }
+    }
+    CHECK_MSG(radios == 3 && chosen == 1, "three radio toggles, exactly one chosen");
+
+    int skinned = 0;
+    int disabled = 0;
+    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+        if (!button.skin.any()) continue;
+        ++skinned;
+        if (!button.enabled) ++disabled;
+        CHECK_MSG(!button.skin.normal.empty() && !button.skin.hover.empty() && !button.skin.pressed.empty() && !button.skin.disabled.empty() && !button.skin.focused.empty(),
+                  "a skinned button names all five pictures");
+        CHECK_MSG(button.skin.border.left == 8.0f && button.skin.textureSize.x == 32.0f, "and the nine-slice the pictures are cut for");
+    }
+    CHECK_MSG(skinned == 2 && disabled == 1, "two skinned buttons, one of them disabled");
+
+    bool scripted = false;
+    for (auto [entity, script] : registry.view<ScriptComponent>().each()) {
+        if (script.scriptName == "SettingsMenuScript" && script.isEnabled) scripted = true;
+    }
+    CHECK_MSG(scripted, "an enabled SettingsMenuScript is on an entity of the menu");
+
+    // A save and a load keep every widget: the text of the second save is the first's.
+    const std::string once = SceneSerializer::SerializeToString(registry);
+    entt::registry again;
+    CHECK(SceneSerializer::DeserializeFromString(again, once).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(again) == once, "the menu is the same after a save and a load");
 }
 
 static void runTests() {
@@ -3878,3 +4418,15 @@ static void runTests() {
 }
 
 TEST_MAIN("test_serialize", 1003)
+    // S13.
+    testAWorldSpaceLabelSurvivesASaveAndALoad();
+    testAFontNameIsSavedOnlyWhenNamed();
+    testBlocksGameIsSavedOnlyWhenItIsNotTheDefault();
+    testAUiImageKeepsItsPathAndSlices();
+    // S14.
+    testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
+    testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
+}
+
+// The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_serialize", 1088)

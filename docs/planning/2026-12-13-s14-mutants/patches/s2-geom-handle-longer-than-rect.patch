@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -291,7 +291,7 @@
+     const glm::vec2 size = rect.size();
+     out.length = std::max(0.0f, range.horizontal ? size.x : size.y);
+     out.cross = std::max(0.0f, range.horizontal ? size.y : size.x);
+-    out.handle = std::min(out.cross, out.length);
++    out.handle = out.cross;
+     out.travel = out.length - out.handle;
+     return out;
+ }

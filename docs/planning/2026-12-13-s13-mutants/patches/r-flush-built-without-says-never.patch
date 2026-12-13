@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -288,7 +288,7 @@
+             if (const std::string why = whyNotAFont(bytes); !why.empty()) {
+                 if (reported().insert(path).second) {
+                     SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': '" << path << "' is not a font file (" << why << ")"
+-                                                    << (primary != nullptr ? "; the face is built without it." : ".") << std::endl;
++                                                    << "." << std::endl;
+                 }
+                 continue;
+             }

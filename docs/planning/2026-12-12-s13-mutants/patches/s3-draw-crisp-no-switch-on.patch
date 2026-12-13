@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -640,7 +640,7 @@
+         // published them (a headless suite) nothing is switched and nothing is asked of ImGui that it cannot answer.
+         const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+         const bool crisp = nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
+-        if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
++        
+ 
+         UICanvas::UIPatch patches[9];
+         const int sliced = image.border.any()

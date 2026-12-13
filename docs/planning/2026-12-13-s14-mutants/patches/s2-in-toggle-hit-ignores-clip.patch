@@ -1,0 +1,12 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -145,8 +145,7 @@
+         if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+         const UIRect rect = rectFor(stacked, entity, toggle.anchor, toggle.offset,
+                                     toggle.size, gameRect, scale);
+-        if (UICanvas::Contains(rect, pointer.position) &&
+-            UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
++        if (UICanvas::Contains(rect, pointer.position)) {
+             topmost.consider(DrawPosition{layerOf(registry, entity), kToggleType, at}, entity, toggle.blocksGame);
+         }
+     }

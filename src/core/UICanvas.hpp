@@ -48,9 +48,45 @@ namespace UICanvas {
 // pixels tall at 1080p, and grows or shrinks proportionally elsewhere, so a
 // health bar is the same fraction of the screen on a laptop and a 4K monitor.
 inline constexpr float kReferenceHeight = 1080.0f;
+// The width a UIScaleSettings of the defaults is authored against (16:9 at the height above); only the Width, Shrink and Match modes read it.
+inline constexpr float kReferenceWidth = 1920.0f;
 
 // Multiplier taking authored units to pixels on a screen of this size.
 float ScaleFor(const glm::vec2& screenSize);
+
+// How a window's size becomes the UI scale (S13). The default is exactly the model above: the window's height over 1080, with no limit, times one.
+//
+// A game or S20 holds one of these in the registry context (like ViewportInfo) and not in a scene; absent means the defaults. Every pass that scales
+// reads it through ScaleOf below, so the input pass and the draw pass cannot disagree about it - which is the failure UISystem.hpp warns about.
+struct UIScaleSettings {
+    enum class Mode : uint8_t {
+        Height,   // height / referenceHeight: today's model, and the default
+        Width,    // width / referenceWidth
+        Shrink,   // the smaller of the two: a portrait phone no longer gets a 2.2x HUD
+        Match,    // exp(lerp(log(width / referenceWidth), log(height / referenceHeight), match)): Unity's CanvasScaler rule. 0 is Width, 1 is Height
+    };
+
+    Mode mode{Mode::Height};
+    float referenceHeight{1080.0f};
+    float referenceWidth{1920.0f};
+    float match{0.0f};      // Match only; clamped to 0..1
+    float userScale{1.0f};  // a player's own factor, multiplied in last (a value that is not above zero is taken as 1)
+
+    // Limits on the result, in scale. ZERO MEANS NO LIMIT, which is what keeps today's model unclamped: a default that clamped would have moved the
+    // answer for any panel under 270 pixels tall or over 8640.
+    float minScale{0.0f};
+    float maxScale{0.0f};
+};
+
+// ScaleFor under `settings`. A dimension the mode reads that is not above zero answers 1, like the one-argument form; a NaN is not above zero, in Width, Shrink and Match.
+// (Height IS the one-argument form to the bit, so a NaN height there is that function's answer, which is NaN: no window supplies one.) A reference that is not a finite number
+// above zero is the default reference. Between its ends Match uses std::exp and std::log: that is the UI only (a rectangle may differ in the last bit between libms, clicks
+// are recorded by entity, nothing in the simulation reads one); AT its ends, `match` 0 and 1 (and anything outside 0..1), it is exactly Width and Height, to the bit.
+float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings);
+
+// The scale of a game rectangle: ScaleFor under the registry context's UIScaleSettings, or the defaults (which are the one-argument ScaleFor exactly) when
+// none is published. Lives here and not in UISystem because UIInput is free of ImGui and cannot call UISystem, and both passes need it.
+float ScaleOf(const entt::registry& registry, const UIRect& gameRect);
 
 // Where a stack put each of its children, for the one frame it is true.
 //
@@ -150,6 +186,10 @@ struct StackedLayout {
 //
 // Pure: no registry, no ImGui, no device. It is the arithmetic, and it is the
 // part that is wrong in ways a screenshot does not show.
+//
+// THIS OVERLOAD SCALES BY THE DEFAULT MODEL, `ScaleFor(screen.size())` (the screen's height over 1080), because it has no registry to read a `UIScaleSettings` from. A game
+// that publishes settings lays a stack out through the overload below with `ScaleOf(registry, rect)`, as the engine's own passes do (`UISystem::LayoutStacks` takes that
+// scale); calling this one under settings would silently place the block at the old scale.
 std::vector<UIRect> LayoutStack(const std::vector<glm::vec2>& sizes, bool horizontal,
                                 float spacing, UIAnchor anchor, const glm::vec2& offset,
                                 const UIRect& screen);
@@ -284,6 +324,81 @@ UIButtonState UpdateButton(const UIButtonState& previous, const UIRect& rect,
                            const UIPointer& pointer);
 
 // ---------------------------------------------------------------------------
+// Skins, sliders and radio groups (S14)
+//
+// The state machines of the value widgets, pure like UpdateButton above: no registry, no ImGui, no device, so a table can pin every rule.
+// ---------------------------------------------------------------------------
+
+// Which of a button's pictures to show (UIStateSkin).
+enum class SkinState : uint8_t { Normal = 0, Hover, Pressed, Disabled, Focused };
+
+// Disabled beats pressed, pressed beats hovered, hovered beats focused, and focused beats normal. A held button reads as held although the pointer is still over it,
+// as its colour fill does; a focused button the pointer is also over shows the hover (the focus ring is drawn either way).
+SkinState ChooseSkinState(bool enabled, bool pressed, bool hovered, bool focused);
+
+// A slider's axis and what it may hold.
+struct UISliderRange {
+    float minValue{0.0f};
+    float maxValue{1.0f};
+    // The increment a value snaps to, counted from minValue; zero or less is continuous.
+    float step{0.0f};
+    // A horizontal slider's minimum is at its left; a vertical one's is at its BOTTOM (a fader).
+    bool horizontal{true};
+};
+
+// What a slider carries from one frame to the next.
+struct UISliderState {
+    bool hovered{false};
+    // Held, having been pressed on this slider; stays true while the pointer is dragged off it and ends when the pointer comes up.
+    bool dragging{false};
+    float value{0.0f};
+    // Where on the handle, along the axis in pixels, the press took it (zero for a press on the track).
+    float grabOffset{0.0f};
+    // The value moved on THIS call.
+    bool changed{false};
+    // Where the pointer was the last time this drag read it, in the pointer's own coordinates. A held drag takes the value from the pointer only when the pointer is
+    // somewhere else: a drag over a layout something else moves (a script that sets the UI scale from this very slider re-lays the track under a pointer that is not moving)
+    // would otherwise read the new rectangle each frame, set the scale again and flip between two values for as long as the button is held. Meaningful only while `dragging`.
+    glm::vec2 lastPointer{0.0f, 0.0f};
+};
+
+// Where a slider's parts are inside its rectangle: the handle is a square the rectangle's cross-axis size (or the whole length, when that is shorter), centred
+// on the value's fraction of the travel; the track is 40 percent of that thickness and spans the whole length; the fill is the track from the minimum end to the
+// handle's centre. `fraction` is the value as 0..1 (zero for a degenerate range).
+struct UISliderGeometry {
+    UIRect track;
+    UIRect fill;
+    UIRect handle;
+    float fraction{0.0f};
+};
+UISliderGeometry SliderGeometry(const UISliderRange& range, float value, const UIRect& rect);
+
+// `value` held to the range and snapped to the step. A degenerate range (maximum not above the minimum) or a non-finite one is the minimum, and a NaN value is the
+// minimum; the result is always inside the range.
+float SnapSliderValue(const UISliderRange& range, float value);
+
+// One keyboard or pad step: the step (a tenth of the range when it is zero) up for a positive direction, down for a negative, snapped. Direction zero only snaps.
+float StepSlider(const UISliderRange& range, float value, int direction);
+
+// Advances one slider. `previous` is its state last frame. A press that lands on the HANDLE keeps where it was grabbed; one on the track jumps the handle's centre to
+// the pointer; the drag then follows the pointer until it comes up, wherever it goes (the rectangle is not tested again, as a held button's is not); the value is
+// clamped and snapped like SnapSliderValue. A pointer that is not active resets the drag and leaves the value alone. `changed` says the value moved on this call, which a
+// press on the handle where it already is does not.
+UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& range, const UIRect& rect,
+                           const UIPointer& pointer);
+
+// One toggle as a radio group sees it.
+struct UIRadioEntry {
+    int group{0};
+    bool checked{false};
+};
+
+// The player chose entry `activated`. A group of zero or less is a CHECKBOX: it flips. A group above zero is a RADIO group: the chosen entry is checked and every other
+// entry of that group is unchecked; choosing the one already checked changes nothing unless another of its group was also checked (an authored scene may start so), in
+// which case it makes the group exclusive. Entries of other groups are never touched. Returns whether any entry changed; an index past the end changes nothing.
+bool ResolveRadio(std::vector<UIRadioEntry>& entries, size_t activated);
+
+// ---------------------------------------------------------------------------
 // Typing
 //
 // The other half of "the HUD could be drawn but not touched": it could be read
@@ -380,6 +495,80 @@ struct UIPatch {
 // arithmetic that is off by one edge and looks almost right.
 int SliceNine(const UIRect& box, const glm::vec2& textureSize, float left, float top,
               float right, float bottom, float scale, UIPatch out[9]);
+
+// ---- Focus navigation (S14, stage 4) --------------------------------------
+//
+// Opt-in: a game that never creates a UINavigationSettings, or leaves `enabled` false, has none of this. Held in the registry's context (the registry is where the
+// frame owner and the layers meet), so UIInput::Update and UISystem::Render keep their signatures.
+struct UINavigationSettings {
+    bool enabled{false};
+    // Past the last element in a direction: false stays where it is, true goes to the far side.
+    bool wrap{false};
+    // While the ring is visible, the keys and pad buttons of every OTHER action are held back from the game (Input::SetNavigationCaptureActive): the arrow keys that
+    // move a player also move focus, and one press must not do both. Sticks are not held back.
+    bool captureGameInput{true};
+    glm::vec4 ringColor{1.0f, 0.82f, 0.25f, 1.0f};
+    float ringThickness{3.0f};   // in authored units, scaled with the UI
+    float ringPadding{4.0f};     // how far the ring stands off the element, in authored units
+};
+
+// What the navigation remembers between frames. FRAME-SCOPE state: never recorded and never hashed (a script cannot read it; there is no hasFocus), and cleared whenever the
+// scene changes under it (UIInput::ResetNavigation), because the handle can outlive the registry's contents.
+struct UINavigationState {
+    entt::entity focused{entt::null};
+    bool ringVisible{false};
+};
+
+// One frame of navigation input, assembled by the frame owner from the six named actions (UIInput::PublishNavigationInput) the way UIKeyboard is: edges of THIS frame.
+struct UINavInput {
+    bool up{false};
+    bool down{false};
+    bool left{false};
+    bool right{false};
+    bool accept{false};
+    bool cancel{false};   // not the UI's: it is an input the game reads (the action UICancel). Carried so a frame's assembly is whole.
+    bool pointerMoved{false};
+};
+
+enum class UINavDirection : uint8_t { Up, Down, Left, Right };
+enum class UINavKind : uint8_t { Button, Toggle, Slider };
+
+// An element focus can rest on: visible, enabled, not hidden by its container and not clipped away (the caller filters), with the rectangle the layout pass gave it.
+struct UINavCandidate {
+    entt::entity entity{entt::null};
+    UINavKind kind{UINavKind::Button};
+    UIRect rect;
+    int32_t layer{0};
+    bool horizontal{true};   // a slider's axis
+};
+
+// The element a direction moves focus to, from `from`: among the candidates (all of them, whatever their layer: the caller passes the active set), the one whose CENTRE lies
+// strictly in that half-plane of the focused centre, nearest first with the sideways offset counted double, so a column steps to the next row and a grid to the cell beside
+// it. A tie goes to the smaller sideways offset, then to the earlier candidate. With none in that direction: `wrap` goes to the candidate farthest back (the far side of
+// the row or column), otherwise `from` stays focused. `from` must be one of the candidates, or entt::null is returned.
+entt::entity NavigateFocus(const std::vector<UINavCandidate>& candidates, entt::entity from, UINavDirection direction, bool wrap);
+
+// What the first navigation input focuses: the topmost candidate, then the leftmost of those, then the earlier one.
+entt::entity FirstFocusable(const std::vector<UINavCandidate>& candidates);
+
+struct UINavResult {
+    UINavigationState state;
+    // Accept on a button or a toggle: the element to activate as a pointer release would.
+    entt::entity activated{entt::null};
+    // Left or right on a horizontal slider, up or down on a vertical one: the slider to step, and which way (+1 more, -1 less).
+    entt::entity stepped{entt::null};
+    int stepDirection{0};
+};
+
+// One frame of navigation. `candidates` are the focusable elements of EVERY layer; the active set is the highest layer that has any, so a pause menu on a raised layer owns
+// navigation and the HUD under it cannot be reached. Pure: no registry, no ImGui.
+//   - Disabled settings clear the state.
+//   - A focus that is not in the active set is lost (and the ring with it).
+//   - A navigation input (up, down, left, right, accept) with nothing focused focuses the first element and shows the ring; with a focus and the ring hidden it only shows
+//     the ring (the first press after the pointer took over does not also move or activate); otherwise a direction moves focus, or steps a focused slider along its axis,
+//     and accept activates a button or a toggle. A direction wins over accept in one frame, up over down over left over right.
+//   - The pointer moving hides the ring (focus is kept) unless an input arrived on the same frame.
+UINavResult UpdateNavigation(const UINavigationState& previous, const UINavigationSettings& settings, const UINavInput& input, const std::vector<UINavCandidate>& candidates);
 
 } // namespace UICanvas
 

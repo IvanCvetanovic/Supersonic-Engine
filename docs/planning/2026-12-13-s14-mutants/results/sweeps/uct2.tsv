@@ -1,0 +1,42 @@
+# uct2 src/core/UICanvas.cpp lines 0-0: 41 candidate statements; suites test_uinav,test_uiinput,test_uicanvas,test_uilayer,test_scriptabi,test_replay
+uct2:353	SURVIVED		if (!(amount > 0.0f)) amount = 0.0f; |  | 7s
+uct2:389	SURVIVED		state.grabOffset = 0.0f; |  | 2s
+uct2:650	KILLED	test_uinav	case UINavDirection::Up:    return {-displacement.y, std::fabs(displacement.x)}; | got 3, expected 2 | 2s
+uct2:651	KILLED	test_uinav	case UINavDirection::Down:  return {displacement.y, std::fabs(displacement.x)}; | got 1, expected 2 | 2s
+uct2:652	KILLED	test_uinav	case UINavDirection::Left:  return {-displacement.x, std::fabs(displacement.y)}; | got 3, expected 2 | 2s
+uct2:653	KILLED	test_uinav	case UINavDirection::Right: return {displacement.x, std::fabs(displacement.y)}; | got 1, expected 2 | 2s
+uct2:655	SURVIVED		return {}; |  | 3s
+uct2:665	KILLED	test_uinav	if (entity == entt::null) return true; | got 1, expected 2 | 2s
+uct2:666	KILLED	test_uinav	if (otherCost != cost) return otherCost < cost; | got 1, expected 2 | 2s
+uct2:667	KILLED	test_uinav	return otherAside < aside; | got 11, expected 12 | 2s
+uct2:674	SURVIVED		if (from == entt::null) return entt::null; |  | 2s
+uct2:678	KILLED	test_uinav	origin = &candidate; | got 4294967295, expected 2 | 2s
+uct2:679	SURVIVED		break; |  | 2s
+uct2:682	KILLED	test_uinav	if (origin == nullptr) return entt::null; | exit 139 | 3s
+uct2:688	SURVIVED		if (candidate.entity == from) continue; |  | 3s
+uct2:692	KILLED	test_uinav	if (ahead.beats(cost, offset.aside)) ahead = Choice{candidate.entity, cost, offset.aside}; | got 1, expected 2 | 3s
+uct2:695	KILLED	test_uinav	if (behind.beats(cost, offset.aside)) behind = Choice{candidate.entity, cost, offset.aside}; | got 10, expected 12 | 2s
+uct2:698	KILLED	test_uinav	if (ahead.entity != entt::null) return ahead.entity; | got 1, expected 2 | 2s
+uct2:699	KILLED	test_uinav	if (wrap && behind.entity != entt::null) return behind.entity; | got 10, expected 12 | 3s
+uct2:700	KILLED	test_uinav	return from; | got 4294967295, expected 2 | 2s
+uct2:708	KILLED	test_uinav	best = &candidate; | got 4294967295, expected 1 | 2s
+uct2:711	KILLED	test_uinav	return best != nullptr ? best->entity : entt::null; | exit 134 | 3s
+uct2:723	KILLED	test_uinav	if (!any || candidate.layer > top) top = candidate.layer; | the first focus is on the menu, not the HUD above it on screen | 3s
+uct2:724	KILLED	test_uinav	any = true; | the menu owns navigation: the first focus is its first element | 3s
+uct2:735	SURVIVED		break; |  | 3s
+uct2:745	KILLED	test_uinav	if (input.pointerMoved) result.state.ringVisible = false; | the ring goes and the focus stays | 2s
+uct2:748	KILLED	test_uinav	if (active.empty()) return result; | with no candidate at all there is nothing to focus | 3s
+uct2:751	KILLED	test_uinav	result.state.focused = FirstFocusable(active); | any input with nothing focused focuses the first element and shows the ring | 3s
+uct2:752	KILLED	test_uinav	result.state.ringVisible = true; | any input with nothing focused focuses the first element and shows the ring | 3s
+uct2:753	KILLED	test_uinav	return result; | exit 139 | 2s
+uct2:756	KILLED	test_uinav	result.state.ringVisible = true; | the first press after the pointer had the screen shows the ring where focus was | 3s
+uct2:757	KILLED	test_uinav	return result; | the first press after the pointer had the screen shows the ring where focus was | 2s
+uct2:764	KILLED	test_uinav	result.state.focused = NavigateFocus(active, focused->entity, direction, settings.wrap); | down moves to the next | 2s
+uct2:767	KILLED	test_uinav	result.stepped = focused->entity; | right steps a horizontal slider up and keeps focus on it | 3s
+uct2:768	KILLED	test_uinav	result.stepDirection = direction; | right steps a horizontal slider up and keeps focus on it | 2s
+uct2:771	KILLED	test_uinav	if (verticalSlider) step(1); else move(UINavDirection::Up); | FAIL /tmp/w2-mut-s14/tests/test_uinav.cpp:351 | 3s
+uct2:773	KILLED	test_uinav	if (verticalSlider) step(-1); else move(UINavDirection::Down); | down moves to the next | 3s
+uct2:775	KILLED	test_uinav	if (horizontalSlider) step(-1); else move(UINavDirection::Left); | FAIL /tmp/w2-mut-s14/tests/test_uinav.cpp:347 | 3s
+uct2:777	KILLED	test_uinav	if (horizontalSlider) step(1); else move(UINavDirection::Right); | FAIL /tmp/w2-mut-s14/tests/test_uinav.cpp:345 | 2s
+uct2:779	KILLED	test_uinav	result.activated = focused->entity; | accept on a button activates it | 2s
+uct2:781	KILLED	test_uinav	return result; | exit 134 | 2s

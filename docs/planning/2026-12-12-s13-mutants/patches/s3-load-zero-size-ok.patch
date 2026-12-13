@@ -1,0 +1,11 @@
+--- a/src/core/UIImageFiles.cpp
++++ b/src/core/UIImageFiles.cpp
+@@ -22,7 +22,7 @@
+     int channels = 0;
+     // Forced to four channels, as TextureRegistry does, so the upload only ever deals with RGBA8. Owned from the moment it exists.
+     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
+-    if (!decoded || width <= 0 || height <= 0) {
++    if (!decoded) {
+         return fail(stbi_failure_reason() != nullptr ? stbi_failure_reason() : "unreadable");
+     }
+ 

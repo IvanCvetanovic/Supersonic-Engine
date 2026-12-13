@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -639,7 +639,7 @@
+         // platform interface. So a picture whose .meta asks for Nearest is drawn between a switch to the nearest sampler and a switch back. Where no backend
+         // published them (a headless suite) nothing is switched and nothing is asked of ImGui that it cannot answer.
+         const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+-        const bool crisp = nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
++        const bool crisp = nearest;
+         if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
+ 
+         UICanvas::UIPatch patches[9];

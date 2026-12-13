@@ -37,6 +37,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SceneManager.hpp"
+#include "core/UISystem.hpp"
 #include "core/FrameLimiter.hpp"
 #include "core/TickPacer.hpp"
 
@@ -311,6 +312,8 @@ private:
     // `m_editorLayer.get()` taken here would be null for ever, and the null guard (the original's) would turn that into silence.
     SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_recordingSession},
                               [this](const SerializationResult& result) {
+                                  // S13: a loaded scene's HUD pictures are read now, not on the first frame that draws them.
+                                  if (result.ok) UISystem::PrefetchImages(m_registry);
                                   if (m_editorLayer) {
                                       m_editorLayer->OnSceneLoaded(m_registry, result);
                                   }

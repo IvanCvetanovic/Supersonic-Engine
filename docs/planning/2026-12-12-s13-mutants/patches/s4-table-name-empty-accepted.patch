@@ -1,0 +1,13 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -122,10 +122,6 @@
+     tablePath() = path;
+     const fs::path folder = fs::path(path).parent_path();
+     for (const auto& [name, list] : root["Fonts"].AsObject()) {
+-        if (name.empty()) {
+-            result.message = "the font table '" + path + "' has a face with no name";
+-            return result;
+-        }
+         std::vector<std::string> files;
+         bool good = list.IsArray() && !list.AsArray().empty();
+         if (good) {

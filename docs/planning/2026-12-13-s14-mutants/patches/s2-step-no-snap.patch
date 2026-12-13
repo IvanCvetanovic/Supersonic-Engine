@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -354,7 +354,7 @@
+     const float sign = direction > 0 ? 1.0f : (direction < 0 ? -1.0f : 0.0f);
+     // A NaN value is the minimum before the step is taken, not after: NaN plus a step is NaN, and a step from nowhere is a step from the start.
+     const float from = std::isnan(value) ? span.minValue : value;
+-    return SnapSliderValue(range, from + sign * amount);
++    return from + sign * amount;
+ }
+ 
+ UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& range, const UIRect& rect, const UIPointer& pointer) {

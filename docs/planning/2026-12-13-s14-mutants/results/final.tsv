@@ -1,0 +1,559 @@
+s1-release-frame-not-owned	KILLED	test_uiinput	the release frame is not the press's: a game acts on a release the UI took	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1256
+s1-owned-is-just-blocks	KILLED	test_uiinput	no press memory: a drag that began on UI is the game's once it leaves the element, and one that began in the world is the UI's over a button	test_uiinput: a drag that began on UI stays the UI's after the pointer leaves it
+s1-press-edge-every-down-frame	KILLED	test_uiinput	every held frame is a press: a drag from empty space across a button becomes the UI's	test_uiinput: a drag that began on UI stays the UI's after the pointer leaves it
+s1-press-edge-from-callers-wasdown	KILLED	test_uiinput	the caller's wasDown (which a replay, a pause and a skipped frame get wrong) decides the edge	test_uiinput: a press is a press whatever wasDown claims
+s1-pressed-never-cleared	KILLED	test_uiinput	a press that began on UI is remembered for ever (the pointer is "owned" over empty space)	test_uiinput: and the frame after it is no press's at all
+s1-pressed-on-anything-topmost	KILLED	test_uiinput	a press on a decorative panel is remembered as the UI's	test_uiinput: the decorative panel over the button does not take the game's tap
+s1-anything-topmost-blocks	KILLED	test_uiinput	blocksGame is not read: a decorative panel eats the game's tap	test_uiinput: the decorative panel over the button does not take the game's tap
+s1-nothing-blocks	KILLED	test_uiinput	no element ever blocks (the whole pass does nothing)	test_uiinput: the tick of the press frame must read pointerOverGame false: the press went to the button
+s1-button-blocksgame-ignored	KILLED	test_uiinput	a button that lets the game through blocks anyway	test_uiinput: test_uiinput: 182 checks, 1 failures
+s1-field-blocksgame-ignored	KILLED	test_uiinput	a field that lets the game through blocks anyway	test_uiinput: test_uiinput: 182 checks, 1 failures
+s1-panel-blocksgame-ignored	KILLED	test_uiinput	a decorative panel blocks anyway	test_uiinput: the decorative panel over the button does not take the game's tap
+s1-panel-blocksgame-inverted	KILLED	test_uiinput	a panel blocks exactly when it says it does not	test_uiinput: the decorative panel over the button does not take the game's tap
+s1-fold-raises	KILLED	test_uiinput	the fold is lowered while the game owns the pointer instead of while the UI does	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1176
+s1-fold-never	KILLED	test_uiinput	the answer is never folded into ViewportInfo	test_uiinput: the tick of the press frame must read pointerOverGame false: the press went to the button
+s1-fold-creates-a-viewport	KILLED	test_uiinput	a registry with no ViewportInfo gets one (and a game with none starts seeing one)	test_uiinput: no ViewportInfo published: none is made
+s1-lastdown-from-callers-wasdown	KILLED	test_uiinput	the pass's own memory of the last call is the caller's wasDown	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1208
+s1-lastdown-never-kept	KILLED	test_uiinput	the pass never remembers the pointer was down: every held frame is a press edge	test_uiinput: a drag that began on UI stays the UI's after the pointer leaves it
+s1-early-out-missing	KILLED	test_uiinput	a scene with nothing interactive runs the whole pass	test_uiinput: a scene with nothing interactive clears the ownership
+s1-early-out-keeps-pressed	KILLED	test_uiinput	the early out leaves a press the last scene had on its books	test_uiinput: a scene with nothing interactive clears the ownership
+s1-early-out-keeps-pending	KILLED	test_uiinput	the early out leaves a pending press behind to fold the first tick of the next scene	test_uiinput: a scene with nothing interactive clears the ownership
+s1-needed-ignores-buttons	KILLED	test_uiinput	a scene of buttons is thought to need no pass	test_uiinput: the tick of the press frame must read pointerOverGame false: the press went to the button
+s1-needed-ignores-fields	KILLED	test_uiinput	a scene of fields is thought to need no pass	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1397
+s1-needed-ignores-blocking-panels	KILLED	test_uiinput	a lid panel alone is thought to need no pass	test_uiinput: a panel with blocksGame true is a lid
+s1-needed-any-panel	KILLED	test_uiinput	any panel at all makes a scene need the pass (a HUD of bars pays for a layout)	test_uiinput: a panel that does not block needs no pass
+s1-pending-always-set	KILLED	test_uiinput	a press the game owns folds the next tick too	test_uiinput: test_uiinput: 182 checks, 1 failures
+s1-pending-never-set	KILLED	test_uiinput	a tap shorter than the gap between two ticks reaches the game	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1471
+s1-begintick-no-fold	KILLED	test_uiinput	BeginTickClicks clears the latch and tells the tick nothing	test_uiinput: the first tick after a press the UI took is told the pointer is not the game's
+s1-begintick-keeps-pending	KILLED	test_uiinput	the latch is never emptied: every later tick is folded too	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1477
+s1-discard-keeps-pending	KILLED	test_uiinput	a press nothing was ticking for folds the first tick after Play	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1490
+s1-topmost-not-reported	KILLED	test_uiinput	the element that decided is not named	test_uiinput: test_uiinput: 182 checks, 1 failures
+s1-pointer-inactive-still-hits	KILLED	test_uiinput	an inactive pointer (off the viewport, locked) is under an element	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1350
+s1-degenerate-rect-hit	KILLED	test_uiinput	a rectangle with no area is a screen	test_uiinput: a zero-size game area has nothing under the pointer
+s1-scale-is-one	KILLED	test_uiinput	the ownership pass hit-tests at scale 1 whatever the settings say	test_uiinput: under the shrink rule the pass owns the pointer where that rule puts the button
+s1-wrap-viewport-flag-ignored	KILLED	test_uilayer	a pointer the window says is over something else is under the UI	test_uilayer: nor is a pointer the window says is over something else
+s1-wrap-cursor-ignored	KILLED	test_uilayer	a locked cursor is on the UI	test_uilayer: a locked cursor is not on the UI
+s1-wrap-layout-always	KILLED	test_uilayer	a label-only scene lays a layout out	test_uilayer: a scene with nothing interactive computes no layout
+s1-wrap-no-layout-used	KILLED	test_uilayer	the layout is computed and thrown away (a clipped row takes the press)	test_uilayer: a press where a row was clipped out of sight is the game's
+s1-wrap-scale-is-one	KILLED	test_uilayer	the layout is made at scale 1 whatever the settings say	test_uilayer: and where the half-size layout puts it, the UI owns the pointer
+s1-wrap-position-dropped	KILLED	test_uilayer	the pointer is at the origin	test_uilayer: a press on a row inside the viewport is the UI's
+s1-wrap-down-dropped	KILLED	test_uilayer	the button is never down	test_uilayer: and stays the game's when it is dragged over a button while it is held
+s1-wrap-no-viewport-still-laid-out	SURVIVED		with no ViewportInfo a layout is computed against an empty rectangle	
+s1-codec-button-writes-nothing	KILLED	test_serialize,test_undo	a click-through button comes back from a save as one that blocks	test_serialize: and one that lets the game's tap through (S14)
+s1-codec-field-writes-nothing	KILLED	test_serialize,test_undo	a click-through field comes back from a save as one that blocks	test_serialize: and one that lets the game's tap through (S14)
+s1-codec-panel-writes-nothing	KILLED	test_serialize,test_undo	a lid panel comes back from a save as decoration	test_serialize: a panel that asks to be a lid still does (S14)
+s1-codec-button-writes-always	KILLED	test_serialize	every button writes the key (a scene that never mentions it changes bytes)	test_serialize: the defaults write no BlocksGame key
+s1-codec-button-reads-false	KILLED	test_serialize	a scene written before the key makes every button click-through	test_serialize: and a second save is the first, byte for byte
+s1-codec-field-reads-false	KILLED	test_serialize	a scene written before the key makes every field click-through	test_serialize: and a second save is the first, byte for byte
+s1-codec-panel-reads-true	KILLED	test_serialize	a scene written before the key makes every panel a lid	test_serialize: and its panel is decoration
+s1-codec-button-not-read	KILLED	test_serialize,test_undo	the key is written and never read	test_serialize: and one that lets the game's tap through (S14)
+s1-default-button-false	KILLED	test_uiinput,test_serialize	a new button lets the game's tap through	test_uiinput: the tick of the press frame must read pointerOverGame false: the press went to the button
+s1-default-field-false	KILLED	test_uiinput,test_serialize	a new field lets the game's tap through	test_uiinput: test_uiinput: 182 checks, 1 failures
+s1-default-panel-true	KILLED	test_uiinput,test_serialize	a new panel is a lid	test_uiinput: a panel that does not block needs no pass
+s1-app-pass-missing	KILLED	test_simdriver	the app never decides who owns the pointer	test_simdriver: the poll, the ownership pass, PreSimulate and Simulate are all in Run
+s1-app-pass-reads-imgui	KILLED	test_simdriver	the pass reads ImGui's pointer and not the engine's snapshot	test_simdriver: the poll, the ownership pass, PreSimulate and Simulate are all in Run
+s1-app-pass-ignores-button	KILLED	test_simdriver	the pass watches the wrong button	test_simdriver: and it is handed the engine's snapshot (the left button and the cursor mode), not ImGui's
+s1-app-pass-ignores-lock	KILLED	test_simdriver	a locked cursor is on the UI	test_simdriver: and it is handed the engine's snapshot (the left button and the cursor mode), not ImGui's
+s1-editor-brush-unguarded	KILLED	test_simdriver	a stroke that began on a HUD button paints a tile	test_simdriver: and the tile brush is not handed a click that began on UI
+s1-editor-pick-unguarded	KILLED	test_simdriver	a click on a HUD button picks the object behind it	test_simdriver: nor does the pick take one
+s1-editor-owner-not-read	KILLED	test_simdriver	the editor never asks who owns the pointer	test_simdriver: the editor reads who owns the pointer from the registry's ownership
+s2-skin-pressed-over-disabled	KILLED	test_uicanvas	a button that is disabled while it is held shows its pressed picture	test_uicanvas: enabled 0 pressed 1 hovered 0 focused 0 chose 2 and not 3
+s2-skin-hover-over-pressed	KILLED	test_uicanvas	a held button under the pointer shows its hover picture	test_uicanvas: enabled 1 pressed 1 hovered 1 focused 0 chose 1 and not 2
+s2-skin-focused-over-hover	KILLED	test_uicanvas	a focused button hides its hover picture	test_uicanvas: enabled 1 pressed 0 hovered 1 focused 1 chose 4 and not 1
+s2-skin-focus-never	KILLED	test_uicanvas	the focused picture is never chosen	test_uicanvas: enabled 1 pressed 0 hovered 0 focused 1 chose 0 and not 4
+s2-geom-handle-travel-is-length	KILLED	test_uicanvas	the handle runs off the end of the track at the maximum	test_uicanvas: the handle is a 36 square at half the 324 of travel: 280.000000,100.000000 .. 316.000000,136.000000
+s2-geom-handle-centre-ignored	KILLED	test_uicanvas	the fill stops at the handle's near edge	test_uicanvas: the fill runs from the start to the handle's centre: 100.000000,110.800003 .. 262.000000,125.200005
+s2-geom-handle-centre-full	KILLED	test_uicanvas	the fill runs to the handle's far edge	test_uicanvas: the fill runs from the start to the handle's centre: 100.000000,110.800003 .. 298.000000,125.200005
+s2-geom-track-thickness	KILLED	test_uicanvas	the track is half the rectangle, not 40 percent	test_uicanvas: the track is 40 percent of the thickness, centred, the whole length: 100.000000,109.000000 .. 460.000000,127.0
+s2-geom-track-not-centred	KILLED	test_uicanvas	the track hugs the top (left) edge of the rectangle	test_uicanvas: the track is 40 percent of the thickness, centred, the whole length: 100.000000,100.000000 .. 460.000000,114.4
+s2-geom-vertical-not-flipped	KILLED	test_uicanvas	a vertical slider's minimum is at the top	test_uicanvas: a fader's minimum is at the BOTTOM: a quarter up is 81 pixels of 324 above it: 0.000000,81.000000 .. 36.000000
+s2-geom-vertical-fill-from-top	KILLED	test_uicanvas	a vertical fill is drawn from the top down to the handle	test_uicanvas: and fills from the bottom up to the handle's centre: 10.799999,0.000000 .. 25.200001,261.000000
+s2-geom-handle-longer-than-rect	KILLED	test_uicanvas	a rectangle shorter than it is thick gets a handle longer than itself	test_uicanvas: the handle never leaves the rectangle: -11.200000,0.000000 .. 24.799999,36.000000
+s2-geom-fraction-unclamped	KILLED	test_uicanvas	a value outside its range puts the handle outside its track	test_uicanvas: a value past the maximum draws at the maximum
+s2-snap-no-clamp	KILLED	test_uicanvas	a value outside the range is let through	test_uicanvas: got -2.000000, expected 0.000000
+s2-snap-nan-is-zero	KILLED	test_uicanvas	a NaN is zero and not the minimum	test_uicanvas: got 0.000000, expected 2.000000
+s2-snap-floor-not-round	KILLED	test_uicanvas	a value snaps down to the grid, never to the nearer point	test_uicanvas: got 0.500000, expected 0.750000
+s2-snap-from-zero	KILLED	test_uicanvas	the grid starts at zero and not at the minimum	test_uicanvas: got 2.000000, expected 1.400000
+s2-snap-past-max	SURVIVED		a grid point past the maximum is let through	
+s2-snap-max-unreachable	KILLED	test_uicanvas	the maximum is unreachable when it is off the grid	test_uicanvas: got 0.900000, expected 1.000000
+s2-snap-max-always	KILLED	test_uicanvas	every snapped value jumps to the maximum	test_uicanvas: got 1.000000, expected 0.500000
+s2-snap-negative-step-grid	KILLED	test_uicanvas	a zero or negative step is divided by	test_uicanvas: got 0.000000, expected 0.370000
+s2-snap-degenerate-range	KILLED	test_uicanvas	a range with no span is divided by	test_uicanvas: got 0.500000, expected -300000000549775575777803994281145270272.000000
+s2-step-sign-inverted	KILLED	test_uicanvas	up steps down	test_uicanvas: got 0.250000, expected 0.750000
+s2-step-zero-moves	KILLED	test_uicanvas	a step of 0 is a step up	test_uicanvas: got 0.750000, expected 0.500000
+s2-step-no-tenth	KILLED	test_uicanvas	a continuous slider cannot be stepped	test_uicanvas: got 5.000000, expected 6.000000
+s2-step-tenth-is-fifth	KILLED	test_uicanvas	a step on a continuous slider is a fifth of the range	test_uicanvas: got 7.000000, expected 6.000000
+s2-step-no-snap	KILLED	test_uicanvas	a step past the end is not held to the range	test_uicanvas: got 1.250000, expected 1.000000
+s2-step-nan-stays	KILLED	test_uicanvas	a NaN value stays NaN under a step	test_uicanvas: got 2.000000, expected 2.500000
+s2-update-inactive-keeps-drag	KILLED	test_uicanvas	a drag survives the pointer becoming inactive	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2257
+s2-update-inactive-moves	KILLED	test_uicanvas	an inactive pointer still presses and drags	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2195
+s2-update-hover-never	KILLED	test_uicanvas	a slider is never hovered (and never pressed)	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2059
+s2-update-press-edge-any-down	KILLED	test_uicanvas	every held frame over the slider is a press	test_uicanvas: a button already held when the pointer arrived presses nothing
+s2-update-drag-retests-rect	KILLED	test_uicanvas	a drag that leaves the rectangle is dropped	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2067
+s2-update-drag-ends-late	KILLED	test_uicanvas	a drag does not end when the pointer comes up	test_uicanvas: test_uicanvas: 1353 checks, 1 failures
+s2-update-handle-always-jumps	KILLED	test_uicanvas	a press on the handle jumps the handle to the pointer	test_uicanvas: a press on the handle moves nothing: it is taken where it is
+s2-update-handle-grab-offset-lost	KILLED	test_uicanvas	a press on the handle forgets where it was taken (the handle snaps its centre to the pointer on the next move)	test_uicanvas: got 0.000000, expected -10.000000
+s2-update-handle-press-moves	KILLED	test_uicanvas	a press on the handle recomputes the value from the pointer (a float error reads as a change)	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2165
+s2-update-track-keeps-offset	SURVIVED		a press on the track keeps the last drag's offset	
+s2-update-no-travel-guard	KILLED	test_uicanvas	a rectangle with no travel is divided by	test_uicanvas: and a drag from there leaves the value alone
+s2-update-changed-always	KILLED	test_uicanvas	a drag that moved nothing says it changed	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2123
+s2-update-changed-never	KILLED	test_uicanvas	a drag that moved the value says it did not	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2067
+s2-update-fraction-unclamped	SURVIVED		a drag past the end sets a value past the end	
+s2-update-handle-centre-ignored	KILLED	test_uicanvas	the handle's half length is not taken off: the value runs half a handle ahead of the pointer	test_uicanvas: got 0.925926, expected 0.870370
+s2-update-vertical-from-top	KILLED	test_uicanvas	a vertical drag measures from the top	test_uicanvas: got 0.253086, expected 0.746914
+s2-radio-checkbox-sticks	KILLED	test_uicanvas	a checkbox can only be checked	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2223
+s2-radio-keeps-siblings	KILLED	test_uicanvas	choosing one does not uncheck the others of its group	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2259
+s2-radio-unchecks-other-groups	KILLED	test_uicanvas	choosing one clears every other group too	test_uicanvas: another group is not touched
+s2-radio-rechoose-changes	KILLED	test_uicanvas	a press on the one already chosen is a change	test_uicanvas: FAIL /tmp/w2-mut-s14/tests/test_uicanvas.cpp:2253
+s2-radio-bad-index-true	KILLED	test_uicanvas	an index one past the end is read	test_uicanvas: exit 139
+s2-in-toggle-rank-as-button	KILLED	test_uiinput	a toggle and a button share a rank (both claim the pointer)	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1852
+s2-in-slider-rank-below-toggle	KILLED	test_uiinput	a slider ranks with a button, under the toggle	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1836
+s2-in-toggle-hit-ignores-blocks	KILLED	test_uiinput	a toggle that lets the game through blocks anyway	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1939
+s2-in-slider-hit-ignores-blocks	KILLED	test_uiinput	a slider that lets the game through blocks anyway	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1943
+s2-in-toggle-hit-ignores-clip	KILLED	test_uiinput	a toggle scrolled out of its clip still covers the pointer	test_uiinput: a click where the toggle is clipped away does not flip it
+s2-in-slider-hit-ignores-hidden	KILLED	test_uiinput	a hidden slider still covers the pointer	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1851
+s2-in-toggle-not-topmost	KILLED	test_uiinput	a toggle under another element answers the press	test_uiinput: a click where the toggle is clipped away does not flip it
+s2-in-toggle-disabled-answers	KILLED	test_uiinput	a disabled toggle flips	test_uiinput: test_uiinput: 416 checks, 1 failures
+s2-in-toggle-click-not-activated	KILLED	test_uiinput	a click on a toggle changes nothing	test_uiinput: a press and release on a checkbox flips it
+s2-in-toggle-hidden-keeps-hover	KILLED	test_uiinput	a toggle that was switched off while held stays pressed	test_uiinput: a hidden toggle is neither held nor hovered
+s2-in-slider-not-topmost	KILLED	test_uiinput	a slider under another element answers the press	test_uiinput: a slider under glass is not pressed
+s2-in-slider-drag-needs-topmost	KILLED	test_uiinput	a drag that crosses a button or a panel is dropped	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1722
+s2-in-slider-disabled-drags	KILLED	test_uiinput	a disabled slider moves	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1764
+s2-in-slider-change-not-latched	KILLED	test_uiinput	a drag that moved the slider is not a change	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1731
+s2-in-slider-change-always-latched	KILLED	test_uiinput	a held, unmoving drag is a change every frame	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2051
+s2-in-slider-hidden-keeps-drag	KILLED	test_uiinput	a slider that was switched off mid-drag resumes the drag	test_uiinput: a hidden slider holds nothing
+s2-in-slider-offset-not-kept	KILLED	test_uiinput	a drag forgets where the handle was taken	test_uiinput: got 0.000000, expected 10.000000
+s2-in-needed-ignores-toggles	KILLED	test_uiinput	a scene of toggles needs no ownership pass	test_uiinput: the tick of a press on a toggle is the UI's
+s2-in-needed-ignores-sliders	KILLED	test_uiinput	a scene of sliders needs no ownership pass	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1913
+s2-in-activate-disabled-flips	KILLED	test_uiinput	a registry-side activation flips a disabled toggle	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1980
+s2-in-activate-radio-unchecks	KILLED	test_uiinput	activating the chosen radio unchecks it	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1686
+s2-in-activate-no-latch	KILLED	test_uiinput	a click flips the value and tells nobody	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1601
+s2-in-apply-siblings-not-latched	KILLED	test_uiinput	the radio sibling that was unchecked is not told	test_uiinput: the one that lost the check changed too, and a script counting changes hears both
+s2-in-apply-siblings-not-written	KILLED	test_uiinput	the radio group's other members are not unchecked	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1677
+s2-in-apply-unknown-entity-true	SURVIVED		an entity that is not a toggle in the view is written	
+s2-in-set-checked-uncheck-radio-refused	KILLED	test_uiinput	a radio cannot be unchecked from the registry side	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1993
+s2-in-set-slider-no-snap	KILLED	test_uiinput	a registry-side slider write is not clamped or snapped	test_uiinput: got 7.100000, expected 8.000000
+s2-in-set-slider-always-changes	KILLED	test_uiinput	an unchanged value is a change	test_uiinput: a value that snaps to where it is is no change
+s2-in-set-slider-no-latch	KILLED	test_uiinput	a registry-side slider write is never latched	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2234
+s2-in-set-slider-latch-ignores-flag	KILLED	test_uiinput	a registry-side write that asked not to be latched is	test_uiinput: no news for a write that did not ask for it
+s2-in-begintick-toggle-keeps-pending	KILLED	test_uiinput	a toggle's change is heard by every later tick	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1604
+s2-in-begintick-slider-keeps-pending	KILLED	test_uiinput	a slider's change is heard by every later tick	test_uiinput: FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1737
+s2-in-begintick-toggle-no-latch	KILLED	test_uiinput	a toggle's change is never delivered to a tick	test_uiinput: test_uiinput: 349 checks, 1 failures
+s2-in-discard-toggle-keeps	KILLED	test_uiinput	a change nothing was ticking for is heard by the first tick after Play (toggle)	test_uiinput: a change nothing is ticking for is dropped
+s2-in-discard-slider-keeps	KILLED	test_uiinput	a change nothing was ticking for is heard by the first tick after Play (slider)	test_uiinput: test_uiinput: 349 checks, 1 failures
+s2-us-toggle-hidden-takes-row	KILLED	test_uicanvas	a hidden toggle takes a row in a stack	test_uicanvas: a hidden toggle is not placed at all
+s2-us-slider-hidden-takes-row	KILLED	test_uicanvas	a hidden slider takes a row in a stack	test_uicanvas: nor is a hidden slider
+s2-us-toggle-measured-as-slider	KILLED	test_uicanvas	a toggle is measured on its side	test_uicanvas: the toggle is its authored size, centred in the column: 156.000000,0.000000 .. 204.000000,320.000000
+s2-us-toggle-not-measured	KILLED	test_uicanvas	a toggle takes no row at all	test_uicanvas: the visible three are placed
+s2-us-draw-picture-no-tint	KILLED	test_uilayer	a dimmed (disabled) picture is drawn at full strength	test_uilayer: and it is dimmed, so a disabled button still reads as one
+s2-us-draw-picture-no-crop	KILLED	test_uilayer	a slider fill picture is squashed and not cropped	test_uilayer: the fill shows the first half of its picture (got 0.000000..1.000000)
+s2-us-draw-picture-no-nine-slice	KILLED	test_uilayer	a skin with a border is one stretched quad	test_uilayer: a skin with a border is cut into nine from the FILE's size (got 1)
+s2-us-draw-picture-file-size-ignored	KILLED	test_uilayer	the file's own size is not used for a skin's border	test_uilayer: a skin with a border is cut into nine from the FILE's size (got 1)
+s2-us-draw-picture-texture-size-ignored	KILLED	test_uilayer	an authored textureSize is not the override	test_uilayer: an authored size is the override: 16 of 40 is two fifths, not the file's quarter
+s2-us-draw-picture-no-sampler	KILLED	test_uilayer	a Nearest skin is drawn with the linear sampler	test_uilayer: a Nearest skin is drawn between one switch to nearest and one back (got IL)
+s2-us-draw-picture-sampler-not-restored	KILLED	test_uilayer	every picture after a Nearest one is crisp	test_uilayer: a Nearest skin is drawn between one switch to nearest and one back (got NI)
+s2-us-draw-picture-unread-is-drawn	KILLED	test_uilayer	a skin whose file cannot be read draws nothing (not even the colour fill)	test_uilayer: a picture that cannot be read leaves the vector box
+s2-us-draw-picture-empty-path-drawn	KILLED	test_uilayer	an empty path is asked of the resolver	test_uilayer: no path, no ask
+s2-us-skinpath-no-fallback	KILLED	test_uilayer	a state with no picture of its own draws nothing	test_uilayer: hovered with no hover picture: the normal one
+s2-us-skin-disabled-not-dimmed	KILLED	test_uilayer	a disabled button shows the normal picture undimmed	test_uilayer: and it is dimmed, so a disabled button still reads as one
+s2-us-skin-focused-asked	KILLED	test_uilayer	every button is drawn focused when it is idle	test_uilayer: nothing has the focus, so the focused picture is not drawn
+s2-us-skin-label-hidden	KILLED	test_uilayer	the label is not drawn over a picture	test_uilayer: and the label is drawn over it
+s2-us-skin-fill-always	KILLED	test_uilayer	the colour fill is drawn under every picture too	test_uilayer: in place of the colour fill
+s2-us-toggle-box-side-width	KILLED	test_uilayer	a narrow toggle draws a box wider than itself	test_uilayer: the box is the 30 square the narrow rectangle's width allows, at its top-left: (40.499897,40.499897)-(87.50010
+s2-us-toggle-pressed-under-hover	KILLED	test_uilayer	a pressed toggle under the pointer shows its hover colour	test_uilayer: held, its press colour, which beats the hover
+s2-us-toggle-mark-when-unchecked	KILLED	test_uilayer	an unchosen radio has a disc in it	test_uilayer: test_uilayer: 193 checks, 1 failures
+s2-us-toggle-tick-when-unchecked	KILLED	test_uilayer	an unchecked box has a tick in it	test_uilayer: an unchecked toggle has no mark
+s2-us-toggle-radio-square	KILLED	test_uilayer	a radio is drawn as a box	test_uilayer: a radio's box is a disc: 2130.750977
+s2-us-toggle-picture-by-value	KILLED	test_uilayer	the on picture is drawn for off	test_uilayer: a checked toggle draws its on picture
+s2-us-toggle-not-dimmed	KILLED	test_uilayer	a disabled toggle is drawn at full strength	test_uilayer: a disabled toggle still draws its box, dimmed
+s2-us-toggle-label-left	KILLED	test_uilayer	the gap between box and label does not scale	test_uilayer: and about half of it at half the height (11.499893 against 10.499954)
+s2-us-toggle-hidden-drawn	KILLED	test_uilayer	a toggle with visible=false is drawn	test_uilayer: test_uilayer: 193 checks, 1 failures
+s2-us-toggle-other-layer-drawn	KILLED	test_uilayer	a toggle is drawn on every layer	test_uilayer: a toggle on layer 2 is drawn once, not once per layer
+s2-us-slider-hidden-drawn	KILLED	test_uilayer	a slider with visible=false is drawn	test_uilayer: test_uilayer: 193 checks, 1 failures
+s2-us-slider-other-layer-drawn	KILLED	test_uilayer	a slider is drawn on every layer	test_uilayer: and so is a slider
+s2-us-slider-fill-no-crop-vertical	KILLED	test_uilayer	a vertical fill picture is cropped from the side	test_uilayer: a vertical fill shows the BOTTOM of its picture, as much of it as is filled (got 0.000000..1.000000)
+s2-us-slider-fill-part-uncropped	KILLED	test_uilayer	a fill picture is never cropped	test_uilayer: the fill shows the first half of its picture (got 0.000000..1.000000)
+s2-us-slider-fill-short-drawn	KILLED	test_uilayer	a fill under a pixel is drawn (a sliver at the minimum)	test_uilayer: a fill under a pixel is left out, not drawn as a sliver
+s2-us-slider-handle-hover-ignored	KILLED	test_uilayer	the handle does not change colour under the pointer	test_uilayer: under the pointer the handle takes its hover colour
+s2-us-slider-drag-not-hot	KILLED	test_uilayer	the handle goes back to idle while dragged outside the rectangle	test_uilayer: and keeps it while it is dragged, wherever the pointer is
+s2-us-slider-not-dimmed	KILLED	test_uilayer	a disabled slider is drawn at full strength	test_uilayer: a disabled slider is drawn dimmed
+s2-us-prefetch-skin-focused	KILLED	test_uilayer	a focused picture is first read when it is first needed	test_uilayer: one ask for each picture a button, a toggle or a slider names (got 9)
+s2-us-prefetch-skin-normal	KILLED	test_uilayer	a normal picture is first read when it is first drawn	test_uilayer: one ask for each picture a button, a toggle or a slider names (got 9)
+s2-us-prefetch-toggle	KILLED	test_uilayer	toggle pictures are not prefetched	test_uilayer: one ask for each picture a button, a toggle or a slider names (got 8)
+s2-us-prefetch-slider-handle	KILLED	test_uilayer	the handle picture is not prefetched	test_uilayer: one ask for each picture a button, a toggle or a slider names (got 9)
+s2-codec-skin-not-written	KILLED	test_serialize,test_undo	a button's skin is lost by a save	test_serialize: a skin's five pictures come back from a prefab (S14)
+s2-codec-skin-always-written	KILLED	test_serialize	every button writes a skin (a scene of colour fills changes)	test_serialize: a button with no skin writes no Skin key
+s2-codec-skin-hover-not-written	KILLED	test_serialize,test_undo	the hover picture is lost by a save	test_serialize: a skin's five pictures come back from a prefab (S14)
+s2-codec-skin-focused-not-written	KILLED	test_serialize	the focused picture is lost by a save	test_serialize: a skin's five pictures come back from a prefab (S14)
+s2-codec-skin-focused-read-as-disabled	KILLED	test_serialize	the focused picture is read from the disabled key	test_serialize: a skin's five pictures come back from a prefab (S14)
+s2-codec-skin-pressed-not-read	KILLED	test_serialize	the pressed picture is lost by a load	test_serialize: a skin's five pictures come back from a prefab (S14)
+s2-codec-skin-border-not-read	KILLED	test_serialize,test_undo	the skin's border is lost by a load	test_serialize: and its border and its texture size
+s2-codec-skin-border-swapped	KILLED	test_serialize	the skin's top and right borders trade places	test_serialize: and its border and its texture size
+s2-codec-skin-texturesize-not-read	KILLED	test_serialize	the skin's texture size is lost by a load	test_serialize: and its border and its texture size
+s2-codec-toggle-not-written	KILLED	test_serialize,test_undo	a toggle is lost by a save	test_serialize: prefab lost its UIToggleComponent (S14)
+s2-codec-toggle-checked-not-written	KILLED	test_serialize,test_undo	a checked toggle comes back unchecked	test_serialize: its value and its group
+s2-codec-toggle-group-always	KILLED	test_serialize	a checkbox writes its group (the default)	test_serialize: the defaults write no "Group"
+s2-codec-toggle-group-never	KILLED	test_serialize,test_undo	a radio comes back a checkbox	test_serialize: its value and its group
+s2-codec-toggle-group-not-read	KILLED	test_serialize,test_undo	a radio comes back a checkbox (read side)	test_serialize: its value and its group
+s2-codec-toggle-oncolour-swapped	KILLED	test_serialize	the mark colour is read from the box colour	test_serialize: its five colours
+s2-codec-toggle-oimage-not-written	KILLED	test_serialize,test_undo	the on picture is lost by a save	test_serialize: its two pictures
+s2-codec-toggle-offimage-read-as-on	KILLED	test_serialize	the off picture is read from the on key	test_serialize: its two pictures
+s2-codec-toggle-blocksgame-always	KILLED	test_serialize	a toggle writes BlocksGame at its default	test_serialize: the defaults write no "BlocksGame"
+s2-codec-toggle-blocksgame-default-false	KILLED	test_serialize	an old scene's toggle lets the game's tap through	test_serialize: and is a new toggle
+s2-codec-toggle-enabled-default-false	KILLED	test_serialize	a toggle with no Enabled key is disabled	test_serialize: and is a new toggle
+s2-codec-toggle-runtime-written	KILLED	test_serialize	a toggle saves whether the pointer is over it	test_serialize: and nothing of the runtime state (Hovered)
+s2-codec-slider-value-not-written	KILLED	test_serialize,test_undo	a slider comes back at its default value	test_serialize: a slider's value, range, step and direction
+s2-codec-slider-value-no-jsonsafe	SURVIVED		an infinite step is written as text no reader takes	
+s2-codec-slider-max-read-as-min	KILLED	test_serialize,test_undo	the maximum is read from the minimum key	test_serialize: a slider's value, range, step and direction
+s2-codec-slider-horizontal-default-false	KILLED	test_serialize	an old scene's slider is vertical	test_serialize: and is a new slider
+s2-codec-slider-handle-colour-swapped	KILLED	test_serialize	the hovered handle colour is the idle one	test_serialize: its four colours
+s2-codec-slider-fillimage-not-read	KILLED	test_serialize	the fill picture is lost by a load	test_serialize: its three pictures
+s2-codec-slider-trackimage-not-written	KILLED	test_serialize	the track picture is lost by a save	test_serialize: its three pictures
+s2-codec-slider-visible-not-read	KILLED	test_serialize	a hidden slider comes back visible	test_serialize: enabled, visible and blocksGame as authored
+s2-repoint-skin-focused	KILLED	test_assetdatabase	a rename leaves the focused picture behind	test_assetdatabase: its focused picture
+s2-repoint-skin-normal	KILLED	test_assetdatabase	a rename leaves the normal picture behind	test_assetdatabase: a skin's normal picture follows the file
+s2-repoint-toggle-off	KILLED	test_assetdatabase	a rename leaves the off picture behind	test_assetdatabase: a toggle's off picture follows the file too
+s2-repoint-toggle-on	KILLED	test_assetdatabase	a rename leaves the on picture behind	test_assetdatabase: a toggle's on picture
+s2-repoint-slider-track	KILLED	test_assetdatabase	a rename leaves the track picture behind	test_assetdatabase: a slider's track picture
+s2-repoint-slider-fill	KILLED	test_assetdatabase	a rename leaves the fill picture behind	test_assetdatabase: its fill picture
+s2-repoint-slider-handle	KILLED	test_assetdatabase	a rename leaves the handle picture behind	test_assetdatabase: and a slider's handle picture
+s2-repoint-uncounted	KILLED	test_assetdatabase	a repointed toggle picture is not counted	test_assetdatabase: got 7, expected 8
+s3-vt-toggle-bits-inverted	KILLED	test_uiinput,test_replay,test_simdriver	a checked toggle is recorded unchecked	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-toggle-changed-pending	KILLED	test_uiinput,test_replay,test_simdriver	a toggle's edge is the frame's latch and not the tick's	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-toggle-changed-dropped	KILLED	test_uiinput,test_replay,test_simdriver	a toggle's edge is never recorded	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-slider-changed-pending	KILLED	test_uiinput,test_replay,test_simdriver	a slider's edge is the frame's latch and not the tick's	test_uiinput: entry 3 is the widget it should be, with its level and its edge
+s3-vt-slider-changed-dropped	KILLED	test_uiinput,test_replay,test_simdriver	a slider's edge is never recorded	test_uiinput: entry 3 is the widget it should be, with its level and its edge
+s3-vt-slider-bits-truncated	KILLED	test_uiinput,test_replay,test_simdriver	a slider's value is recorded to the thousandth, not as its bits	test_uiinput: entry 3 is the widget it should be, with its level and its edge
+s3-vt-slider-flag-false	KILLED	test_uiinput,test_replay,test_simdriver	a slider is recorded as a toggle	test_uiinput: entry 3 is the widget it should be, with its level and its edge
+s3-vt-toggle-flag-true	KILLED	test_uiinput,test_replay,test_simdriver	a toggle is recorded as a slider	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-sort-removed-toggles	KILLED	test_uiinput	the toggles keep EnTT's order, which two runs do not share	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-sort-removed-sliders	KILLED	test_uiinput	the sliders keep EnTT's order, which two runs do not share	test_uiinput: entry 3 is the widget it should be, with its level and its edge
+s3-vt-sort-descending	KILLED	test_uiinput	the canonical order runs the other way	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-sliders-first	KILLED	test_uiinput	sliders before toggles	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-toggle-key-constant	KILLED	test_uiinput,test_replay,test_simdriver	every toggle has one key	test_uiinput: entry 0 is the widget it should be, with its level and its edge
+s3-vt-slider-key-constant	KILLED	test_uiinput,test_replay,test_simdriver	every slider has one key	test_uiinput: entry 3 is the widget it should be, with its level and its edge
+s3-vt-skips-disabled-toggle	KILLED	test_uiinput	a disabled toggle is not recorded	test_uiinput: a disabled toggle and a disabled slider are both handed to the tick
+s3-rv-toggle-edge-not-cleared	KILLED	test_uiinput,test_replay	a toggle the file does not name keeps the change the live frame gave it	test_uiinput: no live change is left queued for the tick after, on a widget the file names or on one it does not
+s3-rv-toggle-pending-kept	KILLED	test_uiinput,test_replay	a click a watcher made reaches the tick after the replayed one (toggle)	test_uiinput: no live change is left queued for the tick after, on a widget the file names or on one it does not
+s3-rv-slider-edge-not-cleared	KILLED	test_uiinput,test_replay	a slider the file does not name keeps the change the live frame gave it	test_uiinput: no live change is left queued for the tick after, on a widget the file names or on one it does not
+s3-rv-slider-pending-kept	KILLED	test_uiinput,test_replay	a drag a watcher made reaches the tick after the replayed one (slider)	test_uiinput: no live change is left queued for the tick after, on a widget the file names or on one it does not
+s3-rv-toggle-kind-ignored	KILLED	test_uiinput	a slider's entry sets the toggle of the same entity	test_uiinput: a slider's entry does not touch a toggle that has its key
+s3-rv-slider-kind-ignored	KILLED	test_uiinput	a toggle's entry sets the slider of the same entity	test_uiinput: nor a toggle's a slider
+s3-rv-toggle-key-ignored	KILLED	test_uiinput	the first listed toggle value is every toggle's	test_uiinput: a widget the file does not name keeps its value and hears no change
+s3-rv-slider-key-ignored	KILLED	test_uiinput	the first listed slider value is every slider's	test_uiinput: nor a toggle's a slider
+s3-rv-toggle-eq-one	KILLED	test_uiinput	a level that is not 0 or 1 is unchecked	test_uiinput: a level of 2 is a checked toggle: the reader refuses it in a file, but the list is the list
+s3-rv-toggle-edge-always	KILLED	test_uiinput,test_replay,test_simdriver	every listed toggle hears a change	test_uiinput: and no edge is heard from a level that is the same
+s3-rv-slider-edge-always	KILLED	test_uiinput,test_replay,test_simdriver	every listed slider hears a change	test_uiinput: and a level that moved with no edge is not a change: a value moved while nothing ticked changed on no tick
+s3-rv-toggle-edge-never	KILLED	test_uiinput,test_replay,test_simdriver	a replayed toggle never hears a change	test_uiinput: and the edge is the file's edge
+s3-rv-slider-edge-never	KILLED	test_uiinput,test_replay,test_simdriver	a replayed slider never hears a change	test_uiinput: and the edge is the file's edge
+s3-rv-slider-clamped	KILLED	test_uiinput	a replayed slider value is clamped to this scene's range	test_uiinput: a level outside the range is installed as it is
+s3-rv-slider-snapped	KILLED	test_uiinput	a replayed slider value is snapped to this scene's step	test_uiinput: a slider's level is the file's, to the bit, and not snapped to its step
+s3-rv-toggle-no-break	SURVIVED		a later entry of the same name wins (equivalent: the reader refuses a name twice in a tick)	
+s3-em-toggle-value-inverted	KILLED	test_uiinput,test_simdriver	the event says the opposite of the new state	test_uiinput: a checked toggle says 1, and that it is a toggle
+s3-em-toggle-kind-flag	KILLED	test_uiinput,test_simdriver	a toggle's event says it is a slider	test_uiinput: a checked toggle says 1, and that it is a toggle
+s3-em-slider-kind-flag	KILLED	test_uiinput,test_simdriver	a slider's event says it is a toggle	test_uiinput: a widget with no id has source 0 and says the same
+s3-em-toggle-source-zero	KILLED	test_uiinput,test_simdriver	a toggle's event names nobody	test_uiinput: a widget with no id has source 0 and says the same
+s3-em-slider-source-zero	KILLED	test_uiinput,test_simdriver	a slider's event names nobody	test_uiinput: a widget with no id has source 0 and says the same
+s3-em-toggle-never	KILLED	test_uiinput,test_simdriver	a toggle's change is never an event	test_uiinput: and each of the three is counted as refused
+s3-em-slider-never	KILLED	test_uiinput,test_simdriver	a slider's change is never an event	test_uiinput: and each of the three is counted as refused
+s3-em-toggle-always	KILLED	test_uiinput,test_simdriver	every toggle emits every tick	test_uiinput: and each of the three is counted as refused
+s3-em-slider-always	KILLED	test_uiinput,test_simdriver	every slider emits every tick	test_uiinput: a change is one event and not one a tick
+s3-em-toggle-kind-user	KILLED	test_uiinput,test_simdriver	a toggle's event is a user event	test_uiinput: the engine's own kind, no name, no target
+s3-em-slider-kind-user	KILLED	test_uiinput,test_simdriver	a slider's event is a user event	test_uiinput: the engine's own kind, no name, no target
+s3-em-slider-value-zero	KILLED	test_uiinput,test_simdriver	a slider's event carries no value	test_uiinput: a widget with no id has source 0 and says the same
+s3-em-toggle-not-emitted	KILLED	test_uiinput,test_simdriver	a toggle's event is built and dropped	test_uiinput: and each of the three is counted as refused
+s3-em-slider-not-emitted	KILLED	test_uiinput,test_simdriver	a slider's event is built and dropped	test_uiinput: and each of the three is counted as refused
+s3-rs-capture-dropped	KILLED	test_replay,test_simdriver	a recording holds no widget value	test_replay: the file is version 3 and says it in a uiv segment
+s3-rs-install-dropped	KILLED	test_replay,test_simdriver	a replay hands the tick the watcher's widgets	test_replay: each widget reads the level the recording has for it, and not what the mouse left (tick 0)
+s3-eq-ignores-values	KILLED	test_input	two ticks that differ in a widget's value are equal	test_input: a tick that carries a value is not one that carries none
+s3-uv-eq-ignores-changed	KILLED	test_input	two widget values that differ in the edge are equal	test_input: an edge is another tick
+s3-uv-eq-ignores-slider	KILLED	test_input	a toggle and a slider are equal	test_input: a slider is not a toggle of the same key
+s3-uv-eq-ignores-bits	KILLED	test_input	two widget values that differ in the level are equal	test_input: another level is another tick
+s3-uv-eq-ignores-key	KILLED	test_input	two values of different widgets are equal	test_input: another widget is another tick
+s3-w-version-not-bumped	KILLED	test_replay,test_simdriver	a recording with widget values says it is version 2	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: a 'uiv' segment belongs t
+s3-w-edge-dropped-when-level-same	KILLED	test_replay	a change that left the level where it was is not written	test_replay: the file holds the level and the edge each widget had on that tick (tick 3)
+s3-w-edge-never-written	KILLED	test_replay,test_simdriver	no edge is ever written	test_replay: the file holds the level and the edge each widget had on that tick (tick 1)
+s3-w-always-rewritten	KILLED	test_replay	every level is written on every tick	test_replay: a tick that moved nothing writes no line
+s3-w-previous-not-updated	KILLED	test_replay	the writer forgets what it wrote (an unchanged level is written again)	test_replay: a tick that moved nothing writes no line
+s3-w-tombstone-never	KILLED	test_replay	a widget that went away is never written as gone	test_replay: a widget that is gone is written as gone:
+s3-w-tombstone-not-erased	KILLED	test_replay	a widget that went away is written as gone on every tick after	test_replay: and one that comes back is written in full: t 7 uiv s5=-
+s3-w-kind-letter-swapped	KILLED	test_replay,test_simdriver	toggles are written as sliders	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 't4611686018427387906=3f0
+s3-w-hex-width	KILLED	test_replay,test_simdriver	a level is written in four digits	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s3-w-kind-collision	KILLED	test_replay,test_simdriver	a toggle and a slider on one entity are one widget	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 't4611686018427387906=3f0
+s3-w-keyword	KILLED	test_replay,test_simdriver	the segment has another name	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 'ui' is not something a t
+s3-w-comma-missing	KILLED	test_replay,test_simdriver	the entries are not separated	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 't4611686018427387905=000
+s3-r-version-gate-removed	KILLED	test_replay	a version 2 file may hold a widget segment	test_replay: a uiv segment in a version 1 file is refused with its line and the version it belongs to:
+s3-r-second-segment-allowed	KILLED	test_replay	a tick line may hold two widget segments	test_replay: two uiv segments on one tick is refused with its line and its own words:
+s3-r-duplicate-allowed	KILLED	test_replay	a widget may be named twice in one tick	test_replay: one toggle twice in a line is refused with its line and its own words:
+s3-r-toggle-level-unchecked	KILLED	test_replay	a toggle's level may be 7	test_replay: a toggle that is neither checked nor not is refused with its line and its own words:
+s3-r-key-unchecked	KILLED	test_replay	a key may be any number	test_replay: key zero is refused with its line and its own words:
+s3-r-key-zero-ok	KILLED	test_replay	the key 0 names a widget	test_replay: key zero is refused with its line and its own words:
+s3-r-key-over-max-ok	KILLED	test_replay	a key beyond the largest entity id names a widget	test_replay: a key past the biggest id that is not an index key is refused with its line and its own words:
+s3-r-tombstone-unknown-ok	KILLED	test_replay	a widget that never had a value can be taken away	test_replay: a widget gone that never was is refused with its line and its own words:
+s3-r-tombstone-keeps-level	KILLED	test_replay	a widget taken away keeps its carried level	test_replay: tick 6 came back exactly as it went in
+s3-r-tombstone-edge-ok	KILLED	test_replay	a widget that is gone may have an edge	test_replay: an edge on a widget that is gone is refused with its line and its own words:
+s3-r-edge-never-read	KILLED	test_replay,test_simdriver	the edge is read and forgotten	test_replay: the file holds the level and the edge each widget had on that tick (tick 1)
+s3-r-levels-not-recorded	KILLED	test_replay,test_simdriver	the levels of a tick line are lost	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s3-r-levels-not-carried	KILLED	test_replay	a tick with no line has no widget values	test_replay: the file holds the level and the edge each widget had on that tick (tick 5)
+s3-r-edge-always	KILLED	test_replay,test_simdriver	every widget of every tick changed	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s3-r-edge-carried	KILLED	test_replay,test_simdriver	a widget at a non-zero level reads as changed on its own line	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s3-r-kind-letter-swapped	KILLED	test_replay,test_simdriver	sliders are read as toggles	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 's4611686018427387906=3f0
+s3-r-kind-letter-unchecked	KILLED	test_replay	any letter names a toggle	test_replay: a kind that is not t or s is refused with its line and its own words:
+s3-r-star-unread	KILLED	test_replay,test_simdriver	a star is not an edge	test_replay: what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:9: 't4611686018427387905=000
+s3-r-hex-width-16	KILLED	test_replay	a level is read in sixteen digits	test_replay: a level of nine digits is refused with its line and its own words:
+s3-r-empty-level-ok	SURVIVED		a piece with no level after the equals is read	
+s3-sd-emit-dropped	KILLED	test_simdriver	the layers step does not emit the widgets' events	test_simdriver: tick 2 is delivered 1 value event(s), the tick after the tick that heard the change
+s3-sd-emit-after-layers	KILLED	test_simdriver	the events are emitted after the layers have run (a layer's own emit order moves)	test_simdriver: the profile scopes of the tick, in the order they must be found:
+s3-eq-kind-number	KILLED	test_events,test_scriptabi	the event kind has another number (stage 5 pins the number: until then nothing says what it is)	test_events: got 4, expected 3
+s4-nf-origin-missing-returns-from	KILLED	test_uinav	a focus that is not among the candidates is handed back and not dropped	test_uinav: a stranger is not a place to move from
+s4-nf-centre-is-min	KILLED	test_uinav	the focused element is measured from its corner	test_uinav: got 1, expected 2
+s4-nf-candidate-centre-is-min	KILLED	test_uinav	a candidate is measured by its corner	test_uinav: got 3, expected 2
+s4-nf-up-sign	KILLED	test_uinav	Up goes down the screen	test_uinav: got 3, expected 2
+s4-nf-down-sign	KILLED	test_uinav	Down goes up the screen	test_uinav: got 1, expected 2
+s4-nf-left-sign	KILLED	test_uinav	Left goes right	test_uinav: got 3, expected 2
+s4-nf-right-sign	KILLED	test_uinav	Right goes left	test_uinav: got 1, expected 2
+s4-nf-up-aside-axis	KILLED	test_uinav	Up measures the sideways offset along the wrong axis	test_uinav: got 1, expected 2
+s4-nf-down-aside-signed	KILLED	test_uinav	Down lets a candidate to the left count as a negative offset	test_uinav: got 7, expected 8
+s4-nf-left-aside-axis	KILLED	test_uinav	Left measures the sideways offset along the wrong axis	test_uinav: got 1, expected 4
+s4-nf-right-aside-signed	KILLED	test_uinav	Right lets a candidate above count as a negative offset	test_uinav: got 3, expected 6
+s4-nf-ahead-not-strict	KILLED	test_uinav	a candidate level with the focus counts as ahead (Down reaches the button beside it)	test_uinav: got 1, expected 2
+s4-nf-cost-no-aside	KILLED	test_uinav	only the distance along counts: the nearer row beats the straighter one	test_uinav: got 12, expected 11
+s4-nf-cost-aside-weight-one	KILLED	test_uinav	the sideways offset counts once, not twice	test_uinav: got 12, expected 11
+s4-nf-cost-aside-weight-three	KILLED	test_uinav	the sideways offset counts three times	test_uinav: got 12, expected 11
+s4-nf-cost-aside-minus	KILLED	test_uinav	the sideways offset is a bonus	test_uinav: got 1, expected 2
+s4-nf-beats-tie-takes-later	KILLED	test_uinav	two that tie on cost and offset: the later wins	test_uinav: got 13, expected 11
+s4-nf-beats-tie-larger-aside	KILLED	test_uinav	two that tie on cost: the one farther to the side wins	test_uinav: got 11, expected 12
+s4-nf-beats-cost-inverted	KILLED	test_uinav	the farthest candidate wins	test_uinav: got 3, expected 2
+s4-nf-beats-first-always	KILLED	test_uinav	the empty choice is compared like a real one (a cost of 0 and an aside of 0)	test_uinav: got 1, expected 2
+s4-nf-behind-nearest	KILLED	test_uinav	a wrap lands on the NEAREST element behind, not the farthest	test_uinav: got 2, expected 1
+s4-nf-behind-no-aside	KILLED	test_uinav	a wrap ignores the sideways offset	test_uinav: got 11, expected 12
+s4-nf-behind-aside-wrong-sign	KILLED	test_uinav	a wrap prefers the one farther to the side	test_uinav: got 1, expected 4
+s4-nf-behind-not-strict	KILLED	test_uinav	a candidate level with the focus is a wrap target	test_uinav: got 1, expected 2
+s4-nf-wrap-always	KILLED	test_uinav	wrap is on whatever the setting says	test_uinav: got 7, expected 1
+s4-nf-wrap-never	KILLED	test_uinav	wrap never wraps	test_uinav: got 3, expected 1
+s4-nf-wrap-before-ahead	KILLED	test_uinav	with wrap on the farthest behind wins over a neighbour ahead	test_uinav: got 12, expected 13
+s4-nf-nothing-returns-null	KILLED	test_uinav	at the edge the focus is lost	test_uinav: got 4294967295, expected 2
+s4-ff-lowest-y-gt	KILLED	test_uinav	the first focus is the lowest on the screen	test_uinav: got 3, expected 1
+s4-ff-tie-x-gt	KILLED	test_uinav	in a row the first focus is the rightmost	test_uinav: got 3, expected 1
+s4-ff-tie-x-le	KILLED	test_uinav	two at one corner: the later is first	test_uinav: got 3, expected 2
+s4-ff-no-row-tie	KILLED	test_uinav	a row is not split by x	test_uinav: got 3, expected 1
+s4-ff-tie-y-always	KILLED	test_uinav	the x alone decides when the row differs	test_uinav: got 3, expected 2
+s4-un-disabled-not-cleared	KILLED	test_uinav	a disabled navigation still moves focus	test_uinav: off clears the focus and the ring
+s4-un-lowest-layer	KILLED	test_uinav	the lowest layer is the active one: a menu under a dialog is the one navigated	test_uinav: the first focus is on the menu, not the HUD above it on screen
+s4-un-active-all-below	KILLED	test_uinav	a layer below the dialog is navigable through it	test_uinav: the first focus is on the menu, not the HUD above it on screen
+s4-un-focus-found-in-all	KILLED	test_uinav	a focus on a lower layer survives a dialog opening	test_uinav: a focus on the HUD is lost when the menu opens, with no input at all
+s4-un-gone-keeps-state	KILLED	test_uinav	a focus that is no longer a candidate stays	test_uinav: a focus on the HUD is lost when the menu opens, with no input at all
+s4-un-gone-keeps-ring	KILLED	test_uinav	a focus that went away leaves its ring flag set	test_uinav: a focus on the HUD is lost when the menu opens, with no input at all
+s4-un-pressed-no-accept	KILLED	test_uinav	an accept does not count as navigation input	test_uinav: any input with nothing focused focuses the first element and shows the ring
+s4-un-pressed-no-up	KILLED	test_uinav	an up press does not count as navigation input	test_uinav: any input with nothing focused focuses the first element and shows the ring
+s4-un-pressed-no-down	KILLED	test_uinav	a down press does not count as navigation input	test_uinav: any input with nothing focused focuses the first element and shows the ring
+s4-un-pressed-no-left	KILLED	test_uinav	a left press does not count as navigation input	test_uinav: any input with nothing focused focuses the first element and shows the ring
+s4-un-pressed-no-right	KILLED	test_uinav	a right press does not count as navigation input	test_uinav: any input with nothing focused focuses the first element and shows the ring
+s4-un-pointer-keeps-ring	KILLED	test_uinav	the pointer moving does not put the ring away	test_uinav: the ring goes and the focus stays
+s4-un-pointer-drops-focus	KILLED	test_uinav	the pointer moving forgets the focus and not only the ring	test_uinav: the ring goes and the focus stays
+s4-un-pointer-beats-press	KILLED	test_uinav	the pointer moving in the same frame as a press hides the ring the press would show	test_uinav: a press the same frame as a pointer move still moves, with the ring showing
+s4-un-empty-active-continues	KILLED	test_uinav	a press with nothing to focus shows a ring on nothing	test_uinav: with no candidate at all there is nothing to focus
+s4-un-first-focus-no-ring	KILLED	test_uinav	the press that finds the first focus shows no ring	test_uinav: any input with nothing focused focuses the first element and shows the ring
+s4-un-first-focus-from-all	KILLED	test_uinav	the first focus is picked from every layer, not the active one	test_uinav: the first focus is on the menu, not the HUD above it on screen
+s4-un-reveal-acts	KILLED	test_uinav	the press that shows a hidden ring also acts	test_uinav: the first press after the pointer had the screen shows the ring where focus was
+s4-un-reveal-no-ring	KILLED	test_uinav	a press while the ring is hidden does not show it	test_uinav: the first press after the pointer had the screen shows the ring where focus was
+s4-un-horizontal-flag-inverted	KILLED	test_uinav	a vertical slider steps with left and right	test_uinav: right steps a horizontal slider up and keeps focus on it
+s4-un-vertical-flag-inverted	KILLED	test_uinav	a horizontal slider steps with up and down	test_uinav: down leaves a horizontal slider
+s4-un-slider-kind-ignored	KILLED	test_uinav	a horizontal button steps left and right	test_uinav: FAIL /tmp/w2-mut-s14/tests/test_uinav.cpp:294
+s4-un-vslider-kind-ignored	KILLED	test_uinav	a vertical-flagged element that is not a slider steps	test_uinav: down leaves a button or a toggle, even one flagged vertical
+s4-un-up-step-sign	KILLED	test_uinav	Up lowers a vertical slider	test_uinav: up steps a vertical slider up
+s4-un-down-step-sign	KILLED	test_uinav	Down raises a vertical slider	test_uinav: down steps it down
+s4-un-left-step-sign	KILLED	test_uinav	Left raises a horizontal slider	test_uinav: left steps it down
+s4-un-right-step-sign	KILLED	test_uinav	Right lowers a horizontal slider	test_uinav: right steps a horizontal slider up and keeps focus on it
+s4-un-up-always-moves	KILLED	test_uinav	a vertical slider cannot be stepped with Up	test_uinav: up steps a vertical slider up
+s4-un-left-always-moves	KILLED	test_uinav	a horizontal slider cannot be stepped with Left	test_uinav: left steps it down
+s4-un-right-always-steps	KILLED	test_uinav	a button steps with Right	test_uinav: FAIL /tmp/w2-mut-s14/tests/test_uinav.cpp:334
+s4-un-down-always-steps	KILLED	test_uinav	a button steps with Down	test_uinav: down moves to the next
+s4-un-accept-beats-direction	KILLED	test_uinav	an accept pressed with a direction wins over it	test_uinav: and a direction wins over an accept in the same frame
+s4-un-down-beats-up	KILLED	test_uinav	down beats up when both arrive in a frame	test_uinav: up wins over the rest
+s4-un-accept-activates-slider	KILLED	test_uinav	an accept on a slider activates it	test_uinav: accept on a slider does nothing: it has no action
+s4-un-accept-never	KILLED	test_uinav	an accept activates nothing	test_uinav: accept on a button activates it
+s4-un-wrap-ignored	KILLED	test_uinav	the wrap setting is ignored by the state machine	test_uinav: and the top with it
+s4-un-move-from-previous	KILLED	test_uinav	a move may land on a layer that is not the active one	test_uinav: wrapping stays in the menu too (the HUD is above on screen and is not a candidate)
+s4-cc-button-invisible	KILLED	test_uinav	an invisible button can be focused	test_uinav: down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones
+s4-cc-button-disabled	KILLED	test_uinav	a disabled button can be focused	test_uinav: down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones
+s4-cc-button-hidden	KILLED	test_uinav	a button in a hidden container can be focused	test_uinav: down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones
+s4-cc-button-clipped	KILLED	test_uinav	a button scrolled out of its list can be focused	test_uinav: down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones
+s4-cc-toggle-invisible	KILLED	test_uinav	an invisible toggle can be focused	test_uinav: a toggle that is invisible is passed over by down
+s4-cc-toggle-disabled	KILLED	test_uinav	a disabled toggle can be focused	test_uinav: down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones
+s4-cc-toggle-hidden	KILLED	test_uinav	a toggle in a hidden container can be focused	test_uinav: a toggle that is hidden by its container is passed over by down
+s4-cc-toggle-clipped	KILLED	test_uinav	a clipped toggle can be focused	test_uinav: a toggle that is clipped away is passed over by down
+s4-cc-slider-invisible	KILLED	test_uinav	an invisible slider can be focused	test_uinav: a slider that is invisible is passed over by down
+s4-cc-slider-disabled	KILLED	test_uinav	a disabled slider can be focused	test_uinav: a slider that is disabled is passed over by down
+s4-cc-slider-hidden	KILLED	test_uinav	a slider in a hidden container can be focused	test_uinav: a slider that is hidden by its container is passed over by down
+s4-cc-slider-clipped	KILLED	test_uinav	a clipped slider can be focused	test_uinav: a slider that is clipped away is passed over by down
+s4-cc-button-kind	SURVIVED		a button is a toggle to the navigation	
+s4-cc-toggle-kind	SURVIVED		a toggle is a button to the navigation (an accept sets clicked, not the value)	
+s4-cc-slider-kind	KILLED	test_uinav	a slider is a toggle to the navigation	test_uinav: got 0.500000, expected 0.600000
+s4-cc-slider-horizontal	KILLED	test_uinav	a vertical slider is steered like a horizontal one	test_uinav: got 0.500000, expected 0.750000
+s4-cc-button-layer	KILLED	test_uinav	a button is always on layer 0 to the navigation	test_uinav: the menu owns navigation: the first focus is its first element
+s4-cc-toggle-layer	KILLED	test_uinav	a toggle is always on layer 0 to the navigation	test_uinav: a raised toggle is the first thing a raised menu focuses: it is on the menu's layer
+s4-cc-slider-layer	KILLED	test_uinav	a slider is always on layer 0 to the navigation	test_uinav: a raised slider is the first thing a raised menu focuses: it is on the menu's layer
+s4-cc-button-scale	KILLED	test_uinav	a button is measured at scale 1	test_uinav: down goes where the scaled rectangles say, whatever kind the subject is
+s4-cc-toggle-scale	KILLED	test_uinav	a toggle is measured at scale 1	test_uinav: down goes where the scaled rectangles say, whatever kind the subject is
+s4-cc-slider-scale	KILLED	test_uinav	a slider is measured at scale 1	test_uinav: down goes where the scaled rectangles say, whatever kind the subject is
+s4-uv-input-not-spent	KILLED	test_uinav	a press the pass did not use waits for the next frame	test_uinav: what the frame owner published is spent
+s4-uv-disabled-held-stays	KILLED	test_uinav	turning navigation off leaves the last focus in the context	test_uinav: off puts them away on the next frame
+s4-uv-typing-keeps-ring	KILLED	test_uinav	a field being typed in leaves the ring showing	test_uinav: while a name is being typed the ring is not shown
+s4-uv-typing-drops-focus	KILLED	test_uinav	a field being typed in forgets the focus	test_uinav: the focus is kept for when typing ends
+s4-uv-typing-ignored	KILLED	test_uinav	the keys of a field being typed in move the focus	test_uinav: while a name is being typed the ring is not shown
+s4-uv-typing-when-disabled	KILLED	test_uinav	a disabled navigation keeps a focus while a field has the keyboard	test_uinav: off clears the focus, a field or no field
+s4-uv-state-not-stored	KILLED	test_uinav	the state the pass computed is not kept	test_uinav: off puts them away on the next frame
+s4-uv-state-not-made	KILLED	test_uinav	the first state is never stored	test_uinav: focused and showing
+s4-uv-click-no-flag	KILLED	test_uinav	an accept leaves no clicked flag for the frame	test_uinav: an accept on the focused button is a click this frame
+s4-uv-click-no-latch	KILLED	test_uinav	an accept leaves no latch for the tick (ClicksThisTick, a recording, wasClicked)	test_uinav: and is held for the tick that asks next, as a release's is
+s4-uv-toggle-not-activated	KILLED	test_uinav	an accept on a toggle does nothing	test_uinav: accept flips a checkbox
+s4-uv-step-no-edge	KILLED	test_uinav	a step is not a change an observer hears	test_uinav: a step latches the change
+s4-uv-step-direction	KILLED	test_uinav	a step always goes up	test_uinav: got 0.800000, expected 0.400000
+s4-uv-step-zero	KILLED	test_uinav	a step ignores the slider's step	test_uinav: got 0.500000, expected 0.750000
+s4-uv-not-run	KILLED	test_uinav	Update never runs the navigation	test_uinav: focused and showing
+s4-pn-off-leaves-input	KILLED	test_uinav	a frame that is not the game's leaves the last frame's press waiting	test_uinav: navigation off: nothing, and what was waiting is cleared
+s4-pn-active-ignored	KILLED	test_uinav	the editor's keys are published as navigation while it is editing	test_uinav: not active (the editor's viewport does not have the keyboard): nothing, and what was waiting is cleared
+s4-pn-enabled-ignored	KILLED	test_uinav	a disabled navigation still publishes (and binds the six actions)	test_uinav: navigation off: nothing, and what was waiting is cleared
+s4-pn-ensure-removed	KILLED	test_uinav	the six actions are never bound	test_uinav: the first enabled frame registers UIUp
+s4-pn-up-is-down	KILLED	test_uinav	up reads the down action	test_uinav: the up key publishes only up
+s4-pn-down-is-up	KILLED	test_uinav	down reads the up action	test_uinav: the up key publishes only up
+s4-pn-left-is-right	KILLED	test_uinav	left reads the right action	test_uinav: the left key publishes only left
+s4-pn-right-is-left	KILLED	test_uinav	right reads the left action	test_uinav: the left key publishes only left
+s4-pn-accept-is-cancel	KILLED	test_uinav	accept reads the cancel action	test_uinav: the accept key publishes only accept
+s4-pn-cancel-is-accept	KILLED	test_uinav	cancel reads the accept action	test_uinav: the accept key publishes only accept
+s4-pn-cancel-dropped	KILLED	test_uinav	cancel is never published	test_uinav: the cancel key publishes only cancel
+s4-pn-pointer-no-delta-y	KILLED	test_uinav	a vertical mouse move is not the pointer in use	test_uinav: a pointer that moved only vertically is moving
+s4-pn-pointer-no-delta-x	KILLED	test_uinav	a horizontal mouse move is not the pointer in use	test_uinav: a pointer that moved is
+s4-pn-pointer-no-button	KILLED	test_uinav	a held mouse button is not the pointer in use	test_uinav: a held left button is the pointer in use
+s4-pn-pointer-locked-counts	KILLED	test_uinav	a locked pointer's camera delta puts the ring away	test_uinav: a locked pointer does not hide the ring
+s4-pn-pointer-locked-only	KILLED	test_uinav	only a locked pointer is the pointer in use	test_uinav: a pointer that moved is
+s4-rn-state-kept	KILLED	test_uinav,test_simdriver	a reset leaves the focus	test_uinav: focus and ring are gone
+s4-rn-input-kept	KILLED	test_uinav,test_simdriver	a reset leaves the press that was waiting	test_uinav: and so is a press that was waiting for the next frame
+s4-nc-enabled-ignored	KILLED	test_uinav	a disabled navigation holds the game's input	test_uinav: and navigation off holds nothing back
+s4-nc-capture-setting-ignored	KILLED	test_uinav	captureGameInput = false is not honoured	test_uinav: captureGameInput off holds nothing back whatever the ring does
+s4-nc-ring-ignored	KILLED	test_uinav	the game's input is held while the ring is put away	test_uinav: and the pointer taking over gives it back
+s4-nc-focus-null-ignored	SURVIVED		the game's input is held with nothing focused	
+s4-nc-valid-ignored	KILLED	test_uinav	the game's input is held for a focus that was destroyed	test_uinav: a focus on nothing holds nothing back
+s4-nc-state-missing-held	KILLED	test_uinav	no state at all is dereferenced (answered false by the null check)	test_uinav: exit 139
+s4-in-keys-not-held	KILLED	test_input	the arrow keys that move the focus also walk the player	test_input: while the ring shows a key of another action is the navigation's
+s4-in-keys-held-by-text-only	KILLED	test_input	text capture no longer holds the keys	test_input: a bound key is a letter while something is being typed into
+s4-in-pad-not-held	KILLED	test_input	the pad's D-pad and A that drive the focus also drive the game	test_input: a pad button of another action is held back and the accept still reads it
+s4-in-pad-held-always	KILLED	test_input	text capture holds the pad's buttons (it never did)	test_input: the gamepad keeps working while a name is typed
+s4-in-exempt-removed	KILLED	test_input	the navigation's own actions are held by the navigation: it can never press	test_input: and the navigation actions themselves still answer
+s4-in-hold-inverted	KILLED	test_input,test_replay	the game's input is held only while the ring is away	test_input: a press made while ticking still arrives
+s4-in-hold-never	KILLED	test_input	the game's input is never held	test_input: while the ring shows a key of another action is the navigation's
+s4-in-axis-keys-not-held	KILLED	test_input	the keyboard half of an axis walks the player under a menu	test_input: got 1.000000, expected 0.000000
+s4-in-axis-held-by-nav-only	KILLED	test_input	a field being typed in no longer holds the keyboard half of an axis	test_input: got 1.000000, expected 0.000000
+s4-in-capture-never-set	KILLED	test_input	the hold can never be turned on	test_input: FAIL /tmp/w2-mut-s14/tests/test_input.cpp:708
+s4-in-capture-sticky	KILLED	test_input	the hold can never be turned off	test_input: FAIL /tmp/w2-mut-s14/tests/test_input.cpp:734
+s4-in-capture-getter	KILLED	test_input	the hold cannot be read back	test_input: test_input: 286 checks, 1 failures
+s4-in-isnav-up	KILLED	test_input	UIUp is held like a game action	test_input: UIUp is a navigation action
+s4-in-isnav-down	KILLED	test_input	UIDown is held like a game action	test_input: UIDown is a navigation action
+s4-in-isnav-left	KILLED	test_input	UILeft is held like a game action	test_input: UILeft is a navigation action
+s4-in-isnav-right	KILLED	test_input	UIRight is held like a game action	test_input: UIRight is a navigation action
+s4-in-isnav-accept	KILLED	test_input	UIAccept is held like a game action	test_input: UIAccept is a navigation action
+s4-in-isnav-cancel	KILLED	test_input	UICancel is held like a game action	test_input: UICancel is a navigation action
+s4-in-isnav-everything	KILLED	test_input	every action is exempt from the hold	test_input: 'Jump' is not
+s4-in-ensure-clobbers	KILLED	test_input	a rebound navigation action is bound again over the game's choice	test_input: and Enter was not added to it
+s4-in-ensure-no-key	KILLED	test_input,test_uinav,test_replay	the navigation actions have no key	test_input: UIUp answers its key
+s4-in-ensure-no-pad	KILLED	test_input,test_uinav	the navigation actions have no pad button	test_input: UIUp answers its pad button
+s4-in-ensure-up-key	KILLED	test_input,test_uinav	UIUp is on W	test_input: UIUp answers its key
+s4-in-ensure-down-pad	KILLED	test_input,test_uinav	UIDown is on the D-pad's up	test_input: UIUp is the only one down
+s4-in-ensure-left-key	KILLED	test_input,test_uinav	UILeft is on the right arrow	test_input: UILeft answers its key
+s4-in-ensure-right-pad	KILLED	test_input,test_uinav	UIRight is on the D-pad's left	test_input: UILeft is the only one down
+s4-in-ensure-accept-key	KILLED	test_input,test_uinav,test_replay	UIAccept is on Space	test_input: UIAccept answers its key
+s4-in-ensure-accept-pad	KILLED	test_input,test_uinav	UIAccept is on the pad's B	test_input: UIAccept answers its pad button
+s4-in-ensure-cancel-key	KILLED	test_input,test_uinav	UICancel is on Backspace	test_input: UICancel answers its key
+s4-in-ensure-cancel-pad	KILLED	test_input,test_uinav	UICancel is on the pad's A	test_input: UIAccept is the only one down
+s4-ur-ring-hidden-drawn	KILLED	test_uilayer	the ring and the focused picture show while the ring is put away	test_uilayer: focused with the ring hidden (the pointer has the screen): the normal one
+s4-ur-disabled-drawn	SURVIVED		the ring shows with navigation off	
+s4-ur-null-focus-valid	SURVIVED		a destroyed focus is drawn	
+s4-ur-skin-focus-false	KILLED	test_uilayer	the focused picture is never chosen	test_uilayer: focused with the ring showing: the focused picture, in place of the normal one
+s4-ur-skin-focus-any	KILLED	test_uilayer	every button wears the focused picture while a ring shows	test_uilayer: another element focused: this one is idle
+s4-ur-ring-on-every-layer	KILLED	test_uilayer	the ring is drawn once on every layer	test_uilayer: with three more layers above it the ring is still drawn once (96 vertices against 24)
+s4-ur-ring-thickness-zero-drawn	KILLED	test_uilayer	a ring of no thickness is drawn	test_uilayer: and none with a thickness of nothing
+s4-ur-ring-padding-dropped-min	KILLED	test_uilayer	the ring has no padding at the top left	test_uilayer: the ring stands 6 off the button and is 4 thick: (97.500000,97.499641)-(308.500000,168.500366) of 24 vertices
+s4-ur-ring-padding-dropped-max	KILLED	test_uilayer	the ring has no padding at the bottom right	test_uilayer: the ring stands 6 off the button and is 4 thick: (91.500000,91.499641)-(302.500000,162.500366) of 24 vertices
+s4-ur-ring-padding-inward	KILLED	test_uilayer	the ring is inside the element	test_uilayer: the ring stands 6 off the button and is 4 thick: (103.500343,103.500252)-(296.499664,156.499756) of 24 vertice
+s4-ur-ring-padding-unscaled	KILLED	test_uilayer	the ring's padding does not scale with the UI	test_uilayer: at twice the height the padding and the thickness are twice as many pixels: (189.500427,189.500381)-(610.49957
+s4-ur-ring-thickness-unscaled	KILLED	test_uilayer	the ring's thickness does not scale with the UI	test_uilayer: a thickness of 12 is 24 pixels at twice the height: (181.500275,181.498383)-(618.499756,338.501617) of 24 vert
+s4-ur-ring-no-rounding	KILLED	test_uilayer	the ring is square round a rounded button	test_uilayer: a button of radius 40 with a padding of 20 is ringed at a radius of 60: gap 0.000000
+s4-ur-ring-rounding-not-grown	KILLED	test_uilayer	the ring's corners are not stood off with it	test_uilayer: a button of radius 40 with a padding of 20 is ringed at a radius of 60: gap 17.804943
+s4-ur-ring-rounding-always	KILLED	test_uilayer	a square element gets a rounded ring	test_uilayer: a button with no radius has a square ring, whatever the padding
+s4-ur-ring-not-clipped	KILLED	test_uilayer	a ring is drawn over the list it is scrolled out of	test_uilayer: but it is drawn under the clip its container gives it: the viewport's right and bottom edges, 500 and 300
+s4-ur-ring-colour	KILLED	test_uilayer	the ring ignores its colour	test_uilayer: the ring stands 6 off the button and is 4 thick: (1000000000.000000,1000000000.000000)-(-1000000000.000000,-10
+s4-ur-target-button-rounding	KILLED	test_uilayer	a button's ring ignores its corner radius	test_uilayer: a button of radius 40 with a padding of 20 is ringed at a radius of 60: gap 0.000000
+s4-ur-target-button-rounding-unscaled	KILLED	test_uilayer	a button's ring radius does not scale	test_uilayer: at twice the height the radius and the padding are both twice as many pixels: gap 35.197899
+s4-ur-target-clipped	SURVIVED		a clipped-away element's ring is drawn	
+s4-ur-target-hidden	SURVIVED		a hidden element's ring is drawn	
+s4-ur-target-button-invisible	SURVIVED		an invisible button's ring is drawn	
+s4-ur-target-toggle-invisible	SURVIVED		an invisible toggle's ring is drawn	
+s4-ur-target-slider-invisible	SURVIVED		an invisible slider's ring is drawn	
+s4-ur-target-toggle-rounded	KILLED	test_uilayer	a toggle's ring is rounded	test_uilayer: a toggle's ring is square
+s4-ur-target-slider-rounded	KILLED	test_uilayer	a slider's ring is rounded	test_uilayer: and so is a slider's
+s4-ur-target-toggle-unplaced	KILLED	test_uilayer	a toggle's ring is placed at scale 1	test_uilayer: a toggle's ring at twice the height: (-4.500346,-4.500305)-(384.500336,132.500305) of 24 vertices
+s4-ur-target-slider-unplaced	KILLED	test_uilayer	a slider's ring is placed at scale 1	test_uilayer: a slider's ring at twice the height: (-4.500117,-4.500029)-(444.500122,120.500031) of 24 vertices
+s4-rs-load-not-reset	KILLED	test_simdriver	a scene load keeps a focus handle that may name something else now	test_simdriver: a load that worked forgets the focus and the ring
+s4-rs-play-not-reset	KILLED	test_uinav	Play starts with the editor's last focus	test_uinav: entering Play starts without a focus
+s4-rs-stop-not-reset	KILLED	test_uinav	Stop leaves a focus that names something else	test_uinav: Stop restores the scene by clearing the registry and loading the snapshot: whatever the handle named is not wh
+s4-rs-app-capture-false	KILLED	test_simdriver	the application never holds the game's input for the navigation	test_simdriver: the two assignments and the poll are all in Run
+s5-ic-inverted	KILLED	test_scriptabi,test_scripts	isChecked reads the opposite	test_scriptabi: got 1, expected 0
+s5-ic-any-toggle	KILLED	test_scriptabi,test_scripts	every toggle reads as checked	test_scriptabi: got 1, expected 0
+s5-sc-latches	KILLED	test_scriptabi,test_scripts	a script is told of its own write one tick later	test_scriptabi: a script's own write sets no change latch
+s5-sc-inverted	KILLED	test_scriptabi,test_scripts	setChecked writes the opposite	test_scriptabi: got 0, expected 1
+s5-sc-no-radio	KILLED	test_scriptabi	a radio group is not resolved by a script write	test_scriptabi: checking a radio unchecks its group
+s5-gv-fallback	KILLED	test_scriptabi	an element that is not a slider reads 1	test_scriptabi: got 1.000000, expected 0.000000
+s5-gv-min	KILLED	test_scriptabi,test_scripts	getValue reads the minimum	test_scriptabi: got 0.000000, expected 0.500000
+s5-sv-latches	KILLED	test_scriptabi,test_scripts	a script is told of its own slider write	test_scriptabi: a script's own write to a slider sets no change latch
+s5-sv-raw	KILLED	test_scriptabi	setValue neither clamps nor snaps	test_scriptabi: got 5.000000, expected 1.000000
+s5-wc-no-toggle	KILLED	test_scriptabi,test_scripts	a toggle never reports a change	test_scriptabi: the first tick after the change hears it
+s5-wc-no-slider	KILLED	test_scriptabi,test_scripts	a slider never reports a change	test_scriptabi: the first tick after the change hears it
+s5-wc-toggle-pending	KILLED	test_scriptabi,test_scripts	a toggle reports the frame latch and not the tick one	test_scriptabi: a change the frame made is not this tick's until a tick takes it
+s5-wc-slider-pending	KILLED	test_scriptabi,test_scripts	a slider reports the frame latch and not the tick one	test_scriptabi: a change the frame made is not this tick's until a tick takes it
+s5-se-no-button	KILLED	test_scriptabi	a button cannot be enabled or disabled	test_scriptabi: setEnabled(0) disables a button, a text field, a toggle and a slider
+s5-se-no-field	KILLED	test_scriptabi	a text field cannot be enabled or disabled	test_scriptabi: setEnabled(0) disables a button, a text field, a toggle and a slider
+s5-se-no-toggle	KILLED	test_scriptabi	a toggle cannot be enabled or disabled	test_scriptabi: setEnabled(0) disables a button, a text field, a toggle and a slider
+s5-se-no-slider	KILLED	test_scriptabi,test_scripts	a slider cannot be enabled or disabled	test_scriptabi: setEnabled(0) disables a button, a text field, a toggle and a slider
+s5-se-inverted	KILLED	test_scriptabi,test_scripts	setEnabled does the opposite	test_scriptabi: setEnabled(0) disables a button, a text field, a toggle and a slider
+s5-sf-zero-keeps	KILLED	test_scriptabi	the token 0 does not take the focus away	test_scriptabi: the token 0 takes the focus away
+s5-sf-refuses-button	KILLED	test_scriptabi	a button cannot be focused by a script	test_scriptabi: on a button
+s5-sf-refuses-toggle	KILLED	test_scriptabi	a toggle cannot be focused by a script	test_scriptabi: on a toggle
+s5-sf-refuses-slider	KILLED	test_scriptabi,test_scripts	a slider cannot be focused by a script	test_scriptabi: setFocus puts the focus on a slider
+s5-sf-accepts-anything	KILLED	test_scriptabi	a label or a text field can be focused	test_scriptabi: a label and a text field cannot be focused: nothing changes
+s5-sf-shows-ring	KILLED	test_scriptabi,test_scripts	a script that focuses draws the ring for a player on a mouse	test_scriptabi: without showing the ring: that is the player's next navigation press
+s5-sf-no-state	KILLED	test_scriptabi,test_scripts	a game that never navigated cannot be given a focus	test_scriptabi: setFocus puts the focus on a slider
+s5-sn-inverted	KILLED	test_scriptabi,test_scripts	setNavigation does the opposite	test_scriptabi: setNavigation(1) makes the settings and turns navigation on, the rest at its defaults
+s5-sn-no-create	KILLED	test_scriptabi,test_scripts	a game with no settings cannot turn navigation on	test_scriptabi: setNavigation(1) makes the settings and turns navigation on, the rest at its defaults
+s5-sn-resets	KILLED	test_scriptabi	the game's wrap, capture and ring settings are lost	test_scriptabi: and leaves what the game set alone
+s5-us-absent	KILLED	test_scriptabi	no settings reads 0	test_scriptabi: got 0.000000, expected 1.000000
+s5-us-no-finite	KILLED	test_scriptabi	a stored infinity or NaN reads as it is	test_scriptabi: got inf, expected 1.000000
+s5-us-no-positive	KILLED	test_scriptabi	a stored zero or negative factor reads as it is	test_scriptabi: got 0.000000, expected 1.000000
+s5-sus-no-refusal	KILLED	test_scriptabi	a NaN or an infinity is written	test_scriptabi: got 1.000000, expected 2.500000
+s5-sus-negative-kept	KILLED	test_scriptabi	a factor not above zero is stored as given	test_scriptabi: and it is stored as the default, not as the negative number it was given
+s5-sus-no-create	KILLED	test_scriptabi,test_scripts,test_uiinput	a game with no scale settings cannot set one	test_scriptabi: setUiScale writes the settings' userScale, making the settings if there are none
+s5-sus-resets	KILLED	test_scriptabi	the game's reference size and mode are lost	test_scriptabi: a write changes only the player's factor
+s5-si-appends	KILLED	test_scriptabi	the path is appended to	test_scriptabi: an empty path clears the image's file
+s5-si-empty-refused	KILLED	test_scriptabi	an empty path does not clear the image	test_scriptabi: an empty path clears the image's file
+s5-vis-no-field	KILLED	test_scriptabi,test_scripts	a text field cannot be hidden by a script	test_scriptabi: a text field is hidden
+s5-vis-no-image	KILLED	test_scriptabi,test_scripts	an image cannot be hidden by a script	test_scriptabi: an image is hidden
+s5-vis-no-shape	KILLED	test_scriptabi,test_scripts	a shape cannot be hidden by a script	test_scriptabi: a shape is hidden
+s5-vis-no-stack	KILLED	test_scriptabi,test_scripts	a stack cannot be hidden by a script	test_scriptabi: a stack is hidden
+s5-vis-no-toggle	KILLED	test_scriptabi,test_scripts	a toggle cannot be hidden by a script	test_scriptabi: a toggle is hidden
+s5-vis-no-slider	KILLED	test_scriptabi,test_scripts	a slider cannot be hidden by a script	test_scriptabi: a slider is hidden
+s5-wire-ctx	KILLED	test_scriptabi,test_scripts	the pass hands a script no widgets block	test_scriptabi: a script is handed all thirteen blocks, none of them null
+s5-wire-opaque	KILLED	test_scriptabi,test_scripts,test_uiinput	the block has no registry to act on	test_scriptabi: widgets: opaque is not what it should be
+s5-wire-swap-read	KILLED	test_scriptabi,test_scripts	isChecked and wasChanged are each other's	test_scriptabi: got 0, expected 1
+s5-wire-swap-write	KILLED	test_scriptabi,test_scripts	setChecked and setEnabled are each other's	test_scriptabi: got 0, expected 1
+s5-hdr-event	BUILD-ERROR		the event kind a plugin is told is not the engine's	-mut-s14/src/core/ScriptPluginApi.h:1473:57: error: static assertion failed: the UI_VALUE_CHANGED event kind is number 3
+s5-hdr-minor	KILLED	test_scriptabi,test_scripts	the engine says it is 14.10	test_scriptabi: got 10, expected 11
+s5-sample-no-navigation	KILLED	test_scripts	the menu does not turn navigation on	test_scripts: the first tick turns focus navigation on
+s5-sample-no-focus	KILLED	test_scripts	the menu does not focus its first widget	test_scripts: and focuses the volume slider without showing the ring
+s5-sample-mute-inverted	KILLED	test_scripts	muting enables the slider and unmuting disables it	test_scripts: and the volume slider is disabled by the script
+s5-sample-count-two	KILLED	test_scripts	a single edit is not counted	test_scripts: the tick with the edit hears it and keeps the value
+s5-sample-scale-unused	KILLED	test_scripts	the scale slider does not set the scale	test_scripts: exit 139
+s5-sample-volume-unkept	KILLED	test_scripts	a volume edit is counted and not kept	test_scripts: the tick with the edit hears it and keeps the value
+s5-sample-mute-unkept	KILLED	test_scripts	a mute edit is not kept	test_scripts: checking Muted is heard
+s5-sample-always-reads	KILLED	test_scripts	the volume is read on every tick and not on the ticks with an edit	test_scripts: no edit yet
+s5-sample-name	KILLED	test_scripts	the script is registered under another name	test_scripts: the sample plugin loads with the settings menu script
+s5-sample-initial-volume	KILLED	test_scripts	the starting volume is not read	test_scripts: and takes the values it starts with

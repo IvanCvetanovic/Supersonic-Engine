@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -311,7 +311,7 @@
+             // in advance, so a stack that measured it unwrapped would reserve
+             // one line and let the rest print over whatever came next.
+             const ImVec2 measured =
+-                faceOr(text->font, font)->CalcTextSizeA(text->fontSize * scale, FLT_MAX, text->wrapWidth * scale,
++                font->CalcTextSizeA(text->fontSize * scale, FLT_MAX, text->wrapWidth * scale,
+                                                          text->text.c_str());
+             out = glm::vec2(measured.x, measured.y) / scale;
+             return true;

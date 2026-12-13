@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -703,6 +703,7 @@
+         out << indent << "  \"TextColor\": [" << jsonSafe(toggle->textColor.x, "UIToggle") << ", " << jsonSafe(toggle->textColor.y, "UIToggle") << ", " << jsonSafe(toggle->textColor.z, "UIToggle") << ", " << jsonSafe(toggle->textColor.w, "UIToggle") << "],\n";
+         if (!toggle->onImage.empty())  writeAssetRef(out, indent, "OnImage", toggle->onImage, ",\n");
+         if (!toggle->offImage.empty()) writeAssetRef(out, indent, "OffImage", toggle->offImage, ",\n");
++        out << indent << "  \"Hovered\": " << (toggle->hovered ? "true" : "false") << ",\n";
+         out << indent << "  \"Enabled\": " << (toggle->enabled ? "true" : "false") << ",\n";
+         if (!toggle->blocksGame) out << indent << "  \"BlocksGame\": false,\n";
+         out << indent << "  \"Visible\": " << (toggle->visible ? "true" : "false") << "\n";

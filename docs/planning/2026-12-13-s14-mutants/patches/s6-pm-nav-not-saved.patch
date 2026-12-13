@@ -1,0 +1,11 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -44,7 +44,7 @@
+     // this the editor (and the next Play, and a recording made in it) would carry the last run's navigation switch and scale. Absent stays absent.
+     const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+     const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+-    m_navigationBefore = navigation != nullptr ? std::optional<UICanvas::UINavigationSettings>(*navigation) : std::nullopt;
++    (void)navigation; m_navigationBefore = std::nullopt;
+     m_scaleBefore = scale != nullptr ? std::optional<UICanvas::UIScaleSettings>(*scale) : std::nullopt;
+ 
+     m_state = State::Play;

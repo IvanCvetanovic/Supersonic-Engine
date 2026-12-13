@@ -87,6 +87,23 @@ public:
     // Null for a character the font has no glyph for.
     const FontGlyph* Find(uint32_t codepoint) const;
 
+    // THE TEXT IS UTF-8 (S13). Measure and BuildText read `text` as UTF-8 and look up each CODE POINT, so "\xC3\xA9" is one 'e' with an acute accent and one advance, where
+    // they used to look up the two bytes as glyph ids 0xC3 and 0xA9. A byte that is not part of a well-formed sequence is U+FFFD (a font with no such glyph draws nothing for it,
+    // as for any character it lacks), by the rule of "maximal subpart" (Unicode 15, section 3.9, table 3-7): a lead byte and the continuation bytes that fit it so far are ONE
+    // U+FFFD if the sequence is cut off or the next byte does not fit, and that next byte is not consumed (it starts the next character); a lead byte that can start no sequence
+    // (0x80 to 0xC1, 0xF5 to 0xFF) is one U+FFFD of its own. So an overlong form, a surrogate and a code point above U+10FFFF are every byte a U+FFFD, and a decoder cannot
+    // be walked off the end of the string. ASCII is the same one byte it always was: the quads, the measure and the advances of any text without a byte above 0x7F are
+    // bit for bit what they were.
+    //
+    // A caller that keeps Latin-1 (or any single-byte encoding the font's glyph ids follow) calls SetByteWise(true), which restores the old behaviour exactly: every byte is a glyph id.
+    // It is a property of the font object and not of a call, because a font is loaded for one encoding of one game.
+    void SetByteWise(bool byteWise) { m_byteWise = byteWise; }
+    bool ByteWise() const { return m_byteWise; }
+
+    // The decoder, public so that a caller reading the same text decodes it the same way (and so that the rule is tested on its own). Reads the code point that starts at
+    // `index` of `text` and moves `index` past it, always by at least one byte and never past the end. At or past the end it returns U+FFFD and does not move.
+    static uint32_t DecodeUtf8(const std::string& text, std::size_t& index);
+
     // How wide and tall `text` is, in the font's own pixels, honouring newlines.
     //
     // The width is the widest LINE, not the sum of every advance, or a string
@@ -110,12 +127,16 @@ public:
     bool BuildText(const std::string& text, int page, MeshData& out) const;
 
 private:
+    // The next character of `text` at `index` (moved past it): a byte when the font is byte-wise, else a decoded code point. `index` must be inside the text.
+    uint32_t NextCodepoint(const std::string& text, std::size_t& index) const;
+
     std::unordered_map<uint32_t, FontGlyph> m_glyphs;
     std::vector<std::string> m_pages;
     int m_lineHeight = 0;
     int m_base = 0;
     int m_scaleW = 0;
     int m_scaleH = 0;
+    bool m_byteWise = false;
 };
 
 } // namespace Supersonic

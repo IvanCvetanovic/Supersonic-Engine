@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -486,7 +486,6 @@
+ 
+ void ResetNavigation(entt::registry& registry) {
+     if (auto* state = registry.ctx().find<UICanvas::UINavigationState>()) *state = UICanvas::UINavigationState{};
+-    if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+ }
+ 
+ bool NavigationCapturesGameInput(const entt::registry& registry) {

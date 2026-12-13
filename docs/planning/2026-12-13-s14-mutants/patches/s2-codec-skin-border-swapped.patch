@@ -1,0 +1,13 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1446,8 +1446,8 @@
+             const auto& border = sk["Border"].AsArray();
+             if (border.size() == 4) {
+                 button.skin.border.left = border[0].AsFloat(0.0f);
+-                button.skin.border.top = border[1].AsFloat(0.0f);
+-                button.skin.border.right = border[2].AsFloat(0.0f);
++                button.skin.border.top = border[2].AsFloat(0.0f);
++                button.skin.border.right = border[1].AsFloat(0.0f);
+                 button.skin.border.bottom = border[3].AsFloat(0.0f);
+             }
+             button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));

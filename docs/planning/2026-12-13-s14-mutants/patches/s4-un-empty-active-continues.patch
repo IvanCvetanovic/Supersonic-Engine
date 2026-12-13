@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -745,7 +745,6 @@
+         if (input.pointerMoved) result.state.ringVisible = false;
+         return result;
+     }
+-    if (active.empty()) return result;
+ 
+     if (focused == nullptr) {
+         result.state.focused = FirstFocusable(active);

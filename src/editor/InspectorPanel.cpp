@@ -29,6 +29,7 @@
 #include "core/ConvexHullCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
+#include "core/UIFonts.hpp"
 #include "core/MovingPlatformSystem.hpp"
 #include "core/TerrainGenerator.hpp"
 
@@ -459,6 +460,51 @@ bool drawAnchorCombo(const char* label, UIAnchor& anchor) {
         return true;
     }
     return false;
+}
+
+// One image path of a skin, a toggle or a slider (S14): a text box and a drop target for a texture from the content browser. Applied when Enter is pressed or the box
+// is left, never at every key, for the reason the HUD Image's path is (every prefix of a path would be asked of the store as a file, and a failure is kept for the
+// session). Returns true when the path changed.
+bool drawImagePathField(const char* label, std::string& path) {
+    char buffer[512] = {};
+    const size_t length = std::min(path.size(), sizeof(buffer) - 1);
+    std::memcpy(buffer, path.data(), length);
+    bool changed = false;
+    const bool entered = ImGui::InputText(label, buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue);
+    if (entered || ImGui::IsItemDeactivatedAfterEdit()) {
+        if (path != buffer) {
+            path = buffer;
+            changed = true;
+        }
+    }
+    std::string dropped;
+    if (acceptAssetDrop("SUPERSONIC_TEXTURE", dropped)) {
+        path = dropped;
+        changed = true;
+    }
+    return changed;
+}
+
+// The face a UI label, button or field is drawn in (core/UIFonts.hpp): "(default)" is the empty name, and a name the table does not define is kept and shown
+// as such rather than silently rewritten, because the scene may be authored against a table this run was not given (--fonts, or a game's manifest).
+bool drawFontCombo(const char* label, std::string& font) {
+    const bool unknown = !font.empty() && !UIFonts::Has(font);
+    const std::string preview = font.empty() ? std::string("(default)") : (unknown ? font + " (not defined)" : font);
+    bool changed = false;
+    if (ImGui::BeginCombo(label, preview.c_str())) {
+        if (ImGui::Selectable("(default)", font.empty())) {
+            font.clear();
+            changed = true;
+        }
+        for (const std::string& name : UIFonts::Names()) {
+            if (ImGui::Selectable(name.c_str(), font == name)) {
+                font = name;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
 }
 
 } // namespace
@@ -2134,6 +2180,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             drawAnchorCombo("Anchor", text.anchor);
             ImGui::DragFloat2("Offset", glm::value_ptr(text.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat("Font Size", &text.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font", text.font);
             ImGui::ColorEdit4("Text Color", glm::value_ptr(text.color));
             ImGui::DragFloat("Wrap Width", &text.wrapWidth, 1.0f, 0.0f, 4000.0f);
             ImGui::TextDisabled(text.wrapWidth > 0.0f
@@ -2141,9 +2188,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                       "label the height the wrap decides."
                                     : "Zero is one line, however long. Set a width for a "
                                       "briefing, a tooltip or anything with sentences in it.");
+            ImGui::Checkbox("World Space", &text.worldSpace);
+            ImGui::TextDisabled("Follows the entity's point in the world (a name plate, a damage "
+                                "number) instead of hanging from a screen edge.");
             const char* alignNames[] = {"Left", "Center", "Right"};
             int align = static_cast<int>(text.align);
-            if (ImGui::Combo("World Align", &align, alignNames, IM_ARRAYSIZE(alignNames))) {
+            if (ImGui::Combo("Align", &align, alignNames, IM_ARRAYSIZE(alignNames))) {
                 text.align = static_cast<UITextComponent::Align>(align);
             }
             ImGui::TextDisabled("For a world-space label: which edge meets its point. "
@@ -2196,6 +2246,15 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                     "somebody presses empty space and a button fires.");
             }
 
+            ImGui::Checkbox("Blocks Game##panel", &panel.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "Whether a tap on this panel is the UI's alone and never the game's\n"
+                    "(ViewportInfo::pointerOverGame is false while it is).\n\n"
+                    "Off by default: a panel is decoration, and a health bar must not eat\n"
+                    "the taps meant for the world under it. Turn it on for the dim behind a\n"
+                    "modal. Either way the panel still covers a button on a lower layer.");
+            }
             ImGui::Checkbox("Visible##panel", &panel.visible);
         }
     }
@@ -2239,6 +2298,52 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::TextDisabled("Sizes are authored units at 1080, like font size - so a");
             ImGui::TextDisabled("marker keeps its share of the screen at any resolution.");
             ImGui::Checkbox("Visible##shape", &shape.visible);
+        }
+    }
+
+    ImGui::Spacing();
+
+    // UIImageComponent (S13): a picture named by path.
+    if (registry.all_of<UIImageComponent>(entity)) {
+        if (removableHeader<UIImageComponent>("HUD Image", registry, entity)) {
+            auto& image = registry.get<UIImageComponent>(entity);
+
+            char pathBuffer[512] = {};
+            const size_t pathLength = std::min(image.path.size(), sizeof(pathBuffer) - 1);
+            std::memcpy(pathBuffer, image.path.data(), pathLength);
+            // Applied when Enter is pressed or the box is left, and NOT at every key (the other path boxes here are, and cost nothing at that price): every prefix of a
+            // path is a path the HUD would be drawn with, so typing "tests/ui/pixel8.png" asked the store for nineteen files that are not there, logged an error for each,
+            // kept each failure for the rest of the session and had the asset watcher stat each of them every frame (the watcher never forgets a path). It is also one
+            // undo step and not one per letter. (A probe of this exact pattern, with the buffer rebuilt from the component every frame, is in the review pass's evidence.)
+            const bool pathEntered = ImGui::InputText("Path##image", pathBuffer, sizeof(pathBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+            if (pathEntered || ImGui::IsItemDeactivatedAfterEdit()) {
+                image.path = pathBuffer;
+            }
+            std::string droppedImage;
+            if (acceptAssetDrop("SUPERSONIC_TEXTURE", droppedImage)) {
+                image.path = droppedImage;
+            }
+            textDisabledWrapped(image.path.empty()
+                                    ? "Drop a texture from the content browser here. With no path the image draws its generated handle (a minimap a game builds), "
+                                      "which a saved scene cannot carry."
+                                    : "How it is sampled is the FILE's: put \"Filter\": \"Nearest\" in the PNG's .meta for pixel art. There is no filter box here, so "
+                                      "two users of one file cannot disagree.");
+
+            drawAnchorCombo("Anchor##image", image.anchor);
+            ImGui::DragFloat2("Offset##image", glm::value_ptr(image.offset), 1.0f, -4000.0f, 4000.0f);
+            ImGui::DragFloat2("Size##image", glm::value_ptr(image.size), 1.0f, 0.0f, 8000.0f);
+            ImGui::DragFloat2("UV Min##image", glm::value_ptr(image.uvMin), 0.005f, 0.0f, 1.0f);
+            ImGui::DragFloat2("UV Max##image", glm::value_ptr(image.uvMax), 0.005f, 0.0f, 1.0f);
+            ImGui::ColorEdit4("Tint##image", glm::value_ptr(image.tint));
+            ImGui::DragFloat("Corner Radius##image", &image.cornerRadius, 0.5f, 0.0f, 200.0f);
+            float border[4] = {image.border.left, image.border.top, image.border.right, image.border.bottom};
+            if (ImGui::DragFloat4("Border (L T R B)##image", border, 0.5f, 0.0f, 2000.0f)) {
+                image.border = UIImageComponent::Border{border[0], border[1], border[2], border[3]};
+            }
+            ImGui::DragFloat2("Texture Size##image", glm::value_ptr(image.textureSize), 1.0f, 0.0f, 16000.0f);
+            textDisabledWrapped("The border is in TEXTURE pixels and is cut against the file's own size. Texture Size is an override for a generated image or a "
+                                "file re-exported at another size; leave it at zero for a picture by path.");
+            ImGui::Checkbox("Visible##image", &image.visible);
         }
     }
 
@@ -2295,6 +2400,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat2("Offset##button", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat2("Size##button", glm::value_ptr(button.size), 1.0f, 8.0f, 4000.0f);
             ImGui::DragFloat("Font Size##button", &button.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font##button", button.font);
             ImGui::DragFloat("Corner Radius##button", &button.cornerRadius, 0.5f, 0.0f, 64.0f);
 
             ImGui::ColorEdit4("Normal", glm::value_ptr(button.color));
@@ -2302,9 +2408,35 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::ColorEdit4("Pressed", glm::value_ptr(button.pressColor));
             ImGui::ColorEdit4("Label Color", glm::value_ptr(button.textColor));
 
+            // The pictures of its states (S14). All empty is the colour fill above; a state with no picture of its own draws the normal one.
+            if (ImGui::TreeNode("Skin##button")) {
+                drawImagePathField("Normal##skin", button.skin.normal);
+                drawImagePathField("Hovered##skin", button.skin.hover);
+                drawImagePathField("Pressed##skin", button.skin.pressed);
+                drawImagePathField("Disabled##skin", button.skin.disabled);
+                drawImagePathField("Focused##skin", button.skin.focused);
+                float border[4] = {button.skin.border.left, button.skin.border.top, button.skin.border.right, button.skin.border.bottom};
+                if (ImGui::DragFloat4("Border (L T R B)##skin", border, 0.5f, 0.0f, 2000.0f)) {
+                    button.skin.border = UIImageComponent::Border{border[0], border[1], border[2], border[3]};
+                }
+                ImGui::DragFloat2("Texture Size##skin", glm::value_ptr(button.skin.textureSize), 1.0f, 0.0f, 16000.0f);
+                textDisabledWrapped("Drop a texture from the content browser on a box. How a file is sampled is its .meta's. The border is in TEXTURE pixels; Texture Size is "
+                                    "an override and stays zero for the file's own size. The label is drawn over the picture, and a picture that cannot be read draws "
+                                    "the colour fill.");
+                ImGui::TreePop();
+            }
+
             ImGui::Checkbox("Enabled", &button.enabled);
             ImGui::SameLine();
             ImGui::Checkbox("Visible##button", &button.visible);
+            ImGui::Checkbox("Blocks Game##button", &button.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "On: a tap on this button is the UI's alone and the game under it\n"
+                    "does not see it (ViewportInfo::pointerOverGame is false for it), and in\n"
+                    "the editor a click on it does not pick the object behind it.\n"
+                    "Off: the game sees the tap as well. A disabled button still blocks.");
+            }
 
             // Live state, so it is obvious the button is actually reacting
             // rather than merely drawn.
@@ -2339,6 +2471,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat2("Size##field", glm::value_ptr(field.size), 1.0f, 8.0f, 4000.0f);
             ImGui::DragFloat("Font Size##field", &field.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font##field", field.font);
             ImGui::DragFloat("Corner Radius##field", &field.cornerRadius, 0.5f, 0.0f, 64.0f);
             ImGui::DragInt("Max Length", &field.maxLength, 1.0f, 0, 512);
             if (ImGui::IsItemHovered()) {
@@ -2355,10 +2488,102 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Enabled##field", &field.enabled);
             ImGui::SameLine();
             ImGui::Checkbox("Visible##field", &field.visible);
+            ImGui::Checkbox("Blocks Game##field", &field.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("On: a tap on this field is the UI's alone and the game under it does not see it.");
+            }
 
             ImGui::TextDisabled("%s", field.focused ? "focused - typing goes here"
                                                     : "not focused");
             ImGui::TextDisabled("Scripts read it through ctx->ui->getText.");
+        }
+    }
+
+    // UIToggleComponent (S14)
+    if (registry.all_of<UIToggleComponent>(entity)) {
+        if (removableHeader<UIToggleComponent>("HUD Toggle", registry, entity)) {
+            auto& toggle = registry.get<UIToggleComponent>(entity);
+
+            char buffer[128];
+            std::snprintf(buffer, sizeof(buffer), "%s", toggle.label.c_str());
+            if (ImGui::InputText("Label##toggle", buffer, sizeof(buffer))) {
+                toggle.label = buffer;
+            }
+            ImGui::Checkbox("Checked##toggle", &toggle.checked);
+            ImGui::DragInt("Group##toggle", &toggle.group, 0.25f, 0, 1000);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("0 is a checkbox. Toggles that share a number above 0 are a radio group: choosing one clears the rest.");
+            }
+
+            drawAnchorCombo("Anchor##toggle", toggle.anchor);
+            ImGui::DragFloat2("Offset##toggle", glm::value_ptr(toggle.offset), 1.0f, -4000.0f, 4000.0f);
+            ImGui::DragFloat2("Size##toggle", glm::value_ptr(toggle.size), 1.0f, 8.0f, 4000.0f);
+            ImGui::DragFloat("Font Size##toggle", &toggle.fontSize, 0.5f, 4.0f, 300.0f);
+            drawFontCombo("Font##toggle", toggle.font);
+
+            ImGui::ColorEdit4("Box##toggle", glm::value_ptr(toggle.boxColor));
+            ImGui::ColorEdit4("Hovered##toggle", glm::value_ptr(toggle.hoverColor));
+            ImGui::ColorEdit4("Pressed##toggle", glm::value_ptr(toggle.pressColor));
+            ImGui::ColorEdit4("Mark##toggle", glm::value_ptr(toggle.checkColor));
+            ImGui::ColorEdit4("Label Color##toggle", glm::value_ptr(toggle.textColor));
+
+            drawImagePathField("On Picture##toggle", toggle.onImage);
+            drawImagePathField("Off Picture##toggle", toggle.offImage);
+            textDisabledWrapped("A picture is drawn over the box in place of the vector box and mark; with none, or one that cannot be read, the vector one is drawn.");
+
+            ImGui::Checkbox("Enabled##toggle", &toggle.enabled);
+            ImGui::SameLine();
+            ImGui::Checkbox("Visible##toggle", &toggle.visible);
+            ImGui::Checkbox("Blocks Game##toggle", &toggle.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("On: a tap on this toggle is the UI's alone and the game under it does not see it.");
+            }
+
+            ImGui::TextDisabled("%s%s", toggle.hovered ? "hovered " : "", toggle.pressed ? "pressed" : (!toggle.hovered ? "idle" : ""));
+            ImGui::TextDisabled("Scripts read it through ctx->widgets (S14).");
+        }
+    }
+
+    // UISliderComponent (S14)
+    if (registry.all_of<UISliderComponent>(entity)) {
+        if (removableHeader<UISliderComponent>("HUD Slider", registry, entity)) {
+            auto& slider = registry.get<UISliderComponent>(entity);
+
+            ImGui::DragFloat("Value##slider", &slider.value, 0.01f);
+            ImGui::DragFloat("Min##slider", &slider.minValue, 0.01f);
+            ImGui::DragFloat("Max##slider", &slider.maxValue, 0.01f);
+            ImGui::DragFloat("Step##slider", &slider.step, 0.005f, 0.0f, 1000000.0f);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The increment the value snaps to, from Min. 0 is continuous. A keyboard or pad step moves by it (0: a tenth of the range).");
+            }
+            ImGui::Checkbox("Horizontal##slider", &slider.horizontal);
+            ImGui::SameLine();
+            ImGui::TextDisabled("(vertical: the minimum is at the bottom)");
+
+            drawAnchorCombo("Anchor##slider", slider.anchor);
+            ImGui::DragFloat2("Offset##slider", glm::value_ptr(slider.offset), 1.0f, -4000.0f, 4000.0f);
+            ImGui::DragFloat2("Size##slider", glm::value_ptr(slider.size), 1.0f, 8.0f, 4000.0f);
+
+            ImGui::ColorEdit4("Track##slider", glm::value_ptr(slider.trackColor));
+            ImGui::ColorEdit4("Fill##slider", glm::value_ptr(slider.fillColor));
+            ImGui::ColorEdit4("Handle##slider", glm::value_ptr(slider.handleColor));
+            ImGui::ColorEdit4("Handle Hovered##slider", glm::value_ptr(slider.handleHoverColor));
+
+            drawImagePathField("Track Picture##slider", slider.trackImage);
+            drawImagePathField("Fill Picture##slider", slider.fillImage);
+            drawImagePathField("Handle Picture##slider", slider.handleImage);
+            textDisabledWrapped("The fill picture is cropped to the filled part, not squashed. A picture that cannot be read draws the vector part.");
+
+            ImGui::Checkbox("Enabled##slider", &slider.enabled);
+            ImGui::SameLine();
+            ImGui::Checkbox("Visible##slider", &slider.visible);
+            ImGui::Checkbox("Blocks Game##slider", &slider.blocksGame);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("On: a tap on this slider is the UI's alone and the game under it does not see it.");
+            }
+
+            ImGui::TextDisabled("%s", slider.dragging ? "dragging" : (slider.hovered ? "hovered" : "idle"));
+            ImGui::TextDisabled("Scripts read it through ctx->widgets (S14).");
         }
     }
 
@@ -2556,8 +2781,20 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             registry.emplace<UITextFieldComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
+        if (!registry.all_of<UIToggleComponent>(entity) && ImGui::MenuItem("HUD Toggle")) {
+            registry.emplace<UIToggleComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<UISliderComponent>(entity) && ImGui::MenuItem("HUD Slider")) {
+            registry.emplace<UISliderComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<UIShapeComponent>(entity) && ImGui::MenuItem("HUD Shape")) {
             registry.emplace<UIShapeComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<UIImageComponent>(entity) && ImGui::MenuItem("HUD Image")) {
+            registry.emplace<UIImageComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<UIStackComponent>(entity) && ImGui::MenuItem("HUD Stack")) {

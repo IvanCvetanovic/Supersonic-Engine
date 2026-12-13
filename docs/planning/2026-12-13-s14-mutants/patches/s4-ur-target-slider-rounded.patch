@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -132,7 +132,7 @@
+     if (const auto* slider = registry.try_get<UISliderComponent>(entity)) {
+         if (!slider->visible) return false;
+         rect = placedRect(stacked, entity, slider->anchor, slider->offset, slider->size, gameRect, scale);
+-        rounding = 0.0f;
++        rounding = 8.0f;
+         return true;
+     }
+     return false;

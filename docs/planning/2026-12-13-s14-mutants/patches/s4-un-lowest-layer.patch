@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -720,7 +720,7 @@
+     int32_t top = 0;
+     bool any = false;
+     for (const UINavCandidate& candidate : candidates) {
+-        if (!any || candidate.layer > top) top = candidate.layer;
++        if (!any || candidate.layer < top) top = candidate.layer;
+         any = true;
+     }
+     for (const UINavCandidate& candidate : candidates) {

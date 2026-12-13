@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -731,7 +731,7 @@
+         if (!button.label.empty()) {
+             const float size = button.fontSize * scale;
+             if (size >= 1.0f) {
+-                ImFont* face = faceOr(button.font, font);
++                ImFont* face = font;
+                 const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f,
+                                                             button.label.c_str());
+                 // Centred on the button rather than placed by anchor: a label

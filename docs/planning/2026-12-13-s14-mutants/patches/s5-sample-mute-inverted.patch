@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -624,7 +624,7 @@
+     if (w->wasChanged(w->opaque, muted)) {
+         const int isMuted = w->isChecked(w->opaque, muted);
+         data->setState(data->opaque, self, "muted", static_cast<float>(isMuted));
+-        w->setEnabled(w->opaque, volume, isMuted ? 0 : 1);
++        w->setEnabled(w->opaque, volume, isMuted ? 1 : 0);
+         ++heard;
+     }
+     if (w->wasChanged(w->opaque, scale)) {

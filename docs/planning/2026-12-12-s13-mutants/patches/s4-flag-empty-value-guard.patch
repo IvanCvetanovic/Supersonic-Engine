@@ -1,0 +1,10 @@
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -359,7 +359,6 @@
+             if (options.screenshotPath.empty()) return fail("--screenshot needs a path");
+         } else if (arg == "--fonts") {
+             if (!value(options.fontTable)) return fail("--fonts needs a path");
+-            if (options.fontTable.empty()) return fail("--fonts needs a path");
+         } else if (arg == "--screenshot-ui") {
+             if (!value(options.screenshotUiPath)) return fail("--screenshot-ui needs a path");
+             if (options.screenshotUiPath.empty()) return fail("--screenshot-ui needs a path");

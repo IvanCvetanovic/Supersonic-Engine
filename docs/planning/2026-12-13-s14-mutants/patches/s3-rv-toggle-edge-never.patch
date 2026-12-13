@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -646,7 +646,7 @@
+             if (value.slider || value.key != key) continue;
+             // The file's account of the group, as it is: not resolved again (UICanvas::ResolveRadio), which would let the live state of another toggle decide.
+             toggle.checked = value.bits != 0u;
+-            toggle.changedThisTick = value.changed;
++            toggle.changedThisTick = false;
+             break;
+         }
+     }

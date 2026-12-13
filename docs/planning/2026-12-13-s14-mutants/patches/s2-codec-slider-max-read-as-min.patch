@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1512,7 +1512,7 @@
+         auto& slider = registry.emplace_or_replace<UISliderComponent>(entity);
+         slider.value = sl["Value"].AsFloat(0.5f);
+         slider.minValue = sl["Min"].AsFloat(0.0f);
+-        slider.maxValue = sl["Max"].AsFloat(1.0f);
++        slider.maxValue = sl["Min"].AsFloat(1.0f);
+         slider.step = sl["Step"].AsFloat(0.0f);
+         slider.horizontal = sl["Horizontal"].AsBool(true);
+         slider.anchor = readAnchor(sl["Anchor"], slider.anchor);

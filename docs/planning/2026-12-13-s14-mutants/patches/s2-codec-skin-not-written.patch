@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -625,7 +625,7 @@
+              << button->textColor.z << ", " << button->textColor.w << "],\n";
+         out << indent << "  \"Enabled\": " << (button->enabled ? "true" : "false") << ",\n";
+         if (!button->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14: written only when it is not the default, so a scene that never mentions it saves byte for byte
+-        if (button->skin.any()) {
++        if (false && button->skin.any()) {
+             // S14: one "Skin" object, only when something in it is set, so a scene whose buttons are colour fills saves byte for byte. Each picture is an asset reference
+             // (the path, and the file's identity beside it); an empty one is left out. Border and TextureSize are always written inside it, as the UIImage's are.
+             const UIStateSkin& skin = button->skin;

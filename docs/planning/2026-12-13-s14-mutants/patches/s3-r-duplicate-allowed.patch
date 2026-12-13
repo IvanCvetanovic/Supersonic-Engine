@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -827,7 +827,7 @@
+                             return fail(lineNumber, "'" + who.substr(1) + "' is neither an entity id nor a button index key");
+                         }
+                         const WidgetName name{kind, key};
+-                        if (!named.insert(name).second) {
++                        if (false && !named.insert(name).second) {
+                             return fail(lineNumber, "'" + who + "' is named twice in one tick");
+                         }
+ 

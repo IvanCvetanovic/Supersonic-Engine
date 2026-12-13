@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -127,7 +127,7 @@
+             return result;
+         }
+         std::vector<std::string> files;
+-        bool good = list.IsArray() && !list.AsArray().empty();
++        bool good = list.IsArray();
+         if (good) {
+             for (const Json::Value& item : list.AsArray()) {
+                 if (!item.IsString() || item.AsString("").empty()) {

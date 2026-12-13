@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -62,7 +62,7 @@
+ // made after another was destroyed may well be allocated where the first was, and its fonts would be believed built.
+ void onContextShutdown(ImGuiContext* context, ImGuiContextHook*) {
+     if (hookedContext() == context) hookedContext() = nullptr;
+-    if (builtInto() == context) builtInto() = nullptr;   // the next flush, into whatever context is then current, builds every face afresh
++   // the next flush, into whatever context is then current, builds every face afresh
+ }
+ 
+ // The four things a font file starts with (TrueType, OpenType with CFF, an old Mac TrueType, a collection). ImGui's loader asserts on bytes that are not a font

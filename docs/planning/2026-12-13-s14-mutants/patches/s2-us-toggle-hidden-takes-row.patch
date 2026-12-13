@@ -1,0 +1,10 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -403,7 +403,6 @@
+         }
+         // A toggle and a slider are their authored size, and a hidden one takes no row (S14).
+         if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
+-            if (!toggle->visible) return false;
+             out = toggle->size;
+             return true;
+         }

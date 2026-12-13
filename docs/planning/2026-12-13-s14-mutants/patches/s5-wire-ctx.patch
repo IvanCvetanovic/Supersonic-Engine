@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1672,7 +1672,6 @@
+         ctx.timeControl = &blocks.timeControl;
+         ctx.rng = &blocks.rng;
+         ctx.character = &blocks.character;
+-        ctx.widgets = &blocks.widgets;
+         // A transform-less entity is handed an identity one, so a script that
+         // only touches the UI does not have to care.
+         if (transform) {

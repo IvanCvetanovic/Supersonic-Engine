@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -865,7 +865,7 @@
+             const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.hovered, entity == ringed);
+             const bool dimmedNormal = state == UICanvas::SkinState::Disabled && button.skin.disabled.empty();
+             pictured = drawPicture(registry, draw, skinPathFor(button.skin, state), rect, button.skin.border, button.skin.textureSize, scale,
+-                                   glm::vec4(1.0f, 1.0f, 1.0f, dimmedNormal ? 0.55f : 1.0f));
++                                   glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
+         }
+         if (!pictured) {
+             draw->AddRectFilled(toVec(rect.min), toVec(rect.max), toColor(fill),

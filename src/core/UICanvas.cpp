@@ -1,6 +1,7 @@
 #include "core/UICanvas.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Supersonic {
 
@@ -23,6 +24,58 @@ glm::vec2 anchorFraction(UIAnchor anchor) {
 float ScaleFor(const glm::vec2& screenSize) {
     if (screenSize.y <= 0.0f) return 1.0f;
     return screenSize.y / kReferenceHeight;
+}
+
+float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings) {
+    // A reference that is not a finite number above zero (a hand-edited file, a NaN, an infinity that would make every scale zero) is the default one and not a
+    // division by zero.
+    const float referenceHeight = settings.referenceHeight > 0.0f && std::isfinite(settings.referenceHeight) ? settings.referenceHeight : kReferenceHeight;
+    const float referenceWidth = settings.referenceWidth > 0.0f && std::isfinite(settings.referenceWidth) ? settings.referenceWidth : kReferenceWidth;
+
+    // `!(x > 0)` and not `x <= 0` in the three modes that are new: a NaN is not above zero either, and std::min would otherwise hand back whichever of two ratios
+    // it was given first. Height keeps the old test, because it IS the one-argument form to the bit, a NaN height included.
+    float scale = 1.0f;
+    switch (settings.mode) {
+    case UIScaleSettings::Mode::Width:
+        if (!(screenSize.x > 0.0f)) return 1.0f;
+        scale = screenSize.x / referenceWidth;
+        break;
+    case UIScaleSettings::Mode::Shrink:
+        if (!(screenSize.x > 0.0f) || !(screenSize.y > 0.0f)) return 1.0f;
+        scale = std::min(screenSize.x / referenceWidth, screenSize.y / referenceHeight);
+        break;
+    case UIScaleSettings::Mode::Match: {
+        if (!(screenSize.x > 0.0f) || !(screenSize.y > 0.0f)) return 1.0f;
+        // `!(x > 0)` and not `x < 0` so that a NaN is the width end, like every other value this function does not take at its word.
+        const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
+        if (t == 0.0f) {
+            scale = screenSize.x / referenceWidth;    // the ends ARE the two rules, to the bit: exp(log(a)) of a ratio is a few ulp from it
+        } else if (t == 1.0f) {
+            scale = screenSize.y / referenceHeight;
+        } else {
+            const float logWidth = std::log(screenSize.x / referenceWidth);
+            const float logHeight = std::log(screenSize.y / referenceHeight);
+            scale = std::exp(logWidth + (logHeight - logWidth) * t);
+        }
+        break;
+    }
+    case UIScaleSettings::Mode::Height:
+    default:
+        // The old model, and the only line the default settings reach: the same division ScaleFor(screenSize) makes, then a multiplication by one.
+        if (screenSize.y <= 0.0f) return 1.0f;
+        scale = screenSize.y / referenceHeight;
+        break;
+    }
+
+    if (settings.userScale > 0.0f && std::isfinite(settings.userScale)) scale *= settings.userScale;
+    if (settings.minScale > 0.0f) scale = std::max(scale, settings.minScale);
+    if (settings.maxScale > 0.0f) scale = std::min(scale, settings.maxScale);   // after the minimum, so a pair given the wrong way round ends at the maximum
+    return scale;
+}
+
+float ScaleOf(const entt::registry& registry, const UIRect& gameRect) {
+    const UIScaleSettings* settings = registry.ctx().find<UIScaleSettings>();
+    return settings != nullptr ? ScaleFor(gameRect.size(), *settings) : ScaleFor(gameRect.size());
 }
 
 glm::vec2 MeasureStack(const std::vector<glm::vec2>& sizes, bool horizontal, float spacing) {
@@ -198,6 +251,177 @@ UIButtonState UpdateButton(const UIButtonState& previous, const UIRect& rect,
     state.clicked = previous.pressed && !pointer.down && state.hovered;
 
     return state;
+}
+
+SkinState ChooseSkinState(bool enabled, bool pressed, bool hovered, bool focused) {
+    if (!enabled) return SkinState::Disabled;
+    if (pressed) return SkinState::Pressed;
+    if (hovered) return SkinState::Hover;
+    if (focused) return SkinState::Focused;
+    return SkinState::Normal;
+}
+
+namespace {
+
+// The numbers a slider's arithmetic needs from its range, once. A range that is not two finite numbers with the maximum above the minimum has no span: it is held
+// at its minimum (zero when that is not a number either) and has a fraction of zero, rather than a division by it.
+struct SliderSpan {
+    float minValue{0.0f};
+    float span{0.0f};   // maxValue - minValue, above zero, or zero for a range with none
+};
+
+SliderSpan spanOf(const UISliderRange& range) {
+    SliderSpan out;
+    if (!std::isfinite(range.minValue) || !std::isfinite(range.maxValue)) return out;
+    out.minValue = range.minValue;
+    if (range.maxValue > range.minValue) out.span = range.maxValue - range.minValue;
+    return out;
+}
+
+// The handle's length along the axis (its cross-axis size, or the whole length when that is shorter) and the travel it has.
+struct SliderAxis {
+    float length{0.0f};   // the rectangle's size along the slider's axis
+    float cross{0.0f};    // and across it
+    float handle{0.0f};   // the handle's length along the axis
+    float travel{0.0f};   // length - handle
+};
+
+SliderAxis axisOf(const UISliderRange& range, const UIRect& rect) {
+    SliderAxis out;
+    const glm::vec2 size = rect.size();
+    out.length = std::max(0.0f, range.horizontal ? size.x : size.y);
+    out.cross = std::max(0.0f, range.horizontal ? size.y : size.x);
+    out.handle = std::min(out.cross, out.length);
+    out.travel = out.length - out.handle;
+    return out;
+}
+
+float fractionOf(const SliderSpan& span, float value) {
+    if (!(span.span > 0.0f) || !std::isfinite(value)) return 0.0f;
+    return std::clamp((value - span.minValue) / span.span, 0.0f, 1.0f);
+}
+
+// A pointer coordinate as a distance along the axis from the minimum end: from the left, or from the BOTTOM.
+float alongOf(const UISliderRange& range, const UIRect& rect, const glm::vec2& position) {
+    return range.horizontal ? position.x - rect.min.x : rect.max.y - position.y;
+}
+
+} // namespace
+
+UISliderGeometry SliderGeometry(const UISliderRange& range, float value, const UIRect& rect) {
+    UISliderGeometry out;
+    const SliderAxis axis = axisOf(range, rect);
+    out.fraction = fractionOf(spanOf(range), value);
+
+    const float handleStart = out.fraction * axis.travel;        // from the minimum end, to the handle's near edge
+    const float handleCentre = handleStart + axis.handle * 0.5f;
+    const float thickness = axis.cross * 0.4f;
+    const float trackStart = (axis.cross - thickness) * 0.5f;     // across the axis, from the rectangle's edge
+
+    if (range.horizontal) {
+        out.handle = UIRect{glm::vec2(rect.min.x + handleStart, rect.min.y), glm::vec2(rect.min.x + handleStart + axis.handle, rect.min.y + axis.cross)};
+        out.track = UIRect{glm::vec2(rect.min.x, rect.min.y + trackStart), glm::vec2(rect.min.x + axis.length, rect.min.y + trackStart + thickness)};
+        out.fill = UIRect{out.track.min, glm::vec2(rect.min.x + handleCentre, out.track.max.y)};
+    } else {
+        // The minimum is at the bottom, so distances along the axis are measured up from rect.max.y.
+        out.handle = UIRect{glm::vec2(rect.min.x, rect.max.y - handleStart - axis.handle), glm::vec2(rect.min.x + axis.cross, rect.max.y - handleStart)};
+        out.track = UIRect{glm::vec2(rect.min.x + trackStart, rect.max.y - axis.length), glm::vec2(rect.min.x + trackStart + thickness, rect.max.y)};
+        out.fill = UIRect{glm::vec2(out.track.min.x, rect.max.y - handleCentre), out.track.max};
+    }
+    return out;
+}
+
+float SnapSliderValue(const UISliderRange& range, float value) {
+    const SliderSpan span = spanOf(range);
+    if (!(span.span > 0.0f) || !std::isfinite(span.minValue + span.span)) return span.minValue;
+    if (std::isnan(value)) return span.minValue;
+    const float maxValue = span.minValue + span.span;
+    const float clamped = std::clamp(value, span.minValue, maxValue);
+    if (!(range.step > 0.0f) || !std::isfinite(range.step)) return clamped;
+
+    const float steps = std::round((clamped - span.minValue) / range.step);
+    if (!std::isfinite(steps)) return clamped;   // a step too small to divide by: continuous
+    float snapped = std::min(span.minValue + steps * range.step, maxValue);
+    // The maximum is reachable even when it is not on the grid: the nearer of the grid point and the end.
+    if (maxValue - clamped < std::fabs(clamped - snapped)) snapped = maxValue;
+    return snapped;
+}
+
+float StepSlider(const UISliderRange& range, float value, int direction) {
+    const SliderSpan span = spanOf(range);
+    float amount = (range.step > 0.0f && std::isfinite(range.step)) ? range.step : span.span * 0.1f;
+    if (!(amount > 0.0f)) amount = 0.0f;
+    const float sign = direction > 0 ? 1.0f : (direction < 0 ? -1.0f : 0.0f);
+    // A NaN value is the minimum before the step is taken, not after: NaN plus a step is NaN, and a step from nowhere is a step from the start.
+    const float from = std::isnan(value) ? span.minValue : value;
+    return SnapSliderValue(range, from + sign * amount);
+}
+
+UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& range, const UIRect& rect, const UIPointer& pointer) {
+    UISliderState state;
+    state.value = previous.value;
+
+    // Something else owns the pointer: a drag in progress is dropped (a slider left held while a dialog is open would move the moment it closed), the value stays.
+    if (!pointer.active) return state;
+
+    state.hovered = Contains(rect, pointer.position);
+
+    const bool pressEdge = pointer.down && !pointer.wasDown;
+    const SliderAxis axis = axisOf(range, rect);
+    const SliderSpan span = spanOf(range);
+
+    // A press that takes the HANDLE moves nothing: it is taken where it is, however the pointer sits on it. Everything else that drags - a press on the track, a held
+    // drag - sets the value from where the pointer is.
+    bool tookTheHandle = false;
+    bool readsThePointer = true;
+    if (previous.dragging && pointer.down) {
+        // Still held. The rectangle is not tested again, as a held button's is not: the drag belongs to the slider until the pointer comes up.
+        state.dragging = true;
+        state.grabOffset = previous.grabOffset;
+        // A pointer that has not moved says nothing new: what the value is now (a key's step, a script's write, a layout that moved under it) stands until the hand moves.
+        readsThePointer = pointer.position != previous.lastPointer;
+    } else if (pressEdge && state.hovered) {
+        state.dragging = true;
+        // On the handle: keep where it was taken. On the track: the handle's centre goes to the pointer.
+        const UISliderGeometry geometry = SliderGeometry(range, previous.value, rect);
+        if (Contains(geometry.handle, pointer.position)) {
+            const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+            state.grabOffset = alongOf(range, rect, pointer.position) - centre;
+            tookTheHandle = true;
+        } else {
+            state.grabOffset = 0.0f;
+        }
+    }
+
+    // With no travel (a rectangle shorter than it is thick: the handle fills it) there is nowhere to move a value to, and a drag leaves it alone.
+    state.lastPointer = pointer.position;
+    if (state.dragging && readsThePointer && !tookTheHandle && axis.travel > 0.0f) {
+        const float fraction = std::clamp((alongOf(range, rect, pointer.position) - state.grabOffset - axis.handle * 0.5f) / axis.travel, 0.0f, 1.0f);
+        state.value = SnapSliderValue(range, span.minValue + fraction * span.span);
+        state.changed = state.value != previous.value;
+    }
+    return state;
+}
+
+bool ResolveRadio(std::vector<UIRadioEntry>& entries, size_t activated) {
+    if (activated >= entries.size()) return false;
+    UIRadioEntry& chosen = entries[activated];
+    if (chosen.group <= 0) {
+        chosen.checked = !chosen.checked;
+        return true;
+    }
+
+    bool changed = false;
+    if (!chosen.checked) {
+        chosen.checked = true;
+        changed = true;
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i == activated || entries[i].group != chosen.group || !entries[i].checked) continue;
+        entries[i].checked = false;
+        changed = true;
+    }
+    return changed;
 }
 
 namespace {
@@ -411,6 +635,154 @@ int SliceNine(const UIRect& box, const glm::vec2& textureSize, float left, float
         }
     }
     return count;
+}
+
+// ---- Focus navigation (S14, stage 4) --------------------------------------
+
+namespace {
+
+glm::vec2 centreOf(const UIRect& rect) { return (rect.min + rect.max) * 0.5f; }
+
+// How far along a direction, and how far to the side of it, a displacement is. Screen space: y grows downward, so Down is +y.
+struct Offset {
+    float along{0.0f};
+    float aside{0.0f};
+};
+
+Offset offsetIn(const glm::vec2& displacement, UINavDirection direction) {
+    switch (direction) {
+        case UINavDirection::Up:    return {-displacement.y, std::fabs(displacement.x)};
+        case UINavDirection::Down:  return {displacement.y, std::fabs(displacement.x)};
+        case UINavDirection::Left:  return {-displacement.x, std::fabs(displacement.y)};
+        case UINavDirection::Right: return {displacement.x, std::fabs(displacement.y)};
+    }
+    return {};
+}
+
+// Better means a lower cost, then a smaller sideways offset; the caller keeps the earlier of two that tie on both by only replacing on a strictly better one.
+struct Choice {
+    entt::entity entity{entt::null};
+    float cost{0.0f};
+    float aside{0.0f};
+
+    bool beats(float otherCost, float otherAside) const {
+        if (entity == entt::null) return true;
+        if (otherCost != cost) return otherCost < cost;
+        return otherAside < aside;
+    }
+};
+
+}  // namespace
+
+entt::entity NavigateFocus(const std::vector<UINavCandidate>& candidates, entt::entity from, UINavDirection direction, bool wrap) {
+    if (from == entt::null) return entt::null;
+    const UINavCandidate* origin = nullptr;
+    for (const UINavCandidate& candidate : candidates) {
+        if (candidate.entity == from) {
+            origin = &candidate;
+            break;
+        }
+    }
+    if (origin == nullptr) return entt::null;
+
+    const glm::vec2 here = centreOf(origin->rect);
+    Choice ahead;    // the nearest strictly in the half-plane the direction names
+    Choice behind;   // for a wrap: the farthest strictly the other way, a sideways offset counting against it as it does for the near one
+    for (const UINavCandidate& candidate : candidates) {
+        if (candidate.entity == from) continue;
+        const Offset offset = offsetIn(centreOf(candidate.rect) - here, direction);
+        if (offset.along > 0.0f) {
+            const float cost = offset.along + 2.0f * offset.aside;
+            if (ahead.beats(cost, offset.aside)) ahead = Choice{candidate.entity, cost, offset.aside};
+        } else if (offset.along < 0.0f) {
+            const float cost = -(-offset.along - 2.0f * offset.aside);   // the farther and the straighter, the lower
+            if (behind.beats(cost, offset.aside)) behind = Choice{candidate.entity, cost, offset.aside};
+        }
+    }
+    if (ahead.entity != entt::null) return ahead.entity;
+    if (wrap && behind.entity != entt::null) return behind.entity;
+    return from;
+}
+
+entt::entity FirstFocusable(const std::vector<UINavCandidate>& candidates) {
+    const UINavCandidate* best = nullptr;
+    for (const UINavCandidate& candidate : candidates) {
+        if (best == nullptr || candidate.rect.min.y < best->rect.min.y ||
+            (candidate.rect.min.y == best->rect.min.y && candidate.rect.min.x < best->rect.min.x)) {
+            best = &candidate;
+        }
+    }
+    return best != nullptr ? best->entity : entt::null;
+}
+
+UINavResult UpdateNavigation(const UINavigationState& previous, const UINavigationSettings& settings, const UINavInput& input, const std::vector<UINavCandidate>& candidates) {
+    UINavResult result;
+    if (!settings.enabled) return result;   // the state is the cleared one
+
+    // The active set: what the highest layer that has anything focusable holds.
+    std::vector<UINavCandidate> active;
+    int32_t top = 0;
+    bool any = false;
+    for (const UINavCandidate& candidate : candidates) {
+        if (!any || candidate.layer > top) top = candidate.layer;
+        any = true;
+    }
+    for (const UINavCandidate& candidate : candidates) {
+        if (candidate.layer == top) active.push_back(candidate);
+    }
+
+    const UINavCandidate* focused = nullptr;
+    if (previous.focused != entt::null) {
+        for (const UINavCandidate& candidate : active) {
+            if (candidate.entity == previous.focused) {
+                focused = &candidate;
+                break;
+            }
+        }
+    }
+
+    result.state = previous;
+    if (focused == nullptr) result.state = UINavigationState{};   // a focus that is not there to be focused: gone, and its ring with it
+
+    const bool pressedSomething = input.up || input.down || input.left || input.right || input.accept;
+    if (!pressedSomething) {
+        if (input.pointerMoved) result.state.ringVisible = false;
+        return result;
+    }
+    if (active.empty()) return result;
+
+    if (focused == nullptr) {
+        result.state.focused = FirstFocusable(active);
+        result.state.ringVisible = true;
+        return result;
+    }
+    if (!result.state.ringVisible) {
+        result.state.ringVisible = true;
+        return result;
+    }
+
+    // One direction a frame, in a fixed order; a direction beats an accept.
+    const bool horizontalSlider = focused->kind == UINavKind::Slider && focused->horizontal;
+    const bool verticalSlider = focused->kind == UINavKind::Slider && !focused->horizontal;
+    const auto move = [&](UINavDirection direction) {
+        result.state.focused = NavigateFocus(active, focused->entity, direction, settings.wrap);
+    };
+    const auto step = [&](int direction) {
+        result.stepped = focused->entity;
+        result.stepDirection = direction;
+    };
+    if (input.up) {
+        if (verticalSlider) step(1); else move(UINavDirection::Up);
+    } else if (input.down) {
+        if (verticalSlider) step(-1); else move(UINavDirection::Down);
+    } else if (input.left) {
+        if (horizontalSlider) step(-1); else move(UINavDirection::Left);
+    } else if (input.right) {
+        if (horizontalSlider) step(1); else move(UINavDirection::Right);
+    } else if (input.accept && focused->kind != UINavKind::Slider) {
+        result.activated = focused->entity;
+    }
+    return result;
 }
 
 } // namespace UICanvas

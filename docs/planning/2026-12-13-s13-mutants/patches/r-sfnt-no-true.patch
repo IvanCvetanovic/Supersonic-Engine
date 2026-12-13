@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -74,7 +74,7 @@
+ 
+ // The tags of a font that holds outlines: TrueType, OpenType with CFF, and an old Mac TrueType.
+ bool isSfntTag(uint32_t tag) {
+-    return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */ || tag == 0x74727565u /* true */;
++    return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */;
+ }
+ 
+ // A table's name as a person can read it in a log line.

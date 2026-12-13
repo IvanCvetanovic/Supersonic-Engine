@@ -885,6 +885,112 @@ static void testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop() {
     check("after Play and Stop", false);
 }
 
+// S13: a world-space label and a HUD image with a path are unchanged by an undo, a redo and a Play/Stop (all of which work by serialising the registry; CONTRIBUTING.md names this
+// failure).
+static void testUiComponentsSurviveUndoAndPlayStop() {
+    entt::registry registry;
+    {
+        const auto plate = addEntity(registry, "Plate", glm::vec3(1.0f, 2.0f, 3.0f));
+        auto& label = registry.emplace<UITextComponent>(plate);
+        label.text = "Town Hall";
+        label.worldSpace = true;
+        label.align = UITextComponent::Align::Left;
+        label.fontSize = 41.0f;
+        label.font = "body";   // S13: a named face (core/UIFonts.hpp) is part of what an undo and a Play/Stop must keep
+        registry.emplace<UIButtonComponent>(plate).font = "title";
+        registry.emplace<UITextFieldComponent>(plate).font = "mono";
+        // S14: whether a tap on each is the game's too is authored state, and an undo and a Play/Stop must keep it.
+        registry.get<UIButtonComponent>(plate).blocksGame = false;
+        registry.get<UITextFieldComponent>(plate).blocksGame = false;
+        registry.emplace<UIPanelComponent>(plate).blocksGame = true;
+        // S14: a button's skin, a toggle and a slider are authored state too.
+        registry.get<UIButtonComponent>(plate).skin.hover = "assets/ui/btn_hover.png";
+        registry.get<UIButtonComponent>(plate).skin.border = UIImageComponent::Border{3.0f, 3.0f, 3.0f, 3.0f};
+        auto& agree = registry.emplace<UIToggleComponent>(plate);
+        agree.label = "Agree";
+        agree.checked = true;
+        agree.group = 2;
+        agree.onImage = "assets/ui/on.png";
+        agree.blocksGame = false;
+        auto& level = registry.emplace<UISliderComponent>(plate);
+        level.value = 0.8f;
+        level.minValue = -2.0f;
+        level.maxValue = 4.0f;
+        level.step = 0.5f;
+        level.horizontal = false;
+        level.handleImage = "assets/ui/knob.png";
+        // And a HUD image by path (the second half of the case: an image used to be written by no codec at all).
+        auto& crest = registry.emplace<UIImageComponent>(plate);
+        crest.path = "assets/ui/crest.png";
+        crest.size = glm::vec2(96.0f, 48.0f);
+        crest.border = UIImageComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+        crest.textureSize = glm::vec2(32.0f, 32.0f);
+        crest.tint = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
+        crest.texture = 99;   // a runtime handle: not part of the entity's saved state
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when) {
+        const auto* label = registry.try_get<UITextComponent>(find("Plate"));
+        CHECK_MSG(label != nullptr, when + ": the label is there");
+        if (label == nullptr) return;
+        CHECK_MSG(label->worldSpace, when + ": the label is still world-space");
+        CHECK_MSG(label->text == "Town Hall" && label->align == UITextComponent::Align::Left && label->fontSize == 41.0f, when + ": and the rest of it is as authored");
+        CHECK_MSG(label->font == "body" && registry.get<UIButtonComponent>(find("Plate")).font == "title" && registry.get<UITextFieldComponent>(find("Plate")).font == "mono",
+                  when + ": and every face it names");
+        CHECK_MSG(!registry.get<UIButtonComponent>(find("Plate")).blocksGame && !registry.get<UITextFieldComponent>(find("Plate")).blocksGame && registry.get<UIPanelComponent>(find("Plate")).blocksGame,
+                  when + ": and whether a tap on each is the game's too (S14)");
+        const auto& skinned = registry.get<UIButtonComponent>(find("Plate")).skin;
+        CHECK_MSG(skinned.hover == "assets/ui/btn_hover.png" && skinned.border.left == 3.0f && skinned.normal.empty(), when + ": the button's skin (S14)");
+        const auto* agreed = registry.try_get<UIToggleComponent>(find("Plate"));
+        CHECK_MSG(agreed != nullptr, when + ": the toggle is there (S14)");
+        if (agreed != nullptr) {
+            CHECK_MSG(agreed->label == "Agree" && agreed->checked && agreed->group == 2 && agreed->onImage == "assets/ui/on.png" && !agreed->blocksGame,
+                      when + ": and its label, value, group, picture and blocksGame");
+        }
+        const auto* leveled = registry.try_get<UISliderComponent>(find("Plate"));
+        CHECK_MSG(leveled != nullptr, when + ": the slider is there (S14)");
+        if (leveled != nullptr) {
+            CHECK_MSG(leveled->value == 0.8f && leveled->minValue == -2.0f && leveled->maxValue == 4.0f && leveled->step == 0.5f && !leveled->horizontal &&
+                          leveled->handleImage == "assets/ui/knob.png",
+                      when + ": and its value, range, step, direction and picture");
+        }
+        const auto* crest = registry.try_get<UIImageComponent>(find("Plate"));
+        CHECK_MSG(crest != nullptr, when + ": the image is there");
+        if (crest == nullptr) return;
+        CHECK_MSG(crest->path == "assets/ui/crest.png" && crest->size == glm::vec2(96.0f, 48.0f) && crest->border.left == 4.0f && crest->textureSize == glm::vec2(32.0f, 32.0f) &&
+                      crest->tint == glm::vec4(1.0f, 0.5f, 0.25f, 1.0f),
+                  when + ": the image keeps its path, size, border, texture size and tint");
+    };
+    check("before the undo");
+    CHECK(history.Undo(registry));
+    check("after undo");
+    CHECK(history.Redo(registry));
+    check("after redo");
+
+    // Flipping the flag is an edit, so a step of its own.
+    registry.get<UITextComponent>(find("Plate")).worldSpace = false;
+    CHECK_MSG(history.CommitIfChanged(registry), "switching a label to screen space is a step");
+    CHECK(history.Undo(registry));
+    check("after undoing the flip");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.get<UITextComponent>(find("Plate")).worldSpace = false;   // live tuning, discarded at Stop
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
     // S1: the Inspector edits the layers' names in the scene's own PhysicsSettings, in place. They are a step of undo only if the scene text carries them (the Physics block
     // does), and Play and Stop restore them the same way.
@@ -1006,6 +1112,9 @@ static void runTests() {
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
     testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
+    // S13.
+    testUiComponentsSurviveUndoAndPlayStop();
 }
 
-TEST_MAIN("test_undo", 282)
+// The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
+TEST_MAIN("test_undo", 342)

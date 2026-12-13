@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -125,7 +125,7 @@
+     }
+     if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
+         if (!toggle->visible) return false;
+-        rect = placedRect(stacked, entity, toggle->anchor, toggle->offset, toggle->size, gameRect, scale);
++        rect = placedRect(stacked, entity, toggle->anchor, toggle->offset, toggle->size, gameRect, 1.0f);
+         rounding = 0.0f;
+         return true;
+     }

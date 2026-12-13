@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -116,7 +116,7 @@
+     const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+     if (resolver == nullptr || !*resolver) return false;
+     const UIImageInfo info = (*resolver)(path);
+-    if (info.texture == 0) return false;
++    if (info.texture == 0) return true;
+ 
+     glm::vec2 size = textureSize;
+     if (!(size.x > 0.0f && size.y > 0.0f)) size = info.size;

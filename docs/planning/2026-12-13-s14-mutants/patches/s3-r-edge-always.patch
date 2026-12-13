@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1039,7 +1039,7 @@
+             value.key = name.second;
+             value.bits = bits;
+             value.slider = name.first == 1;
+-            value.changed = line != nullptr && line->widgetEdges.count(name) != 0;
++            value.changed = true;
+             tick.uiValues.push_back(value);
+         }
+ 

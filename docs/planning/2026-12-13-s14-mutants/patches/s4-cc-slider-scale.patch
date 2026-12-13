@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -287,7 +287,7 @@
+     }
+     for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+         if (!slider.visible || !slider.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+-        out.push_back(UINavCandidate{entity, UINavKind::Slider, rectFor(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale),
++        out.push_back(UINavCandidate{entity, UINavKind::Slider, rectFor(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, 1.0f),
+                                      layerOf(registry, entity), slider.horizontal});
+     }
+ }

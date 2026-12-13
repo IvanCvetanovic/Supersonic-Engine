@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -471,7 +471,7 @@
+ 
+     UICanvas::UINavInput input;
+     input.up = Input::WasPressed(NavAction::Up);
+-    input.down = Input::WasPressed(NavAction::Down);
++    input.down = Input::WasPressed(NavAction::Up);
+     input.left = Input::WasPressed(NavAction::Left);
+     input.right = Input::WasPressed(NavAction::Right);
+     input.accept = Input::WasPressed(NavAction::Accept);

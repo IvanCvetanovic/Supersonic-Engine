@@ -1,5 +1,6 @@
 #include "renderer/VulkanRenderer.hpp"
 #include "core/Activation.hpp"
+#include "core/UIFonts.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/EnvironmentSettings.hpp"
@@ -1517,6 +1518,12 @@ void VulkanRenderer::initImGui() {
 }
 
 void VulkanRenderer::NewImGuiFrame() {
+    // S13: the UI font faces a table queued (core/UIFonts.hpp) are built into the atlas here, before ImGui::NewFrame: the point in the frame where adding a font
+    // cannot land inside a frame ImGui is building (the atlas is locked from NewFrame to EndFrame). The comment at the top of the setup above is about adding
+    // fonts BEFORE the backend exists; the backend this engine vendors makes and updates its font texture from the atlas as it changes, which is what makes
+    // an add here sound on paper. Whether it comes before or after the backend's own NewFrame below is NOT something the cloud's checks can tell (a mutant that moves
+    // it survived on lavapipe); it is kept first. That adding a font here is sound on a real GPU under the validation layers is a step of the local handoff.
+    UIFonts::FlushPending();
     ImGui_ImplVulkan_NewFrame();
 #if SUPERSONIC_WINDOW_GLFW
     ImGui_ImplGlfw_NewFrame();

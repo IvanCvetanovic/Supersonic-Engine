@@ -1,0 +1,11 @@
+--- a/src/core/UIImageFiles.cpp
++++ b/src/core/UIImageFiles.cpp
+@@ -15,7 +15,7 @@
+         if (reason != nullptr) *reason = why;
+         return false;
+     };
+-    if (path.empty()) return fail("the path is empty");
++    
+ 
+     int width = 0;
+     int height = 0;

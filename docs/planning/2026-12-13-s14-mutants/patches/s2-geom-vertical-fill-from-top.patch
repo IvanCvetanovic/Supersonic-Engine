@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -326,7 +326,7 @@
+         // The minimum is at the bottom, so distances along the axis are measured up from rect.max.y.
+         out.handle = UIRect{glm::vec2(rect.min.x, rect.max.y - handleStart - axis.handle), glm::vec2(rect.min.x + axis.cross, rect.max.y - handleStart)};
+         out.track = UIRect{glm::vec2(rect.min.x + trackStart, rect.max.y - axis.length), glm::vec2(rect.min.x + trackStart + thickness, rect.max.y)};
+-        out.fill = UIRect{glm::vec2(out.track.min.x, rect.max.y - handleCentre), out.track.max};
++        out.fill = UIRect{out.track.min, glm::vec2(out.track.max.x, rect.max.y - handleCentre)};
+     }
+     return out;
+ }

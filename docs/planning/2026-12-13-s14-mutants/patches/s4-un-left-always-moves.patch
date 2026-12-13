@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -772,7 +772,7 @@
+     } else if (input.down) {
+         if (verticalSlider) step(-1); else move(UINavDirection::Down);
+     } else if (input.left) {
+-        if (horizontalSlider) step(-1); else move(UINavDirection::Left);
++        move(UINavDirection::Left);
+     } else if (input.right) {
+         if (horizontalSlider) step(1); else move(UINavDirection::Right);
+     } else if (input.accept && focused->kind != UINavKind::Slider) {

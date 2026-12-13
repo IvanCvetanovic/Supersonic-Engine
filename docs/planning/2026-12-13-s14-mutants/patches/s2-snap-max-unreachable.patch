@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -343,7 +343,6 @@
+     if (!std::isfinite(steps)) return clamped;   // a step too small to divide by: continuous
+     float snapped = std::min(span.minValue + steps * range.step, maxValue);
+     // The maximum is reachable even when it is not on the grid: the nearer of the grid point and the end.
+-    if (maxValue - clamped < std::fabs(clamped - snapped)) snapped = maxValue;
+     return snapped;
+ }
+ 

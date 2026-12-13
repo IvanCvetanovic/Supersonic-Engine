@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -450,7 +450,7 @@
+         slider.dragging = state.dragging;
+         slider.grabOffset = state.grabOffset;
+         slider.value = state.value;
+-        if (state.changed) slider.changedPending = true;
++
+     }
+ 
+     // Focus navigation last: it reads the state the pointer pass left and may add a click or a step to it, and it is the same frame's.

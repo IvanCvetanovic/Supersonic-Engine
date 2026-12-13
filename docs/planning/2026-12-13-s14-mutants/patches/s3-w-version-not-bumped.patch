@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -58,7 +58,6 @@
+         for (const uint64_t key : tick.clicked) {
+             if (!isIndexKey(key)) needed = std::max(needed, 3);
+         }
+-        if (!tick.uiValues.empty()) needed = std::max(needed, 3);
+     }
+     return needed;
+ }

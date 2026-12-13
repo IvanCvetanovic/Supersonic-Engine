@@ -32,12 +32,14 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/PlayMode.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
+#include "core/UICanvas.hpp"
 #include "core/UIInput.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -46,6 +48,7 @@
 #include <chrono>
 #include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -108,7 +111,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -234,6 +237,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("character", blocks.character, &characterBinding);
     // 14.9: the audio block S11 appended. Its opaque is the registry, like the blocks that carry no binding.
     checkEverySlotIsWired("audio", blocks.audio, &registry);
+    // 14.11: the widgets block S14 appended. Its opaque is the registry.
+    checkEverySlotIsWired("widgets", blocks.widgets, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -251,19 +256,20 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11}, // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
 };
 
 std::string readFile(const char* path) {
@@ -327,7 +333,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 10);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 11);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -343,7 +349,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -362,6 +368,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptRandom), now.random * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptCharacter), now.character * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptAudio), now.audio * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptWidgets), now.widgets * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -470,6 +477,20 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_AUDIO_GROUP_UI, static_cast<int>(AudioGroups::Ui));
     CHECK_EQ(SUPERSONIC_AUDIO_GROUP_VOICE, static_cast<int>(AudioGroups::Voice));
     CHECK_EQ(SUPERSONIC_AUDIO_GROUP_AMBIENT, static_cast<int>(AudioGroups::Ambient));
+    // 14.11's (S14): the widgets block, a block of its own after the character block. Every slot, in the header's order, and the event kind it added.
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, isChecked), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setChecked), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, getValue), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setValue), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, wasChanged), size_t{5} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setEnabled), size_t{6} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setFocus), size_t{7} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setNavigation), size_t{8} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, uiScale), size_t{9} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setUiScale), size_t{10} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWidgets, setImage), size_t{11} * kPointer);
+    CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);
+    CHECK_EQ(static_cast<unsigned int>(EventQueue::kUiValueChanged), 3u);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -498,9 +519,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, rng), size_t{56} + 10 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, character), size_t{56} + 11 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, audio), size_t{56} + 12 * kPointer);
-    // 14.9 puts the context at 56 plus thirteen pointers, rounded to its own alignment: 160 bytes on a 64-bit
-    // build (152 at 14.8, 144 at 14.3), 108 on a 32-bit one that aligns a 64-bit integer to 8.
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 13 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(offsetof(SupersonicScriptContext, widgets), size_t{56} + 13 * kPointer);
+    // 14.11 puts the context at 56 plus fourteen pointers, rounded to its own alignment: 168 bytes on a 64-bit
+    // build (160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 112 on a 32-bit one that aligns a 64-bit integer to 8.
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 14 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -559,7 +581,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 10");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR ");   // the number moves with every minor
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -2753,6 +2775,677 @@ static void testShapeCastThroughTheScriptAbi() {
     CHECK_EQ(g_cast.badRadius, 0);
 }
 
+// --- the widgets block (14.11) ----------------------------------------------
+//
+// The block is only function pointers into the engine, so what a plugin sees is what these call: values read and written, a change heard for exactly one tick (and not by
+// the script that made it), the writes of setEnabled, setFocus, setNavigation, setUiScale and setImage, and what every call does with a token that names nothing. A script
+// run through ScriptEngine::Update shows the same in the order a tick takes them, and a replay of a recording is held to hand it the same values and changes whatever
+// the live pointer did in between.
+
+namespace {
+
+entt::entity addToggleWidget(entt::registry& registry, int group, bool checked) {
+    const entt::entity entity = registry.create();
+    auto& toggle = registry.emplace<UIToggleComponent>(entity);
+    toggle.group = group;
+    toggle.checked = checked;
+    return entity;
+}
+
+entt::entity addSliderWidget(entt::registry& registry, float value, float minValue, float maxValue, float step) {
+    const entt::entity entity = registry.create();
+    auto& slider = registry.emplace<UISliderComponent>(entity);
+    slider.minValue = minValue;
+    slider.maxValue = maxValue;
+    slider.step = step;
+    slider.value = value;
+    return entity;
+}
+
+}  // namespace
+
+// A context object of the registry, made when it is not there: a case that reads what a call should have left stands on
+// an assertion, not on a null dereference, when the call did nothing.
+template <typename T>
+static T& ctxOf(entt::registry& registry) {
+    if (T* found = registry.ctx().find<T>()) return *found;
+    return registry.ctx().emplace<T>();
+}
+
+static void testTheWidgetsBlockReadsAndWritesATogglesValue() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.5f, 0.0f, 1.0f, 0.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const SupersonicEntity sliderToken = ScriptEngine::TokenOf(registry, slider);
+
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 0);
+    w.setChecked(w.opaque, boxToken, 1);
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 1);
+    CHECK_MSG(registry.get<UIToggleComponent>(box).checked, "setChecked wrote the toggle");
+    w.setChecked(w.opaque, boxToken, 0);
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 0);
+    w.setChecked(w.opaque, boxToken, 7);
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 1);   // anything but zero is checked
+
+    // A script's own write is nobody's change: no latch is set, so the script is not told about its own write a tick later.
+    CHECK_MSG(!registry.get<UIToggleComponent>(box).changedPending, "a script's own write sets no change latch");
+
+    // A disabled toggle is still written by a script (a game sets what a player cannot).
+    registry.get<UIToggleComponent>(box).enabled = false;
+    w.setChecked(w.opaque, boxToken, 0);
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 0);
+    registry.get<UIToggleComponent>(box).visible = false;
+    w.setChecked(w.opaque, boxToken, 1);
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 1);   // and one that is not visible still has its value
+
+    // A radio group: checking one unchecks the others; unchecking one only unchecks it; unchecking one that is not checked changes nothing.
+    const entt::entity a = addToggleWidget(registry, 3, true);
+    const entt::entity b = addToggleWidget(registry, 3, false);
+    const entt::entity c = addToggleWidget(registry, 3, false);
+    const entt::entity elsewhere = addToggleWidget(registry, 4, true);
+    const SupersonicEntity aToken = ScriptEngine::TokenOf(registry, a);
+    const SupersonicEntity bToken = ScriptEngine::TokenOf(registry, b);
+    const SupersonicEntity cToken = ScriptEngine::TokenOf(registry, c);
+    const SupersonicEntity elsewhereToken = ScriptEngine::TokenOf(registry, elsewhere);
+    w.setChecked(w.opaque, bToken, 1);
+    CHECK_MSG(w.isChecked(w.opaque, aToken) == 0 && w.isChecked(w.opaque, bToken) == 1 && w.isChecked(w.opaque, cToken) == 0, "checking a radio unchecks its group");
+    CHECK_EQ(w.isChecked(w.opaque, elsewhereToken), 1);   // another group is not touched
+    w.setChecked(w.opaque, bToken, 0);
+    CHECK_MSG(w.isChecked(w.opaque, aToken) == 0 && w.isChecked(w.opaque, bToken) == 0 && w.isChecked(w.opaque, cToken) == 0, "unchecking the checked one leaves none");
+    w.setChecked(w.opaque, cToken, 0);
+    CHECK_EQ(w.isChecked(w.opaque, cToken), 0);
+
+    // A slider: its value in its own range, clamped and snapped as a drag would be, a NaN the minimum.
+    CHECK_EQ(w.getValue(w.opaque, sliderToken), 0.5f);
+    w.setValue(w.opaque, sliderToken, 0.75f);
+    CHECK_EQ(w.getValue(w.opaque, sliderToken), 0.75f);
+    w.setValue(w.opaque, sliderToken, 5.0f);
+    CHECK_EQ(w.getValue(w.opaque, sliderToken), 1.0f);
+    w.setValue(w.opaque, sliderToken, -3.0f);
+    CHECK_EQ(w.getValue(w.opaque, sliderToken), 0.0f);
+    w.setValue(w.opaque, sliderToken, 0.6f);
+    w.setValue(w.opaque, sliderToken, std::numeric_limits<float>::quiet_NaN());
+    CHECK_EQ(w.getValue(w.opaque, sliderToken), 0.0f);
+    CHECK_MSG(!registry.get<UISliderComponent>(slider).changedPending, "a script's own write to a slider sets no change latch");
+
+    const entt::entity stepped = addSliderWidget(registry, 0.0f, 0.0f, 10.0f, 2.0f);
+    const SupersonicEntity steppedToken = ScriptEngine::TokenOf(registry, stepped);
+    w.setValue(w.opaque, steppedToken, 7.2f);
+    CHECK_EQ(w.getValue(w.opaque, steppedToken), 8.0f);   // snapped to the step
+    registry.get<UISliderComponent>(stepped).enabled = false;
+    w.setValue(w.opaque, steppedToken, 4.0f);
+    CHECK_EQ(w.getValue(w.opaque, steppedToken), 4.0f);   // a disabled slider is still written by a script
+
+    // What each call is about: a toggle is not a slider and a slider is not a toggle.
+    CHECK_EQ(w.getValue(w.opaque, boxToken), 0.0f);
+    CHECK_EQ(w.isChecked(w.opaque, sliderToken), 0);
+    w.setValue(w.opaque, boxToken, 1.0f);
+    w.setChecked(w.opaque, sliderToken, 1);
+    CHECK_MSG(registry.get<UIToggleComponent>(box).checked && registry.get<UISliderComponent>(slider).value == 0.0f, "a write of the other kind changes nothing");
+    CHECK_EQ(w.wasChanged(w.opaque, boxToken), 0);
+}
+
+static void testTheWidgetsBlocksChangeIsTheTicksAndNeverTheScriptsOwnWrite() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.2f, 0.0f, 1.0f, 0.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const SupersonicEntity sliderToken = ScriptEngine::TokenOf(registry, slider);
+    const auto changed = [&](SupersonicEntity token) { return w.wasChanged(w.opaque, token); };
+
+    // The frame moves both: nothing has ticked, so nothing is heard yet.
+    UIInput::ActivateToggle(registry, box);
+    UIInput::SetSliderValue(registry, slider, 0.9f, true);
+    CHECK_MSG(changed(boxToken) == 0 && changed(sliderToken) == 0, "a change the frame made is not this tick's until a tick takes it");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(changed(boxToken) == 1 && changed(sliderToken) == 1, "the first tick after the change hears it");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(changed(boxToken) == 0 && changed(sliderToken) == 0, "and the next does not: exactly one tick");
+
+    // A script's own write is nobody's change.
+    w.setChecked(w.opaque, boxToken, 0);
+    w.setValue(w.opaque, sliderToken, 0.1f);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(changed(boxToken) == 0 && changed(sliderToken) == 0, "a value a script wrote is not a change it is told about");
+
+    // A change made while nothing ticks (a pause menu, the editor) is dropped and does not fire when play resumes.
+    UIInput::ActivateToggle(registry, box);
+    UIInput::SetSliderValue(registry, slider, 0.7f, true);
+    UIInput::DiscardPendingClicks(registry);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(changed(boxToken) == 0 && changed(sliderToken) == 0, "a change made while paused is discarded, not delivered at resume");
+
+    // A radio group tells BOTH members: the one that lost the check and the one that gained it.
+    const entt::entity a = addToggleWidget(registry, 1, true);
+    const entt::entity b = addToggleWidget(registry, 1, false);
+    const entt::entity c = addToggleWidget(registry, 1, false);
+    const SupersonicEntity aToken = ScriptEngine::TokenOf(registry, a);
+    const SupersonicEntity bToken = ScriptEngine::TokenOf(registry, b);
+    const SupersonicEntity cToken = ScriptEngine::TokenOf(registry, c);
+    UIInput::ActivateToggle(registry, b);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(changed(aToken) == 1 && changed(bToken) == 1 && changed(cToken) == 0, "the radio that lost the check hears it as well; a bystander does not");
+
+    // A replayed tick takes the edge from the recording and never from the live pointer.
+    UIInput::ActivateToggle(registry, box);   // the watcher clicks while a recording plays
+    std::vector<Input::UiValue> recorded = UIInput::ValuesThisTick(registry);
+    for (Input::UiValue& value : recorded) value.changed = false;
+    UIInput::BeginReplayedTickValues(registry, recorded);
+    CHECK_MSG(changed(boxToken) == 0, "a replayed tick whose recording says no change reports none, whatever the live pointer did");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(changed(boxToken) == 0, "and the live click was not left to fire on the tick after it");
+    for (Input::UiValue& value : recorded) value.changed = value.key == recorded.front().key;
+    UIInput::BeginReplayedTickValues(registry, recorded);
+    CHECK_MSG(changed(boxToken) + changed(sliderToken) + changed(aToken) + changed(bToken) + changed(cToken) == 1, "a replayed edge is reported on the one tick that has it");
+
+    // A token that names nothing, and an entity that is neither, hear nothing.
+    CHECK_EQ(changed(0), 0);
+    const entt::entity plain = registry.create();
+    CHECK_EQ(changed(ScriptEngine::TokenOf(registry, plain)), 0);
+}
+
+// What a script writes with setNavigation and setUiScale lives in the registry's context (UINavigationSettings, UIScaleSettings): in no scene and in no snapshot, so Stop's
+// restore of the scene left it where the play session put it, and the editor, and the next Play, started from the last run's navigation and scale.
+static void testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay() {
+    entt::registry registry;
+    registry.emplace<TransformComponent>(registry.create());   // something to snapshot
+
+    // A game that made neither: whatever the script made in Play is gone at Stop, and the registry has no settings again.
+    PlayMode bare;
+    CHECK(bare.Play(registry).ok);
+    {
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        blocks.widgets.setNavigation(blocks.widgets.opaque, 1);
+        blocks.widgets.setUiScale(blocks.widgets.opaque, 1.75f);
+    }
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() != nullptr && registry.ctx().find<UICanvas::UIScaleSettings>() != nullptr, "the premise: the script made both");
+    CHECK(bare.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() == nullptr && registry.ctx().find<UICanvas::UIScaleSettings>() == nullptr,
+              "Stop leaves no navigation and no scale settings where the game had none");
+
+    // A game that had its own (a reference size, wrap, a ring colour): a script's writes are undone and nothing else is.
+    {
+        UICanvas::UIScaleSettings scale;
+        scale.mode = UICanvas::UIScaleSettings::Mode::Shrink;
+        scale.referenceHeight = 720.0f;
+        scale.userScale = 1.25f;
+        registry.ctx().insert_or_assign(scale);
+        UICanvas::UINavigationSettings navigation;
+        navigation.enabled = false;
+        navigation.wrap = true;
+        navigation.ringThickness = 5.0f;
+        registry.ctx().insert_or_assign(navigation);
+    }
+    PlayMode game;
+    CHECK(game.Play(registry).ok);
+    {
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        blocks.widgets.setNavigation(blocks.widgets.opaque, 1);
+        blocks.widgets.setUiScale(blocks.widgets.opaque, 2.0f);
+        // A pause and a resume in between are not a Stop.
+        game.Pause();
+        game.Play(registry);
+        CHECK_EQ(blocks.widgets.uiScale(blocks.widgets.opaque), 2.0f);
+    }
+    CHECK(game.Stop(registry).ok);
+    const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+    const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+    CHECK_MSG(navigation != nullptr && !navigation->enabled && navigation->wrap && navigation->ringThickness == 5.0f, "Stop gives back the navigation settings the game had before Play");
+    CHECK_MSG(scale != nullptr && scale->userScale == 1.25f && scale->mode == UICanvas::UIScaleSettings::Mode::Shrink && scale->referenceHeight == 720.0f,
+              "and the scale settings, the game's own fields included");
+
+    // Settings changed while NOT playing are the editor's and survive a Stop that was never preceded by a Play.
+    registry.ctx().get<UICanvas::UIScaleSettings>().userScale = 1.5f;
+    CHECK(game.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().get<UICanvas::UIScaleSettings>().userScale == 1.5f, "a Stop in edit mode changes nothing");
+    // And each Play takes its own copy, not the first one's.
+    CHECK(game.Play(registry).ok);
+    registry.ctx().get<UICanvas::UIScaleSettings>().userScale = 3.0f;
+    CHECK(game.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().get<UICanvas::UIScaleSettings>().userScale == 1.5f, "each Play takes its own copy: the one of the second session is 1.5, not the first's 1.25");
+}
+
+// ScriptPluginApi.h says getValue, isChecked and wasChanged are TICK scope and replay-safe: the recording keeps every widget's level on EVERY tick and a replayed tick installs
+// it over whatever the live pointer did. The sample script reads on the edge only, which is a matter of taste; a game that reads every tick must replay the same.
+static void testAScriptReadsTheRecordedLevelOnEveryReplayedTickWhateverTheLivePointerDid() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.2f, 0.0f, 1.0f, 0.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const SupersonicEntity sliderToken = ScriptEngine::TokenOf(registry, slider);
+
+    struct Recorded {
+        float slider;
+        bool checked;
+        bool edge;
+    };
+    // Six ticks: the player moves the slider on tick 2 and checks the box on tick 4; the ticks between carry the levels with no edge.
+    const Recorded session[] = {{0.2f, false, false}, {0.2f, false, false}, {0.9f, false, true}, {0.9f, false, false}, {0.9f, true, true}, {0.9f, true, false}};
+    const auto listOf = [&](const Recorded& tick) {
+        std::vector<Input::UiValue> values;
+        Input::UiValue boxValue;
+        boxValue.key = UIInput::ClickKeyOf(registry, box);
+        boxValue.bits = tick.checked ? 1u : 0u;
+        boxValue.changed = tick.edge && tick.checked;
+        values.push_back(boxValue);
+        Input::UiValue sliderValue;
+        sliderValue.key = UIInput::ClickKeyOf(registry, slider);
+        std::memcpy(&sliderValue.bits, &tick.slider, sizeof(sliderValue.bits));
+        sliderValue.slider = true;
+        sliderValue.changed = tick.edge && !tick.checked;
+        values.push_back(sliderValue);
+        return values;
+    };
+
+    // The watcher drags the slider about and clicks the box with the mouse on every tick of the replay (the frame between ticks sets the live state); each tick reads what the
+    // file says.
+    const float liveDrag[] = {0.55f, 0.01f, 0.99f, 0.33f, 0.5f, 0.77f};
+    int tick = 0;
+    for (const Recorded& recorded : session) {
+        UIInput::SetSliderValue(registry, slider, liveDrag[tick], true);
+        UIInput::ActivateToggle(registry, box);
+        UIInput::BeginReplayedTickValues(registry, listOf(recorded));
+        CHECK_MSG(w.getValue(w.opaque, sliderToken) == recorded.slider, "tick " + std::to_string(tick) + ": the slider reads the recorded level, edge or not");
+        CHECK_MSG(w.isChecked(w.opaque, boxToken) == (recorded.checked ? 1 : 0), "tick " + std::to_string(tick) + ": the box reads the recorded level, edge or not");
+        CHECK_MSG(w.wasChanged(w.opaque, sliderToken) == ((recorded.edge && !recorded.checked) ? 1 : 0) && w.wasChanged(w.opaque, boxToken) == ((recorded.edge && recorded.checked) ? 1 : 0),
+                  "tick " + std::to_string(tick) + ": the edge is the file's");
+        ++tick;
+    }
+}
+
+static void testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+
+    const entt::entity button = registry.create();
+    registry.emplace<UIButtonComponent>(button);
+    const entt::entity field = registry.create();
+    registry.emplace<UITextFieldComponent>(field);
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.0f, 0.0f, 1.0f, 0.0f);
+    const entt::entity label = registry.create();
+    registry.emplace<UITextComponent>(label);
+    const SupersonicEntity buttonToken = ScriptEngine::TokenOf(registry, button);
+    const SupersonicEntity fieldToken = ScriptEngine::TokenOf(registry, field);
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const SupersonicEntity sliderToken = ScriptEngine::TokenOf(registry, slider);
+    const SupersonicEntity labelToken = ScriptEngine::TokenOf(registry, label);
+
+    // setEnabled: the four things that can be disabled, both ways; a label has no such thing.
+    w.setEnabled(w.opaque, buttonToken, 0);
+    w.setEnabled(w.opaque, fieldToken, 0);
+    w.setEnabled(w.opaque, boxToken, 0);
+    w.setEnabled(w.opaque, sliderToken, 0);
+    w.setEnabled(w.opaque, labelToken, 0);
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).enabled && !registry.get<UITextFieldComponent>(field).enabled &&
+                  !registry.get<UIToggleComponent>(box).enabled && !registry.get<UISliderComponent>(slider).enabled,
+              "setEnabled(0) disables a button, a text field, a toggle and a slider");
+    w.setEnabled(w.opaque, buttonToken, 5);
+    w.setEnabled(w.opaque, fieldToken, 1);
+    w.setEnabled(w.opaque, boxToken, 1);
+    w.setEnabled(w.opaque, sliderToken, 1);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).enabled && registry.get<UITextFieldComponent>(field).enabled &&
+                  registry.get<UIToggleComponent>(box).enabled && registry.get<UISliderComponent>(slider).enabled,
+              "and any nonzero enables them again");
+
+    // setNavigation creates the settings when the game has none (everything else at its default), and turns them off again.
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() == nullptr, "the premise: no settings yet");
+    w.setNavigation(w.opaque, 1);
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    CHECK_MSG(settings != nullptr && settings->enabled && !settings->wrap && settings->captureGameInput, "setNavigation(1) makes the settings and turns navigation on, the rest at its defaults");
+    ctxOf<UICanvas::UINavigationSettings>(registry).wrap = true;
+    ctxOf<UICanvas::UINavigationSettings>(registry).captureGameInput = false;
+    w.setNavigation(w.opaque, 0);
+    settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    CHECK_MSG(settings != nullptr && !settings->enabled, "setNavigation(0) turns it off");
+    CHECK_MSG(settings != nullptr && settings->wrap && !settings->captureGameInput, "and leaves what the game set alone");
+    w.setNavigation(w.opaque, 3);
+    CHECK_MSG(ctxOf<UICanvas::UINavigationSettings>(registry).enabled, "nonzero is on, and an existing settings object is written in place");
+
+    // setFocus: a button, a toggle and a slider can hold it; nothing else, and 0 takes it away. The ring is not touched.
+    w.setFocus(w.opaque, sliderToken);
+    const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+    CHECK_MSG(state != nullptr && state->focused == slider, "setFocus puts the focus on a slider");
+    CHECK_MSG(state != nullptr && !state->ringVisible, "without showing the ring: that is the player's next navigation press");
+    w.setFocus(w.opaque, buttonToken);
+    CHECK_MSG(ctxOf<UICanvas::UINavigationState>(registry).focused == button, "on a button");
+    w.setFocus(w.opaque, boxToken);
+    CHECK_MSG(ctxOf<UICanvas::UINavigationState>(registry).focused == box, "on a toggle");
+    ctxOf<UICanvas::UINavigationState>(registry).ringVisible = true;
+    w.setFocus(w.opaque, labelToken);
+    w.setFocus(w.opaque, fieldToken);
+    CHECK_MSG(ctxOf<UICanvas::UINavigationState>(registry).focused == box, "a label and a text field cannot be focused: nothing changes");
+    w.setFocus(w.opaque, 0);
+    CHECK_MSG(ctxOf<UICanvas::UINavigationState>(registry).focused == entt::null, "the token 0 takes the focus away");
+    CHECK_MSG(ctxOf<UICanvas::UINavigationState>(registry).ringVisible, "the ring flag is the navigation's own and stays as it was");
+    registry.destroy(slider);
+    w.setFocus(w.opaque, sliderToken);
+    CHECK_MSG(ctxOf<UICanvas::UINavigationState>(registry).focused == entt::null, "a token of an entity that is gone focuses nothing");
+
+    // setImage: an image element's path, copied; an empty path clears it; a null one and an entity that is not an image change nothing.
+    const entt::entity picture = registry.create();
+    registry.emplace<UIImageComponent>(picture);
+    const SupersonicEntity pictureToken = ScriptEngine::TokenOf(registry, picture);
+    char path[64] = "assets/ui/crest.png";
+    w.setImage(w.opaque, pictureToken, path);
+    std::snprintf(path, sizeof(path), "overwritten");
+    CHECK_MSG(registry.get<UIImageComponent>(picture).path == "assets/ui/crest.png", "setImage copies the path");
+    w.setImage(w.opaque, pictureToken, nullptr);
+    w.setImage(w.opaque, buttonToken, "assets/ui/other.png");
+    w.setImage(w.opaque, 0, "assets/ui/other.png");
+    CHECK_MSG(registry.get<UIImageComponent>(picture).path == "assets/ui/crest.png", "a null path, a button and the token 0 change nothing");
+    w.setImage(w.opaque, pictureToken, "");
+    CHECK_MSG(registry.get<UIImageComponent>(picture).path.empty(), "an empty path clears the image's file");
+}
+
+static void testTheUiScaleOfTheWidgetsBlockIsTheSettingsUserScale() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+
+    CHECK_EQ(w.uiScale(w.opaque), 1.0f);
+    CHECK_MSG(registry.ctx().find<UICanvas::UIScaleSettings>() == nullptr, "reading it makes no settings");
+    w.setUiScale(w.opaque, 1.5f);
+    const auto* settings = registry.ctx().find<UICanvas::UIScaleSettings>();
+    CHECK_MSG(settings != nullptr && settings->userScale == 1.5f, "setUiScale writes the settings' userScale, making the settings if there are none");
+    CHECK_EQ(w.uiScale(w.opaque), 1.5f);
+
+    // What the game set stays: the reference height and the mode.
+    ctxOf<UICanvas::UIScaleSettings>(registry).referenceHeight = 720.0f;
+    ctxOf<UICanvas::UIScaleSettings>(registry).mode = UICanvas::UIScaleSettings::Mode::Shrink;
+    w.setUiScale(w.opaque, 2.0f);
+    CHECK_MSG(ctxOf<UICanvas::UIScaleSettings>(registry).referenceHeight == 720.0f &&
+                  ctxOf<UICanvas::UIScaleSettings>(registry).mode == UICanvas::UIScaleSettings::Mode::Shrink,
+              "a write changes only the player's factor");
+    CHECK_EQ(w.uiScale(w.opaque), 2.0f);
+
+    // A value that is not above zero is the default, as the engine reads the setting; a value that is no number is refused.
+    w.setUiScale(w.opaque, 0.0f);
+    CHECK_EQ(w.uiScale(w.opaque), 1.0f);
+    w.setUiScale(w.opaque, 3.0f);
+    w.setUiScale(w.opaque, -2.0f);
+    CHECK_EQ(w.uiScale(w.opaque), 1.0f);
+    CHECK_MSG(ctxOf<UICanvas::UIScaleSettings>(registry).userScale == 1.0f, "and it is stored as the default, not as the negative number it was given");
+    w.setUiScale(w.opaque, 2.5f);
+    w.setUiScale(w.opaque, std::numeric_limits<float>::quiet_NaN());
+    CHECK_EQ(w.uiScale(w.opaque), 2.5f);
+    w.setUiScale(w.opaque, std::numeric_limits<float>::infinity());
+    CHECK_EQ(w.uiScale(w.opaque), 2.5f);
+
+    // A settings object holding a factor the engine would not use (zero) reads as the default it would use.
+    ctxOf<UICanvas::UIScaleSettings>(registry).userScale = 0.0f;
+    CHECK_EQ(w.uiScale(w.opaque), 1.0f);
+    // And so does one that is no finite number, as ScaleFor reads it.
+    ctxOf<UICanvas::UIScaleSettings>(registry).userScale = std::numeric_limits<float>::quiet_NaN();
+    CHECK_EQ(w.uiScale(w.opaque), 1.0f);
+    ctxOf<UICanvas::UIScaleSettings>(registry).userScale = std::numeric_limits<float>::infinity();
+    CHECK_EQ(w.uiScale(w.opaque), 1.0f);
+}
+
+static void testTheWidgetsBlockRefusesATokenThatNamesNothing() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, true);
+    const entt::entity slider = addSliderWidget(registry, 0.5f, 0.0f, 1.0f, 0.0f);
+    const entt::entity button = registry.create();
+    registry.emplace<UIButtonComponent>(button);
+    const entt::entity picture = registry.create();
+    registry.emplace<UIImageComponent>(picture).path = "assets/ui/a.png";
+    const entt::entity doomed = addToggleWidget(registry, 0, true);
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const SupersonicEntity sliderToken = ScriptEngine::TokenOf(registry, slider);
+    const SupersonicEntity buttonToken = ScriptEngine::TokenOf(registry, button);
+    const SupersonicEntity pictureToken = ScriptEngine::TokenOf(registry, picture);
+    const SupersonicEntity stale = ScriptEngine::TokenOf(registry, doomed);
+    registry.destroy(doomed);
+    CHECK_MSG(ScriptEngine::EntityOf(registry, stale) == entt::null, "the premise: the stale token names nothing");
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    for (const SupersonicEntity token : {SupersonicEntity{0}, stale}) {
+        CHECK_EQ(w.isChecked(w.opaque, token), 0);
+        CHECK_EQ(w.getValue(w.opaque, token), 0.0f);
+        CHECK_EQ(w.wasChanged(w.opaque, token), 0);
+        w.setChecked(w.opaque, token, 0);
+        w.setValue(w.opaque, token, 0.9f);
+        w.setEnabled(w.opaque, token, 0);
+        w.setFocus(w.opaque, token);
+        w.setImage(w.opaque, token, "assets/ui/b.png");
+    }
+    CHECK_MSG(registry.get<UIToggleComponent>(box).checked && registry.get<UISliderComponent>(slider).value == 0.5f && registry.get<UIToggleComponent>(box).enabled &&
+                  registry.get<UISliderComponent>(slider).enabled && registry.get<UIButtonComponent>(button).enabled && registry.get<UIImageComponent>(picture).path == "assets/ui/a.png",
+              "a token that names nothing writes nothing");
+
+    // And with the live ones every slot does its work (the first half of each pair above, called with a token that has what it needs).
+    CHECK_EQ(w.isChecked(w.opaque, boxToken), 1);
+    CHECK_EQ(w.getValue(w.opaque, sliderToken), 0.5f);
+    w.setEnabled(w.opaque, buttonToken, 0);
+    w.setImage(w.opaque, pictureToken, "assets/ui/b.png");
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).enabled && registry.get<UIImageComponent>(picture).path == "assets/ui/b.png", "and the live tokens are acted on");
+    w.setFocus(w.opaque, buttonToken);
+    const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+    CHECK_MSG(state != nullptr && state->focused == button, "setFocus on a live button");
+}
+
+// A plugin that hands the block an `opaque` of null (it kept none, or cleared it) gets the answer of a token that names nothing and no crash: the guards the first
+// sweep of S14's statements found nothing holding (a deleted guard dereferenced the null). Every call, with the token 0 and with a token that was live.
+static void testTheWidgetsBlockToleratesAnOpaqueOfNull() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, true);
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    for (const SupersonicEntity token : {SupersonicEntity{0}, boxToken}) {
+        CHECK_EQ(w.isChecked(nullptr, token), 0);
+        CHECK_EQ(w.getValue(nullptr, token), 0.0f);
+        CHECK_EQ(w.wasChanged(nullptr, token), 0);
+        w.setChecked(nullptr, token, 0);
+        w.setValue(nullptr, token, 0.9f);
+        w.setEnabled(nullptr, token, 0);
+        w.setFocus(nullptr, token);
+        w.setImage(nullptr, token, "assets/ui/b.png");
+    }
+    w.setNavigation(nullptr, 1);
+    CHECK_EQ(w.uiScale(nullptr), 1.0f);
+    w.setUiScale(nullptr, 2.0f);
+    CHECK_MSG(registry.get<UIToggleComponent>(box).checked && registry.get<UIToggleComponent>(box).enabled, "a null opaque writes nothing to the registry it was never given");
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() == nullptr && registry.ctx().find<UICanvas::UIScaleSettings>() == nullptr && registry.ctx().find<UICanvas::UINavigationState>() == nullptr,
+              "and makes no settings in it");
+}
+
+// ui->setVisible reached a text, a panel and a button and silently ignored every other element (the card's defect): a text field, an image, a shape, a stack, a toggle and a slider.
+static void testSetVisibleReachesEveryKindOfUiElement() {
+    entt::registry registry;
+    const entt::entity field = registry.create();
+    registry.emplace<UITextFieldComponent>(field);
+    const entt::entity image = registry.create();
+    registry.emplace<UIImageComponent>(image);
+    const entt::entity shape = registry.create();
+    registry.emplace<UIShapeComponent>(shape);
+    const entt::entity stack = registry.create();
+    registry.emplace<UIStackComponent>(stack);
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.0f, 0.0f, 1.0f, 0.0f);
+    const entt::entity text = registry.create();
+    registry.emplace<UITextComponent>(text);
+    const entt::entity panel = registry.create();
+    registry.emplace<UIPanelComponent>(panel);
+    const entt::entity button = registry.create();
+    registry.emplace<UIButtonComponent>(button);
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto setVisible = [&](entt::entity entity, int visible) { blocks.ui.setVisible(blocks.ui.opaque, ScriptEngine::TokenOf(registry, entity), visible); };
+    for (const entt::entity entity : {field, image, shape, stack, box, slider, text, panel, button}) setVisible(entity, 0);
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).visible, "a text field is hidden");
+    CHECK_MSG(!registry.get<UIImageComponent>(image).visible, "an image is hidden");
+    CHECK_MSG(!registry.get<UIShapeComponent>(shape).visible, "a shape is hidden");
+    CHECK_MSG(!registry.get<UIStackComponent>(stack).visible, "a stack is hidden");
+    CHECK_MSG(!registry.get<UIToggleComponent>(box).visible, "a toggle is hidden");
+    CHECK_MSG(!registry.get<UISliderComponent>(slider).visible, "a slider is hidden");
+    CHECK_MSG(!registry.get<UITextComponent>(text).visible && !registry.get<UIPanelComponent>(panel).visible && !registry.get<UIButtonComponent>(button).visible,
+              "and the three it always reached still are");
+    for (const entt::entity entity : {field, image, shape, stack, box, slider, text, panel, button}) setVisible(entity, 1);
+    CHECK_MSG(registry.get<UITextFieldComponent>(field).visible && registry.get<UIImageComponent>(image).visible && registry.get<UIShapeComponent>(shape).visible &&
+                  registry.get<UIStackComponent>(stack).visible && registry.get<UIToggleComponent>(box).visible && registry.get<UISliderComponent>(slider).visible &&
+                  registry.get<UITextComponent>(text).visible && registry.get<UIPanelComponent>(panel).visible && registry.get<UIButtonComponent>(button).visible,
+              "any nonzero shows each of them again");
+}
+
+// ---- a script through the real pass: the values and changes it reads, and the event it hears the tick after ----
+
+namespace {
+
+struct WatchedTick {
+    float value{-1.0f};
+    int checked{-1};
+    int toggleChanged{-1};
+    int sliderChanged{-1};
+    int events{0};
+    float eventValue{-1.0f};
+    float eventKind{-1.0f};
+    SupersonicEntity eventSource{0};
+
+    bool operator==(const WatchedTick& other) const {
+        return value == other.value && checked == other.checked && toggleChanged == other.toggleChanged && sliderChanged == other.sliderChanged && events == other.events &&
+               eventValue == other.eventValue && eventKind == other.eventKind && eventSource == other.eventSource;
+    }
+};
+std::vector<WatchedTick> g_watched;
+SupersonicEntity g_watchedToggle = 0;
+SupersonicEntity g_watchedSlider = 0;
+
+void widgetWatcherScript(SupersonicScriptContext* ctx) {
+    WatchedTick seen;
+    seen.value = ctx->widgets->getValue(ctx->widgets->opaque, g_watchedSlider);
+    seen.checked = ctx->widgets->isChecked(ctx->widgets->opaque, g_watchedToggle);
+    seen.toggleChanged = ctx->widgets->wasChanged(ctx->widgets->opaque, g_watchedToggle);
+    seen.sliderChanged = ctx->widgets->wasChanged(ctx->widgets->opaque, g_watchedSlider);
+    const int count = ctx->events->count(ctx->events->opaque);
+    for (int i = 0; i < count; ++i) {
+        SupersonicEvent event{};
+        if (!ctx->events->at(ctx->events->opaque, i, &event) || event.kind != SUPERSONIC_EVENT_UI_VALUE_CHANGED) continue;
+        ++seen.events;
+        seen.eventValue = event.value[0];
+        seen.eventKind = event.value[1];
+        seen.eventSource = event.source;
+    }
+    g_watched.push_back(seen);
+}
+
+// One tick as the driver takes it, for a registry holding a toggle, a slider and a watcher: the events of the tick before are delivered, the widgets' latches are taken (from the
+// live frame, or from a recorded tick), the script runs, and the tick's own changes are emitted for the next one.
+void watchedTick(entt::registry& registry, const std::vector<Input::UiValue>* replayed, std::vector<Input::UiValue>* recorded) {
+    EventQueue::BeginTick(registry);
+    if (replayed != nullptr) {
+        UIInput::BeginReplayedTickValues(registry, *replayed);
+    } else {
+        UIInput::BeginTickClicks(registry);
+    }
+    if (recorded != nullptr) *recorded = UIInput::ValuesThisTick(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    EventQueue::EndTick(registry);
+}
+
+}  // namespace
+
+static void testAScriptHearsAWidgetsChangeOnOneTickAndTheEventTheTickAfter() {
+    ScriptRegistry::Get().Register("AbiWidgetWatcher", &widgetWatcherScript, ScriptRegistry::Origin::Plugin);
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.25f, 0.0f, 1.0f, 0.0f);
+    addScripted(registry, "AbiWidgetWatcher", glm::vec3(0.0f));
+    g_watchedToggle = ScriptEngine::TokenOf(registry, box);
+    g_watchedSlider = ScriptEngine::TokenOf(registry, slider);
+    g_watched.clear();
+
+    watchedTick(registry, nullptr, nullptr);   // tick 0: nothing happened
+    UIInput::ActivateToggle(registry, box);    // the frame: the player clicks the box
+    watchedTick(registry, nullptr, nullptr);   // tick 1: it hears the change
+    watchedTick(registry, nullptr, nullptr);   // tick 2: the event, and no change
+    UIInput::SetSliderValue(registry, slider, 0.75f, true);
+    watchedTick(registry, nullptr, nullptr);   // tick 3
+    watchedTick(registry, nullptr, nullptr);   // tick 4
+    CHECK_EQ(g_watched.size(), size_t{5});
+    if (g_watched.size() == 5) {
+        CHECK_MSG(g_watched[0].toggleChanged == 0 && g_watched[0].sliderChanged == 0 && g_watched[0].checked == 0 && g_watched[0].value == 0.25f, "tick 0: nothing changed, the starting values");
+        CHECK_MSG(g_watched[1].toggleChanged == 1 && g_watched[1].checked == 1 && g_watched[1].sliderChanged == 0 && g_watched[1].events == 0,
+                  "tick 1: the toggle's change is heard on this tick and its event is not delivered yet");
+        CHECK_MSG(g_watched[2].toggleChanged == 0 && g_watched[2].events == 1 && g_watched[2].eventSource == g_watchedToggle && g_watched[2].eventValue == 1.0f && g_watched[2].eventKind == 0.0f,
+                  "tick 2: the change is over, and the event naming the toggle, its new value and its kind arrives");
+        CHECK_MSG(g_watched[3].sliderChanged == 1 && g_watched[3].value == 0.75f && g_watched[3].toggleChanged == 0 && g_watched[3].events == 0, "tick 3: the slider's change, on its own tick");
+        CHECK_MSG(g_watched[4].sliderChanged == 0 && g_watched[4].events == 1 && g_watched[4].eventSource == g_watchedSlider && g_watched[4].eventValue == 0.75f && g_watched[4].eventKind == 1.0f,
+                  "tick 4: the slider's event, with its value and the slider kind");
+    }
+    forgetProbes();
+}
+
+// A recording of the widgets replays the same to a script whatever the pointer does while it plays (the card's property for everything that is recorded): the values it reads, the ticks on
+// which it hears a change, and the events it is delivered.
+static void testAReplayHandsAScriptTheRecordedValuesAndChangesWhateverTheLivePointerDid() {
+    ScriptRegistry::Get().Register("AbiWidgetWatcher", &widgetWatcherScript, ScriptRegistry::Origin::Plugin);
+    const auto build = [](entt::registry& registry) {
+        const entt::entity box = addToggleWidget(registry, 0, false);
+        const entt::entity slider = addSliderWidget(registry, 0.25f, 0.0f, 1.0f, 0.0f);
+        addScripted(registry, "AbiWidgetWatcher", glm::vec3(0.0f));
+        g_watchedToggle = ScriptEngine::TokenOf(registry, box);
+        g_watchedSlider = ScriptEngine::TokenOf(registry, slider);
+        return std::make_pair(box, slider);
+    };
+
+    // The original run: a person clicks, drags, and moves the slider away and back between two ticks (a change whose level did not move).
+    std::vector<std::vector<Input::UiValue>> recording;
+    std::vector<WatchedTick> original;
+    {
+        entt::registry registry;
+        const auto [box, slider] = build(registry);
+        g_watched.clear();
+        for (int tick = 0; tick < 8; ++tick) {
+            if (tick == 1) UIInput::ActivateToggle(registry, box);
+            if (tick == 3) UIInput::SetSliderValue(registry, slider, 0.9f, true);
+            if (tick == 5) {
+                UIInput::SetSliderValue(registry, slider, 0.4f, true);
+                UIInput::SetSliderValue(registry, slider, 0.9f, true);   // away and back: changed, and the same level as the tick before
+            }
+            if (tick == 6) UIInput::ActivateToggle(registry, box);
+            std::vector<Input::UiValue> values;
+            watchedTick(registry, nullptr, &values);
+            recording.push_back(values);
+        }
+        original = g_watched;
+    }
+    CHECK_EQ(original.size(), size_t{8});
+    int changeTicks = 0;
+    for (const WatchedTick& tick : original) changeTicks += (tick.toggleChanged != 0 || tick.sliderChanged != 0) ? 1 : 0;
+    CHECK_MSG(changeTicks == 4, "the premise: the original run heard a change on four ticks (the click, the drag, away-and-back, the second click): " + std::to_string(changeTicks));
+
+    // The replay: a watcher with a mouse in hand does something else every tick, and the recording says what each tick was handed.
+    std::vector<WatchedTick> replayed;
+    {
+        entt::registry registry;
+        const auto [box, slider] = build(registry);
+        g_watched.clear();
+        for (int tick = 0; tick < 8; ++tick) {
+            UIInput::ActivateToggle(registry, box);
+            UIInput::SetSliderValue(registry, slider, tick % 2 == 0 ? 0.05f : 0.95f, true);
+            watchedTick(registry, &recording[static_cast<size_t>(tick)], nullptr);
+        }
+        replayed = g_watched;
+    }
+    CHECK_EQ(replayed.size(), original.size());
+    bool same = replayed.size() == original.size();
+    for (size_t i = 0; same && i < original.size(); ++i) same = replayed[i] == original[i];
+    CHECK_MSG(same, "a script is handed the same values, the same changes on the same ticks and the same events by a replay as by the run that was recorded");
+    forgetProbes();
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -2770,6 +3463,17 @@ static void runTests() {
     testMouseDeltaThroughTheAbiIsTheTicksAndNotTheFrames();
     testWasSubmittedThroughTheAbiIsTheTicksAndNotTheFrames();
     testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothing();
+    testTheWidgetsBlockReadsAndWritesATogglesValue();
+    testTheWidgetsBlocksChangeIsTheTicksAndNeverTheScriptsOwnWrite();
+    testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn();
+    testAScriptReadsTheRecordedLevelOnEveryReplayedTickWhateverTheLivePointerDid();
+    testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay();
+    testTheUiScaleOfTheWidgetsBlockIsTheSettingsUserScale();
+    testTheWidgetsBlockRefusesATokenThatNamesNothing();
+    testTheWidgetsBlockToleratesAnOpaqueOfNull();
+    testSetVisibleReachesEveryKindOfUiElement();
+    testAScriptHearsAWidgetsChangeOnOneTickAndTheEventTheTickAfter();
+    testAReplayHandsAScriptTheRecordedValuesAndChangesWhateverTheLivePointerDid();
     testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
     testTheRandomBlockDrawsFromTheEnginesStreamsAndKeysTheEntityItself();
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
@@ -2784,4 +3488,4 @@ static void runTests() {
     testShapeCastThroughTheScriptAbi();
 }
 
-TEST_MAIN("test_scriptabi", 821)
+TEST_MAIN("test_scriptabi", 956)

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1393,7 +1393,7 @@
+         field.textColor = readVec4(f["TextColor"], field.textColor);
+         field.placeholderColor = readVec4(f["PlaceholderColor"], field.placeholderColor);
+         field.enabled = f["Enabled"].AsBool(true);
+-        field.blocksGame = f["BlocksGame"].AsBool(true);
++        field.blocksGame = f["BlocksGame"].AsBool(false);
+         field.visible = f["Visible"].AsBool(true);
+ 
+         // The caret follows the text rather than being restored: a scene that

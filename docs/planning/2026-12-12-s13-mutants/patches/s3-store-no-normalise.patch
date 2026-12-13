@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -68,7 +68,7 @@
+ }
+ 
+ UIImageStore::PathImage UIImageStore::Acquire(const std::string& path) {
+-    const std::string key = AssetDatabase::NormalisePath(path);   // "" and "./" are the same nothing: not even a failure to remember
++    const std::string key = path;   // "" and "./" are the same nothing: not even a failure to remember
+     if (key.empty()) return PathImage{};
+     if (const auto it = m_paths.find(key); it != m_paths.end()) return it->second;
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -863,7 +863,7 @@
+         const float dim = toggle.enabled ? 1.0f : 0.45f;
+ 
+         // The box is a square the rectangle's height (or its width, when that is less) at the left edge; the label sits to the right of it.
+-        const float side = std::min(rect.size().x, rect.size().y);
++        const float side = rect.size().y;
+         const UIRect box{rect.min, rect.min + glm::vec2(side)};
+         const glm::vec2 centre = (box.min + box.max) * 0.5f;
+ 

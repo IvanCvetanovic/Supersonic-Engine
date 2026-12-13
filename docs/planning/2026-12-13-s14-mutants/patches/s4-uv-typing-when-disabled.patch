@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -308,7 +308,7 @@
+     const UICanvas::UINavigationState previous = held != nullptr ? *held : UICanvas::UINavigationState{};
+ 
+     UICanvas::UINavResult result;
+-    if (settings->enabled && AnyTextFieldFocused(registry)) {
++    if (AnyTextFieldFocused(registry)) {
+         // A name is being typed: the keys are the field's, and a pad button that would activate something has to wait. The focus is kept, the ring put away.
+         result.state = previous;
+         result.state.ringVisible = false;

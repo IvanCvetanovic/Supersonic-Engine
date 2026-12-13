@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -97,7 +97,6 @@
+                             const UICanvas::StackedLayout& stacked,
+                             const UICanvas::UIPointer& pointer) {
+     Topmost topmost;
+-    if (!pointer.active) return topmost;
+ 
+     int32_t index = 0;
+     for (auto [entity, panel] : registry.view<const UIPanelComponent>().each()) {

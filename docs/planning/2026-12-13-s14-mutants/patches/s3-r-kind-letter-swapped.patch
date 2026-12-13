@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -820,7 +820,7 @@
+                         if (who[0] != 't' && who[0] != 's') {
+                             return fail(lineNumber, "'" + piece + "' does not name a toggle (t) or a slider (s)");
+                         }
+-                        const int kind = who[0] == 's' ? 1 : 0;
++                        const int kind = who[0] == 's' ? 0 : 1;
+                         uint64_t key = 0;
+                         if (!parseIndex(who.substr(1), key) ||
+                             !(isIndexKey(key) || (key != 0 && key <= EntityIds::kMax))) {

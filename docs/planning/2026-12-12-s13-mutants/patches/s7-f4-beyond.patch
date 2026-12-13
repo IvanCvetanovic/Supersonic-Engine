@@ -1,0 +1,10 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -224,7 +224,6 @@
+         continuations = 3;
+         codepoint = lead & 0x07u;
+         if (lead == 0xF0) low = 0x90;
+-        else if (lead == 0xF4) high = 0x8F;
+     } else {
+         return kReplacement; // 0x80 to 0xC1 and 0xF5 to 0xFF start no sequence: one replacement, one byte
+     }

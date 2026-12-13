@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -35,7 +35,7 @@
+ bool copyAssetFile(const std::string& named, const fs::path& out, std::string& note) {
+     const fs::path relative = fs::path(named).lexically_normal();
+     const std::string text = relative.generic_string();
+-    if (relative.is_absolute() || text.rfind("assets/", 0) != 0) {
++    if (relative.is_absolute()) {
+         note += " (the font file '" + named + "' is not under assets/, so it was not packaged)";
+         return false;
+     }

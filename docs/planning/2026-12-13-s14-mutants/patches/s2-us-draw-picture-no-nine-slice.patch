@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -126,7 +126,7 @@
+     if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
+ 
+     UICanvas::UIPatch patches[9];
+-    const int sliced = border.any() ? UICanvas::SliceNine(rect, size, border.left, border.top, border.right, border.bottom, scale, patches) : 0;
++    const int sliced = 0;
+     if (sliced > 0) {
+         for (int i = 0; i < sliced; ++i) {
+             draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(patches[i].rect.min), toVec(patches[i].rect.max), toVec(patches[i].uvMin), toVec(patches[i].uvMax),

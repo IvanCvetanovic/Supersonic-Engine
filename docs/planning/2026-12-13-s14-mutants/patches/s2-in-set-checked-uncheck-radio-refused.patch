@@ -1,0 +1,13 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -464,9 +464,7 @@
+     bool changed = false;
+     if (entries[index].group > 0 && !wantChecked) {
+         // Unchecking a radio is the caller's to ask and ResolveRadio's rule does not cover it (the player cannot): it just unchecks.
+-        if (!entries[index].checked) return false;
+-        entries[index].checked = false;
+-        changed = true;
++        return false;
+     } else if (entries[index].checked != wantChecked || entries[index].group > 0) {
+         if (entries[index].group <= 0) {
+             entries[index].checked = wantChecked;

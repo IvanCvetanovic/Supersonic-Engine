@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -643,7 +643,7 @@
+         out << indent << "  \"Offset\": [" << field->offset.x << ", " << field->offset.y << "],\n";
+         out << indent << "  \"Size\": [" << field->size.x << ", " << field->size.y << "],\n";
+         out << indent << "  \"FontSize\": " << field->fontSize << ",\n";
+-        if (!field->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(field->font) << "\",\n";
++        if (true) out << indent << "  \"Font\": \"" << Json::Escape(field->font) << "\",\n";
+         out << indent << "  \"CornerRadius\": " << field->cornerRadius << ",\n";
+         out << indent << "  \"MaxLength\": " << field->maxLength << ",\n";
+         out << indent << "  \"Color\": [" << field->color.x << ", " << field->color.y << ", "

@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -119,7 +119,7 @@
+     if (info.texture == 0) return false;
+ 
+     glm::vec2 size = textureSize;
+-    if (!(size.x > 0.0f && size.y > 0.0f)) size = info.size;
++    if (!(size.x > 0.0f && size.y > 0.0f)) size = glm::vec2(1.0f);
+ 
+     const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+     const bool crisp = info.nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;

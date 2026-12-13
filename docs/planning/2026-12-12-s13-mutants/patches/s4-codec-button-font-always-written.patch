@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -611,7 +611,7 @@
+         out << indent << "  \"Offset\": [" << button->offset.x << ", " << button->offset.y << "],\n";
+         out << indent << "  \"Size\": [" << button->size.x << ", " << button->size.y << "],\n";
+         out << indent << "  \"FontSize\": " << button->fontSize << ",\n";
+-        if (!button->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(button->font) << "\",\n";
++        if (true) out << indent << "  \"Font\": \"" << Json::Escape(button->font) << "\",\n";
+         out << indent << "  \"CornerRadius\": " << button->cornerRadius << ",\n";
+         out << indent << "  \"Color\": [" << button->color.x << ", " << button->color.y << ", "
+              << button->color.z << ", " << button->color.w << "],\n";

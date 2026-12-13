@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -869,7 +869,7 @@
+             // the shadow stays proportional at every resolution. White text
+             // over a bright sky is unreadable without it.
+             const float drop = std::max(1.0f, size * 0.06f);
+-            draw->AddText(face, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
++            draw->AddText(font, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
+                           IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)),
+                           text.text.c_str(), nullptr, wrap);
+         }

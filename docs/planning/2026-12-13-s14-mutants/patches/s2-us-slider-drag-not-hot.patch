@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -934,7 +934,7 @@
+             }
+         }
+ 
+-        const bool hot = slider.hovered || slider.dragging;
++        const bool hot = slider.hovered;
+         if (!drawPicture(registry, draw, slider.handleImage, parts.handle, UIImageComponent::Border{}, glm::vec2(0.0f), scale, white)) {
+             const float handleSide = std::min(parts.handle.size().x, parts.handle.size().y);
+             draw->AddRectFilled(toVec(parts.handle.min), toVec(parts.handle.max), toColor(withAlpha(hot ? slider.handleHoverColor : slider.handleColor, dim)),

@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -184,7 +184,7 @@
+         // The default font must exist BEFORE the first face of ours does: ImGui takes the first font of the atlas as the default for every piece of text that
+         // names none, and a game with no editor fonts has none yet (ImGui makes its own at the first frame). Without this the first face of the table would
+         // become every unnamed label's font, which is the one thing an empty `font` promises not to change.
+-        if (io.Fonts->Fonts.Size == 0) io.Fonts->AddFontDefault();
++
+ 
+         ImFont* primary = nullptr;
+         for (const std::string& path : face.files) {

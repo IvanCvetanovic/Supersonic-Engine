@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -286,7 +286,7 @@
+             lineTop -= static_cast<float>(m_lineHeight);
+             continue;
+         }
+-        const FontGlyph* glyph = Find(codepoint);
++        const FontGlyph* glyph = codepoint < 0x100u ? Find(codepoint) : nullptr;
+         if (glyph == nullptr) continue; // a character this font has no glyph for
+         if (glyph->page != page) {
+             // Not this mesh's page. The pen still advances, so the glyphs that

@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -774,7 +774,7 @@
+     } else if (input.left) {
+         if (horizontalSlider) step(-1); else move(UINavDirection::Left);
+     } else if (input.right) {
+-        if (horizontalSlider) step(1); else move(UINavDirection::Right);
++        step(1);
+     } else if (input.accept && focused->kind != UINavKind::Slider) {
+         result.activated = focused->entity;
+     }

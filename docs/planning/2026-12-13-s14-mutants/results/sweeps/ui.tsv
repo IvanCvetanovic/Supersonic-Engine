@@ -1,0 +1,212 @@
+# ui src/core/UIInput.cpp lines 0-0: 211 candidate statements; suites test_uiinput,test_uinav
+ui:88	NOT-A-MUTANT (does not build)	entt::entity entity{entt::null};
+ui:89	NOT-A-MUTANT (does not build)	bool blocksGame{false};
+ui:95	KILLED	test_uiinput	entity = candidateEntity; | test_uiinput: 428 checks, 1 failures | 8s
+ui:96	KILLED	test_uiinput	blocksGame = candidateBlocksGame; | and the pre-tick pass takes the pointer from the game there: the same rectangle | 8s
+ui:124	KILLED	test_uiinput	topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at}, entity, panel.blocksGame); | a backdrop drawn across the whole screen must be hit-tested across the whole screen, or a modal leak | 8s
+ui:138	KILLED	test_uiinput	topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at}, entity, button.blocksGame | without the fill the corner button is still reachable, so the case above is about the stretch rather | 6s
+ui:142	KILLED	test_uiinput	index = 0; | a click where it shows flips it | 7s
+ui:144	NOT-A-MUTANT (does not build)	const int32_t at = index++;
+ui:145	KILLED	test_uiinput	if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1984 | 8s
+ui:150	KILLED	test_uiinput	topmost.consider(DrawPosition{layerOf(registry, entity), kToggleType, at}, entity, toggle.blocksGame | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1630 | 7s
+ui:154	KILLED	test_uiinput	index = 0; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1966 | 8s
+ui:156	NOT-A-MUTANT (does not build)	const int32_t at = index++;
+ui:157	KILLED	test_uiinput	if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1975 | 8s
+ui:162	KILLED	test_uiinput	topmost.consider(DrawPosition{layerOf(registry, entity), kSliderType, at}, entity, slider.blocksGame | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1753 | 7s
+ui:174	KILLED	test_uiinput	topmost.consider(DrawPosition{layerOf(registry, entity), kFieldType, at}, entity, field.blocksGame); | the frame's flag is as it was | 7s
+ui:279	KILLED	test_uinav	if (!button.visible || !button.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continu | down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones | 7s
+ui:284	KILLED	test_uinav	if (!toggle.visible || !toggle.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continu | down passes the invisible, the disabled, the hidden-by-a-container and the clipped ones | 7s
+ui:289	KILLED	test_uinav	if (!slider.visible || !slider.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continu | a slider that is invisible is passed over by down | 7s
+ui:298	NOT-A-MUTANT (does not build)	UICanvas::UINavInput input;
+ui:300	KILLED	test_uinav	input = *waiting; | focused and showing | 6s
+ui:304	NOT-A-MUTANT (does not build)	const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+ui:305	KILLED	test_uiinput,test_uinav	if (settings == nullptr) return; | exit 139 | 6s
+ui:306	NOT-A-MUTANT (does not build)	auto* held = registry.ctx().find<UICanvas::UINavigationState>();
+ui:307	KILLED	test_uinav	if (!settings->enabled && held == nullptr) return; | off in the settings makes no state either | 6s
+ui:308	NOT-A-MUTANT (does not build)	const UICanvas::UINavigationState previous = held != nullptr ? *held : UICanvas::UINavigationState{}
+ui:310	NOT-A-MUTANT (does not build)	UICanvas::UINavResult result;
+ui:313	KILLED	test_uinav	result.state = previous; | the focus is kept for when typing ends | 6s
+ui:314	KILLED	test_uinav	result.state.ringVisible = false; | while a name is being typed the ring is not shown | 6s
+ui:316	NOT-A-MUTANT (does not build)	std::vector<UICanvas::UINavCandidate> candidates;
+ui:317	KILLED	test_uinav	if (settings->enabled) collectNavigationCandidates(registry, gameRect, scale, stacked, candidates); | focused and showing | 6s
+ui:318	KILLED	test_uinav	result = UICanvas::UpdateNavigation(previous, *settings, input, candidates); | focused and showing | 6s
+ui:324	KILLED	test_uinav	registry.ctx().emplace<UICanvas::UINavigationState>(result.state); | focused and showing | 6s
+ui:331	KILLED	test_uinav	button->clicked = true; | an accept on the focused button is a click this frame | 7s
+ui:332	KILLED	test_uinav	button->clickPending = true; | and is held for the tick that asks next, as a release's is | 7s
+ui:334	KILLED	test_uinav	ActivateToggle(registry, result.activated); | accept flips a checkbox | 8s
+ui:339	NOT-A-MUTANT (does not build)	const UICanvas::UISliderRange range{slider->minValue, slider->maxValue, slider->step, slider->horizo
+ui:340	KILLED	test_uinav	SetSliderValue(registry, result.stepped, UICanvas::StepSlider(range, slider->value, result.stepDirec | got 0.500000, expected 0.600000 | 7s
+ui:404	NOT-A-MUTANT (does not build)	std::vector<entt::entity> clickedToggles;
+ui:405	KILLED	test_uiinput	index = 0; | a click where it shows flips it | 6s
+ui:407	NOT-A-MUTANT (does not build)	const DrawPosition at{layerOf(registry, entity), kToggleType, index++};
+ui:410	KILLED	test_uiinput	toggle.hovered = false; | a hidden toggle is neither held nor hovered | 7s
+ui:411	KILLED	test_uiinput	toggle.pressed = false; | a hidden toggle is neither held nor hovered | 7s
+ui:412	SURVIVED		continue; |  | 7s
+ui:417	NOT-A-MUTANT (does not build)	UICanvas::UIPointer effective = pointer;
+ui:418	KILLED	test_uiinput	effective.active = pointer.active && toggle.enabled && topmost.is(at); | a click where the toggle is clipped away does not flip it | 6s
+ui:420	NOT-A-MUTANT (does not build)	const UICanvas::UIButtonState previous{ toggle.hovered, toggle.pressed, false };
+ui:421	NOT-A-MUTANT (does not build)	const UICanvas::UIButtonState state = UICanvas::UpdateButton(previous, rect, effective);
+ui:422	KILLED	test_uiinput	toggle.hovered = state.hovered; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1885 | 6s
+ui:423	KILLED	test_uiinput	toggle.pressed = state.pressed; | held on the toggle it reads as pressed | 6s
+ui:424	KILLED	test_uiinput	if (state.clicked) clickedToggles.push_back(entity); | a press and release on a checkbox flips it | 6s
+ui:426	KILLED	test_uiinput	for (const entt::entity entity : clickedToggles) ActivateToggle(registry, entity); | a press and release on a checkbox flips it | 6s
+ui:430	KILLED	test_uiinput	index = 0; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1966 | 7s
+ui:432	NOT-A-MUTANT (does not build)	const DrawPosition at{layerOf(registry, entity), kSliderType, index++};
+ui:435	KILLED	test_uiinput	slider.hovered = false; | a hidden slider holds nothing | 6s
+ui:436	KILLED	test_uiinput	slider.dragging = false; | a hidden slider holds nothing | 6s
+ui:437	SURVIVED		slider.grabOffset = 0.0f; |  | 7s
+ui:438	SURVIVED		continue; |  | 6s
+ui:443	NOT-A-MUTANT (does not build)	UICanvas::UIPointer effective = pointer;
+ui:444	KILLED	test_uiinput	effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointe | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1804 | 6s
+ui:446	NOT-A-MUTANT (does not build)	const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOf
+ui:449	KILLED	test_uiinput	slider.hovered = state.hovered; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1959 | 6s
+ui:450	KILLED	test_uiinput	slider.dragging = state.dragging; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1760 | 6s
+ui:451	KILLED	test_uiinput	slider.grabOffset = state.grabOffset; | got 0.000000, expected 10.000000 | 6s
+ui:452	KILLED	test_uiinput	slider.value = state.value; | got 0.500000, expected 0.901235 | 6s
+ui:453	KILLED	test_uiinput	if (state.changed) slider.changedPending = true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1771 | 7s
+ui:457	KILLED	test_uinav	updateNavigation(registry, gameRect, scale, stacked); | focused and showing | 8s
+ui:461	NOT-A-MUTANT (does not build)	const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+ui:464	KILLED	test_uinav	if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{}; | navigation off: nothing, and what was waiting is cleared | 7s
+ui:465	KILLED	test_uinav	return; | a game that never turned navigation on has none of the six actions | 7s
+ui:470	KILLED	test_uinav	Input::EnsureNavigationBindings(); | the first enabled frame registers UIUp | 7s
+ui:472	NOT-A-MUTANT (does not build)	UICanvas::UINavInput input;
+ui:473	KILLED	test_uinav	input.up = Input::WasPressed(NavAction::Up); | the up key publishes only up | 7s
+ui:474	KILLED	test_uinav	input.down = Input::WasPressed(NavAction::Down); | the down key publishes only down | 7s
+ui:475	KILLED	test_uinav	input.left = Input::WasPressed(NavAction::Left); | the left key publishes only left | 7s
+ui:476	KILLED	test_uinav	input.right = Input::WasPressed(NavAction::Right); | the right key publishes only right | 8s
+ui:477	KILLED	test_uinav	input.accept = Input::WasPressed(NavAction::Accept); | the accept key publishes only accept | 8s
+ui:478	KILLED	test_uinav	input.cancel = Input::WasPressed(NavAction::Cancel); | the cancel key publishes only cancel | 7s
+ui:481	NOT-A-MUTANT (does not build)	const glm::vec2 delta = Input::MouseDelta();
+ui:483	NOT-A-MUTANT (does not build)	(delta.x != 0.0f || delta.y != 0.0f || Input::IsMouseButtonDown(MouseButton::Left));
+ui:484	KILLED	test_uinav	registry.ctx().insert_or_assign<UICanvas::UINavInput>(std::move(input)); | the up key publishes only up | 7s
+ui:488	KILLED	test_uinav	if (auto* state = registry.ctx().find<UICanvas::UINavigationState>()) *state = UICanvas::UINavigatio | focus and ring are gone | 8s
+ui:489	KILLED	test_uinav	if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{}; | and so is a press that was waiting for the next frame | 8s
+ui:493	NOT-A-MUTANT (does not build)	const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+ui:494	NOT-A-MUTANT (does not build)	const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+ui:496	NOT-A-MUTANT (does not build)	registry.valid(state->focused);
+ui:502	KILLED	test_uiinput	if (registry.view<const UIButtonComponent>().size() != 0) return true; | and the pre-tick pass takes the pointer from the game there: the same rectangle | 7s
+ui:503	KILLED	test_uiinput	if (registry.view<const UITextFieldComponent>().size() != 0) return true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1438 | 8s
+ui:504	KILLED	test_uiinput	if (registry.view<const UIToggleComponent>().size() != 0) return true; | the tick of a press on a toggle is the UI's | 7s
+ui:505	KILLED	test_uiinput	if (registry.view<const UISliderComponent>().size() != 0) return true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2037 | 7s
+ui:507	KILLED	test_uiinput	if (panel.blocksGame) return true; | a panel with blocksGame true is a lid | 8s
+ui:509	KILLED	test_uiinput	return false; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1405 | 7s
+ui:515	NOT-A-MUTANT (does not build)	auto* found = registry.ctx().find<UIPointerOwnership>();
+ui:516	NOT-A-MUTANT (does not build)	UIPointerOwnership& owner = found != nullptr ? *found : registry.ctx().emplace<UIPointerOwnership>()
+ui:519	NOT-A-MUTANT (does not build)	const bool wasDown = owner.lastDown;
+ui:520	KILLED	test_uiinput	owner.lastDown = pointer.down; | a drag that began on UI stays the UI's after the pointer leaves it | 7s
+ui:522	KILLED	test_uiinput	owner.pointerOverUI = false; | a scene with nothing interactive clears the ownership | 7s
+ui:523	KILLED	test_uiinput	owner.owned = false; | a scene with nothing interactive clears the ownership | 7s
+ui:524	KILLED	test_uiinput	owner.topmost = entt::null; | a scene with nothing interactive clears the ownership | 7s
+ui:528	KILLED	test_uiinput	owner.pressedOnUI = false; | a scene with nothing interactive clears the ownership | 6s
+ui:529	KILLED	test_uiinput	owner.pressPending = false; | a scene with nothing interactive clears the ownership | 8s
+ui:530	SURVIVED		return; |  | 6s
+ui:534	NOT-A-MUTANT (does not build)	Topmost topmost;
+ui:535	NOT-A-MUTANT (does not build)	const glm::vec2 screenSize = gameRect.size();
+ui:537	KILLED	test_uiinput	topmost = topmostUnderPointer(registry, gameRect, UICanvas::ScaleOf(registry, gameRect), stacked, po | and the pre-tick pass takes the pointer from the game there: the same rectangle | 7s
+ui:540	NOT-A-MUTANT (does not build)	const bool blocks = topmost.any && topmost.blocksGame;
+ui:541	KILLED	test_uiinput	owner.pointerOverUI = blocks; | test_uiinput: 428 checks, 1 failures | 7s
+ui:542	KILLED	test_uiinput	owner.topmost = topmost.any ? topmost.entity : entt::null; | test_uiinput: 428 checks, 1 failures | 8s
+ui:544	NOT-A-MUTANT (does not build)	const bool pressEdge = pointer.down && !wasDown;
+ui:546	KILLED	test_uiinput	owner.pressedOnUI = blocks; | the tick of the press frame must read pointerOverGame false: the press went to the button | 7s
+ui:548	KILLED	test_uiinput	if (blocks) owner.pressPending = true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1512 | 8s
+ui:550	KILLED	test_uiinput	owner.pressedOnUI = false; | and the frame after it is no press's at all | 8s
+ui:553	KILLED	test_uiinput	owner.owned = (pointer.down || wasDown) ? owner.pressedOnUI : blocks; | and the pre-tick pass takes the pointer from the game there: the same rectangle | 9s
+ui:558	KILLED	test_uiinput	if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOver | and the pre-tick pass takes the pointer from the game there: the same rectangle | 8s
+ui:567	NOT-A-MUTANT (does not build)	auto view = registry.view<UIToggleComponent>();
+ui:568	NOT-A-MUTANT (does not build)	std::vector<entt::entity> members;
+ui:569	NOT-A-MUTANT (does not build)	std::vector<UICanvas::UIRadioEntry> entries;
+ui:570	NOT-A-MUTANT (does not build)	size_t index = 0;
+ui:571	NOT-A-MUTANT (does not build)	bool found = false;
+ui:574	KILLED	test_uiinput,test_uinav	index = members.size(); | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1714 | 8s
+ui:575	KILLED	test_uiinput,test_uinav	found = true; | a press and release on a checkbox flips it | 8s
+ui:577	NOT-A-MUTANT (does not build)	const auto& toggle = view.get<UIToggleComponent>(entity);
+ui:578	KILLED	test_uiinput,test_uinav	members.push_back(entity); | a press and release on a checkbox flips it | 8s
+ui:579	KILLED	test_uiinput,test_uinav	entries.push_back(UICanvas::UIRadioEntry{toggle.group, toggle.checked}); | exit 139 | 8s
+ui:581	SURVIVED		if (!found) return false; |  | 8s
+ui:583	NOT-A-MUTANT (does not build)	bool changed = false;
+ui:586	SURVIVED		if (!entries[index].checked) return false; |  | 8s
+ui:587	KILLED	test_uiinput	entries[index].checked = false; | unchecking a radio is allowed to leave a group with none: the game said so | 8s
+ui:588	KILLED	test_uiinput	changed = true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2117 | 7s
+ui:591	KILLED	test_uiinput,test_uinav	entries[index].checked = wantChecked; | a press and release on a checkbox flips it | 8s
+ui:592	KILLED	test_uiinput,test_uinav	changed = true; | a press and release on a checkbox flips it | 7s
+ui:594	KILLED	test_uiinput,test_uinav	changed = UICanvas::ResolveRadio(entries, index); | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1714 | 7s
+ui:597	KILLED	test_uiinput	if (!changed) return false; | the one already checked: nothing changed | 8s
+ui:600	NOT-A-MUTANT (does not build)	auto& toggle = view.get<UIToggleComponent>(members[i]);
+ui:601	KILLED	test_uiinput	if (toggle.checked == entries[i].checked) continue; | and nothing else does | 6s
+ui:602	KILLED	test_uiinput,test_uinav	toggle.checked = entries[i].checked; | a press and release on a checkbox flips it | 6s
+ui:603	KILLED	test_uiinput,test_uinav	if (markChanged) toggle.changedPending = true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1641 | 7s
+ui:605	KILLED	test_uiinput,test_uinav	return true; | exit 139 | 7s
+ui:611	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return false; |  | 7s
+ui:612	NOT-A-MUTANT (does not build)	const auto* toggle = registry.try_get<UIToggleComponent>(entity);
+ui:613	KILLED	test_uiinput	if (toggle == nullptr || !toggle->enabled) return false; | exit 139 | 8s
+ui:615	NOT-A-MUTANT (does not build)	const bool wantChecked = toggle->group > 0 ? true : !toggle->checked;
+ui:616	KILLED	test_uiinput,test_uinav	return applyToggleValue(registry, entity, wantChecked, true); | a press and release on a checkbox flips it | 7s
+ui:620	SURVIVED		if (entity == entt::null || !registry.valid(entity) || !registry.all_of<UIToggleComponent>(entity))  |  | 6s
+ui:621	KILLED	test_uiinput	return applyToggleValue(registry, entity, checked, markChanged); | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2106 | 6s
+ui:625	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return false; |  | 7s
+ui:626	NOT-A-MUTANT (does not build)	auto* slider = registry.try_get<UISliderComponent>(entity);
+ui:627	KILLED	test_uiinput	if (slider == nullptr) return false; | exit 139 | 9s
+ui:628	NOT-A-MUTANT (does not build)	const float snapped = UICanvas::SnapSliderValue(UICanvas::UISliderRange{slider->minValue, slider->ma
+ui:629	KILLED	test_uiinput,test_uinav	if (snapped == slider->value) return false; | a value that snaps to where it is is no change | 9s
+ui:630	KILLED	test_uiinput,test_uinav	slider->value = snapped; | got 4.000000, expected 8.000000 | 9s
+ui:631	KILLED	test_uiinput,test_uinav	if (markChanged) slider->changedPending = true; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2272 | 8s
+ui:632	KILLED	test_uiinput,test_uinav	return true; | exit 139 | 8s
+ui:636	KILLED	test_uiinput	if (const auto* owner = registry.ctx().find<UIPointerOwnership>()) return *owner; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1220 | 7s
+ui:637	NOT-A-MUTANT (does not build)	static const UIPointerOwnership none;
+ui:638	KILLED	test_uiinput	return none; | exit 139 | 7s
+ui:658	KILLED	test_uiinput,test_uinav	toggle.changedThisTick = toggle.changedPending; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2242 | 8s
+ui:659	KILLED	test_uiinput	toggle.changedPending = false; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1644 | 8s
+ui:662	KILLED	test_uiinput,test_uinav	slider.changedThisTick = slider.changedPending; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:2242 | 7s
+ui:663	KILLED	test_uiinput	slider.changedPending = false; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1777 | 8s
+ui:670	KILLED	test_uiinput	owner->pressPending = false; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1518 | 7s
+ui:671	KILLED	test_uiinput	if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOver | the first tick after a press the UI took is told the pointer is not the game's | 7s
+ui:727	NOT-A-MUTANT (does not build)	std::vector<Input::UiValue> toggles;
+ui:729	NOT-A-MUTANT (does not build)	Input::UiValue value;
+ui:730	KILLED	test_uiinput	value.key = ClickKeyOf(registry, entity); | entry 0 is the widget it should be, with its level and its edge | 9s
+ui:731	KILLED	test_uiinput	value.bits = toggle.checked ? 1u : 0u; | entry 1 is the widget it should be, with its level and its edge | 8s
+ui:732	KILLED	test_uiinput,test_uinav	value.changed = toggle.changedThisTick; | entry 0 is the widget it should be, with its level and its edge | 9s
+ui:733	SURVIVED		value.slider = false; |  | 8s
+ui:734	KILLED	test_uiinput,test_uinav	toggles.push_back(value); | a toggle, a toggle, a toggle and two sliders make five entries, one per component | 8s
+ui:736	NOT-A-MUTANT (does not build)	std::vector<Input::UiValue> sliders;
+ui:738	NOT-A-MUTANT (does not build)	Input::UiValue value;
+ui:739	KILLED	test_uiinput	value.key = ClickKeyOf(registry, entity); | entry 3 is the widget it should be, with its level and its edge | 8s
+ui:740	KILLED	test_uiinput	std::memcpy(&value.bits, &slider.value, sizeof(value.bits)); | entry 3 is the widget it should be, with its level and its edge | 8s
+ui:741	KILLED	test_uiinput,test_uinav	value.changed = slider.changedThisTick; | entry 3 is the widget it should be, with its level and its edge | 8s
+ui:742	KILLED	test_uiinput,test_uinav	value.slider = true; | entry 3 is the widget it should be, with its level and its edge | 7s
+ui:743	KILLED	test_uiinput,test_uinav	sliders.push_back(value); | a toggle, a toggle, a toggle and two sliders make five entries, one per component | 7s
+ui:748	NOT-A-MUTANT (does not build)	const auto byKey = [](const Input::UiValue& a, const Input::UiValue& b) { return a.key < b.key; };
+ui:749	KILLED	test_uiinput	std::sort(toggles.begin(), toggles.end(), byKey); | entry 0 is the widget it should be, with its level and its edge | 6s
+ui:750	KILLED	test_uiinput	std::sort(sliders.begin(), sliders.end(), byKey); | entry 3 is the widget it should be, with its level and its edge | 10s
+ui:751	KILLED	test_uiinput,test_uinav	toggles.insert(toggles.end(), sliders.begin(), sliders.end()); | a toggle, a toggle, a toggle and two sliders make five entries, one per component | 8s
+ui:752	KILLED	test_uiinput,test_uinav	return toggles; | exit 134 | 8s
+ui:759	NOT-A-MUTANT (does not build)	const uint64_t key = ClickKeyOf(registry, entity);
+ui:760	KILLED	test_uiinput	toggle.changedThisTick = false; | a widget the file does not name keeps its value and hears no change | 11s
+ui:761	KILLED	test_uiinput	toggle.changedPending = false; | no live change is left queued for the tick after, on a widget the file names or on one it does not | 15s
+ui:763	KILLED	test_uiinput	if (value.slider || value.key != key) continue; | a widget the file does not name keeps its value and hears no change | 21s
+ui:765	KILLED	test_uiinput	toggle.checked = value.bits != 0u; | a toggle's level is the file's | 22s
+ui:766	KILLED	test_uiinput	toggle.changedThisTick = value.changed; | and the edge is the file's edge | 19s
+ui:767	SURVIVED		break; |  | 19s
+ui:771	NOT-A-MUTANT (does not build)	const uint64_t key = ClickKeyOf(registry, entity);
+ui:772	SURVIVED		slider.changedThisTick = false; |  | 18s
+ui:773	KILLED	test_uiinput	slider.changedPending = false; | no live change is left queued for the tick after, on a widget the file names or on one it does not | 18s
+ui:775	KILLED	test_uiinput	if (!value.slider || value.key != key) continue; | nor a toggle's a slider | 18s
+ui:777	KILLED	test_uiinput	std::memcpy(&slider.value, &value.bits, sizeof(slider.value)); | a slider's level is the file's, to the bit, and not snapped to its step | 19s
+ui:778	KILLED	test_uiinput	slider.changedThisTick = value.changed; | and the edge is the file's edge | 17s
+ui:779	SURVIVED		break; |  | 16s
+ui:787	KILLED	test_uiinput	if (!toggle.changedThisTick) continue; | and each of the three is counted as refused | 13s
+ui:788	NOT-A-MUTANT (does not build)	EventQueue::Event event;
+ui:789	KILLED	test_uiinput	event.kind = EventQueue::kUiValueChanged; | the engine's own kind, no name, no target | 12s
+ui:790	KILLED	test_uiinput	event.source = EntityIds::Of(registry, entity); | a widget with no id has source 0 and says the same | 14s
+ui:791	KILLED	test_uiinput	event.value[0] = toggle.checked ? 1.0f : 0.0f; | a checked toggle says 1, and that it is a toggle | 16s
+ui:792	SURVIVED		event.value[1] = 0.0f; |  | 15s
+ui:793	KILLED	test_uiinput	EventQueue::Emit(registry, event); | and each of the three is counted as refused | 18s
+ui:796	KILLED	test_uiinput	if (!slider.changedThisTick) continue; | a change is one event and not one a tick | 20s
+ui:797	NOT-A-MUTANT (does not build)	EventQueue::Event event;
+ui:798	KILLED	test_uiinput	event.kind = EventQueue::kUiValueChanged; | the engine's own kind, no name, no target | 20s
+ui:799	KILLED	test_uiinput	event.source = EntityIds::Of(registry, entity); | a widget with no id has source 0 and says the same | 20s
+ui:800	KILLED	test_uiinput	event.value[0] = slider.value; | a widget with no id has source 0 and says the same | 17s
+ui:801	KILLED	test_uiinput	event.value[1] = 1.0f; | a widget with no id has source 0 and says the same | 20s
+ui:802	KILLED	test_uiinput	EventQueue::Emit(registry, event); | and each of the three is counted as refused | 21s
+ui:822	KILLED	test_uiinput	toggle.changedPending = false; | a change nothing is ticking for is dropped | 20s
+ui:825	KILLED	test_uiinput	slider.changedPending = false; | test_uiinput: 428 checks, 1 failures | 18s
+ui:828	KILLED	test_uiinput	if (auto* owner = registry.ctx().find<UIPointerOwnership>()) owner->pressPending = false; | FAIL /tmp/w2-mut-s14/tests/test_uiinput.cpp:1570 | 16s

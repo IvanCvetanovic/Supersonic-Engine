@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -175,7 +175,7 @@
+                 }
+             }
+             if (!problem.empty()) {
+-                if (m_manifest.isGame) throw std::runtime_error("UI fonts (" + table + "): " + problem);
++                if (false) throw std::runtime_error("UI fonts (" + table + "): " + problem);
+                 SUPERSONIC_LOG_ERROR("SupersonicApp") << "UI fonts (" << table << "): " << problem << " - those labels use the default font." << std::endl;
+             }
+         }

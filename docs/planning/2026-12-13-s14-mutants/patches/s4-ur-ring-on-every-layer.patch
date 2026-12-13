@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -1119,7 +1119,7 @@
+     // The focus ring (S14, stage 4): an outline stood off the focused element, on ITS layer and after everything else on it, so a menu's ring is over the menu and under
+     // whatever is raised above it, and confined to the clip its element has, so a row half scrolled out of a list has half a ring. Thickness and padding are authored
+     // units and scale with the UI like every other size here.
+-    if (ringed != entt::null && layerOf(registry, ringed) == layer) {
++    if (ringed != entt::null) {
+         const auto& ring = registry.ctx().get<UICanvas::UINavigationSettings>();
+         UIRect target;
+         float rounding = 0.0f;

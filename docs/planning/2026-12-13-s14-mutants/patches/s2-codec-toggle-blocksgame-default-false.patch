@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1503,7 +1503,7 @@
+         toggle.onImage = readAssetRef(t, "OnImage");
+         toggle.offImage = readAssetRef(t, "OffImage");
+         toggle.enabled = t["Enabled"].AsBool(true);
+-        toggle.blocksGame = t["BlocksGame"].AsBool(true);
++        toggle.blocksGame = t["BlocksGame"].AsBool(false);
+         toggle.visible = t["Visible"].AsBool(true);
+     }
+ 

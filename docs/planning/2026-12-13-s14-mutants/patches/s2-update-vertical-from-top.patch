@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -303,7 +303,7 @@
+ 
+ // A pointer coordinate as a distance along the axis from the minimum end: from the left, or from the BOTTOM.
+ float alongOf(const UISliderRange& range, const UIRect& rect, const glm::vec2& position) {
+-    return range.horizontal ? position.x - rect.min.x : rect.max.y - position.y;
++    return range.horizontal ? position.x - rect.min.x : position.y - rect.min.y;
+ }
+ 
+ } // namespace

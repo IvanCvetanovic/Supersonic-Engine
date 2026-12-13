@@ -1,0 +1,12 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -233,7 +233,8 @@
+ }
+ 
+ bool Has(const std::string& name) {
+-    return faces().find(name) != faces().end();
++    (void)name;
++    return false;
+ }
+ 
+ std::vector<std::string> Names() {

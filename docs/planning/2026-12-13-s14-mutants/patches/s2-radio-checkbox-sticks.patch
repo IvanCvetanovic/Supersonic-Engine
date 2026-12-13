@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -403,7 +403,7 @@
+     if (activated >= entries.size()) return false;
+     UIRadioEntry& chosen = entries[activated];
+     if (chosen.group <= 0) {
+-        chosen.checked = !chosen.checked;
++        chosen.checked = true;
+         return true;
+     }
+ 

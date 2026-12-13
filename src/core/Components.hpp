@@ -2550,6 +2550,9 @@ struct UITextComponent {
     // text keeps its proportion of the screen rather than shrinking to nothing
     // on a large display.
     float fontSize{32.0f};
+    // The named face (core/UIFonts.hpp) this label is drawn in, with that face's per-script fallback chain; empty is the ImGui default font, exactly as
+    // before. A name nothing defined (or whose files could not be read) is the default too: a scene authored against a table does not break without it.
+    std::string font;
 
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
 
@@ -2601,7 +2604,22 @@ struct UIImageComponent {
     glm::vec2 size{128.0f, 128.0f};
 
     // An ImTextureID, carried as an integer. See the note above.
+    //
+    // FOR A GENERATED IMAGE (a minimap, fog of war, a portrait a game builds in memory): it is a runtime handle, never saved, and it is IGNORED when
+    // `path` is set.
     uint64_t texture{0};
+
+    // An image FILE, by asset path (S13): "assets/ui/crest.png". The UI image store reads it, caches it by path, and draws it; the component holds only
+    // the path, so a hot reload (the watcher invalidates the store's entry) and a scene load need no handle to survive. Saved, as a path and its
+    // identity (ComponentCodec writes it like every other asset reference), repointed when the file is moved (RepointAssets).
+    //
+    // HOW IT IS SAMPLED IS THE FILE'S, not the component's: the filter, and whether the transparent border is fixed, come from the .meta beside the
+    // PNG, exactly as for a texture on a mesh ("Filter": "Nearest" is pixel art for a HUD). There is deliberately no filter field here: two users of
+    // one file must not disagree about it, and a second place to say it would duplicate S15's import. Wrap and mip chain are ignored (a UI image is
+    // one level and clamped).
+    //
+    // An image that cannot be read draws nothing and says so once in the log. Empty means "use `texture`", which is what the component always did.
+    std::string path;
 
     // The sub-rectangle of the texture to show, 0..1. The whole thing by
     // default. An atlas is the reason this exists - one upload, many icons -
@@ -2652,6 +2670,10 @@ struct UIImageComponent {
     //
     // Zero disables slicing whatever the border says, because a border
     // measured against an unknown size is a division.
+    //
+    // FOR AN IMAGE BY `path` the file's own size is used when this is zero ON EITHER AXIS (a size of 0 by 50 is not a size), asked of the store at draw time and NEVER
+    // written back here: the scene would otherwise keep a derived number that goes stale when the art is re-exported at another size. A value that is above zero on both
+    // axes is an authored override and wins, for either kind of image. (For a generated image, which has no file to ask, a zero on either axis still means no slicing.)
     glm::vec2 textureSize{0.0f, 0.0f};
 
     bool visible{true};
@@ -2712,6 +2734,36 @@ struct UIPanelComponent {
     bool fillHeight{false};
 
     bool visible{true};
+
+    // Whether the game's tap is ITS: false (the default) for a panel, which is decoration - a health bar must not eat the taps meant for the world under it. A
+    // panel that IS a lid, the dim behind a modal, sets it true and then takes the tap the way a button does. Either way a panel still covers what is beneath it
+    // on a LOWER layer for the UI's own pointer (UIInput::Update): this decides only what the GAME sees, through ViewportInfo::pointerOverGame
+    // (UIInput::ResolvePointerOwner, S14). Saved only when true, so a scene without the key keeps the default.
+    bool blocksGame{false};
+};
+
+// A button's pictures, one per state (S14). Each is an image FILE by asset path, drawn through the same loader and cache as UIImageComponent::path (S13), so the
+// filter - and a transparent border fixed - is the file's .meta's and there is no filter field here either. Empty everywhere is the ordinary case: the button is
+// the colour fill it always was.
+//
+// WHICH ONE is chosen by UICanvas::ChooseSkinState (disabled, then pressed, then hovered, then focused, then normal), and a state whose path is empty draws the NORMAL
+// one, so a skin of one picture is a skin. A path that names a file that cannot be read (or has not been read yet) draws the colour fill instead, so a button is
+// never invisible while its art loads. The picture is cut nine ways when `border` is set, exactly as an image is (border in TEXTURE pixels, `textureSize` the file's own
+// size when it is zero on either axis); the label is still drawn over it. Saved as one "Skin" object, written only when something in it is set.
+struct UIStateSkin {
+    std::string normal;
+    std::string hover;
+    std::string pressed;
+    std::string disabled;
+    std::string focused;
+
+    UIImageComponent::Border border;
+    glm::vec2 textureSize{0.0f, 0.0f};
+
+    bool any() const {
+        return !normal.empty() || !hover.empty() || !pressed.empty() || !disabled.empty() || !focused.empty() || border.any() ||
+               textureSize.x != 0.0f || textureSize.y != 0.0f;
+    }
 };
 
 // A button: a panel that knows it was touched.
@@ -2728,6 +2780,8 @@ struct UIButtonComponent {
     glm::vec2 size{280.0f, 64.0f};
 
     float fontSize{28.0f};
+    // The caption's face (core/UIFonts.hpp); empty is the ImGui default font, as before.
+    std::string font;
     float cornerRadius{10.0f};
 
     glm::vec4 color{0.16f, 0.17f, 0.21f, 0.96f};
@@ -2736,11 +2790,19 @@ struct UIButtonComponent {
     glm::vec4 disabledColor{0.14f, 0.14f, 0.16f, 0.55f};
     glm::vec4 textColor{0.94f, 0.95f, 0.97f, 1.0f};
 
+    // Pictures for the states (S14), in place of the colour fill; empty is the colour fill.
+    UIStateSkin skin;
+
     bool visible{true};
 
     // A disabled button still draws - greyed - because a menu item that
     // vanishes when unavailable moves everything below it.
     bool enabled{true};
+
+    // Whether a tap on this button is the UI's alone and the game under it does not see it (ViewportInfo::pointerOverGame is false for a tick that pointer owns:
+    // UIInput::ResolvePointerOwner, S14). True by default, which is what a player expects of a menu; false makes the button click-through for the GAME (the button
+    // itself still answers). A disabled button still blocks: it is drawn and it covers. Saved only when false.
+    bool blocksGame{true};
 
     // Rebuilt from the pointer every frame and deliberately NOT serialised: a
     // button saved mid-press would come back stuck, and a click restored from
@@ -2790,6 +2852,8 @@ struct UITextFieldComponent {
     glm::vec2 size{360.0f, 56.0f};
 
     float fontSize{26.0f};
+    // The face (core/UIFonts.hpp) the text, the placeholder and the caret are measured and drawn in; empty is the ImGui default font, as before.
+    std::string font;
     float cornerRadius{8.0f};
 
     // CHARACTERS, not bytes, because that is what the author counting them can
@@ -2805,6 +2869,9 @@ struct UITextFieldComponent {
 
     bool visible{true};
     bool enabled{true};
+
+    // As UIButtonComponent::blocksGame: a tap on the field is the UI's and not the game's. True by default; saved only when false.
+    bool blocksGame{true};
 
     // Runtime, and absent from the scene format for the same reason a button's
     // press flags are: a field saved mid-edit would come back focused, with a
@@ -2829,6 +2896,110 @@ struct UITextFieldComponent {
 
     // Byte offset of the caret into `text`, always on a character boundary.
     int caret{0};
+};
+
+// A toggle (S14): a box, a mark and a label that flips when it is clicked. Group 0 is a CHECKBOX (it flips alone); a group above zero is a RADIO group: checking one
+// unchecks every other toggle of that group in the scene, and clicking the one already checked changes nothing (a group is never left with none by a click).
+// The whole rectangle is the click target, the box is a square the rectangle's height at its left edge, and the label sits to the right of it.
+//
+// Built like the button, for the same reasons (one component, not a box plus a label plus a collider): hover and press are frame state, the click is the
+// pointer's, and the VALUE is the author's and is saved. `changedPending` and `changedThisTick` are the value's latch - the same pair a button's click has - so a
+// script (and a recording, S14 stage 3) hears a change on exactly one tick.
+struct UIToggleComponent {
+    std::string label{"Option"};
+
+    UIAnchor anchor{UIAnchor::Center};
+    glm::vec2 offset{0.0f, 0.0f};
+    glm::vec2 size{320.0f, 48.0f};
+
+    float fontSize{26.0f};
+    // The label's face (core/UIFonts.hpp); empty is the ImGui default font.
+    std::string font;
+
+    bool checked{false};
+
+    // 0 is a checkbox, above 0 a radio group; every toggle with the same number is one group. A negative number is a checkbox.
+    int group{0};
+
+    glm::vec4 boxColor{0.16f, 0.17f, 0.21f, 0.96f};
+    glm::vec4 hoverColor{0.24f, 0.26f, 0.32f, 0.98f};
+    glm::vec4 pressColor{0.10f, 0.11f, 0.14f, 1.0f};
+    glm::vec4 checkColor{1.0f, 0.48f, 0.24f, 1.0f};
+    glm::vec4 textColor{0.94f, 0.95f, 0.97f, 1.0f};
+
+    // Pictures for the two values, drawn in the box instead of the vector one; each an image file by asset path as UIStateSkin's are. An empty one draws the vector box
+    // (and an image that cannot be read draws it too). Saved with the asset's identity beside the path.
+    std::string onImage;
+    std::string offImage;
+
+    bool visible{true};
+    // A disabled toggle still draws - dimmed - and still covers, like a button.
+    bool enabled{true};
+
+    // As UIButtonComponent::blocksGame. Saved only when false.
+    bool blocksGame{true};
+
+    // Runtime, and absent from the scene format for the reasons a button's are.
+    bool hovered{false};
+    bool pressed{false};
+
+    // THE CHANGE, LATCHED FOR THE TICK, as a button's click is: the frame that flipped the value sets `changedPending`; the first tick after it reads
+    // `changedThisTick` true and every later one false (UIInput::BeginTickClicks), and a frame that ran no tick and is not going to drops it
+    // (UIInput::DiscardPendingClicks). Neither is serialised.
+    bool changedPending{false};
+    bool changedThisTick{false};
+};
+
+// A slider (S14): a track, a fill up to the handle, and a handle the pointer drags. The value runs from `minValue` to `maxValue` (snapped to `step` when it is above
+// zero); a horizontal slider's minimum is at its left and a vertical one's at its BOTTOM (a fader). The whole rectangle is the hit target. The handle is a square the
+// rectangle's cross-axis size, centred on the value, and the track is 40 percent of that thickness (UICanvas::SliderGeometry).
+//
+// The pointer rules are UICanvas::UpdateSlider's: a press on the handle keeps where it was grabbed, a press on the track jumps the handle to the pointer, the drag
+// belongs to the slider until the pointer comes up whatever it crosses, and a value that moved sets the changed latch (as UIToggleComponent's).
+struct UISliderComponent {
+    // What a scene file says is taken as given: a value outside [minValue, maxValue], or off the step grid, is KEPT as written until the first thing that moves the slider (a
+    // drag, a step, a script's write) repairs it, which is what makes a save, a load and a save byte stable (test_serialize). A radio group with two toggles checked is the same: kept,
+    // and mended by the next choice.
+    float value{0.5f};
+    float minValue{0.0f};
+    float maxValue{1.0f};
+    // The increment a value snaps to, from `minValue`; zero or less is continuous. Also the amount a navigation step moves it (zero: a tenth of the range).
+    float step{0.0f};
+    bool horizontal{true};
+
+    UIAnchor anchor{UIAnchor::Center};
+    glm::vec2 offset{0.0f, 0.0f};
+    glm::vec2 size{360.0f, 36.0f};
+
+    glm::vec4 trackColor{0.16f, 0.17f, 0.21f, 0.96f};
+    glm::vec4 fillColor{1.0f, 0.48f, 0.24f, 1.0f};
+    glm::vec4 handleColor{0.94f, 0.95f, 0.97f, 1.0f};
+    glm::vec4 handleHoverColor{1.0f, 1.0f, 1.0f, 1.0f};
+
+    // Pictures in place of the vector track, fill and handle, each an image file by asset path (see UIStateSkin). The track is stretched over the track rectangle, the
+    // fill is CROPPED to the filled part (so a fill that is art is not squashed as the value falls) and the handle is stretched over the handle square.
+    std::string trackImage;
+    std::string fillImage;
+    std::string handleImage;
+
+    bool visible{true};
+    bool enabled{true};
+
+    // As UIButtonComponent::blocksGame. Saved only when false.
+    bool blocksGame{true};
+
+    // Runtime, not saved.
+    bool hovered{false};
+    // Held, having been pressed on this slider; stays true while the pointer is dragged off it.
+    bool dragging{false};
+    // Where on the handle (along the slider's axis, in pixels) the press took it, so the handle does not jump to centre under the pointer.
+    float grabOffset{0.0f};
+    // Where the pointer was when the drag last read it (UISliderState::lastPointer); a held drag reads the pointer only when it has moved from here.
+    glm::vec2 lastPointer{0.0f, 0.0f};
+
+    // The change latch, as UIToggleComponent's. Neither is serialised.
+    bool changedPending{false};
+    bool changedThisTick{false};
 };
 
 } // namespace Supersonic

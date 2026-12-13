@@ -1,0 +1,8 @@
+# in src/core/Input.cpp lines 0-0: 7 candidate statements; suites test_input,test_uiinput,test_uinav
+in:166	NOT-A-MUTANT (does not build)	bool g_navCaptureActive = false;
+in:301	NOT-A-MUTANT (does not build)	action == NavAction::Cancel;
+in:311	KILLED	test_input	if (g_actions.find(d.action) != g_actions.end()) continue; | and Enter was not added to it | 4s
+in:312	KILLED	test_input,test_uinav	BindActionKey(d.action, d.key); | UIUp answers its key | 5s
+in:313	KILLED	test_input,test_uinav	BindActionPadButton(d.action, d.button); | UIUp answers its pad button | 4s
+in:447	NOT-A-MUTANT (does not build)	const bool down = evaluateBinding(binding, g_current, g_navCaptureActive && !IsNavigationAction(name
+in:629	NOT-A-MUTANT (does not build)	pointerOverGame == other.pointerOverGame && scroll == other.scroll && uiValues == other.uiValues;

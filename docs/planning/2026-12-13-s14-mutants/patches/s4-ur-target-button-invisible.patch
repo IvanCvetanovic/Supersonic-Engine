@@ -1,0 +1,10 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -118,7 +118,6 @@
+                   float& rounding) {
+     if (stacked.Hidden(entity) || stacked.Clipped(entity)) return false;
+     if (const auto* button = registry.try_get<UIButtonComponent>(entity)) {
+-        if (!button->visible) return false;
+         rect = placedRect(stacked, entity, button->anchor, button->offset, button->size, gameRect, scale);
+         rounding = button->cornerRadius * scale;
+         return true;

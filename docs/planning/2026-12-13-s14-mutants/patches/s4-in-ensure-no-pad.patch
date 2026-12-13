@@ -1,0 +1,10 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -310,7 +310,6 @@
+         // An action the game already bound (S12's rebinding, or its own) keeps exactly what it was given.
+         if (g_actions.find(d.action) != g_actions.end()) continue;
+         BindActionKey(d.action, d.key);
+-        BindActionPadButton(d.action, d.button);
+     }
+ }
+ 

@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1440,7 +1440,6 @@
+             const auto& sk = b["Skin"];
+             button.skin.normal = readAssetRef(sk, "Normal");
+             button.skin.hover = readAssetRef(sk, "Hover");
+-            button.skin.pressed = readAssetRef(sk, "Pressed");
+             button.skin.disabled = readAssetRef(sk, "Disabled");
+             button.skin.focused = readAssetRef(sk, "Focused");
+             const auto& border = sk["Border"].AsArray();

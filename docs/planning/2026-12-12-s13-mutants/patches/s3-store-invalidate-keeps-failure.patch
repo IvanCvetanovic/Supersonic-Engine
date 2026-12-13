@@ -1,0 +1,10 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -107,7 +107,6 @@
+     const auto it = m_paths.find(AssetDatabase::NormalisePath(path));
+     if (it == m_paths.end()) return false;
+     const uint64_t handle = it->second.handle;
+-    m_paths.erase(it);
+     if (handle != 0) Destroy(handle);   // deferred on the device, so a frame still in flight may name it
+     return true;
+ }

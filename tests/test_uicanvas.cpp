@@ -13,6 +13,10 @@
 
 #include <entt/entt.hpp>
 
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <vector>
 
 #include <string>
@@ -44,6 +48,280 @@ static void testScaleSurvivesADegenerateScreen() {
     // and place every element at NaN.
     CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(0.0f, 0.0f)), 1.0f);
     CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, -5.0f)), 1.0f);
+}
+
+namespace {
+
+uint32_t bitsOf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+} // namespace
+
+// S13: the scale model. THE DEFAULT IS THE OLD SCALE, bit for bit, at every size - including the ones a clamp of 0.25 to 8 would have moved (a panel under 270
+// pixels tall, one over 8640) and shapes far from 16:9 - because a game that sets nothing must draw what it drew.
+static void testScaleModesAndTheDefaultIsTheOldScale() {
+    const float heights[] = {1.0f, 2.0f, 100.0f, 269.0f, 270.0f, 540.0f, 719.0f, 720.0f, 1080.0f, 1081.0f, 1440.0f, 2160.0f, 8640.0f, 8641.0f, 10000.0f, 123456.0f};
+    const float widths[] = {1.0f, 300.0f, 1280.0f, 1920.0f, 3440.0f, 5120.0f, 99999.0f};
+    const UICanvas::UIScaleSettings defaults;
+    for (const float h : heights) {
+        for (const float w : widths) {
+            const glm::vec2 size(w, h);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, defaults)) == bitsOf(UICanvas::ScaleFor(size)),
+                      "default settings give the old scale to the bit at " + std::to_string(w) + "x" + std::to_string(h));
+        }
+    }
+
+    // The stated values, worked out by hand (not by the formula): a landscape window that is wider than it is tall against 1920x1080 and a portrait one.
+    using Mode = UICanvas::UIScaleSettings::Mode;
+    const auto with = [](Mode mode, float match = 0.0f) {
+        UICanvas::UIScaleSettings settings;
+        settings.mode = mode;
+        settings.match = match;
+        return settings;
+    };
+    const glm::vec2 landscape(1280.0f, 800.0f);   // 0.6667 across, 0.7407 down
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Height)), 800.0f / 1080.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Width)), 2.0f / 3.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Shrink)), 2.0f / 3.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 0.5f)), 0.70273f);
+    const glm::vec2 portrait(720.0f, 1280.0f);    // 0.375 across, 1.1852 down
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Height)), 1280.0f / 1080.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Width)), 0.375f);
+    CHECK_MSG(UICanvas::ScaleFor(portrait, with(Mode::Shrink)) < UICanvas::ScaleFor(portrait),
+              "a portrait phone no longer gets the 1.19x HUD the height rule gives it");
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Shrink)), 0.375f);
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Match, 0.5f)), 2.0f / 3.0f);
+
+    // Match runs from the width rule to the height rule, and a value outside 0..1 is held to the ends.
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 0.0f)), UICanvas::ScaleFor(landscape, with(Mode::Width)));
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 1.0f)), UICanvas::ScaleFor(landscape, with(Mode::Height)));
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, -3.0f)), UICanvas::ScaleFor(landscape, with(Mode::Width)));
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 7.0f)), UICanvas::ScaleFor(landscape, with(Mode::Height)));
+    // And one that is not a number is taken as the width end, not passed through into every rectangle of the HUD.
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, std::numeric_limits<float>::quiet_NaN())), UICanvas::ScaleFor(landscape, with(Mode::Width)));
+
+    // The references are the game's: a HUD authored at 1280x720.
+    {
+        UICanvas::UIScaleSettings authored;
+        authored.referenceHeight = 720.0f;
+        authored.referenceWidth = 1280.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), authored), 1.5f);
+        authored.mode = Mode::Width;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), authored), 1.5f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(640.0f, 360.0f), authored), 0.5f);
+        // A reference that is not above zero is the default one and not a division by zero.
+        authored.referenceWidth = 0.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), authored), 1.0f);
+    }
+
+    // The player's own factor multiplies in last, in every mode; one that is not above zero is ignored.
+    {
+        UICanvas::UIScaleSettings user;
+        user.userScale = 1.5f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), user), 1.5f);
+        user.mode = Mode::Shrink;
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f * 1.5f);
+        user.userScale = 0.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+        user.userScale = -2.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+        user.userScale = std::numeric_limits<float>::quiet_NaN();
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+        user.userScale = std::numeric_limits<float>::infinity();
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+    }
+
+    // An explicit limit clamps, after the player's factor; zero is no limit at either end.
+    {
+        UICanvas::UIScaleSettings limits;
+        limits.minScale = 0.5f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(200.0f, 100.0f), limits), 0.5f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(3840.0f, 2160.0f), limits), 2.0f);
+        limits = UICanvas::UIScaleSettings{};
+        limits.maxScale = 1.25f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(3840.0f, 2160.0f), limits), 1.25f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1280.0f, 720.0f), limits), 720.0f / 1080.0f);
+        limits.userScale = 3.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), limits), 1.25f);
+        CHECK_MSG(UICanvas::ScaleFor(glm::vec2(100.0f, 10000.0f), UICanvas::UIScaleSettings{}) > 9.0f, "no limit by default: 10000 high is 9.26x");
+        // A pair given the wrong way round is not an error and not a flip-flop: the minimum is applied first and the maximum last, so the maximum wins.
+        limits = UICanvas::UIScaleSettings{};
+        limits.minScale = 2.0f;
+        limits.maxScale = 1.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), limits), 1.0f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, 100.0f), limits), 1.0f);
+    }
+
+    // A dimension the mode reads that is not a size answers 1, like the one-argument form.
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(0.0f, 0.0f), defaults), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, -5.0f), defaults), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(-5.0f, 100.0f), with(Mode::Width)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(-5.0f, 100.0f), with(Mode::Shrink)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, 0.0f), with(Mode::Match, 0.5f)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(0.0f, 100.0f), with(Mode::Height)), 100.0f / 1080.0f);
+}
+
+// S13: ScaleOf is what the two passes call. With nothing published it is the old scale to the bit; with settings in the context it follows them.
+static void testScaleOfReadsTheRegistryContext() {
+    entt::registry registry;
+    const UIRect rect{glm::vec2(300.0f, 100.0f), glm::vec2(1300.0f, 700.0f)};   // 1000 x 600: nothing 16:9 about it
+    CHECK_MSG(bitsOf(UICanvas::ScaleOf(registry, rect)) == bitsOf(UICanvas::ScaleFor(rect.size())), "no settings published: the old scale, to the bit");
+
+    UICanvas::UIScaleSettings settings;
+    settings.mode = UICanvas::UIScaleSettings::Mode::Width;
+    registry.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+    CHECK_NEAR(UICanvas::ScaleOf(registry, rect), 1000.0f / 1920.0f);
+
+    registry.ctx().get<UICanvas::UIScaleSettings>().mode = UICanvas::UIScaleSettings::Mode::Shrink;
+    registry.ctx().get<UICanvas::UIScaleSettings>().userScale = 2.0f;
+    CHECK_NEAR(UICanvas::ScaleOf(registry, rect), 2.0f * 1000.0f / 1920.0f);
+
+    // The rectangle's SIZE decides, not where it sits.
+    const UIRect moved{glm::vec2(0.0f), glm::vec2(1000.0f, 600.0f)};
+    CHECK_MSG(bitsOf(UICanvas::ScaleOf(registry, moved)) == bitsOf(UICanvas::ScaleOf(registry, rect)), "the same size gives the same scale wherever it sits");
+}
+
+// S13 (review pass): the ends of Match ARE the two rules, to the bit (the header says "0 is Width, 1 is Height"), and a size or a reference that is not a finite
+// number above zero is never passed through into every rectangle of the HUD. The one deliberate exception is Height with a NaN height, which is the one-argument
+// form's own answer and is kept to the bit, as the default settings must be.
+static void testMatchEndsAreTheTwoRulesToTheBitAndNonFiniteInputsAreNotPassedThrough() {
+    using Mode = UICanvas::UIScaleSettings::Mode;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const auto with = [](Mode mode, float match = 0.0f) {
+        UICanvas::UIScaleSettings settings;
+        settings.mode = mode;
+        settings.match = match;
+        return settings;
+    };
+
+    // Over a grid of awkward sizes: Match at 0 is Width and at 1 is Height, in every bit (a value outside 0..1 is held to the ends, so it is too).
+    const float widths[] = {1.0f, 37.0f, 300.0f, 1280.0f, 1366.0f, 1920.0f, 2560.0f, 3440.0f, 5120.0f, 7.31e6f};
+    const float heights[] = {1.0f, 19.0f, 100.0f, 539.0f, 720.0f, 1080.0f, 1440.0f, 2160.0f, 8640.0f, 1.37e6f};
+    for (const float w : widths) {
+        for (const float h : heights) {
+            const glm::vec2 size(w, h);
+            const std::string at = " at " + std::to_string(w) + "x" + std::to_string(h);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, 0.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Width))), "Match at 0 is Width to the bit" + at);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, 1.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Height))), "Match at 1 is Height to the bit" + at);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, 5.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Height))), "Match past 1 is Height to the bit" + at);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, -1.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Width))), "Match below 0 is Width to the bit" + at);
+        }
+    }
+    // Between the ends it is the geometric blend, and not either end.
+    {
+        const glm::vec2 size(1280.0f, 800.0f);
+        const float half = UICanvas::ScaleFor(size, with(Mode::Match, 0.5f));
+        CHECK_MSG(half > UICanvas::ScaleFor(size, with(Mode::Width)) && half < UICanvas::ScaleFor(size, with(Mode::Height)), "Match at one half lies strictly between the two rules");
+    }
+
+    // A dimension the mode reads that is NaN answers 1 in the three new modes, like one that is zero: not NaN, and not whichever ratio std::min was handed first.
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(nan, 1080.0f), with(Mode::Width)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(nan, 1080.0f), with(Mode::Shrink)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Shrink)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(nan, 100.0f), with(Mode::Match, 0.5f)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Match, 0.5f)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Match, 1.0f)), 1.0f);
+    // Height is the old model, and its answer for a NaN is the old function's, bit for bit (nothing a window can supply, and nothing the new rule is allowed to move).
+    CHECK_MSG(bitsOf(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Height))) == bitsOf(UICanvas::ScaleFor(glm::vec2(100.0f, nan))),
+              "Height with a NaN height is the one-argument form's answer, to the bit");
+
+    // A reference that is infinite would make every scale zero: it is the default reference, like one that is zero, a negative or a NaN.
+    {
+        UICanvas::UIScaleSettings settings;
+        settings.referenceHeight = inf;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 540.0f), settings), 0.5f);
+        settings.mode = Mode::Width;
+        settings.referenceWidth = inf;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(960.0f, 540.0f), settings), 0.5f);
+        settings.mode = Mode::Shrink;
+        settings.referenceWidth = nan;
+        settings.referenceHeight = -inf;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(960.0f, 540.0f), settings), 0.5f);
+    }
+    // Every kind of reference that is not a number above zero is the default one, to the bit, in every mode that reads it, whichever of the two it is: zero (which a division
+    // would make infinite), minus zero, a negative, a NaN and an infinity of either sign.
+    for (const float bad : {0.0f, -0.0f, -1.0f, -1080.0f, nan, inf, -inf}) {
+        for (const Mode mode : {Mode::Height, Mode::Width, Mode::Shrink, Mode::Match}) {
+            for (const glm::vec2 size : {glm::vec2(1280.0f, 800.0f), glm::vec2(720.0f, 1280.0f), glm::vec2(3440.0f, 1440.0f)}) {
+                const UICanvas::UIScaleSettings plain = with(mode, 0.3f);
+                UICanvas::UIScaleSettings badHeight = plain;
+                badHeight.referenceHeight = bad;
+                UICanvas::UIScaleSettings badWidth = plain;
+                badWidth.referenceWidth = bad;
+                UICanvas::UIScaleSettings neither = plain;
+                neither.referenceHeight = bad;
+                neither.referenceWidth = bad;
+                const std::string at = " (a reference of " + std::to_string(bad) + ", mode " + std::to_string(static_cast<int>(mode)) + " at " + std::to_string(size.x) + "x" + std::to_string(size.y) + ")";
+                CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, badHeight)) == bitsOf(UICanvas::ScaleFor(size, plain)), "a bad reference height is the default one" + at);
+                CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, badWidth)) == bitsOf(UICanvas::ScaleFor(size, plain)), "a bad reference width is the default one" + at);
+                CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, neither)) == bitsOf(UICanvas::ScaleFor(size, plain)), "and so are two bad ones" + at);
+            }
+        }
+    }
+}
+
+// S13: a HUD laid out at two window shapes under each scale model, against numbers worked out by hand (the oracle is arithmetic done outside the engine, not a
+// second call of it): a row of two panels (200 and 100 wide, 60 tall, 10 apart) hung 24 in from the bottom-right corner.
+static void testALayoutIsPinnedAtTwoWindowShapesUnderEachScaleModel() {
+    using Mode = UICanvas::UIScaleSettings::Mode;
+    struct Row {
+        glm::vec2 window;
+        Mode mode;
+        float match;
+        float a[4];
+        float b[4];
+    };
+    const Row rows[] = {
+        {{1280.0f, 800.0f}, Mode::Height, 0.0f, {1032.593f, 737.778f, 1180.741f, 782.222f}, {1188.148f, 737.778f, 1262.222f, 782.222f}},
+        {{1280.0f, 800.0f}, Mode::Width, 0.0f, {1057.333f, 744.0f, 1190.667f, 784.0f}, {1197.333f, 744.0f, 1264.0f, 784.0f}},
+        {{1280.0f, 800.0f}, Mode::Shrink, 0.0f, {1057.333f, 744.0f, 1190.667f, 784.0f}, {1197.333f, 744.0f, 1264.0f, 784.0f}},
+        {{1280.0f, 800.0f}, Mode::Match, 0.5f, {1045.289f, 740.971f, 1185.834f, 783.135f}, {1192.862f, 740.971f, 1263.135f, 783.135f}},
+        {{720.0f, 1280.0f}, Mode::Height, 0.0f, {324.148f, 1180.444f, 561.185f, 1251.556f}, {573.037f, 1180.444f, 691.556f, 1251.556f}},
+        {{720.0f, 1280.0f}, Mode::Width, 0.0f, {594.75f, 1248.5f, 669.75f, 1271.0f}, {673.5f, 1248.5f, 711.0f, 1271.0f}},
+        {{720.0f, 1280.0f}, Mode::Shrink, 0.0f, {594.75f, 1248.5f, 669.75f, 1271.0f}, {673.5f, 1248.5f, 711.0f, 1271.0f}},
+        {{720.0f, 1280.0f}, Mode::Match, 0.5f, {497.333f, 1224.0f, 630.667f, 1264.0f}, {637.333f, 1224.0f, 704.0f, 1264.0f}},
+    };
+    for (const Row& row : rows) {
+        entt::registry registry;
+        UICanvas::UIScaleSettings settings;
+        settings.mode = row.mode;
+        settings.match = row.match;
+        registry.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+
+        const auto stack = registry.create();
+        auto& group = registry.emplace<UIStackComponent>(stack);
+        group.horizontal = true;
+        group.anchor = UIAnchor::BottomRight;
+        group.offset = glm::vec2(24.0f, 24.0f);
+        group.spacing = 10.0f;
+        entt::entity panels[2];
+        const float widths[2] = {200.0f, 100.0f};
+        for (int i = 0; i < 2; ++i) {
+            panels[i] = registry.create();
+            registry.emplace<UIPanelComponent>(panels[i]).size = glm::vec2(widths[i], 60.0f);
+            registry.emplace<HierarchyComponent>(panels[i]).parent = stack;
+            registry.emplace<UIOrderComponent>(panels[i]).order = i;
+        }
+
+        const UIRect rect{glm::vec2(0.0f), row.window};
+        const UICanvas::StackedLayout layout = UISystem::LayoutStacks(registry, rect, nullptr, UICanvas::ScaleOf(registry, rect));
+        const std::string where = std::to_string(static_cast<int>(row.window.x)) + "x" + std::to_string(static_cast<int>(row.window.y)) + " mode " +
+                                  std::to_string(static_cast<int>(row.mode));
+        for (int i = 0; i < 2; ++i) {
+            CHECK_MSG(layout.rects.count(panels[i]) == 1, "both panels were placed at " + where);
+            if (layout.rects.count(panels[i]) == 0) continue;
+            const UIRect got = layout.rects.at(panels[i]);
+            const float* want = i == 0 ? row.a : row.b;
+            const bool same = test::nearly(got.min.x, want[0], 0.01f) && test::nearly(got.min.y, want[1], 0.01f) &&
+                              test::nearly(got.max.x, want[2], 0.01f) && test::nearly(got.max.y, want[3], 0.01f);
+            CHECK_MSG(same, "panel " + std::to_string(i) + " at " + where + ": got " + std::to_string(got.min.x) + "," + std::to_string(got.min.y) + " to " +
+                                std::to_string(got.max.x) + "," + std::to_string(got.max.y));
+        }
+    }
 }
 
 static void testTopLeftOffsetsInwardFromTheCorner() {
@@ -1577,6 +1855,626 @@ static void testAnEdgeOnlyFrameSkipsThePatchesWithNoArea() {
     CHECK_NEAR(area, 400.0f * 300.0f);
 }
 
+
+// ---- S14: skins, sliders and radio groups ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+UICanvas::UIPointer sliderPointer(float x, float y, bool down, bool wasDown, bool active = true) {
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(x, y);
+    pointer.down = down;
+    pointer.wasDown = wasDown;
+    pointer.active = active;
+    return pointer;
+}
+
+// A 360 x 36 slider at (100,100): the handle is 36 square and travels 324 pixels.
+const UIRect kBar{glm::vec2(100.0f, 100.0f), glm::vec2(460.0f, 136.0f)};
+// The same standing up: 36 x 360 at the origin, minimum at the BOTTOM.
+const UIRect kFader{glm::vec2(0.0f, 0.0f), glm::vec2(36.0f, 360.0f)};
+
+bool rectIs(const UIRect& rect, float minX, float minY, float maxX, float maxY) {
+    return test::nearly(rect.min.x, minX, 0.01f) && test::nearly(rect.min.y, minY, 0.01f) && test::nearly(rect.max.x, maxX, 0.01f) &&
+           test::nearly(rect.max.y, maxY, 0.01f);
+}
+
+} // namespace
+
+static void testASkinPicksDisabledThenPressedThenHoveredThenFocusedThenNormal() {
+    using S = UICanvas::SkinState;
+    // enabled, pressed, hovered, focused -> state
+    struct Row { bool enabled, pressed, hovered, focused; S want; };
+    const Row table[] = {
+        {true, false, false, false, S::Normal},   {true, false, false, true, S::Focused}, {true, false, true, false, S::Hover},   {true, false, true, true, S::Hover},
+        {true, true, false, false, S::Pressed},   {true, true, false, true, S::Pressed},  {true, true, true, false, S::Pressed},  {true, true, true, true, S::Pressed},
+        {false, false, false, false, S::Disabled}, {false, false, false, true, S::Disabled}, {false, false, true, false, S::Disabled}, {false, false, true, true, S::Disabled},
+        {false, true, false, false, S::Disabled}, {false, true, false, true, S::Disabled}, {false, true, true, false, S::Disabled}, {false, true, true, true, S::Disabled},
+    };
+    for (const Row& row : table) {
+        const S got = UICanvas::ChooseSkinState(row.enabled, row.pressed, row.hovered, row.focused);
+        CHECK_MSG(got == row.want, "enabled " + std::to_string(row.enabled) + " pressed " + std::to_string(row.pressed) + " hovered " + std::to_string(row.hovered) +
+                                       " focused " + std::to_string(row.focused) + " chose " + std::to_string(static_cast<int>(got)) + " and not " +
+                                       std::to_string(static_cast<int>(row.want)));
+    }
+}
+
+static void testASlidersPartsLieWhereTheValueSays() {
+    UICanvas::UISliderRange range;   // 0..1, horizontal
+    {
+        const UICanvas::UISliderGeometry middle = UICanvas::SliderGeometry(range, 0.5f, kBar);
+        CHECK_NEAR(middle.fraction, 0.5f);
+        CHECK_MSG(rectIs(middle.handle, 262.0f, 100.0f, 298.0f, 136.0f), "the handle is a 36 square at half the 324 of travel: " + describe(middle.handle));
+        CHECK_MSG(rectIs(middle.track, 100.0f, 110.8f, 460.0f, 125.2f), "the track is 40 percent of the thickness, centred, the whole length: " + describe(middle.track));
+        CHECK_MSG(rectIs(middle.fill, 100.0f, 110.8f, 280.0f, 125.2f), "the fill runs from the start to the handle's centre: " + describe(middle.fill));
+    }
+    {
+        const UICanvas::UISliderGeometry low = UICanvas::SliderGeometry(range, 0.0f, kBar);
+        CHECK_MSG(rectIs(low.handle, 100.0f, 100.0f, 136.0f, 136.0f), "the minimum puts the handle at the start: " + describe(low.handle));
+        const UICanvas::UISliderGeometry high = UICanvas::SliderGeometry(range, 1.0f, kBar);
+        CHECK_MSG(rectIs(high.handle, 424.0f, 100.0f, 460.0f, 136.0f), "the maximum puts the handle's far edge on the rectangle's: " + describe(high.handle));
+        const UICanvas::UISliderGeometry over = UICanvas::SliderGeometry(range, 7.0f, kBar);
+        CHECK_MSG(rectIs(over.handle, 424.0f, 100.0f, 460.0f, 136.0f), "a value past the maximum draws at the maximum");
+        CHECK_NEAR(over.fraction, 1.0f);
+        const UICanvas::UISliderGeometry under = UICanvas::SliderGeometry(range, -3.0f, kBar);
+        CHECK_NEAR(under.fraction, 0.0f);
+    }
+    {
+        UICanvas::UISliderRange vertical;
+        vertical.horizontal = false;
+        const UICanvas::UISliderGeometry quarter = UICanvas::SliderGeometry(vertical, 0.25f, kFader);
+        CHECK_MSG(rectIs(quarter.handle, 0.0f, 243.0f, 36.0f, 279.0f), "a fader's minimum is at the BOTTOM: a quarter up is 81 pixels of 324 above it: " + describe(quarter.handle));
+        CHECK_MSG(rectIs(quarter.track, 10.8f, 0.0f, 25.2f, 360.0f), "the track stands in the middle of the width: " + describe(quarter.track));
+        CHECK_MSG(rectIs(quarter.fill, 10.8f, 261.0f, 25.2f, 360.0f), "and fills from the bottom up to the handle's centre: " + describe(quarter.fill));
+    }
+    {
+        // A range with a width of its own: the fraction is of THAT.
+        UICanvas::UISliderRange wide;
+        wide.minValue = -10.0f;
+        wide.maxValue = 30.0f;
+        CHECK_NEAR(UICanvas::SliderGeometry(wide, 10.0f, kBar).fraction, 0.5f);
+        CHECK_NEAR(UICanvas::SliderGeometry(wide, -10.0f, kBar).fraction, 0.0f);
+    }
+    {
+        // A rectangle shorter than it is thick: the handle is the whole length, and there is no travel.
+        const UIRect stub{glm::vec2(0.0f), glm::vec2(20.0f, 36.0f)};
+        const UICanvas::UISliderGeometry cramped = UICanvas::SliderGeometry(range, 0.7f, stub);
+        CHECK_MSG(rectIs(cramped.handle, 0.0f, 0.0f, 20.0f, 36.0f), "the handle never leaves the rectangle: " + describe(cramped.handle));
+    }
+    {
+        // A range with nothing in it has a fraction of zero, not a division by it.
+        UICanvas::UISliderRange none;
+        none.minValue = 2.0f;
+        none.maxValue = 2.0f;
+        CHECK_NEAR(UICanvas::SliderGeometry(none, 2.0f, kBar).fraction, 0.0f);
+        UICanvas::UISliderRange backwards;
+        backwards.minValue = 5.0f;
+        backwards.maxValue = 1.0f;
+        CHECK_NEAR(UICanvas::SliderGeometry(backwards, 3.0f, kBar).fraction, 0.0f);
+        const UICanvas::UISliderGeometry nan = UICanvas::SliderGeometry(range, std::numeric_limits<float>::quiet_NaN(), kBar);
+        CHECK_MSG(std::isfinite(nan.handle.min.x) && std::isfinite(nan.fill.max.x), "a NaN value draws somewhere finite");
+    }
+}
+
+static void testASliderValueIsHeldToTheRangeAndSnappedToTheStep() {
+    UICanvas::UISliderRange range;   // 0..1
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, 0.3f), 0.3f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, -2.0f), 0.0f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, 9.0f), 1.0f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, std::numeric_limits<float>::quiet_NaN()), 0.0f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, std::numeric_limits<float>::infinity()), 1.0f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, -std::numeric_limits<float>::infinity()), 0.0f);
+
+    range.step = 0.25f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, 0.6f), 0.5f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, 0.63f), 0.75f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, 0.125f), 0.25f);   // a tie goes up (std::round)
+
+    // Counted from the MINIMUM, not from zero.
+    UICanvas::UISliderRange offset;
+    offset.minValue = 1.0f;
+    offset.maxValue = 2.0f;
+    offset.step = 0.4f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(offset, 1.5f), 1.4f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(offset, 1.65f), 1.8f);   // the grid is 1.0, 1.4, 1.8: the nearest to 1.65 is 1.8
+
+    // A maximum that is not on the grid is still reachable: the nearer of the grid point and the end.
+    UICanvas::UISliderRange ragged;
+    ragged.step = 0.3f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(ragged, 0.97f), 1.0f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(ragged, 1.0f), 1.0f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(ragged, 0.85f), 0.9f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(ragged, 0.92f), 0.9f);
+
+    // A step that cannot be one is continuous.
+    UICanvas::UISliderRange odd;
+    odd.step = std::numeric_limits<float>::quiet_NaN();
+    CHECK_NEAR(UICanvas::SnapSliderValue(odd, 0.37f), 0.37f);
+    odd.step = std::numeric_limits<float>::infinity();
+    CHECK_NEAR(UICanvas::SnapSliderValue(odd, 0.37f), 0.37f);
+    odd.step = -1.0f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(odd, 0.37f), 0.37f);
+    odd.step = 1e-30f;
+    const float tiny = UICanvas::SnapSliderValue(odd, 0.37f);
+    CHECK_MSG(std::isfinite(tiny) && tiny >= 0.0f && tiny <= 1.0f, "a step too small to divide by stays inside the range");
+
+    // A range with nothing in it, backwards, or not a number is the minimum (zero when that is not a number).
+    UICanvas::UISliderRange none;
+    none.minValue = 3.0f;
+    none.maxValue = 3.0f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(none, 9.0f), 3.0f);
+    UICanvas::UISliderRange backwards;
+    backwards.minValue = 4.0f;
+    backwards.maxValue = 1.0f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(backwards, 2.0f), 4.0f);
+    UICanvas::UISliderRange broken;
+    broken.minValue = std::numeric_limits<float>::quiet_NaN();
+    CHECK_NEAR(UICanvas::SnapSliderValue(broken, 0.5f), 0.0f);
+    broken.minValue = 0.0f;
+    broken.maxValue = std::numeric_limits<float>::infinity();
+    CHECK_NEAR(UICanvas::SnapSliderValue(broken, 0.5f), 0.0f);
+}
+
+static void testAKeyboardStepMovesBySnapAndClamps() {
+    UICanvas::UISliderRange range;
+    range.step = 0.25f;
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.5f, 1), 0.75f);
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.5f, -1), 0.25f);
+    CHECK_NEAR(UICanvas::StepSlider(range, 1.0f, 1), 1.0f);
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.0f, -1), 0.0f);
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.5f, 0), 0.5f);
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.5f, 5), 0.75f);    // the SIGN is the direction, not a count
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.5f, -5), 0.25f);
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.33f, 1), 0.5f);    // an off-grid value lands on the grid
+
+    // No step: a tenth of the range.
+    UICanvas::UISliderRange continuous;
+    continuous.minValue = 0.0f;
+    continuous.maxValue = 10.0f;
+    CHECK_NEAR(UICanvas::StepSlider(continuous, 5.0f, 1), 6.0f);
+    CHECK_NEAR(UICanvas::StepSlider(continuous, 5.0f, -1), 4.0f);
+    CHECK_NEAR(UICanvas::StepSlider(continuous, 9.5f, 1), 10.0f);
+
+    // Direction zero only snaps.
+    CHECK_NEAR(UICanvas::StepSlider(range, 0.6f, 0), 0.5f);
+}
+
+static void testAPressOnTheTrackJumpsTheHandleAndTheDragFollows() {
+    const UICanvas::UISliderRange range;   // 0..1, horizontal; the bar is at 100..460, handle travel 324
+    UICanvas::UISliderState idle;
+    idle.value = 0.5f;
+
+    // Hovering moves nothing.
+    {
+        const UICanvas::UISliderState hover = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 110.0f, false, false));
+        CHECK(hover.hovered);
+        CHECK(!hover.dragging);
+        CHECK(!hover.changed);
+        CHECK_NEAR(hover.value, 0.5f);
+        CHECK(!UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 300.0f, false, false)).hovered);
+    }
+
+    // A press on the track (the handle is at 262..298): the handle's centre goes to the pointer.
+    const UICanvas::UISliderState jumped = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK(jumped.dragging);
+    CHECK(jumped.changed);
+    CHECK_NEAR(jumped.value, (400.0f - 100.0f - 18.0f) / 324.0f);
+    CHECK_NEAR(jumped.grabOffset, 0.0f);
+
+    // Held, and dragged OFF the bar and back: only x matters, and the rectangle is not tested again.
+    const UICanvas::UISliderState dragged = UICanvas::UpdateSlider(jumped, range, kBar, sliderPointer(200.0f, 900.0f, true, true));
+    CHECK(dragged.dragging);
+    CHECK(dragged.changed);
+    CHECK(!dragged.hovered);
+    CHECK_NEAR(dragged.value, (200.0f - 100.0f - 18.0f) / 324.0f);
+
+    // Held and not moved: still dragging, nothing changed.
+    const UICanvas::UISliderState still = UICanvas::UpdateSlider(dragged, range, kBar, sliderPointer(200.0f, 900.0f, true, true));
+    CHECK(still.dragging);
+    CHECK(!still.changed);
+    CHECK_NEAR(still.value, dragged.value);
+
+    // Past either end: the ends.
+    CHECK_NEAR(UICanvas::UpdateSlider(still, range, kBar, sliderPointer(-500.0f, 0.0f, true, true)).value, 0.0f);
+    CHECK_NEAR(UICanvas::UpdateSlider(still, range, kBar, sliderPointer(5000.0f, 0.0f, true, true)).value, 1.0f);
+
+    // Up: the drag ends, the value stays, nothing changed.
+    const UICanvas::UISliderState released = UICanvas::UpdateSlider(still, range, kBar, sliderPointer(200.0f, 900.0f, false, true));
+    CHECK(!released.dragging);
+    CHECK(!released.changed);
+    CHECK_NEAR(released.value, still.value);
+}
+
+static void testAPressOnTheHandleKeepsWhereItWasTaken() {
+    const UICanvas::UISliderRange range;
+    UICanvas::UISliderState idle;
+    idle.value = 0.5f;   // the handle is 262..298, centre 280
+
+    const UICanvas::UISliderState grabbed = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(270.0f, 118.0f, true, false));
+    CHECK(grabbed.dragging);
+    CHECK_MSG(!grabbed.changed, "a press on the handle moves nothing: it is taken where it is");
+    CHECK_NEAR(grabbed.value, 0.5f);
+    CHECK_NEAR(grabbed.grabOffset, -10.0f);
+
+    // Moved 100 to the right: the handle moves 100, not to the pointer's x.
+    const UICanvas::UISliderState moved = UICanvas::UpdateSlider(grabbed, range, kBar, sliderPointer(370.0f, 118.0f, true, true));
+    CHECK(moved.changed);
+    CHECK_NEAR(moved.value, (370.0f + 10.0f - 100.0f - 18.0f) / 324.0f);
+    CHECK_NEAR(moved.value, 0.5f + 100.0f / 324.0f);
+
+    // The handle's own edge counts as the handle (a press on its first pixel).
+    CHECK_NEAR(UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(262.0f, 118.0f, true, false)).grabOffset, -18.0f);
+    // One pixel outside it is the track: a jump.
+    CHECK_NEAR(UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(261.0f, 118.0f, true, false)).grabOffset, 0.0f);
+}
+
+static void testASliderSnapsWhileItDrags() {
+    UICanvas::UISliderRange range;
+    range.step = 0.25f;
+    UICanvas::UISliderState idle;
+    idle.value = 0.5f;
+    const UICanvas::UISliderState jumped = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK_NEAR(jumped.value, 0.75f);
+    CHECK(jumped.changed);
+
+    // A drag that stays inside one step changes nothing the second time.
+    const UICanvas::UISliderState nudged = UICanvas::UpdateSlider(jumped, range, kBar, sliderPointer(396.0f, 110.0f, true, true));
+    CHECK_NEAR(nudged.value, 0.75f);
+    CHECK_MSG(!nudged.changed, "the same snapped value is not a change");
+}
+
+// Written for the mutation pass of stage 2 (docs/planning/2026-12-13-s14-mutants): five behaviours the first tests held only for a range that starts at zero.
+static void testAValueThatIsNotANumberIsTheMinimumOfARangeThatDoesNotStartAtZero() {
+    UICanvas::UISliderRange range;
+    range.minValue = 2.0f;
+    range.maxValue = 4.0f;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, nan), 2.0f);
+    range.step = 0.5f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(range, nan), 2.0f);
+    // A step from nowhere is a step from the start, up or down.
+    CHECK_NEAR(UICanvas::StepSlider(range, nan, 1), 2.5f);
+    CHECK_NEAR(UICanvas::StepSlider(range, nan, -1), 2.0f);
+    CHECK_NEAR(UICanvas::StepSlider(range, nan, 0), 2.0f);
+}
+
+static void testARangeTooWideToMeasureIsHeldAtItsMinimum() {
+    // Both ends are numbers, and the distance between them is not one a float can hold: there is nothing to clamp a value to, so it is the minimum, step or none.
+    UICanvas::UISliderRange wide;
+    wide.minValue = -3.0e38f;
+    wide.maxValue = 3.0e38f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(wide, 0.5f), -3.0e38f);
+    CHECK_NEAR(UICanvas::SnapSliderValue(wide, 2.0e38f), -3.0e38f);
+    wide.step = 1.0e30f;
+    CHECK_NEAR(UICanvas::SnapSliderValue(wide, 0.5f), -3.0e38f);
+    CHECK_NEAR(UICanvas::StepSlider(wide, 0.5f, 1), -3.0e38f);
+}
+
+static void testAPressOnTheHandleLeavesAValueOffTheGridWhereItWas() {
+    // A value a script set between two steps is what the slider holds until something moves it: taking the handle does not snap it, and says nothing changed.
+    UICanvas::UISliderRange range;
+    range.step = 0.25f;
+    for (const float held : {0.3f, 0.5f, 0.61f, 0.9f, 0.01f}) {
+        UICanvas::UISliderState idle;
+        idle.value = held;
+        const float centre = 100.0f + (held * 324.0f) + 18.0f;
+        for (const float offset : {-17.0f, -5.0f, 0.0f, 6.0f, 17.0f}) {
+            const UICanvas::UISliderState taken = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(centre + offset, 118.0f, true, false));
+            CHECK(taken.dragging);
+            CHECK(!taken.changed);
+            CHECK_NEAR(taken.value, held);
+            CHECK_NEAR(taken.grabOffset, offset);
+        }
+    }
+}
+
+static void testAPressOnTheTrackAfterADragStartsFromTheCentreAgain() {
+    // The state a drag leaves holds its grab offset; a press on the TRACK that follows is taken at the handle's centre, whatever the last drag held.
+    const UICanvas::UISliderRange range;
+    UICanvas::UISliderState before;
+    before.value = 0.5f;
+    before.grabOffset = 7.0f;
+    const UICanvas::UISliderState pressed = UICanvas::UpdateSlider(before, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK(pressed.dragging);
+    CHECK_NEAR(pressed.grabOffset, 0.0f);
+    CHECK_NEAR(pressed.value, (400.0f - 100.0f - 18.0f) / 324.0f);
+    // And the drag that follows measures from the centre.
+    const UICanvas::UISliderState moved = UICanvas::UpdateSlider(pressed, range, kBar, sliderPointer(300.0f, 110.0f, true, true));
+    CHECK_NEAR(moved.value, (300.0f - 100.0f - 18.0f) / 324.0f);
+}
+
+static void testAStateThatIsNotDraggingKeepsNoOffsetAcrossAnInactivePointer() {
+    // An inactive pointer (the UI does not own it) drops a drag in progress and moves nothing, and a held button over the bar without a press edge starts nothing.
+    const UICanvas::UISliderRange range;
+    UICanvas::UISliderState dragging;
+    dragging.value = 0.4f;
+    dragging.dragging = true;
+    dragging.grabOffset = 3.0f;
+    const UICanvas::UISliderState dropped = UICanvas::UpdateSlider(dragging, range, kBar, sliderPointer(400.0f, 118.0f, true, true, false));
+    CHECK(!dropped.dragging);
+    CHECK(!dropped.changed);
+    CHECK(!dropped.hovered);
+    CHECK_NEAR(dropped.value, 0.4f);
+
+    UICanvas::UISliderState idle;
+    idle.value = 0.4f;
+    const UICanvas::UISliderState passing = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 118.0f, true, true));
+    CHECK(passing.hovered);
+    CHECK_MSG(!passing.dragging && !passing.changed, "a button already held when the pointer arrived presses nothing");
+    CHECK_NEAR(passing.value, 0.4f);
+    // An inactive pointer does not press either.
+    const UICanvas::UISliderState refused = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 118.0f, true, false, false));
+    CHECK(!refused.dragging && !refused.changed && !refused.hovered);
+    CHECK_NEAR(refused.value, 0.4f);
+}
+
+// A held drag reads the pointer when the pointer MOVED (S14 review). Read every frame, a drag over a layout that something else moves is a feedback loop: a script that sets
+// the UI scale from the slider's value re-lays the track under a pointer that has not moved, the value is read again from the new rectangle, the script sets the scale again, and
+// it flips between two values for as long as the button is held (the fixture's MenuScale did it at a quarter of the places on its track, probed). A person's drag always moves
+// the pointer by a pixel or more, so nothing a hand does is lost; what is not re-read is a value somebody else wrote while the pointer was still.
+static void testAHeldDragReadsThePointerOnlyWhenItMoved() {
+    const UICanvas::UISliderRange range;   // the bar is at 100..460
+    UICanvas::UISliderState idle;
+    idle.value = 0.5f;
+    const UICanvas::UISliderState pressed = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK(pressed.dragging && pressed.changed);
+
+    // The bar moved and shrank under the same pointer: the layout changed, the pointer did not, so the value does not.
+    const UIRect relaid{glm::vec2(60.0f, 100.0f), glm::vec2(300.0f, 136.0f)};
+    const UICanvas::UISliderState still = UICanvas::UpdateSlider(pressed, range, relaid, sliderPointer(400.0f, 110.0f, true, true));
+    CHECK(still.dragging);
+    CHECK_MSG(!still.changed, "a pointer that has not moved reads nothing again");
+    CHECK_NEAR(still.value, pressed.value);
+    // And it stays so for as long as the pointer does.
+    const UICanvas::UISliderState stillAgain = UICanvas::UpdateSlider(still, range, relaid, sliderPointer(400.0f, 110.0f, true, true));
+    CHECK(!stillAgain.changed && stillAgain.dragging);
+    CHECK_NEAR(stillAgain.value, pressed.value);
+
+    // One pixel of movement reads it against the rectangle as it is now (the bar ends at 300, so the pointer is past the end: the maximum).
+    const UICanvas::UISliderState moved = UICanvas::UpdateSlider(still, range, relaid, sliderPointer(401.0f, 110.0f, true, true));
+    CHECK(moved.changed);
+    CHECK_NEAR(moved.value, 1.0f);
+    // Movement across the other axis is movement too: the position is compared whole.
+    const UICanvas::UISliderState aside = UICanvas::UpdateSlider(still, range, relaid, sliderPointer(400.0f, 111.0f, true, true));
+    CHECK_MSG(aside.changed && aside.value == 1.0f, "a pointer that moved on the cross axis was read");
+
+    // A value written while the pointer is still (a keyboard step, a script) is not undone by the drag.
+    UICanvas::UISliderState written = pressed;
+    written.value = 0.2f;
+    const UICanvas::UISliderState kept = UICanvas::UpdateSlider(written, range, kBar, sliderPointer(400.0f, 110.0f, true, true));
+    CHECK(kept.dragging && !kept.changed);
+    CHECK_NEAR(kept.value, 0.2f);
+    // Until the pointer moves, which takes the value from where it is.
+    CHECK_NEAR(UICanvas::UpdateSlider(kept, range, kBar, sliderPointer(402.0f, 110.0f, true, true)).value, (402.0f - 100.0f - 18.0f) / 324.0f);   // the handle is 36 wide
+
+    // A new press reads the pointer whatever it was before: a drag that ended and began again at the very same place.
+    UICanvas::UISliderState released = UICanvas::UpdateSlider(pressed, range, kBar, sliderPointer(400.0f, 110.0f, false, true));
+    CHECK(!released.dragging);
+    released.value = 0.2f;
+    const UICanvas::UISliderState again = UICanvas::UpdateSlider(released, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK_MSG(again.dragging && again.changed, "a press is read at once, where the last drag stood");
+    CHECK_NEAR(again.value, pressed.value);
+}
+
+static void testAVerticalSliderRunsFromTheBottom() {
+    UICanvas::UISliderRange range;
+    range.horizontal = false;
+    UICanvas::UISliderState idle;
+    idle.value = 0.0f;
+
+    // 100 pixels from the top is 260 from the bottom.
+    const UICanvas::UISliderState up = UICanvas::UpdateSlider(idle, range, kFader, sliderPointer(18.0f, 100.0f, true, false));
+    CHECK(up.dragging);
+    CHECK_NEAR(up.value, (260.0f - 18.0f) / 324.0f);
+
+    CHECK_NEAR(UICanvas::UpdateSlider(up, range, kFader, sliderPointer(18.0f, -400.0f, true, true)).value, 1.0f);
+    CHECK_NEAR(UICanvas::UpdateSlider(up, range, kFader, sliderPointer(18.0f, 900.0f, true, true)).value, 0.0f);
+
+    // The handle at the bottom is on the handle: a press there keeps the grab.
+    const UICanvas::UISliderState grabbed = UICanvas::UpdateSlider(idle, range, kFader, sliderPointer(18.0f, 350.0f, true, false));
+    CHECK(!grabbed.changed);
+    CHECK_NEAR(grabbed.grabOffset, -8.0f);   // 10 from the bottom, the handle's centre is 18 from it: taken 8 below its centre
+}
+
+static void testASliderIgnoresWhatDidNotPressItAndWhatTheUiDoesNotOwn() {
+    const UICanvas::UISliderRange range;
+    UICanvas::UISliderState idle;
+    idle.value = 0.5f;
+
+    // A press somewhere else.
+    {
+        const UICanvas::UISliderState off = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(600.0f, 110.0f, true, false));
+        CHECK(!off.dragging);
+        CHECK(!off.changed);
+        CHECK_NEAR(off.value, 0.5f);
+    }
+    // A pointer that arrives already held (dragged in from outside) presses nothing, as a button's does not.
+    {
+        const UICanvas::UISliderState arrived = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 110.0f, true, true));
+        CHECK(!arrived.dragging);
+        CHECK(!arrived.changed);
+        CHECK_NEAR(arrived.value, 0.5f);
+    }
+    // An inactive pointer drops a drag in progress and keeps the value.
+    {
+        UICanvas::UISliderState dragging = idle;
+        dragging.dragging = true;
+        dragging.value = 0.9f;
+        dragging.grabOffset = 3.0f;
+        const UICanvas::UISliderState dropped = UICanvas::UpdateSlider(dragging, range, kBar, sliderPointer(300.0f, 110.0f, true, true, false));
+        CHECK(!dropped.dragging);
+        CHECK(!dropped.hovered);
+        CHECK(!dropped.changed);
+        CHECK_NEAR(dropped.value, 0.9f);
+        CHECK_NEAR(dropped.grabOffset, 0.0f);
+    }
+    // A value outside the range is left alone until something moves it.
+    {
+        UICanvas::UISliderState outside = idle;
+        outside.value = 5.0f;
+        const UICanvas::UISliderState same = UICanvas::UpdateSlider(outside, range, kBar, sliderPointer(400.0f, 110.0f, false, false));
+        CHECK_NEAR(same.value, 5.0f);
+        CHECK(!same.changed);
+    }
+    // A degenerate range holds the minimum and a press on it changes nothing it has not already.
+    {
+        UICanvas::UISliderRange none;
+        none.minValue = 2.0f;
+        none.maxValue = 2.0f;
+        UICanvas::UISliderState at;
+        at.value = 2.0f;
+        const UICanvas::UISliderState pressed = UICanvas::UpdateSlider(at, none, kBar, sliderPointer(300.0f, 110.0f, true, false));
+        CHECK(pressed.dragging);
+        CHECK(!pressed.changed);
+        CHECK_NEAR(pressed.value, 2.0f);
+    }
+    // A rectangle with no travel (shorter than it is thick: the handle fills it) has nowhere to move a value to.
+    {
+        const UIRect stub{glm::vec2(0.0f), glm::vec2(20.0f, 36.0f)};
+        UICanvas::UISliderState at;
+        at.value = 0.7f;
+        const UICanvas::UISliderState pressed = UICanvas::UpdateSlider(at, range, stub, sliderPointer(10.0f, 10.0f, true, false));
+        CHECK(pressed.dragging);
+        CHECK_NEAR(pressed.value, 0.7f);
+        CHECK(!pressed.changed);
+        const UICanvas::UISliderState held = UICanvas::UpdateSlider(pressed, range, stub, sliderPointer(15.0f, 10.0f, true, true));
+        CHECK_MSG(held.dragging && !held.changed && test::nearly(held.value, 0.7f), "and a drag from there leaves the value alone");
+    }
+}
+
+static void testARadioGroupHasOneCheckedAndACheckboxFlips() {
+    using Entries = std::vector<UICanvas::UIRadioEntry>;
+    // A checkbox flips, whatever else is around.
+    {
+        Entries entries{{0, false}, {0, true}, {1, true}};
+        CHECK(UICanvas::ResolveRadio(entries, 0));
+        CHECK(entries[0].checked);
+        CHECK(entries[1].checked);
+        CHECK(entries[2].checked);
+        CHECK(UICanvas::ResolveRadio(entries, 0));
+        CHECK(!entries[0].checked);
+        CHECK_MSG(UICanvas::ResolveRadio(entries, 1) && !entries[1].checked, "a checkbox that is checked is unchecked by choosing it");
+    }
+    // A negative group is a checkbox.
+    {
+        Entries entries{{-3, false}};
+        CHECK(UICanvas::ResolveRadio(entries, 0));
+        CHECK(entries[0].checked);
+    }
+    // Choosing a radio checks it and unchecks the rest of its group, and only its group.
+    {
+        Entries entries{{1, true}, {1, false}, {2, true}, {1, false}, {0, true}};
+        CHECK(UICanvas::ResolveRadio(entries, 3));
+        CHECK(!entries[0].checked);
+        CHECK(!entries[1].checked);
+        CHECK(entries[3].checked);
+        CHECK_MSG(entries[2].checked, "another group is not touched");
+        CHECK_MSG(entries[4].checked, "nor is a checkbox");
+    }
+    // The one already checked: nothing changes.
+    {
+        Entries entries{{1, true}, {1, false}};
+        CHECK(!UICanvas::ResolveRadio(entries, 0));
+        CHECK(entries[0].checked);
+        CHECK(!entries[1].checked);
+    }
+    // A group of one: it can be checked, and then cannot be unchecked by choosing it.
+    {
+        Entries entries{{4, false}};
+        CHECK(UICanvas::ResolveRadio(entries, 0));
+        CHECK(entries[0].checked);
+        CHECK(!UICanvas::ResolveRadio(entries, 0));
+        CHECK(entries[0].checked);
+    }
+    // An authored scene that starts with two checked: choosing one of them makes the group exclusive.
+    {
+        Entries entries{{1, true}, {1, true}, {1, false}};
+        CHECK(UICanvas::ResolveRadio(entries, 1));
+        CHECK(!entries[0].checked);
+        CHECK(entries[1].checked);
+        CHECK(!entries[2].checked);
+    }
+    // An index past the end changes nothing; an empty list too.
+    {
+        Entries entries{{1, true}};
+        CHECK(!UICanvas::ResolveRadio(entries, 1));
+        CHECK(!UICanvas::ResolveRadio(entries, 99));
+        CHECK(entries[0].checked);
+        Entries none;
+        CHECK(!UICanvas::ResolveRadio(none, 0));
+    }
+}
+
+static void testAToggleAndASliderAreStackedLikeAnyOtherElementAndHiddenOnesTakeNoSpace() {
+    entt::registry registry;
+    const UIRect screen{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+
+    const entt::entity column = registry.create();
+    auto& stack = registry.emplace<UIStackComponent>(column);
+    stack.spacing = 10.0f;
+    stack.anchor = UIAnchor::TopLeft;
+
+    const entt::entity toggle = registry.create();
+    registry.emplace<UIToggleComponent>(toggle).size = glm::vec2(320.0f, 48.0f);
+    registry.emplace<HierarchyComponent>(toggle).parent = column;
+    registry.emplace<UIOrderComponent>(toggle).order = 0;
+
+    const entt::entity hiddenToggle = registry.create();
+    auto& off = registry.emplace<UIToggleComponent>(hiddenToggle);
+    off.size = glm::vec2(320.0f, 500.0f);
+    off.visible = false;
+    registry.emplace<HierarchyComponent>(hiddenToggle).parent = column;
+    registry.emplace<UIOrderComponent>(hiddenToggle).order = 1;
+
+    const entt::entity slider = registry.create();
+    registry.emplace<UISliderComponent>(slider).size = glm::vec2(360.0f, 36.0f);
+    registry.emplace<HierarchyComponent>(slider).parent = column;
+    registry.emplace<UIOrderComponent>(slider).order = 2;
+
+    const entt::entity hiddenSlider = registry.create();
+    auto& gone = registry.emplace<UISliderComponent>(hiddenSlider);
+    gone.size = glm::vec2(360.0f, 400.0f);
+    gone.visible = false;
+    registry.emplace<HierarchyComponent>(hiddenSlider).parent = column;
+    registry.emplace<UIOrderComponent>(hiddenSlider).order = 3;
+
+    const entt::entity last = registry.create();
+    registry.emplace<UIPanelComponent>(last).size = glm::vec2(100.0f, 20.0f);
+    registry.emplace<HierarchyComponent>(last).parent = column;
+    registry.emplace<UIOrderComponent>(last).order = 4;
+
+    const UICanvas::StackedLayout layout = UISystem::LayoutStacks(registry, screen, nullptr, 1.0f);
+    CHECK_MSG(layout.rects.count(toggle) == 1 && layout.rects.count(slider) == 1 && layout.rects.count(last) == 1, "the visible three are placed");
+    CHECK_MSG(layout.rects.count(hiddenToggle) == 0, "a hidden toggle is not placed at all");
+    CHECK_MSG(layout.rects.count(hiddenSlider) == 0, "nor is a hidden slider");
+    if (layout.rects.count(toggle) == 0 || layout.rects.count(slider) == 0 || layout.rects.count(last) == 0) return;
+
+    const UIRect first = layout.rects.at(toggle);
+    // A column centres each child across it, and the column is as wide as its widest child (the slider's 360): the 320-wide toggle sits 20 in.
+    CHECK_MSG(sameRect(first, UIRect{glm::vec2(20.0f, 0.0f), glm::vec2(340.0f, 48.0f)}), "the toggle is its authored size, centred in the column: " + describe(first));
+    const UIRect second = layout.rects.at(slider);
+    CHECK_MSG(sameRect(second, UIRect{glm::vec2(0.0f, 58.0f), glm::vec2(360.0f, 94.0f)}), "the slider follows it by the spacing, the hidden toggle taking nothing: " + describe(second));
+    const UIRect third = layout.rects.at(last);
+    CHECK_MSG(test::nearly(third.min.y, 104.0f), "and the next is a spacing under the slider, the hidden slider taking nothing: " + describe(third));
+}
+
+static void testAToggleAndASliderInsideAStackScaleWithTheWindow() {
+    entt::registry registry;
+    const UIRect screen{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+    const entt::entity column = registry.create();
+    auto& stack = registry.emplace<UIStackComponent>(column);
+    stack.anchor = UIAnchor::TopLeft;
+    stack.spacing = 0.0f;
+    const entt::entity toggle = registry.create();
+    registry.emplace<UIToggleComponent>(toggle).size = glm::vec2(200.0f, 40.0f);
+    registry.emplace<HierarchyComponent>(toggle).parent = column;
+
+    const UICanvas::StackedLayout half = UISystem::LayoutStacks(registry, UIRect{{0.0f, 0.0f}, {960.0f, 540.0f}}, nullptr, 0.5f);
+    CHECK_MSG(half.rects.count(toggle) == 1 && sameRect(half.rects.at(toggle), UIRect{glm::vec2(0.0f), glm::vec2(100.0f, 20.0f)}), "at half the reference height a toggle is half its authored size");
+    const UICanvas::StackedLayout full = UISystem::LayoutStacks(registry, screen, nullptr, 1.0f);
+    CHECK_MSG(full.rects.count(toggle) == 1 && sameRect(full.rects.at(toggle), UIRect{glm::vec2(0.0f), glm::vec2(200.0f, 40.0f)}), "and its authored size at the reference");
+}
+
 static void runTests() {
     testAnImageIsMeasuredAndStackedLikeAnyOtherElement();
     testAnInvisibleImageTakesNoSpace();
@@ -1593,6 +2491,11 @@ static void runTests() {
     testASceneWithNothingSwitchedOffLaysOutAStackUnderAHiddenStackAsItAlwaysDid();
     testScaleIsOneAtTheReferenceHeight();
     testScaleSurvivesADegenerateScreen();
+    // S13.
+    testScaleModesAndTheDefaultIsTheOldScale();
+    testScaleOfReadsTheRegistryContext();
+    testMatchEndsAreTheTwoRulesToTheBitAndNonFiniteInputsAreNotPassedThrough();
+    testALayoutIsPinnedAtTwoWindowShapesUnderEachScaleModel();
     testTopLeftOffsetsInwardFromTheCorner();
     testBottomRightOffsetsInwardToo();
     testTopRightIsInwardHorizontallyAndDownwardVertically();
@@ -1646,6 +2549,27 @@ static void runTests() {
     testABoxTooSmallForItsOwnFrameIsRefusedRatherThanFolded();
     testSlicingIsDeclinedWhenThereIsNothingToSliceBy();
     testAnEdgeOnlyFrameSkipsThePatchesWithNoArea();
+
+    // S14.
+    testASkinPicksDisabledThenPressedThenHoveredThenFocusedThenNormal();
+    testASlidersPartsLieWhereTheValueSays();
+    testASliderValueIsHeldToTheRangeAndSnappedToTheStep();
+    testAKeyboardStepMovesBySnapAndClamps();
+    testAPressOnTheTrackJumpsTheHandleAndTheDragFollows();
+    testAPressOnTheHandleKeepsWhereItWasTaken();
+    testASliderSnapsWhileItDrags();
+    testAValueThatIsNotANumberIsTheMinimumOfARangeThatDoesNotStartAtZero();
+    testARangeTooWideToMeasureIsHeldAtItsMinimum();
+    testAPressOnTheHandleLeavesAValueOffTheGridWhereItWas();
+    testAPressOnTheTrackAfterADragStartsFromTheCentreAgain();
+    testAStateThatIsNotDraggingKeepsNoOffsetAcrossAnInactivePointer();
+    testAHeldDragReadsThePointerOnlyWhenItMoved();
+    testAVerticalSliderRunsFromTheBottom();
+    testASliderIgnoresWhatDidNotPressItAndWhatTheUiDoesNotOwn();
+    testARadioGroupHasOneCheckedAndACheckboxFlips();
+    testAToggleAndASliderAreStackedLikeAnyOtherElementAndHiddenOnesTakeNoSpace();
+    testAToggleAndASliderInsideAStackScaleWithTheWindow();
 }
 
-TEST_MAIN("test_uicanvas", 300)
+// The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_uicanvas", 1490)

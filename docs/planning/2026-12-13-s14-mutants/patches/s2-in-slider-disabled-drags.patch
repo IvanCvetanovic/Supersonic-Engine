@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -364,7 +364,7 @@
+         const UIRect rect = rectFor(stacked, entity, slider.anchor, slider.offset,
+                                     slider.size, gameRect, scale);
+         UICanvas::UIPointer effective = pointer;
+-        effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
++        effective.active = pointer.active && (topmost.is(at) || (slider.dragging && pointer.down));
+ 
+         const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false };
+         const UICanvas::UISliderState state = UICanvas::UpdateSlider(

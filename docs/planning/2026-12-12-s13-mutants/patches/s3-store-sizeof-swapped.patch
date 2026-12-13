@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -100,7 +100,7 @@
+ 
+ glm::vec2 UIImageStore::SizeOf(const std::string& path) {
+     const PathImage image = Acquire(path);
+-    return glm::vec2(static_cast<float>(image.width), static_cast<float>(image.height));
++    return glm::vec2(static_cast<float>(image.height), static_cast<float>(image.width));
+ }
+ 
+ bool UIImageStore::Invalidate(const std::string& path) {

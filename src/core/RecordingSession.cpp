@@ -136,6 +136,8 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
         const Input::TickInput& recorded = m_replay->ticks[static_cast<size_t>(tick)];
         Input::BeginReplayedTick(recorded);
         UIInput::BeginReplayedTickClicks(registry, recorded.clicked);
+        // The toggles' and sliders' values and change edges, from the file and not from what the watcher did with the mouse since the last tick (S14).
+        UIInput::BeginReplayedTickValues(registry, recorded.uiValues);
 
         // The rectangle the recorded frame was drawn into, which every screen
         // position in that tick is relative to. Without it a session replayed
@@ -165,6 +167,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
         // decides the edges this tick owns, and before anything reads them.
         Input::TickInput captured = Input::CaptureTickInput();
         captured.clicked = UIInput::ClicksThisTick(registry);
+        captured.uiValues = UIInput::ValuesThisTick(registry);
         CaptureViewportInto(registry, captured);
         m_recording->ticks.push_back(std::move(captured));
     }

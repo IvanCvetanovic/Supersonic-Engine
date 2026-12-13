@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -278,7 +278,7 @@
+     for (auto [entity, button] : registry.view<const UIButtonComponent>().each()) {
+         if (!button.visible || !button.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+         out.push_back(UINavCandidate{entity, UINavKind::Button, rectFor(stacked, entity, button.anchor, button.offset, button.size, gameRect, scale),
+-                                     layerOf(registry, entity), true});
++                                     0, true});
+     }
+     for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+         if (!toggle.visible || !toggle.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;

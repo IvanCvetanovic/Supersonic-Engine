@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -46,7 +46,7 @@
+         // `!(x > 0)` and not `x < 0` so that a NaN is the width end, like every other value this function does not take at its word.
+         const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
+         const float logWidth = std::log(screenSize.x / referenceWidth);
+-        const float logHeight = std::log(screenSize.y / referenceHeight);
++        const float logHeight = logWidth;
+         scale = std::exp(logWidth + (logHeight - logWidth) * t);
+         break;
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/AssetRepointer.cpp
++++ b/src/core/AssetRepointer.cpp
+@@ -79,7 +79,7 @@
+         }
+         for (auto entity : registry.view<UIToggleComponent>()) {
+             auto& toggle = registry.get<UIToggleComponent>(entity);
+-            if (repoint(toggle.onImage, move)) ++result.componentFields;
++            repoint(toggle.onImage, move);
+             if (repoint(toggle.offImage, move)) ++result.componentFields;
+         }
+         for (auto entity : registry.view<UISliderComponent>()) {

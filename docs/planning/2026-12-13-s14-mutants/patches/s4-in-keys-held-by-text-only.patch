@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -189,7 +189,7 @@
+     //
+     // Focus navigation holds the keys AND the pad buttons of every action but its own while its ring shows (`navigationHolds`): the arrow keys and the D-pad that move
+     // focus must not also walk the player. The mouse buttons are the pointer's and are not held; a stick is an axis and is not an action.
+-    if (!g_textCaptureActive && !navigationHolds) {
++    if (!navigationHolds) {
+         for (const int key : binding.keys) {
+             if (keyInRange(key) && state.keys[key]) return true;
+         }

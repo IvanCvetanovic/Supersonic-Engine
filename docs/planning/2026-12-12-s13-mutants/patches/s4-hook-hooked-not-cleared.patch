@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -61,7 +61,6 @@
+ // The context's own shutdown tells us its atlas is gone: every ImFont handed out for it went with it. A comparison of the context's ADDRESS would not: a context
+ // made after another was destroyed may well be allocated where the first was, and its fonts would be believed built.
+ void onContextShutdown(ImGuiContext* context, ImGuiContextHook*) {
+-    if (hookedContext() == context) hookedContext() = nullptr;
+     if (builtInto() == context) builtInto() = nullptr;   // the next flush, into whatever context is then current, builds every face afresh
+ }
+ 

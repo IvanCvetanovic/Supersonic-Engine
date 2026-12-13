@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -665,7 +665,7 @@
+     host->registerScript(host->opaque, "RandomWalkScript", &randomWalkScript);
+     host->registerScript(host->opaque, "PlatformerCharacter", &platformerCharacterScript);
+     host->registerScript(host->opaque, "PlatformLiftScript", &platformLiftScript);
+-    host->registerScript(host->opaque, "SettingsMenuScript", &settingsMenuScript);
++    host->registerScript(host->opaque, "SettingsMenu", &settingsMenuScript);
+ }
+ 
+ } // extern "C"

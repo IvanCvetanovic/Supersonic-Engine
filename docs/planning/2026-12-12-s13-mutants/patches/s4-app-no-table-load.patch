@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -163,7 +163,7 @@
+                 std::error_code probe;
+                 return std::filesystem::is_regular_file(path, probe);
+             });
+-        if (!table.empty()) {
++        if (false && !table.empty()) {
+             const UIFonts::TableResult loaded = UIFonts::LoadTable(table);
+             std::string problem;
+             if (!loaded.ok) {

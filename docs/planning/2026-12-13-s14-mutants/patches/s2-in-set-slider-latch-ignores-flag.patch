@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -511,7 +511,7 @@
+     const float snapped = UICanvas::SnapSliderValue(UICanvas::UISliderRange{slider->minValue, slider->maxValue, slider->step, slider->horizontal}, value);
+     if (snapped == slider->value) return false;
+     slider->value = snapped;
+-    if (markChanged) slider->changedPending = true;
++    slider->changedPending = true;
+     return true;
+ }
+ 

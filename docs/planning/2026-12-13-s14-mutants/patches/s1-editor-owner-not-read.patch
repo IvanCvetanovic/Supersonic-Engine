@@ -1,0 +1,11 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1100,7 +1100,7 @@
+         // A press that began on the game's own UI (a HUD button, a field, a panel that blocks: UIInput::PointerOwner, decided before the frame's ticks) is that
+         // element's: it neither picks the world object behind it nor paints a tile (S14). A stroke that began in the world and crosses a button is not "owned", so
+         // it keeps painting.
+-        const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
++        const bool uiOwnsTheClick = false;
+         const bool brushOwnsClick =
+             !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, viewportPos, viewportPanelSize);
+ 

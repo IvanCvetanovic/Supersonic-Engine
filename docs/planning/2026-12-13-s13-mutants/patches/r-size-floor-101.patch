@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -104,7 +104,7 @@
+ // a file that is half there, and a file that is not a font at all.
+ std::string whyNotAFont(const std::vector<char>& bytes) {
+     const uint64_t size = bytes.size();
+-    if (size <= 100) return "it is too short to be a font";
++    if (size <= 101) return "it is too short to be a font";
+     if (size > 0x7FFFFFFFull) return "it is too large to be a font";
+ 
+     uint64_t start = 0;   // where the font whose tables are used begins: 0, or the first font of a collection

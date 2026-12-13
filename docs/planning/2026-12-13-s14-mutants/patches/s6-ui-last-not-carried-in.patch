@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -444,7 +444,7 @@
+         UICanvas::UIPointer effective = pointer;
+         effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
+ 
+-        const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false, slider.lastPointer };
++        const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false };
+         const UICanvas::UISliderState state = UICanvas::UpdateSlider(
+             previous, UICanvas::UISliderRange{slider.minValue, slider.maxValue, slider.step, slider.horizontal}, rect, effective);
+         slider.hovered = state.hovered;

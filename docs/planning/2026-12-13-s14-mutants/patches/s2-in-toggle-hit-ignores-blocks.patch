@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -145,7 +145,7 @@
+                                     toggle.size, gameRect, scale);
+         if (UICanvas::Contains(rect, pointer.position) &&
+             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
+-            topmost.consider(DrawPosition{layerOf(registry, entity), kToggleType, at}, entity, toggle.blocksGame);
++            topmost.consider(DrawPosition{layerOf(registry, entity), kToggleType, at}, entity, true);
+         }
+     }
+ 

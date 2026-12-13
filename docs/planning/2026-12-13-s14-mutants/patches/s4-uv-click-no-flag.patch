@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -328,7 +328,6 @@
+         if (auto* button = registry.try_get<UIButtonComponent>(result.activated)) {
+             // Exactly what a pointer's release leaves: the frame's flag and the latch a tick reads (BeginTickClicks), so ClicksThisTick, a recording and a script's
+             // wasClicked all see an accept as they see a click.
+-            button->clicked = true;
+             button->clickPending = true;
+         } else {
+             ActivateToggle(registry, result.activated);

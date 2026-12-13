@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1008,7 +1008,7 @@
+     uint64_t widgetLevels = 0;
+     for (size_t i = 0; i < pending.size(); ++i) {
+         const uint64_t until = i + 1 < pending.size() ? pending[i + 1].index : declaredTicks;
+-        widgetLevels += pending[i].widgetCount * (until - pending[i].index);
++        widgetLevels += pending[i].widgetCount * until;
+     }
+     if (widgetLevels > maxWidgetLevels) {
+         return fail(lineNumber, "the widgets this file names are carried into " + std::to_string(widgetLevels) + " (widget, tick) levels, which is more than the " +

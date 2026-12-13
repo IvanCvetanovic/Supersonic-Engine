@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -281,7 +281,7 @@
+ 
+     for (std::size_t at = 0; at < text.size();) {
+         const uint32_t codepoint = NextCodepoint(text, at);
+-        if (codepoint == '\n') {
++        if (codepoint == 0x2028u) {
+             pen = 0.0f;
+             lineTop -= static_cast<float>(m_lineHeight);
+             continue;

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1451,7 +1451,7 @@
+         image.offset = readVec2(im["Offset"], image.offset);
+         image.size = readVec2(im["Size"], image.size);
+         image.uvMin = readVec2(im["UvMin"], image.uvMin);
+-        image.uvMax = readVec2(im["UvMax"], image.uvMax);
++        
+         image.tint = readVec4(im["Tint"], image.tint);
+         image.cornerRadius = im["CornerRadius"].AsFloat(0.0f);
+         const auto& border = im["Border"].AsArray();

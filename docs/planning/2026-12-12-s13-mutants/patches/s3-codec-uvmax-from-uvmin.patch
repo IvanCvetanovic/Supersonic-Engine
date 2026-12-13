@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -719,7 +719,7 @@
+         out << indent << "  \"Offset\": [" << jsonSafe(image->offset.x, "UIImage") << ", " << jsonSafe(image->offset.y, "UIImage") << "],\n";
+         out << indent << "  \"Size\": [" << jsonSafe(image->size.x, "UIImage") << ", " << jsonSafe(image->size.y, "UIImage") << "],\n";
+         out << indent << "  \"UvMin\": [" << jsonSafe(image->uvMin.x, "UIImage") << ", " << jsonSafe(image->uvMin.y, "UIImage") << "],\n";
+-        out << indent << "  \"UvMax\": [" << jsonSafe(image->uvMax.x, "UIImage") << ", " << jsonSafe(image->uvMax.y, "UIImage") << "],\n";
++        out << indent << "  \"UvMax\": [" << jsonSafe(image->uvMin.x, "UIImage") << ", " << jsonSafe(image->uvMin.y, "UIImage") << "],\n";
+         out << indent << "  \"Tint\": [" << jsonSafe(image->tint.x, "UIImage") << ", " << jsonSafe(image->tint.y, "UIImage") << ", " << jsonSafe(image->tint.z, "UIImage") << ", " << jsonSafe(image->tint.w, "UIImage") << "],\n";
+         out << indent << "  \"CornerRadius\": " << jsonSafe(image->cornerRadius, "UIImage") << ",\n";
+         out << indent << "  \"Border\": [" << jsonSafe(image->border.left, "UIImage") << ", " << jsonSafe(image->border.top, "UIImage") << ", " << jsonSafe(image->border.right, "UIImage") << ", " << jsonSafe(image->border.bottom, "UIImage") << "],\n";

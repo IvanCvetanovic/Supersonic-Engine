@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1525,7 +1525,7 @@
+         Input::SetTextCaptureActive(UIInput::AnyTextFieldFocused(m_registry));
+         // The same assignment every frame for the focus navigation (S14, stage 4): the game's keys and pad buttons are the navigation's while its ring shows. Read from the
+         // state the PREVIOUS frame's UI pass left, so the press that first shows the ring is also the game's (Input::SetNavigationCaptureActive).
+-        Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));
++        Input::SetNavigationCaptureActive(false);
+         InputPolling::ApplyCursorMode(*m_window);
+ 
+ #if SUPERSONIC_WINDOW_GLFW

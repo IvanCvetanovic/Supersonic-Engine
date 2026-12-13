@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -94,7 +94,6 @@
+     if (found == all.end()) order().push_back(name);
+     Face& face = all[name];
+     face.files = files;
+-    face.font = nullptr;
+     face.queued = true;
+     ++g_generation;
+     return true;

@@ -328,6 +328,48 @@ static void testAWindowedGameGetsTheManifestItAlwaysDid() {
     CHECK_MSG(text == expected, "a windowed game's manifest is unchanged: " + text);
 }
 
+static void testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules() {
+    // The "Fonts" key of game.manifest (S13): written only when set, so every manifest written before it serialises byte for byte as it did.
+    GameManifest plain;
+    plain.isGame = true;
+    plain.title = "Plain";
+    const std::string plainText = GameRuntime::Serialize(plain);
+    CHECK_MSG(plainText == "{\n"
+                           "  \"Game\": true,\n"
+                           "  \"Title\": \"Plain\",\n"
+                           "  \"StartupScene\": \"assets/scenes/MainScene.scene\"\n"
+                           "}\n",
+              "a manifest with no font table is the one it always was: " + plainText);
+    CHECK_MSG(GameRuntime::Parse(plainText).fontTable.empty(), "and reads back with none");
+
+    GameManifest shipped = plain;
+    shipped.fontTable = "assets/fonts/ui \"body\".json";
+    const std::string shippedText = GameRuntime::Serialize(shipped);
+    CHECK_MSG(shippedText.find("\"Fonts\": \"assets/fonts/ui \\\"body\\\".json\"") != std::string::npos, "a table is written under \"Fonts\", escaped: " + shippedText);
+    CHECK_MSG(GameRuntime::Parse(shippedText).fontTable == shipped.fontTable, "and read back as it was");
+    GameManifest unrelated = GameRuntime::Parse("{\"Game\": true, \"Fonts\": 7}");
+    CHECK_MSG(unrelated.fontTable.empty(), "a key of the wrong type is no table, not a crash");
+
+    // Which table a run loads: the first of --fonts, the manifest's key (beside the executable first), assets/fonts/fonts.json when it is there.
+    const auto there = [](std::vector<std::string> files) {
+        return std::function<bool(const std::string&)>([files](const std::string& path) { return std::find(files.begin(), files.end(), path) != files.end(); });
+    };
+    GameManifest none;
+    CHECK_MSG(GameRuntime::ResolveFontTable(none, "", "", there({})).empty(), "no flag, no key and no convention file is no table");
+    CHECK_MSG(GameRuntime::ResolveFontTable(none, "", "", there({"assets/fonts/fonts.json"})) == "assets/fonts/fonts.json", "the convention is used when the file is there");
+    GameManifest keyed;
+    keyed.fontTable = "ui/fonts.json";
+    CHECK_MSG(GameRuntime::ResolveFontTable(keyed, "", "", there({"assets/fonts/fonts.json", "ui/fonts.json"})) == "ui/fonts.json", "the manifest's key beats the convention");
+    CHECK_MSG(GameRuntime::ResolveFontTable(keyed, "", "game", there({"game/ui/fonts.json", "ui/fonts.json"})) == "game/ui/fonts.json", "and is looked for in the game's folder first");
+    CHECK_MSG(GameRuntime::ResolveFontTable(keyed, "", "game", there({"ui/fonts.json"})) == "ui/fonts.json", "then as written");
+    CHECK_MSG(GameRuntime::ResolveFontTable(keyed, "", "game", there({"assets/fonts/fonts.json"})) == "ui/fonts.json",
+              "a key whose file is nowhere is still the answer (the load names it), and the convention does not quietly stand in for a typo");
+    CHECK_MSG(GameRuntime::ResolveFontTable(keyed, "once.json", "game", there({"game/ui/fonts.json", "assets/fonts/fonts.json"})) == "once.json",
+              "--fonts beats both, and is used as given even when it is not there");
+    CHECK_MSG(GameRuntime::ResolveFontTable(keyed, "", "game", nullptr) == "ui/fonts.json", "with no way to ask whether a file is there the manifest's key is used as written");
+    CHECK_MSG(GameRuntime::ResolveFontTable(none, "", "game", nullptr).empty(), "and the convention is not guessed at");
+}
+
 static void testTheWindowedFlagBeatsTheFullscreenFlagWhichBeatsTheManifest() {
     GameManifest windowed;
     windowed.isGame = true;
@@ -4372,6 +4414,7 @@ static void runTests() {
     testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController();
     testTheFrameLimitStartsAsTheRulesSayAndAGameCannotSlowACapture();
     testHidingAConfinedPointerLeavesItAlone();
+    testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
 
@@ -4384,4 +4427,5 @@ static void runTests() {
     testTheEnginesOwnBuildNamesNoRoot();
 }
 
-TEST_MAIN("test_gameruntime", 404)
+// The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_gameruntime", 4079)

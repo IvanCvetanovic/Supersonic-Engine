@@ -1,0 +1,12 @@
+# set2 src/core/ScriptEngine.cpp lines 0-0: 11 candidate statements; suites test_scriptabi,test_scripts,test_uiinput,test_events,test_simdriver
+set2:519	KILLED	test_scriptabi	if (entity == entt::null) return 0; | exit 139 | 109s
+set2:538	KILLED	test_scriptabi	if (entity == entt::null) return 0.0f; | exit 139 | 9s
+set2:547	SURVIVED		if (entity == entt::null) return; |  | 9s
+set2:556	KILLED	test_scriptabi	if (entity == entt::null) return 0; | exit 139 | 8s
+set2:568	KILLED	test_scriptabi	if (entity == entt::null) return; | exit 139 | 9s
+set2:580	KILLED	test_scriptabi	if (!registry) return; | exit 139 | 9s
+set2:585	SURVIVED		return; |  | 9s
+set2:589	SURVIVED		if (entity == entt::null) return; |  | 8s
+set2:602	KILLED	test_scriptabi	if (!registry) return; | exit 139 | 8s
+set2:613	KILLED	test_scriptabi	if (!registry) return 1.0f; | exit 139 | 8s
+set2:623	KILLED	test_scriptabi	if (!registry) return; | exit 139 | 9s

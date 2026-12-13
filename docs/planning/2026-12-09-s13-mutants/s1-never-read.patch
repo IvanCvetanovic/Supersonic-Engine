@@ -1,0 +1,12 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index cfca8f9..711fa1a 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1319,7 +1319,6 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+                    : alignWord == "Right" ? UITextComponent::Align::Right
+                                           : UITextComponent::Align::Center;
+         // Absent is screen-space, which is what every scene written before the key existed was loaded as.
+-        text.worldSpace = t["WorldSpace"].AsBool(false);
+         text.shadow = t["Shadow"].AsBool(true);
+         text.visible = t["Visible"].AsBool(true);
+     }

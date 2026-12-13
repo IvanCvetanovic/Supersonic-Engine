@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -743,7 +743,7 @@
+                 glm::vec4 textColor = button.textColor;
+                 if (!button.enabled) textColor.a *= 0.45f;
+ 
+-                draw->AddText(face, size, origin, toColor(textColor), button.label.c_str());
++                draw->AddText(font, size, origin, toColor(textColor), button.label.c_str());
+             }
+         }
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -811,7 +811,7 @@
+                         start = comma == std::string::npos ? value.size() + 1 : comma + 1;
+ 
+                         const size_t equals = piece.find('=');
+-                        if (equals == std::string::npos || equals == 0 || equals + 1 == piece.size()) {
++                        if (equals == std::string::npos || equals == 0) {
+                             return fail(lineNumber, "'" + piece + "' is not a widget value");
+                         }
+                         const std::string who = piece.substr(0, equals);

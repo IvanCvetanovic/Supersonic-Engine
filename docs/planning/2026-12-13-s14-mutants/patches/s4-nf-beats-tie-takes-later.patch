@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -664,7 +664,7 @@
+     bool beats(float otherCost, float otherAside) const {
+         if (entity == entt::null) return true;
+         if (otherCost != cost) return otherCost < cost;
+-        return otherAside < aside;
++        return otherAside <= aside;
+     }
+ };
+ 

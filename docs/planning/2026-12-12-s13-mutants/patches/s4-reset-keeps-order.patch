@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -274,7 +274,6 @@
+ 
+ void Reset() {
+     faces().clear();
+-    order().clear();
+     tablePath().clear();
+     reported().clear();
+     builtInto() = nullptr;   // (the hook on a live context stays: it is cleared when that context goes)

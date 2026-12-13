@@ -103,6 +103,17 @@ namespace Touch {
 constexpr int kMaxContacts = 8;
 } // namespace Touch
 
+// The six named actions focus navigation reads (S14, stage 4). Registered by Input::EnsureNavigationBindings the first time a game turns navigation on, so S12's rebinding
+// and deadzone apply to them like any other action, and exempt from the capture veto below.
+namespace NavAction {
+inline constexpr const char* Up = "UIUp";
+inline constexpr const char* Down = "UIDown";
+inline constexpr const char* Left = "UILeft";
+inline constexpr const char* Right = "UIRight";
+inline constexpr const char* Accept = "UIAccept";
+inline constexpr const char* Cancel = "UICancel";
+} // namespace NavAction
+
 // One finger, as the device reports it.
 //
 // No phase here, deliberately. This is a snapshot of what is touching the
@@ -510,6 +521,25 @@ public:
     // empty it, and while nothing is ticking nothing is.
     static void DiscardPendingTickInput();
 
+    // One toggle or slider as a tick was handed it (S14, stage 3). Declared before TickInput, which holds a list of them.
+    struct UiValue {
+        // The widget's key, as a click's: its stable id, or UIInput::kIndexKeyFlag plus its index (UIInput::ClickKeyOf). A toggle and a slider on one entity share a key,
+        // and `slider` tells them apart.
+        uint64_t key{0};
+        // A toggle: 1 when checked, 0 when not. A slider: the float's bits, never a decimal and never snapped (a replay hands the exact value back).
+        uint32_t bits{0};
+        // The EDGE: the value changed since the tick before, on a frame that was heard by exactly this tick (UIToggleComponent::changedThisTick). It is NOT "bits differs from the
+        // last tick's": a value moved away and back between two ticks changed, and a value moved while nothing ticked did not change on any tick.
+        bool changed{false};
+        // True for a slider, false for a toggle.
+        bool slider{false};
+
+        bool operator==(const UiValue& other) const {
+            return key == other.key && bits == other.bits && changed == other.changed && slider == other.slider;
+        }
+        bool operator!=(const UiValue& other) const { return !(*this == other); }
+    };
+
     // --- One tick's input, as a value ---------------------------------------
     //
     // Everything above answers a question about global state that only exists
@@ -618,6 +648,12 @@ public:
         // changes. Last, and 0 by default, so a TickInput built by hand and assigned field by field
         // still compiles and means no pad.
         uint32_t padMask{0};
+        // A toggle's or a slider's VALUE as this tick was handed it, and whether it CHANGED on this tick (S14, stage 3). Plain integers for the reason `clicked` is: this file
+        // knows nothing of the registry. UIInput fills the list (ValuesThisTick) and reads it back (BeginReplayedTickValues).
+        //
+        // One entry per toggle and per slider the world has, every tick - a LEVEL, as `down` is - so a recording that holds none has none and the file is the one it always was.
+        // CANONICAL ORDER, which the file's reader produces and operator== relies on: toggles first, then sliders, each by ascending key.
+        std::vector<UiValue> uiValues;
 
         bool operator==(const TickInput& other) const;
         bool operator!=(const TickInput& other) const { return !(*this == other); }
@@ -803,6 +839,22 @@ public:
     // field itself has to read Backspace through something.
     static void SetTextCaptureActive(bool active);
     static bool TextCaptureActive();
+
+    // Focus navigation holds the game's input (S14, stage 4).
+    //
+    // Raised by the frame owner while the focus ring is visible and UINavigationSettings::captureGameInput is set, so that the arrow keys and D-pad that move
+    // focus do not also move the player. While raised, the KEY sources and the PAD BUTTONS of every action but the six NavAction ones, and the keyboard part of every
+    // axis, contribute nothing. Not vetoed: the mouse buttons, the sticks (a pad axis), and the six navigation actions themselves. The tick reads what these answer,
+    // and the tick's input is what a recording keeps, so a replay is unaffected. It is a frame-level flag set once per frame like the text capture, never recorded.
+    // The press that REVEALS the ring is read before the flag goes up, so the game also hears that one press.
+    static void SetNavigationCaptureActive(bool active);
+    static bool NavigationCaptureActive();
+    // Whether `action` is one of the six NavAction names.
+    static bool IsNavigationAction(const std::string& action);
+    // Binds the six navigation actions that are not bound yet and leaves any that are (a game that rebound UIAccept keeps its binding): UIUp Key::Up and Pad::DpadUp,
+    // UIDown Key::Down and Pad::DpadDown, UILeft Key::Left and Pad::DpadLeft, UIRight Key::Right and Pad::DpadRight, UIAccept Key::Enter and Pad::A, UICancel
+    // Key::Escape and Pad::B.
+    static void EnsureNavigationBindings();
 
     // ---- Contacts ---------------------------------------------------------
     //

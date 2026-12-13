@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -823,7 +823,7 @@
+                         const int kind = who[0] == 's' ? 1 : 0;
+                         uint64_t key = 0;
+                         if (!parseIndex(who.substr(1), key) ||
+-                            !(isIndexKey(key) || (key != 0 && key <= EntityIds::kMax))) {
++                            !(isIndexKey(key) || (key != 0))) {
+                             return fail(lineNumber, "'" + who.substr(1) + "' is neither an entity id nor a button index key");
+                         }
+                         const WidgetName name{kind, key};

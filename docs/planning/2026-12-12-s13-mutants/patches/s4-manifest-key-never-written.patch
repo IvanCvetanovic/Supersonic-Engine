@@ -1,0 +1,11 @@
+--- a/src/core/GameRuntime.cpp
++++ b/src/core/GameRuntime.cpp
+@@ -95,7 +95,7 @@
+     }
+ 
+     // The same: only a game that ships a font table somewhere other than the convention says so.
+-    if (!manifest.fontTable.empty()) {
++    if (false) {
+         out << ",\n  \"Fonts\": \"" << Json::Escape(manifest.fontTable) << "\"";
+     }
+ 

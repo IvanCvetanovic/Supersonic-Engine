@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -923,7 +923,7 @@
+         // The fill, from the minimum end to the handle's centre. A picture is CROPPED to the filled part rather than squashed into it, so art on a fill is not
+         // stretched thinner as the value falls: the fraction of the track the fill covers is the fraction of the picture it shows (a vertical one from its bottom).
+         const float fillLength = slider.horizontal ? parts.fill.size().x : parts.fill.size().y;
+-        if (fillLength >= 1.0f) {
++        if (fillLength >= -1.0f) {
+             const float trackLength = slider.horizontal ? parts.track.size().x : parts.track.size().y;
+             const float part = trackLength > 0.0f ? std::min(1.0f, fillLength / trackLength) : 0.0f;
+             glm::vec2 uvMin(0.0f);

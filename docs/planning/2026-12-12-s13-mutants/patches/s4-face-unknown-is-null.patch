@@ -1,0 +1,12 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -62,7 +62,8 @@
+ // answers at once without looking anything up, so a scene that names no font draws and measures with exactly the font it always did.
+ ImFont* faceOr(const std::string& name, ImFont* fallback) {
+     ImFont* named = UIFonts::Resolve(name);
+-    return named != nullptr ? named : fallback;
++    (void)fallback;
++    return named;
+ }
+ 
+ // The rectangle the layout pass assigned, or the one the element places for

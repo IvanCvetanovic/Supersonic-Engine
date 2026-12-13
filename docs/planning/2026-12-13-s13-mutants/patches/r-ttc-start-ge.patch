@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -116,7 +116,7 @@
+         if (count == 0) return "it is a collection that holds no font";
+         if (12 + 4ull * count > size) return "its list of fonts runs past the end of the file";
+         start = be32(bytes, 12);
+-        if (start + 12 > size) return "its first font starts past the end of the file";
++        if (start + 12 >= size) return "its first font starts past the end of the file";
+         if (!isSfntTag(be32(bytes, start))) return "its first font does not start like a font";
+     } else if (!isSfntTag(tag)) {
+         return "it does not start like a font";

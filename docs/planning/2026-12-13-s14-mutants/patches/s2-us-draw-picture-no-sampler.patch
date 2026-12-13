@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -123,8 +123,6 @@
+ 
+     const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+     const bool crisp = info.nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
+-    if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
+-
+     UICanvas::UIPatch patches[9];
+     const int sliced = border.any() ? UICanvas::SliceNine(rect, size, border.left, border.top, border.right, border.bottom, scale, patches) : 0;
+     if (sliced > 0) {

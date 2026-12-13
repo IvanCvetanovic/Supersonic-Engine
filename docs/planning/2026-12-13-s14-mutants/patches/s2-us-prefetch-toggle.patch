@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -1099,8 +1099,6 @@
+         ask(skin.focused);
+     }
+     for (const auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+-        ask(toggle.onImage);
+-        ask(toggle.offImage);
+     }
+     for (const auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+         ask(slider.trackImage);

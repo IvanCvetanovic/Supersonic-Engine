@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -232,7 +232,7 @@
+     for (int taken = 0; taken < continuations; ++taken) {
+         if (index >= size) return kReplacement; // cut off: what was read is ONE replacement
+         const unsigned char next = byteAt(index);
+-        if (next < low || next > high) return kReplacement; // not consumed: it starts the next character
++        if (next < low || next > high) { ++index; return kReplacement; }
+         codepoint = (codepoint << 6) | (next & 0x3Fu);
+         ++index;
+         low = 0x80;

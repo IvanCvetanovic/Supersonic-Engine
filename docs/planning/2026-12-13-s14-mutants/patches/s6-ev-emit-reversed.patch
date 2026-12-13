@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -817,7 +817,7 @@
+         if (a.slider != b.slider) return !a.slider;
+         return a.key < b.key;
+     });
+-    for (const Changed& one : changed) EventQueue::Emit(registry, one.event);
++    for (auto it = changed.rbegin(); it != changed.rend(); ++it) EventQueue::Emit(registry, it->event);
+ }
+ 
+ void DiscardPendingClicks(entt::registry& registry) {

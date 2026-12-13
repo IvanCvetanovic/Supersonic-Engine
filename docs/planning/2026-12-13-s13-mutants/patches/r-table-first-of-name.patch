@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -139,7 +139,7 @@
+         if (offset + length > size) return "the '" + name + "' table runs past the end of the file";
+         Table* wanted = name == "cmap" ? &cmap : name == "head" ? &head : name == "hhea" ? &hhea : name == "hmtx" ? &hmtx : name == "maxp" ? &maxp
+                         : name == "glyf" ? &glyf : name == "loca" ? &loca : name == "CFF " ? &cff : nullptr;
+-        if (wanted != nullptr && !wanted->found) *wanted = Table{true, offset, length};   // the first of a name, as stb_truetype finds it
++        if (wanted != nullptr) *wanted = Table{true, offset, length};   // the first of a name, as stb_truetype finds it
+     }
+ 
+     if (!cmap.found) return "it has no 'cmap' table";

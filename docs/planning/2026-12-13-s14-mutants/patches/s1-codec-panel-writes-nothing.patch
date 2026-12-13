@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -683,7 +683,7 @@
+         out << indent << "  \"FillHeight\": " << (panel->fillHeight ? "true" : "false") << ",\n";
+         out << indent << "  \"ClipsChildren\": "
+              << (panel->clipsChildren ? "true" : "false") << ",\n";
+-        if (panel->blocksGame) out << indent << "  \"BlocksGame\": true,\n";   // S14: a panel is decoration unless it asks to be a lid, so only true is written
++   // S14: a panel is decoration unless it asks to be a lid, so only true is written
+         out << indent << "  \"Visible\": " << (panel->visible ? "true" : "false") << "\n";
+         out << indent << "},\n";
+     }

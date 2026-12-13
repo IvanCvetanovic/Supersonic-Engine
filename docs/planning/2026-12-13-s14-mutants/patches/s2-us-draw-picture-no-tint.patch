@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -133,7 +133,7 @@
+                            toColor(tint));
+         }
+     } else {
+-        draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(rect.min), toVec(rect.max), toVec(uvMin), toVec(uvMax), toColor(tint));
++        draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(rect.min), toVec(rect.max), toVec(uvMin), toVec(uvMax), toColor(glm::vec4(1.0f)));
+     }
+     if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
+     return true;

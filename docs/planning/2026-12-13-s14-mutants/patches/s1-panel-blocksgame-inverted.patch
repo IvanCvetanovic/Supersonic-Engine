@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -115,7 +115,7 @@
+             gameRect, panel.fillWidth, panel.fillHeight);
+         if (UICanvas::Contains(rect, pointer.position) &&
+             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
+-            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at}, entity, panel.blocksGame);
++            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at}, entity, !panel.blocksGame);
+         }
+     }
+ 

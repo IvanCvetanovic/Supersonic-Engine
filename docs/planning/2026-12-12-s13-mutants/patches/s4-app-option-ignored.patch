@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -158,7 +158,7 @@
+     // font) and a STARTUP ERROR in a game, naming the file: a shipped game that lost its fonts must not look like one that never had them.
+     {
+         const std::string table = GameRuntime::ResolveFontTable(
+-            m_manifest, m_options.fontTable, AssetRoot().generic_string(),
++            m_manifest, std::string(), AssetRoot().generic_string(),
+             [](const std::string& path) {
+                 std::error_code probe;
+                 return std::filesystem::is_regular_file(path, probe);

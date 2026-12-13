@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -164,7 +164,6 @@
+         hookedContext() = context;
+     }
+     if (builtInto() != context) {
+-        builtInto() = context;
+         for (auto& [name, face] : all) {
+             if (face.font != nullptr || !face.queued) {
+                 face.font = nullptr;

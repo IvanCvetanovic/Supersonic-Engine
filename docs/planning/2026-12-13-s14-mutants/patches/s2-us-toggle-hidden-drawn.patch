@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -855,7 +855,7 @@
+ 
+     // Toggles and sliders (S14), after the buttons and before the fields: the order UIInput ranks them in, so the one drawn on top is the one the pointer reaches.
+     for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+-        if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
++        if (stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+         if (layerOf(registry, entity) != layer) continue;
+         const ClipScope clip(draw, stacked, entity);
+ 

@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -410,7 +410,6 @@
+                     ++it;
+                     continue;
+                 }
+-                entries[it->first] = widgetEntryPrefix(it->first) + "-";
+                 it = previousWidgets.erase(it);
+             }
+             if (!entries.empty()) {

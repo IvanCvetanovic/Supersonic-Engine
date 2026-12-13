@@ -620,6 +620,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Anchor\": " << static_cast<int>(text->anchor) << ",\n";
         out << indent << "  \"Offset\": [" << text->offset.x << ", " << text->offset.y << "],\n";
         out << indent << "  \"FontSize\": " << text->fontSize << ",\n";
+        // Only when named, so a scene whose labels name no face saves again byte for byte (S13, core/UIFonts.hpp).
+        if (!text->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(text->font) << "\",\n";
         out << indent << "  \"Color\": [" << text->color.x << ", " << text->color.y << ", "
              << text->color.z << ", " << text->color.w << "],\n";
         out << indent << "  \"WrapWidth\": " << text->wrapWidth << ",\n";
@@ -628,6 +630,11 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (text->align != UITextComponent::Align::Center) {
             out << indent << "  \"Align\": \""
                 << (text->align == UITextComponent::Align::Left ? "Left" : "Right") << "\",\n";
+        }
+        // Only when set, so a screen-space label saves byte for byte as it did. It was never written at all (S13): every save, load, undo step and
+        // Play/Stop turned a world-space label into a screen-space one.
+        if (text->worldSpace) {
+            out << indent << "  \"WorldSpace\": true,\n";
         }
         out << indent << "  \"Shadow\": " << (text->shadow ? "true" : "false") << ",\n";
         out << indent << "  \"Visible\": " << (text->visible ? "true" : "false") << "\n";
@@ -650,6 +657,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Offset\": [" << button->offset.x << ", " << button->offset.y << "],\n";
         out << indent << "  \"Size\": [" << button->size.x << ", " << button->size.y << "],\n";
         out << indent << "  \"FontSize\": " << button->fontSize << ",\n";
+        if (!button->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(button->font) << "\",\n";
         out << indent << "  \"CornerRadius\": " << button->cornerRadius << ",\n";
         out << indent << "  \"Color\": [" << button->color.x << ", " << button->color.y << ", "
              << button->color.z << ", " << button->color.w << "],\n";
@@ -662,6 +670,23 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"TextColor\": [" << button->textColor.x << ", " << button->textColor.y << ", "
              << button->textColor.z << ", " << button->textColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (button->enabled ? "true" : "false") << ",\n";
+        if (!button->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14: written only when it is not the default, so a scene that never mentions it saves byte for byte
+        if (button->skin.any()) {
+            // S14: one "Skin" object, only when something in it is set, so a scene whose buttons are colour fills saves byte for byte. Each picture is an asset reference
+            // (the path, and the file's identity beside it); an empty one is left out. Border and TextureSize are always written inside it, as the UIImage's are.
+            const UIStateSkin& skin = button->skin;
+            const std::string inner = indent + "  ";
+            out << indent << "  \"Skin\": {\n";
+            if (!skin.normal.empty())   writeAssetRef(out, inner, "Normal", skin.normal, ",\n");
+            if (!skin.hover.empty())    writeAssetRef(out, inner, "Hover", skin.hover, ",\n");
+            if (!skin.pressed.empty())  writeAssetRef(out, inner, "Pressed", skin.pressed, ",\n");
+            if (!skin.disabled.empty()) writeAssetRef(out, inner, "Disabled", skin.disabled, ",\n");
+            if (!skin.focused.empty())  writeAssetRef(out, inner, "Focused", skin.focused, ",\n");
+            out << inner << "  \"Border\": [" << jsonSafe(skin.border.left, "UIButton.skin") << ", " << jsonSafe(skin.border.top, "UIButton.skin") << ", "
+                << jsonSafe(skin.border.right, "UIButton.skin") << ", " << jsonSafe(skin.border.bottom, "UIButton.skin") << "],\n";
+            out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]\n";
+            out << indent << "  },\n";
+        }
         out << indent << "  \"Visible\": " << (button->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -681,6 +706,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Offset\": [" << field->offset.x << ", " << field->offset.y << "],\n";
         out << indent << "  \"Size\": [" << field->size.x << ", " << field->size.y << "],\n";
         out << indent << "  \"FontSize\": " << field->fontSize << ",\n";
+        if (!field->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(field->font) << "\",\n";
         out << indent << "  \"CornerRadius\": " << field->cornerRadius << ",\n";
         out << indent << "  \"MaxLength\": " << field->maxLength << ",\n";
         out << indent << "  \"Color\": [" << field->color.x << ", " << field->color.y << ", "
@@ -698,7 +724,57 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
              << field->placeholderColor.y << ", " << field->placeholderColor.z << ", "
              << field->placeholderColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (field->enabled ? "true" : "false") << ",\n";
+        if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
+    // S14: a toggle and a slider. Written: everything authored. Never written: hovered, pressed and the change latch (changedPending, changedThisTick), for the reasons a
+    // button's press flags are not. A slider's `value` and a toggle's `checked` are the authored answer and are kept. Optional keys are written only when they are not the
+    // default (Group, Font, BlocksGame, the pictures), so a scene that uses none of them reads as short as it can.
+    if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
+        out << indent << "\"UIToggle\": {\n";
+        out << indent << "  \"Label\": \"" << Json::Escape(toggle->label) << "\",\n";
+        out << indent << "  \"Anchor\": " << static_cast<int>(toggle->anchor) << ",\n";
+        out << indent << "  \"Offset\": [" << jsonSafe(toggle->offset.x, "UIToggle") << ", " << jsonSafe(toggle->offset.y, "UIToggle") << "],\n";
+        out << indent << "  \"Size\": [" << jsonSafe(toggle->size.x, "UIToggle") << ", " << jsonSafe(toggle->size.y, "UIToggle") << "],\n";
+        out << indent << "  \"FontSize\": " << jsonSafe(toggle->fontSize, "UIToggle") << ",\n";
+        if (!toggle->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(toggle->font) << "\",\n";
+        out << indent << "  \"Checked\": " << (toggle->checked ? "true" : "false") << ",\n";
+        if (toggle->group != 0) out << indent << "  \"Group\": " << toggle->group << ",\n";
+        out << indent << "  \"BoxColor\": [" << jsonSafe(toggle->boxColor.x, "UIToggle") << ", " << jsonSafe(toggle->boxColor.y, "UIToggle") << ", " << jsonSafe(toggle->boxColor.z, "UIToggle") << ", " << jsonSafe(toggle->boxColor.w, "UIToggle") << "],\n";
+        out << indent << "  \"HoverColor\": [" << jsonSafe(toggle->hoverColor.x, "UIToggle") << ", " << jsonSafe(toggle->hoverColor.y, "UIToggle") << ", " << jsonSafe(toggle->hoverColor.z, "UIToggle") << ", " << jsonSafe(toggle->hoverColor.w, "UIToggle") << "],\n";
+        out << indent << "  \"PressColor\": [" << jsonSafe(toggle->pressColor.x, "UIToggle") << ", " << jsonSafe(toggle->pressColor.y, "UIToggle") << ", " << jsonSafe(toggle->pressColor.z, "UIToggle") << ", " << jsonSafe(toggle->pressColor.w, "UIToggle") << "],\n";
+        out << indent << "  \"CheckColor\": [" << jsonSafe(toggle->checkColor.x, "UIToggle") << ", " << jsonSafe(toggle->checkColor.y, "UIToggle") << ", " << jsonSafe(toggle->checkColor.z, "UIToggle") << ", " << jsonSafe(toggle->checkColor.w, "UIToggle") << "],\n";
+        out << indent << "  \"TextColor\": [" << jsonSafe(toggle->textColor.x, "UIToggle") << ", " << jsonSafe(toggle->textColor.y, "UIToggle") << ", " << jsonSafe(toggle->textColor.z, "UIToggle") << ", " << jsonSafe(toggle->textColor.w, "UIToggle") << "],\n";
+        if (!toggle->onImage.empty())  writeAssetRef(out, indent, "OnImage", toggle->onImage, ",\n");
+        if (!toggle->offImage.empty()) writeAssetRef(out, indent, "OffImage", toggle->offImage, ",\n");
+        out << indent << "  \"Enabled\": " << (toggle->enabled ? "true" : "false") << ",\n";
+        if (!toggle->blocksGame) out << indent << "  \"BlocksGame\": false,\n";
+        out << indent << "  \"Visible\": " << (toggle->visible ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
+    if (const auto* slider = registry.try_get<UISliderComponent>(entity)) {
+        out << indent << "\"UISlider\": {\n";
+        out << indent << "  \"Value\": " << jsonSafe(slider->value, "UISlider") << ",\n";
+        out << indent << "  \"Min\": " << jsonSafe(slider->minValue, "UISlider") << ",\n";
+        out << indent << "  \"Max\": " << jsonSafe(slider->maxValue, "UISlider") << ",\n";
+        out << indent << "  \"Step\": " << jsonSafe(slider->step, "UISlider") << ",\n";
+        out << indent << "  \"Horizontal\": " << (slider->horizontal ? "true" : "false") << ",\n";
+        out << indent << "  \"Anchor\": " << static_cast<int>(slider->anchor) << ",\n";
+        out << indent << "  \"Offset\": [" << jsonSafe(slider->offset.x, "UISlider") << ", " << jsonSafe(slider->offset.y, "UISlider") << "],\n";
+        out << indent << "  \"Size\": [" << jsonSafe(slider->size.x, "UISlider") << ", " << jsonSafe(slider->size.y, "UISlider") << "],\n";
+        out << indent << "  \"TrackColor\": [" << jsonSafe(slider->trackColor.x, "UISlider") << ", " << jsonSafe(slider->trackColor.y, "UISlider") << ", " << jsonSafe(slider->trackColor.z, "UISlider") << ", " << jsonSafe(slider->trackColor.w, "UISlider") << "],\n";
+        out << indent << "  \"FillColor\": [" << jsonSafe(slider->fillColor.x, "UISlider") << ", " << jsonSafe(slider->fillColor.y, "UISlider") << ", " << jsonSafe(slider->fillColor.z, "UISlider") << ", " << jsonSafe(slider->fillColor.w, "UISlider") << "],\n";
+        out << indent << "  \"HandleColor\": [" << jsonSafe(slider->handleColor.x, "UISlider") << ", " << jsonSafe(slider->handleColor.y, "UISlider") << ", " << jsonSafe(slider->handleColor.z, "UISlider") << ", " << jsonSafe(slider->handleColor.w, "UISlider") << "],\n";
+        out << indent << "  \"HandleHoverColor\": [" << jsonSafe(slider->handleHoverColor.x, "UISlider") << ", " << jsonSafe(slider->handleHoverColor.y, "UISlider") << ", " << jsonSafe(slider->handleHoverColor.z, "UISlider") << ", " << jsonSafe(slider->handleHoverColor.w, "UISlider") << "],\n";
+        if (!slider->trackImage.empty())  writeAssetRef(out, indent, "TrackImage", slider->trackImage, ",\n");
+        if (!slider->fillImage.empty())   writeAssetRef(out, indent, "FillImage", slider->fillImage, ",\n");
+        if (!slider->handleImage.empty()) writeAssetRef(out, indent, "HandleImage", slider->handleImage, ",\n");
+        out << indent << "  \"Enabled\": " << (slider->enabled ? "true" : "false") << ",\n";
+        if (!slider->blocksGame) out << indent << "  \"BlocksGame\": false,\n";
+        out << indent << "  \"Visible\": " << (slider->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
 
@@ -718,6 +794,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"FillHeight\": " << (panel->fillHeight ? "true" : "false") << ",\n";
         out << indent << "  \"ClipsChildren\": "
              << (panel->clipsChildren ? "true" : "false") << ",\n";
+        if (panel->blocksGame) out << indent << "  \"BlocksGame\": true,\n";   // S14: a panel is decoration unless it asks to be a lid, so only true is written
         out << indent << "  \"Visible\": " << (panel->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -746,6 +823,28 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Offset\": [" << stack->offset.x << ", " << stack->offset.y << "],\n";
         out << indent << "  \"Spacing\": " << stack->spacing << ",\n";
         out << indent << "  \"Visible\": " << (stack->visible ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
+    // S13: a picture in the HUD, named by path. The path is an asset reference like a mesh's or a sound's (the path, and the file's identity beside it, so a
+    // scene follows a renamed PNG). Written: everything authored. NEVER written: the `texture` handle (a runtime handle of the UI image store, meaningless in a
+    // file), and a filter (how the file is sampled is its .meta's: two users of one file must not disagree). A zero `textureSize` is the derived case (the
+    // store knows the file's size) and writes no key, so the scene never keeps a number that goes stale when the art is re-exported.
+    if (const auto* image = registry.try_get<UIImageComponent>(entity)) {
+        out << indent << "\"UIImage\": {\n";
+        writeAssetRef(out, indent, "Path", image->path, ",\n");
+        out << indent << "  \"Anchor\": " << static_cast<int>(image->anchor) << ",\n";
+        out << indent << "  \"Offset\": [" << jsonSafe(image->offset.x, "UIImage") << ", " << jsonSafe(image->offset.y, "UIImage") << "],\n";
+        out << indent << "  \"Size\": [" << jsonSafe(image->size.x, "UIImage") << ", " << jsonSafe(image->size.y, "UIImage") << "],\n";
+        out << indent << "  \"UvMin\": [" << jsonSafe(image->uvMin.x, "UIImage") << ", " << jsonSafe(image->uvMin.y, "UIImage") << "],\n";
+        out << indent << "  \"UvMax\": [" << jsonSafe(image->uvMax.x, "UIImage") << ", " << jsonSafe(image->uvMax.y, "UIImage") << "],\n";
+        out << indent << "  \"Tint\": [" << jsonSafe(image->tint.x, "UIImage") << ", " << jsonSafe(image->tint.y, "UIImage") << ", " << jsonSafe(image->tint.z, "UIImage") << ", " << jsonSafe(image->tint.w, "UIImage") << "],\n";
+        out << indent << "  \"CornerRadius\": " << jsonSafe(image->cornerRadius, "UIImage") << ",\n";
+        out << indent << "  \"Border\": [" << jsonSafe(image->border.left, "UIImage") << ", " << jsonSafe(image->border.top, "UIImage") << ", " << jsonSafe(image->border.right, "UIImage") << ", " << jsonSafe(image->border.bottom, "UIImage") << "],\n";
+        if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
+            out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
+        }
+        out << indent << "  \"Visible\": " << (image->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
 
@@ -1353,6 +1452,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         text.anchor = readAnchor(t["Anchor"], text.anchor);
         text.offset = readVec2(t["Offset"], text.offset);
         text.fontSize = t["FontSize"].AsFloat(32.0f);
+        text.font = t["Font"].AsString("");
         text.color = readVec4(t["Color"], text.color);
 
         // Zero for a scene written before wrapping existed, which is the value
@@ -1366,6 +1466,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         text.align = alignWord == "Left"    ? UITextComponent::Align::Left
                    : alignWord == "Right" ? UITextComponent::Align::Right
                                           : UITextComponent::Align::Center;
+        // Absent is screen-space, which is what every scene written before the key existed was loaded as.
+        text.worldSpace = t["WorldSpace"].AsBool(false);
         text.shadow = t["Shadow"].AsBool(true);
         text.visible = t["Visible"].AsBool(true);
     }
@@ -1378,6 +1480,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.offset = readVec2(b["Offset"], button.offset);
         button.size = readVec2(b["Size"], button.size);
         button.fontSize = b["FontSize"].AsFloat(28.0f);
+        button.font = b["Font"].AsString("");
         button.cornerRadius = b["CornerRadius"].AsFloat(10.0f);
         button.color = readVec4(b["Color"], button.color);
         button.hoverColor = readVec4(b["HoverColor"], button.hoverColor);
@@ -1385,6 +1488,23 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.disabledColor = readVec4(b["DisabledColor"], button.disabledColor);
         button.textColor = readVec4(b["TextColor"], button.textColor);
         button.enabled = b["Enabled"].AsBool(true);
+        button.blocksGame = b["BlocksGame"].AsBool(true);
+        if (b.Has("Skin")) {   // S14: absent is no skin, the colour fill every scene before it was drawn with
+            const auto& sk = b["Skin"];
+            button.skin.normal = readAssetRef(sk, "Normal");
+            button.skin.hover = readAssetRef(sk, "Hover");
+            button.skin.pressed = readAssetRef(sk, "Pressed");
+            button.skin.disabled = readAssetRef(sk, "Disabled");
+            button.skin.focused = readAssetRef(sk, "Focused");
+            const auto& border = sk["Border"].AsArray();
+            if (border.size() == 4) {
+                button.skin.border.left = border[0].AsFloat(0.0f);
+                button.skin.border.top = border[1].AsFloat(0.0f);
+                button.skin.border.right = border[2].AsFloat(0.0f);
+                button.skin.border.bottom = border[3].AsFloat(0.0f);
+            }
+            button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));
+        }
         button.visible = b["Visible"].AsBool(true);
     }
 
@@ -1397,6 +1517,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.offset = readVec2(f["Offset"], field.offset);
         field.size = readVec2(f["Size"], field.size);
         field.fontSize = f["FontSize"].AsFloat(26.0f);
+        field.font = f["Font"].AsString("");
         field.cornerRadius = f["CornerRadius"].AsFloat(8.0f);
         field.maxLength = asI32(f["MaxLength"].AsFloat(24.0f));
         field.color = readVec4(f["Color"], field.color);
@@ -1406,12 +1527,60 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.textColor = readVec4(f["TextColor"], field.textColor);
         field.placeholderColor = readVec4(f["PlaceholderColor"], field.placeholderColor);
         field.enabled = f["Enabled"].AsBool(true);
+        field.blocksGame = f["BlocksGame"].AsBool(true);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that
         // authored a default in the box should open with the caret after it,
         // which is where someone about to edit it would want to start.
         field.caret = static_cast<int>(field.text.size());
+    }
+
+    // S14: a toggle and a slider (what is written and what is not is said where they are written). Every key is optional and absent reads as the component's default.
+    if (node.Has("UIToggle")) {
+        const auto& t = node["UIToggle"];
+        auto& toggle = registry.emplace_or_replace<UIToggleComponent>(entity);
+        toggle.label = t["Label"].AsString("Option");
+        toggle.anchor = readAnchor(t["Anchor"], toggle.anchor);
+        toggle.offset = readVec2(t["Offset"], toggle.offset);
+        toggle.size = readVec2(t["Size"], toggle.size);
+        toggle.fontSize = t["FontSize"].AsFloat(26.0f);
+        toggle.font = t["Font"].AsString("");
+        toggle.checked = t["Checked"].AsBool(false);
+        toggle.group = asI32(t["Group"].AsFloat(0.0f));
+        toggle.boxColor = readVec4(t["BoxColor"], toggle.boxColor);
+        toggle.hoverColor = readVec4(t["HoverColor"], toggle.hoverColor);
+        toggle.pressColor = readVec4(t["PressColor"], toggle.pressColor);
+        toggle.checkColor = readVec4(t["CheckColor"], toggle.checkColor);
+        toggle.textColor = readVec4(t["TextColor"], toggle.textColor);
+        toggle.onImage = readAssetRef(t, "OnImage");
+        toggle.offImage = readAssetRef(t, "OffImage");
+        toggle.enabled = t["Enabled"].AsBool(true);
+        toggle.blocksGame = t["BlocksGame"].AsBool(true);
+        toggle.visible = t["Visible"].AsBool(true);
+    }
+
+    if (node.Has("UISlider")) {
+        const auto& sl = node["UISlider"];
+        auto& slider = registry.emplace_or_replace<UISliderComponent>(entity);
+        slider.value = sl["Value"].AsFloat(0.5f);
+        slider.minValue = sl["Min"].AsFloat(0.0f);
+        slider.maxValue = sl["Max"].AsFloat(1.0f);
+        slider.step = sl["Step"].AsFloat(0.0f);
+        slider.horizontal = sl["Horizontal"].AsBool(true);
+        slider.anchor = readAnchor(sl["Anchor"], slider.anchor);
+        slider.offset = readVec2(sl["Offset"], slider.offset);
+        slider.size = readVec2(sl["Size"], slider.size);
+        slider.trackColor = readVec4(sl["TrackColor"], slider.trackColor);
+        slider.fillColor = readVec4(sl["FillColor"], slider.fillColor);
+        slider.handleColor = readVec4(sl["HandleColor"], slider.handleColor);
+        slider.handleHoverColor = readVec4(sl["HandleHoverColor"], slider.handleHoverColor);
+        slider.trackImage = readAssetRef(sl, "TrackImage");
+        slider.fillImage = readAssetRef(sl, "FillImage");
+        slider.handleImage = readAssetRef(sl, "HandleImage");
+        slider.enabled = sl["Enabled"].AsBool(true);
+        slider.blocksGame = sl["BlocksGame"].AsBool(true);
+        slider.visible = sl["Visible"].AsBool(true);
     }
 
     if (node.Has("UIPanel")) {
@@ -1432,6 +1601,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // value that confines nothing - so no saved HUD loses an element to a
         // clip it never asked for.
         panel.clipsChildren = p["ClipsChildren"].AsBool(false);
+        panel.blocksGame = p["BlocksGame"].AsBool(false);
         panel.visible = p["Visible"].AsBool(true);
     }
 
@@ -1465,6 +1635,28 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         stack.offset = readVec2(st["Offset"], stack.offset);
         stack.spacing = st["Spacing"].AsFloat(8.0f);
         stack.visible = st["Visible"].AsBool(true);
+    }
+
+    if (node.Has("UIImage")) {
+        const auto& im = node["UIImage"];
+        auto& image = registry.emplace_or_replace<UIImageComponent>(entity);
+        image.path = readAssetRef(im, "Path");
+        image.anchor = readAnchor(im["Anchor"], image.anchor);
+        image.offset = readVec2(im["Offset"], image.offset);
+        image.size = readVec2(im["Size"], image.size);
+        image.uvMin = readVec2(im["UvMin"], image.uvMin);
+        image.uvMax = readVec2(im["UvMax"], image.uvMax);
+        image.tint = readVec4(im["Tint"], image.tint);
+        image.cornerRadius = im["CornerRadius"].AsFloat(0.0f);
+        const auto& border = im["Border"].AsArray();
+        if (border.size() == 4) {
+            image.border.left = border[0].AsFloat(0.0f);
+            image.border.top = border[1].AsFloat(0.0f);
+            image.border.right = border[2].AsFloat(0.0f);
+            image.border.bottom = border[3].AsFloat(0.0f);
+        }
+        image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
+        image.visible = im["Visible"].AsBool(true);
     }
 
     if (node.Has("UIOrder")) {

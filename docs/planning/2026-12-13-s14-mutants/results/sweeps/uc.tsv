@@ -1,0 +1,142 @@
+# uc src/core/UICanvas.cpp lines 0-0: 141 candidate statements; suites test_uiinput,test_uicanvas,test_uilayer
+uc:257	KILLED	test_uicanvas,test_uilayer	if (!enabled) return SkinState::Disabled; | enabled 0 pressed 0 hovered 0 focused 0 chose 0 and not 3 | 3s
+uc:258	KILLED	test_uicanvas,test_uilayer	if (pressed) return SkinState::Pressed; | enabled 1 pressed 1 hovered 0 focused 0 chose 0 and not 2 | 3s
+uc:259	KILLED	test_uicanvas,test_uilayer	if (hovered) return SkinState::Hover; | enabled 1 pressed 0 hovered 1 focused 0 chose 0 and not 1 | 3s
+uc:260	KILLED	test_uicanvas,test_uilayer	if (focused) return SkinState::Focused; | enabled 1 pressed 0 hovered 0 focused 1 chose 0 and not 4 | 2s
+uc:261	KILLED	test_uicanvas,test_uilayer	return SkinState::Normal; | enabled 1 pressed 0 hovered 0 focused 0 chose 4 and not 0 | 2s
+uc:269	NOT-A-MUTANT (does not build)	float minValue{0.0f};
+uc:274	NOT-A-MUTANT (does not build)	SliderSpan out;
+uc:275	KILLED	test_uicanvas	if (!std::isfinite(range.minValue) || !std::isfinite(range.maxValue)) return out; | got nan, expected 0.000000 | 2s
+uc:276	KILLED	test_uicanvas	out.minValue = range.minValue; | got 0.250000, expected 0.500000 | 2s
+uc:277	KILLED	test_uiinput,test_uicanvas,test_uilayer	if (range.maxValue > range.minValue) out.span = range.maxValue - range.minValue; | got 0.000000, expected 0.901235 | 2s
+uc:278	KILLED	test_uiinput,test_uicanvas,test_uilayer	return out; | got 0.000000, expected 0.901235 | 2s
+uc:290	NOT-A-MUTANT (does not build)	SliderAxis out;
+uc:291	NOT-A-MUTANT (does not build)	const glm::vec2 size = rect.size();
+uc:292	KILLED	test_uiinput,test_uicanvas,test_uilayer	out.length = std::max(0.0f, range.horizontal ? size.x : size.y); | got 0.500000, expected 0.901235 | 2s
+uc:293	KILLED	test_uiinput,test_uicanvas,test_uilayer	out.cross = std::max(0.0f, range.horizontal ? size.y : size.x); | got 0.861111, expected 0.901235 | 3s
+uc:294	KILLED	test_uiinput,test_uicanvas,test_uilayer	out.handle = std::min(out.cross, out.length); | got 0.861111, expected 0.901235 | 2s
+uc:295	KILLED	test_uiinput,test_uicanvas,test_uilayer	out.travel = out.length - out.handle; | got 0.500000, expected 0.901235 | 2s
+uc:296	KILLED	test_uiinput,test_uicanvas,test_uilayer	return out; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1753 | 2s
+uc:300	KILLED	test_uicanvas	if (!(span.span > 0.0f) || !std::isfinite(value)) return 0.0f; | got -nan, expected 0.000000 | 3s
+uc:301	KILLED	test_uiinput,test_uicanvas,test_uilayer	return std::clamp((value - span.minValue) / span.span, 0.0f, 1.0f); | got 0.530864, expected 0.500000 | 3s
+uc:306	KILLED	test_uiinput,test_uicanvas	return range.horizontal ? position.x - rect.min.x : rect.max.y - position.y; | got 0.500000, expected 0.901235 | 3s
+uc:312	NOT-A-MUTANT (does not build)	UISliderGeometry out;
+uc:313	NOT-A-MUTANT (does not build)	const SliderAxis axis = axisOf(range, rect);
+uc:314	KILLED	test_uiinput,test_uicanvas,test_uilayer	out.fraction = fractionOf(spanOf(range), value); | got 0.530864, expected 0.500000 | 3s
+uc:317	NOT-A-MUTANT (does not build)	const float handleCentre = handleStart + axis.handle * 0.5f;
+uc:318	NOT-A-MUTANT (does not build)	const float thickness = axis.cross * 0.4f;
+uc:322	KILLED	test_uiinput,test_uicanvas,test_uilayer	out.handle = UIRect{glm::vec2(rect.min.x + handleStart, rect.min.y), glm::vec2(rect.min.x + handleSt | got 0.530864, expected 0.500000 | 3s
+uc:323	KILLED	test_uicanvas,test_uilayer	out.track = UIRect{glm::vec2(rect.min.x, rect.min.y + trackStart), glm::vec2(rect.min.x + axis.lengt | the track is 40 percent of the thickness, centred, the whole length: 0.000000,0.000000 .. 0.000000,0 | 3s
+uc:324	KILLED	test_uicanvas,test_uilayer	out.fill = UIRect{out.track.min, glm::vec2(rect.min.x + handleCentre, out.track.max.y)}; | the fill runs from the start to the handle's centre: 0.000000,0.000000 .. 0.000000,0.000000 | 3s
+uc:327	KILLED	test_uicanvas,test_uilayer	out.handle = UIRect{glm::vec2(rect.min.x, rect.max.y - handleStart - axis.handle), glm::vec2(rect.mi | a fader's minimum is at the BOTTOM: a quarter up is 81 pixels of 324 above it: 0.000000,0.000000 ..  | 4s
+uc:328	KILLED	test_uicanvas,test_uilayer	out.track = UIRect{glm::vec2(rect.min.x + trackStart, rect.max.y - axis.length), glm::vec2(rect.min. | the track stands in the middle of the width: 0.000000,0.000000 .. 0.000000,0.000000 | 4s
+uc:329	KILLED	test_uicanvas,test_uilayer	out.fill = UIRect{glm::vec2(out.track.min.x, rect.max.y - handleCentre), out.track.max}; | and fills from the bottom up to the handle's centre: 0.000000,0.000000 .. 0.000000,0.000000 | 2s
+uc:331	KILLED	test_uiinput,test_uicanvas,test_uilayer	return out; | exit 139 | 3s
+uc:335	NOT-A-MUTANT (does not build)	const SliderSpan span = spanOf(range);
+uc:336	KILLED	test_uicanvas	if (!(span.span > 0.0f) || !std::isfinite(span.minValue + span.span)) return span.minValue; | got 0.500000, expected -300000000549775575777803994281145270272.000000 | 3s
+uc:337	KILLED	test_uiinput,test_uicanvas	if (std::isnan(value)) return span.minValue; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:2156 | 2s
+uc:338	NOT-A-MUTANT (does not build)	const float maxValue = span.minValue + span.span;
+uc:339	NOT-A-MUTANT (does not build)	const float clamped = std::clamp(value, span.minValue, maxValue);
+uc:340	KILLED	test_uicanvas	if (!(range.step > 0.0f) || !std::isfinite(range.step)) return clamped; | got -nan, expected 0.370000 | 2s
+uc:342	NOT-A-MUTANT (does not build)	const float steps = std::round((clamped - span.minValue) / range.step);
+uc:344	NOT-A-MUTANT (does not build)	float snapped = std::min(span.minValue + steps * range.step, maxValue);
+uc:346	KILLED	test_uicanvas	if (maxValue - clamped < std::fabs(clamped - snapped)) snapped = maxValue; | got 0.900000, expected 1.000000 | 2s
+uc:347	KILLED	test_uiinput,test_uicanvas	return snapped; | got 37.000000, expected 40.000000 | 3s
+uc:351	NOT-A-MUTANT (does not build)	const SliderSpan span = spanOf(range);
+uc:352	NOT-A-MUTANT (does not build)	float amount = (range.step > 0.0f && std::isfinite(range.step)) ? range.step : span.span * 0.1f;
+uc:353	SURVIVED		if (!(amount > 0.0f)) amount = 0.0f; |  | 3s
+uc:354	NOT-A-MUTANT (does not build)	const float sign = direction > 0 ? 1.0f : (direction < 0 ? -1.0f : 0.0f);
+uc:356	NOT-A-MUTANT (does not build)	const float from = std::isnan(value) ? span.minValue : value;
+uc:357	KILLED	test_uicanvas	return SnapSliderValue(range, from + sign * amount); | exit 139 | 3s
+uc:361	NOT-A-MUTANT (does not build)	UISliderState state;
+uc:362	KILLED	test_uiinput,test_uicanvas,test_uilayer	state.value = previous.value; | got 0.000000, expected 0.500000 | 3s
+uc:365	KILLED	test_uiinput,test_uicanvas	if (!pointer.active) return state; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1804 | 2s
+uc:367	KILLED	test_uiinput,test_uicanvas,test_uilayer	state.hovered = Contains(rect, pointer.position); | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1753 | 3s
+uc:369	NOT-A-MUTANT (does not build)	const bool pressEdge = pointer.down && !pointer.wasDown;
+uc:370	NOT-A-MUTANT (does not build)	const SliderAxis axis = axisOf(range, rect);
+uc:371	NOT-A-MUTANT (does not build)	const SliderSpan span = spanOf(range);
+uc:375	NOT-A-MUTANT (does not build)	bool tookTheHandle = false;
+uc:378	KILLED	test_uiinput,test_uicanvas,test_uilayer	state.dragging = true; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1762 | 3s
+uc:379	KILLED	test_uiinput,test_uicanvas	state.grabOffset = previous.grabOffset; | got 0.592593, expected 0.561728 | 2s
+uc:381	KILLED	test_uiinput,test_uicanvas,test_uilayer	state.dragging = true; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1754 | 3s
+uc:383	NOT-A-MUTANT (does not build)	const UISliderGeometry geometry = SliderGeometry(range, previous.value, rect);
+uc:385	NOT-A-MUTANT (does not build)	const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+uc:386	KILLED	test_uiinput,test_uicanvas	state.grabOffset = alongOf(range, rect, pointer.position) - centre; | got 0.000000, expected 10.000000 | 3s
+uc:387	KILLED	test_uicanvas	tookTheHandle = true; | FAIL /tmp/w2-mut-s14b/tests/test_uicanvas.cpp:2165 | 2s
+uc:389	SURVIVED		state.grabOffset = 0.0f; |  | 3s
+uc:395	NOT-A-MUTANT (does not build)	const float fraction = std::clamp((alongOf(range, rect, pointer.position) - state.grabOffset - axis.
+uc:396	KILLED	test_uiinput,test_uicanvas	state.value = SnapSliderValue(range, span.minValue + fraction * span.span); | got 0.500000, expected 0.901235 | 2s
+uc:397	KILLED	test_uiinput,test_uicanvas	state.changed = state.value != previous.value; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1771 | 3s
+uc:399	KILLED	test_uiinput,test_uicanvas,test_uilayer	return state; | exit 139 | 2s
+uc:403	KILLED	test_uicanvas	if (activated >= entries.size()) return false; | exit 139 | 3s
+uc:404	NOT-A-MUTANT (does not build)	UIRadioEntry& chosen = entries[activated];
+uc:406	KILLED	test_uicanvas	chosen.checked = !chosen.checked; | FAIL /tmp/w2-mut-s14b/tests/test_uicanvas.cpp:2308 | 3s
+uc:407	KILLED	test_uicanvas	return true; | FAIL /tmp/w2-mut-s14b/tests/test_uicanvas.cpp:2307 | 3s
+uc:410	NOT-A-MUTANT (does not build)	bool changed = false;
+uc:412	KILLED	test_uiinput,test_uicanvas	chosen.checked = true; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1717 | 3s
+uc:413	KILLED	test_uiinput,test_uicanvas	changed = true; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:2121 | 3s
+uc:416	KILLED	test_uiinput,test_uicanvas	if (i == activated || entries[i].group != chosen.group || !entries[i].checked) continue; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1716 | 2s
+uc:417	KILLED	test_uiinput,test_uicanvas	entries[i].checked = false; | FAIL /tmp/w2-mut-s14b/tests/test_uiinput.cpp:1717 | 2s
+uc:418	KILLED	test_uicanvas	changed = true; | test_uicanvas: 1475 checks, 1 failures | 3s
+uc:420	KILLED	test_uiinput,test_uicanvas	return changed; | exit 139 | 2s
+uc:644	NOT-A-MUTANT (does not build)	float along{0.0f};
+uc:645	NOT-A-MUTANT (does not build)	float aside{0.0f};
+uc:650	SURVIVED		case UINavDirection::Up:    return {-displacement.y, std::fabs(displacement.x)}; |  | 2s
+uc:651	SURVIVED		case UINavDirection::Down:  return {displacement.y, std::fabs(displacement.x)}; |  | 3s
+uc:652	SURVIVED		case UINavDirection::Left:  return {-displacement.x, std::fabs(displacement.y)}; |  | 3s
+uc:653	SURVIVED		case UINavDirection::Right: return {displacement.x, std::fabs(displacement.y)}; |  | 3s
+uc:655	SURVIVED		return {}; |  | 3s
+uc:660	NOT-A-MUTANT (does not build)	entt::entity entity{entt::null};
+uc:661	NOT-A-MUTANT (does not build)	float cost{0.0f};
+uc:662	NOT-A-MUTANT (does not build)	float aside{0.0f};
+uc:665	SURVIVED		if (entity == entt::null) return true; |  | 3s
+uc:666	SURVIVED		if (otherCost != cost) return otherCost < cost; |  | 3s
+uc:667	SURVIVED		return otherAside < aside; |  | 3s
+uc:674	SURVIVED		if (from == entt::null) return entt::null; |  | 3s
+uc:675	NOT-A-MUTANT (does not build)	const UINavCandidate* origin = nullptr;
+uc:678	SURVIVED		origin = &candidate; |  | 2s
+uc:679	SURVIVED		break; |  | 3s
+uc:682	SURVIVED		if (origin == nullptr) return entt::null; |  | 3s
+uc:684	NOT-A-MUTANT (does not build)	const glm::vec2 here = centreOf(origin->rect);
+uc:688	SURVIVED		if (candidate.entity == from) continue; |  | 3s
+uc:689	NOT-A-MUTANT (does not build)	const Offset offset = offsetIn(centreOf(candidate.rect) - here, direction);
+uc:691	NOT-A-MUTANT (does not build)	const float cost = offset.along + 2.0f * offset.aside;
+uc:692	SURVIVED		if (ahead.beats(cost, offset.aside)) ahead = Choice{candidate.entity, cost, offset.aside}; |  | 2s
+uc:695	SURVIVED		if (behind.beats(cost, offset.aside)) behind = Choice{candidate.entity, cost, offset.aside}; |  | 2s
+uc:698	SURVIVED		if (ahead.entity != entt::null) return ahead.entity; |  | 2s
+uc:699	SURVIVED		if (wrap && behind.entity != entt::null) return behind.entity; |  | 1s
+uc:700	SURVIVED		return from; |  | 2s
+uc:704	NOT-A-MUTANT (does not build)	const UINavCandidate* best = nullptr;
+uc:708	SURVIVED		best = &candidate; |  | 3s
+uc:711	SURVIVED		return best != nullptr ? best->entity : entt::null; |  | 3s
+uc:715	NOT-A-MUTANT (does not build)	UINavResult result;
+uc:719	NOT-A-MUTANT (does not build)	std::vector<UINavCandidate> active;
+uc:720	NOT-A-MUTANT (does not build)	int32_t top = 0;
+uc:721	NOT-A-MUTANT (does not build)	bool any = false;
+uc:723	SURVIVED		if (!any || candidate.layer > top) top = candidate.layer; |  | 3s
+uc:724	SURVIVED		any = true; |  | 2s
+uc:727	KILLED	test_uilayer	if (candidate.layer == top) active.push_back(candidate); | focused with the ring showing: the focused picture, in place of the normal one | 2s
+uc:730	NOT-A-MUTANT (does not build)	const UINavCandidate* focused = nullptr;
+uc:734	KILLED	test_uilayer	focused = &candidate; | focused with the ring showing: the focused picture, in place of the normal one | 2s
+uc:735	SURVIVED		break; |  | 3s
+uc:740	KILLED	test_uilayer	result.state = previous; | focused with the ring showing: the focused picture, in place of the normal one | 4s
+uc:743	NOT-A-MUTANT (does not build)	const bool pressedSomething = input.up || input.down || input.left || input.right || input.accept;
+uc:745	SURVIVED		if (input.pointerMoved) result.state.ringVisible = false; |  | 4s
+uc:746	KILLED	test_uilayer	return result; | focused with the ring hidden (the pointer has the screen): the normal one | 4s
+uc:748	SURVIVED		if (active.empty()) return result; |  | 5s
+uc:751	SURVIVED		result.state.focused = FirstFocusable(active); |  | 6s
+uc:752	SURVIVED		result.state.ringVisible = true; |  | 7s
+uc:753	SURVIVED		return result; |  | 8s
+uc:756	SURVIVED		result.state.ringVisible = true; |  | 8s
+uc:757	SURVIVED		return result; |  | 6s
+uc:761	NOT-A-MUTANT (does not build)	const bool horizontalSlider = focused->kind == UINavKind::Slider && focused->horizontal;
+uc:762	NOT-A-MUTANT (does not build)	const bool verticalSlider = focused->kind == UINavKind::Slider && !focused->horizontal;
+uc:764	SURVIVED		result.state.focused = NavigateFocus(active, focused->entity, direction, settings.wrap); |  | 6s
+uc:767	SURVIVED		result.stepped = focused->entity; |  | 6s
+uc:768	SURVIVED		result.stepDirection = direction; |  | 6s
+uc:771	SURVIVED		if (verticalSlider) step(1); else move(UINavDirection::Up); |  | 6s
+uc:773	SURVIVED		if (verticalSlider) step(-1); else move(UINavDirection::Down); |  | 7s
+uc:775	SURVIVED		if (horizontalSlider) step(-1); else move(UINavDirection::Left); |  | 6s
+uc:777	SURVIVED		if (horizontalSlider) step(1); else move(UINavDirection::Right); |  | 6s
+uc:779	SURVIVED		result.activated = focused->entity; |  | 5s
+uc:781	SURVIVED		return result; |  | 4s

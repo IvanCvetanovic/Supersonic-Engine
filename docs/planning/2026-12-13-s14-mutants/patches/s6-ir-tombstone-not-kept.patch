@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -844,7 +844,6 @@
+                             if (currentWidgets.erase(name) == 0) {
+                                 return fail(lineNumber, "'" + piece + "': that widget never had a value to take away");
+                             }
+-                            entry.widgetWrites.push_back({name, true, 0u});
+                             continue;
+                         }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -724,7 +724,7 @@
+         any = true;
+     }
+     for (const UINavCandidate& candidate : candidates) {
+-        if (candidate.layer == top) active.push_back(candidate);
++        if (candidate.layer <= top) active.push_back(candidate);
+     }
+ 
+     const UINavCandidate* focused = nullptr;

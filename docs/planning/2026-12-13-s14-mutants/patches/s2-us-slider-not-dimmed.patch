@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -910,7 +910,7 @@
+         const UIRect rect = placedRect(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale);
+         const UICanvas::UISliderRange range{slider.minValue, slider.maxValue, slider.step, slider.horizontal};
+         const UICanvas::UISliderGeometry parts = UICanvas::SliderGeometry(range, slider.value, rect);
+-        const float dim = slider.enabled ? 1.0f : 0.45f;
++        const float dim = 1.0f;
+         const glm::vec4 white(1.0f, 1.0f, 1.0f, dim);
+ 
+         const float thickness = std::min(parts.track.size().x, parts.track.size().y);

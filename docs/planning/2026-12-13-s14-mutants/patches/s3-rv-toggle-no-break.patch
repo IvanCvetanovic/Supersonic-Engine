@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -764,7 +764,6 @@
+             // The file's account of the group, as it is: not resolved again (UICanvas::ResolveRadio), which would let the live state of another toggle decide.
+             toggle.checked = value.bits != 0u;
+             toggle.changedThisTick = value.changed;
+-            break;
+         }
+     }
+     for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {

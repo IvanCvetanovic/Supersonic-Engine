@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -628,7 +628,7 @@
+ 
+     // Canonical order, by KEY, for the reason ClicksThisTick sorts: EnTT iterates in the order components were added, which two runs holding the same state do not share, and a
+     // byte comparison of two recordings would call that a difference. Toggles first, then sliders.
+-    const auto byKey = [](const Input::UiValue& a, const Input::UiValue& b) { return a.key < b.key; };
++    const auto byKey = [](const Input::UiValue& a, const Input::UiValue& b) { return a.key > b.key; };
+     std::sort(toggles.begin(), toggles.end(), byKey);
+     std::sort(sliders.begin(), sliders.end(), byKey);
+     toggles.insert(toggles.end(), sliders.begin(), sliders.end());

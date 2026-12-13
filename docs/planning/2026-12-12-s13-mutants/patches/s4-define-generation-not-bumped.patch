@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -96,7 +96,6 @@
+     face.files = files;
+     face.font = nullptr;
+     face.queued = true;
+-    ++g_generation;
+     return true;
+ }
+ 

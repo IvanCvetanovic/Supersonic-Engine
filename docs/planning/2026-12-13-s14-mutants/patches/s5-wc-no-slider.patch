@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -558,7 +558,7 @@
+     // The TICK's change (UIInput's latch), for the reason wasClicked reads the tick's click, and the one thing here a recording reproduces: the value a replayed tick was
+     // handed changes the widget and sets this on the same tick, whatever the live pointer did.
+     if (const auto* toggle = registry->try_get<UIToggleComponent>(entity)) return toggle->changedThisTick ? 1 : 0;
+-    if (const auto* slider = registry->try_get<UISliderComponent>(entity)) return slider->changedThisTick ? 1 : 0;
++    
+     return 0;
+ }
+ 

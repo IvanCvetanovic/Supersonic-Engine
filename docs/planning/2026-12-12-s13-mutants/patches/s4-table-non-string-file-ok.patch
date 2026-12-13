@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -130,7 +130,7 @@
+         bool good = list.IsArray() && !list.AsArray().empty();
+         if (good) {
+             for (const Json::Value& item : list.AsArray()) {
+-                if (!item.IsString() || item.AsString("").empty()) {
++                if (item.AsString("").empty()) {
+                     good = false;
+                     break;
+                 }

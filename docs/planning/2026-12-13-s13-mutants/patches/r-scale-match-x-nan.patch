@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -45,7 +45,7 @@
+         scale = std::min(screenSize.x / referenceWidth, screenSize.y / referenceHeight);
+         break;
+     case UIScaleSettings::Mode::Match: {
+-        if (!(screenSize.x > 0.0f) || !(screenSize.y > 0.0f)) return 1.0f;
++        if (screenSize.x <= 0.0f || !(screenSize.y > 0.0f)) return 1.0f;
+         // `!(x > 0)` and not `x < 0` so that a NaN is the width end, like every other value this function does not take at its word.
+         const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
+         if (t == 0.0f) {

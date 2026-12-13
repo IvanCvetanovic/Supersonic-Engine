@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include "core/Input.hpp"
+#include "core/UICanvas.hpp"
+#include "core/UIInput.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/Components.hpp"
@@ -496,6 +498,14 @@ void scriptUiSetVisible(void* opaque, SupersonicEntity entityId, int visible) {
     if (auto* label = registry->try_get<UITextComponent>(entity)) label->visible = show;
     if (auto* panel = registry->try_get<UIPanelComponent>(entity)) panel->visible = show;
     if (auto* button = registry->try_get<UIButtonComponent>(entity)) button->visible = show;
+    // The rest of the elements that have a `visible` (S14): this used to reach those three and ignore the others without a word, so a text field, an image, a shape, a stack,
+    // a toggle and a slider could not be hidden by a script at all.
+    if (auto* field = registry->try_get<UITextFieldComponent>(entity)) field->visible = show;
+    if (auto* image = registry->try_get<UIImageComponent>(entity)) image->visible = show;
+    if (auto* shape = registry->try_get<UIShapeComponent>(entity)) shape->visible = show;
+    if (auto* stack = registry->try_get<UIStackComponent>(entity)) stack->visible = show;
+    if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->visible = show;
+    if (auto* slider = registry->try_get<UISliderComponent>(entity)) slider->visible = show;
 }
 
 void scriptUiSetFill(void* opaque, SupersonicEntity entityId, float fill) {
@@ -508,6 +518,140 @@ void scriptUiSetFill(void* opaque, SupersonicEntity entityId, float fill) {
     if (auto* panel = registry->try_get<UIPanelComponent>(entity)) {
         panel->fill = std::clamp(fill, 0.0f, 1.0f);
     }
+}
+
+// ---- The widgets block (14.11) -------------------------------
+//
+// The engine side of SupersonicScriptWidgets (S14). `opaque` is the registry the current update is running over, as the ui block's is. A token that names nothing,
+// and an element that is not what the call needs, are refused without a write and read as 0.
+
+// The toggle's value as the registry holds it. UI state is not in the state hash and a script's own copy of it is, so what a script stores from here is its own business:
+// the header says which of these reads are the simulation's (the tick's change latch, a value a tick wrote) and which are the player's alone.
+int scriptWidgetsIsChecked(void* opaque, SupersonicEntity entityId) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return 0;
+
+    const auto* toggle = registry->try_get<UIToggleComponent>(entity);
+    return (toggle && toggle->checked) ? 1 : 0;
+}
+
+void scriptWidgetsSetChecked(void* opaque, SupersonicEntity entityId, int checked) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return;
+
+    // The registry-side writer the pointer's click and a navigation accept use, so a radio group unchecks its others here too; with the change NOT latched: a script is
+    // not told about its own write, one tick later, as if the player had made it.
+    UIInput::SetToggleChecked(*registry, entity, checked != 0, false);
+}
+
+float scriptWidgetsGetValue(void* opaque, SupersonicEntity entityId) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return 0.0f;
+
+    const auto* slider = registry->try_get<UISliderComponent>(entity);
+    return slider ? slider->value : 0.0f;
+}
+
+void scriptWidgetsSetValue(void* opaque, SupersonicEntity entityId, float value) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return;
+
+    // Clamped to the range and snapped to the step by the same function a drag uses, and a NaN is the slider's minimum there; not latched, as setChecked.
+    UIInput::SetSliderValue(*registry, entity, value, false);
+}
+
+int scriptWidgetsWasChanged(void* opaque, SupersonicEntity entityId) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return 0;
+
+    // The TICK's change (UIInput's latch), for the reason wasClicked reads the tick's click, and the one thing here a recording reproduces: the value a replayed tick was
+    // handed changes the widget and sets this on the same tick, whatever the live pointer did.
+    if (const auto* toggle = registry->try_get<UIToggleComponent>(entity)) return toggle->changedThisTick ? 1 : 0;
+    if (const auto* slider = registry->try_get<UISliderComponent>(entity)) return slider->changedThisTick ? 1 : 0;
+    return 0;
+}
+
+void scriptWidgetsSetEnabled(void* opaque, SupersonicEntity entityId, int enabled) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return;
+
+    // Whichever of the four things that can be disabled it is, for the reason setText takes both: a caller should not have to know what it is holding.
+    const bool on = enabled != 0;
+    if (auto* button = registry->try_get<UIButtonComponent>(entity)) button->enabled = on;
+    if (auto* field = registry->try_get<UITextFieldComponent>(entity)) field->enabled = on;
+    if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->enabled = on;
+    if (auto* slider = registry->try_get<UISliderComponent>(entity)) slider->enabled = on;
+}
+
+void scriptWidgetsSetFocus(void* opaque, SupersonicEntity entityId) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+
+    // The token 0 takes the focus away. Nothing is made for it: a game that never navigated has no state to clear.
+    if (entityId == 0) {
+        if (auto* state = registry->ctx().find<UICanvas::UINavigationState>()) state->focused = entt::null;
+        return;
+    }
+
+    const entt::entity entity = ScriptEngine::EntityOf(*registry, entityId);
+    if (entity == entt::null) return;
+    // What focus can rest on. A label or a text field is refused without a write (a field takes its focus from a click, which is the keyboard's).
+    if (!registry->all_of<UIButtonComponent>(entity) && !registry->all_of<UIToggleComponent>(entity) && !registry->all_of<UISliderComponent>(entity)) return;
+
+    // The focus alone. The ring is the player's next navigation press (UIInput::updateNavigation shows it), so a game that moves the focus to its menu's first entry
+    // does not draw a ring around it for a player on a mouse; and while navigation is off the state is simply not read.
+    auto* state = registry->ctx().find<UICanvas::UINavigationState>();
+    if (!state) state = &registry->ctx().emplace<UICanvas::UINavigationState>();
+    state->focused = entity;
+}
+
+void scriptWidgetsSetNavigation(void* opaque, int enabled) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+
+    // The opt-in the card names. The settings are made with their defaults when the game has none, and only `enabled` is written otherwise: wrap, the capture of the
+    // game's own input and the ring's look are the game's.
+    auto* settings = registry->ctx().find<UICanvas::UINavigationSettings>();
+    if (!settings) settings = &registry->ctx().emplace<UICanvas::UINavigationSettings>();
+    settings->enabled = enabled != 0;
+}
+
+float scriptWidgetsUiScale(void* opaque) {
+    const auto* registry = static_cast<const entt::registry*>(opaque);
+    if (!registry) return 1.0f;
+
+    // The player's factor as the engine would multiply it in (UICanvas::ScaleFor): a value that is not above zero, or is no number, is 1, and with no settings it is 1.
+    const auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+    if (!settings) return 1.0f;
+    return (settings->userScale > 0.0f && std::isfinite(settings->userScale)) ? settings->userScale : 1.0f;
+}
+
+void scriptWidgetsSetUiScale(void* opaque, float scale) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+
+    // A value that is no number is refused (it would write nothing a reader could take as intended); one that is not above zero is the default, as the engine reads it.
+    // Only the player's factor is written: the reference size and the mode are the game's.
+    if (!std::isfinite(scale)) return;
+    auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+    if (!settings) settings = &registry->ctx().emplace<UICanvas::UIScaleSettings>();
+    settings->userScale = scale > 0.0f ? scale : 1.0f;
+}
+
+void scriptWidgetsSetImage(void* opaque, SupersonicEntity entityId, const char* path) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null || !path) return;
+
+    // The file by asset path, copied. An empty path clears it (and the image falls back to its handle or its placeholder); the image store resolves a path at draw time,
+    // so a path that names nothing is a missing-file placeholder and not a failure here.
+    if (auto* image = registry->try_get<UIImageComponent>(entity)) image->path = path;
 }
 
 // ---- Authored parameters and per-entity scratch --------------------------
@@ -1440,6 +1584,9 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                                   scriptCharacterAddImpulseAtPoint, scriptCharacterTrySetHeight},
         SupersonicScriptAudio{&registry, scriptAudioPlay, scriptAudioPlayAt, scriptAudioStop, scriptAudioSetVolume, scriptAudioSetPitch,
                               scriptAudioPause, scriptAudioSeek, scriptAudioIsPlaying, scriptAudioWasFinished, scriptAudioSetGroupVolume},
+        SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetChecked, scriptWidgetsGetValue, scriptWidgetsSetValue,
+                                scriptWidgetsWasChanged, scriptWidgetsSetEnabled, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
+                                scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
     };
 }
 
@@ -1631,6 +1778,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.rng = &blocks.rng;
         ctx.character = &blocks.character;
         ctx.audio = &blocks.audio;
+        ctx.widgets = &blocks.widgets;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

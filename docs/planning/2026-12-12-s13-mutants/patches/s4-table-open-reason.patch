@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -104,7 +104,7 @@
+     TableResult result;
+     std::ifstream file(path, std::ios::binary);
+     if (!file) {
+-        result.message = "the font table '" + path + "' cannot be opened";
++        result.message = "";
+         return result;
+     }
+     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());

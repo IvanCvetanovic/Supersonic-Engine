@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -111,7 +111,7 @@
+     const uint32_t tag = be32(bytes, 0);
+     if (tag == 0x74746366u /* ttcf */) {
+         const uint32_t version = be32(bytes, 4);
+-        if (version != 0x00010000u && version != 0x00020000u) return "it is a collection of a version nothing reads";
++        if (version != 0x00010000u) return "it is a collection of a version nothing reads";
+         const uint32_t count = be32(bytes, 8);
+         if (count == 0) return "it is a collection that holds no font";
+         if (12 + 4ull * count > size) return "its list of fonts runs past the end of the file";

@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -697,7 +697,7 @@
+     }
+     if (ahead.entity != entt::null) return ahead.entity;
+     if (wrap && behind.entity != entt::null) return behind.entity;
+-    return from;
++    return entt::null;
+ }
+ 
+ entt::entity FirstFocusable(const std::vector<UINavCandidate>& candidates) {

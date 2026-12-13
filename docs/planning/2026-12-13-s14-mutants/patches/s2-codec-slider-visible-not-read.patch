@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1527,7 +1527,7 @@
+         slider.handleImage = readAssetRef(sl, "HandleImage");
+         slider.enabled = sl["Enabled"].AsBool(true);
+         slider.blocksGame = sl["BlocksGame"].AsBool(true);
+-        slider.visible = sl["Visible"].AsBool(true);
++
+     }
+ 
+     if (node.Has("UIPanel")) {

@@ -18,6 +18,8 @@
  *    the scene, never do arithmetic on it. 0 is none. It was an unsigned int until 14, and
  *    nothing about a narrowing to one is an error to the compiler by default, which is why this
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
+ *  - Widgets (14.11): ctx->widgets reads and writes toggles and sliders by token, enables and focuses elements, switches focus navigation on and sets the player's UI scale;
+ *    SettingsMenuScript below is the sample, and the header's note at the block says which of its reads a recording reproduces and which are live pointer state.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
@@ -656,6 +658,66 @@ void padPresenceScript(SupersonicScriptContext* ctx) {
     }
 }
 
+// A settings menu that listens to its widgets (S14, ABI 14.11): a volume slider, a mute toggle and an interface-scale slider, found by name, read through
+// ctx->widgets and kept in the script's per-entity state.
+//
+// Assign it to ANY one entity of the menu (it reads its widgets by name: `MusicVolume` a slider, `Muted` a toggle, `MenuScale` a slider whose range is the interface scale
+// it offers; any of the three may be absent). What it shows, and what a game copies:
+//  - The change is the TICK's: widgets->wasChanged is true on the one tick that has the player's edit, and on exactly that tick in a replay, whatever the live pointer did
+//    (UIInput's latch; a value a replayed tick was handed is installed from the recording). The script writes the value into its OWN state (data->setState) then, so
+//    the menu's settings are in the state hash and a replay shows them. That is the cheap pattern and not the only safe one: getValue, isChecked and wasChanged are all
+//    TICK scope, the recording keeps every widget's level on EVERY tick and a replayed tick installs it, so a script that reads a level on a tick without the edge reads the
+//    recorded one (test_scriptabi holds it). What must not go into a script's state is what is NOT recorded (hover, a field's text, a submit, the focus). The header's note
+//    at the widgets block says which reads are which.
+//  - Its own writes (setEnabled here) are not reported back to it as changes.
+//  - The first tick turns focus navigation on (setNavigation) and puts the focus on the volume slider (setFocus): the pad and the arrow keys then move between the widgets
+//    and the A button or Enter presses them, with the game's own input held while the ring shows. Navigation is OPT-IN: a game that never calls setNavigation, and sets no
+//    UINavigationSettings, keeps exactly the pointer-only menus it had.
+//  - Muting greys the volume slider out (setEnabled), and the scale slider sets the player's interface scale (setUiScale: a display setting, not simulation state).
+//    The scale is applied on EVERY change here, to show the edge; a real menu applies a scale when the drag ends or on an Apply button. A slider that sets the layout it is dragged
+//    over is a feedback loop while the pointer moves (each move reads the rectangle the last scale left, and the new scale moves the track again): the engine no longer re-reads a
+//    pointer that is standing still (UICanvas::UpdateSlider), which is the loop that does not need a hand, and the one a moving hand makes is a menu design to avoid.
+//
+// State: `volume`, `muted`, `scale` (the last values heard), `changes` (how many edits it has heard).
+void settingsMenuScript(SupersonicScriptContext* ctx) {
+    if (!ctx->widgets || !ctx->lookup || !ctx->data) return;
+    const SupersonicScriptWidgets* w = ctx->widgets;
+    const SupersonicScriptLookup* lookup = ctx->lookup;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicEntity volume = lookup->findByName(lookup->opaque, "MusicVolume");
+    const SupersonicEntity muted = lookup->findByName(lookup->opaque, "Muted");
+    const SupersonicEntity scale = lookup->findByName(lookup->opaque, "MenuScale");
+
+    if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+        data->setState(data->opaque, self, "started", 1.0f);
+        data->setState(data->opaque, self, "volume", w->getValue(w->opaque, volume));
+        data->setState(data->opaque, self, "muted", static_cast<float>(w->isChecked(w->opaque, muted)));
+        data->setState(data->opaque, self, "scale", w->getValue(w->opaque, scale));
+        w->setNavigation(w->opaque, 1);
+        w->setFocus(w->opaque, volume);
+    }
+
+    int heard = 0;
+    if (w->wasChanged(w->opaque, volume)) {
+        data->setState(data->opaque, self, "volume", w->getValue(w->opaque, volume));
+        ++heard;
+    }
+    if (w->wasChanged(w->opaque, muted)) {
+        const int isMuted = w->isChecked(w->opaque, muted);
+        data->setState(data->opaque, self, "muted", static_cast<float>(isMuted));
+        w->setEnabled(w->opaque, volume, isMuted ? 0 : 1);
+        ++heard;
+    }
+    if (w->wasChanged(w->opaque, scale)) {
+        const float factor = w->getValue(w->opaque, scale);
+        data->setState(data->opaque, self, "scale", factor);
+        w->setUiScale(w->opaque, factor);
+        ++heard;
+    }
+    if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -687,6 +749,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "PlatformLiftScript", &platformLiftScript);
     host->registerScript(host->opaque, "AudioDemoScript", &audioDemoScript);
     host->registerScript(host->opaque, "PadPresenceScript", &padPresenceScript);
+    host->registerScript(host->opaque, "SettingsMenuScript", &settingsMenuScript);
 }
 
 } // extern "C"

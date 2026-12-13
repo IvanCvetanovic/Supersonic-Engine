@@ -2,9 +2,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
+#include <glm/glm.hpp>
+
+#include "core/UIImageFiles.hpp"
 #include "renderer/VulkanImage.hpp"
 
 namespace Supersonic {
@@ -39,7 +43,50 @@ public:
     //
     // `pixels` must hold width * height * 4 bytes and is copied, so the caller
     // may free it immediately.
+    //
+    // How the image is SAMPLED is not the image's to say: the vendored ImGui Vulkan backend ignores the sampler a texture is registered with and uses one of
+    // its own two (linear by default), so an image that wants Nearest is drawn between the backend's two sampler-switch callbacks (UISystem does that for a
+    // path image whose .meta asks for it; see PathImage::nearest). A generated image (a minimap) is linear, as every image made here always was.
     uint64_t Create(const uint8_t* pixels, uint32_t width, uint32_t height);
+
+    // ---- Images named by PATH (S13) ----------------------------------------
+    //
+    // The component holds a path and nothing else, so what the store keeps is a cache from path to image, and the handle can change under a path (a hot
+    // reload) without anything in a scene having to know.
+
+    // What a path is, as the UI draws it: the handle and the picture's size in pixels.
+    struct PathImage {
+        uint64_t handle{0};     // 0: the file could not be used, or there is no path
+        uint32_t width{0};
+        uint32_t height{0};
+        bool nearest{false};    // the .meta asks for Nearest filtering: the draw switches the backend's sampler for it
+    };
+
+    // The image for `path`, read and uploaded on the first ask and cached by normalised path (AssetDatabase::NormalisePath: "./a\\b.png" and "a/b.png" are
+    // one image). Decoded with stb as a texture is (forced RGBA); the FILTER and the alpha-border fix come from the .meta beside the file, exactly as for a
+    // texture on a mesh (core/UIImageFiles), and the wrap and the mip chain are ignored: a UI image is one level, clamped.
+    //
+    // A file that cannot be used (missing, not an image, larger than the device can make an image of) logs ONCE, is cached as a failure so it is not decoded
+    // again every frame, and answers a zero handle: the component draws nothing. Invalidate forgets the failure too, so a file that appears is read.
+    //
+    // The upload is synchronous like Create's, so a new path costs one hitch: UISystem::PrefetchImages asks for every path of a scene when it loads.
+    PathImage Acquire(const std::string& path);
+
+    // The file's size in pixels, reading it if it was not read yet; zero for a path that cannot be used. What a nine-slice border is cut against when the
+    // component names no texture size.
+    glm::vec2 SizeOf(const std::string& path);
+
+    // Forgets `path`: the image (destroyed through the device's deferred queue, so a frame in flight that names it still draws) and a cached failure alike.
+    // The next Acquire reads the file again, and its .meta again. True when the store held anything under the path. This is what the asset watcher calls.
+    bool Invalidate(const std::string& path);
+
+    bool HasPath(const std::string& path) const;
+    size_t PathCount() const { return m_paths.size(); }
+
+    // What UISystem asks (UIImageResolver, core/UIImageFiles.hpp): Acquire's answer as the handle, the size and the filter. The app publishes it in the
+    // registry's context, and so does a suite that wants the real store behind a UIImage; the function holds `this`, so the store must outlive every registry
+    // it was published to.
+    UIImageResolver Resolver();
 
     // Replaces the pixels of an existing image, keeping the handle valid.
     //
@@ -79,6 +126,9 @@ private:
     VulkanDevice& m_device;
     vk::CommandPool m_commandPool;
     std::unordered_map<uint64_t, Entry> m_images;
+
+    // By normalised path. A failure is an entry with a zero handle.
+    std::unordered_map<std::string, PathImage> m_paths;
 };
 
 } // namespace Supersonic

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -673,6 +673,8 @@
+     if (auto* owner = registry.ctx().find<UIPointerOwnership>(); owner != nullptr && owner->pressPending) {
+         owner->pressPending = false;
+         if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
++    } else if (owner != nullptr) {
++        if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = true;
+     }
+ }
+ 

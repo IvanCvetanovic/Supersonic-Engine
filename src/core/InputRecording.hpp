@@ -135,7 +135,13 @@ struct InputRecording {
 
     // Text in, value out. `source` is what a parse error names, so a caller
     // reading from a file passes the path and a test passes anything readable.
-    static InputRecording Parse(const std::string& text, const std::string& source);
+    //
+    // `maxWidgetLevels` is the most (widget, tick) pairs a file may ask to be materialised: a toggle's or a slider's level is carried into every tick after the line that
+    // wrote it, so a file of a few kilobytes that names two thousand widgets and declares four million ticks was a hundred gigabytes. A file over it is refused with its
+    // numbers. The default holds a menu of 300 widgets for an hour at 60 Hz with room to spare (64M levels, 1 GiB, as the tick cap is about a gigabyte of ticks); a test
+    // passes a small one to put the boundary where it can be read.
+    static constexpr uint64_t kMaxWidgetLevels = uint64_t{1} << 26;
+    static InputRecording Parse(const std::string& text, const std::string& source, uint64_t maxWidgetLevels = kMaxWidgetLevels);
     static std::string Write(const InputRecording& recording);
 
     static InputRecording Load(const std::string& path);

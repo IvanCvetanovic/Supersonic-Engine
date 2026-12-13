@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1501,7 +1501,7 @@
+         toggle.checkColor = readVec4(t["CheckColor"], toggle.checkColor);
+         toggle.textColor = readVec4(t["TextColor"], toggle.textColor);
+         toggle.onImage = readAssetRef(t, "OnImage");
+-        toggle.offImage = readAssetRef(t, "OffImage");
++        toggle.offImage = readAssetRef(t, "OnImage");
+         toggle.enabled = t["Enabled"].AsBool(true);
+         toggle.blocksGame = t["BlocksGame"].AsBool(true);
+         toggle.visible = t["Visible"].AsBool(true);

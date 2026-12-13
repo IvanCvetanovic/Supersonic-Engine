@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -467,7 +467,6 @@
+ 
+     // The first frame it is on registers the six actions. They are looked at from the NEXT Input::Update on (an action observed for the first time has no edge), so a key
+     // already held when navigation is turned on does not press anything.
+-    Input::EnsureNavigationBindings();
+ 
+     UICanvas::UINavInput input;
+     input.up = Input::WasPressed(NavAction::Up);

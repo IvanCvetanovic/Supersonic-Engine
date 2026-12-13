@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -595,6 +595,7 @@
+     auto* state = registry->ctx().find<UICanvas::UINavigationState>();
+     if (!state) state = &registry->ctx().emplace<UICanvas::UINavigationState>();
+     state->focused = entity;
++    state->ringVisible = true;
+ }
+ 
+ void scriptWidgetsSetNavigation(void* opaque, int enabled) {

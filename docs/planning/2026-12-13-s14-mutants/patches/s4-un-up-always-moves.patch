@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -768,7 +768,7 @@
+         result.stepDirection = direction;
+     };
+     if (input.up) {
+-        if (verticalSlider) step(1); else move(UINavDirection::Up);
++        move(UINavDirection::Up);
+     } else if (input.down) {
+         if (verticalSlider) step(-1); else move(UINavDirection::Down);
+     } else if (input.left) {

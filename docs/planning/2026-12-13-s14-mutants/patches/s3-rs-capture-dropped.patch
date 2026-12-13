@@ -1,0 +1,10 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -161,7 +161,6 @@
+         // decides the edges this tick owns, and before anything reads them.
+         Input::TickInput captured = Input::CaptureTickInput();
+         captured.clicked = UIInput::ClicksThisTick(registry);
+-        captured.uiValues = UIInput::ValuesThisTick(registry);
+         CaptureViewportInto(registry, captured);
+         m_recording->ticks.push_back(std::move(captured));
+     }

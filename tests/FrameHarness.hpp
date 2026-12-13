@@ -85,9 +85,10 @@ public:
     // small, because nothing here looks at a shadow map and a default one is megabytes.
     FrameHarness(DeviceFixture& fixture, uint32_t width, uint32_t height,
                  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1, bool sceneReadable = true,
-                 uint32_t shadowResolution = 64)
+                 uint32_t shadowResolution = 64, bool swapchainReadable = false)
         : m_fixture(fixture) {
-        m_swapchain = std::make_unique<VulkanSwapchain>(*fixture.device, *fixture.window);
+        // `swapchainReadable` (S13): the window's images can be copied from, so a case can read what the ImGui pass drew (VulkanRenderer::CaptureSwapchainThisFrame).
+        m_swapchain = std::make_unique<VulkanSwapchain>(*fixture.device, *fixture.window, swapchainReadable);
         m_renderer = std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
                                                       VulkanRenderer::UiStyleCallback{}, shadowResolution,
                                                       m_cacheFile.Path());

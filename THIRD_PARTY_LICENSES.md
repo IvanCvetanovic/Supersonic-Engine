@@ -161,6 +161,29 @@ src/editor/fonts/FontAwesome-LICENSE.txt    Font Awesome Free
 Font Awesome Free is multi-licensed: the **font files are SIL OFL 1.1**, the
 icons themselves are CC BY 4.0, and its code is MIT. Only the font is used here.
 
+### Test fixtures: the UI font faces (S13)
+
+`tests/fixtures/ui/fonts/` holds four small fonts that only the engine's own suites and the `ui_text.scene` capture load. They are NOT shipped by the editor, the
+packager or any game, and the engine ships no UI font of its own: a game that wants a face for its HUD names its own files in a font table
+(`core/UIFonts.hpp`). Each is a subset of a font that allows modification and redistribution, **renamed as its licence requires of a modified font**, with the
+licence text beside it:
+
+```
+tests/fixtures/ui/fonts/SupersonicFixtureArabic.ttf    a subset of DejaVu Sans Bold: Latin, Arabic and the Arabic Presentation Forms-B, U+2026 and U+FFFD
+tests/fixtures/ui/fonts/LICENSE-DejaVu-Bitstream-Vera.txt    Bitstream Vera licence (copyright 2003 Bitstream, Inc.; DejaVu's own changes are in the public domain)
+tests/fixtures/ui/fonts/SupersonicFixtureJapanese.ttf  a subset of IPAGothic: Latin, hiragana and katakana, the CJK punctuation of a kinsoku table and a few ideographs
+tests/fixtures/ui/fonts/LICENSE-IPAFont-1.0.txt        IPA Font License v1.0 (copyright 2007-2011 Information-technology Promotion Agency, Japan)
+tests/fixtures/ui/fonts/SupersonicFixtureOpenType.otf  four glyphs of the Arabic fixture's DejaVu outlines (space, A, B, C), redrawn as CFF outlines: the OpenType form ('OTTO')
+tests/fixtures/ui/fonts/SupersonicFixtureCollection.ttc  two of those subsets (A and B, C and D) in one TrueType collection ('ttcf')
+tests/fixtures/ui/fonts/make_cff_and_collection_fixtures.py  how the last two were made (fontTools), from the Arabic fixture; they carry its licence
+```
+
+The Bitstream Vera licence allows these files to be bundled and sold with software; a modified font must not be called "Bitstream" or "Vera", which is why the
+subset is named `Supersonic Fixture Arabic`. The IPA Font License v1.0 allows redistribution of a modified font under that licence with the licence text and a
+different name, and asks that the modified font not use the name "IPA" or "IPAGothic"; the subset is named `Supersonic Fixture Japanese`. The card that
+introduced them (S13) planned two Noto subsets copied from a game's own fonts; those were not available where the fixtures were made, and a swap to them is a
+file copy and a line of `fonts.json` (the handoff of S13 says how).
+
 ## Code bundled inside those dependencies
 
 `tinygltf` vendors further components of its own, each under its own notice

@@ -132,7 +132,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Eighty-eight suites. Rather than repeat the list here - the copy that used to
+Ninety suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -463,6 +463,20 @@ check it before relying on it where Windows Terminal is the default terminal.
 A game's own executable built as a console program - a port's - is launched
 the same way.
 
+```bash
+# The UI's named font faces (S13): a table of faces, each a list of font files, merged so a later file fills in what an earlier one lacks.
+./build/Debug/SupersonicEngine.exe --hidden --frames 12 --fixed-step --window 1280x720 --fonts tests/fixtures/ui/fonts.json \
+    --scene tests/fixtures/ui/ui_text.scene --screenshot-ui shot_ui.png
+```
+
+`--fonts <path>` names the table for one run (refused without a path); without it the manifest's `"Fonts"` key (relative to the game's folder) is read, then
+`assets/fonts/fonts.json` when that file exists, and with none of them no face is defined and every label draws with the default font as it always did. The table is JSON,
+`{"Fonts": {"body": ["fonts/Latin.ttf", "fonts/Japanese.ttf"]}}`, and its file paths are relative to THE TABLE'S OWN FOLDER. A packaged game (`manifest.isGame`) whose table cannot be
+read or whose face file is missing stops at startup naming it; the editor logs it and draws the default. The faces are built into ImGui's atlas at the top of the frame
+(`UIFonts::FlushPending` in `VulkanRenderer::NewImGuiFrame`), after the backend exists. `--headless` accepts the flag and ignores it. The fixtures `tests/fixtures/ui/fonts.json`
+and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic (`THIRD_PARTY_LICENSES.md`), so Arabic there is drawn unjoined and left to right until the engine shapes it.
+`tools/verify-ui-fonts.sh --exe build-check/release/SupersonicEngine` runs that scene through the real app seven ways (with the table twice and the same picture, without it and a different one, by the manifest key, a game whose table or face file is missing stopping at startup naming it, the editor logging and going on) with controls that must fail; `tools/check.sh frames` runs it.
+
 ### Running with no window, device or audio at all: `--headless`
 
 ```bash
@@ -553,7 +567,7 @@ tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)

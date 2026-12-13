@@ -56,8 +56,34 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 //
 // `scale` sizes and `gameRect` places, and they stay separate all the way
 // down: an authored unit is the same size at every depth.
+//
+// `scale` is UICanvas::ScaleOf(registry, gameRect) and nothing else (S13): the registry's UIScaleSettings decide it, and the input pass reads it from the same
+// call. A caller that hands in another number lays out a HUD that the input pass cannot hit.
+//
+// **THE ANSWER IS A VIEW AND NEVER ENTERS THE TICK (S13, ARCHITECTURE.md 10d).** Every number this returns is a float made from a font atlas, the window's size, the display's
+// scaling and the C library, and none of them is the same on two machines. A game's C++ (a layer's OnUpdate, a script) must not read a rectangle from here, nor a measured
+// width from UIText, to decide anything the simulation does: the tick, the state hash and the replay checkpoints rest on the tick being the same on every machine and every
+// window shape. Place a marker or a tooltip in the DRAW pass from this answer; make a decision in the tick from the world's own state, which is the same everywhere.
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale);
+
+// THE PRE-TICK OWNERSHIP PASS (S14, UIInput.hpp "Who owns the pointer"): once per frame, after the devices are polled and BEFORE the ticks run, decides whether the
+// UI owns the pointer and folds the answer into the ViewportInfo the ticks are about to read. UIInput itself needs a layout it cannot make (no ImGui there), so this is
+// the half that does: it lays the stacks out afresh, against the rectangle the ViewportInfo in the context names (the one the previous frame's BuildUI published, which
+// is right unless the window was resized this very frame) and at UICanvas::ScaleOf, the number Render's two passes use, so a hit target is where it was drawn.
+//
+// `pointerPosition` and `pointerDown` are the ENGINE's snapshot (Input::MousePosition, Input::IsMouseButtonDown), not ImGui's, and `cursorFree` is false for a
+// locked pointer; the pointer is active only while the ViewportInfo says it is over the game and the cursor is free. With no ViewportInfo published nothing is under
+// the pointer. Nothing is laid out unless UIInput::PointerOwnerNeeded: a scene of labels pays no more than the call.
+//
+// Returns whether it computed a layout, which is what the early out is tested by. `font` is ImGui::GetFont(); it is read only for text inside a stack.
+bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
+                         bool pointerDown, bool cursorFree);
+
+// Asks the registry context's UIImageResolver (core/UIImageFiles.hpp) for every image that names a path, so the files are read and uploaded now and not on the
+// first frame that draws them (a new path costs one synchronous read and upload, which is a hitch where a player can see it). Called by the app after a
+// scene load. Does nothing with no resolver published, and an image with no path is not asked about.
+void PrefetchImages(entt::registry& registry);
 
 } // namespace UISystem
 

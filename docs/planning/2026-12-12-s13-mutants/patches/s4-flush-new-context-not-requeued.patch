@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -168,7 +168,6 @@
+         for (auto& [name, face] : all) {
+             if (face.font != nullptr || !face.queued) {
+                 face.font = nullptr;
+-                face.queued = true;
+             }
+         }
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -738,7 +738,7 @@
+     }
+ 
+     result.state = previous;
+-    if (focused == nullptr) result.state = UINavigationState{};   // a focus that is not there to be focused: gone, and its ring with it
++    if (focused == nullptr) { }
+ 
+     const bool pressedSomething = input.up || input.down || input.left || input.right || input.accept;
+     if (!pressedSomething) {

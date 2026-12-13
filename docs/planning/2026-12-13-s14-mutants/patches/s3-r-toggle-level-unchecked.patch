@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -848,7 +848,7 @@
+                         if (!parseHex(what, 8, bits)) {
+                             return fail(lineNumber, "'" + piece + "' is not a widget value");
+                         }
+-                        if (kind == 0 && bits > 1) {
++                        if (false) {
+                             return fail(lineNumber, "'" + piece + "': a toggle's level is 0 or 1");
+                         }
+                         currentWidgets[name] = static_cast<uint32_t>(bits);

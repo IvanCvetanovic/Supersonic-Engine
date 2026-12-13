@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -627,7 +627,7 @@
+     if (!std::isfinite(scale)) return;
+     auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+     if (!settings) settings = &registry->ctx().emplace<UICanvas::UIScaleSettings>();
+-    settings->userScale = scale > 0.0f ? scale : 1.0f;
++    settings->userScale = scale;
+ }
+ 
+ void scriptWidgetsSetImage(void* opaque, SupersonicEntity entityId, const char* path) {

@@ -1,0 +1,678 @@
+{
+  "Version": 3,
+  "Scene": "ui_widgets",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          0,
+          2.6,
+          7.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          0,
+          2.6,
+          7.0
+        ],
+        "Yaw": -90,
+        "Pitch": -16,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 101,
+      "Tag": "Backdrop",
+      "UIPanel": {
+        "Anchor": 0,
+        "Offset": [
+          40,
+          40
+        ],
+        "Size": [
+          780,
+          880
+        ],
+        "Color": [
+          0.07,
+          0.08,
+          0.11,
+          0.92
+        ],
+        "CornerRadius": 14,
+        "Fill": 1.0,
+        "BlocksGame": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 102,
+      "Tag": "Title",
+      "UIText": {
+        "Text": "Settings",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          64
+        ],
+        "FontSize": 46,
+        "Color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 103,
+      "Tag": "Music Label",
+      "UIText": {
+        "Text": "Music volume",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          150
+        ],
+        "FontSize": 30,
+        "Color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 104,
+      "Tag": "MusicVolume",
+      "UISlider": {
+        "Value": 0.6,
+        "Min": 0.0,
+        "Max": 1.0,
+        "Step": 0.05,
+        "Horizontal": true,
+        "Anchor": 0,
+        "Offset": [
+          80,
+          196
+        ],
+        "Size": [
+          560,
+          40
+        ],
+        "TrackColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "FillColor": [
+          0.35,
+          0.62,
+          0.95,
+          1.0
+        ],
+        "HandleColor": [
+          0.92,
+          0.94,
+          1.0,
+          1.0
+        ],
+        "HandleHoverColor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 105,
+      "Tag": "Muted",
+      "UIToggle": {
+        "Label": "Mute",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          266
+        ],
+        "Size": [
+          560,
+          48
+        ],
+        "FontSize": 30,
+        "Checked": false,
+        "BoxColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "HoverColor": [
+          0.3,
+          0.33,
+          0.4,
+          1.0
+        ],
+        "PressColor": [
+          0.16,
+          0.18,
+          0.24,
+          1.0
+        ],
+        "CheckColor": [
+          0.55,
+          0.85,
+          0.5,
+          1.0
+        ],
+        "TextColor": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 106,
+      "Tag": "Scale Label",
+      "UIText": {
+        "Text": "Interface size",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          346
+        ],
+        "FontSize": 30,
+        "Color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 107,
+      "Tag": "MenuScale",
+      "UISlider": {
+        "Value": 1.0,
+        "Min": 0.75,
+        "Max": 1.5,
+        "Step": 0.25,
+        "Horizontal": true,
+        "Anchor": 0,
+        "Offset": [
+          80,
+          392
+        ],
+        "Size": [
+          560,
+          40
+        ],
+        "TrackColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "FillColor": [
+          0.95,
+          0.7,
+          0.3,
+          1.0
+        ],
+        "HandleColor": [
+          0.92,
+          0.94,
+          1.0,
+          1.0
+        ],
+        "HandleHoverColor": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 108,
+      "Tag": "Difficulty Label",
+      "UIText": {
+        "Text": "Difficulty (a radio group)",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          472
+        ],
+        "FontSize": 30,
+        "Color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 109,
+      "Tag": "Difficulty Easy",
+      "UIToggle": {
+        "Label": "Easy",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          516
+        ],
+        "Size": [
+          560,
+          48
+        ],
+        "FontSize": 30,
+        "Checked": false,
+        "Group": 1,
+        "BoxColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "HoverColor": [
+          0.3,
+          0.33,
+          0.4,
+          1.0
+        ],
+        "PressColor": [
+          0.16,
+          0.18,
+          0.24,
+          1.0
+        ],
+        "CheckColor": [
+          0.95,
+          0.85,
+          0.4,
+          1.0
+        ],
+        "TextColor": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 110,
+      "Tag": "Difficulty Normal",
+      "UIToggle": {
+        "Label": "Normal",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          576
+        ],
+        "Size": [
+          560,
+          48
+        ],
+        "FontSize": 30,
+        "Checked": true,
+        "Group": 1,
+        "BoxColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "HoverColor": [
+          0.3,
+          0.33,
+          0.4,
+          1.0
+        ],
+        "PressColor": [
+          0.16,
+          0.18,
+          0.24,
+          1.0
+        ],
+        "CheckColor": [
+          0.95,
+          0.85,
+          0.4,
+          1.0
+        ],
+        "TextColor": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 111,
+      "Tag": "Difficulty Hard",
+      "UIToggle": {
+        "Label": "Hard",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          636
+        ],
+        "Size": [
+          560,
+          48
+        ],
+        "FontSize": 30,
+        "Checked": false,
+        "Group": 1,
+        "BoxColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "HoverColor": [
+          0.3,
+          0.33,
+          0.4,
+          1.0
+        ],
+        "PressColor": [
+          0.16,
+          0.18,
+          0.24,
+          1.0
+        ],
+        "CheckColor": [
+          0.95,
+          0.85,
+          0.4,
+          1.0
+        ],
+        "TextColor": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 112,
+      "Tag": "Fader Label",
+      "UIText": {
+        "Text": "Fader",
+        "Anchor": 0,
+        "Offset": [
+          690,
+          130
+        ],
+        "FontSize": 26,
+        "Color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 113,
+      "Tag": "Fader",
+      "UISlider": {
+        "Value": 5.0,
+        "Min": 0.0,
+        "Max": 10.0,
+        "Step": 1.0,
+        "Horizontal": false,
+        "Anchor": 0,
+        "Offset": [
+          700,
+          176
+        ],
+        "Size": [
+          44,
+          300
+        ],
+        "TrackColor": [
+          0.22,
+          0.24,
+          0.3,
+          1.0
+        ],
+        "FillColor": [
+          0.5,
+          0.85,
+          0.55,
+          1.0
+        ],
+        "HandleColor": [
+          0.92,
+          0.94,
+          1.0,
+          1.0
+        ],
+        "HandleHoverColor": [
+          1,
+          1,
+          1,
+          1.0
+        ],
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 114,
+      "Tag": "Apply Button",
+      "UIButton": {
+        "Label": "Apply (skinned)",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          730
+        ],
+        "Size": [
+          300,
+          76
+        ],
+        "FontSize": 30,
+        "CornerRadius": 10,
+        "Enabled": true,
+        "Visible": true,
+        "Skin": {
+          "Normal": "tests/fixtures/ui/skin/normal.png",
+          "Hover": "tests/fixtures/ui/skin/hover.png",
+          "Pressed": "tests/fixtures/ui/skin/pressed.png",
+          "Disabled": "tests/fixtures/ui/skin/disabled.png",
+          "Focused": "tests/fixtures/ui/skin/focused.png",
+          "Border": [
+            8,
+            8,
+            8,
+            8
+          ],
+          "TextureSize": [
+            32,
+            32
+          ]
+        }
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 115,
+      "Tag": "Back Button",
+      "UIButton": {
+        "Label": "Back (colour fill)",
+        "Anchor": 0,
+        "Offset": [
+          420,
+          730
+        ],
+        "Size": [
+          300,
+          76
+        ],
+        "FontSize": 30,
+        "CornerRadius": 10,
+        "Enabled": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 116,
+      "Tag": "Disabled Button",
+      "UIButton": {
+        "Label": "Disabled (skinned)",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          824
+        ],
+        "Size": [
+          300,
+          60
+        ],
+        "FontSize": 26,
+        "CornerRadius": 10,
+        "Enabled": false,
+        "Visible": true,
+        "Skin": {
+          "Normal": "tests/fixtures/ui/skin/normal.png",
+          "Hover": "tests/fixtures/ui/skin/hover.png",
+          "Pressed": "tests/fixtures/ui/skin/pressed.png",
+          "Disabled": "tests/fixtures/ui/skin/disabled.png",
+          "Focused": "tests/fixtures/ui/skin/focused.png",
+          "Border": [
+            8,
+            8,
+            8,
+            8
+          ],
+          "TextureSize": [
+            32,
+            32
+          ]
+        }
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 117,
+      "Tag": "Help",
+      "UIText": {
+        "Text": "Arrows or D-pad move, Enter or A presses.",
+        "Anchor": 0,
+        "Offset": [
+          80,
+          904
+        ],
+        "FontSize": 22,
+        "Color": [
+          0.8,
+          0.85,
+          0.95,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 118,
+      "Tag": "Settings Menu Script",
+      "Script": {
+        "Name": "SettingsMenuScript",
+        "Enabled": true,
+        "Parameters": {}
+      },
+      "HasRenderable": false
+    }
+  ]
+}

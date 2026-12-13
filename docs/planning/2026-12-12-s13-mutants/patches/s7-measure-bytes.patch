@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -253,7 +253,7 @@
+     float pen = 0.0f;
+     int lines = 1;
+     for (std::size_t at = 0; at < text.size();) {
+-        const uint32_t codepoint = NextCodepoint(text, at);
++        const uint32_t codepoint = static_cast<unsigned char>(text[at++]);
+         if (codepoint == '\n') {
+             widest = pen > widest ? pen : widest;
+             pen = 0.0f;

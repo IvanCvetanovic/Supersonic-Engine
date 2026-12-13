@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -881,7 +881,7 @@
+                 if (toggle.group > 0) {
+                     // A radio: a disc, and a smaller one inside it when it is the chosen one.
+                     draw->AddCircleFilled(toVec(centre), side * 0.5f, fillColor, 32);
+-                    if (toggle.checked) draw->AddCircleFilled(toVec(centre), side * 0.28f, markColor, 24);
++                    draw->AddCircleFilled(toVec(centre), side * 0.28f, markColor, 24);
+                 } else {
+                     draw->AddRectFilled(toVec(box.min), toVec(box.max), fillColor, side * 0.2f);
+                     if (toggle.checked) {

@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -828,7 +828,7 @@
+         // different word on every display, which is the bug the whole authored-
+         // units convention exists to prevent.
+         const float wrap = text.wrapWidth * scale;
+-        ImFont* face = faceOr(text.font, font);
++        ImFont* face = font;
+         const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, wrap, text.text.c_str());
+ 
+         UIRect rect;

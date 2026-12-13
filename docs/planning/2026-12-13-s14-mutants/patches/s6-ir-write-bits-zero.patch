@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -861,7 +861,7 @@
+                             return fail(lineNumber, "'" + piece + "': a toggle's level is 0 or 1");
+                         }
+                         currentWidgets[name] = static_cast<uint32_t>(bits);
+-                        entry.widgetWrites.push_back({name, false, static_cast<uint32_t>(bits)});
++                        entry.widgetWrites.push_back({name, false, 0u});
+                         if (edge) entry.widgetEdges.insert(name);
+                     }
+                 } else if (segment == "touch") {

@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -742,7 +742,6 @@
+ 
+     const bool pressedSomething = input.up || input.down || input.left || input.right || input.accept;
+     if (!pressedSomething) {
+-        if (input.pointerMoved) result.state.ringVisible = false;
+         return result;
+     }
+     if (active.empty()) return result;

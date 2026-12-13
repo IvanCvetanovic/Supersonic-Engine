@@ -1,0 +1,13 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -873,8 +873,8 @@
+             if (!pictured) {
+                 // Pressed beats hovered, as a button's does.
+                 glm::vec4 fill = toggle.boxColor;
+-                if (toggle.pressed)      fill = toggle.pressColor;
+-                else if (toggle.hovered) fill = toggle.hoverColor;
++                if (toggle.hovered)      fill = toggle.hoverColor;
++                else if (toggle.pressed) fill = toggle.pressColor;
+                 const ImU32 fillColor = toColor(withAlpha(fill, dim));
+                 const ImU32 markColor = toColor(withAlpha(toggle.checkColor, dim));
+ 

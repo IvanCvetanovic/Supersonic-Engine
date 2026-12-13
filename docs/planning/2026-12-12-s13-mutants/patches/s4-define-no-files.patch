@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -85,7 +85,7 @@
+ } // namespace
+ 
+ bool Define(const std::string& name, const std::vector<std::string>& files) {
+-    if (name.empty() || files.empty()) return false;
++    if (name.empty()) return false;
+     for (const std::string& file : files) {
+         if (file.empty()) return false;
+     }

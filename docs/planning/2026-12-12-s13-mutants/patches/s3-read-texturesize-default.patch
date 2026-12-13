@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1461,7 +1461,7 @@
+             image.border.right = border[2].AsFloat(0.0f);
+             image.border.bottom = border[3].AsFloat(0.0f);
+         }
+-        image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
++        image.textureSize = readVec2(im["TextureSize"], glm::vec2(1.0f));   // absent is zero: the file's own size is asked of the store at draw time
+         image.visible = im["Visible"].AsBool(true);
+     }
+ 

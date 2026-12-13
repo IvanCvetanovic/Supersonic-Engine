@@ -1,0 +1,8 @@
+# sa src/core/SupersonicApp.cpp lines 0-0: 7 candidate statements; suites test_simdriver
+sa:1528	KILLED	test_simdriver	Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry)); | the two assignments and the poll are all in Run | 27s
+sa:2030	SURVIVED		if (!path->empty()) m_assetWatcher.Watch(*path); |  | 25s
+sa:2034	SURVIVED		if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage); |  | 35s
+sa:2035	SURVIVED		if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage); |  | 36s
+sa:2038	SURVIVED		if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage); |  | 28s
+sa:2039	SURVIVED		if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage); |  | 27s
+sa:2040	SURVIVED		if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage); |  | 24s

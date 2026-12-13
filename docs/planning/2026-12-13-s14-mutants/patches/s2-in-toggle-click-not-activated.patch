@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -346,7 +346,7 @@
+         toggle.pressed = state.pressed;
+         if (state.clicked) clickedToggles.push_back(entity);
+     }
+-    for (const entt::entity entity : clickedToggles) ActivateToggle(registry, entity);
++
+ 
+     // SLIDERS. The press has to land on the topmost slider, and from then on the drag is the slider's whatever is under the pointer: a thumb dragged across a
+     // button must not press it, and a thumb dragged under a panel must not be dropped.

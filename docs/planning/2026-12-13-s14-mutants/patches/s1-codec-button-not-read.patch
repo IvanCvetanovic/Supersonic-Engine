@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1435,7 +1435,6 @@
+         button.disabledColor = readVec4(b["DisabledColor"], button.disabledColor);
+         button.textColor = readVec4(b["TextColor"], button.textColor);
+         button.enabled = b["Enabled"].AsBool(true);
+-        button.blocksGame = b["BlocksGame"].AsBool(true);
+         if (b.Has("Skin")) {   // S14: absent is no skin, the colour fill every scene before it was drawn with
+             const auto& sk = b["Skin"];
+             button.skin.normal = readAssetRef(sk, "Normal");

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -157,7 +157,7 @@
+                                     slider.size, gameRect, scale);
+         if (UICanvas::Contains(rect, pointer.position) &&
+             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
+-            topmost.consider(DrawPosition{layerOf(registry, entity), kSliderType, at}, entity, slider.blocksGame);
++            topmost.consider(DrawPosition{layerOf(registry, entity), kSliderType, at}, entity, true);
+         }
+     }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -568,7 +568,7 @@
+     // Gated for the same reason the action bindings are: while a name is being
+     // typed, A and D are letters.
+     float keyboard = 0.0f;
+-    if (!g_textCaptureActive && !g_navCaptureActive) {
++    if (!g_navCaptureActive) {
+         if (keyInRange(binding.positiveKey) && g_current.keys[binding.positiveKey]) keyboard += 1.0f;
+         if (keyInRange(binding.negativeKey) && g_current.keys[binding.negativeKey]) keyboard -= 1.0f;
+     }

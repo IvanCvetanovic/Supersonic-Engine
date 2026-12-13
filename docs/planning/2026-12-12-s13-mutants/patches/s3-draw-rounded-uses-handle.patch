@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -656,7 +656,7 @@
+                                toColor(image.tint));
+             }
+         } else if (image.cornerRadius > 0.0f) {
+-            draw->AddImageRounded(static_cast<ImTextureID>(texture),
++            draw->AddImageRounded(static_cast<ImTextureID>(image.texture),
+                                   toVec(rect.min), toVec(rect.max),
+                                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                   toColor(image.tint), image.cornerRadius * scale);

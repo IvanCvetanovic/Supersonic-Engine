@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -278,7 +278,6 @@
+     tablePath().clear();
+     reported().clear();
+     builtInto() = nullptr;   // (the hook on a live context stays: it is cleared when that context goes)
+-    ++g_generation;
+ }
+ 
+ } // namespace UIFonts

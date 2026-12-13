@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -138,7 +138,7 @@
+                 files.push_back(given.is_absolute() ? given.generic_string() : (folder / given).generic_string());
+             }
+         }
+-        if (!good) {
++        if (false) {
+             result.message = "the font table '" + path + "' face '" + name + "' is not a non-empty list of file names";
+             return result;
+         }

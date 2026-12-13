@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2032,7 +2032,7 @@
+             }
+             for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {
+                 if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);
+-                if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);
++                if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.onImage);
+             }
+             for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {
+                 if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);

@@ -1,0 +1,11 @@
+--- a/src/core/BitmapFont.cpp
++++ b/src/core/BitmapFont.cpp
+@@ -200,7 +200,7 @@
+ uint32_t BitmapFont::DecodeUtf8(const std::string& text, std::size_t& index) {
+     constexpr uint32_t kReplacement = 0xFFFDu;
+     const std::size_t size = text.size();
+-    if (index >= size) return kReplacement;
++    if (index >= size) { ++index; return kReplacement; }
+ 
+     const auto byteAt = [&text](std::size_t at) { return static_cast<unsigned char>(text[at]); };
+     const unsigned char lead = byteAt(index++);

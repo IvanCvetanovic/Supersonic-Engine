@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -879,7 +879,7 @@
+ 
+ void PrefetchImages(entt::registry& registry) {
+     const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+-    if (resolver == nullptr || !*resolver) return;
++    if (resolver == nullptr) return;
+     for (const auto [entity, image] : registry.view<UIImageComponent>().each()) {
+         if (!image.path.empty()) (*resolver)(image.path);   // the answer is the store's to keep; this is only the ask
+     }

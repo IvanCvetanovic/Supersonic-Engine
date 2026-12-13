@@ -1,0 +1,10 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -89,7 +89,6 @@
+     else registry.ctx().erase<UICanvas::UINavigationSettings>();
+     if (m_scaleBefore) registry.ctx().insert_or_assign(*m_scaleBefore);
+     else registry.ctx().erase<UICanvas::UIScaleSettings>();
+-    m_navigationBefore.reset();
+     m_scaleBefore.reset();
+ 
+     if (!result.ok) {

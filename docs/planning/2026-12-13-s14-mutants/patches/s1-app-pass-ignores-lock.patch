@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1772,7 +1772,7 @@
+         // never ImGui's. A scene with nothing interactive lays nothing out.
+         UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),
+                                       Input::IsMouseButtonDown(MouseButton::Left),
+-                                      Input::EffectiveCursorMode() != CursorMode::Locked);
++                                      true);
+ 
+         const ImGuiIO& io = ImGui::GetIO();
+ 

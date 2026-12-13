@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -331,7 +331,7 @@
+             button->clicked = true;
+             button->clickPending = true;
+         } else {
+-            ActivateToggle(registry, result.activated);
++            (void)0;
+         }
+     }
+     if (result.stepped != entt::null) {

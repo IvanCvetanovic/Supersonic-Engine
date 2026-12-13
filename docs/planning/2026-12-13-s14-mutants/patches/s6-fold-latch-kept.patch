@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -671,7 +671,6 @@
+     // release that ended the press is the UI's too, and a game must not be handed it as a tap on the world), and the tick after it, in the next frame, reads that frame's
+     // answer. Through ViewportInfo, which a recording keeps for every tick, so a replay's tick has the same bit from the file.
+     if (auto* owner = registry.ctx().find<UIPointerOwnership>(); owner != nullptr && owner->pressPending) {
+-        owner->pressPending = false;
+         if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
+     }
+ }

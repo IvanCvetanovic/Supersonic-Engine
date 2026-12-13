@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -840,7 +840,7 @@
+                         }
+ 
+                         bool edge = false;
+-                        if (what.back() == '*') {
++                        if (false) {
+                             edge = true;
+                             what.pop_back();
+                         }

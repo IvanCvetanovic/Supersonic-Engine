@@ -1,0 +1,10 @@
+--- a/src/core/GameRuntime.cpp
++++ b/src/core/GameRuntime.cpp
+@@ -131,7 +131,6 @@
+         return manifest.fontTable;
+     }
+     const std::string convention = "assets/fonts/fonts.json";
+-    if (exists && exists(convention)) return convention;
+     return std::string();
+ }
+ 

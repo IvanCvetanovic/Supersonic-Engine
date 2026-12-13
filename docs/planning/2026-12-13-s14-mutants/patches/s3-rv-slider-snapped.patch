@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -658,6 +658,7 @@
+             if (!value.slider || value.key != key) continue;
+             // The exact bits: not clamped to the range and not snapped to the step, which would make a replay of one machine's float another's.
+             std::memcpy(&slider.value, &value.bits, sizeof(slider.value));
++            slider.value = UICanvas::SnapSliderValue(UICanvas::UISliderRange{slider.minValue, slider.maxValue, slider.step, slider.horizontal}, slider.value);
+             slider.changedThisTick = value.changed;
+             break;
+         }

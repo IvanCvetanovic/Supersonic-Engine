@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -507,7 +507,7 @@
+     // across the inspector below it.
+     draw->PushClipRect(toVec(gameRect.min), toVec(gameRect.max), true);
+ 
+-    const float scale = UICanvas::ScaleOf(registry, gameRect);
++    const float scale = UICanvas::ScaleFor(screenSize);
+ 
+     ImFont* font = ImGui::GetFont();
+ 

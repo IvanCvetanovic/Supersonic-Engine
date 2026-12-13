@@ -1,0 +1,7 @@
+{
+  "Fonts": {
+    "body": ["fonts/SupersonicFixtureArabic.ttf", "fonts/SupersonicFixtureJapanese.ttf"],
+    "arabic": ["fonts/SupersonicFixtureArabic.ttf"],
+    "japanese": ["fonts/SupersonicFixtureJapanese.ttf"]
+  }
+}

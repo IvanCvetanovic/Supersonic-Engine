@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -845,7 +845,7 @@
+                             what.pop_back();
+                         }
+                         uint64_t bits = 0;
+-                        if (!parseHex(what, 8, bits)) {
++                        if (!parseHex(what, 16, bits)) {
+                             return fail(lineNumber, "'" + piece + "' is not a widget value");
+                         }
+                         if (kind == 0 && bits > 1) {

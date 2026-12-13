@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -903,7 +903,7 @@
+     }
+ 
+     for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+-        if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
++        if (stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+         if (layerOf(registry, entity) != layer) continue;
+         const ClipScope clip(draw, stacked, entity);
+ 

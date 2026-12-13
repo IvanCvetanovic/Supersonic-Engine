@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -928,7 +928,7 @@
+             const float part = trackLength > 0.0f ? std::min(1.0f, fillLength / trackLength) : 0.0f;
+             glm::vec2 uvMin(0.0f);
+             glm::vec2 uvMax(1.0f);
+-            if (slider.horizontal) uvMax.x = part; else uvMin.y = 1.0f - part;
++            uvMax.x = part;
+             if (!drawPicture(registry, draw, slider.fillImage, parts.fill, UIImageComponent::Border{}, glm::vec2(0.0f), scale, white, uvMin, uvMax)) {
+                 draw->AddRectFilled(toVec(parts.fill.min), toVec(parts.fill.max), toColor(withAlpha(slider.fillColor, dim)), rounding);
+             }

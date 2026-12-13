@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -337,7 +337,7 @@
+     if (std::isnan(value)) return span.minValue;
+     const float maxValue = span.minValue + span.span;
+     const float clamped = std::clamp(value, span.minValue, maxValue);
+-    if (!(range.step > 0.0f) || !std::isfinite(range.step)) return clamped;
++    if (!std::isfinite(range.step)) return clamped;
+ 
+     const float steps = std::round((clamped - span.minValue) / range.step);
+     if (!std::isfinite(steps)) return clamped;   // a step too small to divide by: continuous

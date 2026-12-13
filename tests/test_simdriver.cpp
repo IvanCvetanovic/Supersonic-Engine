@@ -4418,6 +4418,63 @@ void testApplyPendingSceneLoadClearsAndResetsInOrder() {
     restInput();
 }
 
+void testASceneLoadForgetsTheNavigationFocus() {
+    // S14, stage 4. UINavigationState is a handle in the registry's CONTEXT, which a scene load's registry.clear() does not touch, and a loader that makes entities with the handles
+    // it was given can put a different element under the very same handle. The load forgets it (UIInput::ResetNavigation) once the new scene is in; a load that failed leaves
+    // the old scene open and so leaves its focus; a registry that never navigated is not given a state by a load.
+    restInput();
+    {
+        LoadWorld world;
+        if (!world.started) {
+            CHECK_MSG(false, "the load world starts: " + world.w.error);
+            return;
+        }
+        DriverWorld& w = world.w;
+        UICanvas::UINavigationState state;
+        state.focused = w.registry.view<TransformComponent>().front();
+        state.ringVisible = true;
+        w.registry.ctx().insert_or_assign(state);
+        w.registry.ctx().insert_or_assign(UICanvas::UINavInput{});
+
+        w.driver->ApplyPendingSceneLoad();
+        CHECK_MSG(w.registry.ctx().get<UICanvas::UINavigationState>().focused != entt::null, "nothing pending: the focus is left alone");
+
+        w.sceneManager.RequestLoad("tests/smoke/there_is_no_such_scene.scene");
+        w.driver->ApplyPendingSceneLoad();
+        const auto& kept = w.registry.ctx().get<UICanvas::UINavigationState>();
+        CHECK_MSG(kept.focused != entt::null && kept.ringVisible, "a load that failed leaves the old scene open and its focus with it");
+
+        UICanvas::UINavInput waiting;
+        waiting.down = true;
+        w.registry.ctx().insert_or_assign(waiting);
+        w.sceneManager.RequestLoad(kParented);
+        w.driver->ApplyPendingSceneLoad();
+        const auto& after = w.registry.ctx().get<UICanvas::UINavigationState>();
+        CHECK_MSG(after.focused == entt::null && !after.ringVisible, "a load that worked forgets the focus and the ring");
+        CHECK_MSG(!w.registry.ctx().get<UICanvas::UINavInput>().down, "and an input that was waiting for the next frame, which was the old scene's");
+
+        state.focused = w.registry.view<TransformComponent>().front();
+        state.ringVisible = true;
+        w.registry.ctx().insert_or_assign(state);
+        w.sceneManager.RequestNew();
+        w.driver->ApplyPendingSceneLoad();
+        CHECK_MSG(w.registry.ctx().get<UICanvas::UINavigationState>().focused == entt::null, "and so does a new scene");
+    }
+    {
+        LoadWorld world;
+        if (!world.started) {
+            CHECK_MSG(false, "the load world starts: " + world.w.error);
+            return;
+        }
+        DriverWorld& w = world.w;
+        w.sceneManager.RequestLoad(kParented);
+        w.driver->ApplyPendingSceneLoad();
+        CHECK_MSG(w.registry.ctx().find<UICanvas::UINavigationState>() == nullptr && w.registry.ctx().find<UICanvas::UINavInput>() == nullptr,
+                  "a game that never navigated has no state made for it by a load");
+    }
+    restInput();
+}
+
 void testTheSceneLoadedHookIsReadWhenItIsCalled() {
     // The app's hook is a lambda that reads m_editorLayer AT CALL TIME: the editor layer is made later in the constructor than the
     // driver is built, and a lambda that had captured `m_editorLayer.get()` when the driver was built would hold a null, and the null
@@ -4521,6 +4578,141 @@ void testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker() 
     w.driver->CloseFrameInput(true);
     found = w.registry.ctx().find<ContactTracker*>();
     CHECK_MSG(found != nullptr && *found == &w.contactTracker, "and when it held a stale one");
+    restInput();
+}
+
+// ---- A widget that changed is an event, the tick after, and a replay hears the recorded ones (S14, stage 3) -------------------------------
+
+struct ValueEventProbe final : EngineLayer {
+    std::vector<std::vector<EventQueue::Event>> delivered;   // [tick]: the events that tick was delivered
+    const char* Name() const override { return "ValueEventProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override { delivered.push_back(EventQueue::Current(registry)); }
+};
+
+// What a frame of the UI pass leaves when a person used the widgets: a toggle checked and a slider moved, each with the change held for the next tick.
+struct ValueWidgets {
+    entt::entity toggle{entt::null};
+    entt::entity slider{entt::null};
+};
+
+ValueWidgets addValueWidgets(entt::registry& registry) {
+    ValueWidgets widgets;
+    widgets.toggle = registry.create();
+    registry.emplace<UIToggleComponent>(widgets.toggle);
+    EntityIds::Assign(registry, widgets.toggle);
+    widgets.slider = registry.create();
+    registry.emplace<UISliderComponent>(widgets.slider);
+    EntityIds::Assign(registry, widgets.slider);
+    return widgets;
+}
+
+void testAChangedWidgetIsAnEventTheTickAfterAndAReplayHearsTheRecordedOnes() {
+    // The edges come from BeginTickClicks (live) or from the file (a replay), and EmitValueChangedEvents turns them into UI_VALUE_CHANGED inside the tick's layers step. So the
+    // event is the tick's, it is delivered a tick later (rule 1 of the queue), it is part of the pending state the checkpoint hashes, and a replay emits exactly what the
+    // recording did whatever the watcher's mouse does between ticks.
+    constexpr size_t kFrames = 7;
+    const fs::path file = scratchDirectory() / "widget_events.replay";
+    std::error_code ec;
+    fs::remove(file, ec);
+    legacy::FrameIn one;
+    one.deltaTime = 1.0f / 60.0f;
+
+    restInput();
+    std::vector<std::vector<EventQueue::Event>> recorded;
+    std::vector<uint64_t> ids;
+    {
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {"", file.string()})) {
+            CHECK_MSG(false, "the recording world starts: " + w.error);
+            return;
+        }
+        const ValueWidgets widgets = addValueWidgets(w.registry);
+        ids = {EntityIds::Of(w.registry, widgets.toggle), EntityIds::Of(w.registry, widgets.slider)};
+        auto probeOwner = std::make_unique<ValueEventProbe>();
+        ValueEventProbe* probe = probeOwner.get();
+        w.layers.Push(std::move(probeOwner), w.registry);
+        for (size_t frame = 0; frame < kFrames; ++frame) {
+            if (frame == 1) {   // the UI pass checked the toggle between frame 0's tick and frame 1's
+                auto& toggle = w.registry.get<UIToggleComponent>(widgets.toggle);
+                toggle.checked = true;
+                toggle.changedPending = true;
+            }
+            if (frame == 3) {
+                auto& slider = w.registry.get<UISliderComponent>(widgets.slider);
+                slider.value = 0.8f;
+                slider.changedPending = true;
+            }
+            appFrame(w, one);
+        }
+        std::ostringstream said;
+        CHECK_MSG(w.session->Finish(w.registry, file.string(), said), "the recording is written");
+        recorded = probe->delivered;
+        CHECK_MSG(recorded.size() == kFrames, "a tick a frame");
+        if (recorded.size() == kFrames) {
+            // The toggle was heard by tick 1 and is delivered to tick 2; the slider's by tick 3, delivered to tick 4; nothing else.
+            // (The first tick of a world is also delivered the SCENE_LOADED the queue makes up, which is not one of these.)
+            const auto valueEvents = [&](size_t tick) {
+                std::vector<EventQueue::Event> mine;
+                for (const EventQueue::Event& event : recorded[tick]) {
+                    if (event.kind == EventQueue::kUiValueChanged) mine.push_back(event);
+                }
+                return mine;
+            };
+            for (size_t tick = 0; tick < kFrames; ++tick) {
+                const size_t wanted = (tick == 2 || tick == 4) ? 1 : 0;
+                CHECK_MSG(valueEvents(tick).size() == wanted, "tick " + std::to_string(tick) + " is delivered " + std::to_string(wanted) + " value event(s), the tick after the tick that heard the change");
+            }
+            if (valueEvents(2).size() == 1 && valueEvents(4).size() == 1) {
+                const EventQueue::Event toggled = valueEvents(2)[0];
+                CHECK_MSG(toggled.kind == EventQueue::kUiValueChanged && toggled.name == 0 && toggled.source == ids[0] && toggled.target == 0 &&
+                              toggled.value[0] == 1.0f && toggled.value[1] == 0.0f,
+                          "the toggle's event names the toggle, says 1 (checked) and that it is a toggle");
+                const EventQueue::Event slid = valueEvents(4)[0];
+                CHECK_MSG(slid.kind == EventQueue::kUiValueChanged && slid.source == ids[1] && slid.value[0] == 0.8f && slid.value[1] == 1.0f,
+                          "the slider's event names the slider, says its value and that it is a slider");
+            }
+        }
+        CHECK_MSG(EventQueue::Pending(w.registry).empty(), "and nothing is left waiting at the end");
+    }
+    const InputRecording back = InputRecording::Load(file.string());
+    CHECK_MSG(back.ok && back.ticks.size() == kFrames, "the recording reads back: " + back.error);
+    const std::string text = readTextFile(file);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0 && text.find(" uiv ") != std::string::npos, "and it is a version 3 file with the widgets' values in it");
+
+    // The replay: the same widgets, and a live pointer that drags the slider and clicks the toggle between EVERY two ticks.
+    restInput();
+    {
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {file.string(), ""})) {
+            CHECK_MSG(false, "the replay world starts: " + w.error);
+            return;
+        }
+        const ValueWidgets widgets = addValueWidgets(w.registry);
+        CHECK_MSG(EntityIds::Of(w.registry, widgets.toggle) == ids[0] && EntityIds::Of(w.registry, widgets.slider) == ids[1], "the replay's widgets have the recording's ids");
+        auto probeOwner = std::make_unique<ValueEventProbe>();
+        ValueEventProbe* probe = probeOwner.get();
+        w.layers.Push(std::move(probeOwner), w.registry);
+        for (size_t frame = 0; frame < kFrames; ++frame) {
+            auto& toggle = w.registry.get<UIToggleComponent>(widgets.toggle);
+            auto& slider = w.registry.get<UISliderComponent>(widgets.slider);
+            toggle.checked = frame % 2 == 0;
+            toggle.changedPending = true;
+            slider.value = 0.99f;
+            slider.changedPending = true;
+            appFrame(w, one);
+        }
+        CHECK_MSG(probe->delivered.size() == kFrames, "the replay ran every recorded tick");
+        bool same = probe->delivered.size() == recorded.size();
+        for (size_t tick = 0; same && tick < recorded.size(); ++tick) {
+            same = probe->delivered[tick].size() == recorded[tick].size();
+            for (size_t i = 0; same && i < recorded[tick].size(); ++i) {
+                same = std::memcmp(&probe->delivered[tick][i], &recorded[tick][i], sizeof(EventQueue::Event)) == 0;
+            }
+        }
+        CHECK_MSG(same, "the replay is delivered the very events the recording was, on the very ticks, whatever the live mouse did");
+        std::ostringstream verdict;
+        CHECK_MSG(w.session->Finish(w.registry, "", verdict) && !w.session->Diverged(), "and the checkpoints agree: the pending events are in the hash and the replay's match the run's: " + verdict.str());
+    }
     restInput();
 }
 
@@ -5733,10 +5925,10 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(!load.empty(), "SimulationDriver::ApplyPendingSceneLoad is found");
     has(load,
         "if (!m_p.sceneManager.HasPending()) return; SerializationResult result{}; if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return; "
-        "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); } else { "
+        "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); UIInput::ResetNavigation(m_p.registry); } else { "
         "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); }",
-        "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list, a failure only logs, the hook is "
-        "called once with the result either way, and the pacer is reset last (X46, M19)");
+        "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list and forgets the navigation focus "
+        "(S14, stage 4: a deliberate edit of this marker), a failure only logs, the hook is called once with the result either way, and the pacer is reset last (X46, M19)");
     const std::string close = functionText("void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {");
     has(close,
         "if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_p.registry); } "
@@ -5748,8 +5940,11 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     // guard would turn that into silence (selection and undo stale after a load: no hash, trace or case shows it, the editor session does).
     const std::string header = withoutComments(readFile("src/core/SupersonicApp.hpp"));
     CHECK_MSG(!header.empty(), "src/core/SupersonicApp.hpp is read");
-    has(header, "[this](const SerializationResult& result) { if (m_editorLayer) { m_editorLayer->OnSceneLoaded(m_registry, result); } }",
-        "the scene-loaded hook is a lambda that captures this and reads m_editorLayer when it is called");
+    // S13 adds one statement ahead of the editor's: a loaded scene's HUD pictures are read through the registry's resolver at the load
+    // (UISystem::PrefetchImages), on a success only, in a game as well as in the editor. The editor's own half is as it was.
+    has(header,
+        "[this](const SerializationResult& result) { if (result.ok) UISystem::PrefetchImages(m_registry); if (m_editorLayer) { m_editorLayer->OnSceneLoaded(m_registry, result); } }",
+        "the scene-loaded hook is a lambda that captures this, prefetches the scene's HUD images on a success and reads m_editorLayer when it is called");
     CHECK_MSG(header.find("m_editorLayer.get()") == std::string::npos && header.find("[&") == std::string::npos && header.find("[=") == std::string::npos,
               "and captures nothing else: not the editor layer's pointer taken early, not by default");
     CHECK_MSG(header.find("applyPendingSceneLoad") == std::string::npos && all.find("applyPendingSceneLoad") == std::string::npos,
@@ -5828,7 +6023,7 @@ const std::vector<Phase>& driverScopes() {
     static const std::vector<Phase> phases = {
         {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "scope: Physics around the solver"},
         {"SUPERSONIC_PROFILE(Sprites); SpriteAnimationSystem::Update(m_p.registry, gameTick);", "scope: Sprites around the flipbooks"},
-        {"SUPERSONIC_PROFILE(GameLayers); m_p.layers.FixedUpdate(m_p.registry, gameTick); }", "scope: GameLayers around the layers' tick"},
+        {"SUPERSONIC_PROFILE(GameLayers); UIInput::EmitValueChangedEvents(m_p.registry); m_p.layers.FixedUpdate(m_p.registry, gameTick); }", "scope: GameLayers around the layers' tick (and, since S14, the UI's own value events, emitted first)"},
         {"{ SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }", "scope: Scripts around the script pass"},
     };
     return phases;
@@ -7682,13 +7877,133 @@ namespace {
 // (1884 where there is one): both floors are that. (The first version of S35 wrote 1884 as the floor and called it the no-plugin count; a tests-on tree built with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF makes 1870 and
 // failed where it used to end Skipped. The review pass measured it, copying the binary to a folder of its own.)
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 904;
+    constexpr int kDriverOnlyChecks = 922;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
+// S14: the two call sites nothing but the real app can run. The pre-tick ownership pass is called by SupersonicApp::Run (a suite cannot construct the app, so the order
+// it is called in is read from the text: after the devices are polled, before PreSimulate and the tick, with the engine's own pointer snapshot and not ImGui's), and the
+// editor's pick and tile brush are handed the guard by EditorLayer (ImGui::IsItemClicked cannot be driven without a window). Spelling, never meaning: the unit cases of
+// test_uiinput and test_uilayer hold what the pass DECIDES.
+void testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded() {
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    const std::string editor = withoutComments(readFile("src/editor/EditorLayer.cpp"));
+    CHECK_MSG(!editor.empty(), "src/editor/EditorLayer.cpp is read");
+    if (source.empty() || editor.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
+    const size_t pass = run.find(squeezed("UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),"));
+    const size_t preSimulate = run.find(squeezed("m_driver.PreSimulate("));
+    const size_t simulate = run.find(squeezed("m_driver.Simulate("));
+    CHECK_MSG(poll != std::string::npos && pass != std::string::npos && preSimulate != std::string::npos && simulate != std::string::npos,
+              "the poll, the ownership pass, PreSimulate and Simulate are all in Run");
+    CHECK_MSG(poll < pass && pass < preSimulate && preSimulate < simulate,
+              "the ownership pass runs after the devices are polled and before PreSimulate (which may discard what it latched) and the tick that reads what it folded");
+    CHECK_MSG(run.find(squeezed("Input::IsMouseButtonDown(MouseButton::Left),"), pass) != std::string::npos &&
+                  run.find(squeezed("Input::EffectiveCursorMode() != CursorMode::Locked);"), pass) != std::string::npos,
+              "and it is handed the engine's snapshot (the left button and the cursor mode), not ImGui's");
+    size_t calls = 0;
+    for (size_t at = run.find("UISystem::ResolvePointerOwner("); at != std::string::npos; at = run.find("UISystem::ResolvePointerOwner(", at + 1)) ++calls;
+    CHECK_MSG(calls == 1, "once per frame, from one place");
+
+    CHECK_MSG(editor.find(squeezed("const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;")) != std::string::npos,
+              "the editor reads who owns the pointer from the registry's ownership");
+    CHECK_MSG(editor.find(squeezed("paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick,")) != std::string::npos,
+              "and the tile brush is not handed a click that began on UI");
+    CHECK_MSG(editor.find(squeezed("ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick")) != std::string::npos,
+              "nor does the pick take one");
+
+    // Stage 3: the tick's own emission of UI_VALUE_CHANGED stands inside the layers step, before the layers' FixedUpdate, and in no other place. A suite drives the driver, so
+    // the BEHAVIOUR is held above; this is the order, which a layer that reads its delivered events cannot show (the events it reads were emitted a tick earlier).
+    const std::string driver = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    CHECK_MSG(!driver.empty(), "src/core/SimulationDriver.cpp is read");
+    const size_t emit = driver.find(squeezed("UIInput::EmitValueChangedEvents(m_p.registry);"));
+    const size_t layers = driver.find(squeezed("m_p.layers.FixedUpdate(m_p.registry, gameTick);"));
+    const size_t profile = driver.rfind(squeezed("SUPERSONIC_PROFILE(GameLayers);"), layers);
+    CHECK_MSG(emit != std::string::npos && layers != std::string::npos && profile != std::string::npos && profile < emit && emit < layers,
+              "UI_VALUE_CHANGED is emitted inside the GameLayers scope, before the layers' FixedUpdate");
+    size_t emits = 0;
+    for (size_t at = driver.find("UIInput::EmitValueChangedEvents("); at != std::string::npos; at = driver.find("UIInput::EmitValueChangedEvents(", at + 1)) ++emits;
+    CHECK_MSG(emits == 1, "from one place");
+}
+
+// S14, stage 4: the two places nothing but the real app and the real editor can run. SupersonicApp assigns the game's-input hold from the navigation state EVERY frame, before
+// the devices are polled (Input::Update reads it, so an assignment after the poll would hold a frame late and one that only raised a flag would never be lowered), and
+// the editor publishes the navigation's input once per game-view pass, immediately before the UI pass that consumes it: always in a packaged game, and in the editor only
+// while a game is playing in a viewport that has the keyboard. Spelling and order, never meaning: test_uinav and test_input hold what each DECIDES.
+void testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass() {
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    const std::string editor = withoutComments(readFile("src/editor/EditorLayer.cpp"));
+    CHECK_MSG(!editor.empty(), "src/editor/EditorLayer.cpp is read");
+    if (source.empty() || editor.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    const size_t hold = run.find(squeezed("Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));"));
+    const size_t text = run.find(squeezed("Input::SetTextCaptureActive(UIInput::AnyTextFieldFocused(m_registry));"));
+    const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
+    CHECK_MSG(hold != std::string::npos && text != std::string::npos && poll != std::string::npos, "the two assignments and the poll are all in Run");
+    CHECK_MSG(text < hold && hold < poll, "the hold is assigned beside the text capture and before the devices are polled");
+    size_t holds = 0;
+    for (size_t at = run.find("Input::SetNavigationCaptureActive("); at != std::string::npos; at = run.find("Input::SetNavigationCaptureActive(", at + 1)) ++holds;
+    CHECK_MSG(holds == 1, "once per frame, from one place, and an assignment (nothing else lowers it)");
+
+    // The editor: the packaged-game pass publishes unconditionally, the editor's pass only while a game is playing with the keyboard in the viewport, each directly before its Render.
+    const size_t game = editor.find(squeezed("UIInput::PublishNavigationInput(registry, true);"));
+    const size_t gameRender = editor.find(squeezed("UISystem::Render(registry, gameRect, uiPointer(true), uiKeyboard(true), uiViewProj);"));
+    CHECK_MSG(game != std::string::npos && gameRender != std::string::npos && game < gameRender, "a packaged game publishes the navigation's input before its UI pass");
+    const std::string between = game < gameRender ? editor.substr(game, gameRender - game) : std::string();
+    CHECK_MSG(between == squeezed("UIInput::PublishNavigationInput(registry, true);") + " ", "and nothing stands between the publication and the pass that consumes it");
+    const size_t viewport = editor.find(squeezed("UIInput::PublishNavigationInput(registry, m_viewportFocused && m_playMode && !m_playMode->IsEditing());"));
+    const size_t viewportRender = editor.find(squeezed("UISystem::Render(registry, gameRect, uiPointer(uiOwnsPointer),"));
+    CHECK_MSG(viewport != std::string::npos && viewportRender != std::string::npos && viewport < viewportRender,
+              "the editor publishes only while the viewport has the keyboard and a game is playing, before its UI pass");
+    size_t publications = 0;
+    for (size_t at = editor.find("UIInput::PublishNavigationInput("); at != std::string::npos; at = editor.find("UIInput::PublishNavigationInput(", at + 1)) ++publications;
+    CHECK_MSG(publications == 2, "and from those two places only");
+}
+
+void testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk() {
+    // S14: an edited PNG of a skin, a toggle's two pictures or a slider's three reloads in the HUD like a mesh's texture does, because the app asks the asset watcher to watch it
+    // (SupersonicApp::Run, beside the HUD image loop). A statement of the six that went missing broke nothing a suite could see: the picture is still drawn, it just never
+    // reloads. The repoint itself (AssetRepointer) is held by test_assetdatabase; this holds that the watch is asked for, once each, in the HUD's order.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    const char* const statements[] = {
+        "if (!image.path.empty()) m_assetWatcher.Watch(image.path);",
+        "for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {",
+        "for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {",
+        "if (!path->empty()) m_assetWatcher.Watch(*path);",
+        "for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {",
+        "if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);",
+        "if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);",
+        "for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {",
+        "if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);",
+        "if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);",
+        "if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);",
+        "if (!hull.sourcePath.empty()) m_assetWatcher.Watch(hull.sourcePath);",
+    };
+    size_t previous = 0;
+    for (const char* statement : statements) {
+        const std::string needle = squeezed(statement);
+        const size_t at = run.find(needle, previous);
+        CHECK_MSG(at != std::string::npos, std::string("Run asks for it, after the one before it in the HUD's order: ") + statement);
+        CHECK_MSG(at == std::string::npos || run.find(needle, at + 1) == std::string::npos, std::string("and only once: ") + statement);
+        if (at != std::string::npos) previous = at;
+    }
+}
+
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 228;
+    constexpr int kSourceTextChecks = 277;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7730,8 +8045,10 @@ static void runTests() {
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
     testApplyPendingSceneLoadClearsAndResetsInOrder();
+    testASceneLoadForgetsTheNavigationFocus();
     testTheSceneLoadedHookIsReadWhenItIsCalled();
     testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker();
+    testAChangedWidgetIsAnEventTheTickAfterAndAReplayHearsTheRecordedOnes();
     testUpdateLayersHandsTheLayersTheDeltaTheFrameWasFed();
     testEveryFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt();
     testTheFinalHashIsOfTheDrawnPose();
@@ -7799,6 +8116,9 @@ static void runTests() {
     testRunHeadlessRunsTheCardsLoopAndReadsItsVerdictAfterFinish();
     testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt();
     testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
+    testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
+    testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass();
+    testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
@@ -7807,4 +8127,10 @@ static void runTests() {
 // S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
 // At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
 // With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
-TEST_MAIN("test_simdriver", 1870)
+// S14's source-text case (the pre-tick ownership pass and the editor's guard): ten checks, so 1880 with no plugin beside the binary and 1894 where there is one.
+// S14's stage 3 (UI_VALUE_CHANGED from the tick: one driver case, eighteen checks, and the emission's place in the source text, three): 1901 with no plugin beside the binary and 1915 where there is one.
+// S14's stage 4 (a scene load forgets the navigation focus: one driver case of six checks, and the ApplyPendingSceneLoad marker's new statement): 1907 with no plugin beside the binary and 1921 where there is one (the stage's
+// commit wrote 1921, the count WITH the plugin, as the floor: a tree built without the plugin would have failed it; measured at its review, by copying the binary to a folder of its own).
+// And its source-text case of the app's hold and the editor's publication (ten checks): 1917 with no plugin beside the binary, 1931 where there is one, and the floor is the first.
+// And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1943 with no plugin and 1957 where there is one.
+TEST_MAIN("test_simdriver", 1943)

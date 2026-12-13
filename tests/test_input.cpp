@@ -44,6 +44,7 @@ static void reset() {
     Input::SuppressCursorCapture(false);
     Input::SetWindowFocused(true);
     Input::SetTextCaptureActive(false);
+    Input::SetNavigationCaptureActive(false);
 
     // Two frames of nothing, so the cursor-mode rebase and the edge detection
     // both settle before the next case starts feeding real input.
@@ -628,6 +629,188 @@ static void testTakingTheKeyboardIsAnEdgeLikeAnyOther() {
     CHECK_MSG(Input::IsDown("Walk"), "the action comes back with the keyboard");
     CHECK_MSG(Input::WasPressed("Walk"),
               "and reports the press, because the key really is still down");
+}
+
+// --- focus navigation holds the game's input (S14, stage 4) -------------------------------------------------------------------------------
+
+static RawInputState padWith(std::initializer_list<int> buttons) {
+    RawInputState state{};
+    state.padConnected = true;
+    for (const int button : buttons) state.padButtons[button] = true;
+    return state;
+}
+
+static void testTheSixNavigationActionsAreBoundWhereTheyAreMissing() {
+    reset();
+    for (const char* name : {"UIUp", "UIDown", "UILeft", "UIRight", "UIAccept", "UICancel"}) {
+        CHECK_MSG(Input::IsNavigationAction(name), std::string(name) + " is a navigation action");
+    }
+    for (const char* name : {"Jump", "UI", "uiup", "UIUpp", "", "Pause", "UIAcceptX"}) {
+        CHECK_MSG(!Input::IsNavigationAction(name), std::string("'") + name + "' is not");
+    }
+
+    const size_t before = Input::ActionNames().size();
+    Input::EnsureNavigationBindings();
+    CHECK_MSG(Input::ActionNames().size() == before + 6, "six actions appear");
+    Input::EnsureNavigationBindings();
+    CHECK_MSG(Input::ActionNames().size() == before + 6, "and a second call adds none");
+
+    struct Case { const char* action; int key; int button; };
+    const Case cases[] = {{"UIUp", Key::Up, Pad::DpadUp}, {"UIDown", Key::Down, Pad::DpadDown}, {"UILeft", Key::Left, Pad::DpadLeft},
+                          {"UIRight", Key::Right, Pad::DpadRight}, {"UIAccept", Key::Enter, Pad::A}, {"UICancel", Key::Escape, Pad::B}};
+    for (const Case& c : cases) {
+        frame(RawInputState{});
+        frame(withKey(c.key));
+        CHECK_MSG(Input::IsDown(c.action) && Input::WasPressed(c.action), std::string(c.action) + " answers its key");
+        frame(RawInputState{});
+        frame(padWith({c.button}));
+        CHECK_MSG(Input::IsDown(c.action), std::string(c.action) + " answers its pad button");
+        // And no other navigation action answers it.
+        int down = 0;
+        for (const Case& other : cases) down += Input::IsDown(other.action) ? 1 : 0;
+        CHECK_MSG(down == 1, std::string(c.action) + " is the only one down");
+    }
+    reset();
+}
+
+static void testARebindingMadeBeforeNavigationIsKept() {
+    // S12's rebinding: a game that bound UIAccept to Space has it, and the default Enter is not added beside it. The ones it did not touch are bound as usual.
+    reset();
+    Input::BindActionKey("UIAccept", Key::Space);
+    Input::EnsureNavigationBindings();
+    frame(RawInputState{});
+    frame(withKey(Key::Space));
+    CHECK_MSG(Input::IsDown("UIAccept"), "the game's own key still accepts");
+    frame(RawInputState{});
+    frame(withKey(Key::Enter));
+    CHECK_MSG(!Input::IsDown("UIAccept"), "and Enter was not added to it");
+    frame(RawInputState{});
+    frame(padWith({Pad::A}));
+    CHECK_MSG(!Input::IsDown("UIAccept"), "nor the pad's A");
+    frame(withKey(Key::Down));
+    CHECK_MSG(Input::IsDown("UIDown"), "while the ones it never bound are the defaults");
+    reset();
+}
+
+static void testNavigationCaptureHoldsBackTheKeysAndPadButtonsOfEveryOtherAction() {
+    reset();
+    Input::EnsureNavigationBindings();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::BindActionPadButton("Jump", Pad::A);
+    Input::BindActionKey("Crouch", Key::LeftControl);
+    Input::BindActionPadButton("Crouch", Pad::B);
+    Input::BindActionMouseButton("Fire", MouseButton::Left);
+    Input::BindActionKey("Fire", Key::F);
+
+    RawInputState keys{};
+    keys.keys[Key::Space] = true;
+    keys.keys[Key::Down] = true;
+    frame(keys);
+    CHECK_MSG(Input::IsDown("Jump") && Input::IsDown("UIDown"), "before the capture the game has its key and navigation has its own");
+
+    Input::SetNavigationCaptureActive(true);
+    CHECK(Input::NavigationCaptureActive());
+    frame(keys);
+    CHECK_MSG(!Input::IsDown("Jump"), "while the ring shows a key of another action is the navigation's");
+    CHECK_MSG(Input::IsDown("UIDown"), "and the navigation actions themselves still answer");
+    CHECK_MSG(Input::WasReleased("Jump"), "the game hears the key let go, once, as it does when typing starts");
+    frame(keys);
+    CHECK_MSG(!Input::WasReleased("Jump"), "only once");
+    CHECK_MSG(Input::IsKeyDown(Key::Space), "the raw key query stays truthful");
+
+    // A pad button: A is Jump's and UIAccept's. The game does not get it, the navigation does.
+    frame(padWith({Pad::A}));
+    CHECK_MSG(!Input::IsDown("Jump") && Input::IsDown("UIAccept"), "a pad button of another action is held back and the accept still reads it");
+    frame(padWith({Pad::B}));
+    CHECK_MSG(!Input::IsDown("Crouch") && Input::IsDown("UICancel"), "B is Cancel's and not Crouch's while the ring shows");
+
+    // A mouse button is the pointer's, and is not held back.
+    RawInputState mouse{};
+    mouse.mouseButtons[MouseButton::Left] = true;
+    frame(mouse);
+    CHECK_MSG(Input::IsDown("Fire"), "the mouse button of an action is not held back");
+    RawInputState fireKey{};
+    fireKey.keys[Key::F] = true;
+    frame(fireKey);
+    CHECK_MSG(!Input::IsDown("Fire"), "but the same action's key is");
+
+    Input::SetNavigationCaptureActive(false);
+    CHECK(!Input::NavigationCaptureActive());
+    frame(keys);
+    CHECK_MSG(Input::IsDown("Jump") && Input::WasPressed("Jump"), "and the game has its keys back, with the press it still holds");
+    frame(padWith({Pad::A}));
+    CHECK_MSG(Input::IsDown("Jump"), "and its pad button");
+    reset();
+}
+
+static void testNavigationCaptureHoldsBackTheKeyboardOfAnAxisAndNotTheStick() {
+    reset();
+    Input::EnsureNavigationBindings();
+    Input::BindAxisKeys("MoveX", Key::D, Key::A);
+    Input::BindAxisPad("MoveX", Pad::LeftX, 1.0f);
+    Input::BindAxisKeys("LookY", Key::Up, Key::Down);
+
+    RawInputState keys{};
+    keys.keys[Key::D] = true;
+    keys.keys[Key::Up] = true;
+    frame(keys);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    CHECK_NEAR(Input::GetAxis("LookY"), 1.0f);
+
+    Input::SetNavigationCaptureActive(true);
+    frame(keys);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    CHECK_NEAR(Input::GetAxis("LookY"), 0.0f);
+    CHECK_MSG(Input::IsDown("UIUp"), "the arrow key that is the look axis is the navigation's up while the ring shows");
+
+    RawInputState stick{};
+    stick.padConnected = true;
+    stick.padAxes[Pad::LeftX] = 1.0f;
+    frame(stick);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+
+    // A stick pushed while a key is held: the key is gone, the stick is read as it is.
+    RawInputState both = stick;
+    both.keys[Key::A] = true;
+    frame(both);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+
+    Input::SetNavigationCaptureActive(false);
+    frame(keys);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    reset();
+}
+
+static void testNavigationCaptureAndTextCaptureAreIndependentAndBothHold() {
+    reset();
+    Input::EnsureNavigationBindings();
+    Input::BindActionKey("Fire", Key::F);
+    Input::SetTextCaptureActive(true);
+    frame(withKey(Key::Down));
+    CHECK_MSG(!Input::IsDown("UIDown"), "typing holds back even the navigation's keys, as it always held back every key");
+    Input::SetTextCaptureActive(false);
+    Input::SetNavigationCaptureActive(true);
+    frame(withKey(Key::F));
+    CHECK_MSG(!Input::IsDown("Fire"), "the navigation capture holds the game's");
+    Input::SetNavigationCaptureActive(false);
+    Input::SetTextCaptureActive(false);
+    frame(withKey(Key::F));
+    CHECK(Input::IsDown("Fire"));
+    reset();
+}
+
+static void testAReplayedTickIsNotChangedByTheNavigationCapture() {
+    // The tick reads what it was handed; the veto is a live-frame flag.
+    reset();
+    Input::EnsureNavigationBindings();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::SetNavigationCaptureActive(true);
+    Input::TickInput recorded;
+    recorded.down = {"Jump"};
+    Input::BeginReplayedTick(recorded);
+    CHECK_MSG(Input::IsDown("Jump"), "a replayed tick says what it recorded, with the capture up or not");
+    Input::EndReplayedTick();
+    reset();
 }
 
 // --- contacts ---------------------------------------------------------------
@@ -2036,6 +2219,44 @@ static void testABindingNamesTheSlotItWasGivenAndNothingElse() {
     state.pads[1].connected = false;
     frame(state);
     CHECK_NEAR(Input::GetAxis("Steer"), 0.0f);
+
+// --- A widget's value is part of the tick (S14, stage 3) ---------------------
+
+static void testAWidgetValueIsPartOfWhatTwoTicksAreCompared() {
+    // The delta encoding asks "is this the same tick as the last one", and the answer must see the values: a tick that differs from another only in a slider's level, a
+    // toggle's edge or which widget it is would otherwise read as the same and be dropped from the file.
+    Input::UiValue base;
+    base.key = 7;
+    base.bits = 1;
+    base.changed = false;
+    base.slider = false;
+
+    Input::TickInput a;
+    Input::TickInput b;
+    CHECK_MSG(a == b && a.uiValues.empty(), "two ticks with no widgets are the same tick");
+    a.uiValues = {base};
+    CHECK_MSG(a != b && b != a, "a tick that carries a value is not one that carries none");
+    b.uiValues = {base};
+    CHECK_MSG(a == b, "the same value is the same tick");
+
+    Input::UiValue other = base;
+    other.key = 8;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "another widget is another tick");
+    other = base;
+    other.bits = 0x3f800000u;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "another level is another tick");
+    other = base;
+    other.changed = true;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "an edge is another tick");
+    other = base;
+    other.slider = true;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "a slider is not a toggle of the same key");
+    b.uiValues = {base, base};
+    CHECK_MSG(a != b, "and the count counts");
 }
 
 static void runTests() {
@@ -2079,6 +2300,14 @@ static void runTests() {
     testTypingDoesNotAlsoWalkThePlayer();
     testAPadStillDrivesTheGameWhileANameIsTyped();
     testTakingTheKeyboardIsAnEdgeLikeAnyOther();
+
+    // S14, stage 4: focus navigation holds the game's input while the ring shows.
+    testTheSixNavigationActionsAreBoundWhereTheyAreMissing();
+    testARebindingMadeBeforeNavigationIsKept();
+    testNavigationCaptureHoldsBackTheKeysAndPadButtonsOfEveryOtherAction();
+    testNavigationCaptureHoldsBackTheKeyboardOfAnAxisAndNotTheStick();
+    testNavigationCaptureAndTextCaptureAreIndependentAndBothHold();
+    testAReplayedTickIsNotChangedByTheNavigationCapture();
     testAFingerThatJustLandedBegins();
     testAFingerThatStaysDownMovesAndCarriesItsDelta();
     testAFingerThatHasNotMovedIsStillMovedRatherThanStationary();
@@ -2112,6 +2341,7 @@ static void runTests() {
     testAnAxisReadsEachOfItsSourcesAsTheKindItIs();
     testAKeyCodeThatIsNoRealKeyIsStillOnlyAKey();
     testABindingNamesTheSlotItWasGivenAndNothingElse();
+    testAWidgetValueIsPartOfWhatTwoTicksAreCompared();
 }
 
 TEST_MAIN("test_input", 374)

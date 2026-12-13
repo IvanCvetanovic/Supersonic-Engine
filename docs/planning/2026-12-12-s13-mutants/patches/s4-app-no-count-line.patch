@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -169,7 +169,7 @@
+             if (!loaded.ok) {
+                 problem = loaded.message;
+             } else {
+-                SUPERSONIC_LOG_INFO("SupersonicApp") << "UI fonts: " << loaded.faces << " face(s) from " << table << ".";
++                
+                 for (const std::string& missing : UIFonts::MissingFiles()) {
+                     problem += (problem.empty() ? "" : "; ") + std::string("the font file '") + missing + "' is not there";
+                 }

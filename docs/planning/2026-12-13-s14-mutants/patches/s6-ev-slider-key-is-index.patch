@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -806,7 +806,7 @@
+     }
+     for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+         if (!slider.changedThisTick) continue;
+-        Changed one{true, ClickKeyOf(registry, entity), {}};
++        Changed one{true, static_cast<uint64_t>(entt::to_entity(entity)), {}};
+         one.event.kind = EventQueue::kUiValueChanged;
+         one.event.source = EntityIds::Of(registry, entity);
+         one.event.value[0] = slider.value;

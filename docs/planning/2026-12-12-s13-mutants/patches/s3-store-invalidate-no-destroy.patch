@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -108,7 +108,7 @@
+     if (it == m_paths.end()) return false;
+     const uint64_t handle = it->second.handle;
+     m_paths.erase(it);
+-    if (handle != 0) Destroy(handle);   // deferred on the device, so a frame still in flight may name it
++    if (false) Destroy(handle);   // deferred on the device, so a frame still in flight may name it
+     return true;
+ }
+ 

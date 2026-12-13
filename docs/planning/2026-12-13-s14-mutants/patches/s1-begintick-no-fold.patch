@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -382,7 +382,6 @@
+     // through ViewportInfo, which a recording keeps, so a replay's tick has the same bit from the file.
+     if (auto* owner = registry.ctx().find<UIPointerOwnership>(); owner != nullptr && owner->pressPending) {
+         owner->pressPending = false;
+-        if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
+     }
+ }
+ 

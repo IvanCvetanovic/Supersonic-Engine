@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -609,7 +609,7 @@
+ 
+     if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+         data->setState(data->opaque, self, "started", 1.0f);
+-        data->setState(data->opaque, self, "volume", w->getValue(w->opaque, volume));
++        data->setState(data->opaque, self, "volume", 0.0f);
+         data->setState(data->opaque, self, "muted", static_cast<float>(w->isChecked(w->opaque, muted)));
+         data->setState(data->opaque, self, "scale", w->getValue(w->opaque, scale));
+         w->setNavigation(w->opaque, 1);

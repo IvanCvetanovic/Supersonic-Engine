@@ -1,0 +1,12 @@
+--- a/src/renderer/VulkanRenderer.cpp
++++ b/src/renderer/VulkanRenderer.cpp
+@@ -1523,8 +1523,8 @@
+     // fonts BEFORE the backend exists; the backend this engine vendors makes and updates its font texture from the atlas as it changes, which is what makes
+     // an add here sound on paper. Whether it comes before or after the backend's own NewFrame below is NOT something the cloud's checks can tell (a mutant that moves
+     // it survived on lavapipe); it is kept first. That adding a font here is sound on a real GPU under the validation layers is a step of the local handoff.
++    ImGui_ImplVulkan_NewFrame();
+     UIFonts::FlushPending();
+-    ImGui_ImplVulkan_NewFrame();
+ #if SUPERSONIC_WINDOW_GLFW
+     ImGui_ImplGlfw_NewFrame();
+ #else

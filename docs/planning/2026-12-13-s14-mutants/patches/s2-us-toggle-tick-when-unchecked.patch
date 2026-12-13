@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -884,7 +884,7 @@
+                     if (toggle.checked) draw->AddCircleFilled(toVec(centre), side * 0.28f, markColor, 24);
+                 } else {
+                     draw->AddRectFilled(toVec(box.min), toVec(box.max), fillColor, side * 0.2f);
+-                    if (toggle.checked) {
++                    if (true) {
+                         const ImVec2 mark[3] = {ImVec2(box.min.x + side * 0.22f, box.min.y + side * 0.52f), ImVec2(box.min.x + side * 0.43f, box.min.y + side * 0.72f),
+                                                 ImVec2(box.min.x + side * 0.78f, box.min.y + side * 0.30f)};
+                         draw->AddPolyline(mark, 3, markColor, ImDrawFlags_None, std::max(1.0f, side * 0.12f));

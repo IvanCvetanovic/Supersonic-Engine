@@ -16,6 +16,7 @@
 #include "core/Components.hpp"
 #include "core/Input.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
 #include "core/PrefabSerializer.hpp"
@@ -479,6 +480,9 @@ void EditorLayer::buildGameView(entt::registry& registry) {
         // Always the pointer's, here: in a packaged game there is nothing else
         // on screen for it to be over.
         registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{ gameRect, true });
+
+        // The navigation's input for this frame (S14, stage 4): the six named actions and the pointer, assembled as the keyboard is. A packaged game always has the keys.
+        UIInput::PublishNavigationInput(registry, true);
 
         UISystem::Render(registry, gameRect, uiPointer(true), uiKeyboard(true), uiViewProj);
     }
@@ -1092,6 +1096,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // on one the person meant for the editor.
         registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{ gameRect, uiOwnsPointer });
 
+        // The navigation's input (S14, stage 4), only while a game is playing in a viewport that has the keyboard: in edit mode the arrow keys are the editor's (the
+        // camera, a nudge), and a pad's A must not press a button the author is placing.
+        UIInput::PublishNavigationInput(registry, m_viewportFocused && m_playMode && !m_playMode->IsEditing());
+
         UISystem::Render(registry, gameRect,
                          uiPointer(uiOwnsPointer),
                          // FOCUS, not hover: moving the pointer off the viewport
@@ -1116,12 +1124,17 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // painting, one cell per frame the pointer is over a new one, and the
         // whole stroke is one undo step because handleUndoRedo waits for the
         // button to come up before it commits.
+        //
+        // A press that began on the game's own UI (a HUD button, a field, a panel that blocks: UIInput::PointerOwner, decided before the frame's ticks) is that
+        // element's: it neither picks the world object behind it nor paints a tile (S14). A stroke that began in the world and crosses a button is not "owned", so
+        // it keeps painting.
+        const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
         const bool brushOwnsClick =
-            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered, viewportPos, viewportPanelSize);
+            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, viewportPos, viewportPanelSize);
 
         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
         // called): ViewportToolRules::ClickPicks says whether this click picks.
-        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left), m_tool, ImGuizmo::IsOver())) {
+        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick, m_tool, ImGuizmo::IsOver())) {
             const ImVec2 mousePos = ImGui::GetMousePos();
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 

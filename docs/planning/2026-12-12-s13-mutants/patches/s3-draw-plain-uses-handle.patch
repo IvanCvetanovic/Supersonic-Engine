@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -661,7 +661,7 @@
+                                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                   toColor(image.tint), image.cornerRadius * scale);
+         } else {
+-            draw->AddImage(static_cast<ImTextureID>(texture),
++            draw->AddImage(static_cast<ImTextureID>(image.texture),
+                            toVec(rect.min), toVec(rect.max),
+                            toVec(image.uvMin), toVec(image.uvMax),
+                            toColor(image.tint));

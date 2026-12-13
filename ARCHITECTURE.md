@@ -4433,6 +4433,17 @@ no such segment and is the version 2 file it always was, byte for byte (the corp
 or 2 file with its line number, and a mask with a bit past the four slots is a parse error that names the line. The card drafted "always
 write version 3"; the format was already at 3 (the seed line), and always writing it would have moved every recording's first line.
 
+**A toggle's and a slider's value is recorded, and the file says so only when there is one (S14).** A widget moves in the frame's UI pass and not in a tick, so the tick is handed its
+value as it is handed a click (§10h): a `uiv` segment on a tick line, `t 12 uiv t5=00000001*,s5=3f400000,t9=-`, one entry per widget: a kind letter (`t` toggle, `s` slider), the key in
+decimal (the click key above), `=`, the level in eight hex digits (a slider's float bits; a toggle's 0 or 1), a trailing `*` for the tick's CHANGE EDGE, and `-` for a widget that is gone. The
+level is a level and is delta-encoded like an axis (written when it differs from the last one written for that widget, or the widget is new, so the first tick writes all); the `*` is an edge
+and is written whenever the tick owns one, even when the level did not move (a value pushed away and back between two ticks), and a level that moved with no edge (moved while nothing ticked)
+is written without one. Entries are in a canonical order (toggles by key, then sliders by key), so one state writes one file. The segment is a version 3 key, the writer emits it only for a
+recording that holds a widget (a session without one is the file it was, byte for byte), and a reader refuses it in a version 1 or 2 file, a second one on a tick, an entry with no `=`, an
+unknown kind, a key that is neither an id nor an index key, a level that is not hex or a toggle's other than 0 or 1, a widget named twice and a `-` that carries an edge or names a widget that
+never had a level. On a replay the value and the edge come from the file and never from comparing levels, and a widget the file does not name keeps its value and gets no change. A widget named once is carried through every later tick of the file, so a small file can describe a great many (widget, tick) levels: the reader
+counts them before it builds a tick and refuses a file over `InputRecording::kMaxWidgetLevels` (2^26: three hundred widgets for an hour at 60 ticks a second fit), as it refuses a file of more than `kMaxRecordedTicks` ticks.
+
 **The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
 (`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can
 be asked for again. A recording of a run that claimed a seed carries one `seed <16 hex digits>` line, straight after the step
@@ -4978,11 +4989,162 @@ the game behind it — is not a button, so the count read zero in exactly the ca
 the guard existed for.
 
 The question a guard has to ask is who owned the pointer when it went *down*.
-`topmostUnderPointer` already computes that, over panels and fields as well as
-buttons, and throws it away; that is where to start. Anything the simulation
-reads has to come off `clickedThisTick` instead, because that is what a replay
-assigns and no frame count is ever recorded. The one live consumer still without
-a guard is the editor viewport's pick test.
+`topmostUnderPointer` computes that, over panels, fields, buttons, toggles and sliders,
+and S14 built the guard on it: §10f is the pre-tick pass that answers it before the
+ticks run, and the editor's pick and tile brush read the answer too, so no live
+consumer is left without one. Anything the simulation reads from the UI still has to
+come off what a tick was handed (`clickedThisTick`, a widget's value and its change
+edge: §10h) and never off a frame's flag, because that is what a replay assigns and no
+frame count is ever recorded.
+
+#### 10a. The scale model (S13)
+
+The two passes used to take `screenSize.y / 1080` in two places. They now ask one function, `UICanvas::ScaleOf(registry, gameRect)`, which reads a
+`UICanvas::UIScaleSettings` from the registry CONTEXT (not from a scene: it is a game's choice, or the player's, and a scene saved on one machine must not carry
+another's). Absent, the answer is `ScaleFor(size)`, the old rule, to the bit, over every window size the suite sweeps; that is what a game that publishes
+nothing gets. No pinned value reads it (the replay checkpoints, the fixtures and the speed counts never reach the UI pass), so none of them could have moved; that the HUD itself is
+drawn as before is a picture of the UI pass, which only `--screenshot-ui` takes (the fixtures' `--screenshot` is the scene before it): the engine before S13 (`0c09aac`) and the review tip, run as packaged games on `MainScene`, `AllPasses` and `tests/smoke/activation_hud_active.scene` at 1280x720 for 30 fixed steps, wrote byte for byte the same PNG, each run twice, and the same scene with its HUD switched off wrote another (lavapipe, GCC 13.3; a real GPU and MSVC are U8 of the local handoff). The modes are Height (the old rule), Width (`width / referenceWidth`), Shrink (the smaller of the two,
+so a portrait phone does not get a 2.2x HUD) and Match (Unity's `exp(lerp(log(w / refW), log(h / refH), match))`); `userScale` multiplies in last, and `minScale`
+and `maxScale` are 0 by default and **0 means no limit**, because a clamp as a default would have moved today's scale for any panel under 270 pixels tall. Match
+calls `std::exp` and `std::log` between its ends, which may differ in the last bit between C libraries (its two ends, 0 and 1, are Height's and Width's answers to the bit and call neither), and a size or reference that is not a finite number above zero is answered with the default rule, never passed on into the HUD: that is fine for the UI, which never reaches the simulation, and the rule in 10d
+is why it must stay so.
+
+#### 10b. A HUD image by asset path, and the sampler it is drawn with (S13)
+
+`UIImageComponent` named only a texture HANDLE, which belongs to the renderer and is not saved. It now has `path`, an asset path the scene saves (with the file's
+identity, like every other asset reference, so a renamed PNG is followed), and a handle that is ignored while a path is set. The layering is the engine's usual
+one. `core/UISystem` may not name a renderer type (the headless programs link it with no Vulkan), so it asks a `UIImageResolver` (`std::function<UIImageInfo(path)>`)
+published in the registry context; `UIImageStore` (renderer) is what answers it, decoding the file through `UIImageFiles::Load` (the decoder and the `.meta`'s
+settings, in `core`, so the decode is testable with no device) and caching by the NORMALISED path. A picture that is not yet read, or cannot be, answers `texture 0`
+and is not drawn, and a failure is cached and said once; the asset watcher's `Invalidate` forgets one path so an edited PNG is read again. The size a nine-slice is
+cut against is the authored `textureSize` when both axes are set and the file's own otherwise (it is never written back into the component). `PrefetchImages` asks for
+every path of a loaded scene so no HUD image first appears a frame late.
+
+The sampler needed a finding of its own. The vendored ImGui Vulkan backend draws every texture with ONE sampler and ignores the one a texture was made with, so a
+`.meta` that asks for `Nearest` (pixel art) would have done nothing. `UISystem` therefore brackets a Nearest picture with `ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest`
+and `_SetSamplerLinear`, and adds none when the backend published none (a headless context, where the list is only inspected). That the callbacks reach a real
+queue's sampler under the validation layers is the local handoff's.
+
+#### 10c. Named faces (S13)
+
+The engine ships one ImGui font. `core/UIFonts` is a table of NAMED FACES, each a list of font files: the first is the face and each later one is merged
+under it (`ImFontConfig::MergeMode`), so ImGui falls back file by file for any code point the files before it lack. That is the engine's whole answer to "Latin and
+Japanese and Arabic in one HUD": no glyph ranges, because the 1.92 atlas builds glyphs on demand. A UI component names a face by NAME (`font`, empty meaning the
+default), never by a pointer: an `ImFont` belongs to an atlas, and the atlas is rebuilt, so `UIFonts::Resolve(name)` is asked every frame and answers null for a name
+that is not defined, a face none of whose files could be used, and any context the faces were not built into; the draw falls back to the default font in each case.
+
+A font file is checked by the engine BEFORE ImGui is handed it (`UIFonts` `whyNotAFont`: a size, an sfnt or collection tag, a table directory inside the file, every table inside the file, and the tables a face needs, `cmap`, `head`, `hhea`, `hmtx`, `maxp` and `loca` or `CFF`, each long enough for its header). The vendored rasteriser trusts the lengths a file states about itself, so a font cut short or damaged once
+made the build read past the buffer; a file that fails the check is refused with one log line naming what is wrong, and the face is built from the files that pass. What is inside a table is still not checked, so a file that passes and then fails in ImGui's own parse is refused by ImGui, which the flush asks with ImGui's assert-on-error and debug log switched off for that one call (put back after it), and is logged as `... is not a font ImGui can read`. `Define` of a face whose name and files are already queued or built is no work (no atlas growth, no generation bump), and of one that was tried and could not be built queues it again.
+
+The table is loaded once, by `SupersonicApp`'s constructor, from `--fonts`, the manifest's `Fonts` key or `assets/fonts/fonts.json` (`GameRuntime::ResolveFontTable`,
+a pure function), with its file paths relative to the table's own folder so the table travels with its fonts. Loading QUEUES; the faces are built into the atlas at the
+top of `VulkanRenderer::NewImGuiFrame` (`UIFonts::FlushPending`), the one point where adding a font cannot land inside a frame being built, and after the backend exists
+(which is why the default font must be added first there: ImGui takes the first font of the atlas as the default). A context that goes away tells `UIFonts`
+(`ImGui::AddContextHook`, shutdown): comparing context ADDRESSES is not enough, because a context made after another was destroyed can be allocated where it was, and
+its faces would be believed built. A game (`isGame`) whose table cannot be read, or whose face file is missing, stops at startup naming the file; the editor logs it and
+draws the default. The packager copies `assets/fonts` and any table or face the editor loaded from elsewhere under `assets/`, names the table in the manifest when it is
+not at the conventional path, and fails the package, naming the file, for a table or face outside `assets/`.
+
+#### 10d. The rule: what the UI measures does not enter the tick (S13)
+
+`UISystem::LayoutStacks` and every text measure (`ImFont::CalcTextSizeA`, the faces above) answer in FLOATS from a font atlas and a window size, and they differ with the
+window, the display scaling, the font files, the GPU's rasteriser and (for `Match`) the C library. **A game's C++ must not feed them into the tick**: not a rectangle a
+stack placed, not a measured width to decide whether a label fits, not a scale. The tick is the same on every machine and every window shape (replays, the state hash and
+the pinned checkpoints rest on it); the UI is a view of it. What a script may do is READ the UI's input events, which are recorded (`clickedThisTick`, a toggle's and a slider's value and its change edge; a text field's
+submit is NOT recorded, §10h), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
+The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call.
+
+#### 10e. World text in a bitmap font reads UTF-8 (S13)
+
+`BitmapFont` is not the UI's text (that is ImGui's, above); it is the geometry of a string over a font somebody already baked (a BMFont `.fnt` and its pages), drawn as a
+textured mesh in the world. `Measure` and `BuildText` used to look up each BYTE of the string as a glyph id; they now decode UTF-8 and look up each code point, which is how
+a string reaches them in a game that stores its text as UTF-8. The decoder (`BitmapFont::DecodeUtf8`, public) follows the maximal-subpart rule of Unicode table 3-7: a
+malformed sequence is ONE U+FFFD per maximal prefix of a well-formed one, the byte that broke it is not eaten, and a byte that starts nothing is a U+FFFD of its own. It cannot
+read past the end, always moves, and never returns a surrogate or a value past U+10FFFF. A font without a glyph for U+FFFD draws nothing for it, the same as for any character
+it lacks. `SetByteWise(true)` is the switch back to one byte, one glyph id, for a caller that keeps a single-byte encoding. ASCII is the same one byte it was: nothing a replay,
+a hash or a picture reads depends on it.
+
+#### 10f. Who owns the pointer: the pre-tick pass (S14)
+
+A tick used to be unable to learn that the pointer was on a button. `ViewportInfo::pointerOverGame` was "over the game rather than a panel or a floating window", and
+`BuildUI` set it AFTER the ticks of the frame had run, so a tick read the previous frame's pointer; a mouse moves continuously and hides that, a touch screen does not (the
+pointer jumps to the finger at press time and stays where it lifted), so a tap on empty space right after a tap on a button would have been swallowed. The answer is
+computed BEFORE the ticks: `UISystem::ResolvePointerOwner`, once a frame right after the devices are polled, hit-tests the ENGINE's pointer snapshot (`Input::MousePosition`
+and the left button, not ImGui's) against a freshly computed layout and lowers `pointerOverGame` while the UI owns it. The rule is `UIInput::ResolvePointerOwner`, pure over
+a registry: the topmost element under the pointer (the one `UIInput::Update` picks: layer, then panel, button, field, toggle, slider, then position) blocks the game when it
+is a button, a text field, a toggle, a slider or a panel whose `blocksGame` is true (the defaults are true for the first four and FALSE for a panel, so a health bar does not
+eat the taps meant for the world under it). A disabled button still blocks, since it is drawn and it covers; a hidden, clipped or inactive-pointer element never does; a label
+never does. At a press edge the answer is kept (`UIPointerOwnership::pressedOnUI`) while the button is down and on the release frame, so a drag that began on a slider stays
+the UI's after the pointer leaves it, and a drag that began on empty space and crosses a button stays the game's and presses nothing. A press the UI took that no tick has read
+yet (a tap shorter than the gap between two ticks) folds the FIRST tick after it as well (`BeginTickClicks` spends the latch once), and the bit it lowered is the frame's one `ViewportInfo`, so the rest of that frame's ticks read "not the game's" too, until the next frame's pass decides it again; `DiscardPendingClicks` drops the latch when no tick is coming. A
+registry with no interactive element takes an early out: the struct is cleared, no layout is computed and the flag is not touched, which is why a scene with only labels is
+exactly as before (`PointerOwnerNeeded`). The answer is for frame-scope readers (`UIInput::PointerOwner`, in the registry context) and is NEVER recorded: a tick reads
+`pointerOverGame`, which the recording already carries in the view token, so a replay overwrites the fold with what the file says and the live pointer cannot change it. In
+the editor, a click whose press began on such an element picks nothing and paints no tile; a stroke that began in the world and crosses a HUD button keeps painting.
+
+#### 10g. A toggle, a slider and a button's skin (S14)
+
+`UIToggleComponent` is a checkbox (`group` 0 or negative) or a member of a radio group (`group` above 0: every toggle with that number is one group, choosing one unchecks the
+rest, a press on the chosen one does nothing); it draws a box and a label, or two pictures (`onImage`, `offImage`) in the box's place. `UISliderComponent` runs `minValue`
+to `maxValue`, snapped to `step` from the minimum when that is above zero (the maximum stays reachable), horizontally with the minimum at the left or vertically with it at
+the bottom. Both are topmost-rank elements like a button, and both are stacked, measured, hidden and clipped like any element. THE POINTER RULES are pure functions of
+`UICanvas` (`UpdateSlider`, `ResolveRadio`, `SnapSliderValue`, `StepSlider`, `SliderGeometry`, `ChooseSkinState`), held by `test_uicanvas` with no registry and no window: a press
+on a slider's handle keeps where it was grabbed and changes nothing, a press on the track jumps the handle's centre to the pointer, the drag belongs to the slider until the pointer
+comes up whatever it crosses, a pointer that goes inactive (a touch that lifts) ends it, and a toggle answers only a press that began AND ended on it. A value that MOVES is
+latched for the tick as a click is: the frame that moved it sets `changedPending`, the first tick after reads `changedThisTick` true and every later one false, and
+`DiscardPendingClicks` drops one no tick will read. The registry-side writers (`UIInput::ActivateToggle`, `SetToggleChecked(registry, entity, checked, markChanged)` and
+`SetSliderValue(registry, entity, value, markChanged)`) are what the pointer, a navigation accept and a script all go through; a script's own write passes `markChanged` false,
+so the change is the PLAYER's and never an echo of the game's. A button can carry a `UIStateSkin` (five pictures: normal, hover, pressed, disabled, focused; a state with no
+picture of its own draws the normal one, a disabled one dimmed), and every picture goes through the one drawing routine an image uses, so the nearest-neighbour sampler switches
+and a nine-slice border are the same, and one that is empty, unread or unreadable leaves the colour fill so nothing is invisible while its art loads. A HELD drag takes the value from the pointer only when the pointer has moved since the drag last read it (`UISliderState::lastPointer`): a layout that something else moves under a still
+pointer (a script that sets the UI scale from this slider) is not a feedback loop, and a value somebody else wrote meanwhile (a key's step, a script) is not undone. What a file says is taken as
+given: a loaded slider's value outside its range, or a radio group with two checked, is kept as written and repaired by the first thing that moves the widget (the save, load, save round trip is byte stable
+because of it, `test_serialize`). `hovered`, `pressed`,
+`dragging`, the grab offset, the last pointer position and the change latch are frame or tick state and are never saved; every picture path is repointed through a rename and watched on disk like an image's.
+
+#### 10h. A widget's value is part of what a tick was handed (S14)
+
+A toggle or a slider moves in the UI pass, once per FRAME and after the ticks, so a script reading it inside a tick read the last frame's value and, in a replay, whatever the person
+watching did with the mouse. The tick is therefore HANDED the values as it is handed clicks (§8e): `Input::TickInput::uiValues` is one `Input::UiValue {key, bits, changed, slider}`
+for every toggle and slider the world has, every tick, filled by `RecordingSession::Step` through `UIInput::ValuesThisTick` (16 bytes a widget a tick, held in the live recorder until it is saved, so a long session with many widgets costs
+widgets x ticks x 16 bytes; the reader refuses a file whose widgets carried through its ticks come to more than `InputRecording::kMaxWidgetLevels`, 2^26 levels, before it builds a tick); on a replay `UIInput::BeginReplayedTickValues`
+installs each listed widget's VALUE (a slider's exact bits, neither clamped nor snapped) and its EDGE from the file and never by comparing levels, so a mouse dragged over a slider
+while a recording plays changes neither the value a script reads nor the number of ticks on which it hears a change. Nothing here is in `StateHash` (no UI component is); a script's
+own state is, so a script that copies a slider's value into itself is hashed, and the replay agrees because it was handed the recorded value. Hover, a text field's text, a submit and
+the focus are NOT recorded: a script that puts them into its own state still diverges on replay (the card's risk, documented and not fixed). `UI_VALUE_CHANGED` (`EventQueue::kUiValueChanged`,
+kind 3, provisional) is emitted from the tick, inside the layers step and before the layers' `FixedUpdate`, for every widget whose change the tick owns (`UIInput::EmitValueChangedEvents`, in the canonical order toggles by key then sliders by key and not the order the registry's pools happen to hold them,
+so that when a tick has more than `EventQueue::kMaxPerTick` of them the ones kept are a function of the state; source the stable id, `value[0]` the new value, `value[1]` 0 for a toggle and 1 for a slider), delivered the tick AFTER like every event, so it is in the pending state a checkpoint
+hashes; the edge comes from the file in a replay, so a replay emits what the recording did.
+
+#### 10i. Focus navigation with a pad and a keyboard, opt-in (S14)
+
+Off unless a game puts `UICanvas::UINavigationSettings{.enabled = true}` in the registry context (or a script calls `ui->setNavigation`). The frame owner (the editor layer, for a packaged
+game and for a viewport that is playing and has the keyboard) calls `UIInput::PublishNavigationInput` once a frame: it registers six actions (`UIUp`, `UIDown`, `UILeft`, `UIRight`, `UIAccept`,
+`UICancel`: arrows and D-pad, Enter and pad A, Escape and pad B) the first time and only where the game has not bound that name itself, so S12's rebinding and deadzone apply to them, and
+stores this frame's edges and whether the pointer moved (`UINavInput`); `UIInput::Update` reads and SPENDS it as its last act, so a press never waits for a later frame. The state machine is
+`UICanvas::UpdateNavigation`, pure. The ACTIVE SET is the visible, enabled, unhidden, unclipped buttons, toggles and sliders on the HIGHEST layer that has any (a pause menu on layer 9 owns
+navigation and the HUD under it cannot be reached). The first input with nothing focused focuses the topmost then leftmost element, shows the ring and does nothing else; the first input
+after the pointer hid the ring only shows it again. After that a direction moves the focus to the nearest element whose centre lies strictly in that half-plane, with the sideways offset
+counted twice, ties to the smaller offset and then the earlier element, and `wrap` going to the far side (otherwise the focus stays); one direction a frame, in the order up, down, left,
+right, and a direction beats an accept. An accept on a button marks it clicked exactly as a pointer's release does (`clicked` and `clickPending`, so `ClicksThisTick`, a recording and
+`wasClicked` all see it), on a toggle flips or chooses it, on a slider does nothing; left and right (up and down for a vertical slider) step a focused slider and latch the change.
+The pointer moving or a mouse button held hides the ring and keeps the focus. A text field holding the keyboard suspends navigation. A focus is lost, ring and all, the frame its element
+hides, is disabled, is clipped away, is destroyed or stops being on the top layer, and is cleared by a scene load that worked, by Play and by Stop (the handle lives in the registry's
+context and survives `registry.clear()`). Focus is LIVE state and is not recorded: what navigation DOES (a click, a flip, a step) reaches the tick through the recorded clicks and
+values, and the six actions' keys are held back from the game only by a live-frame flag read at `Input::Update` (the same shape as the text capture), so what a tick is handed, and a replay,
+are unaffected. While the ring shows and `captureGameInput` is true the keys and pad buttons of every other action and the keyboard half of every axis read as not pressed (the mouse and the
+sticks are not held back), and the press that first shows the ring also reaches the game. The ring is an outline stood off the focused element on ITS layer, after everything else on it and
+inside its clip, following a button's corner radius and square round the rest; a button with a `skin.focused` picture draws it while the ring is on it. Left-stick navigation is not built.
+
+#### 10j. Script access to all of it (S14)
+
+`ctx->widgets` (`SupersonicScriptWidgets`, ABI 14.11, PROVISIONAL: the final minor is the owner's at the merge) is a NEW pointer-only block appended to the context, not more slots in `ui`: a
+context member is only ever appended and a block extended by whoever owns its minor, and three lanes were appending in one wave. It has `isChecked` and `setChecked`, `getValue` and `setValue`,
+`wasChanged` (the tick's edge, which a script's own write never makes), `setEnabled`, `setFocus` (a token that names nothing, or an element that cannot be focused, changes nothing; 0 clears it; it
+works whether or not navigation is on and does not show the ring: focus is live state that is not recorded, so there is no `hasFocus`), `setNavigation`, `uiScale` and `setUiScale` (the player's
+`UIScaleSettings::userScale`: a value at or below zero is stored as 1 and a non-finite one is refused), and `setImage`. `ui->setVisible` now reaches every kind of UI element (it used to
+ignore a text field, an image, a shape, a stack, a toggle and a slider without a word). `UIScaleSettings` and `UINavigationSettings` live in the registry context, in no scene and no snapshot, so `PlayMode::Play` remembers what they were and `Stop` gives them back (what a script set during
+Play is not the editor's afterwards). `plugins/sample_scripts` holds `SettingsMenuScript`, a settings menu (a volume slider, a mute toggle and a UI-scale slider) written as one script.
 
 ### 11. Audio
 

@@ -1,0 +1,12 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -285,8 +285,8 @@
+             SUPERSONIC_PROFILE(GameLayers);
+             // A toggle or slider that changed value tells this tick (and, a tick later, every layer and script) with UI_VALUE_CHANGED: from the tick, from the edge the tick was
+             // handed (BeginTickClicks, or the recording's own in a replay), so the event is the same in both.
++            m_p.layers.FixedUpdate(m_p.registry, gameTick);
+             UIInput::EmitValueChangedEvents(m_p.registry);
+-            m_p.layers.FixedUpdate(m_p.registry, gameTick);
+         }
+ 
+         if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }

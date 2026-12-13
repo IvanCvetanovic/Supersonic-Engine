@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -163,7 +163,7 @@
+         const std::string table = UIFonts::TablePath();
+         if (copyAssetFile(table, out, note)) {
+             const std::string normalised = fs::path(table).lexically_normal().generic_string();
+-            if (normalised != "assets/fonts/fonts.json") manifest.fontTable = normalised;
++            manifest.fontTable = normalised;
+             for (const std::string& face : UIFonts::Files()) ok &= copyAssetFile(face, out, note);
+         } else {
+             ok = false;

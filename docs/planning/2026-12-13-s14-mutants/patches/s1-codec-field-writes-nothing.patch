@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -662,7 +662,7 @@
+              << field->placeholderColor.y << ", " << field->placeholderColor.z << ", "
+              << field->placeholderColor.w << "],\n";
+         out << indent << "  \"Enabled\": " << (field->enabled ? "true" : "false") << ",\n";
+-        if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
++   // S14, as the button's
+         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
+         out << indent << "},\n";
+     }

@@ -6,6 +6,8 @@
 #include "core/FrameTiming.hpp"
 #include "core/ScriptPluginPath.hpp"
 #include "core/StartupWorld.hpp"
+#include "core/UIFonts.hpp"
+#include "core/UIImageFiles.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -163,6 +165,36 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     std::filesystem::create_directories("assets/scenes", ec);
     if (ec) {
         SUPERSONIC_LOG_ERROR("SupersonicApp") << "Could not create assets/scenes: " << ec.message() << std::endl;
+    }
+
+    // THE TABLE OF UI FONT FACES (S13), from the first of --fonts, the manifest's "Fonts" key and assets/fonts/fonts.json (GameRuntime::ResolveFontTable). Read
+    // here because it needs the asset root settled above and nothing else; only QUEUED here (UIFonts::LoadTable opens no font), and built into the atlas at the
+    // top of the first frame (VulkanRenderer::NewImGuiFrame). The editor and a packaged game take the same route, so a HUD authored in the editor draws with
+    // the faces it ships with. A table that cannot be read, or a face whose file is not there, is a LOG LINE in the editor (the label falls back to the default
+    // font) and a STARTUP ERROR in a game, naming the file: a shipped game that lost its fonts must not look like one that never had them.
+    {
+        const std::string table = GameRuntime::ResolveFontTable(
+            m_manifest, m_options.fontTable, AssetRoot().generic_string(),
+            [](const std::string& path) {
+                std::error_code probe;
+                return std::filesystem::is_regular_file(path, probe);
+            });
+        if (!table.empty()) {
+            const UIFonts::TableResult loaded = UIFonts::LoadTable(table);
+            std::string problem;
+            if (!loaded.ok) {
+                problem = loaded.message;
+            } else {
+                SUPERSONIC_LOG_INFO("SupersonicApp") << "UI fonts: " << loaded.faces << " face(s) from " << table << ".";
+                for (const std::string& missing : UIFonts::MissingFiles()) {
+                    problem += (problem.empty() ? "" : "; ") + std::string("the font file '") + missing + "' is not there";
+                }
+            }
+            if (!problem.empty()) {
+                if (m_manifest.isGame) throw std::runtime_error("UI fonts (" + table + "): " + problem);
+                SUPERSONIC_LOG_ERROR("SupersonicApp") << "UI fonts (" << table << "): " << problem << " - those labels use the default font." << std::endl;
+            }
+        }
     }
 
     // Workers come up before anything that might dispatch to them: mesh
@@ -526,6 +558,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         if (m_renderer) {
             reloaded |= m_renderer->GetTextureRegistry().Invalidate(path);
             reloaded |= m_renderer->GetMeshRegistry().Invalidate("file:" + path);
+            // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
+            reloaded |= m_renderer->GetUIImageStore().Invalidate(path);
         }
 
         // Materials re-read in place, keeping their id. MaterialSystem::Sync
@@ -634,6 +668,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_registry.ctx().insert_or_assign<ScreenOverlay*>(&m_screenOverlay);
 
     m_registry.ctx().insert_or_assign<UIImageStore*>(&m_renderer->GetUIImageStore());
+    // And the same store as a function, for UISystem: an image named by PATH (UIImageComponent::path) is asked of this, so UISystem never names the
+    // renderer's class (a headless program links UISystem and must not link a Vulkan object), and a suite can publish a fake. The store is the
+    // renderer's and outlives every scene load, like the pointer above.
+    m_registry.ctx().insert_or_assign<UIImageResolver>(m_renderer->GetUIImageStore().Resolver());
     m_registry.ctx().insert_or_assign<MeshRegistry*>(&m_renderer->GetMeshRegistry());
     m_registry.ctx().insert_or_assign<TextureRegistry*>(&m_renderer->GetTextureRegistry());
 
@@ -692,6 +730,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // (core/StartupWorld.hpp: HU17, C5, moved word for word out of this constructor). What it returns is ignored, as it always was: a scene that
     // did not load is logged ("Falling back to the built-in scene") and the start goes on. EntityIds::Attach above is BEFORE it on purpose.
     LoadStartupWorld(m_registry, m_sceneManager, m_playMode, startupScene, m_manifest.isGame || !m_options.scenePath.empty());
+    UISystem::PrefetchImages(m_registry);   // S13: the first scene's pictures are read now and not on the first frame that draws them
 
     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);
@@ -1514,6 +1553,9 @@ void SupersonicApp::Run() {
         // stays free of global state as well as free of a window, and the focus
         // rules can be tested without resetting anything.
         Input::SetTextCaptureActive(UIInput::AnyTextFieldFocused(m_registry));
+        // The same assignment every frame for the focus navigation (S14, stage 4): the game's keys and pad buttons are the navigation's while its ring shows. Read from the
+        // state the PREVIOUS frame's UI pass left, so the press that first shows the ring is also the game's (Input::SetNavigationCaptureActive).
+        Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));
         InputPolling::ApplyCursorMode(*m_window);
 
 #if SUPERSONIC_WINDOW_GLFW
@@ -1758,6 +1800,14 @@ void SupersonicApp::Run() {
 
         // What a tick asked of the motors last frame, sent now that this frame's pads are known (S12).
         PumpRumble();
+        // WHO OWNS THE POINTER, decided here and not in BuildUI (S14, UIInput.hpp): the ticks below read the ViewportInfo the frame before published, and BuildUI
+        // runs after them, so a decision made there reaches a tick one frame late - which a touch pointer, jumping to the finger at the press, makes wrong at once.
+        // This lowers ViewportInfo::pointerOverGame while the UI owns the pointer (a press on, or a drag that began on, a button, field or blocking panel) and is
+        // overwritten by the next BuildUI publication and re-decided by the next frame's pass. The pointer is the ENGINE's snapshot (it is what a recording keeps),
+        // never ImGui's. A scene with nothing interactive lays nothing out.
+        UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),
+                                      Input::IsMouseButtonDown(MouseButton::Left),
+                                      Input::EffectiveCursorMode() != CursorMode::Locked);
 
         const ImGuiIO& io = ImGui::GetIO();
 
@@ -2005,6 +2055,27 @@ void SupersonicApp::Run() {
             // for exactly the same reason a material did.
             for (auto [entity, source] : m_registry.view<AudioSourceComponent>().each()) {
                 if (!source.soundFile.empty()) m_assetWatcher.Watch(source.soundFile);
+            }
+
+            // A HUD image by path (S13), so an edited PNG reloads in the HUD like a texture on a mesh.
+            for (auto [entity, image] : m_registry.view<UIImageComponent>().each()) {
+                if (!image.path.empty()) m_assetWatcher.Watch(image.path);
+            }
+
+            // And the pictures of a button's skin, a toggle and a slider (S14), watched for the same reason.
+            for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {
+                for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {
+                    if (!path->empty()) m_assetWatcher.Watch(*path);
+                }
+            }
+            for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {
+                if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);
+                if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);
+            }
+            for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {
+                if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);
+                if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);
+                if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);
             }
 
             // A hull collider that names its own source. When it names none it is

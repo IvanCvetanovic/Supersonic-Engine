@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -272,7 +272,7 @@
+ using WidgetName = std::pair<int, uint64_t>;
+ 
+ std::string widgetEntryPrefix(const WidgetName& name) {
+-    return std::string(name.first == 0 ? "t" : "s") + std::to_string(name.second) + '=';
++    return std::string(name.first == 0 ? "s" : "t") + std::to_string(name.second) + '=';
+ }
+ 
+ } // namespace

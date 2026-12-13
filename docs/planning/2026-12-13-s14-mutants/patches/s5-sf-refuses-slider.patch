@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -588,7 +588,7 @@
+     const entt::entity entity = ScriptEngine::EntityOf(*registry, entityId);
+     if (entity == entt::null) return;
+     // What focus can rest on. A label or a text field is refused without a write (a field takes its focus from a click, which is the keyboard's).
+-    if (!registry->all_of<UIButtonComponent>(entity) && !registry->all_of<UIToggleComponent>(entity) && !registry->all_of<UISliderComponent>(entity)) return;
++    if (!registry->all_of<UIButtonComponent>(entity) && !registry->all_of<UIToggleComponent>(entity)) return;
+ 
+     // The focus alone. The ring is the player's next navigation press (UIInput::updateNavigation shows it), so a game that moves the focus to its menu's first entry
+     // does not draw a ring around it for a player on a mouse; and while navigation is off the state is simply not read.

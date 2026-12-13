@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -480,7 +480,7 @@
+     // The pointer is in use when it moved or a button is down. A locked pointer reports a delta that is a camera and not a person pointing at a menu.
+     const glm::vec2 delta = Input::MouseDelta();
+     input.pointerMoved = Input::EffectiveCursorMode() != CursorMode::Locked &&
+-                         (delta.x != 0.0f || delta.y != 0.0f || Input::IsMouseButtonDown(MouseButton::Left));
++                         (delta.x != 0.0f || Input::IsMouseButtonDown(MouseButton::Left));
+     registry.ctx().insert_or_assign<UICanvas::UINavInput>(std::move(input));
+ }
+ 

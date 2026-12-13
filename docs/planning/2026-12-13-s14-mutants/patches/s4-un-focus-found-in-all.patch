@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -729,7 +729,7 @@
+ 
+     const UINavCandidate* focused = nullptr;
+     if (previous.focused != entt::null) {
+-        for (const UINavCandidate& candidate : active) {
++        for (const UINavCandidate& candidate : candidates) {
+             if (candidate.entity == previous.focused) {
+                 focused = &candidate;
+                 break;

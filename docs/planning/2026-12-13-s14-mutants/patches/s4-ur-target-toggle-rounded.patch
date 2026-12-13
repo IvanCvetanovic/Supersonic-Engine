@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -126,7 +126,7 @@
+     if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
+         if (!toggle->visible) return false;
+         rect = placedRect(stacked, entity, toggle->anchor, toggle->offset, toggle->size, gameRect, scale);
+-        rounding = 0.0f;
++        rounding = 8.0f;
+         return true;
+     }
+     if (const auto* slider = registry.try_get<UISliderComponent>(entity)) {

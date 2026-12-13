@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -613,7 +613,7 @@
+         data->setState(data->opaque, self, "muted", static_cast<float>(w->isChecked(w->opaque, muted)));
+         data->setState(data->opaque, self, "scale", w->getValue(w->opaque, scale));
+         w->setNavigation(w->opaque, 1);
+-        w->setFocus(w->opaque, volume);
++        
+     }
+ 
+     int heard = 0;

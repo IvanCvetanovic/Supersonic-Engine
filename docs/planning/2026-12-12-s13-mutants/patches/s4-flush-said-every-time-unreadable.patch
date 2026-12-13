@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -190,7 +190,7 @@
+         for (const std::string& path : face.files) {
+             std::vector<char> bytes;
+             if (!readFile(path, bytes)) {
+-                if (reported().insert(path).second) {
++                if (true) {
+                     SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': the font file '" << path << "' cannot be read"
+                                                     << (primary != nullptr ? "; the face is built without it." : ".") << std::endl;
+                 }

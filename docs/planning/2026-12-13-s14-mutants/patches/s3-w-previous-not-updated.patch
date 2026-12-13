@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -403,7 +403,6 @@
+                 const auto seen = previousWidgets.find(name);
+                 if (seen != previousWidgets.end() && seen->second == state.first && !state.second) continue;
+                 entries[name] = widgetEntryPrefix(name) + hex(state.first, 8) + (state.second ? "*" : "");
+-                previousWidgets[name] = state.first;
+             }
+             for (auto it = previousWidgets.begin(); it != previousWidgets.end();) {
+                 if (now.find(it->first) != now.end()) {

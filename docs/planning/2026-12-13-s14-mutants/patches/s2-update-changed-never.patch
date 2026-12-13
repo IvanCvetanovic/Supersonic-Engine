@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -394,7 +394,7 @@
+     if (state.dragging && !tookTheHandle && axis.travel > 0.0f) {
+         const float fraction = std::clamp((alongOf(range, rect, pointer.position) - state.grabOffset - axis.handle * 0.5f) / axis.travel, 0.0f, 1.0f);
+         state.value = SnapSliderValue(range, span.minValue + fraction * span.span);
+-        state.changed = state.value != previous.value;
++        state.changed = false;
+     }
+     return state;
+ }

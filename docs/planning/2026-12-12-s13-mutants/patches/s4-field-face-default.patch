@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -776,7 +776,7 @@
+         const std::string& shown = empty ? field.placeholder : field.text;
+ 
+         const float padding = 10.0f * scale;
+-        ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
++        ImFont* face = font;   // the text, the placeholder and the caret are all measured in the field's own face
+         const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, shown.c_str());
+         const float baseline = (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f;
+         const ImVec2 origin(rect.min.x + padding, baseline);

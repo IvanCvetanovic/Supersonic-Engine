@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -667,7 +667,6 @@
+ void EmitValueChangedEvents(entt::registry& registry) {
+     // Toggles, then sliders, each in EnTT's order: the queue sorts what it delivers by a total key, so the order of emission is nobody's to see.
+     for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+-        if (!toggle.changedThisTick) continue;
+         EventQueue::Event event;
+         event.kind = EventQueue::kUiValueChanged;
+         event.source = EntityIds::Of(registry, entity);

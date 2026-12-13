@@ -1,0 +1,13 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -813,10 +813,6 @@
+         one.event.value[1] = 1.0f;
+         changed.push_back(one);
+     }
+-    std::sort(changed.begin(), changed.end(), [](const Changed& a, const Changed& b) {
+-        if (a.slider != b.slider) return !a.slider;
+-        return a.key < b.key;
+-    });
+     for (const Changed& one : changed) EventQueue::Emit(registry, one.event);
+ }
+ 

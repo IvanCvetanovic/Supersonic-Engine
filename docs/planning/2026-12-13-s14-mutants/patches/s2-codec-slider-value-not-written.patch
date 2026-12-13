@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -711,7 +711,6 @@
+ 
+     if (const auto* slider = registry.try_get<UISliderComponent>(entity)) {
+         out << indent << "\"UISlider\": {\n";
+-        out << indent << "  \"Value\": " << jsonSafe(slider->value, "UISlider") << ",\n";
+         out << indent << "  \"Min\": " << jsonSafe(slider->minValue, "UISlider") << ",\n";
+         out << indent << "  \"Max\": " << jsonSafe(slider->maxValue, "UISlider") << ",\n";
+         out << indent << "  \"Step\": " << jsonSafe(slider->step, "UISlider") << ",\n";

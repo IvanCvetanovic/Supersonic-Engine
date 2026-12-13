@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -385,7 +385,7 @@
+     if (registry.view<const UIToggleComponent>().size() != 0) return true;
+     if (registry.view<const UISliderComponent>().size() != 0) return true;
+     for (auto [entity, panel] : registry.view<const UIPanelComponent>().each()) {
+-        if (panel.blocksGame) return true;
++        if (panel.blocksGame || true) return true;
+     }
+     return false;
+ }

@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -499,7 +499,6 @@
+ bool PointerOwnerNeeded(const entt::registry& registry) {
+     // Anything that can be the topmost element AND take the game's tap. Shapes, images, stacks and labels never are: a label is a caption and not a lid (Topmost's
+     // comment), and the others are not hit-tested at all.
+-    if (registry.view<const UIButtonComponent>().size() != 0) return true;
+     if (registry.view<const UITextFieldComponent>().size() != 0) return true;
+     if (registry.view<const UIToggleComponent>().size() != 0) return true;
+     if (registry.view<const UISliderComponent>().size() != 0) return true;

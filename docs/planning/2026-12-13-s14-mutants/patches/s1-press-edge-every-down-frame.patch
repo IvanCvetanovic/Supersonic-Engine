@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -338,7 +338,7 @@
+     owner.pointerOverUI = blocks;
+     owner.topmost = topmost.any ? topmost.entity : entt::null;
+ 
+-    const bool pressEdge = pointer.down && !wasDown;
++    const bool pressEdge = pointer.down;
+     if (pressEdge) {
+         owner.pressedOnUI = blocks;
+         // Held for the tick that reads this press (BeginTickClicks), whichever frame that is.

@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -108,7 +108,7 @@
+     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+     const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+     if (settings == nullptr || state == nullptr || !settings->enabled || !state->ringVisible) return entt::null;
+-    if (state->focused == entt::null || !registry.valid(state->focused)) return entt::null;
++    if (state->focused == entt::null) return entt::null;
+     return state->focused;
+ }
+ 

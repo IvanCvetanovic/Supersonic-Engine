@@ -1,0 +1,18 @@
+# ust2 src/core/UISystem.cpp lines 0-0: 17 candidate statements; suites test_uilayer,test_uiinput,test_uinav,test_uicanvas,test_scriptabi,test_replay
+ust2:111	SURVIVED		if (state->focused == entt::null || !registry.valid(state->focused)) return entt::null; |  | 100s
+ust2:119	KILLED	test_scriptabi	if (stacked.Hidden(entity) || stacked.Clipped(entity)) return false; | four times the depth (a ring) costs 9.245556 times as much: that is the square of the depth, not the | 11s
+ust2:121	SURVIVED		if (!button->visible) return false; |  | 11s
+ust2:127	KILLED	test_scriptabi	if (!toggle->visible) return false; | four times the depth (a chain) costs 9.048707 times as much: that is the square of the depth, not th | 18s
+ust2:129	SURVIVED		rounding = 0.0f; |  | 15s
+ust2:133	SURVIVED		if (!slider->visible) return false; |  | 13s
+ust2:135	SURVIVED		rounding = 0.0f; |  | 15s
+ust2:138	KILLED	test_scriptabi	return false; | four times the depth (a ring) costs 12.530142 times as much: that is the square of the depth, not th | 15s
+ust2:186	KILLED	test_scriptabi	case UICanvas::SkinState::Normal:   break; | four times the depth (a chain) costs 10.313239 times as much: that is the square of the depth, not t | 16s
+ust2:442	KILLED	test_uicanvas,test_scriptabi	if (!toggle->visible) return false; | a hidden toggle is not placed at all | 17s
+ust2:443	KILLED	test_uicanvas	out = toggle->size; | the toggle is its authored size, centred in the column: 180.000000,0.000000 .. 180.000000,0.000000 | 17s
+ust2:444	KILLED	test_uicanvas	return true; | the visible three are placed | 16s
+ust2:447	KILLED	test_uicanvas	if (!slider->visible) return false; | nor is a hidden slider | 17s
+ust2:448	KILLED	test_uicanvas	out = slider->size; | the toggle is its authored size, centred in the column: 0.000000,0.000000 .. 320.000000,48.000000 | 14s
+ust2:449	KILLED	test_uicanvas	return true; | the visible three are placed | 15s
+ust2:899	SURVIVED		const ClipScope clip(draw, stacked, entity); |  | 15s
+ust2:947	SURVIVED		const ClipScope clip(draw, stacked, entity); |  | 18s

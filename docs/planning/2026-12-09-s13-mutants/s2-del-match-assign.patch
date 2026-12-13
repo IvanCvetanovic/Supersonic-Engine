@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -47,7 +47,6 @@
+         const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
+         const float logWidth = std::log(screenSize.x / referenceWidth);
+         const float logHeight = std::log(screenSize.y / referenceHeight);
+-        scale = std::exp(logWidth + (logHeight - logWidth) * t);
+         break;
+     }
+     case UIScaleSettings::Mode::Height:

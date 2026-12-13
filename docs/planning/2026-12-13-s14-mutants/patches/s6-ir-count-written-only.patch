@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -880,7 +880,7 @@
+             entry.viewportMin = currentViewportMin;
+             entry.viewportSize = currentViewportSize;
+             entry.pointerOverGame = currentPointerOverGame;
+-            entry.widgetCount = currentWidgets.size();
++            entry.widgetCount = entry.widgetWrites.size();
+             pending.push_back(std::move(entry));
+             continue;
+         }
