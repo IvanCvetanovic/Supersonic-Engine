@@ -110,6 +110,10 @@ public:
     // re-synthesised tone is exactly when somebody would hit it. Call
     // StopVoicesUsing(name) first, as you would before unloading.
     //
+    // "Live" is every voice the mixer still renders: one that plays, a loop the voice cap holds silent, and a one-shot
+    // the cap took the place of, which fades out for 128 frames under its replacement with no id anyone can name
+    // (a voice that has finished reads nothing). StopVoicesUsing ends that last one, so the call above is enough.
+    //
     // An invalid clip is refused rather than cached, which is the opposite of
     // what LoadClip does for a missing file. A file that will not decode is
     // worth remembering so it is not re-opened every frame; a caller handing
@@ -200,11 +204,16 @@ public:
     // of freed memory on that thread, which is a crash with no stack anyone can
     // read. (Before S10 the Windows path handed XAudio2 clip->pcm.data() with
     // the same hazard.)
+    //
+    // It also ends, at once, the voices of this clip that the voice cap took the place of and that are still fading out
+    // (up to 128 frames). Nobody holds their ids - Play forgot them when they were taken - so they are not in the list
+    // it returns, and without this they were read after the clip was freed.
     std::vector<VoiceId> StopVoicesUsing(const std::string& path);
 
     // Drops a cached clip so the next Play re-reads it from disk.
     //
-    // ONLY safe once StopVoicesUsing has returned for the same path. Erase is
+    // ONLY safe once StopVoicesUsing has returned for the same path (a voice the cap took the place of is the engine's to
+    // end, and it is ended here too, whichever of the two calls comes first). Erase is
     // deliberate rather than assigning a freshly-loaded clip over the old one:
     // assignment frees the sample buffer just the same, so it would be the same
     // use-after-free with the danger hidden one level further down.

@@ -1035,11 +1035,23 @@ std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string
     }
     // Collected first: Stop erases from the map being read.
     for (const VoiceId voice : stopped) Stop(voice);
+
+    // A voice the voice cap took the place of is not in the map (Play forgot it at once: nothing can name it), and it
+    // goes on reading this clip for up to 128 frames while it fades out. It is not anyone's to stop, so the engine ends it
+    // here, or the clip about to be dropped is read after it is freed.
+    const auto clip = m_clips.find(path);
+    if (m_mixer && clip != m_clips.end()) m_mixer->DropFadingVoicesReading(clip->second);
     return stopped;
 }
 
 bool AudioEngine::UnloadClip(const std::string& path) {
-    return m_clips.erase(path) > 0;
+    const auto clip = m_clips.find(path);
+    if (clip == m_clips.end()) return false;
+    // The same, for a caller that unloads without stopping first (the contract says it must, and the fading voice is the
+    // one a caller cannot stop).
+    if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);
+    m_clips.erase(clip);
+    return true;
 }
 
 const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
@@ -1051,10 +1063,9 @@ const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
 
     const auto existing = m_clips.find(name);
     if (existing != m_clips.end()) {
-        // A live voice holds a pointer into the buffer this would free.
-        for (const auto& [voice, voicePath] : m_voicePaths) {
-            if (voicePath == name && IsVoicePlaying(voice)) return nullptr;
-        }
+        // A voice that is still rendered holds a pointer into the buffer this would free: one that plays, a loop the cap
+        // holds silent, and one the cap took the place of that is fading out (which no id names any more).
+        if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;
         existing->second = std::move(clip);
         return &existing->second;
     }

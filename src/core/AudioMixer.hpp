@@ -86,6 +86,18 @@ public:
     // removed behind their owner's back, whose owner (AudioEngine) forgets what they were reading.
     std::vector<VoiceId> TakeStolen();
 
+    // THE CLIP'S LIFETIME (S10 review). A voice reads its clip's sample buffer from the audio thread, and the clip must
+    // outlive it; a voice the cap took the place of keeps reading it for up to kRampFrames frames while it fades out, with
+    // nobody holding its id (the engine forgot it when it was taken). These two are how the engine's clip-lifetime calls
+    // see such a voice, which no other call here can.
+    //
+    // True when a voice that is still rendered - one a caller holds, a loop the cap holds silent, or one fading out - reads
+    // this clip. A voice that has finished reads nothing.
+    bool IsReadingClip(const AudioClip& clip) const;
+    // Takes out, at once, every voice the cap took the place of that is still fading out under this clip, and returns how
+    // many. A voice a caller holds is not touched: ending that is the caller's own Remove.
+    size_t DropFadingVoicesReading(const AudioClip& clip);
+
     // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
 

@@ -529,6 +529,115 @@ static void testAFinishedOneShotIsFreedRatherThanKept() {
 }
 
 
+// --- A voice the cap took the place of still reads its clip (S10 review) ------------------------------------------
+//
+// A one-shot the cap takes the slot of is not cut: it fades out under its replacement for 128 frames, still reading its
+// clip, and the engine forgets it at once (nothing can name it). StopVoicesUsing, UnloadClip and AddClip over a name are
+// the three calls that make a clip's buffer go away, and each used to look only at the voices the engine remembered, so
+// a stolen voice was read after it was freed (found by an AddressSanitizer probe; the same sequence is what
+// AudioSystem::ReloadClip runs). The cases read what the engine can SAY (AudioStats::fading, what AddClip answers);
+// under AddressSanitizer the same sequences are the use-after-free itself.
+
+// A tone of `frames` frames at 8000 Hz, so a headless engine at 8000 Hz steps exactly 1.0.
+static AudioClip toneClip(size_t frames) {
+    AudioClip clip;
+    clip.sampleRate = 8000;
+    clip.channels = 1;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * sizeof(int16_t));
+    for (size_t i = 0; i < frames; ++i) {
+        const auto v = static_cast<int16_t>(static_cast<int>(i % 50u) * 400);
+        std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &v, sizeof(v));
+    }
+    return clip;
+}
+
+// A headless engine at 8000 Hz with a cap of one voice, a clip "victim" playing at a low priority, and "taker" playing at a
+// high one: the victim has been heard, so it fades out instead of being cut.
+struct StolenVoiceFixture {
+    AudioEngine engine{headlessEngine(8000)};
+    AudioEngine::VoiceId victim{AudioEngine::kInvalidVoice};
+    AudioEngine::VoiceId taker{AudioEngine::kInvalidVoice};
+
+    StolenVoiceFixture() {
+        engine.AddClip("generated:victim", toneClip(8000));
+        engine.AddClip("generated:taker", toneClip(8000));
+        engine.SetMaxVoices(1);
+        AudioPlayParams low;
+        low.priority = 100;
+        AudioPlayParams high;
+        high.priority = 200;
+        victim = engine.Play("generated:victim", low);
+        engine.PumpHeadless(10);
+        taker = engine.Play("generated:taker", high);
+    }
+};
+
+static void testStoppingTheVoicesOfAClipEndsTheFadeOfAVoiceTheCapTook() {
+    StolenVoiceFixture f;
+    CHECK_MSG(f.victim != AudioEngine::kInvalidVoice && f.taker != AudioEngine::kInvalidVoice, "both start");
+    CHECK_MSG(f.engine.GetStats().stolen == 1u && f.engine.GetStats().fading == 1u, "the cap took the first, which is fading");
+    CHECK_MSG(f.engine.PathOf(f.victim).empty(), "and the engine has forgotten it: nothing can name it any more");
+
+    const auto stopped = f.engine.StopVoicesUsing("generated:victim");
+    CHECK_MSG(stopped.empty(), "no id is handed back for a voice its owner already lost");
+    CHECK_MSG(f.engine.GetStats().fading == 0u, "but it is taken out of the mixer, or the clip about to be dropped is read for 128 more frames");
+    CHECK_MSG(f.engine.IsVoicePlaying(f.taker) && f.engine.GetStats().voices == 1u, "the voice that took its place plays on");
+    CHECK_MSG(f.engine.UnloadClip("generated:victim"), "the clip can be dropped");
+    CHECK_EQ(f.engine.PumpHeadless(300), size_t{300});   // under AddressSanitizer this read the freed clip
+    CHECK_MSG(f.engine.IsVoicePlaying(f.taker), "and the engine goes on");
+}
+
+static void testUnloadingAClipEndsTheFadeOfAVoiceTheCapTook() {
+    // UnloadClip's own contract is "after StopVoicesUsing", and the voice the cap took is not one a caller can stop:
+    // so it is the engine's to end, whichever of the two calls comes first.
+    StolenVoiceFixture f;
+    CHECK_MSG(f.engine.GetStats().fading == 1u, "a voice is fading");
+    CHECK_MSG(f.engine.UnloadClip("generated:victim"), "the clip is dropped");
+    CHECK_MSG(f.engine.GetStats().fading == 0u, "and with it the fade that was reading it");
+    f.engine.PumpHeadless(300);
+    CHECK_MSG(f.engine.IsVoicePlaying(f.taker), "the taker is not touched");
+
+    // A clip that is not loaded is nothing to drop, and a clip nothing fades under is not disturbed.
+    CHECK(!f.engine.UnloadClip("generated:never-loaded"));
+    StolenVoiceFixture g;
+    g.engine.AddClip("generated:idle", toneClip(100));
+    CHECK(g.engine.UnloadClip("generated:idle"));
+    CHECK_MSG(g.engine.GetStats().fading == 1u, "dropping ANOTHER clip leaves the fade of the victim alone");
+}
+
+static void testAClipUnderAFadingVoiceIsNotReplaced() {
+    StolenVoiceFixture f;
+    CHECK_MSG(f.engine.AddClip("generated:victim", toneClip(4000)) == nullptr,
+              "AddClip refuses to replace a clip a stolen voice is still fading under, as it does for one that plays");
+    f.engine.PumpHeadless(10);
+    CHECK_MSG(f.engine.AddClip("generated:victim", toneClip(4000)) == nullptr, "and still does part-way through the fade");
+
+    // The documented way out: StopVoicesUsing first, as for a clip that plays.
+    f.engine.StopVoicesUsing("generated:victim");
+    const AudioClip* replaced = f.engine.AddClip("generated:victim", toneClip(4000));
+    CHECK_MSG(replaced != nullptr && replaced->pcm.size() == 4000 * sizeof(int16_t), "after StopVoicesUsing the clip is replaced");
+
+    // And the fade ends by itself too: 128 frames after the steal the sweep has taken the voice, and the name is free.
+    StolenVoiceFixture g;
+    g.engine.PumpHeadless(200);
+    CHECK_MSG(g.engine.GetStats().fading == 0u, "the fade is over");
+    CHECK_MSG(g.engine.AddClip("generated:victim", toneClip(4000)) != nullptr, "and the clip can be replaced without anyone stopping anything");
+
+    // A one-shot that is only finished, not reaped, reads nothing: its clip can be replaced.
+    AudioEngine plain(headlessEngine(8000));
+    plain.AddClip("generated:short", toneClip(50));
+    const auto id = plain.Play("generated:short", false, 1.0f, 1.0f);
+    plain.PumpHeadless(60);
+    CHECK_MSG(!plain.IsVoicePlaying(id), "the one-shot has ended and nobody has reaped it");
+    CHECK_MSG(plain.AddClip("generated:short", toneClip(60)) != nullptr, "a finished voice does not hold its clip");
+    // A playing one holds it.
+    const auto live = plain.Play("generated:short", true, 1.0f, 1.0f);
+    CHECK_MSG(plain.AddClip("generated:short", toneClip(70)) == nullptr, "a playing voice does hold it");
+    plain.Stop(live);
+    CHECK_MSG(plain.AddClip("generated:short", toneClip(70)) != nullptr, "and does not once it is stopped");
+}
+
 static void testAClipWithNoBitDepthIsRefusedRatherThanSilent() {
     // It used to be accepted, cached, and then silent: the backend computes its
     // block alignment as channels * (bitsPerSample / 8), gets zero, and
@@ -2124,6 +2233,9 @@ static void runTests() {
     testReapingAnEngineWithNoVoicesIsANoOp();
     testALoopingVoiceIsNeverFinishedAndIsNeverReaped();
     testAFinishedOneShotIsFreedRatherThanKept();
+    testStoppingTheVoicesOfAClipEndsTheFadeOfAVoiceTheCapTook();
+    testUnloadingAClipEndsTheFadeOfAVoiceTheCapTook();
+    testAClipUnderAFadingVoiceIsNotReplaced();
     testAVoiceIsFoundByWhatItPlaysNotByWhatItsSourceNamesNow();
     testALoopingSourceFollowsAChangedSoundFile();
 
@@ -2244,6 +2356,9 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
 // freed) were guarded by "if Play returned a voice" and counted nothing on a machine with no sound card; on a headless
 // engine they are counted, 19 more checks than the 295 this suite printed without a device.
 //
+// Raised from 269 to 291 with the review's three clip-lifetime cases (a voice the cap took the place of is ended by
+// StopVoicesUsing and UnloadClip and holds its clip against AddClip): 22 checks, none near a device.
+//
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
 // runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
@@ -2270,5 +2385,5 @@ int main(int argc, char** argv) {
     const int before = ::test::g_checks;
     runMp3Tests();
     std::printf("  %d checks before the MP3 group, %d in it\n", before, ::test::g_checks - before);
-    return ::test::summary("test_audio", 269);
+    return ::test::summary("test_audio", 291);
 }

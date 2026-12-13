@@ -1427,6 +1427,79 @@ static void testAStolenOneShotLeavesTheMixerAfterItsFade() {
     CHECK_MSG(shortLived.Stats().fading == 0u, "a stolen voice that ran out of clip before it ran out of fade is swept as well");
 }
 
+// THE CLIP'S LIFETIME (S10 review). A voice the cap took the place of keeps reading its clip for 128 frames while it fades,
+// with nobody holding its id: the engine's clip-lifetime calls (StopVoicesUsing, UnloadClip, AddClip over a name) ask the
+// mixer about it through these two, because the clip's buffer is what they are about to free or replace.
+static void testTheMixerSaysWhichVoicesStillReadAClipAndDropsTheFadingOnes() {
+    const AudioClip a = levelClip(12000, 100000);
+    const AudioClip b = levelClip(9000, 100000);
+    const AudioClip tiny = levelClip(12000, 40);
+
+    {   // a live voice, a loop the cap holds silent, a finished voice and a removed one
+        AudioMixer mixer(48000, 1);
+        CHECK_MSG(!mixer.IsReadingClip(a), "no voice, no reader");
+        const auto live = mixer.Add(a, capVoice(1.0f, 128));
+        CHECK_MSG(mixer.IsReadingClip(a) && !mixer.IsReadingClip(b), "a voice reads ITS clip and no other");
+        mixer.Remove(live);
+        CHECK_MSG(!mixer.IsReadingClip(a), "a removed voice reads nothing");
+
+        mixer.SetMaxVoices(1);
+        (void)mixer.Add(b, capVoice(1.0f, 200, true));
+        (void)mixer.Add(a, capVoice(1.0f, 100, true));   // refused a slot: a loop is held silent, not dropped
+        CHECK_EQ(mixer.Stats().virtualVoices, 1u);
+        CHECK_MSG(mixer.IsReadingClip(a), "a loop the cap holds silent still reads its clip (its cursor moves over it)");
+
+        AudioMixer ender(48000, 1);
+        (void)ender.Add(tiny, capVoice(1.0f, 128));
+        CHECK(ender.IsReadingClip(tiny));
+        oneBlock(ender, 60);
+        CHECK_MSG(!ender.IsReadingClip(tiny), "a one-shot that has rendered its last frame reads nothing, reaped or not");
+    }
+    {   // a voice the cap took the place of: it reads its clip until the fade is over, and nobody holds its id
+        AudioMixer mixer(48000, 1);
+        mixer.SetMaxVoices(1);
+        const auto victim = mixer.Add(a, capVoice(1.0f, 100));
+        oneBlock(mixer, 10);
+        const auto taker = mixer.Add(b, capVoice(1.0f, 200));
+        CHECK(taker != AudioMixer::kInvalidVoice);
+        CHECK_EQ(mixer.Stats().fading, 1u);
+        CHECK_MSG(!mixer.IsPlaying(victim) && mixer.PositionOf(victim) < 0.0, "the stolen voice is out of reach of every call that takes its id");
+        CHECK_MSG(mixer.IsReadingClip(a), "and it is reading its clip nonetheless: that is what makes the clip undroppable");
+        CHECK_MSG(mixer.IsReadingClip(b), "(the voice that took its place reads the other clip)");
+
+        CHECK_EQ(mixer.DropFadingVoicesReading(b), size_t{0});
+        CHECK_MSG(mixer.Stats().fading == 1u && mixer.IsReadingClip(a), "dropping the fading voices of ANOTHER clip leaves it");
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{1});
+        CHECK_MSG(mixer.Stats().fading == 0u, "dropping the fading voices of its clip takes it out at once");
+        CHECK_MSG(!mixer.IsReadingClip(a), "and nothing reads the clip any more: it can be freed");
+        CHECK_MSG(mixer.IsReadingClip(b) && mixer.IsPlaying(taker) && mixer.Stats().voices == 1u, "the voice that took its place is untouched");
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{0});
+        // What it renders afterwards is the taker alone, which is what the fade's end would have left.
+        const std::vector<float> out = oneBlock(mixer, 256);
+        const float expected = levelOf(9000);   // a one-channel mixer: no side gains
+        CHECK_MSG(std::fabs(out[0] - expected) < 1e-6f && std::fabs(out[100] - expected) < 1e-6f,
+                  "from the first frame after the drop the output is the taker's level and nothing of the victim (a fade would still be adding it)");
+    }
+    {   // a voice a caller holds is not a fading one: Drop does not take it, and the clip stays read
+        AudioMixer mixer(48000, 1);
+        const auto held = mixer.Add(a, capVoice(1.0f, 128));
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{0});
+        CHECK_MSG(mixer.IsPlaying(held) && mixer.IsReadingClip(a), "a live voice outlives a Drop: ending it is its owner's Remove");
+    }
+    {   // two voices fading under one clip, and one under another
+        AudioMixer mixer(48000, 1);
+        mixer.SetMaxVoices(2);
+        (void)mixer.Add(a, capVoice(1.0f, 100));
+        (void)mixer.Add(a, capVoice(1.0f, 101));
+        oneBlock(mixer, 10);
+        (void)mixer.Add(b, capVoice(1.0f, 200));
+        (void)mixer.Add(b, capVoice(1.0f, 201));
+        CHECK_EQ(mixer.Stats().fading, 2u);
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{2});
+        CHECK_EQ(mixer.Stats().fading, 0u);
+    }
+}
+
 // An empty or invalid clip is refused by the mixer itself, and says so; a caller that passes no status pointer gets the same refusal.
 static void testAnInvalidOrEmptyClipIsRefusedAndSaysSo() {
     AudioMixer mixer(48000, 2);
@@ -1734,8 +1807,10 @@ static void runTests() {
     testAFreedSlotGoesToTheBestRankedHeldLoopThatCanBeHeard();
     testASlotAFreeingCallMakesIsGivenAtOnce();
     testAStolenOneShotLeavesTheMixerAfterItsFade();
+    testTheMixerSaysWhichVoicesStillReadAClipAndDropsTheFadingOnes();
     testAnInvalidOrEmptyClipIsRefusedAndSaysSo();
 }
 
-// 190 before S10; the floor is what the executable prints now (528), S10's mutation pass included, so a case that stops running is seen.
-TEST_MAIN("test_mixer", 528)
+// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (553: S10's mutation pass and the review's
+// clip-lifetime case included), so a case that stops running is seen.
+TEST_MAIN("test_mixer", 553)

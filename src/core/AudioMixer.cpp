@@ -312,6 +312,26 @@ std::vector<AudioMixer::VoiceId> AudioMixer::TakeStolen() {
     return taken;
 }
 
+bool AudioMixer::IsReadingClip(const AudioClip& clip) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Not find(): a voice the cap took the place of is hidden from every call that takes an id, and it is exactly the
+    // one this is asked about. A finished voice is not rendered, so its clip is not read.
+    for (const Voice& voice : m_voices) {
+        if (voice.clip == &clip && !voice.finished) return true;
+    }
+    return false;
+}
+
+size_t AudioMixer::DropFadingVoicesReading(const AudioClip& clip) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto fadingUnder = [&clip](const Voice& voice) { return voice.dying && voice.clip == &clip; };
+    const auto removed = std::remove_if(m_voices.begin(), m_voices.end(), fadingUnder);
+    const size_t count = static_cast<size_t>(m_voices.end() - removed);
+    // A voice that is fading holds no slot of the cap (it gave it up when it was taken from), so nothing is rebalanced.
+    m_voices.erase(removed, m_voices.end());
+    return count;
+}
+
 void AudioMixer::Remove(VoiceId voice) {
     std::lock_guard<std::mutex> lock(m_mutex);
     const Voice* found = find(voice);
