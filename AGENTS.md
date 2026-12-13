@@ -164,7 +164,7 @@ not use `TEST_MAIN` (the editor, a game's own `main`) still shows the dialog. Th
 sanitizer build compiles with `-D_GLIBCXX_ASSERTIONS` for the same reason: an out-of-range
 subscript is an abort there too, not silence.
 
-Beside those, `test_simdriver`, `test_hotreload` and `test_activation` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree: `test_activation` on a machine that cannot start an audio voice (no device: its leg that watches a switched-off source's voice stop says NOT CHECKED, and the decision it watches is held without one), `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none) and `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
+Beside those, `test_simdriver`, `test_hotreload`, `test_activation` and `test_inputmap` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree: `test_activation` on a machine that cannot start an audio voice (no device: its leg that watches a switched-off source's voice stop says NOT CHECKED, and the decision it watches is held without one), `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none) `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs) and `test_inputmap` on a machine with no locale whose decimal point is a comma (its leg that shows the `.inputmap` writer says a point whatever the locale says: `localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8` and `LOCPATH=<dir>` make one without installing anything). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
 
 Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
 promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU
@@ -427,7 +427,7 @@ focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
 window are skipped, every `WindowControl` request a game makes is dropped (a
 restore or a maximise would show it), and a fatal error goes to stderr and the
 log rather than to a message box. It reads no live input either: the pointer
-position and the first pad are read from the OS whether or not the window has
+position and every mapped pad (the four slots) are read from the OS whether or not the window has
 focus, so under `--hidden` the input snapshot has nothing held, no pad, and the
 pointer at (-1, -1), and `Gamepads` lists no pad; `--replay` still drives the
 ticks. It is refused beside `--fullscreen`, and warns without `--frames`, since
@@ -617,8 +617,8 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
    `FrameTiming.hpp` and `HeadlessRun.hpp` (`c++ -std=c++20 -M`, with the include path of the compile database and not the precompiled header) must name nothing under the engine's own `src/renderer/`,
    `src/platform/` or `src/editor/` and no path containing imgui, vulkan or glfw. Four checks because GLFW and ImGui are linked STATICALLY (`SupersonicCore` is a static library): a pulled-in object DEFINES their
    symbols, so `nm -u` alone never lists them, and the shared libraries are visible only to (1) and (2). **Each has a control that must fail on `SupersonicEngine`**, which has all four (NEEDS `libvulkan.so.1`
-   and `libasound.so.2`, 116 undefined vk and snd symbols, 381 `glfw` symbols and the window, renderer and editor classes, and the closure of `core/SupersonicApp.hpp` reaches 35 headers of
-   `src/renderer/`, `src/platform/` and `src/editor/`); each forbidden pattern is shown to match something there (a pattern that matches nothing cannot fail), `libX11` by a planted line because this tree's
+   and `libasound.so.2`, 116 undefined vk and snd symbols, 381 `glfw` symbols and the window, renderer and editor classes, and the closure of `core/SupersonicApp.hpp` reaches 39 headers of
+   `src/renderer/`, `src/platform/` and `src/editor/`, as measured at the S12 review pass: the number moves with the engine, and the link check prints the current one); each forbidden pattern is shown to match something there (a pattern that matches nothing cannot fail), `libX11` by a planted line because this tree's
    `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). **What it does not say:** the ImGui CORE (967
    `ImGui::` symbols from `imgui.cpp`, `imgui_draw.cpp`, `imgui_widgets.cpp` and `imgui_tables.cpp`) IS linked into every headless program, because `PlayMode.cpp` calls `TimeTravelDebugger::Clear()` and that object
    also defines `RenderImGuiPanel`; it needs no library, no window and no GPU, so the check forbids the BACKENDS and the window and prints the count. (`ImGui_ImplStbTrueType_*` are the font rasteriser inside

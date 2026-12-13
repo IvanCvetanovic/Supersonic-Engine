@@ -76,7 +76,10 @@ set_tests_properties(test_pads PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # The input map asset (S12): the .inputmap file's reader, writer and limits, Input::ApplyMap and CurrentMap, the player's overrides,
 # and the shipped default map held equal to the default bindings. WORKING_DIRECTORY: it reads assets/input/default.inputmap.
 add_engine_test(test_inputmap)
-set_tests_properties(test_inputmap PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# SKIP_RETURN_CODE 77: the writer's forced decimal point is shown only under a locale whose decimal point is a comma, and a machine with none
+# installed says NOT CHECKED (tests/TestHarness.hpp notChecked) instead of passing without it. Generate one without installing anything:
+# localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8, then LOCPATH=<dir> (the review pass of S12 ran it that way).
+set_tests_properties(test_inputmap PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77)
 add_engine_test(test_spotlight)
 add_engine_test(test_lightselection)
 add_engine_test(test_clustergrid)

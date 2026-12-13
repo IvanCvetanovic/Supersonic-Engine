@@ -617,7 +617,8 @@ static void testTheWriterSaysAPointWhateverTheLocaleSays() {
     }
     if (!commaLocale) {
         std::setlocale(LC_NUMERIC, saved.c_str());
-        std::printf("test_inputmap: no locale with a decimal comma is installed here: the writer's forced point was NOT exercised by this run\n");
+        // Not a pass: the suite ends Skipped (77) with this line, so a machine that cannot make the point is not read as one that did.
+        ::test::notChecked("test_inputmap: no locale with a decimal comma is installed here, so the writer's forced decimal point was not exercised");
         return;
     }
     InputMap map;
