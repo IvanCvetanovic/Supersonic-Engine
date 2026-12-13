@@ -20,6 +20,7 @@
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/InputNames.hpp"
+#include "core/Json.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "imgui.h"
 
@@ -374,6 +375,161 @@ static void testABadMapIsRefusedWithThePathOfTheFirstBadElement() {
     for (std::size_t i = 0; i <= InputMap::kMaxSources; ++i) crowded += std::string(i == 0 ? "" : ",") + "{\"Type\":\"Key\",\"Key\":\"A\"}";
     crowded += "]}]}";
     CHECK_MSG(!InputMap::Parse(crowded, big, error) && contains(error, "Actions[0].Sources"), "too many sources: " + error);
+}
+
+// A dead zone of exactly 0.95 is the top of its range (and the panel's slider can be dragged all the way there). The reader compared the parsed double with the float bound
+// widened to double, and 0.95 as a double is above 0.95f widened, so the top of the range was refused, and Save, which reads what it writes, refused with
+// "is 0.95, outside 0..0.95". Every other bound of the file is exactly representable, which is why only this one failed.
+static void testTheEdgesOfEveryRangeSaveAndLoad() {
+    InputMap top;
+    top.sticks[0].deadzone = 0.95f;
+    top.sticks[0].saturation = 1.0f;
+    top.sticks[1].deadzone = 0.0f;
+    top.sticks[1].saturation = 0.01f;
+    top.sticks[1].exponent = 8.0f;
+    top.sticks[0].exponent = 0.25f;
+    top.actions.push_back({"Hi", {InputSource{InputSource::Kind::PadAxis, Pad::LeftTrigger, -1, Pad::kAnyPad, 1.0f},
+                                  InputSource{InputSource::Kind::PadAxis, Pad::RightTrigger, -1, Pad::kAnyPad, -1.0f}}});
+    top.axes.push_back({"Wide", {InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, 16.0f},
+                                 InputSource{InputSource::Kind::PadAxis, Pad::LeftY, -1, Pad::kAnyPad, -16.0f}}});
+    const std::string text = InputMap::Serialize(top);
+    InputMap back;
+    std::string error;
+    CHECK_MSG(InputMap::Parse(text, back, error), "the text of a map at the edge of every range reads back: " + error);
+    CHECK_MSG(back == top, "and is the same map");
+    CHECK_MSG(sameBits(back.sticks[0].deadzone, 0.95f), "the dead zone is the float 0.95 exactly");
+
+    // The way a person writes it.
+    InputMap written;
+    CHECK_MSG(InputMap::Parse(R"({"Sticks": {"Left": {"Deadzone": 0.95}}})", written, error), "a hand-written 0.95: " + error);
+    CHECK(sameBits(written.sticks[0].deadzone, 0.95f));
+    // Past it is still refused, by the smallest step a float can take and by a hundredth.
+    CHECK(!InputMap::Parse(R"({"Sticks": {"Left": {"Deadzone": 0.9500001}}})", written, error));
+    CHECK_MSG(contains(error, "Sticks.Left.Deadzone"), error);
+    CHECK(!InputMap::Parse(R"({"Sticks": {"Left": {"Deadzone": 0.96}}})", written, error));
+    CHECK(!InputMap::Parse(R"({"Sticks": {"Left": {"Deadzone": 1e300}}})", written, error));
+    CHECK(!InputMap::Parse(R"({"Sticks": {"Left": {"Deadzone": -1e300}}})", written, error));
+
+    // The same through a file, which is where the panel's Save goes.
+    const std::string path = "inputmap_edge_test.inputmap";
+    CHECK_MSG(InputMap::Save(top, path, error), "Save: " + error);
+    InputMap loaded;
+    CHECK_MSG(InputMap::Load(path, loaded, error) && loaded == top, "Load: " + error);
+    std::remove(path.c_str());
+}
+
+// Repeated members. The parser keeps the last value of a repeated key (documented, and what other readers do), so {"Version": 99, "Version": 1} read as a version 1 map and a
+// repeated "Actions" dropped the first list with no word, which is the failure a typo'd file is refused for everywhere else in this reader.
+static void testARepeatedMemberIsARefusedFile() {
+    struct Case {
+        std::string text;
+        const char* names;
+        const char* why;
+    };
+    const Case cases[] = {
+        {R"({"Version": 99, "Version": 1})", "Version", "a too-new version hidden by a later one"},
+        {R"({"Version": 1, "Version": 1})", "Version", "a version said twice"},
+        {R"({"Actions": [{"Name": "A", "Sources": []}], "Actions": []})", "Actions", "an action list said twice"},
+        {R"({"Axes": [], "Axes": []})", "Axes", "an axis list said twice"},
+        {R"({"Sticks": {}, "Sticks": {}})", "Sticks", "the sticks said twice"},
+        {R"({"Sticks": {"Left": {}, "Left": {}}})", "Left", "a stick said twice"},
+        {R"({"Sticks": {"Left": {"Deadzone": 0.1, "Deadzone": 0.2}}})", "Deadzone", "a dead zone said twice"},
+        {R"({"Actions": [{"Name": "A", "Name": "B", "Sources": []}]})", "Name", "a name said twice"},
+        {R"({"Actions": [{"Name": "A", "Sources": [], "Sources": []}]})", "Sources", "sources said twice"},
+        {R"({"Actions": [{"Name": "A", "Sources": [{"Type": "Key", "Key": "A", "Key": "B"}]}]})", "Key", "a key said twice"},
+    };
+    for (const Case& c : cases) {
+        InputMap map;
+        map.actions.push_back({"Untouched", {}});
+        std::string error;
+        CHECK_MSG(!InputMap::Parse(c.text, map, error), std::string("refused: ") + c.why);
+        CHECK_MSG(contains(error, c.names) && contains(error, "twice"), std::string(c.why) + " says which: " + error);
+        CHECK_MSG(map.actions.size() == 1 && map.actions[0].name == "Untouched", std::string("a refused parse leaves the destination alone: ") + c.why);
+    }
+    // The control: the same members said once.
+    InputMap fine;
+    std::string error;
+    CHECK_MSG(InputMap::Parse(R"({"Version": 1, "Actions": [{"Name": "A", "Sources": [{"Type": "Key", "Key": "A"}]}], "Axes": [], "Sticks": {"Left": {"Deadzone": 0.1}, "Right": {}}})", fine, error), error);
+    // And the one thing the reader of the engine's other files still does (the shared parser's documented rule): the LAST of a repeated key wins there.
+    Json::Value loose;
+    std::string looseError;
+    CHECK(Json::Parse(R"({"a": 1, "a": 2})", loose, looseError) && loose["a"].AsNumber() == 2.0);
+}
+
+// A name is one line of a recording ("action <name>" is written rest-of-line), so a name with a newline or a carriage return in it writes a replay file that is two lines
+// there, and one that names "ticks 7" or "checkpoint 0 deadbeefdeadbeef" in its second line is a forged header. A map file can carry one ("A\nB" in a JSON string), and so can
+// Input::Bind* from C++. Neither is a name any control has: refused in a file, ignored by a bind call and skipped by ApplyMap, the way an empty name is.
+static void testANameWithAControlCharacterIsRefusedAndNeverBound() {
+    const char* bad[] = {"A\\nB", "A\\rB", "A\\u0000B", "A\\u0001", "\\u007f", "\\nticks 7", "A\\ncheckpoint 0 deadbeefdeadbeef"};
+    for (const char* name : bad) {
+        const std::string text = std::string(R"({"Actions": [{"Name": ")") + name + R"(", "Sources": []}]})";
+        InputMap map;
+        std::string error;
+        CHECK_MSG(!InputMap::Parse(text, map, error), std::string("refused: ") + name);
+        CHECK_MSG(contains(error, "Actions[0].Name") && contains(error, "control"), std::string(name) + " says where and why: " + error);
+        const std::string axisText = std::string(R"({"Axes": [{"Name": ")") + name + R"(", "Sources": []}]})";
+        CHECK_MSG(!InputMap::Parse(axisText, map, error) && contains(error, "Axes[0].Name"), std::string("an axis too: ") + name);
+    }
+    // A space, a dash and a non-ASCII byte are names (the recorder writes rest-of-line, so a space was always allowed).
+    InputMap fine;
+    std::string error;
+    CHECK_MSG(InputMap::Parse(R"({"Actions": [{"Name": "Move Left - é", "Sources": []}]})", fine, error), error);
+
+    reset();
+    Input::BindActionKey("A\nB", Key::A);
+    Input::BindActionKey("A\rB", Key::A);
+    Input::BindActionMouseButton("A\nB", MouseButton::Left);
+    Input::BindActionPadButton("A\nB", Pad::A);
+    Input::BindActionPadAxis("A\nB", Pad::LeftTrigger, 0.5f);
+    Input::BindAxisKeys("A\nB", Key::D, Key::A);
+    Input::BindAxisPad("A\nB", Pad::LeftX, 1.0f);
+    Input::BindAxisPadButtons("A\nB", Pad::DpadRight, Pad::DpadLeft);
+    CHECK_MSG(Input::ActionNames().empty() && Input::AxisNames().empty(), "no Bind call keeps a name that a recording could not write");
+    InputMap hand;
+    hand.actions.push_back({"X\nY", {InputSource{InputSource::Kind::Key, Key::Q, -1, Pad::kAnyPad, 1.0f}}});
+    hand.actions.push_back({"Fine", {InputSource{InputSource::Kind::Key, Key::W, -1, Pad::kAnyPad, 1.0f}}});
+    hand.axes.push_back({"X\rY", {InputSource{InputSource::Kind::KeyPair, Key::D, Key::A, Pad::kAnyPad, 1.0f}}});
+    CHECK(Input::ApplyMap(hand));
+    CHECK_MSG(Input::ActionNames().size() == 1 && Input::ActionNames()[0] == "Fine" && Input::AxisNames().empty(), "ApplyMap skips them and keeps the rest");
+    reset();
+}
+
+// "Bounded size" is in Parse's contract, and nothing bounded the text: a file of any length was read into memory and handed to the parser. The most a map can say within its own
+// limits (512 bindings of 32 sources, in each list) is a few megabytes of text.
+static void testATextPastTheLimitIsRefusedWithoutBeingParsed() {
+    std::string big = "{\"Version\": 1, \"Actions\": [], \"Pad\": \"";
+    big.append(9u * 1024u * 1024u, 'x');
+    big += "\"}";
+    InputMap map;
+    map.actions.push_back({"Untouched", {}});
+    std::string error;
+    CHECK_MSG(!InputMap::Parse(big, map, error), "a text of nine megabytes is refused");
+    CHECK_MSG(contains(error, "bytes") && contains(error, "too large"), error);
+    CHECK_MSG(map.actions.size() == 1 && map.actions[0].name == "Untouched", "and the destination is as it was");
+    const std::string path = "inputmap_huge_test.inputmap";
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << big;
+    }
+    CHECK_MSG(!InputMap::Load(path, map, error) && contains(error, "too large"), "a file of that size is refused by Load before it is read: " + error);
+    std::remove(path.c_str());
+
+    // The biggest map the limits allow is far under it, and saves and loads.
+    InputMap most;
+    for (std::size_t b = 0; b < InputMap::kMaxBindings; ++b) {
+        InputBinding binding;
+        binding.name = std::string(InputMap::kMaxNameLength - 4, 'n') + std::to_string(1000 + b);   // 64 characters, none repeated
+        for (std::size_t i = 0; i < InputMap::kMaxSources; ++i) {
+            binding.sources.push_back(InputSource{InputSource::Kind::PadButton, static_cast<int>(i % Pad::ButtonCount), -1, 3, 1.0f});
+        }
+        most.actions.push_back(binding);
+        for (InputSource& source : binding.sources) source = InputSource{InputSource::Kind::KeyPair, Key::RightControl, Key::LeftControl, Pad::kAnyPad, 1.0f};
+        most.axes.push_back(binding);
+    }
+    const std::string text = InputMap::Serialize(most);
+    CHECK_MSG(text.size() < 8u * 1024u * 1024u, "the biggest map a file may hold is " + std::to_string(text.size()) + " bytes");
+    InputMap again;
+    CHECK_MSG(InputMap::Parse(text, again, error) && again == most, error);
 }
 
 static void testANewerVersionIsRefusedAndAnOlderOneReads() {
@@ -1856,6 +2012,10 @@ static void runTests() {
     testTheNamesAreABijectionWithTheCodes();
     testAValidMapParses();
     testABadMapIsRefusedWithThePathOfTheFirstBadElement();
+    testTheEdgesOfEveryRangeSaveAndLoad();
+    testARepeatedMemberIsARefusedFile();
+    testANameWithAControlCharacterIsRefusedAndNeverBound();
+    testATextPastTheLimitIsRefusedWithoutBeingParsed();
     testANewerVersionIsRefusedAndAnOlderOneReads();
     testSerializeIsAFixedPointAndKeepsEveryValue();
     testTheWriterSaysAPointWhateverTheLocaleSays();

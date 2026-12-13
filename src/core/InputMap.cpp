@@ -59,13 +59,17 @@ bool optionalFloat(const Json::Value& object, const char* key, const std::string
     if (!object.Has(key)) return true;
     double value = 0.0;
     if (!number(object[key], path + "." + key, value, error)) return false;
-    if (value < lo || value > hi) {
+    // Judged as the float it will be: 0.95 as a double is above the float 0.95f widened, so the top of a range that is not a binary
+    // fraction (the dead zone's) was refused, and so was the file Save wrote for it. (Clamped first: a double out of float's range
+    // has no defined conversion.)
+    const float narrowed = static_cast<float>(std::clamp(value, -1.0e30, 1.0e30));
+    if (narrowed < lo || narrowed > hi) {
         std::ostringstream message;
         message << "is " << value << ", outside " << lo << ".." << hi;
         error = at(path + "." + key, message.str());
         return false;
     }
-    out = static_cast<float>(value);
+    out = narrowed;
     return true;
 }
 
@@ -242,6 +246,10 @@ bool readBindings(const Json::Value& list, bool forAxis, const std::string& list
             error = at(path + ".Name", "is longer than " + std::to_string(InputMap::kMaxNameLength) + " characters");
             return false;
         }
+        if (!InputMap::IsPlainName(binding.name)) {
+            error = at(path + ".Name", "has a control character in it (a line break or the like), which a recording could not write");
+            return false;
+        }
         for (const InputBinding& earlier : out) {
             if (earlier.name == binding.name) {
                 error = at(path + ".Name", "'" + binding.name + "' is already " + (forAxis ? "an axis" : "an action") + " of this map");
@@ -393,10 +401,22 @@ bool InputMap::operator==(const InputMap& other) const {
            sticks[1].saturation == other.sticks[1].saturation && sticks[1].exponent == other.sticks[1].exponent;
 }
 
+bool InputMap::IsPlainName(const std::string& name) {
+    for (const char c : name) {
+        const unsigned char byte = static_cast<unsigned char>(c);
+        if ((byte < 0x20 && byte != '\t') || byte == 0x7f) return false;
+    }
+    return true;
+}
+
 bool InputMap::Parse(const std::string& text, InputMap& out, std::string& error) {
+    if (text.size() > kMaxTextBytes) {
+        error = "the text is " + std::to_string(text.size()) + " bytes, too large for an input map (at most " + std::to_string(kMaxTextBytes) + ")";
+        return false;
+    }
     Json::Value root;
     std::string jsonError;
-    if (!Json::Parse(text, root, jsonError)) {
+    if (!Json::ParseStrict(text, root, jsonError)) {
         error = "not valid JSON: " + jsonError;
         return false;
     }
@@ -448,6 +468,12 @@ bool InputMap::Load(const std::string& path, InputMap& out, std::string& error) 
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         error = "cannot open " + path;
+        return false;
+    }
+    std::error_code sizeError;
+    const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
+    if (!sizeError && size > kMaxTextBytes) {
+        error = path + " is " + std::to_string(size) + " bytes, too large for an input map (at most " + std::to_string(kMaxTextBytes) + ")";
         return false;
     }
     std::ostringstream text;

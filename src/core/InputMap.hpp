@@ -78,9 +78,21 @@ struct InputMap {
     // No bindings and both sticks at the engine's default: the diff of a map against itself.
     bool IsEmpty() const;
 
+    // The most text Parse and Load take: a map at every limit above (512 bindings of 32 sources in each list) is under four
+    // megabytes, so a file past this is not a map and is refused before it is parsed (Load, before it is read).
+    static constexpr std::size_t kMaxTextBytes = 8u * 1024u * 1024u;
+
+    // Whether a name can be written in a recording and read back: no control character (a newline or carriage return would end
+    // the recording's "action <name>" line and let the rest of the name be read as another line of the file): no byte below 0x20
+    // but the tab, which is whitespace in a name, and no 0x7f. Empty is not judged here (an empty name is refused or skipped where
+    // names are read). Refused in a file, ignored by the Bind* calls and skipped by Input::ApplyMap.
+    static bool IsPlainName(const std::string& name);
+
     // Reads a map from text. False, with `error` naming the first bad element by its path ("Actions[2].Sources[0].Key:
     // 'Spcae' is not a key name"), and `out` is left exactly as it was: nothing is half applied. Reads untrusted text
-    // (bounded depth, size and counts), so it is safe to point at a file somebody else made.
+    // (bounded depth, size and counts), so it is safe to point at a file somebody else made. A member said twice in one
+    // object is an error like any other typo (the shared JSON reader would keep the last, which let a too-new "Version" hide
+    // behind a later one).
     static bool Parse(const std::string& text, InputMap& out, std::string& error);
 
     // The text of a map: fixed key order, one source per line, numbers in the shortest form that reads back as the same

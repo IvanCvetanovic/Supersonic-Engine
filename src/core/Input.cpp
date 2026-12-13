@@ -436,39 +436,40 @@ float sanitisedThreshold(float threshold) {
 } // namespace
 
 void Input::BindActionKey(const std::string& action, int key) {
-    if (!keyInRange(key)) return;
+    if (!InputMap::IsPlainName(action) || !keyInRange(key)) return;
     listFor(g_actions, g_actionNames, action).push_back(makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindActionMouseButton(const std::string& action, int button) {
-    if (button < 0 || button >= MouseButton::Count) return;
+    if (!InputMap::IsPlainName(action) || button < 0 || button >= MouseButton::Count) return;
     listFor(g_actions, g_actionNames, action)
         .push_back(makeSource(InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindActionPadButton(const std::string& action, int button, int pad) {
-    if (button < 0 || button >= Pad::ButtonCount || !slotInRange(pad)) return;
+    if (!InputMap::IsPlainName(action) || button < 0 || button >= Pad::ButtonCount || !slotInRange(pad)) return;
     listFor(g_actions, g_actionNames, action).push_back(makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f));
 }
 
 void Input::BindActionPadAxis(const std::string& action, int padAxis, float threshold, int pad) {
-    if (padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
+    if (!InputMap::IsPlainName(action) || padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
     listFor(g_actions, g_actionNames, action)
         .push_back(makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, sanitisedThreshold(threshold)));
 }
 
 void Input::BindAxisKeys(const std::string& axis, int positiveKey, int negativeKey) {
+    if (!InputMap::IsPlainName(axis)) return;
     listFor(g_axes, g_axisNames, axis)
         .push_back(makeSource(InputSource::Kind::KeyPair, positiveKey, negativeKey, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindAxisPad(const std::string& axis, int padAxis, float scale, int pad) {
-    if (padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
+    if (!InputMap::IsPlainName(axis) || padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
     listFor(g_axes, g_axisNames, axis).push_back(makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, scale));
 }
 
 void Input::BindAxisPadButtons(const std::string& axis, int positiveButton, int negativeButton, int pad) {
-    if (!slotInRange(pad)) return;
+    if (!InputMap::IsPlainName(axis) || !slotInRange(pad)) return;
     listFor(g_axes, g_axisNames, axis)
         .push_back(makeSource(InputSource::Kind::PadButtonPair, positiveButton, negativeButton, pad, 1.0f));
 }
@@ -510,7 +511,7 @@ bool sourceIsBindable(const InputSource& source, bool forAxis) {
 void adoptBindings(const std::vector<InputBinding>& from, bool forAxis, std::unordered_map<std::string, SourceList>& table,
                    std::vector<std::string>& names) {
     for (const InputBinding& binding : from) {
-        if (binding.name.empty()) continue;
+        if (binding.name.empty() || !InputMap::IsPlainName(binding.name)) continue;
         SourceList& list = listFor(table, names, binding.name);
         for (InputSource source : binding.sources) {
             // The threshold of an action's pad axis reads as BindActionPadAxis reads it: nothing, 0 and NaN are 0.5.
