@@ -1475,7 +1475,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                              &audio.group);
             int priority = audio.priority;
             if (ImGui::SliderInt("Priority", &priority, 0, 255)) audio.priority = static_cast<uint8_t>(priority);
-            ImGui::TextDisabled("When more than 64 sounds play, the lowest priority is taken first.");
+            ImGui::TextDisabled("Decided when a sound starts: with 64 already playing, a new one replaces a lower priority one or is left out.");
             if (audio.soundFile.empty()) {
                 ImGui::TextDisabled("Clip: <none>   (drop a .wav here)");
             } else {

@@ -34,7 +34,9 @@ float numberOr(float value, float fallback);
 //
 // THE VOICE CORE (S10)
 //  - Voices are summed in id order. Ids only increase, so appending keeps the list sorted, and the float sum of
-//    several voices is the same whichever order they were added and removed in.
+//    the voices that are there is the same whichever voices came and went in between. It is NOT the same for the
+//    same voices added in another order: the sum follows the ids, and the ids follow the order of the Add calls.
+//    (Float addition is not associative, so that order is the one thing a replay of the same calls must keep.)
 //  - A parameter change does not step. Volume and the two side gains of the pan move linearly to their new value
 //    over kRampFrames OUTPUT frames, counted from the first frame rendered after the change and indexed by the
 //    frame, never by the block: the same frames are rendered whether a backend asks for them in one call or in
@@ -67,6 +69,9 @@ public:
     // The clip must outlive the voice. AudioEngine owns its clips in a map
     // whose nodes are address-stable, which is what makes that safe to promise
     // while the audio thread is reading.
+    // The legacy form. Its priority is AudioPlayParams' default, 128, loop or not: AudioEngine::Play(path, loop, volume, pitch)
+    // gives a loop 192 (music and ambience are missed more than a footstep), so a caller that wants the engine's ranking from
+    // the mixer passes params.
     VoiceId Add(const AudioClip& clip, bool loop, float volume, float pitch);
     VoiceId Add(const AudioClip& clip, const AudioPlayParams& params);
     // The same, saying how it went: Started, Virtualised (a loop the voice cap silenced) or Refused (kInvalidVoice).
@@ -116,7 +121,9 @@ public:
     bool IsPlaying(VoiceId voice) const;
 
     // Where a voice's cursor is, in SOURCE frames (fractional: pitch and rate conversion are one operation),
-    // or -1 for an id that is not in the mixer. A finished voice stays where it stopped, at or past the clip's end.
+    // or -1 for an id that is not in the mixer. A finished voice stays where it stopped, at or past the clip's end. A LOOP
+    // that has just rendered its last frame is also at the clip's end: it wraps at the top of the next frame that is rendered, so
+    // between blocks a loop's position can read exactly the clip's length and not 0.
     double PositionOf(VoiceId voice) const;
 
     size_t VoiceCount() const;
@@ -229,7 +236,9 @@ private:
     size_t audibleCount() const;
     // Voices that have not finished and are not dying: what the ceiling counts.
     size_t liveCount() const;
-    // The audible voice with the lowest priority, then the lowest gain, then the smallest id; null if none.
+    // The audible voice with the lowest priority, then the lowest gain, then the smallest id (on a tie the OLDEST is the one
+    // taken from or silenced); null if none. rebalance() is the mirror: the held loop with the highest priority, then the
+    // loudest, then the oldest, comes back first.
     Voice* lowestRankedAudible();
     void demote(Voice& voice);
     void promote(Voice& voice);

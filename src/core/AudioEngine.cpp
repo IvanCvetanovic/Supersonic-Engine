@@ -884,7 +884,13 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
     // 1e-4 of a frame (two microseconds of sound), and the carry may be that much negative: what is rendered never
     // drifts from what elapsed by more than a frame.
     m_pumpCarry += seconds * static_cast<double>(m_mixer->SampleRate());
-    const double whole = std::floor(m_pumpCarry + 1e-4);
+    //
+    // Bounded, whatever is in the carry: ten seconds of frames and the one that was carried (`seconds` is held to ten above, so a
+    // sane carry never reaches it). std::min(ceiling, x) is the ceiling for a NaN x, where std::min(x, ceiling) would hand the NaN
+    // back, and a NaN or a huge double cast to size_t is undefined and was an hours-long block: a guard above that is edited
+    // away now renders ten seconds, which a check sees, instead of for ever, which only a timeout does.
+    const double ceiling = 10.0 * static_cast<double>(m_mixer->SampleRate()) + 1.0;
+    const double whole = std::min(ceiling, std::floor(m_pumpCarry + 1e-4));
     m_pumpCarry -= whole;
     return PumpHeadless(static_cast<size_t>(whole));
 }

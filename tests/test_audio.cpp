@@ -480,8 +480,9 @@ static void testALoopingVoiceIsNeverFinishedAndIsNeverReaped() {
     const AudioEngine::VoiceId voice = engine.Play(path, true, 1.0f, 1.0f);
 
     CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
-    // Many times round the clip first: a loop that was marked finished at its end would be reaped here.
-    engine.PumpHeadless(22050 * 3);
+    // Three times round the clip first (a second of audio at the clip's own 22050 Hz, three seconds of the engine's 48000 Hz output):
+    // a loop that was marked finished at its end would be reaped here.
+    engine.PumpHeadless(48000 * 3);
     CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
     CHECK_MSG(engine.PathOf(voice) == path,
               "a looping voice keeps its place in the table");
@@ -2423,10 +2424,10 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
     return 0;
 }
 
-// The floor is what runs WITHOUT an output device: 54 checks, where a machine
-// with one runs more. The voice cases above say they are not counted in it, and
-// until this number agreed with them a machine with no sound card - a Linux CI
-// runner, WSL - failed the suite for skipping exactly what it was told it may.
+// The floor is what runs WITHOUT an output device, where a machine with one runs a few more; the
+// executable prints the figure each run (see the last paragraph for today's). It began at 54 checks, when the voice cases
+// were not counted without a device (since S10's headless engine they are), and until the number agreed with what the suite
+// did a machine with no sound card - a Linux CI runner, WSL - failed the suite for skipping exactly what it was told it may.
 //
 // Raised from 47 with the two decoder-choice cases, which need no device: they
 // only ask AudioClip which loader a name resolves to. A floor left behind by

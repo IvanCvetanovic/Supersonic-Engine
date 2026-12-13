@@ -1428,6 +1428,46 @@ static void testAStolenOneShotLeavesTheMixerAfterItsFade() {
     CHECK_MSG(shortLived.Stats().fading == 0u, "a stolen voice that ran out of clip before it ran out of fade is swept as well");
 }
 
+// WHEN A HELD LOOP COMES BACK (S10 review). The engine's header said the output "does not depend on how a run is split into calls". That
+// holds for everything but the cap's return of a held loop: the slot a one-shot frees is given away at the END of the block that
+// rendered the one-shot's last frame, so the loop's 128-frame return starts at the next block, and a run split differently starts it
+// at a different frame. Deliberate (promotion is a block-end bookkeeping step, as the card's deviation 4 says), and pinned here so the
+// sentence in the headers stays the true one: split-invariant with no cap in play, block-granular with one.
+static void testAHeldLoopComesBackAtTheEndOfTheBlockThatFreedItsSlotAndNothingElseDependsOnTheSplit() {
+    const AudioClip shot = levelClip(16384, 50);        // 0.5 for 50 frames
+    const AudioClip loopClip = levelClip(8192, 100000); // 0.25
+    const auto make = [&](uint32_t cap) {
+        auto mixer = std::make_unique<AudioMixer>(48000, 1);
+        mixer->SetMaxVoices(cap);
+        mixer->Add(shot, capVoice(1.0f, 200, false));
+        mixer->Add(loopClip, capVoice(1.0f, 100, true));   // with a cap of 1 this one is held silent
+        return mixer;
+    };
+
+    // A cap of one: the one-shot holds the slot for 50 frames and the loop is held.
+    const auto whole = make(1);
+    const auto split = make(1);
+    CHECK_EQ(whole->Stats().virtualVoices, 1u);
+    const std::vector<float> one = render(*whole, 400, {200, 200}, 1);
+    const std::vector<float> two = render(*split, 400, {60, 140, 200}, 1);
+    CHECK_MSG(one[0] == 0.5f && one[49] == 0.5f && one[50] == 0.0f && one[199] == 0.0f,
+              "one block of 200: the one-shot is heard for 50 frames and the held loop is still silent at frame 199 (the slot is given away when the block ends)");
+    CHECK_MSG(std::fabs(one[200 + 64] - 0.25f * 0.5f) < 1e-6f && one[200] == 0.0f,
+              "and it comes back from the next block's first frame, a straight 128 frames up: half way at frame 264");
+    CHECK_MSG(two[59] == 0.0f && two[60] == 0.0f && std::fabs(two[60 + 64] - 0.25f * 0.5f) < 1e-6f && std::fabs(two[60 + 128] - 0.25f) < 1e-6f,
+              "the same run asked for as 60 and 140: the one-shot ended in the first block, so the loop starts coming back at frame 60");
+    CHECK_MSG(!sameBits(one, two), "so with a cap acting the output does depend on how the run is split into blocks (block-granular, by design)");
+
+    // No cap in play: the same two voices, every split, one set of bits.
+    const auto a = make(64);
+    const auto b = make(64);
+    const auto c = make(64);
+    const std::vector<float> ra = render(*a, 400, {400}, 1);
+    CHECK_MSG(sameBits(ra, render(*b, 400, {60, 140, 200}, 1)) && sameBits(ra, render(*c, 400, {7, 13, 128, 61}, 1)),
+              "with the cap out of the way the output is bit for bit the same whichever way it is asked for");
+    CHECK_MSG(ra[0] == 0.5f + 0.25f && ra[60] == 0.25f, "and both voices are heard");
+}
+
 // A voice's loop flag, group and priority edited while it plays (S10 review). Add fixes them, and an Inspector or a game that
 // changes them on a component source that is already sounding reached the voice only when it was next started.
 static void testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce() {
@@ -1956,10 +1996,11 @@ static void runTests() {
     testASlotAFreeingCallMakesIsGivenAtOnce();
     testAStolenOneShotLeavesTheMixerAfterItsFade();
     testTheMixerSaysWhichVoicesStillReadAClipAndDropsTheFadingOnes();
+    testAHeldLoopComesBackAtTheEndOfTheBlockThatFreedItsSlotAndNothingElseDependsOnTheSplit();
     testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce();
     testAnInvalidOrEmptyClipIsRefusedAndSaysSo();
 }
 
-// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (573: S10's mutation pass and the review's
-// clip-lifetime and live-mode cases included), so a case that stops running is seen.
-TEST_MAIN("test_mixer", 573)
+// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580: S10's mutation pass and the review's
+// clip-lifetime, live-mode and block-granular promotion cases included), so a case that stops running is seen.
+TEST_MAIN("test_mixer", 580)

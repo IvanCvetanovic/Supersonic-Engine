@@ -5017,8 +5017,11 @@ flag straight back. In Edit mode it does not even do that, because
 click and returns on the next frame that simulates.
 
 **Positioning (S10).** The listener (`AudioSystem::FindListener`) is the first active, primary `AudioListenerComponent` whose entity
-has a transform, read from its WORLD matrix (`TransformSystem::GetWorldMatrix`: the resolved one, or the local model matrix when no
-transform pass has run): position is column 3, right is the normalised column 0, forward is minus the normalised column 2, and a
+has a transform, read from its WORLD matrix AS IT IS AT THE CALL: audio runs before the frame's transform passes, so the resolved cache
+(`TransformSystem::GetWorldMatrix`) is the previous frame's, and the pose is composed from the local transforms of the entity and its
+ancestors instead (`currentWorldMatrix` in `AudioSystem.cpp`: the chain the pass composes, a cycle stopping where the pass stops it, a climb
+capped at 256; an unparented entity is exactly its `TransformComponent::position`, and only an entity with a `WorldTransformComponent`
+and no `TransformComponent` still reads the cache): position is column 3, right is the normalised column 0, forward is minus the normalised column 2, and a
 zero-length axis is the default axis, so a listener of scale 3 or scale 0 pans like one of scale 1 and makes no NaN. With no listener
 it is the primary camera (`FindPrimaryCamera`, which falls back to the first active camera; before S10 it was the first camera in
 pool order whether or not it was primary), with the camera's own position and right axis, and with neither the origin looking
@@ -5035,8 +5038,11 @@ max(ref, 0.9 * max)` the gain is also multiplied by `(max - d) / (max - fadeStar
 mixes the source's own volume with the attenuated one, `gain = 1 - blend + blend * attenuation`, and scales the pan, so 0 is a sound
 heard the same everywhere (music, a UI click) and 1 is fully positional (the default, and what every scene authored before the field
 existed is). The pan is the direction to the source dotted with the listener's right axis, as before. A source whose position is not
-a number is silent, never a NaN handed to a voice. A source's position is its WORLD position, so one parented to a moving vehicle is
-heard where it is, not at its offset. The volume is the source's own times that gain, and it is the first volume and pan the voice is
+a number is silent, never a NaN handed to a voice. A source's position is its WORLD position as it is now (above), so one parented to a moving vehicle is
+heard where it is, not at its offset, and a pooled one-shot that is placed and switched on in one frame starts at the volume and pan of
+where it was placed, not of where it was parked. A range that ends before its reference distance (`maxDistance` above 0 and not above
+`referenceDistance`) reads the reference as 0.9 of the maximum, so the falloff is inside the range and 0 at its end (it used to step
+from full volume to 0), and no gain or pan is ever a NaN, for any mix of infinities and NaNs in the range, the factor or the distance. The volume is the source's own times that gain, and it is the first volume and pan the voice is
 STARTED with; later updates ramp it (the voice core). Still reserved, not done: the forward axis is in the pose and nothing reads it
 (cone attenuation, Doppler, occlusion and reverb zones are not in S10), and `deltaTime` feeds only the headless pump and the retry timer.
 
@@ -5069,18 +5075,21 @@ on a dead device would peg a core forever. It, and the Windows feeder thread tha
 pulls from it the same way, are the only audio code the engine runs off the game thread
 (AAudio's and CoreAudio's callbacks are the other two), and the mixer's mutex is what makes that safe.
 
-**The voice core (S10).** Voices live in a vector in id order (ids only increase, so the float sum of several voices is the same
-whichever order they came and went in). A parameter change does not step: volume and the two side gains of the pan move linearly to
+**The voice core (S10).** Voices live in a vector in id order (ids only increase, so the float sum of the voices that are there is the
+same whichever voices came and went in between; it is the order the survivors were ADDED in that the sum follows). A parameter change does not step: volume and the two side gains of the pan move linearly to
 their new value over `AudioMixer::kRampFrames` = 128 OUTPUT frames, counted from the first frame rendered after the change and
 indexed by the frame and never by the block, so the output is the same bits whether a backend asks for 512 frames at once or in seven
-odd calls; a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
+odd calls (the one exception is the cap's return of a held loop, which is given its slot at the end of a block, below); a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
 mixer that has rendered nothing, for a group) takes its first value at once. Sixteen linear group gains (`AudioGroups`: Master,
 Music, Sfx, Ui, Voice, Ambient, ten more named by `DefineGroup`) ramp the same way; a voice is heard at its volume times its
 group's gain times Master's, and with every gain 1.0 and nothing ramping a single voice is the old arithmetic operation for
 operation (`-ffp-contract=off` is what makes that a claim about bits). A one-shot is marked finished in the block that renders its
 last frame, so a clip of N frames at step 1.0 is over after exactly N. A voice whose gain is exactly zero with nothing ramping is
 virtual for that block: not sampled, but its cursor advances every frame by the same step and the same wrap-or-finish test, so it is
-where an audible twin is. None of it is in the state hash or the replay: audio is presentation, and the headless engine is what
+where an audible twin is. What `Add` fixed can be edited while the voice plays (`AudioMixer::SetVoiceMode`, which `AudioSystem::Update`
+calls every frame for a live component source through `AudioEngine::SetVoiceMode`, so an Inspector edit of Looping, Group or Priority
+reaches the voice that is playing): loop and priority apply at once, and a group change is a `kRampFrames` crossfade from the old
+group's gain to the new one's, at once for a voice that has not been heard. None of it is in the state hash or the replay: audio is presentation, and the headless engine is what
 makes every one of these a counted check.
 
 **The voice cap (S10).** At most `MaxVoices()` (64 by default, 1 to 256) voices are AUDIBLE, and no more than 256 exist, silent ones
@@ -5095,7 +5104,9 @@ a LOOP never dies of it - it fades to silence and becomes a virtual voice that s
 silent voice, `AudioPlayStatus::Virtualised` for a newcomer - and comes back, best rank first, at the end of the block in which
 a slot frees (a finished one-shot, a `Remove`, a larger cap, a group taken to zero, a held voice whose own gain came back from
 zero). The decisions are made when a voice is added and at block boundaries, so they depend on the calls made and the blocks
-rendered and on nothing else (the mixer reads no clock). `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
+rendered and on nothing else (the mixer reads no clock): with a loop held, WHICH FRAME it starts coming back at is the block's, so the
+one thing that depends on how a run is split into blocks is a held loop's return (`test_mixer` pins it, and pins that nothing else does).
+On a tie the oldest voice is the one taken from and, among held loops, the best-ranked and then the oldest is the one that comes back. `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
 four-argument `Play` is priority 128, 192 for a loop. `AudioSystem::Update` reads the status: a refused looping source retries
 after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`. `GetStats()` says what the cap
 did: `voices` (not finished, not fading), `virtualVoices`, `peakVoices`, `stolen`, `refused`, `virtualised`, and `fading`, the stolen one-shots still in the mixer

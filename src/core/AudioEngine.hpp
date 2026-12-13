@@ -74,7 +74,9 @@ public:
     // advance, one-shots finish, ramps run. `interleavedOut` (frames * 2 floats) receives the output;
     // null renders and discards it. Returns the frames rendered: `frames`, or 0 for an engine that is
     // not headless (a device's thread owns its mixer). Single-threaded and clock-free, so the output
-    // is bit-reproducible, and it does not depend on how a run is split into calls.
+    // is bit-reproducible, and it does not depend on how a run is split into calls - EXCEPT that the voice cap gives a slot a
+    // voice freed to a held loop at the end of the block that freed it (AudioMixer::rebalance), so with the cap acting and a loop
+    // held, the frame the loop starts coming back is the block's, and a run split differently starts it at a different frame.
     size_t PumpHeadless(size_t frames, float* interleavedOut = nullptr);
 
     // What AudioSystem::Update's auto-pump does: renders floor(carry + seconds * rate) frames and keeps
@@ -140,7 +142,8 @@ public:
     // newcomer gets kInvalidVoice and AudioPlayStatus::Refused). A LOOP never dies of it: it becomes a silent voice that
     // keeps its place in the clip, and comes back, best first, when a slot frees. The cap is enforced when a voice is
     // added, so a voice that was silent and is made audible later (a volume, a group) is not taken from, and the audible
-    // count can be over the cap for a while.
+    // count can be over the cap for a while; a lower cap takes nothing back from voices that are already playing either. On a
+    // tie the oldest voice is the one taken from, and among held loops the best-ranked, then the oldest, comes back first.
     void SetMaxVoices(uint32_t maxAudible);
     AudioStats GetStats() const;
 
@@ -148,8 +151,7 @@ public:
     // group's gain times Master's. Slots 0 to 5 are AudioGroups::Master, Music, Sfx, Ui, Voice and Ambient;
     // DefineGroup names the other ten. Every gain starts at 1.0, so a game that never calls these hears what it
     // always heard. A change ramps over AudioMixer::kRampFrames output frames (the first one an engine makes before
-    // anything has been rendered applies at once). The Windows device engine, until it too plays through the
-    // mixer, has no groups: SetGroupGain does nothing there and GetGroupGain says 1.
+    // anything has been rendered applies at once).
     //
     // The slot called `name` (exact, case sensitive), defining it in the first free one if it is new; AudioGroups::Invalid
     // for an empty name or when all sixteen are taken.
