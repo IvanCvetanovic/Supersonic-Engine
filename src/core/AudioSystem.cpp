@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Supersonic {
 
@@ -17,6 +18,36 @@ glm::vec3 unitAxis(const glm::vec3& column, const glm::vec3& fallback) {
     const float length = glm::length(column);
     if (!std::isfinite(length) || !(length > 1e-6f)) return fallback;
     return column / length;
+}
+
+// Where an entity IS, composed from the LOCAL transforms of it and its ancestors, and not read from the resolved cache.
+//
+// AudioSystem::Update runs before the frame's transform passes (SupersonicApp.cpp: the Audio zone, then the layers, then
+// ResolveWorldTransforms), so the cache is the previous frame's: a pooled source that is placed and switched on in a frame
+// started with the volume of where it was parked, and one that was teleported was a frame behind a camera that is read live.
+// The old code read the entity's own local position, which the tick had already moved. An entity with no parent is that
+// local transform, exactly (its model matrix's last column IS its position, bit for bit); a parented one is the chain
+// composed the way TransformSystem::UpdateWorldTransforms composes it (the same malformed-cycle rule: stop at an ancestor
+// already in the chain), and the chain is capped, so a hierarchy no scene is built with costs a bounded climb per source.
+// An entity that has only a resolved matrix (a listener made of nothing else) has nothing but the cache to read.
+glm::mat4 currentWorldMatrix(const entt::registry& registry, entt::entity entity) {
+    const auto* local = registry.try_get<TransformComponent>(entity);
+    if (!local) return TransformSystem::GetWorldMatrix(registry, entity);
+    if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();
+
+    constexpr size_t kMaxChain = 256;
+    std::vector<entt::entity> chain{entity};
+    for (entt::entity current = entity; chain.size() < kMaxChain;) {
+        const entt::entity parent = registry.get<HierarchyComponent>(current).parent;
+        if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;
+        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;
+        chain.push_back(parent);
+        if (!registry.all_of<HierarchyComponent>(parent)) break;
+        current = parent;
+    }
+    glm::mat4 world(1.0f);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) world = world * registry.get<TransformComponent>(*it).getModelMatrix();
+    return world;
 }
 
 // How long a LOOPING source the voice cap refused (only possible at the 256-voice ceiling, where nothing can be silenced
@@ -100,9 +131,9 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         if (!registry.all_of<TransformComponent>(entity) && !registry.all_of<WorldTransformComponent>(entity)) continue;
 
-        // The resolved world matrix when the transform pass has run, else the local model matrix, so a source and a listener
-        // made this frame are both where they are.
-        const glm::mat4 world = TransformSystem::GetWorldMatrix(registry, entity);
+        // Where the listener is now (see currentWorldMatrix: the resolved cache is last frame's), so a source and a listener
+        // made or moved this frame are both where they are.
+        const glm::mat4 world = currentWorldMatrix(registry, entity);
         pose.position = glm::vec3(world[3]);
         pose.right = unitAxis(glm::vec3(world[0]), pose.right);
         pose.forward = -unitAxis(glm::vec3(world[2]), -pose.forward);
@@ -257,8 +288,9 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         const bool needsVoice = source.voice == AudioEngine::kInvalidVoice ||
                                 audio.PathOf(source.voice) != source.soundFile;
 
-        // From where the source IS in the world, not from its local position: a source under a moved parent is heard there.
-        const glm::vec3 sourcePosition = glm::vec3(TransformSystem::GetWorldMatrix(registry, entity)[3]);
+        // From where the source IS in the world, not from its local position (a source under a moved parent is heard there) and
+        // not from where the last transform pass left it (a source moved this frame is heard there this frame).
+        const glm::vec3 sourcePosition = glm::vec3(currentWorldMatrix(registry, entity)[3]);
         const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
                                                           source.referenceDistance, source.maxDistance);
         const float volume = std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);

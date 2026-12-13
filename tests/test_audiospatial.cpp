@@ -794,6 +794,118 @@ static void testParentedSourceUsesItsWorldPosition() {
               "a parented source is heard from where it is, 23 away and not 3: volume " + std::to_string(heard.volume) + " pan " + std::to_string(heard.pan));
 }
 
+// A source (and a listener) is heard from where it is NOW, not from where the last transform pass left it. AudioSystem::Update
+// runs in the frame before the pass that resolves this frame's moves, so the resolved matrix is the previous frame's: a pooled
+// one-shot placed and then switched on started with the volume and pan of its old place, and a source teleported in a frame
+// was a frame behind a camera that is read live. The old code read the entity's own local position, which the tick had updated.
+static void testASourceMovedAfterTheTransformPassIsHeardWhereItIsNow() {
+    // (a) A pooled one-shot, resolved where it was parked (far away), then placed beside the listener and switched on: it
+    // starts at the volume of where it IS (1 away: inside the reference distance, so as authored), not silent.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", true, glm::vec3(100.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(source).volume = 0.9f;
+        registry.get<AudioSourceComponent>(source).isPlaying = false;
+        TransformSystem::UpdateWorldTransforms(registry);   // the pass of the end of the last frame: it sees the source parked
+        registry.get<TransformComponent>(source).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        registry.get<AudioSourceComponent>(source).isPlaying = true;
+        const Heard heard = hear(registry, engine);
+        CHECK_MSG(heard.playing && std::abs(heard.volume - 0.9f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f,
+                  "placed beside the listener after the pass, it starts at ITS volume and pan, not silent as where it was parked: volume " +
+                      std::to_string(heard.volume) + " pan " + std::to_string(heard.pan));
+    }
+    // (b) The same the other way: resolved beside the listener, then sent far away before it starts. It must not start at
+    // full volume for a frame (an attack the listener would hear as a blip).
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", true, glm::vec3(1.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(source).volume = 0.9f;
+        registry.get<AudioSourceComponent>(source).isPlaying = false;
+        TransformSystem::UpdateWorldTransforms(registry);
+        registry.get<TransformComponent>(source).position = glm::vec3(100.0f, 0.0f, 0.0f);
+        registry.get<AudioSourceComponent>(source).isPlaying = true;
+        const Heard heard = hear(registry, engine);
+        CHECK_MSG(!heard.playing, "sent out of range after the pass it starts silent, not at the volume of where it was: " + std::to_string(heard.volume));
+    }
+    // (c) A voice that is already playing follows a move made after the pass too (the SetVoiceParameters path).
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", true, glm::vec3(10.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(source).volume = 0.9f;
+        TransformSystem::UpdateWorldTransforms(registry);
+        size_t pumped = 0;
+        const Heard first = hear(registry, engine, &pumped);
+        CHECK_MSG(std::abs(first.volume - 0.9f * 1.5f / 10.0f) < 1e-5f, "a voice that is playing starts from where the source is: " + std::to_string(first.volume));
+        registry.get<TransformComponent>(source).position = glm::vec3(3.0f, 0.0f, 0.0f);   // moved after the pass, and heard this frame
+        const Heard moved = hear(registry, engine, &pumped, 200);
+        CHECK_MSG(std::abs(moved.volume - 0.9f * 1.5f / 3.0f) < 1e-5f,
+                  "and a move made after the pass is the target of the very Update that follows it, not the next one: " + std::to_string(moved.volume));
+    }
+    // (d) A child under a parent that moved after the pass is where the parent now carries it (23 away), not where the last pass
+    // put it (the parent was 100 away).
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity parent = registry.create();
+        registry.emplace<TransformComponent>(parent).position = glm::vec3(100.0f, 0.0f, 0.0f);
+        const entt::entity child = addSource(registry, "generated:saw", true, glm::vec3(3.0f, 0.0f, 0.0f));
+        registry.emplace<HierarchyComponent>(child, parent);
+        registry.get<AudioSourceComponent>(child).volume = 0.9f;
+        registry.get<AudioSourceComponent>(child).isPlaying = false;
+        TransformSystem::UpdateWorldTransforms(registry);
+        registry.get<TransformComponent>(parent).position = glm::vec3(20.0f, 0.0f, 0.0f);
+        registry.get<AudioSourceComponent>(child).isPlaying = true;
+        const Heard heard = hear(registry, engine);
+        CHECK_MSG(std::abs(heard.volume - 0.9f * 1.5f / 23.0f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f,
+                  "a child of a parent moved after the pass is heard from (23, 0, 0): volume " + std::to_string(heard.volume));
+    }
+    // (e) The listener is the same: an AudioListener entity carried to the source after the pass hears it from there.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        const entt::entity listener = addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", true, glm::vec3(31.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(source).volume = 0.9f;
+        TransformSystem::UpdateWorldTransforms(registry);
+        registry.get<TransformComponent>(listener).position = glm::vec3(30.0f, 0.0f, 0.0f);
+        const Heard heard = hear(registry, engine);
+        CHECK_MSG(std::abs(heard.volume - 0.9f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f,
+                  "a listener moved after the pass hears from where it is now, 1 from the source: volume " + std::to_string(heard.volume));
+    }
+    // (f) Both are the SAME pose however the entity got there: an unparented source's position is exactly its local position
+    // (the old code's read, bit for bit), whether or not any pass has run.
+    {
+        const glm::vec3 where(7.25f, -0.5f, 3.125f);
+        float volumes[2];
+        float pans[2];
+        for (int resolved = 0; resolved < 2; ++resolved) {
+            AudioEngine engine(headless(48000));
+            engine.AddClip("generated:saw", sawClip(4800));
+            entt::registry registry;
+            addListener(registry, glm::vec3(0.0f));
+            const entt::entity source = addSource(registry, "generated:saw", true, where);
+            registry.get<AudioSourceComponent>(source).volume = 0.9f;
+            if (resolved) TransformSystem::UpdateWorldTransforms(registry);
+            const Heard heard = hear(registry, engine);
+            volumes[resolved] = heard.volume;
+            pans[resolved] = heard.pan;
+        }
+        CHECK_MSG(volumes[0] == volumes[1] && pans[0] == pans[1], "resolved or not, an unparented source is heard from the same place, to the bit");
+    }
+}
+
 static void testPosesFallBackToTheLocalTransformAndAreNormalised() {
     // (a) No transform pass has run, so no WorldTransformComponent exists: the local transform is the pose. With the pass
     // it is the same numbers.
@@ -1264,6 +1376,7 @@ static void runTests() {
     testAListenerThatCannotHearIsSkipped();
     testNoListenerFallbackUsesThePrimaryCamera();
     testParentedSourceUsesItsWorldPosition();
+    testASourceMovedAfterTheTransformPassIsHeardWhereItIsNow();
     testPosesFallBackToTheLocalTransformAndAreNormalised();
     testSpatialBlendZeroIsUnattenuatedAndCentred();
     testAttenuationIsContinuousAtMaxDistance();
@@ -1282,4 +1395,4 @@ static void runTests() {
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }
 
-TEST_MAIN("test_audiospatial", 235)
+TEST_MAIN("test_audiospatial", 242)

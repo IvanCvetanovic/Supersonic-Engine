@@ -38,7 +38,9 @@ public:
     static void Update(entt::registry& registry, AudioEngine& audio, float deltaTime);
 
     // THE LISTENER (S10). The first ACTIVE AudioListenerComponent that is primary and whose entity has a
-    // TransformComponent or a WorldTransformComponent: its position is column 3 of its world matrix, its right axis the
+    // TransformComponent or a WorldTransformComponent: its position is column 3 of its world matrix (composed from the local
+    // transforms of it and its ancestors as they are NOW, not read from the resolved cache, which is the previous frame's: Update
+    // runs before the frame's transform passes), its right axis the
     // normalised column 0 and its forward axis minus the normalised column 2 (a zero-length or non-finite axis is the
     // default axis, so a scaled or degenerate listener makes no NaN), and its `space` is the component's. With none: the
     // scene's primary camera (FindPrimaryCamera, which falls back to the first active camera), with the camera's own
