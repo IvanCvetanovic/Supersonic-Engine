@@ -180,6 +180,12 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
     voice.cursor = offsetSeconds > 0.0 ? std::min(offsetSeconds * static_cast<double>(clip.sampleRate), sourceFrames) : 0.0;
     voice.loopStart = 0.0;
     voice.loopEnd = sourceFrames;
+    // The loop the clip's own file carried (a WAV's smpl chunk, an Ogg's LOOPSTART), if it fits the clip: it is what this voice
+    // wraps inside when it loops, and a one-shot plays past it. SetLoopPointsSeconds replaces it for this voice.
+    if (clip.hasLoopPoints()) {
+        voice.loopStart = static_cast<double>(clip.loopStartFrame);
+        voice.loopEnd = static_cast<double>(clip.loopEndFrame);
+    }
     const uint64_t fadeIn = outputFramesOf(static_cast<double>(numberOr(params.fadeInSeconds, 0.0f)), m_outputSampleRate);
     if (fadeIn > 0 && voice.volume.to > 0.0f) {
         voice.fade.active = true;

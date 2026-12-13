@@ -1066,10 +1066,13 @@ namespace {
 // What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds.
 void rememberLength(const std::string& name, const AudioClip& clip) {
     AudioClipInfo::Info info;
-    const uint32_t bytesPerFrame = clip.channels * (clip.bitsPerSample / 8u);
-    info.frames = bytesPerFrame == 0 ? 0 : static_cast<uint64_t>(clip.pcm.size() / bytesPerFrame);
+    info.frames = clip.frames();
     info.sampleRate = clip.sampleRate;
     info.channels = clip.channels;
+    if (clip.hasLoopPoints()) {
+        info.loopStart = clip.loopStartFrame;
+        info.loopEnd = clip.loopEndFrame;
+    }
     AudioClipInfo::Remember(name, info);
 }
 } // namespace

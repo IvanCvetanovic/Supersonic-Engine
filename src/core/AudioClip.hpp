@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,6 +25,16 @@ struct AudioClip {
     uint16_t bitsPerSample{0};
     std::vector<uint8_t> pcm;   // interleaved, little-endian, as stored
 
+    // A loop the FILE carried (S11): frames [loopStartFrame, loopEndFrame) of the clip, in the clip's own sample rate, and
+    // (0, 0) for none. A WAV's `smpl` chunk and an Ogg Vorbis file's LOOPSTART/LOOPLENGTH comments fill them (AudioLoopPoints
+    // below says exactly how); nothing else does, and a clip made in memory leaves them zero unless the game sets them.
+    // They are what a voice that LOOPS wraps inside: the mixer reads them in Add, so the clip plays its intro once and then
+    // loops [start, end), and a one-shot ignores them and plays to the end. AudioMixer::SetLoopPointsSeconds overrides them
+    // for one live voice. They mean something only when hasLoopPoints() says so; a file whose loop does not fit its audio
+    // is loaded with none, never with a loop clamped into place.
+    uint64_t loopStartFrame{0};
+    uint64_t loopEndFrame{0};
+
     // BIT DEPTH INCLUDED, and it was not. A clip with samples, a rate and
     // channels but no bitsPerSample passed this and was cached by AddClip -
     // and then never made a sound, because the backend computes its block
@@ -38,6 +49,16 @@ struct AudioClip {
     bool valid() const {
         return channels > 0 && sampleRate > 0 && bitsPerSample > 0 && !pcm.empty();
     }
+
+    // Whole frames of audio: what a voice plays, and what the ledger's length is made of.
+    uint64_t frames() const {
+        const uint32_t bytesPerFrame = channels * (bitsPerSample / 8u);
+        return bytesPerFrame == 0 ? 0 : static_cast<uint64_t>(pcm.size() / bytesPerFrame);
+    }
+
+    // Whether loopStartFrame and loopEndFrame name a loop inside the clip: a start before the end and an end no later
+    // than the last frame.
+    bool hasLoopPoints() const { return loopEndFrame > loopStartFrame && loopEndFrame <= frames(); }
 
     float durationSeconds() const {
         if (!valid() || bitsPerSample == 0) return 0.0f;
@@ -98,10 +119,48 @@ struct AudioClip {
     // of the data, not why it ended.
     static bool LoadOgg(const std::string& path, AudioClip& out, std::string& error);
 
+    // Decodes a FLAC file to interleaved PCM (S11): 16-bit when the file is 16 bits or fewer, 24-bit when it is deeper.
+    //
+    // Through dr_flac (third_party/dr_libs, compiled in DrFlacImplementation.cpp, driven by FlacDecode.cpp), the same
+    // arrangement as dr_mp3, on every platform: no system decoder is assumed and none is preferred, so a FLAC decodes to the
+    // same bytes everywhere (it is lossless, so those bytes are the ones the encoder was given; the test compares a FLAC
+    // with the WAV it was made from, bit for bit). One or two channels, as the other loaders accept. The whole file is read
+    // and decoded here on the calling thread. A stream cut short or damaged part way through decodes as far as it goes, and
+    // one that would decode to more than 256 MiB is refused; FLAC inside an Ogg container is not read.
+    static bool LoadFlac(const std::string& path, AudioClip& out, std::string& error);
+
     // Decodes by the file's extension: .wav through LoadWav, .mp3 through
-    // LoadMp3, .ogg through LoadOgg, anything else refused by name.
-    // Case-insensitive.
+    // LoadMp3, .ogg through LoadOgg, .flac through LoadFlac, anything else
+    // refused by name. Case-insensitive.
     static bool Load(const std::string& path, AudioClip& out, std::string& error);
 };
+
+// Where a clip's own loop comes from, as pure functions so a test can hand them every shape of damage (S11).
+//
+// A loop in a file is somebody else's claim about the audio, made by a tool that may not have been the one that cut the
+// audio, so each of these returns a loop ONLY when the claim is usable as it stands: a start before an end, an end inside
+// the clip, and not the whole clip (which is no loop, and is stored as none so that "has a loop" means "has a loop
+// that is not the clip"). A claim that does not fit is refused, never clamped: a loop moved to make it fit is a loop in
+// the wrong place, where the whole clip is at least the sound the file's author heard. On false, start and end are zero.
+namespace AudioLoopPoints {
+
+// Whether [start, end) is a usable loop of a clip of `frames` frames.
+bool IsUsable(uint64_t start, uint64_t end, uint64_t frames);
+
+// The first loop of a WAV `smpl` chunk, given the chunk's BODY (the bytes after its eight-byte header): a 36-byte header
+// whose last word is the number of loops, then 24-byte loop records of (cue id, type, start, end, fraction, play count).
+// The end the file stores is the INCLUSIVE last frame of the loop, so the loop is [start, end + 1). Only a forward loop
+// (type 0) is read: a ping-pong or backward loop played forward would be a different sound, so those are none; the play
+// count is ignored (a voice that loops loops for good), and so are the loops after the first.
+bool FromSmpl(const uint8_t* body, std::size_t size, uint64_t frames, uint64_t& start, uint64_t& end);
+
+// A loop from Vorbis comments, each of the form "NAME=value" (names compare without regard to case, as the Vorbis
+// comment specification says, and the first of a name wins): LOOPSTART, the first looped frame, which is required, and
+// LOOPLENGTH, the number of frames in the loop, which is optional (without it the loop runs to the end of the clip). A
+// value is decimal digits, with spaces around them allowed and nothing else (no sign, no hexadecimal, no fraction); a
+// value that is not, one that overflows, a LOOPLENGTH of zero and a loop that ends past the clip are all none.
+bool FromVorbisTags(const std::vector<std::string>& comments, uint64_t frames, uint64_t& start, uint64_t& end);
+
+} // namespace AudioLoopPoints
 
 } // namespace Supersonic

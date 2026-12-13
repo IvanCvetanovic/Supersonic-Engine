@@ -26,6 +26,11 @@ struct Info {
     uint64_t frames{0};
     uint32_t sampleRate{0};
     uint16_t channels{0};
+    // The loop the clip carries, frames [loopStart, loopEnd) of it, or (0, 0) for none (AudioClip::loopStartFrame). The ledger
+    // wraps a looping sound inside it, as the mixer's voice does, so the two agree on where a loop is. Remember keeps a loop
+    // only if it fits the length it is given with.
+    uint64_t loopStart{0};
+    uint64_t loopEnd{0};
 };
 
 // The numbers for `path` (a file or a name registered with Remember). True when a length is known; false when the file could not

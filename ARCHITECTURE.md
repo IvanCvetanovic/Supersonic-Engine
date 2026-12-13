@@ -300,7 +300,7 @@ Teardown order is load-bearing: `EditorLayer` must be destroyed before
 | Meshes | `MeshRegistry` | Cube/Sphere/Plane/Terrain primitives, OBJ, and glTF |
 | glTF/GLB | `GltfLoader` (tinygltf) | Bakes each node's transform chain into its primitives |
 | Textures | `TextureRegistry` (stb_image) | Cached by path; one material descriptor set per triple of maps, given back to a freeable pool of 1024 when a texture is dropped |
-| Audio | `AudioClip` | Uncompressed RIFF/WAVE; Ogg Vorbis (stb_vorbis); MP3 (Media Foundation on Windows, dr_mp3 elsewhere). All decoded whole to PCM |
+| Audio | `AudioClip` | RIFF/WAVE (8, 16, 24 and 32-bit, with `smpl` loop points); Ogg Vorbis (stb_vorbis, with `LOOPSTART`/`LOOPLENGTH` tags); FLAC (dr_flac); MP3 (Media Foundation on Windows, dr_mp3 elsewhere). All decoded whole to PCM |
 
 Both registries cache failures so a missing or broken asset is not reopened
 every frame, and both fall back to something visible (unit cube, checkerboard)
@@ -4923,14 +4923,14 @@ real files routinely carry `LIST` and `fact` chunks ahead of the data; it
 honours word alignment between chunks and stops cleanly on one whose declared
 size runs past the end of the file. It accepts format tag 1 (PCM) and 3 (IEEE
 float), including `WAVE_FORMAT_EXTENSIBLE`, where the real tag is read out of
-the sub-format GUID; one or two channels; and 8, 16 or 32 bits. Anything else
+the sub-format GUID; one or two channels; and 8, 16, 24 or 32 bits. Anything else
 is rejected with a message naming the file and the reason rather than guessed
-at. Those checks are independent, though, and the clip does not keep the format
-tag, so a 32-bit integer PCM file passes and is then read as float everywhere
-downstream — by the mixer, which reads the bit depth alone (and, until S10, by
-the `WAVEFORMATEX` the per-voice XAudio2 path built from it). `AudioMixer`'s comment claiming the loader only
-accepts 32-bit as IEEE float states the assumption, not a check. The mixer can
-also decode 24-bit samples, which the loader will never hand it.
+at, and the checks that depend on each other are made together: a float tag
+means 32 bits (a "float" at 16 or 24 is refused by name), and 32-bit INTEGER PCM
+is converted to the float the rest of the engine reads a 32-bit clip as (the mixer
+reads the bit depth alone), so it is not misread. 24-bit PCM (S11) is kept as it
+came, three bytes a sample, which the mixer has always been able to read. A `smpl`
+chunk, wherever it sits among the others, gives the clip its loop (below).
 
 `AudioClip::Load` chooses the decoder by extension, case-insensitively, and
 refuses any other name by name rather than handing it to the WAV parser, whose
@@ -4939,8 +4939,10 @@ through Media Foundation on Windows, which ships with the system — no
 dependency — and through `dr_mp3` everywhere else (below). `.ogg` goes through
 `stb_vorbis`, a vendored codec: a single public-domain file, compiled once in
 `StbVorbisImplementation.cpp` so its warnings are silenced without silencing the
-loader, and the same on every platform. All decode to 16-bit PCM and take one or
-two channels, as the WAV reader does. `LoadOgg` reads the whole file and decodes
+loader, and the same on every platform. `.flac` goes through `dr_flac` (S11,
+below). The compressed formats decode to 16-bit PCM (a FLAC deeper than 16 bits
+decodes to 24-bit packed, see below) and take one or two channels, as the WAV
+reader does. `LoadOgg` reads the whole file and decodes
 it from memory, so a missing file, a file that is not Ogg, one cut short after
 its first page and an Ogg stream that is not Vorbis (Opus, FLAC) each say which
 they are. The limits are stb_vorbis's: a chained file decodes only its first
@@ -4981,6 +4983,40 @@ is grown from what is actually decoded and never allocated past the cap.
 A file that is cut short or damaged part way through decodes as far as it can be
 followed and succeeds, as an Ogg file does; what is refused is a file that is not
 MPEG audio at all, an empty one, and one that decodes past the cap.
+
+`LoadFlac` (S11) does the same with `dr_flac`: the third vendored codec, one
+public-domain / MIT-0 header in `third_party/dr_libs/`, compiled once in
+`DrFlacImplementation.cpp` (with `DR_FLAC_NO_STDIO` and `DR_FLAC_NO_OGG`, so FLAC
+inside Ogg is not read) and driven by `detail::DecodeFlac` (`FlacDecode.cpp`,
+internal). It reads 4096 frames at a time through `drflac_read_pcm_frames_s32`: a
+stream of 16 bits or fewer becomes 16-bit PCM, a deeper one 24-bit packed PCM (the
+low bits of a 32-bit stream are dropped), one or two channels, any rate above zero.
+More than two channels are refused by name. The decoded size is capped at 256 MiB
+as the MP3's is, and nothing the header says about the total number of samples is
+believed: the output is grown from what decodes. A stream cut short decodes as far
+as whole frames go and succeeds; one with no whole frame at all is refused as
+having no audio. An ID3v2 tag in front of the stream is skipped by `DecodeFlac`
+itself, because dr_flac's own skip fails on a seekable stream (measured: it seeks to
+an absolute offset of the metadata that the tag has moved). A file that is not a
+FLAC says so. dr_flac adds signed integers that a damaged stream makes overflow, which
+upstream tolerates on clang only, so its translation unit is compiled with `-fwrapv`
+(a sanitizer build would otherwise fail on a damaged file). The same rule holds for
+a game's own copy as for dr_mp3's: the plain C `drflac_*` symbols are in
+`SupersonicCore`.
+
+**Loop points in the file (S11).** A clip may carry the loop its author set: a WAV's
+`smpl` chunk (the first loop only, forward type only, the end read as inclusive, so
+one past it; the play count is ignored) and an Ogg's `LOOPSTART` and `LOOPLENGTH`
+comment tags (decimal digits only, `LOOPLENGTH` absent meaning to the end; `LOOPEND`
+is not read). They land in `AudioClip::loopStartFrame` and `loopEndFrame`, in source
+frames, and are kept only when they fit: an end past the clip, an end at or before
+the start, or a loop covering the whole clip is no loop, never a clamp.
+`AudioMixer::Add` gives a voice that loops the clip's own loop, and a voice that does
+not loop plays to the end; `SetLoopPointsSeconds` still overrides it and `(0, 0)` means
+the whole clip. `AudioClipInfo` carries the same two numbers, so that the ledger
+(`AudioLedger`) loops a voice inside them exactly as the mixer does, and the ledger's
+`Seek` on a looping voice past the end of the clip lands at the loop's end, as the
+mixer's does.
 
 A game that vendors its own copy of dr_mp3 meets this one at link time, because
 `SupersonicCore` now defines the plain C `drmp3_*` symbols. Linked as a static

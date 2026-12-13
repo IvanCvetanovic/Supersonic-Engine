@@ -40,10 +40,13 @@ bool Get(const std::string& path, Info& info) {
     AudioClip clip;
     std::string error;
     if (AudioClip::Load(path, clip, error) && clip.valid()) {
-        const uint32_t bytesPerFrame = clip.channels * (clip.bitsPerSample / 8u);
-        entry.info.frames = bytesPerFrame == 0 ? 0 : static_cast<uint64_t>(clip.pcm.size() / bytesPerFrame);
+        entry.info.frames = clip.frames();
         entry.info.sampleRate = clip.sampleRate;
         entry.info.channels = clip.channels;
+        if (clip.hasLoopPoints()) {
+            entry.info.loopStart = clip.loopStartFrame;
+            entry.info.loopEnd = clip.loopEndFrame;
+        }
         entry.known = entry.info.frames > 0;
         if (!entry.known) entry.info = Info{};
     }
@@ -57,6 +60,11 @@ void Remember(const std::string& name, const Info& info) {
     Entry entry;
     entry.known = info.frames > 0;
     entry.info = entry.known ? info : Info{};   // a clip of no frames is told as a clip that could not be read: zeros
+    // A loop is kept only if it fits the length it comes with and is not the whole clip: the same rule the loaders apply to a file's.
+    if (!AudioLoopPoints::IsUsable(entry.info.loopStart, entry.info.loopEnd, entry.info.frames)) {
+        entry.info.loopStart = 0;
+        entry.info.loopEnd = 0;
+    }
     cache()[name] = entry;
 }
 

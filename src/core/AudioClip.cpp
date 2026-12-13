@@ -1,5 +1,6 @@
 #include "core/AudioClip.hpp"
 
+#include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
 
 #include <algorithm>
@@ -55,6 +56,38 @@ std::string extensionOf(const std::string& path) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext;
+}
+
+// The whole of a file, for a decoder that reads from memory, refused the way LoadOgg and LoadMp3 refuse the same mistakes: a
+// file that is not there, one that is empty, and one too large for the decoders that count their input in an int.
+bool readWholeFile(const std::string& path, std::vector<uint8_t>& bytes, std::string& error) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        error = "cannot open " + path;
+        return false;
+    }
+    // tellg is -1 on a stream that cannot say where it is. Refused rather than truncated into a length that is not the file's.
+    const std::streamoff size = file.tellg();
+    if (size < 0) {
+        error = "cannot read the size of " + path;
+        return false;
+    }
+    if (size == 0) {
+        error = path + " is empty";
+        return false;
+    }
+    if (size > INT_MAX) {
+        error = path + " is too large to decode in one piece";
+        return false;
+    }
+    bytes.resize(static_cast<size_t>(size));
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file) {
+        error = "read error on " + path;
+        return false;
+    }
+    return true;
 }
 
 // How many frames LoadOgg asks stb_vorbis for at a time. A buffer size, not a
@@ -138,8 +171,9 @@ bool AudioClip::Load(const std::string& path, AudioClip& out, std::string& error
     if (ext == ".wav") return LoadWav(path, out, error);
     if (ext == ".mp3") return LoadMp3(path, out, error);
     if (ext == ".ogg") return LoadOgg(path, out, error);
+    if (ext == ".flac") return LoadFlac(path, out, error);
     out = AudioClip{};
-    error = path + " is not a sound this engine reads (.wav, .mp3 or .ogg)";
+    error = path + " is not a sound this engine reads (.wav, .mp3, .ogg or .flac)";
     return false;
 }
 
@@ -230,8 +264,137 @@ bool AudioClip::LoadOgg(const std::string& path, AudioClip& out, std::string& er
     out.sampleRate = info.sample_rate;
     out.bitsPerSample = 16;
     out.pcm = std::move(pcm);
+
+    // The loop the file's comments name, if any (LOOPSTART and LOOPLENGTH), judged against the frames that were decoded: the
+    // headers are read already, and a loop is a claim about this audio, so it is checked against the audio there is.
+    const stb_vorbis_comment comments = stb_vorbis_get_comment(decoder.get());
+    std::vector<std::string> tags;
+    for (int i = 0; i < comments.comment_list_length; ++i) {
+        if (comments.comment_list != nullptr && comments.comment_list[i] != nullptr) tags.emplace_back(comments.comment_list[i]);
+    }
+    AudioLoopPoints::FromVorbisTags(tags, out.frames(), out.loopStartFrame, out.loopEndFrame);
     return true;
 }
+
+bool AudioClip::LoadFlac(const std::string& path, AudioClip& out, std::string& error) {
+    out = AudioClip{};
+
+    // Read whole and decoded from memory, as LoadOgg and LoadMp3 do, so the path is opened the way they open it and the same
+    // mistakes read the same. The decoder's own refusals say what was wrong with the bytes.
+    std::vector<uint8_t> bytes;
+    if (!readWholeFile(path, bytes, error)) return false;
+
+    detail::FlacPcm decoded;
+    std::string reason;
+    if (!detail::DecodeFlac(bytes.data(), bytes.size(), decoded, reason)) {
+        error = path + " " + reason;
+        return false;
+    }
+
+    out.channels = decoded.channels;
+    out.sampleRate = decoded.sampleRate;
+    out.bitsPerSample = decoded.bitsPerSample;
+    out.pcm = std::move(decoded.pcm);
+    return true;
+}
+
+namespace AudioLoopPoints {
+
+namespace {
+
+// A value of a Vorbis comment as a number: ASCII digits, with spaces allowed around them, and nothing else. False for anything
+// that is not, and for a value that does not fit 64 bits.
+bool parseDecimal(const std::string& text, std::size_t from, uint64_t& value) {
+    std::size_t i = from;
+    std::size_t last = text.size();
+    while (i < last && text[i] == ' ') ++i;
+    while (last > i && text[last - 1] == ' ') --last;
+    if (i == last) return false;
+    uint64_t v = 0;
+    for (; i < last; ++i) {
+        if (text[i] < '0' || text[i] > '9') return false;
+        const uint64_t digit = static_cast<uint64_t>(text[i] - '0');
+        if (v > (UINT64_MAX - digit) / 10u) return false;
+        v = v * 10u + digit;
+    }
+    value = v;
+    return true;
+}
+
+// Whether the comment's name (the text before its first '=') is `wanted`, without regard to ASCII case, and where its value starts.
+bool isField(const std::string& comment, const char* wanted, std::size_t& valueAt) {
+    const std::size_t equals = comment.find('=');
+    if (equals == std::string::npos) return false;
+    const std::size_t length = std::strlen(wanted);
+    if (equals != length) return false;
+    for (std::size_t i = 0; i < length; ++i) {
+        const char c = comment[i];
+        const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+        const char want = (wanted[i] >= 'A' && wanted[i] <= 'Z') ? static_cast<char>(wanted[i] - 'A' + 'a') : wanted[i];
+        if (lower != want) return false;
+    }
+    valueAt = equals + 1;
+    return true;
+}
+
+} // namespace
+
+bool IsUsable(uint64_t start, uint64_t end, uint64_t frames) {
+    return end > start && end <= frames && !(start == 0 && end == frames);
+}
+
+bool FromSmpl(const uint8_t* body, std::size_t size, uint64_t frames, uint64_t& start, uint64_t& end) {
+    start = 0;
+    end = 0;
+    constexpr std::size_t kHeaderBytes = 36;
+    constexpr std::size_t kLoopBytes = 24;
+    if (body == nullptr || size < kHeaderBytes + kLoopBytes) return false;
+    // The header's last word says how many loops follow; only the first is read, and only if the chunk holds it (a count that
+    // says more than the chunk holds is not believed, and one that says none is none).
+    if (readU32(body + 28) == 0) return false;
+    const uint8_t* loop = body + kHeaderBytes;
+    if (readU32(loop + 4) != 0) return false;   // forward only
+    const uint64_t first = readU32(loop + 8);
+    const uint64_t last = readU32(loop + 12);   // INCLUSIVE: the frame the loop ends on
+    if (!IsUsable(first, last + 1, frames)) return false;
+    start = first;
+    end = last + 1;
+    return true;
+}
+
+bool FromVorbisTags(const std::vector<std::string>& comments, uint64_t frames, uint64_t& start, uint64_t& end) {
+    start = 0;
+    end = 0;
+    bool sawStart = false;
+    bool sawLength = false;
+    bool startOk = false;
+    bool lengthOk = false;
+    uint64_t first = 0;
+    uint64_t length = 0;
+    for (const std::string& comment : comments) {
+        std::size_t at = 0;
+        if (!sawStart && isField(comment, "LOOPSTART", at)) {
+            sawStart = true;
+            startOk = parseDecimal(comment, at, first);
+        } else if (!sawLength && isField(comment, "LOOPLENGTH", at)) {
+            sawLength = true;
+            lengthOk = parseDecimal(comment, at, length);
+        }
+    }
+    if (!sawStart || !startOk) return false;
+    uint64_t last = frames;   // no length: to the end of the clip
+    if (sawLength) {
+        // A length that is not a number is not "to the end": whoever wrote it meant a loop that is not the clip's tail.
+        if (!lengthOk || length == 0 || first > UINT64_MAX - length) return false;
+        last = first + length;
+    }
+    if (!IsUsable(first, last, frames)) return false;
+    start = first;
+    end = last;
+    return true;
+}
+
+} // namespace AudioLoopPoints
 
 bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& error) {
     out = AudioClip{};
@@ -459,6 +622,9 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
     size_t offset = 12;
     bool haveFormat = false;
     uint16_t formatTag = 0;
+    // The first smpl chunk, wherever it is (before the audio or behind it): its loop is judged once the audio is known.
+    const uint8_t* smplBody = nullptr;
+    size_t smplSize = 0;
 
     while (offset + 8 <= size) {
         const char* id = reinterpret_cast<const char*>(bytes.data() + offset);
@@ -482,6 +648,9 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
         } else if (std::memcmp(id, "data", 4) == 0) {
             out.pcm.assign(bytes.begin() + static_cast<std::ptrdiff_t>(body),
                            bytes.begin() + static_cast<std::ptrdiff_t>(body + chunkSize));
+        } else if (std::memcmp(id, "smpl", 4) == 0 && smplBody == nullptr) {
+            smplBody = bytes.data() + body;
+            smplSize = chunkSize;
         }
 
         offset = body + chunkSize + (chunkSize & 1u); // chunks are word-aligned
@@ -496,7 +665,8 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
     if (out.channels == 0 || out.channels > 2) {
         return refuse(path + " has unsupported channel count " + std::to_string(out.channels));
     }
-    if (out.bitsPerSample != 8 && out.bitsPerSample != 16 && out.bitsPerSample != 32) {
+    // 24-bit PCM is kept as three bytes a sample, which the mixer reads (S11); 32-bit is float or converted below.
+    if (out.bitsPerSample != 8 && out.bitsPerSample != 16 && out.bitsPerSample != 24 && out.bitsPerSample != 32) {
         return refuse(path + " has unsupported bit depth " + std::to_string(out.bitsPerSample));
     }
     // The clip keeps the bit depth and not the format tag, and everything downstream
@@ -524,6 +694,9 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
         out.pcm = std::move(converted);
         if (out.pcm.empty()) return refuse(path + " has no whole samples");
     }
+
+    // The loop a smpl chunk names, judged against the frames the clip holds now (after the conversion above, which keeps their count).
+    if (smplBody != nullptr) AudioLoopPoints::FromSmpl(smplBody, smplSize, out.frames(), out.loopStartFrame, out.loopEndFrame);
 
     return true;
 }

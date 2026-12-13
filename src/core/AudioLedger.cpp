@@ -148,8 +148,13 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
     entry.frames = info.frames;
     entry.sampleRate = info.sampleRate;
     entry.loop = positional ? false : params.loop;
+    // The loop the clip carries, where it has one (AudioClipInfo only holds one that fits): the voice wraps inside the same frames.
     entry.loopStart = 0.0;
     entry.loopEnd = static_cast<double>(info.frames);
+    if (info.loopEnd > info.loopStart) {
+        entry.loopStart = static_cast<double>(info.loopStart);
+        entry.loopEnd = static_cast<double>(info.loopEnd);
+    }
     entry.pitch = std::clamp(numberOr(params.pitch, 1.0f), AudioMixer::kMinPitch, AudioMixer::kMaxPitch);
     entry.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx;
     entry.positional = positional;
@@ -278,10 +283,12 @@ void AudioLedger::Seek(AudioHandle handle, float seconds) {
     Entry* entry = find(handle);
     if (!entry || entry->finished || std::isnan(seconds)) return;
     // In the clip's own seconds, clamped into the clip; the end of a one-shot is its end (Advance finishes it), and a loop's
-    // wraps at its next tick.
+    // wraps at its next tick. A loop sought to the end of its clip is at the end of its LOOP, as the mixer's voice is (the two
+    // are the same frame for a loop that is the whole clip, and differ only where the clip has a tail past its loop).
     const double frames = static_cast<double>(entry->frames);
     const double wanted = static_cast<double>(seconds) * static_cast<double>(entry->sampleRate);
     entry->elapsed = std::clamp(wanted, 0.0, frames);
+    if (entry->loop && entry->elapsed >= frames) entry->elapsed = entry->loopEnd;
     Command command;
     command.kind = Command::Kind::Seek;
     command.handle = handle;

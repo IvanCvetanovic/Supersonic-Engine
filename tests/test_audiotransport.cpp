@@ -6,6 +6,7 @@
 // it would do. The mixer is driven through its own Mix() and an engine through PumpHeadless: no device, no thread, so a block
 // is exactly as long as the test says and a run is the same on every machine.
 
+#include "AudioFixtures.hpp"
 #include "TestHarness.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioEngine.hpp"
@@ -3027,6 +3028,289 @@ void testAScriptsPlayIsAdvancedByTheDriversLedgerTickInTheSameTick() {
 
 } // namespace
 
+// ---- The loop a clip carries (S11 step 5) ---------------------------------------------------------------------------
+//
+// A WAV's smpl chunk or an Ogg's LOOPSTART becomes AudioClip::loopStartFrame and loopEndFrame (test_audio holds the parsing). What is held
+// here is what the rest of the engine does with them: the mixer's voice that LOOPS wraps inside them, a one-shot ignores them, the clip-length
+// service passes them on, and the ledger wraps where the voice does.
+
+// Where the voice's cursor is, as a source frame, `j` frames after it was at `from`, for a loop [a, b) with an intro before it.
+size_t sourceFrameInLoop(size_t from, size_t j, size_t a, size_t b) {
+    const size_t p = from + j;
+    return p < a ? p : a + (p - a) % (b - a);
+}
+
+void testAClipsOwnLoopIsTheLoopOfAVoiceThatLoopsAndAOneShotPlaysPastIt() {
+    for (const auto& blocks : kBlockSplits) {
+        AudioClip clip = sawClip(6000);
+        clip.loopStartFrame = 1500;
+        clip.loopEndFrame = 3000;
+        AudioMixer mixer(48000, 2);
+        mixer.Add(clip, true, 1.0f, 1.0f);
+        const std::vector<float> out = render(mixer, 8000, blocks);
+        bool matches = true;
+        for (size_t i = 0; i < 8000; ++i) matches = matches && closeTo(leftAt(out, i), sawAt(sourceFrameInLoop(0, i, 1500, 3000)) * kCentre);
+        CHECK_MSG(matches, "the intro once, then [1500, 3000) over and over");
+        CHECK_EQ(countKind(takeEvents(mixer), AudioEventKind::Looped), size_t{4});   // frames 3000, 4500, 6000, 7500
+    }
+    // The same clip as a one-shot ignores the loop: the whole of it, then over.
+    AudioClip clip = sawClip(6000);
+    clip.loopStartFrame = 1500;
+    clip.loopEndFrame = 3000;
+    AudioMixer mixer(48000, 2);
+    const AudioMixer::VoiceId voice = mixer.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> out = render(mixer, 7000, {4096});
+    bool whole = true;
+    for (size_t i = 0; i < 6000; ++i) whole = whole && closeTo(leftAt(out, i), sawAt(i) * kCentre);
+    CHECK(whole);
+    CHECK(silentBetween(out, 6000, 7000));
+    CHECK(!mixer.IsPlaying(voice));
+}
+
+void testAVoiceThatIsTurnedIntoALoopLiveLoopsInsideTheClipsLoop() {
+    AudioClip clip = sawClip(6000);
+    clip.loopStartFrame = 1500;
+    clip.loopEndFrame = 3000;
+    AudioMixer mixer(48000, 2);
+    const AudioMixer::VoiceId voice = mixer.Add(clip, false, 1.0f, 1.0f);
+    render(mixer, 1000, {4096});
+    mixer.SetLoop(voice, true);
+    const std::vector<float> out = render(mixer, 4000, {4096});
+    bool matches = true;
+    for (size_t j = 0; j < 4000; ++j) matches = matches && closeTo(leftAt(out, j), sawAt(sourceFrameInLoop(1000, j, 1500, 3000)) * kCentre);
+    CHECK_MSG(matches, "from frame 1000 to 3000, then [1500, 3000)");
+}
+
+void testAVoicesLoopPointsOverrideTheClipsAndZeroIsTheWholeClip() {
+    AudioClip clip = sawClip(6000);
+    clip.loopStartFrame = 1500;
+    clip.loopEndFrame = 3000;
+    {
+        AudioMixer mixer(48000, 2);
+        const AudioMixer::VoiceId voice = mixer.Add(clip, true, 1.0f, 1.0f);
+        mixer.SetLoopPointsSeconds(voice, 500.0 / 48000.0, 1000.0 / 48000.0);
+        const std::vector<float> out = render(mixer, 4000, {4096});
+        bool matches = true;
+        for (size_t i = 0; i < 4000; ++i) matches = matches && closeTo(leftAt(out, i), sawAt(sourceFrameInLoop(0, i, 500, 1000)) * kCentre);
+        CHECK_MSG(matches, "the points a game sets are the voice's, not the clip's");
+    }
+    {
+        AudioMixer mixer(48000, 2);
+        const AudioMixer::VoiceId voice = mixer.Add(clip, true, 1.0f, 1.0f);
+        mixer.SetLoopPointsSeconds(voice, 0.0, 0.0);   // nothing asked is the whole clip: how a game opts out of the file's loop
+        const std::vector<float> out = render(mixer, 13000, {4096});
+        bool matches = true;
+        for (size_t i = 0; i < 13000; ++i) matches = matches && closeTo(leftAt(out, i), sawAt(i % 6000) * kCentre);
+        CHECK_MSG(matches, "the whole clip over and over");
+    }
+}
+
+void testALoopThatDoesNotFitTheClipIsIgnoredByTheMixer() {
+    // A clip built by hand can say anything; the mixer reads the loop only if hasLoopPoints() does.
+    const std::pair<uint64_t, uint64_t> bad[] = {{3000, 2000}, {2000, 2000}, {1000, 7000}, {0, 0}, {6000, 6001}, {0, UINT64_MAX}};
+    for (const auto& points : bad) {
+        AudioClip clip = sawClip(6000);
+        clip.loopStartFrame = points.first;
+        clip.loopEndFrame = points.second;
+        CHECK(!clip.hasLoopPoints());
+        AudioMixer mixer(48000, 2);
+        mixer.Add(clip, true, 1.0f, 1.0f);
+        const std::vector<float> out = render(mixer, 13000, {4096});
+        bool matches = true;
+        for (size_t i = 0; i < 13000; ++i) matches = matches && closeTo(leftAt(out, i), sawAt(i % 6000) * kCentre);
+        CHECK_MSG(matches, "the whole clip over and over for (" + std::to_string(points.first) + ", " + std::to_string(points.second) + ")");
+    }
+    AudioClip clip = sawClip(6000);
+    clip.loopStartFrame = 0;
+    clip.loopEndFrame = 6000;
+    CHECK_MSG(clip.hasLoopPoints(), "a loop that is the whole clip is a loop to the mixer, and the same one as none");
+}
+
+void testTheClipsLoopIsInSourceFramesAtAnyRateAndPitch() {
+    // A clip at 22050 Hz played at pitch 1.3 on a 48000 Hz mixer steps 0.597... source frames an output frame; the loop is in SOURCE frames.
+    AudioClip clip = sawClip(6000, 22050);
+    clip.loopStartFrame = 1500;
+    clip.loopEndFrame = 3000;
+    AudioMixer mixer(48000, 2);
+    const AudioMixer::VoiceId voice = mixer.Add(clip, true, 1.0f, 1.3f);
+    const double step = (22050.0 / 48000.0) * static_cast<double>(1.3f);
+    double cursor = 0.0;
+    size_t wraps = 0;
+    std::vector<float> scratch(2 * 4096);
+    size_t done = 0;
+    const size_t total = 600000;
+    while (done < total) {
+        const size_t n = std::min<size_t>(4096, total - done);
+        mixer.Mix(scratch.data(), n);
+        for (size_t f = 0; f < n; ++f) {
+            if (cursor >= 3000.0) {
+                cursor = 1500.0 + std::fmod(cursor - 1500.0, 1500.0);
+                ++wraps;
+            }
+            cursor += step;
+        }
+        done += n;
+    }
+    CHECK(wraps > 100);
+    CHECK_EQ(mixer.PositionOf(voice), cursor);
+}
+
+void testTheClipLengthServiceCarriesTheLoopAndOnlyOneThatFits() {
+    AudioClipInfo::Clear();
+    AudioClipInfo::Info info;
+    // From a file: the embedded WAV whose smpl chunk is the loop [200, 800) of 1000 frames at 22050 Hz.
+    const fs::path file = scratchDir() / "loopy.wav";
+    {
+        std::ofstream f(file, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(AudioFixtures::kSmplWav), static_cast<std::streamsize>(sizeof(AudioFixtures::kSmplWav)));
+    }
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(info.frames, uint64_t{1000});
+    CHECK_EQ(info.sampleRate, 22050u);
+    CHECK_EQ(info.loopStart, uint64_t{200});
+    CHECK_EQ(info.loopEnd, uint64_t{800});
+    std::error_code ignored;
+    fs::remove(file, ignored);
+
+    // From a name a game teaches it: kept when it fits the length it comes with, and zero when it does not.
+    struct Case {
+        const char* what;
+        uint64_t start;
+        uint64_t end;
+        bool kept;
+    };
+    const Case cases[] = {
+        {"a loop inside the clip", 1000, 2000, true},
+        {"a loop to the last frame", 1, 3000, true},
+        {"an end past the clip", 1000, 3001, false},
+        {"a start after the end", 2000, 1000, false},
+        {"a loop of no frames", 1500, 1500, false},
+        {"no loop", 0, 0, false},
+        {"the whole clip, which is no loop", 0, 3000, false},
+    };
+    for (const Case& c : cases) {
+        AudioClipInfo::Remember("generated:told-loop", AudioClipInfo::Info{3000, 48000, 1, c.start, c.end});
+        CHECK_MSG(AudioClipInfo::Get("generated:told-loop", info), c.what);
+        CHECK_MSG(info.frames == 3000 && info.sampleRate == 48000, std::string(c.what) + ": the length is kept whatever the loop");
+        CHECK_MSG(c.kept ? (info.loopStart == c.start && info.loopEnd == c.end) : (info.loopStart == 0 && info.loopEnd == 0), c.what);
+    }
+    // A clip that is no frames at all is the failure it was, loop or no loop.
+    AudioClipInfo::Remember("generated:told-loop", AudioClipInfo::Info{0, 48000, 1, 1000, 2000});
+    CHECK(!AudioClipInfo::Get("generated:told-loop", info));
+    CHECK(info.frames == 0 && info.loopStart == 0 && info.loopEnd == 0);
+}
+
+void testTheEngineTeachesTheLoopOfWhatItHolds() {
+    AudioClipInfo::Clear();
+    AudioEngine engine(headlessOptions());
+    AudioClipInfo::Info info;
+    AudioClip clip = sawClip(6000);
+    clip.loopStartFrame = 1500;
+    clip.loopEndFrame = 3000;
+    engine.AddClip("generated:loop-added", clip);
+    CHECK(AudioClipInfo::Get("generated:loop-added", info));
+    CHECK_EQ(info.loopStart, uint64_t{1500});
+    CHECK_EQ(info.loopEnd, uint64_t{3000});
+    clip.loopStartFrame = 4000;   // a loop that does not fit is not told
+    clip.loopEndFrame = 3000;
+    engine.AddClip("generated:loop-added", clip);
+    CHECK(AudioClipInfo::Get("generated:loop-added", info));
+    CHECK(info.frames == 6000 && info.loopStart == 0 && info.loopEnd == 0);
+
+    // And from a file the engine decoded.
+    const fs::path file = scratchDir() / "engine-loopy.wav";
+    {
+        std::ofstream f(file, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(AudioFixtures::kSmplWav), static_cast<std::streamsize>(sizeof(AudioFixtures::kSmplWav)));
+    }
+    CHECK(engine.LoadClip(file.string()) != nullptr);
+    std::error_code ignored;
+    fs::remove(file, ignored);
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(info.loopStart, uint64_t{200});
+    CHECK_EQ(info.loopEnd, uint64_t{800});
+    CHECK(engine.UnloadClip(file.string()));
+}
+
+void testTheLedgerLoopsInsideTheLoopTheClipCarriesAsTheVoiceDoes() {
+    AudioClipInfo::Clear();
+    // 3000 frames at 48000 Hz, a tick of 750 frames, the loop [1000, 2000).
+    AudioClipInfo::Remember("generated:loopy", AudioClipInfo::Info{3000, 48000, 1, 1000, 2000});
+    AudioPlayParams loop;
+    loop.loop = true;
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:loopy", loop);
+        double expected = 0.0;
+        bool matches = true;
+        for (int t = 1; t <= 60; ++t) {
+            w.tick();
+            expected += 750.0;
+            while (expected >= 2000.0) expected -= 1000.0;
+            matches = matches && w.ledger().ElapsedFrames(h) == expected && w.ledger().IsPlaying(h);
+        }
+        CHECK_MSG(matches, "the intro once, then [1000, 2000) for ever, and never finished");
+        CHECK_EQ(w.ledger().ElapsedFrames(h) < 2000.0 && w.ledger().ElapsedFrames(h) >= 1000.0, true);
+    }
+    {
+        // A one-shot of the same clip is the whole clip: it finishes at its end (3000 frames is four ticks), not at the loop's.
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:loopy", AudioPlayParams{});
+        CHECK_EQ(w.ticksToFinish(h), 4);
+    }
+    {
+        // A loop sought past the clip's end is at the end of its LOOP, as the mixer's voice is, and wraps from there.
+        AudioClipInfo::Remember("generated:loopy2", AudioClipInfo::Info{3000, 48000, 1, 1000, 1800});
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:loopy2", loop);
+        w.ledger().Seek(h, 100.0f);
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 1800.0);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 1750.0);   // 1800 + 750 - 800
+    }
+    // And the mixer's voice of the same clip and the same loop is at the same place after the same frames: one tick of 750 frames a time.
+    {
+        AudioClip clip = sawClip(3000);
+        clip.loopStartFrame = 1000;
+        clip.loopEndFrame = 2000;
+        AudioMixer mixer(48000, 2);
+        const AudioMixer::VoiceId voice = mixer.Add(clip, true, 1.0f, 1.0f);
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:loopy", loop);
+        std::vector<float> scratch(2 * 750);
+        bool agree = true;
+        int atTheEdge = 0;
+        for (int t = 1; t <= 40; ++t) {
+            mixer.Mix(scratch.data(), 750);
+            w.tick();
+            const double voicePlace = mixer.PositionOf(voice);
+            const double ledgerPlace = w.ledger().ElapsedFrames(h);
+            // The ledger wraps at the tick; the voice wraps at the top of its next frame, so a tick that ends exactly on the loop's end
+            // finds the voice AT the end and the ledger already at the start: the same instant, written twice.
+            const bool sameInstant = voicePlace == 2000.0 && ledgerPlace == 1000.0;
+            atTheEdge += sameInstant ? 1 : 0;
+            agree = agree && (voicePlace == ledgerPlace || sameInstant);
+        }
+        CHECK_MSG(agree, "ledger and voice are at the same frame after every tick");
+        CHECK_MSG(atTheEdge >= 5, "and the edge case was met: " + std::to_string(atTheEdge));
+    }
+}
+
+void testTwoLedgersThatDifferOnlyInTheLoopOfTheirClipHashDifferently() {
+    uint64_t folds[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) {
+        AudioClipInfo::Clear();
+        AudioClipInfo::Remember("generated:fold", AudioClipInfo::Info{3000, 48000, 1, i == 0 ? uint64_t{1000} : uint64_t{1500}, 2000});
+        LedgerWorld w;
+        AudioPlayParams loop;
+        loop.loop = true;
+        w.ledger().Play("generated:fold", loop);
+        w.tick(3);
+        folds[i] = ledgerFold(w.registry);
+    }
+    CHECK_MSG(folds[0] != folds[1], "the loop is part of what the ledger says happened");
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -3103,6 +3387,16 @@ static void runTests() {
     testAStringTheScriptOwnsIsCopiedBeforeTheCallReturns();
     testAScriptThatBranchesOnTheBlockPlaysTheSameWithNoEngineAndWithOne();
     testAScriptsPlayIsAdvancedByTheDriversLedgerTickInTheSameTick();
+    // The loop a clip carries (step 5): the mixer, the length service, the engine's teaching and the ledger
+    testAClipsOwnLoopIsTheLoopOfAVoiceThatLoopsAndAOneShotPlaysPastIt();
+    testAVoiceThatIsTurnedIntoALoopLiveLoopsInsideTheClipsLoop();
+    testAVoicesLoopPointsOverrideTheClipsAndZeroIsTheWholeClip();
+    testALoopThatDoesNotFitTheClipIsIgnoredByTheMixer();
+    testTheClipsLoopIsInSourceFramesAtAnyRateAndPitch();
+    testTheClipLengthServiceCarriesTheLoopAndOnlyOneThatFits();
+    testTheEngineTeachesTheLoopOfWhatItHolds();
+    testTheLedgerLoopsInsideTheLoopTheClipCarriesAsTheVoiceDoes();
+    testTwoLedgersThatDifferOnlyInTheLoopOfTheirClipHashDifferently();
 }
 
-TEST_MAIN("test_audiotransport", 1065)
+TEST_MAIN("test_audiotransport", 1138)
