@@ -546,6 +546,33 @@ size_t recordOf(const std::string& font, size_t start, const char* tag) {
     }
     return std::string::npos;
 }
+// A collection of the one font `font` whose table directory is the LAST thing in the file, behind its tables: a layout a tool is free to write, and the one in which the
+// directory ends on the very byte the file does. (A table's offset is from the start of the FILE, so each is moved and its record written again.)
+std::string collectionWithTheDirectoryLast(const std::string& font) {
+    const uint32_t tables = be16At(font, 4);
+    std::string body;
+    std::vector<uint32_t> offsets(tables);
+    for (uint32_t i = 0; i < tables; ++i) {
+        const size_t record = 12 + 16 * size_t(i);
+        offsets[i] = uint32_t(16 + body.size());
+        body += font.substr(be32At(font, record + 8), be32At(font, record + 12));
+        body.append((4 - body.size() % 4) % 4, '\0');
+    }
+    const size_t start = 16 + body.size();
+    std::string out(start + 12 + 16 * size_t(tables), '\0');
+    out.replace(0, 4, "ttcf");
+    put32(out, 4, 0x00010000u);
+    put32(out, 8, 1);
+    put32(out, 12, uint32_t(start));
+    out.replace(16, body.size(), body);
+    out.replace(start, 12, font.substr(0, 12));
+    for (uint32_t i = 0; i < tables; ++i) {
+        const size_t record = start + 12 + 16 * size_t(i);
+        out.replace(record, 16, font.substr(12 + 16 * size_t(i), 16));
+        put32(out, record + 8, offsets[i]);
+    }
+    return out;
+}
 
 } // namespace
 
@@ -584,6 +611,19 @@ static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
     }
     write(dir / "second_head_short.ttf", secondHeadShort);
     CHECK_MSG(UIFonts::Define("collectionTwo", {in("collection_v2.ttc")}) && UIFonts::Define("secondHead", {in("second_head_short.ttf")}), "a collection of version 2 and a font with a short second 'head' are defined");
+    // The two places a file may end exactly where a structure of it does: a list of fonts that fills the file to its last byte (the first font lies inside the list, whose later
+    // entries are then that font's own bytes, which nothing reads), and a table directory that is the file's last bytes. Neither is past the end.
+    std::string listToTheEdge = readAll(kCollection);
+    CHECK_MSG((listToTheEdge.size() - 12) % 4 == 0, "the collection fixture's size leaves a whole number of four-byte entries behind its header");
+    put32(listToTheEdge, 8, uint32_t((listToTheEdge.size() - 12) / 4));
+    write(dir / "collection_list_to_edge.ttc", listToTheEdge);
+    const std::string directoryLast = collectionWithTheDirectoryLast(readAll(kArabic));
+    {
+        const size_t at = be32At(directoryLast, 12);
+        CHECK_MSG(at > 16 && at + 12 + 16 * size_t(be16At(directoryLast, at + 4)) == directoryLast.size(), "the collection made of the Arabic font with its directory last ends on its directory");
+    }
+    write(dir / "collection_directory_last.ttc", directoryLast);
+    CHECK_MSG(UIFonts::Define("listToEdge", {in("collection_list_to_edge.ttc")}) && UIFonts::Define("directoryLast", {in("collection_directory_last.ttc")}), "a collection whose list fills the file and one whose directory is its last bytes are defined");
     write(dir / "short.ttf", std::string("\0\1\0\0", 4) + std::string(4, '\0'));   // the right first four bytes and eight in all
     CHECK_MSG(UIFonts::Define("shortOnly", {in("short.ttf")}), "and a ninth, of eight bytes with a TrueType tag");
     Log::Clear();
@@ -599,9 +639,15 @@ static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
         CHECK_MSG(mac != nullptr && mac->IsGlyphInFont(0xFE8D), "a TrueType file of the old Mac kind is a face");
         ImFont* collectionTwo = UIFonts::Resolve("collectionTwo");
         CHECK_MSG(collectionTwo != nullptr && collectionTwo->IsGlyphInFont('A'), "a collection of version 2.0 is a face too");
+        ImFont* listToEdge = UIFonts::Resolve("listToEdge");
+        CHECK_MSG(listToEdge != nullptr && listToEdge->IsGlyphInFont('A'), "a collection whose list of fonts ends on the last byte of the file is a face");
+        ImFont* directoryLast = UIFonts::Resolve("directoryLast");
+        CHECK_MSG(directoryLast != nullptr && directoryLast->IsGlyphInFont(0xFE8D), "a font whose table directory ends on the last byte of the file is a face");
+        CHECK_MSG(errorsAbout("collection_list_to_edge.ttc", "is not a font") == 0 && errorsAbout("collection_directory_last.ttc", "is not a font") == 0, "and neither is said to be anything else");
         ImFont* secondHead = UIFonts::Resolve("secondHead");
         CHECK_MSG(secondHead != nullptr && secondHead->IsGlyphInFont(0xFE8D), "a second table of a name that is already there is not the one stb_truetype reads, so it is not held to a length");
-        CHECK_MSG(UIFonts::Resolve("web") == nullptr && errorsAbout("web_font.woff", "is not a font file") == 1, "a web font is turned away by name before ImGui sees it");
+        CHECK_MSG(UIFonts::Resolve("web") == nullptr && errorsAbout("web_font.woff", "is not a font file") == 1 && errorsAbout("web_font.woff", "does not start like a font") == 1,
+                  "a web font is turned away by name before ImGui sees it, for not starting like a font (and not for what its table directory would say if it were read as one)");
         for (const char* name : {"ottoOnly", "trueOnly", "ttcfOnly", "plainOnly"}) {
             CHECK_MSG(UIFonts::Resolve(name) == nullptr, std::string("a file that starts like a font and holds nothing is no face: ") + name);
         }
@@ -670,6 +716,27 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
         put32(bytes, recordOf(bytes, 0, tag) + 12, 2);
         cases.push_back({std::string("short_") + tag + ".ttf", bytes, std::string("the '") + tag + "' table is too short"});
     }
+    // One byte under what stb_truetype reads of each (54, 36 and 6 bytes), and at the length it reads exactly, which is a font.
+    for (const auto& [tag, needed] : {std::pair<const char*, uint32_t>{"head", 54}, {"hhea", 36}, {"maxp", 6}}) {
+        std::string bytes = whole;
+        put32(bytes, recordOf(bytes, 0, tag) + 12, needed - 1);
+        cases.push_back({std::string("short_by_one_") + tag + ".ttf", bytes, std::string("the '") + tag + "' table is too short"});
+    }
+    {   // a character map of three bytes that is the last three bytes of the file: its count of records is not inside the file at all, and is not read (a build with the
+        // standard library's assertions on stops at the read if it is made; the file is not given a trailer, which would put the count back inside it)
+        std::string bytes = whole + std::string(5000, '\0');
+        const size_t record = recordOf(bytes, 0, "cmap");
+        put32(bytes, record + 8, uint32_t(bytes.size() - 3));
+        put32(bytes, record + 12, 3);
+        cases.push_back({"cmap_at_the_end.ttf", bytes, "the 'cmap' table is too short"});
+    }
+    {   // a character map one byte short of its own list of records (a header of four bytes and eight for each record)
+        std::string bytes = whole;
+        const size_t record = recordOf(bytes, 0, "cmap");
+        const uint32_t records = be16At(bytes, be32At(bytes, record + 8) + 2);
+        put32(bytes, record + 12, 4 + 8 * records - 1);
+        cases.push_back({"cmap_one_short.ttf", bytes, "the 'cmap' table is too short"});
+    }
     {   // neither outlines nor a CFF table to find them in: 'glyf' under a name nothing reads, and no 'CFF ' table at all
         std::string bytes = whole;
         bytes[recordOf(bytes, 0, "glyf") + 3] = 'X';
@@ -707,6 +774,14 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
         std::string edge = collection;
         put32(edge, 12, uint32_t(collection.size() - 4));
         cases.push_back({"ttc_offset_edge.ttc", edge, "first font starts past the end of the file"});
+        std::string wraps = collection;
+        put32(wraps, 12, 0xFFFFFFF8u);   // plus the 12 bytes of a font's header it is 4 in 32 bits, which is inside the file: a sum made in 32 bits would let it be read
+        cases.push_back({"ttc_offset_wraps.ttc", wraps, "first font starts past the end of the file"});
+        std::string header = collection.substr(0, collection.size() - 3);   // a size of its own, since a file that ends on the font's header is not given a trailer
+        put32(header, 12, uint32_t(header.size() - 12));   // a font header that ends on the last byte: it is inside the file, and holds no table
+        put32(header, header.size() - 12, 0x00010000u);
+        put16(header, header.size() - 8, 0);
+        cases.push_back({"ttc_header_at_end.ttc", header, "has no 'cmap' table"});
         std::string version = collection;
         put32(version, 4, 0x00030000u);
         cases.push_back({"ttc_version.ttc", version, "version"});
@@ -726,13 +801,13 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
     }
 
     // Every file longer than a font header is written at a size of its own: a trailer of zeros after the last table is nothing to a reader of tables, and the size is how the
-    // allocator count tells the files apart. (A file cut short, and the collection whose offset is at the edge of the file, ARE their sizes and are not given a trailer; a file of
+    // allocator count tells the files apart. (A file cut short, and the files whose structure ends on the file's last byte, ARE their sizes and are not given a trailer; a file of
     // 100 bytes or fewer is not counted at all, since ImGui's own small allocations are of those sizes.)
     std::set<size_t> sizes;
     size_t pad = 0;
     size_t counted = 0;
     for (Damaged& item : cases) {
-        const bool isItsSize = item.file.rfind("cut_", 0) == 0 || item.file == "ttc_offset_edge.ttc";
+        const bool isItsSize = item.file.rfind("cut_", 0) == 0 || item.file == "ttc_offset_edge.ttc" || item.file == "ttc_header_at_end.ttc" || item.file == "cmap_at_the_end.ttf";
         if (item.bytes.size() > 100) {
             ++counted;
             if (!isItsSize) {
@@ -751,6 +826,9 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
     for (const Damaged& item : cases) {
         CHECK_MSG(UIFonts::Define("face_" + item.file, {(dir / item.file).generic_string(), kJapanese}), "a face whose first file is damaged and whose second is a font: " + item.file);
     }
+    // BEHIND a file that is a font, a damaged one is left out of the face, and the line says so: the face is not given up for it.
+    write(dir / "fallback_cut.ttf", whole.substr(0, 400));
+    CHECK_MSG(UIFonts::Define("withDamagedFallback", {kJapanese, (dir / "fallback_cut.ttf").generic_string()}), "a face whose first file is a font and whose second is cut short is defined");
     std::set<size_t> watched = sizes;
     watched.insert(whole.size());
     Log::Clear();
@@ -766,6 +844,10 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
             CHECK_MSG(errorsAbout(item.file, "is not a font ImGui can read") == 0, "and ImGui's loader is not the one that says no: " + item.file);
         }
         CHECK_MSG(UIFonts::Resolve("whole") != nullptr && UIFonts::Resolve("whole")->IsGlyphInFont(0xFE8D), "the whole file, in the same run, is a face");
+        ImFont* withDamagedFallback = UIFonts::Resolve("withDamagedFallback");
+        CHECK_MSG(withDamagedFallback != nullptr && withDamagedFallback->IsGlyphInFont(0x3042) && errorsAbout("fallback_cut.ttf", "is not a font file") == 1 && errorsAbout("fallback_cut.ttf", "the face is built without it") == 1,
+                  "a damaged file behind a font is left out, and the line says the face is built without it");
+        CHECK_MSG(errorsAbout("face_cut_300.ttf", "the face is built without it") == 0 && errorsAbout("cut_300.ttf", "the face is built without it") == 0, "and a damaged FIRST file does not say that, since there is no face to leave it out of yet");
     }
     int reachedImGui = 0;
     for (const Damaged& item : cases) {
@@ -1108,4 +1190,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uitext", 371)
+TEST_MAIN("test_uitext", 408)

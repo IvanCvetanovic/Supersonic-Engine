@@ -242,6 +242,26 @@ static void testMatchEndsAreTheTwoRulesToTheBitAndNonFiniteInputsAreNotPassedThr
         settings.referenceHeight = -inf;
         CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(960.0f, 540.0f), settings), 0.5f);
     }
+    // Every kind of reference that is not a number above zero is the default one, to the bit, in every mode that reads it, whichever of the two it is: zero (which a division
+    // would make infinite), minus zero, a negative, a NaN and an infinity of either sign.
+    for (const float bad : {0.0f, -0.0f, -1.0f, -1080.0f, nan, inf, -inf}) {
+        for (const Mode mode : {Mode::Height, Mode::Width, Mode::Shrink, Mode::Match}) {
+            for (const glm::vec2 size : {glm::vec2(1280.0f, 800.0f), glm::vec2(720.0f, 1280.0f), glm::vec2(3440.0f, 1440.0f)}) {
+                const UICanvas::UIScaleSettings plain = with(mode, 0.3f);
+                UICanvas::UIScaleSettings badHeight = plain;
+                badHeight.referenceHeight = bad;
+                UICanvas::UIScaleSettings badWidth = plain;
+                badWidth.referenceWidth = bad;
+                UICanvas::UIScaleSettings neither = plain;
+                neither.referenceHeight = bad;
+                neither.referenceWidth = bad;
+                const std::string at = " (a reference of " + std::to_string(bad) + ", mode " + std::to_string(static_cast<int>(mode)) + " at " + std::to_string(size.x) + "x" + std::to_string(size.y) + ")";
+                CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, badHeight)) == bitsOf(UICanvas::ScaleFor(size, plain)), "a bad reference height is the default one" + at);
+                CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, badWidth)) == bitsOf(UICanvas::ScaleFor(size, plain)), "a bad reference width is the default one" + at);
+                CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, neither)) == bitsOf(UICanvas::ScaleFor(size, plain)), "and so are two bad ones" + at);
+            }
+        }
+    }
 }
 
 // S13: a HUD laid out at two window shapes under each scale model, against numbers worked out by hand (the oracle is arithmetic done outside the engine, not a
@@ -1912,4 +1932,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uicanvas", 934)
+TEST_MAIN("test_uicanvas", 1186)
