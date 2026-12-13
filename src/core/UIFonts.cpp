@@ -65,14 +65,98 @@ void onContextShutdown(ImGuiContext* context, ImGuiContextHook*) {
     if (builtInto() == context) builtInto() = nullptr;   // the next flush, into whatever context is then current, builds every face afresh
 }
 
-// The four things a font file starts with (TrueType, OpenType with CFF, an old Mac TrueType, a collection). ImGui's loader asserts on bytes that are not a font
-// rather than answering no, so a file that is plainly not one (a text file saved as .ttf, an HTML error page) is turned away here, with its name, instead of
-// reaching it. A file with the right first bytes and nothing behind them is still ImGui's to refuse.
-bool looksLikeAFont(const std::vector<char>& bytes) {
-    if (bytes.size() < 12) return false;
-    const auto at = [&bytes](size_t i) { return static_cast<unsigned char>(bytes[i]); };
-    const uint32_t tag = (uint32_t(at(0)) << 24) | (uint32_t(at(1)) << 16) | (uint32_t(at(2)) << 8) | uint32_t(at(3));
-    return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */ || tag == 0x74727565u /* true */ || tag == 0x74746366u /* ttcf */;
+uint32_t be16(const std::vector<char>& bytes, uint64_t at) {
+    return (uint32_t(static_cast<unsigned char>(bytes[at])) << 8) | uint32_t(static_cast<unsigned char>(bytes[at + 1]));
+}
+uint32_t be32(const std::vector<char>& bytes, uint64_t at) {
+    return (be16(bytes, at) << 16) | be16(bytes, at + 2);
+}
+
+// The tags of a font that holds outlines: TrueType, OpenType with CFF, and an old Mac TrueType.
+bool isSfntTag(uint32_t tag) {
+    return tag == 0x00010000u || tag == 0x4F54544Fu /* OTTO */ || tag == 0x74727565u /* true */;
+}
+
+// A table's name as a person can read it in a log line.
+std::string tagText(const std::vector<char>& bytes, uint64_t at) {
+    std::string text;
+    for (uint64_t i = 0; i < 4; ++i) {
+        const char c = bytes[at + i];
+        text += (c >= 0x20 && c < 0x7F) ? c : '?';
+    }
+    return text;
+}
+
+// Why these bytes are not a font stb_truetype can be given, or an empty string when they look like one.
+//
+// ImGui's loader (stb_truetype) trusts what it is handed. It reads the table directory, then every table, at the offsets the file states and not one byte of the buffer's length
+// is known to it, so a file that begins like a font and stops early (a copy that was interrupted, a download that did not finish) is read past its end, and a text file saved as
+// .ttf is read as a table directory of garbage. A file whose bytes ImGui cannot parse is, in a build with asserts on, an abort rather than an answer, and AddFontFromMemoryTTF
+// asserts on a size of 100 bytes or fewer before it looks at anything. So the file is checked HERE, with its name to hand, before ImGui sees a byte of it:
+//   - more than 100 bytes (ImGui's own floor), and under 2 GiB (the size is an int);
+//   - one of the four first words a font has: TrueType, OTTO, `true`, or `ttcf` (a collection, whose first font is the one used: its version, its count and the offset of the
+//     first font are checked, and then that font's own first word);
+//   - the table directory lies inside the file, and so does EVERY table it lists, the sum of an offset and a length taken in 64 bits so that it cannot wrap;
+//   - the tables stb_truetype cannot open a font without are there (cmap, head, hhea, hmtx, and loca beside glyf or else a CFF table), and the ones whose first bytes it reads
+//     whatever the glyph (head, hhea, maxp, and the cmap's list of records) are as long as those reads are.
+// What it does NOT say: that the inside of a table is right. A font whose tables have the right sizes and wrong contents (an offset in its loca that points past its glyf, an
+// outline that claims more points than it holds) is read by stb_truetype as it is read for every user of it, and a game ships fonts it chose. What stays held is what a person meets:
+// a file that is half there, and a file that is not a font at all.
+std::string whyNotAFont(const std::vector<char>& bytes) {
+    const uint64_t size = bytes.size();
+    if (size <= 100) return "it is too short to be a font";
+    if (size > 0x7FFFFFFFull) return "it is too large to be a font";
+
+    uint64_t start = 0;   // where the font whose tables are used begins: 0, or the first font of a collection
+    const uint32_t tag = be32(bytes, 0);
+    if (tag == 0x74746366u /* ttcf */) {
+        const uint32_t version = be32(bytes, 4);
+        if (version != 0x00010000u && version != 0x00020000u) return "it is a collection of a version nothing reads";
+        const uint32_t count = be32(bytes, 8);
+        if (count == 0) return "it is a collection that holds no font";
+        if (12 + 4ull * count > size) return "its list of fonts runs past the end of the file";
+        start = be32(bytes, 12);
+        if (start + 12 > size) return "its first font starts past the end of the file";
+        if (!isSfntTag(be32(bytes, start))) return "its first font does not start like a font";
+    } else if (!isSfntTag(tag)) {
+        return "it does not start like a font";
+    }
+
+    const uint32_t tables = be16(bytes, start + 4);
+    if (start + 12 + 16ull * tables > size) return "its table directory runs past the end of the file";
+
+    struct Table {
+        bool found{false};
+        uint64_t offset{0};
+        uint64_t length{0};
+    };
+    Table cmap, head, hhea, hmtx, maxp, glyf, loca, cff;
+    for (uint32_t i = 0; i < tables; ++i) {
+        const uint64_t record = start + 12 + 16ull * i;
+        const std::string name = tagText(bytes, record);
+        const uint64_t offset = be32(bytes, record + 8);
+        const uint64_t length = be32(bytes, record + 12);
+        if (offset + length > size) return "the '" + name + "' table runs past the end of the file";
+        Table* wanted = name == "cmap" ? &cmap : name == "head" ? &head : name == "hhea" ? &hhea : name == "hmtx" ? &hmtx : name == "maxp" ? &maxp
+                        : name == "glyf" ? &glyf : name == "loca" ? &loca : name == "CFF " ? &cff : nullptr;
+        if (wanted != nullptr && !wanted->found) *wanted = Table{true, offset, length};   // the first of a name, as stb_truetype finds it
+    }
+
+    if (!cmap.found) return "it has no 'cmap' table";
+    if (!head.found) return "it has no 'head' table";
+    if (!hhea.found) return "it has no 'hhea' table";
+    if (!hmtx.found) return "it has no 'hmtx' table";
+    if (glyf.found) {
+        if (!loca.found) return "it has no 'loca' table";
+    } else if (!cff.found) {
+        return "it has no 'CFF ' table";
+    }
+
+    if (head.length < 54) return "the 'head' table is too short";
+    if (hhea.length < 36) return "the 'hhea' table is too short";
+    if (maxp.found && maxp.length < 6) return "the 'maxp' table is too short";
+    if (cmap.length < 4 || cmap.length < 4 + 8ull * be16(bytes, cmap.offset + 2)) return "the 'cmap' table is too short";
+    return std::string();
 }
 
 bool readFile(const std::string& path, std::vector<char>& out) {
@@ -91,6 +175,10 @@ bool Define(const std::string& name, const std::vector<std::string>& files) {
     }
     auto& all = faces();
     const auto found = all.find(name);
+    // Asking for what is already so costs nothing: the same name with the same files, while the face is built or waiting to be, is left as it is. (Each build puts another copy
+    // of every file into the atlas, which never gives one back, so a game that defines its faces at every level load would grow by a font file each time.) A face that was
+    // attempted and could not be built (no file of it was usable) is not "so": defining it again with the same files is how a game asks for another try.
+    if (found != all.end() && found->second.files == files && (found->second.queued || found->second.font != nullptr)) return true;
     if (found == all.end()) order().push_back(name);
     Face& face = all[name];
     face.files = files;
@@ -196,9 +284,9 @@ void FlushPending() {
                 }
                 continue;
             }
-            if (!looksLikeAFont(bytes)) {
+            if (const std::string why = whyNotAFont(bytes); !why.empty()) {
                 if (reported().insert(path).second) {
-                    SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': '" << path << "' is not a font file"
+                    SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': '" << path << "' is not a font file (" << why << ")"
                                                     << (primary != nullptr ? "; the face is built without it." : ".") << std::endl;
                 }
                 continue;
@@ -210,7 +298,16 @@ void FlushPending() {
             config.FontDataOwnedByAtlas = true;
             config.MergeMode = primary != nullptr;   // later files go under the first: ImGui falls back file by file for a code point
             std::snprintf(config.Name, sizeof(config.Name), "%s", (name + ":" + fs::path(path).filename().string()).c_str());
+            // A file the checks above let through and stb_truetype will not open (a character map that names no encoding it reads) is, to ImGui, a user error: a debug-log line
+            // and a null answer, and in a build with asserts on an assertion that stops the process. It is a file and not a bug, and this log says it with the file's name, so ImGui
+            // is asked, for this one call, neither to abort nor to say it a second time.
+            const bool assertsWere = io.ConfigErrorRecoveryEnableAssert;
+            const bool logWas = io.ConfigErrorRecoveryEnableDebugLog;
+            io.ConfigErrorRecoveryEnableAssert = false;
+            io.ConfigErrorRecoveryEnableDebugLog = false;
             ImFont* added = io.Fonts->AddFontFromMemoryTTF(memory, static_cast<int>(bytes.size()), 0.0f, &config);
+            io.ConfigErrorRecoveryEnableAssert = assertsWere;
+            io.ConfigErrorRecoveryEnableDebugLog = logWas;
             if (added == nullptr) {
                 if (reported().insert(path).second) {
                     SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': '" << path << "' is not a font ImGui can read." << std::endl;

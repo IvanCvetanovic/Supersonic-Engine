@@ -35,7 +35,13 @@ struct TableResult {
 
 // Queues (or replaces) the face `name`, whose files are read in order: the first is the face, the rest are merged under it. A path is used as it is
 // written (relative to the working directory, as every asset path is) unless a table gave it, in which case LoadTable has already made it so. False for an
-// empty name or no file at all. A name that is already defined is replaced and rebuilt (the old ImFont stays in the atlas, unreferenced).
+// empty name or no file at all.
+//
+// A name that is already defined with OTHER files (or the same ones in another order) is replaced and rebuilt: the old ImFont stays in the atlas, unreferenced, and the atlas
+// never gives its bytes back. A name defined again with the SAME files, while the face is built or waiting to be, is left exactly as it is (true, no work, the generation does
+// not move), so a game that defines its faces at every level load does not take another copy of every font file each time. The one exception is how a game asks for another try:
+// a face that was attempted and could not be built (no file of it was usable when it was read) is queued again by the same call, so a font that was still being copied the first
+// time is picked up without renaming the face. (Nothing polls the files: a face is read when it is queued.)
 bool Define(const std::string& name, const std::vector<std::string>& files);
 
 // Reads a table, {"Fonts": {"body": ["fonts/A.ttf", "fonts/B.ttf"]}}, and Defines each face. A relative file path is relative to the TABLE'S OWN FOLDER, so a
@@ -45,8 +51,11 @@ bool Define(const std::string& name, const std::vector<std::string>& files);
 TableResult LoadTable(const std::string& path);
 
 // Builds every queued face into the current ImGui context. Does nothing without a context. Safe to call every frame (nothing queued: nothing done).
-// A file that cannot be read is logged ONCE, and the face is built from the files that can be; a face with none stays unbuilt and `Resolve` answers nothing
-// for it, so the caller draws with the default font.
+// A file that cannot be used is logged ONCE, by name, and the face is built from the files that can be; a face with none stays unbuilt and `Resolve` answers nothing
+// for it, so the caller draws with the default font. A file that cannot be used is one that cannot be read, that is not a font (it does not start like one, is 100 bytes
+// or fewer, or is cut short or lists tables that are not all inside it: the sentence says which), or that ImGui's loader will not open; none of them reaches an assertion,
+// in a build with asserts on or off. What is NOT checked is the inside of a table: stb_truetype is trusting about a font whose tables are the right size and hold wrong
+// numbers, as it is for every user of it.
 void FlushPending();
 
 // The font to draw `name` with this frame, or null for an empty name, an unknown one, or a face that is not built (no file readable, or FlushPending has not

@@ -22,6 +22,7 @@
 #include <cmath>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -392,18 +393,34 @@ static void testTheShutdownHookIsAddedOnceAndNotAtEveryFlush() {
 }
 
 // A file that is not a font never reaches ImGui's loader (stb_truetype reads a table directory of whatever bytes it is given, and a text file has a lot of them): counted
-// at ImGui's own allocator, which the flush calls for exactly the bytes it hands to the atlas.
-static size_t g_watchedSize = 0;
-static int g_watchedHits = 0;
+// at ImGui's own allocator, which the flush calls for exactly the bytes it hands to the atlas. Each size watched is one file's, so a case that names its size says which
+// of them was copied.
+static std::set<size_t> g_watchedSizes;
+static std::map<size_t, int> g_hitsBySize;
 static ImGuiMemAllocFunc g_innerAlloc = nullptr;
 static ImGuiMemFreeFunc g_innerFree = nullptr;
 static void* g_innerUser = nullptr;
 static void* countingAlloc(size_t size, void*) {
-    if (size == g_watchedSize) ++g_watchedHits;
+    if (g_watchedSizes.count(size) != 0) ++g_hitsBySize[size];
     return g_innerAlloc(size, g_innerUser);
 }
 static void countingFree(void* pointer, void*) {
     g_innerFree(pointer, g_innerUser);
+}
+
+// Builds the faces already defined into a fresh context with the allocator counting the sizes in `sizes`, and answers how many times each was asked for.
+static std::map<size_t, int> flushCountingAllocationsOf(const std::set<size_t>& sizes) {
+    ImGui::GetAllocatorFunctions(&g_innerAlloc, &g_innerFree, &g_innerUser);
+    ImGui::SetAllocatorFunctions(&countingAlloc, &countingFree, nullptr);
+    g_watchedSizes = sizes;
+    g_hitsBySize.clear();
+    {
+        HeadlessImGui imgui;
+        UIFonts::FlushPending();
+    }
+    ImGui::SetAllocatorFunctions(g_innerAlloc, g_innerFree, g_innerUser);
+    g_watchedSizes.clear();
+    return g_hitsBySize;
 }
 
 static void testAFileThatIsNotAFontIsNeverHandedToImGui() {
@@ -412,32 +429,25 @@ static void testAFileThatIsNotAFontIsNeverHandedToImGui() {
     fs::remove_all(scratch());
     constexpr size_t kJunkSize = 7331;   // a size no ImGui allocation of a headless context is
     write(dir / "junk.ttf", std::string(kJunkSize, 'x'));
-    write(dir / "junk_but_a_real_font_size.ttf", std::string("\0\1\0\0", 4) + std::string(kJunkSize + 1 - 4, '\0'));   // the right first bytes: this one IS handed over
+    // The control, in the same run: a whole font IS copied for ImGui, so the count can see an allocation of that size at all. (It is a copy of a real fixture, padded to a
+    // size of its own, so that no other allocation is of it.)
+    std::string real = readAll(kJapanese);
+    real.append(5, '\0');
+    write(dir / "real_font.ttf", real);
     CHECK_MSG(UIFonts::Define("junky", {(dir / "junk.ttf").generic_string(), kJapanese}), "a face whose first file is text and whose second is a font");
-    ImGui::GetAllocatorFunctions(&g_innerAlloc, &g_innerFree, &g_innerUser);
-    ImGui::SetAllocatorFunctions(&countingAlloc, &countingFree, nullptr);
-    g_watchedSize = kJunkSize;
-    g_watchedHits = 0;
+    const std::map<size_t, int> text = flushCountingAllocationsOf({kJunkSize});
     {
         HeadlessImGui imgui;
         UIFonts::FlushPending();
         CHECK_MSG(UIFonts::Resolve("junky") != nullptr && UIFonts::Resolve("junky")->IsGlyphInFont(0x3042), "the face is built from the font that is a font");
     }
-    const int textHits = g_watchedHits;
-    // The control, in the same run: a file that starts like a font IS copied for ImGui (it is then turned away by ImGui's own loader), so the count can see an allocation of
-    // that size at all.
+    const int textHits = text.count(kJunkSize) != 0 ? text.at(kJunkSize) : 0;
     UIFonts::Reset();
-    CHECK_MSG(UIFonts::Define("real_looking", {(dir / "junk_but_a_real_font_size.ttf").generic_string()}), "a file that starts like a font is defined");
-    g_watchedSize = kJunkSize + 1;
-    g_watchedHits = 0;
-    {
-        HeadlessImGui imgui;
-        UIFonts::FlushPending();
-    }
-    const int lookingHits = g_watchedHits;
-    ImGui::SetAllocatorFunctions(g_innerAlloc, g_innerFree, g_innerUser);
+    CHECK_MSG(UIFonts::Define("real_looking", {(dir / "real_font.ttf").generic_string()}), "a whole font is defined");
+    const std::map<size_t, int> whole = flushCountingAllocationsOf({real.size()});
+    const int lookingHits = whole.count(real.size()) != 0 ? whole.at(real.size()) : 0;
     CHECK_MSG(textHits == 0, "a text file is never copied for ImGui to read (" + std::to_string(textHits) + " allocations of its size)");
-    CHECK_MSG(lookingHits >= 1, "the control: a file with a font's first bytes is (" + std::to_string(lookingHits) + ")");
+    CHECK_MSG(lookingHits >= 1, "the control: a whole font is (" + std::to_string(lookingHits) + ")");
     fs::remove_all(scratch());
     UIFonts::Reset();
 }
@@ -509,9 +519,9 @@ static void testAFileThatCannotBeUsedIsSaidOnceAndTheFaceIsBuiltFromTheRest() {
     fs::remove_all(scratch());
 }
 
-// What a font file starts with is how a file that is not one is told apart before ImGui's loader (which asserts on it) sees it: TrueType, OpenType with CFF outlines (the form
-// Noto's CJK faces ship in), an old Mac TrueType and a collection. Each of the four is let through; a web font and a text file are not, and a file that has the right first
-// bytes and nothing behind them gets as far as ImGui, which turns it away with its own sentence.
+// What a font file starts with, and what its table directory says, is how a file that is not one is told apart before ImGui's loader (which asserts on it, and which
+// reads the buffer it is given without asking how long it is) sees it: TrueType, OpenType with CFF outlines (the form Noto's CJK faces ship in), an old Mac TrueType and a
+// collection. Each of the four is let through; a web font and a text file are not, and nor is one that has the right first bytes and nothing behind them.
 static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
     UIFonts::Reset();
     const fs::path dir = scratch() / "kinds";
@@ -520,10 +530,9 @@ static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
     CHECK_MSG(macTrue.size() > 1000 && macTrue.compare(0, 4, std::string("\0\1\0\0", 4)) == 0, "the Arabic fixture is a TrueType file (the test patches a copy of it)");
     macTrue.replace(0, 4, "true");
     write(dir / "mac_true.ttf", macTrue);
-    write(dir / "web_font.woff", std::string("wOFF") + std::string(64, '\x11'));
-    // Zeros behind the tag: no tables at all, which stb_truetype turns away at once. (Other bytes would be read as a table count and a table directory, and a scan of one that
-    // is not there reads past the end of the file: not something a test of ours may rest on.)
-    const std::string junk(64, '\0');
+    write(dir / "web_font.woff", std::string("wOFF") + std::string(200, '\x11'));
+    // Zeros behind the tag: a file of the right first bytes, longer than any font header, that holds no tables at all.
+    const std::string junk(200, '\0');
     write(dir / "otto_nothing_behind.otf", "OTTO" + junk);
     write(dir / "true_nothing_behind.ttf", "true" + junk);
     write(dir / "ttcf_nothing_behind.ttc", "ttcf" + junk);
@@ -552,17 +561,277 @@ static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
         }
         const char* names[] = {"otto_nothing_behind.otf", "true_nothing_behind.ttf", "ttcf_nothing_behind.ttc", "plain_nothing_behind.ttf"};
         for (const char* name : names) {
-            CHECK_MSG(errorsAbout(name, "is not a font file") == 0, std::string("the right first bytes get past the check made here: ") + name);
-            CHECK_MSG(errorsAbout(name, "is not a font ImGui can read") == 1, std::string("and are turned away by ImGui's loader, said once: ") + name);
+            CHECK_MSG(errorsAbout(name, "is not a font file") == 1, std::string("the right first bytes and nothing behind them are turned away here, said once, by name: ") + name);
+            CHECK_MSG(errorsAbout(name, "is not a font ImGui can read") == 0, std::string("and never reach ImGui's loader: ") + name);
         }
     }
     {
         HeadlessImGui again;   // the next context asks again, and the log does not repeat itself
         UIFonts::FlushPending();
-        CHECK_MSG(UIFonts::Resolve("cff") != nullptr && errorsAbout("otto_nothing_behind.otf", "is not a font ImGui can read") == 1 &&
-                      errorsAbout("web_font.woff", "is not a font file") == 1,
-                  "the faces are built into the next context too, and what ImGui turned away is not said again");
+        CHECK_MSG(UIFonts::Resolve("cff") != nullptr && errorsAbout("otto_nothing_behind.otf", "is not a font file") == 1 && errorsAbout("web_font.woff", "is not a font file") == 1,
+                  "the faces are built into the next context too, and what was turned away is not said again");
     }
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+}
+
+// --- a font file that is cut short or damaged (S13 review pass) ----------------------------------------------------------------------------------------------------
+
+namespace {
+
+uint32_t be16At(const std::string& bytes, size_t at) {
+    return (uint32_t(uint8_t(bytes[at])) << 8) | uint32_t(uint8_t(bytes[at + 1]));
+}
+uint32_t be32At(const std::string& bytes, size_t at) {
+    return (be16At(bytes, at) << 16) | be16At(bytes, at + 2);
+}
+void put16(std::string& bytes, size_t at, uint32_t value) {
+    bytes[at] = char(value >> 8);
+    bytes[at + 1] = char(value);
+}
+void put32(std::string& bytes, size_t at, uint32_t value) {
+    put16(bytes, at, value >> 16);
+    put16(bytes, at + 2, value & 0xFFFFu);
+}
+// The 16-byte directory record of `tag` in the font that starts at `start`: tag, checksum, offset, length. npos when it has none.
+size_t recordOf(const std::string& font, size_t start, const char* tag) {
+    const uint32_t count = be16At(font, start + 4);
+    for (uint32_t i = 0; i < count; ++i) {
+        const size_t record = start + 12 + 16 * size_t(i);
+        if (font.compare(record, 4, tag, 4) == 0) return record;
+    }
+    return std::string::npos;
+}
+
+} // namespace
+
+// A file that is half there is the one a person actually meets (a copy that was interrupted, a download that stopped), and stb_truetype reads past the end of the buffer
+// it is handed for one: the table directory says where the tables are and nothing checks it. Each file below starts like a font, and each is turned away BEFORE ImGui's
+// loader, by name and with the reason, and is never copied for it (counted at ImGui's allocator, each file at a size of its own).
+static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesImGui() {
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+    const fs::path dir = scratch() / "damaged";
+    const std::string whole = readAll(kArabic);
+    const std::string collection = readAll(kCollection);
+    CHECK_MSG(whole.size() == 36044 && collection.size() == 12052, "the fixtures are the files this test damages");
+
+    struct Damaged {
+        std::string file;
+        std::string bytes;
+        std::string says;
+    };
+    std::vector<Damaged> cases;
+    // Cut short, at every place a copy can stop: inside the directory, just after it, in the first table, half way, and one table short of the end.
+    for (const size_t keep : {size_t(101), size_t(150), size_t(300), size_t(1000), size_t(5000), whole.size() / 2, size_t(33300)}) {
+        cases.push_back({"cut_" + std::to_string(keep) + ".ttf", whole.substr(0, keep), "runs past the end of the file"});
+    }
+    {   // a table count that no file could hold
+        std::string bytes = whole;
+        put16(bytes, 4, 0xFFFF);
+        cases.push_back({"tables_ffff.ttf", bytes, "table directory runs past the end of the file"});
+    }
+    {   // a table whose length wraps a 32-bit sum: 2524 + 0xFFFFFFFF is 2523 in 32 bits, which is inside the file
+        std::string bytes = whole;
+        put32(bytes, recordOf(bytes, 0, "glyf") + 12, 0xFFFFFFFFu);
+        cases.push_back({"glyf_wraps.ttf", bytes, "the 'glyf' table runs past the end of the file"});
+    }
+    {   // a table that starts beyond the file
+        std::string bytes = whole;
+        put32(bytes, recordOf(bytes, 0, "head") + 8, 0xFFFFFFF0u);
+        cases.push_back({"head_beyond.ttf", bytes, "the 'head' table runs past the end of the file"});
+    }
+    for (const char* tag : {"cmap", "head", "hhea", "hmtx", "loca"}) {
+        std::string bytes = whole;
+        bytes[recordOf(bytes, 0, tag) + 3] = 'X';   // 'cmaX': the table is there under a name nothing reads
+        cases.push_back({std::string("no_") + tag + ".ttf", bytes, std::string("has no '") + tag + "' table"});
+    }
+    for (const char* tag : {"head", "hhea", "maxp"}) {
+        std::string bytes = whole;
+        put32(bytes, recordOf(bytes, 0, tag) + 12, 2);
+        cases.push_back({std::string("short_") + tag + ".ttf", bytes, std::string("the '") + tag + "' table is too short"});
+    }
+    {   // a character map with more records than its table can hold
+        std::string bytes = whole;
+        put16(bytes, be32At(bytes, recordOf(bytes, 0, "cmap") + 8) + 2, 0x7FFF);
+        cases.push_back({"cmap_records.ttf", bytes, "the 'cmap' table is too short"});
+    }
+    {   // a collection
+        std::string none = collection;
+        put32(none, 8, 0);
+        cases.push_back({"ttc_no_fonts.ttc", none, "holds no font"});
+        std::string many = collection;
+        put32(many, 8, 0xFFFFFFFFu);
+        cases.push_back({"ttc_many_fonts.ttc", many, "list of fonts runs past the end of the file"});
+        std::string far = collection;
+        put32(far, 12, 0x7FFFFFFFu);
+        cases.push_back({"ttc_offset_far.ttc", far, "first font starts past the end of the file"});
+        std::string edge = collection;
+        put32(edge, 12, uint32_t(collection.size() - 4));
+        cases.push_back({"ttc_offset_edge.ttc", edge, "first font starts past the end of the file"});
+        std::string version = collection;
+        put32(version, 4, 0x00030000u);
+        cases.push_back({"ttc_version.ttc", version, "version"});
+        std::string inner = collection;
+        put32(inner, 20, 0x61626364u);   // 'abcd', where the first font's own tag is
+        cases.push_back({"ttc_inner_tag.ttc", inner, "does not start like a font"});
+        std::string tables = collection;
+        put16(tables, 20 + 4, 0xFFFF);
+        cases.push_back({"ttc_inner_tables.ttc", tables, "table directory runs past the end of the file"});
+    }
+    {   // the four tags, at a length ImGui refuses outright (it asserts on a font of 100 bytes or fewer) and at the lengths either side of it
+        const char* tags[] = {"OTTO", "true", "ttcf"};
+        for (const size_t length : {size_t(12), size_t(16), size_t(28), size_t(100)}) {
+            for (const char* tag : tags) cases.push_back({std::string("tag_") + tag + "_" + std::to_string(length) + ".bin", std::string(tag) + std::string(length - 4, '\1'), "too short"});
+            cases.push_back({"tag_plain_" + std::to_string(length) + ".bin", std::string("\0\1\0\0", 4) + std::string(length - 4, '\1'), "too short"});
+        }
+    }
+
+    // Every file longer than a font header is written at a size of its own: a trailer of zeros after the last table is nothing to a reader of tables, and the size is how the
+    // allocator count tells the files apart. (A file cut short, and the collection whose offset is at the edge of the file, ARE their sizes and are not given a trailer; a file of
+    // 100 bytes or fewer is not counted at all, since ImGui's own small allocations are of those sizes.)
+    std::set<size_t> sizes;
+    size_t pad = 0;
+    size_t counted = 0;
+    for (Damaged& item : cases) {
+        const bool isItsSize = item.file.rfind("cut_", 0) == 0 || item.file == "ttc_offset_edge.ttc";
+        if (item.bytes.size() > 100) {
+            ++counted;
+            if (!isItsSize) {
+                while (sizes.count(item.bytes.size() + pad) != 0 || item.bytes.size() + pad == whole.size()) ++pad;
+                item.bytes.append(pad, '\0');
+            }
+            sizes.insert(item.bytes.size());
+        }
+        write(dir / item.file, item.bytes);
+    }
+    CHECK_MSG(sizes.size() == counted && sizes.count(whole.size()) == 0, "every damaged file longer than a header has a size of its own (" + std::to_string(sizes.size()) + " of " + std::to_string(counted) + ")");
+
+    // The control, in the same run: the whole file IS copied for ImGui.
+    write(dir / "whole.ttf", whole);
+    CHECK_MSG(UIFonts::Define("whole", {(dir / "whole.ttf").generic_string()}), "the whole file is defined");
+    for (const Damaged& item : cases) {
+        CHECK_MSG(UIFonts::Define("face_" + item.file, {(dir / item.file).generic_string(), kJapanese}), "a face whose first file is damaged and whose second is a font: " + item.file);
+    }
+    std::set<size_t> watched = sizes;
+    watched.insert(whole.size());
+    Log::Clear();
+    const std::map<size_t, int> copied = flushCountingAllocationsOf(watched);
+    {
+        HeadlessImGui imgui;
+        UIFonts::FlushPending();
+        for (const Damaged& item : cases) {
+            ImFont* face = UIFonts::Resolve("face_" + item.file);
+            CHECK_MSG(face != nullptr && face->IsGlyphInFont(0x3042) && !face->IsGlyphInFont(0xFE8D), "the face is built from the font that is a font, and not from the damaged one: " + item.file);
+            CHECK_MSG(errorsAbout(item.file, "is not a font file") == 1 && errorsAbout(item.file, item.says) == 1,
+                      "a damaged file is refused by name, once, saying why ('" + item.says + "'): " + item.file);
+            CHECK_MSG(errorsAbout(item.file, "is not a font ImGui can read") == 0, "and ImGui's loader is not the one that says no: " + item.file);
+        }
+        CHECK_MSG(UIFonts::Resolve("whole") != nullptr && UIFonts::Resolve("whole")->IsGlyphInFont(0xFE8D), "the whole file, in the same run, is a face");
+    }
+    int reachedImGui = 0;
+    for (const Damaged& item : cases) {
+        const auto found = copied.find(item.bytes.size());
+        if (item.bytes.size() > 100 && found != copied.end() && found->second != 0) {
+            ++reachedImGui;
+            CHECK_MSG(false, "a damaged file was copied for ImGui to read: " + item.file);
+        }
+    }
+    CHECK_MSG(reachedImGui == 0 && copied.count(whole.size()) != 0 && copied.at(whole.size()) >= 1, "none of them reached ImGui, and the control did (" + std::to_string(reachedImGui) + " did not)");
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+}
+
+// A file the table directory accepts and stb_truetype will not open (its character map names no encoding it reads) is ImGui's to refuse, and ImGui reports that the way it
+// reports a programming error: an assertion, which in a build with asserts on stops the process. It is a file, not a bug: it is said once, by name, and the face is built
+// from the files that are fonts. The suites of a Debug tree are what holds this.
+static void testAFileImGuiWillNotOpenIsRefusedWithALineAndNotAnAssertion() {
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+    const fs::path dir = scratch() / "refused";
+    std::string unreadable = readAll(kArabic);
+    {
+        const size_t cmap = be32At(unreadable, recordOf(unreadable, 0, "cmap") + 8);
+        const uint32_t records = be16At(unreadable, cmap + 2);
+        CHECK_MSG(records >= 1 && records < 8, "the Arabic fixture's character map has a few records");
+        for (uint32_t i = 0; i < records; ++i) put16(unreadable, cmap + 4 + 8 * i, 9);   // a platform nothing reads
+    }
+    write(dir / "no_encoding.ttf", unreadable);
+    const std::string bad = (dir / "no_encoding.ttf").generic_string();
+    CHECK_MSG(UIFonts::Define("first", {bad, kJapanese}) && UIFonts::Define("merged", {kArabic, bad}) && UIFonts::Define("only", {bad}), "three faces name the file");
+    Log::Clear();
+    {
+        HeadlessImGui imgui;
+        ImGuiIO& io = ImGui::GetIO();
+        const bool asserting = io.ConfigErrorRecoveryEnableAssert;
+        UIFonts::FlushPending();
+        CHECK_MSG(io.ConfigErrorRecoveryEnableAssert == asserting, "the context's own setting about asserting is put back as it was");
+        ImFont* first = UIFonts::Resolve("first");
+        CHECK_MSG(first != nullptr && first->IsGlyphInFont(0x3042), "a face whose first file ImGui will not open is built from the next");
+        ImFont* merged = UIFonts::Resolve("merged");
+        CHECK_MSG(merged != nullptr && merged->IsGlyphInFont(0xFE8D), "and one whose LATER file it will not open keeps the files before it");
+        CHECK_MSG(UIFonts::Resolve("only") == nullptr, "and a face with nothing else is no face");
+        CHECK_MSG(errorsAbout("no_encoding.ttf", "is not a font ImGui can read") == 1 && errorsAbout("no_encoding.ttf", "is not a font file") == 0,
+                  "it is said once, by name, as ImGui's refusal and not as a file that is not a font");
+    }
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+}
+
+// Asking for a face that is already so costs nothing. A game that defines its faces at every level load, or a table loaded twice, used to put one more copy of every font
+// file into the atlas each time (the atlas never gives one back).
+static void testDefiningAFaceAgainWithTheSameFilesIsNoWork() {
+    UIFonts::Reset();
+    HeadlessImGui imgui;
+    CHECK_MSG(UIFonts::Define("body", {kArabic, kJapanese}), "a face is defined");
+    UIFonts::FlushPending();
+    ImFont* built = UIFonts::Resolve("body");
+    CHECK_MSG(built != nullptr, "and built");
+    const int fonts = ImGui::GetIO().Fonts->Fonts.Size;
+    const int sources = ImGui::GetIO().Fonts->Sources.Size;
+    const uint32_t generation = UIFonts::Generation();
+    for (int again = 0; again < 5; ++again) {
+        CHECK_MSG(UIFonts::Define("body", {kArabic, kJapanese}), "defined again with the same files: accepted");
+        UIFonts::FlushPending();
+    }
+    CHECK_MSG(UIFonts::Generation() == generation, "and nothing changed: the generation a memo of measured text compares did not move");
+    CHECK_MSG(UIFonts::Resolve("body") == built, "the face is the font it was");
+    CHECK_MSG(ImGui::GetIO().Fonts->Fonts.Size == fonts && ImGui::GetIO().Fonts->Sources.Size == sources,
+              "and the atlas did not take another copy of either file (" + std::to_string(ImGui::GetIO().Fonts->Sources.Size) + " sources, was " + std::to_string(sources) + ")");
+
+    // The same names in another order, or one more file, are another face.
+    CHECK_MSG(UIFonts::Define("body", {kJapanese, kArabic}), "the same files in another order");
+    CHECK_MSG(UIFonts::Resolve("body") == nullptr && UIFonts::Generation() != generation, "are a new face, queued to be built");
+    UIFonts::FlushPending();
+    CHECK_MSG(UIFonts::Resolve("body") != built, "and the next flush builds it");
+
+    // A face that is queued and not yet built is not queued twice.
+    UIFonts::Reset();
+    CHECK_MSG(UIFonts::Define("queued", {kArabic}), "a face is queued");
+    const uint32_t queuedAt = UIFonts::Generation();
+    CHECK_MSG(UIFonts::Define("queued", {kArabic}) && UIFonts::Generation() == queuedAt, "and asked for again before any flush: nothing changes");
+    UIFonts::FlushPending();
+    CHECK_MSG(UIFonts::Resolve("queued") != nullptr, "it is built once");
+    UIFonts::Reset();
+}
+
+// A face none of whose files could be used is attempted again when it is defined again with the same files: a font that was not there when the face was first built (a
+// file still being copied, a download that finished) is picked up without the game having to rename the face. A face that WAS built is not rebuilt by it.
+static void testAFaceThatCouldNotBeBuiltIsTriedAgainWhenItIsDefinedAgain() {
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+    const fs::path file = scratch() / "late" / "late.ttf";
+    HeadlessImGui imgui;
+    CHECK_MSG(UIFonts::Define("late", {file.generic_string()}), "a face whose file is not there yet is defined");
+    UIFonts::FlushPending();
+    CHECK_MSG(UIFonts::Resolve("late") == nullptr, "it is not built");
+    UIFonts::FlushPending();
+    CHECK_MSG(UIFonts::Resolve("late") == nullptr, "and a flush is not an attempt again: the file is read when the face is queued");
+    write(file, readAll(kJapanese));
+    CHECK_MSG(UIFonts::Define("late", {file.generic_string()}), "the file arrives, and the face is defined again with the same name and file");
+    UIFonts::FlushPending();
+    ImFont* late = UIFonts::Resolve("late");
+    CHECK_MSG(late != nullptr && late->IsGlyphInFont(0x3042), "this time it is built");
     UIFonts::Reset();
     fs::remove_all(scratch());
 }
@@ -787,9 +1056,14 @@ static void runTests() {
     testAFaceIsRebuiltIntoANewContextAndANewContextStartsWithNone();
     testAFileThatCannotBeUsedIsSaidOnceAndTheFaceIsBuiltFromTheRest();
     testEveryKindOfFontFileIsLetThroughAndOnlyThose();
+    testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesImGui();
+    testAFileImGuiWillNotOpenIsRefusedWithALineAndNotAnAssertion();
+    testDefiningAFaceAgainWithTheSameFilesIsNoWork();
+    testAFaceThatCouldNotBeBuiltIsTriedAgainWhenItIsDefinedAgain();
     testALabelNamingAFaceIsDrawnInIt();
     testAButtonCaptionAndAFieldNamingAFaceAreMeasuredAndDrawnInIt();
     testAStackMeasuresALabelInItsOwnFace();
 }
 
-TEST_MAIN("test_uitext", 145)
+// The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_uitext", 350)
