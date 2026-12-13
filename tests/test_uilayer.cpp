@@ -1598,4 +1598,5 @@ static void runTests() {
     testAnImageByPathUsesTheResolverAndItsSize();
 }
 
-TEST_MAIN("test_uilayer", 76)
+// The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_uilayer", 109)
