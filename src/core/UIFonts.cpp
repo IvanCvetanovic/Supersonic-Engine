@@ -97,7 +97,7 @@ std::string tagText(const std::vector<char>& bytes, uint64_t at) {
 //   - one of the four first words a font has: TrueType, OTTO, `true`, or `ttcf` (a collection, whose first font is the one used: its version, its count and the offset of the
 //     first font are checked, and then that font's own first word);
 //   - the table directory lies inside the file, and so does EVERY table it lists, the sum of an offset and a length taken in 64 bits so that it cannot wrap;
-//   - the tables stb_truetype cannot open a font without are there (cmap, head, hhea, hmtx, and loca beside glyf or else a CFF table), and the ones whose first bytes it reads
+//   - the tables stb_truetype cannot open a font without are there (cmap, head, hhea, hmtx, maxp, and loca beside glyf or else a CFF table), and the ones whose first bytes it reads
 //     whatever the glyph (head, hhea, maxp, and the cmap's list of records) are as long as those reads are.
 // What it does NOT say: that the inside of a table is right. A font whose tables have the right sizes and wrong contents (an offset in its loca that points past its glyf, an
 // outline that claims more points than it holds) is read by stb_truetype as it is read for every user of it, and a game ships fonts it chose. What stays held is what a person meets:
@@ -146,6 +146,7 @@ std::string whyNotAFont(const std::vector<char>& bytes) {
     if (!head.found) return "it has no 'head' table";
     if (!hhea.found) return "it has no 'hhea' table";
     if (!hmtx.found) return "it has no 'hmtx' table";
+    if (!maxp.found) return "it has no 'maxp' table";   // stb_truetype would take 65535 glyphs for a font without one, and read a glyph's location past the table that holds it
     if (glyf.found) {
         if (!loca.found) return "it has no 'loca' table";
     } else if (!cff.found) {
@@ -154,7 +155,7 @@ std::string whyNotAFont(const std::vector<char>& bytes) {
 
     if (head.length < 54) return "the 'head' table is too short";
     if (hhea.length < 36) return "the 'hhea' table is too short";
-    if (maxp.found && maxp.length < 6) return "the 'maxp' table is too short";
+    if (maxp.length < 6) return "the 'maxp' table is too short";
     if (cmap.length < 4 || cmap.length < 4 + 8ull * be16(bytes, cmap.offset + 2)) return "the 'cmap' table is too short";
     return std::string();
 }

@@ -519,63 +519,7 @@ static void testAFileThatCannotBeUsedIsSaidOnceAndTheFaceIsBuiltFromTheRest() {
     fs::remove_all(scratch());
 }
 
-// What a font file starts with, and what its table directory says, is how a file that is not one is told apart before ImGui's loader (which asserts on it, and which
-// reads the buffer it is given without asking how long it is) sees it: TrueType, OpenType with CFF outlines (the form Noto's CJK faces ship in), an old Mac TrueType and a
-// collection. Each of the four is let through; a web font and a text file are not, and nor is one that has the right first bytes and nothing behind them.
-static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
-    UIFonts::Reset();
-    const fs::path dir = scratch() / "kinds";
-    fs::remove_all(scratch());
-    std::string macTrue = readAll(kArabic);
-    CHECK_MSG(macTrue.size() > 1000 && macTrue.compare(0, 4, std::string("\0\1\0\0", 4)) == 0, "the Arabic fixture is a TrueType file (the test patches a copy of it)");
-    macTrue.replace(0, 4, "true");
-    write(dir / "mac_true.ttf", macTrue);
-    write(dir / "web_font.woff", std::string("wOFF") + std::string(200, '\x11'));
-    // Zeros behind the tag: a file of the right first bytes, longer than any font header, that holds no tables at all.
-    const std::string junk(200, '\0');
-    write(dir / "otto_nothing_behind.otf", "OTTO" + junk);
-    write(dir / "true_nothing_behind.ttf", "true" + junk);
-    write(dir / "ttcf_nothing_behind.ttc", "ttcf" + junk);
-    write(dir / "plain_nothing_behind.ttf", std::string("\0\1\0\0", 4) + junk);
-    const auto in = [&dir](const char* name) { return (dir / name).generic_string(); };
-    CHECK_MSG(UIFonts::Define("cff", {kOpenType}) && UIFonts::Define("collection", {kCollection}) && UIFonts::Define("mac", {in("mac_true.ttf")}) &&
-                  UIFonts::Define("web", {in("web_font.woff")}) && UIFonts::Define("ottoOnly", {in("otto_nothing_behind.otf")}) && UIFonts::Define("trueOnly", {in("true_nothing_behind.ttf")}) &&
-                  UIFonts::Define("ttcfOnly", {in("ttcf_nothing_behind.ttc")}) && UIFonts::Define("plainOnly", {in("plain_nothing_behind.ttf")}),
-              "eight faces are defined, one for each kind of file");
-    write(dir / "short.ttf", std::string("\0\1\0\0", 4) + std::string(4, '\0'));   // the right first four bytes and eight in all
-    CHECK_MSG(UIFonts::Define("shortOnly", {in("short.ttf")}), "and a ninth, of eight bytes with a TrueType tag");
-    Log::Clear();
-    {
-        HeadlessImGui imgui;
-        UIFonts::FlushPending();
-        CHECK_MSG(UIFonts::Resolve("shortOnly") == nullptr && errorsAbout("short.ttf", "is not a font file") == 1, "a file too short to hold a font's header is not one, whatever it starts with");
-        ImFont* cff = UIFonts::Resolve("cff");
-        CHECK_MSG(cff != nullptr && cff->IsGlyphInFont('A') && !cff->IsGlyphInFont(0x3042), "an OpenType file with CFF outlines is a face, with the glyphs it has");
-        ImFont* collection = UIFonts::Resolve("collection");
-        CHECK_MSG(collection != nullptr && collection->IsGlyphInFont('A') && collection->IsGlyphInFont('B'), "a collection is a face, made of its first font");
-        ImFont* mac = UIFonts::Resolve("mac");
-        CHECK_MSG(mac != nullptr && mac->IsGlyphInFont(0xFE8D), "a TrueType file of the old Mac kind is a face");
-        CHECK_MSG(UIFonts::Resolve("web") == nullptr && errorsAbout("web_font.woff", "is not a font file") == 1, "a web font is turned away by name before ImGui sees it");
-        for (const char* name : {"ottoOnly", "trueOnly", "ttcfOnly", "plainOnly"}) {
-            CHECK_MSG(UIFonts::Resolve(name) == nullptr, std::string("a file that starts like a font and holds nothing is no face: ") + name);
-        }
-        const char* names[] = {"otto_nothing_behind.otf", "true_nothing_behind.ttf", "ttcf_nothing_behind.ttc", "plain_nothing_behind.ttf"};
-        for (const char* name : names) {
-            CHECK_MSG(errorsAbout(name, "is not a font file") == 1, std::string("the right first bytes and nothing behind them are turned away here, said once, by name: ") + name);
-            CHECK_MSG(errorsAbout(name, "is not a font ImGui can read") == 0, std::string("and never reach ImGui's loader: ") + name);
-        }
-    }
-    {
-        HeadlessImGui again;   // the next context asks again, and the log does not repeat itself
-        UIFonts::FlushPending();
-        CHECK_MSG(UIFonts::Resolve("cff") != nullptr && errorsAbout("otto_nothing_behind.otf", "is not a font file") == 1 && errorsAbout("web_font.woff", "is not a font file") == 1,
-                  "the faces are built into the next context too, and what was turned away is not said again");
-    }
-    UIFonts::Reset();
-    fs::remove_all(scratch());
-}
-
-// --- a font file that is cut short or damaged (S13 review pass) ----------------------------------------------------------------------------------------------------
+// --- byte-level helpers for the font files below ---------------------------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -604,6 +548,81 @@ size_t recordOf(const std::string& font, size_t start, const char* tag) {
 }
 
 } // namespace
+
+// What a font file starts with, and what its table directory says, is how a file that is not one is told apart before ImGui's loader (which asserts on it, and which
+// reads the buffer it is given without asking how long it is) sees it: TrueType, OpenType with CFF outlines (the form Noto's CJK faces ship in), an old Mac TrueType and a
+// collection. Each of the four is let through; a web font and a text file are not, and nor is one that has the right first bytes and nothing behind them.
+static void testEveryKindOfFontFileIsLetThroughAndOnlyThose() {
+    UIFonts::Reset();
+    const fs::path dir = scratch() / "kinds";
+    fs::remove_all(scratch());
+    std::string macTrue = readAll(kArabic);
+    CHECK_MSG(macTrue.size() > 1000 && macTrue.compare(0, 4, std::string("\0\1\0\0", 4)) == 0, "the Arabic fixture is a TrueType file (the test patches a copy of it)");
+    macTrue.replace(0, 4, "true");
+    write(dir / "mac_true.ttf", macTrue);
+    write(dir / "web_font.woff", std::string("wOFF") + std::string(200, '\x11'));
+    // Zeros behind the tag: a file of the right first bytes, longer than any font header, that holds no tables at all.
+    const std::string junk(200, '\0');
+    write(dir / "otto_nothing_behind.otf", "OTTO" + junk);
+    write(dir / "true_nothing_behind.ttf", "true" + junk);
+    write(dir / "ttcf_nothing_behind.ttc", "ttcf" + junk);
+    write(dir / "plain_nothing_behind.ttf", std::string("\0\1\0\0", 4) + junk);
+    const auto in = [&dir](const char* name) { return (dir / name).generic_string(); };
+    CHECK_MSG(UIFonts::Define("cff", {kOpenType}) && UIFonts::Define("collection", {kCollection}) && UIFonts::Define("mac", {in("mac_true.ttf")}) &&
+                  UIFonts::Define("web", {in("web_font.woff")}) && UIFonts::Define("ottoOnly", {in("otto_nothing_behind.otf")}) && UIFonts::Define("trueOnly", {in("true_nothing_behind.ttf")}) &&
+                  UIFonts::Define("ttcfOnly", {in("ttcf_nothing_behind.ttc")}) && UIFonts::Define("plainOnly", {in("plain_nothing_behind.ttf")}),
+              "eight faces are defined, one for each kind of file");
+    // A collection of the second version (stb_truetype reads both), and a font whose LAST table of a name is a short one: the first of a name is the one that is read.
+    std::string collectionTwo = readAll(kCollection);
+    put32(collectionTwo, 4, 0x00020000u);
+    write(dir / "collection_v2.ttc", collectionTwo);
+    std::string secondHeadShort = readAll(kArabic);
+    {
+        const size_t last = recordOf(secondHeadShort, 0, "post");
+        secondHeadShort.replace(last, 4, "head");
+        put32(secondHeadShort, last + 12, 2);
+    }
+    write(dir / "second_head_short.ttf", secondHeadShort);
+    CHECK_MSG(UIFonts::Define("collectionTwo", {in("collection_v2.ttc")}) && UIFonts::Define("secondHead", {in("second_head_short.ttf")}), "a collection of version 2 and a font with a short second 'head' are defined");
+    write(dir / "short.ttf", std::string("\0\1\0\0", 4) + std::string(4, '\0'));   // the right first four bytes and eight in all
+    CHECK_MSG(UIFonts::Define("shortOnly", {in("short.ttf")}), "and a ninth, of eight bytes with a TrueType tag");
+    Log::Clear();
+    {
+        HeadlessImGui imgui;
+        UIFonts::FlushPending();
+        CHECK_MSG(UIFonts::Resolve("shortOnly") == nullptr && errorsAbout("short.ttf", "is not a font file") == 1, "a file too short to hold a font's header is not one, whatever it starts with");
+        ImFont* cff = UIFonts::Resolve("cff");
+        CHECK_MSG(cff != nullptr && cff->IsGlyphInFont('A') && !cff->IsGlyphInFont(0x3042), "an OpenType file with CFF outlines is a face, with the glyphs it has");
+        ImFont* collection = UIFonts::Resolve("collection");
+        CHECK_MSG(collection != nullptr && collection->IsGlyphInFont('A') && collection->IsGlyphInFont('B'), "a collection is a face, made of its first font");
+        ImFont* mac = UIFonts::Resolve("mac");
+        CHECK_MSG(mac != nullptr && mac->IsGlyphInFont(0xFE8D), "a TrueType file of the old Mac kind is a face");
+        ImFont* collectionTwo = UIFonts::Resolve("collectionTwo");
+        CHECK_MSG(collectionTwo != nullptr && collectionTwo->IsGlyphInFont('A'), "a collection of version 2.0 is a face too");
+        ImFont* secondHead = UIFonts::Resolve("secondHead");
+        CHECK_MSG(secondHead != nullptr && secondHead->IsGlyphInFont(0xFE8D), "a second table of a name that is already there is not the one stb_truetype reads, so it is not held to a length");
+        CHECK_MSG(UIFonts::Resolve("web") == nullptr && errorsAbout("web_font.woff", "is not a font file") == 1, "a web font is turned away by name before ImGui sees it");
+        for (const char* name : {"ottoOnly", "trueOnly", "ttcfOnly", "plainOnly"}) {
+            CHECK_MSG(UIFonts::Resolve(name) == nullptr, std::string("a file that starts like a font and holds nothing is no face: ") + name);
+        }
+        const char* names[] = {"otto_nothing_behind.otf", "true_nothing_behind.ttf", "ttcf_nothing_behind.ttc", "plain_nothing_behind.ttf"};
+        for (const char* name : names) {
+            CHECK_MSG(errorsAbout(name, "is not a font file") == 1, std::string("the right first bytes and nothing behind them are turned away here, said once, by name: ") + name);
+            CHECK_MSG(errorsAbout(name, "is not a font ImGui can read") == 0, std::string("and never reach ImGui's loader: ") + name);
+        }
+    }
+    {
+        HeadlessImGui again;   // the next context asks again, and the log does not repeat itself
+        UIFonts::FlushPending();
+        CHECK_MSG(UIFonts::Resolve("cff") != nullptr && errorsAbout("otto_nothing_behind.otf", "is not a font file") == 1 && errorsAbout("web_font.woff", "is not a font file") == 1,
+                  "the faces are built into the next context too, and what was turned away is not said again");
+    }
+    UIFonts::Reset();
+    fs::remove_all(scratch());
+}
+
+// --- a font file that is cut short or damaged (S13 review pass) ----------------------------------------------------------------------------------------------------
+
 
 // A file that is half there is the one a person actually meets (a copy that was interrupted, a download that stopped), and stb_truetype reads past the end of the buffer
 // it is handed for one: the table directory says where the tables are and nothing checks it. Each file below starts like a font, and each is turned away BEFORE ImGui's
@@ -641,7 +660,7 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
         put32(bytes, recordOf(bytes, 0, "head") + 8, 0xFFFFFFF0u);
         cases.push_back({"head_beyond.ttf", bytes, "the 'head' table runs past the end of the file"});
     }
-    for (const char* tag : {"cmap", "head", "hhea", "hmtx", "loca"}) {
+    for (const char* tag : {"cmap", "head", "hhea", "hmtx", "maxp", "loca"}) {
         std::string bytes = whole;
         bytes[recordOf(bytes, 0, tag) + 3] = 'X';   // 'cmaX': the table is there under a name nothing reads
         cases.push_back({std::string("no_") + tag + ".ttf", bytes, std::string("has no '") + tag + "' table"});
@@ -650,6 +669,25 @@ static void testAFontFileThatIsCutShortOrDamagedIsRefusedByNameAndNeverReachesIm
         std::string bytes = whole;
         put32(bytes, recordOf(bytes, 0, tag) + 12, 2);
         cases.push_back({std::string("short_") + tag + ".ttf", bytes, std::string("the '") + tag + "' table is too short"});
+    }
+    {   // neither outlines nor a CFF table to find them in: 'glyf' under a name nothing reads, and no 'CFF ' table at all
+        std::string bytes = whole;
+        bytes[recordOf(bytes, 0, "glyf") + 3] = 'X';
+        cases.push_back({"no_outlines.ttf", bytes, "has no 'CFF ' table"});
+    }
+    {   // the FIRST table of a name is the one stb_truetype reads, so it is the one that has to be long enough: the first record of the directory made a 'head' of two bytes
+        std::string bytes = whole;
+        const size_t first = 12;   // the record of the first table, GDEF in this file
+        bytes.replace(first, 4, "head");
+        put32(bytes, first + 12, 2);
+        cases.push_back({"first_head_short.ttf", bytes, "the 'head' table is too short"});
+    }
+    {   // a table whose name is nothing a person can read is named with question marks and not with its bytes
+        std::string bytes = whole;
+        const size_t record = recordOf(bytes, 0, "gasp");
+        bytes.replace(record, 4, std::string("\x01\x02\xFF\x7F", 4));
+        put32(bytes, record + 12, 0xFFFFFFFFu);
+        cases.push_back({"unreadable_tag.ttf", bytes, "the '\?\?\?\?' table runs past the end of the file"});
     }
     {   // a character map with more records than its table can hold
         std::string bytes = whole;
@@ -764,8 +802,12 @@ static void testAFileImGuiWillNotOpenIsRefusedWithALineAndNotAnAssertion() {
         HeadlessImGui imgui;
         ImGuiIO& io = ImGui::GetIO();
         const bool asserting = io.ConfigErrorRecoveryEnableAssert;
+        const bool logging = io.ConfigErrorRecoveryEnableDebugLog;
+        CHECK_MSG(asserting && logging, "a fresh context asserts on a recoverable error and logs it, which is the setting the flush must put back");
         UIFonts::FlushPending();
-        CHECK_MSG(io.ConfigErrorRecoveryEnableAssert == asserting, "the context's own setting about asserting is put back as it was");
+        CHECK_MSG(io.ConfigErrorRecoveryEnableAssert == asserting && io.ConfigErrorRecoveryEnableDebugLog == logging, "the context's own settings about asserting and logging are put back as they were");
+        CHECK_MSG(std::string(ImGui::GetCurrentContext()->DebugLogBuf.c_str()).find("imgui-error") == std::string::npos,
+                  "and ImGui did not say it a second time in its own debug log: this log has said it, with the file's name");
         ImFont* first = UIFonts::Resolve("first");
         CHECK_MSG(first != nullptr && first->IsGlyphInFont(0x3042), "a face whose first file ImGui will not open is built from the next");
         ImFont* merged = UIFonts::Resolve("merged");
@@ -1066,4 +1108,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uitext", 350)
+TEST_MAIN("test_uitext", 371)
