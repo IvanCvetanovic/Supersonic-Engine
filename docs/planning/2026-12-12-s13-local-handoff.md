@@ -19,7 +19,8 @@ gets an ellipsis. **The code to verify** is the tip of that branch at which this
 | `e8ef70a` | stage 3: `UIImageComponent::path` (a HUD image by asset path, with the file's identity), read by the UI image store through a resolver in the registry context, sampled by the `.meta` (Nearest through the backend's sampler draw callbacks), saved, repointed with a moved PNG, invalidated by the asset watcher, prefetched after a scene load; the Inspector's HUD Image section |
 | `28ccf22` | stage 4: `UIFonts` (a table of named faces, each a list of files merged under the first), `font` on UIText, UIButton and UITextField, the `Font` scene key, `--fonts <path>`, the manifest key `Fonts`, the convention `assets/fonts/fonts.json`, the packager, the startup error, `tools/verify-ui-fonts.sh`, the fixtures under `tests/fixtures/ui/` |
 | `43b0589` | stage 7: `BitmapFont::Measure` and `BuildText` read UTF-8 (a malformed byte is U+FFFD by the maximal-subpart rule), `BitmapFont::SetByteWise(true)` restores one byte, one glyph id, the public decoder `DecodeUtf8` |
-| the closing commit | the mutants folder's README for stages 4 and 7, the card's As built, the tracker row and this file |
+| `94a76d5` | the closing commit: the mutants folder's README for stages 4 and 7, the card's As built, the tracker row and this file |
+| `a1c2625` to `2daf695` and what follows | the review pass of 13 December (below): the Debug-build aborts of `test_uilayer` and `test_uitext`, a font file ImGui could not open, `ScaleFor`'s Match ends and non-finite input, `Define` of a face again, the Inspector's Image path, the suites' floors. Its own commits and notes are in the section after "What the cloud checked" |
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Like the other records in this directory this is a dated snapshot: append your
 results to the Outcome at the foot, on a branch (`local-verification-s13`), and do not edit the sections above it.
@@ -44,7 +45,7 @@ results to the Outcome at the foot, on a branch (`local-verification-s13`), and 
 
 ## What the cloud checked, and how far that goes
 
-GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb unless a line says otherwise, at the tip `43b0589` (the closing commit changes documents only). Every log is in
+GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb unless a line says otherwise, at the tip `43b0589` (the closing commit `94a76d5` changes documents and one comment of a mutants tool; **the review pass of 13 December changed code after it, and what was re-run is in the section after this one**). Every log is in
 `/home/user/w2-evidence/S13/gate/` on the cloud box and is not in git.
 
 - **Build:** every target of `build-check/release` (the engine, the editor, the plugin, the headless program, the hosts, 85 suites), no warning. A shader build was not possible (no `glslc`) and not attempted;
@@ -61,9 +62,9 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 - **`tools/check.sh bench`:** `physics_bench`'s four checksums equal the recorded ones: `stacks d4249878ec95c880`, `queries cbcced82187a528c`, `chains 1742f35dae6322aa`, `triggers 3c82297a7731e98e`.
 - **`tools/check.sh options`: exit 0** (the suites and plugin OFF, the headless program there, and a game's view of the engine: nothing S13 added leaks into a subproject build; `tests/CMakeLists.txt` changed for `test_uitext`).
 - **`tools/check.sh speed`:** the `[Counts]` and `[Sim]` blocks of the four scenes equal `tools/speed/counts.json` exactly.
-- ****`tools/check.sh validation`: exit 0**, a second Release tree with the layers ON and proven loaded: the device suites four times (plain, Vulkan 1.0, the compact scene, synchronization validation), each setting asserted to have taken effect; `verify-frames.sh --require-validation` plain, compact and synchronized, with `--gpu-timers --debug-labels` and the debug view; every control that must fail failed, the deliberate hazard included. **What that does and does not say about S13:** `test_gpupass` ran the new image path (a Nearest picture between the backend's sampler callbacks, read back from the real pass) under the layers and under synchronization validation on lavapipe; **no validation run drew a font from a table**, because the fixture scene and the table were run through the engine only by `tools/verify-ui-fonts.sh` in the Release tree without the layers. U4 and U5 are therefore the first run of the font flush under the layers, and of the sampler callbacks on a real driver.**
-- ****`tools/fixtures.py diff`** of the Wave 0 engine (`c877307`) against this tip's engine (the validation tree's): **11 of 11 fixtures identical** (the two reference scenes and the nine fixture scenes): S13 moves no picture of a scene that names no face and no image path.**
-- ****Clang 18.1.3:** a Release build of every target with `SUPERSONIC_WERROR=ON` (no warning) and all 87 ctest entries pass, with the same check counts as GCC for every suite S13 touches (`test_uitext` 149, `test_bitmapfont` 239, `test_gameruntime` 4079, `test_launchoptions` 6534, `test_packaging` 51, `test_serialize` 1001, `test_undo` 312, `test_uicanvas` 523, `test_uilayer` 109, `test_assetdatabase` 153, `test_gpupass` 525).**
+- **`tools/check.sh validation`: exit 0**, a second Release tree with the layers ON and proven loaded: the device suites four times (plain, Vulkan 1.0, the compact scene, synchronization validation), each setting asserted to have taken effect; `verify-frames.sh --require-validation` plain, compact and synchronized, with `--gpu-timers --debug-labels` and the debug view; every control that must fail failed, the deliberate hazard included. **What that does and does not say about S13:** `test_gpupass` ran the new image path (a Nearest picture between the backend's sampler callbacks, read back from the real pass) under the layers and under synchronization validation on lavapipe; **no validation run drew a font from a table**, because the fixture scene and the table were run through the engine only by `tools/verify-ui-fonts.sh` in the Release tree without the layers. U4 and U5 are therefore the first run of the font flush under the layers, and of the sampler callbacks on a real driver.
+- **`tools/fixtures.py diff`** of the Wave 0 engine (`c877307`, which is NOT the lane's base `0c09aac`: U8 compares against that one) against this tip's engine (the validation tree's): **11 of 11 fixtures identical** (the two reference scenes and the nine fixture scenes). **What that says and what it does not:** the fixtures are captured with `--screenshot`, the composited scene BEFORE the ImGui pass, so they say the 3D passes did not move across Wave 1 and S13 together; they cannot see the UI draw pass, where S13's code is. The review pass of 13 December took that picture, `--screenshot-ui` of the engine at `0c09aac` against the review tip on three scenes with a HUD: byte for byte equal (the numbers are under U8 (b)). It is lavapipe's; U8 (b) is yours on real GPUs and MSVC.
+- **Clang 18.1.3:** a Release build of every target with `SUPERSONIC_WERROR=ON` (no warning) and all 87 ctest entries pass, with the same check counts as GCC for every suite S13 touches (`test_uitext` 149, `test_bitmapfont` 239, `test_gameruntime` 4079, `test_launchoptions` 6534, `test_packaging` 51, `test_serialize` 1001, `test_undo` 312, `test_uicanvas` 523, `test_uilayer` 109, `test_assetdatabase` 153, `test_gpupass` 525).
 - **Failing first**, each against the unmodified code (the logs are in `/home/user/w2-evidence/S13/red/`): stage 1 `test_serialize` 3 failures and `test_undo` 5; stage 2 `test_uicanvas` 10 or more, `test_uiinput` 2, `test_uilayer` 1; stage 3 `test_serialize` 8, `test_undo` 4,
   `test_assetdatabase` 13, `test_uilayer` 8, and the sampler cases (`test_uilayer` 2, `test_gpupass` 1 on the pixels of the real pass); stage 4 `test_launchoptions` 6, `test_gameruntime` 8, `test_packaging` 7, `test_uitext` 10 (and 9 more with only
   the TrueType magic accepted), `test_serialize` 8 of 1001, `test_undo` 4 of 312; stage 7 `test_bitmapfont` 58 of 182 against a stub that kept the byte reading. Cases added later (two live contexts, a face defined again, the shadow and the caret in a face,
@@ -72,6 +73,40 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
   over `UIFonts.cpp`, `BitmapFont.cpp` and every function stage 3 created, each survivor tested or explained. The earlier stages' are in `docs/planning/2026-12-09-s13-mutants/`.
 - **An agent looked at the fixture scene** through `--screenshot-ui` on lavapipe (the capture is in the cloud's evidence folder, not committed): the faces draw, the Arabic is unjoined and left to right, the kana and ideographs are drawn, the checkerboard is crisp. **No person has**; U2 is yours.
 - **Not run in the cloud, and so your list:** everything in the table above, MSVC, the PowerShell scripts' new parameters (none were added by S13), a second CPU, both games' suites, `tools/check.sh asan` and `tsan` (S13 adds no thread, atomic or lock).
+
+## The review pass of 13 December 2026, and what it changes in the lists above
+
+An independent review of `0c09aac..94a76d5` brought eighteen findings. Each was re-checked against the code (a probe, a failing test, or the file's own text) before anything was changed; fifteen were real and were fixed (two of them in part: of the five thin spots, the store's lack of eviction is not changed, and `test_gpupass`'s floor is left where it is), and three are not S13's to change (two layout behaviours that were already so at `0c09aac`, and the fit and truncation rules of stages 5 and 6, which are not built). They are answered below and in the card.
+The commits, on top of `94a76d5` and in order: `a1c2625` (the draw-list reader of `test_uilayer` asked ImGui for the texture id of a font-atlas command, which asserts), `944867d` (`ScaleFor`: Match ends exact to the bit, NaN and infinite input, the
+`textureSize` comment, the six-argument `LayoutStack`, UPGRADING stage 3), `ad1f164` (`UIFonts`: a font file is checked before ImGui reads it, ImGui's own refusal is a log line, `Define` of a face again is no work), `dc472fb` (the floors),
+`aa06753` (the Inspector's HUD Image path), `2daf695` (`maxp` is required, more cases), `fdc1a15` (boundary cases found by the mutation pass) and the commits of documents after it.
+
+**What was wrong that mattered.** (1) **No cloud gate had run with asserts on.** `tools/check.sh` builds only Release trees; the two new suites aborted in a Debug build (`test_uilayer` on `ImDrawCmd::GetTexID()` of a font-atlas command, `test_uitext` on a font file
+ImGui could not parse), and so would a Debug editor handed a short or damaged font. (2) **A font file that starts like a font and stops early crashed the process**: stb_truetype trusts the lengths a file states about itself (a 300-byte cut of the Arabic
+fixture died with SIGSEGV in a Release probe). The engine now checks the file first: 100 bytes or fewer is refused (ImGui asserts on it), the first word and a collection's header, the table directory and every table inside the file (64-bit sums), the tables a face needs
+(`cmap`, `head`, `hhea`, `hmtx`, `maxp`, `loca` or `CFF `) and each long enough for what stb_truetype reads of it; the line names the file and says why. What is INSIDE a table is still not checked, so a file that passes and fails in ImGui's parse is refused by ImGui with
+its assert switched off for that one call (and put back). (3) **Two suites' floors were their pre-S13 counts**, so deleting every S13 case from `test_packaging` or `test_assetdatabase` left them green.
+
+**The counts after the pass** (GCC 13.3 Release, and the same in Debug with `-D_GLIBCXX_ASSERTIONS` for every suite listed, and on Clang 18.1.3 for every suite listed): `test_uitext` **408** (was 149), `test_uicanvas` **1186** (was 523), `test_uilayer` 109, `test_packaging` 51, `test_assetdatabase` 153,
+`test_serialize` 1001, `test_undo` 312, `test_uiinput` 99, `test_gameruntime` 4079, `test_bitmapfont` 239, `test_launchoptions` 6534, `test_simdriver` 1884, `test_determinism` 388, `test_gpupass` 525 (526 in the Debug tree: a leg that depends on the device). **The floors are now the counts** for every touched suite but `test_gpupass`
+(250, deliberately: its count moves with the device and the build), so **a LOWER count on MSVC is a finding, not a floor to lower**; the floors' comment says so. Where a list above gives an older number (149, 523), this paragraph is the current one.
+
+**What the review pass ran, and where** (all on the cloud box: GCC 13.3, Mesa lavapipe under Xvfb, `-j2`; Clang 18.1.3 where said):
+
+- A Debug tree (`build-check/debug`, `-D_GLIBCXX_ASSERTIONS`, `SUPERSONIC_WERROR=ON`): twelve CPU suites (the counts above, `test_launchoptions` and `test_simdriver` included) and `test_gpupass` under Xvfb (526 checks, validation active, 0 errors), all exit 0. **This is the first run of S13's suites with asserts on.**
+  U1's Debug leg on MSVC is the same claim on the CRT's asserts, and has not been run.
+- Every target of `build-check/release` with `SUPERSONIC_WERROR=ON`: no warning; **ctest serial, 87 of 87 passed** (`test_activation` and `test_hotreload` Skipped as before); the suites above directly, with the counts above.
+- `tools/check.sh docs`: passed. `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay`: the eleven pinned recordings reproduced with their pins, every corrupted-checkpoint control caught, the stall, hold and seed probes passed (the run was detached, so its exit
+  status was not captured; its log runs to the last probe's closing line, and has no failure line). **The corpus against `corpus-base-w1`, `trace,recording.replay,exit`: identical, 29 of 29 lines, 70 files**, the two runs of this build byte-identical.
+- **A UI picture, old engine against new (U8 (b), above): byte for byte equal on three scenes with a HUD.** That is the check no earlier gate could make, and it is lavapipe's.
+- Clang 18.1.3: `SupersonicEngine` and twelve suites rebuilt, no warning, every suite the same count as GCC.
+- **Mutation:** `docs/planning/2026-12-13-s13-mutants/README.md`: 89 mutants of the new code and floors, 88 killed and one equivalent (a font of more than 2 GiB), and statement-deletion sweeps over every line the pass wrote (105 statements, each survivor explained or answered with a case).
+  The boundary cases of `fdc1a15` (in `test_uitext` and `test_uicanvas`) exist because a first run left a mutant alive. Three of the mutants are killed only in a build with the standard library's or ImGui's asserts on.
+- **Not re-run, with the reason:** `tools/check.sh bench` (no physics code changed), `fixtures`, `validation`, `speed` and `options` (the pass changed no CMake file, shader, renderer, tick step or committed picture, and the UI A/B above is equal).
+  `git status -- assets/shaders` is empty, and no `.spv` was written.
+
+**What the review pass adds to your list.** U1: also run a Debug build (MSVC's CRT asserts) and read each touched suite's count against the paragraph above. U3: the packaged folder lacks the fixture image (see U3). U8 (b) is a new picture check. U9: the typed path. Everything else is as it was; the findings the pass did NOT change anything for
+(three pre-existing layout behaviours that disagree with comments in `UIStackComponent` and `UIPanelComponent`, the store's lack of eviction, stages 5 and 6) are in the card's As built under "The review pass", and none of them is a step here.
 
 ## What the cloud could not implement or test
 
@@ -102,7 +137,8 @@ This is the list the owner asked for, kept in one place and mirrored in the card
 |---|---|---|
 | ctest on MSVC, Debug and Release | 87 entries (85 suites, `test_reporttext`, `test_shaderlock`) pass; `test_activation` and `test_hotreload` may end Skipped as they did in the cloud; every suite's last line as in the list above | no platform-conditional code in S13's suites; the fixtures are read from the repository root (ctest sets it) |
 | `MainScene`, `TimeStutter`, `RandomWalk`, `SignalDemo` replays | the checkpoints above, unchanged, on MSVC and on both CPUs | S13 does not touch the tick, the hash or the recording; nothing in a replay reads a font, a scale or a `BitmapFont` |
-| fixtures: `tools/fixtures.py diff` between the engine before S13 (`0c09aac`) and after | every fixture identical | an empty `font`, absent settings and a path-less image take today's code path |
+| fixtures: `tools/fixtures.py diff` between the engine before S13 (`0c09aac`) and after | every fixture identical | the 3D passes are not touched (the fixtures cannot see the UI pass: U8 (b) does) |
+| `--screenshot-ui` of MainScene, AllPasses and `tests/smoke/activation_hud_active.scene`, old engine and new, packaged, hidden, 30 frames, 1280x720 | each pair byte for byte equal | an empty `font`, absent settings and a path-less image take today's code path (U8 (b)) |
 | `ui_text.scene` with `--fonts tests/fixtures/ui/fonts.json`, hidden, twice | the same PNG byte for byte, different from the run without `--fonts`; log line `UI fonts: 3 face(s) from ...`; no `[UIFonts]` line | the faces are built at the same frame every time |
 | the same picture, eyes | Latin, kana and ideographs drawn in the faces they name; Arabic letters drawn and UNJOINED and left to right (stage 6 is not built); the unknown name falls back to the default font; a nine-slice-free 8x8 checker crisp (Nearest) | see U2 |
 | a packaged game whose manifest names a table or a face that is not there | a non-zero exit before the window, a line `UI fonts (<table>): ...` naming the file | held on Linux by `tools/verify-ui-fonts.sh` F4 and F5 |
@@ -152,11 +188,11 @@ Do it at two window shapes (a wide 1920x1080 and a tall 720x1280 or a phone-like
 
 ### U3: A packaged folder carries its fonts
 
-Make a scratch COPY of the engine tree (do not edit the checkout): put `tests/fixtures/ui/fonts.json` and the `fonts/` folder beside it at `assets/fonts/fonts.json` and `assets/fonts/fonts/*.ttf`, and the scene at `assets/scenes/ui_text.scene`. Run
+Make a scratch COPY of the engine tree (do not edit the checkout): put `tests/fixtures/ui/fonts.json` and the `fonts/` folder beside it at `assets/fonts/fonts.json` and `assets/fonts/fonts/*.ttf`, and the scene at `assets/scenes/ui_text.scene`. **The packager copies only `assets/{shaders,scenes,textures,models,materials,audio,prefabs,branding,fonts}`**, so `tests/fixtures/ui/pixel8.png` and its `.meta` are NOT in the package folder: either copy both to `assets/textures/` in the scratch copy and edit the scene's image path to `assets/textures/pixel8.png` before packaging, or expect the checkerboard to be absent from the packaged picture (the log then has `Could not load the UI image ...`, which is the engine saying so, not a finding). Run
 the editor from the copy, open the scene, **File > Package Standalone Game**. Expect: the status line says the package was written to `dist/GameRelease`; the folder holds `assets/fonts/fonts.json` and the fonts under it, and `game.manifest` has
 NO `Fonts` key (the table is at the conventional path). Run the packaged executable from its folder: the log has `UI fonts: 3 face(s) from ...` and the window is the picture of U2. Then delete one face from the package folder and run again:
-the process stops before the window with a line `UI fonts (...): ... the font file '...' is not there`, and a non-zero exit. Then move the table to `assets/ui/fonts.json` in the copy, start the editor with `--fonts assets/ui/fonts.json`, package again:
-expect the manifest to name `"Fonts": "assets/ui/fonts.json"` and the folder to run. Last, start the editor with `--fonts` naming a table OUTSIDE `assets/` and package: expect the package to FAIL and the status line to say the font table is not under `assets/`.
+the process stops before the window with a line `UI fonts (<table>): the font file '<face file>' is not there`, and a non-zero exit. Then move the table to `assets/ui/fonts.json` in the copy, start the editor with `--fonts assets/ui/fonts.json`, package again:
+expect the manifest to name `"Fonts": "assets/ui/fonts.json"` and the folder to run. Last, start the editor with `--fonts` naming a table OUTSIDE `assets/` and package: expect the package to FAIL and the status line to say `(the font file '<table>' is not under assets/, so it was not packaged)`.
 
 ### U4: Fonts added after the backend started, under validation (the survivor)
 
@@ -176,8 +212,8 @@ one survivor of the stage's mutation run, so the order is held by this step and 
 
 `tests/fixtures/ui/pixel8.png` is 8x8 with a `.meta` asking `Filter: nearest`; the scene shows it large. Expect hard square pixels at both laptops' GPUs and the PC's (an AMD iGPU, an NVIDIA RTX 3060 laptop GPU and whatever the PC has). Then
 rename `pixel8.png.meta` away and run again: the same picture becomes smooth (bilinear). If the first is smooth, the backend's sampler draw callbacks do not reach the queue on that driver: that is a finding, with the driver version.
-Run the first once more under the validation layers and under `VK_LAYER_VALIDATE_SYNC=1` (U4's command): no sync hazard around the sampler switch. On a device whose largest image is smaller than a source file, the log says the image
-is too wide for the device and the image is not drawn (lavapipe's limit is 16,384, which no committed file reaches; make a 20,000-pixel-wide PNG to see it, and delete it afterwards).
+Run the first once more under the validation layers and under `VK_LAYER_VALIDATE_SYNC=1` (U4's command): no sync hazard around the sampler switch. On a device whose largest image is smaller than a source file, the log says `The UI image '<key>' is WxH, larger than the N this device can make an image of - it draws nothing.`
+and the image is not drawn (lavapipe's limit is 16,384, which no committed file reaches; make a 20,000-pixel-wide PNG to see it, and delete it afterwards).
 
 ### U6: An edited PNG reloads in a running editor
 
@@ -189,17 +225,39 @@ with no restart. Then move the PNG in the Project panel: the scene's image keeps
 `tools/check.sh asan` (Linux, or WSL) builds an ASan + UBSan + LSan tree and runs every suite; the cloud did not (no room for the tree). The ones that matter here: `test_uitext` (the atlas owns the font bytes handed to it, and frees them), `test_bitmapfont` (a
 decoder over 200,000 bytes of noise), `test_gpupass` (the image store). Expect a clean run, with the same check counts as the Release run.
 
-### U8: Determinism and pictures did not move
+### U8: Determinism did not move, and the UI pass draws what it drew
 
-On the PC, MSVC Release, and across the two laptops' CPUs as in the S7 and HU17 handoffs:
-`pwsh tools/verify-replay.ps1 -Config Release -ExpectCheckpoints "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0"` (MainScene; the other pins are in `tools/check.sh`'s header),
-and the fixtures: build the commit before S13 (`0c09aac`) in a second tree, then
-`python tools/fixtures.py diff --base <old SupersonicEngine.exe> --new <new SupersonicEngine.exe>` and expect every entry `identical`. If a fixture differs, that is the most important finding of this step: the UI draw pass took a new path for a scene that names no face.
+Two halves, because they are different claims.
+
+**(a) The tick.** On the PC, MSVC Release, and across the two laptops' CPUs as in the S7 and HU17 handoffs:
+`pwsh tools/verify-replay.ps1 -Config Release -ExpectCheckpoints "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0"` (MainScene; the other pins are in `tools/check.sh`'s header).
+Expect the checkpoints unchanged and the corrupted-checkpoint controls caught.
+
+**(b) The UI pass, old engine against new, as a picture.** The fixtures (`tools/fixtures.py diff`) are captured with `--screenshot`, which is the scene BEFORE the ImGui pass, so they cannot see anything S13 changed in `UISystem`
+(the scale, the image block, the font lookup). `--screenshot-ui` reads the swapchain image after the UI pass; that is the only capture that can. Build the commit before S13 (`0c09aac`) in a second tree, copy each engine beside a
+`game.manifest` that says `"Game": true` (a packaged game: no editor panels, which `tools/fixtures.py` and `tools/verify-ui-fonts.sh` do the same way), and run each, from the repository root, on three scenes
+with the same arguments:
+
+```
+<old or new engine> --hidden --fixed-step --frames 30 --window 1280x720 --scene assets/scenes/MainScene.scene --screenshot-ui <abs>\main_old.png        (and main_new.png)
+<old or new engine> --hidden --fixed-step --frames 30 --window 1280x720 --scene assets/scenes/AllPasses.scene --screenshot-ui <abs>\all_old.png         (and all_new.png)
+<old or new engine> --hidden --fixed-step --frames 30 --window 1280x720 --scene tests/smoke/activation_hud_active.scene --screenshot-ui <abs>\hud_old.png  (and hud_new.png)
+```
+
+Expect each old and new PNG **byte for byte equal** (and each run twice equal to itself first: if a pair differs, check that the old engine against itself is identical before reading anything into it). All three scenes carry a HUD (`MainScene` and `AllPasses` a panel and two texts, the smoke scene a panel, two texts and a button), so each exercises the text, panel and
+button paths of the UI pass with no `font`, no image path and no scale settings; none carries an image by path, which `test_gpupass` and the fixture scene hold instead. If the HUD picture differs, that is the most important finding of this step: the UI draw pass took a new path for a scene that names no face and no image path, and the
+difference is the evidence for which one. **What the cloud measured (review pass, 13 December 2026; lavapipe under Xvfb, GCC 13.3, Release, both engines built there):** the engine at `0c09aac` and the one at the review tip wrote byte for byte the same `--screenshot-ui` PNG
+for `MainScene` (md5 `dd22438564aecc8302759c58dce4e459`), `AllPasses` (`993658dd6153a746e4daa56caadabcbc`) and `tests/smoke/activation_hud_active.scene` (`69ea227e188ceb38de4dfa87b0186786`), each run twice by each engine, every run a packaged
+game; the control, `tests/smoke/activation_hud_inactive.scene` (the same HUD switched off), wrote another picture (`ae0817e16e2748e8f2501de593a3b644`), so the capture does see the HUD. The script and its output are `rf-ui-ab.sh` and `ui-ab/` in
+`/home/user/w2-evidence/S13/` on the cloud box. These md5s are lavapipe's and are not expected on a GPU: what U8 (b) asks of you is old against new ON YOUR MACHINE, equal.
 
 ### U9: The editor, eyes on (both laptops)
 
 Select a HUD Text, a HUD Button and a HUD Text Field: each has a **Font** combo listing `(default)` and the table's faces; picking one is an undo step; saving and reloading the scene keeps it, and a scene saved with no face has no `"Font"` key.
 A HUD Text has a **World Space** box: tick it, save, close, reopen: it is still ticked (stage 1's defect). Add a HUD Image (right-click, Add Component): its Path field takes a PNG, Size and the nine-slice fields work.
+**Typed paths (review pass):** the HUD Image's Path box used to commit at every keystroke, so typing `assets/textures/a.png` asked the image store, the asset watcher and the log about twelve half-written paths on the way. It now commits when Enter is pressed
+or the box is left. Type the path of a file that does not exist there slowly (`assets/textures/nothing.png`, one key at a time) and check the log: before the fix every prefix that was tried (`assets`, `assets/`, `assets/t`, ...) was a path asked of the store and said `Could not load the UI image '<prefix>'`; now there is NO such line while typing, and ONE, for the whole path, once Enter is pressed or the box is clicked away from.
+No suite drives the Inspector, so this one is held by a probe of the ImGui call pattern (`/home/user/w2-evidence/S13/rf-probe-pathfield.txt` on the cloud box) and by you.
 
 ### U10: HiDPI
 

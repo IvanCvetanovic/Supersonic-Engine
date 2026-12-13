@@ -4838,10 +4838,11 @@ a guard is the editor viewport's pick test.
 The two passes used to take `screenSize.y / 1080` in two places. They now ask one function, `UICanvas::ScaleOf(registry, gameRect)`, which reads a
 `UICanvas::UIScaleSettings` from the registry CONTEXT (not from a scene: it is a game's choice, or the player's, and a scene saved on one machine must not carry
 another's). Absent, the answer is `ScaleFor(size)`, the old rule, to the bit, over every window size the suite sweeps; that is what a game that publishes
-nothing gets, and why none of the pinned pictures moved. The modes are Height (the old rule), Width (`width / referenceWidth`), Shrink (the smaller of the two,
+nothing gets. No pinned value reads it (the replay checkpoints, the fixtures and the speed counts never reach the UI pass), so none of them could have moved; that the HUD itself is
+drawn as before is a picture of the UI pass, which only `--screenshot-ui` takes (the fixtures' `--screenshot` is the scene before it): the engine before S13 (`0c09aac`) and the review tip, run as packaged games on `MainScene`, `AllPasses` and `tests/smoke/activation_hud_active.scene` at 1280x720 for 30 fixed steps, wrote byte for byte the same PNG, each run twice, and the same scene with its HUD switched off wrote another (lavapipe, GCC 13.3; a real GPU and MSVC are U8 of the local handoff). The modes are Height (the old rule), Width (`width / referenceWidth`), Shrink (the smaller of the two,
 so a portrait phone does not get a 2.2x HUD) and Match (Unity's `exp(lerp(log(w / refW), log(h / refH), match))`); `userScale` multiplies in last, and `minScale`
 and `maxScale` are 0 by default and **0 means no limit**, because a clamp as a default would have moved today's scale for any panel under 270 pixels tall. Match
-calls `std::exp` and `std::log`, which may differ in the last bit between C libraries: that is fine for the UI, which never reaches the simulation, and the rule in 10d
+calls `std::exp` and `std::log` between its ends, which may differ in the last bit between C libraries (its two ends, 0 and 1, are Height's and Width's answers to the bit and call neither), and a size or reference that is not a finite number above zero is answered with the default rule, never passed on into the HUD: that is fine for the UI, which never reaches the simulation, and the rule in 10d
 is why it must stay so.
 
 #### 10b. A HUD image by asset path, and the sampler it is drawn with (S13)
@@ -4867,6 +4868,9 @@ under it (`ImFontConfig::MergeMode`), so ImGui falls back file by file for any c
 Japanese and Arabic in one HUD": no glyph ranges, because the 1.92 atlas builds glyphs on demand. A UI component names a face by NAME (`font`, empty meaning the
 default), never by a pointer: an `ImFont` belongs to an atlas, and the atlas is rebuilt, so `UIFonts::Resolve(name)` is asked every frame and answers null for a name
 that is not defined, a face none of whose files could be used, and any context the faces were not built into; the draw falls back to the default font in each case.
+
+A font file is checked by the engine BEFORE ImGui is handed it (`UIFonts` `whyNotAFont`: a size, an sfnt or collection tag, a table directory inside the file, every table inside the file, and the tables a face needs, `cmap`, `head`, `hhea`, `hmtx`, `maxp` and `loca` or `CFF`, each long enough for its header). The vendored rasteriser trusts the lengths a file states about itself, so a font cut short or damaged once
+made the build read past the buffer; a file that fails the check is refused with one log line naming what is wrong, and the face is built from the files that pass. What is inside a table is still not checked, so a file that passes and then fails in ImGui's own parse is refused by ImGui, which the flush asks with ImGui's assert-on-error and debug log switched off for that one call (put back after it), and is logged as `... is not a font ImGui can read`. `Define` of a face whose name and files are already queued or built is no work (no atlas growth, no generation bump), and of one that was tried and could not be built queues it again.
 
 The table is loaded once, by `SupersonicApp`'s constructor, from `--fonts`, the manifest's `Fonts` key or `assets/fonts/fonts.json` (`GameRuntime::ResolveFontTable`,
 a pure function), with its file paths relative to the table's own folder so the table travels with its fonts. Loading QUEUES; the faces are built into the atlas at the
