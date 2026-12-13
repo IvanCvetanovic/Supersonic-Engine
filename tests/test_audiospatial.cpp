@@ -906,6 +906,83 @@ static void testASourceMovedAfterTheTransformPassIsHeardWhereItIsNow() {
     }
 }
 
+static void testAnEditToALiveSourcesGroupLoopAndPriorityReachesItsVoice() {
+    // The Inspector edits these on a component whose voice is already playing, and Update used to read them only when it started
+    // the voice, so the edit did nothing until the source was switched off and on.
+    // (a) Group: into a muted group the voice goes silent (by a crossfade, so it is still there after a moment), back out of
+    // it, it is heard again, and a name that is no group is Sfx as it is for a new voice.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        engine.SetGroupGain(AudioGroups::Music, 0.0f);
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", true, glm::vec3(1.0f, 0.0f, 0.0f));
+        size_t pumped = 0;
+        CHECK_MSG(hear(registry, engine, &pumped).playing, "heard in Sfx");
+        registry.get<AudioSourceComponent>(source).group = "Music";
+        CHECK_MSG(!hear(registry, engine, &pumped, 300).playing, "edited to the muted Music group, the voice that is already playing goes quiet");
+        CHECK_MSG(engine.IsVoicePlaying(registry.get<AudioSourceComponent>(source).voice), "and is still the same voice, playing on silently");
+        registry.get<AudioSourceComponent>(source).group = "Sfx";
+        CHECK_MSG(hear(registry, engine, &pumped, 300).playing, "edited back, it is heard again");
+        registry.get<AudioSourceComponent>(source).group = "Music";
+        hear(registry, engine, &pumped, 300);
+        registry.get<AudioSourceComponent>(source).group = "NoSuchGroup";
+        CHECK_MSG(hear(registry, engine, &pumped, 300).playing, "a name that is no group is Sfx, as for a voice that is started");
+    }
+    // (b) Priority: what the cap ranks the voice by. A one-shot raised to 220 is not taken by a newcomer of 150; the control,
+    // not raised, is.
+    {
+        const auto outcome = [](bool raise) {
+            AudioEngine engine(headless(48000));
+            engine.AddClip("generated:saw", sawClip(48000));
+            engine.SetMaxVoices(1);
+            entt::registry registry;
+            addListener(registry, glm::vec3(0.0f));
+            const entt::entity first = addSource(registry, "generated:saw", false, glm::vec3(1.0f, 0.0f, 0.0f));
+            registry.get<AudioSourceComponent>(first).priority = 100;
+            AudioSystem::Update(registry, engine, 0.016f);
+            engine.PumpHeadless(10);
+            if (raise) registry.get<AudioSourceComponent>(first).priority = 220;
+            AudioSystem::Update(registry, engine, 0.016f);
+            const entt::entity second = addSource(registry, "generated:saw", false, glm::vec3(1.0f, 0.0f, 0.0f));
+            registry.get<AudioSourceComponent>(second).priority = 150;
+            AudioSystem::Update(registry, engine, 0.016f);
+            return std::make_pair(engine.GetStats().stolen, engine.GetStats().refused);
+        };
+        const auto control = outcome(false);
+        const auto raised = outcome(true);
+        CHECK_MSG(control.first == 1u && control.second == 0u, "control: the newcomer takes the place of the one at 100");
+        CHECK_MSG(raised.first == 0u && raised.second == 1u, "after the edit to 220 the newcomer is the one refused");
+    }
+    // (c) Loop: a one-shot edited to loop goes on past the end of its clip, and a loop edited off ends at the end of it.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", false, glm::vec3(1.0f, 0.0f, 0.0f));
+        AudioSystem::Update(registry, engine, 0.016f);
+        const AudioEngine::VoiceId voice = registry.get<AudioSourceComponent>(source).voice;
+        CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a one-shot starts");
+        engine.PumpHeadless(1000);
+        registry.get<AudioSourceComponent>(source).loop = true;
+        AudioSystem::Update(registry, engine, 0.016f);
+        engine.PumpHeadless(20000);
+        AudioSystem::Update(registry, engine, 0.016f);
+        CHECK_MSG(engine.IsVoicePlaying(voice) && registry.get<AudioSourceComponent>(source).voice == voice,
+                  "edited to Loop, the same voice is still playing after four clip lengths");
+        registry.get<AudioSourceComponent>(source).loop = false;
+        AudioSystem::Update(registry, engine, 0.016f);
+        engine.PumpHeadless(5000);
+        CHECK_MSG(!engine.IsVoicePlaying(voice), "edited back off, it ends at the end of the clip it is in");
+        AudioSystem::Update(registry, engine, 0.016f);
+        CHECK_MSG(registry.get<AudioSourceComponent>(source).voice == AudioEngine::kInvalidVoice &&
+                      !registry.get<AudioSourceComponent>(source).finishedFile.empty(),
+                  "and the source has played through: it does not start again by itself");
+    }
+}
+
 static void testPosesFallBackToTheLocalTransformAndAreNormalised() {
     // (a) No transform pass has run, so no WorldTransformComponent exists: the local transform is the pose. With the pass
     // it is the same numbers.
@@ -1445,6 +1522,7 @@ static void runTests() {
     testNoListenerFallbackUsesThePrimaryCamera();
     testParentedSourceUsesItsWorldPosition();
     testASourceMovedAfterTheTransformPassIsHeardWhereItIsNow();
+    testAnEditToALiveSourcesGroupLoopAndPriorityReachesItsVoice();
     testPosesFallBackToTheLocalTransformAndAreNormalised();
     testSpatialBlendZeroIsUnattenuatedAndCentred();
     testAttenuationIsContinuousAtMaxDistance();
@@ -1464,4 +1542,4 @@ static void runTests() {
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }
 
-TEST_MAIN("test_audiospatial", 271)
+TEST_MAIN("test_audiospatial", 282)

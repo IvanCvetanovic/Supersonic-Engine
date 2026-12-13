@@ -185,6 +185,11 @@ public:
     // a voice that had ended: not playing, and no path.
     std::size_t ReapFinishedVoices();
     void SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan);
+    // The loop flag, group and priority of a voice that is playing (see AudioMixer::SetVoiceMode: loop and priority at once, a
+    // group by a 128-frame crossfade). What AudioSystem::Update calls every frame for a component source, so that editing
+    // Looping, Group or Priority in the Inspector reaches the voice that is already playing and not only the next one. Costs
+    // nothing when nothing changed. A voice the engine does not know (stopped, reaped, or taken by the voice cap) is nothing.
+    void SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority);
     bool IsVoicePlaying(VoiceId voice) const;
 
     // What a voice is actually reading, or empty for one that is not playing.
@@ -236,7 +241,16 @@ private:
     // because one clip can have many voices, and because the component that
     // started a voice may since have been pointed at a different file - its
     // soundFile is not evidence of what the voice is actually reading.
-    std::unordered_map<VoiceId, std::string> m_voicePaths;
+    //
+    // Also what the voice was last told about its loop flag, group and priority, so that SetVoiceMode, which AudioSystem calls
+    // for every live source every frame, reaches the mixer (and its mutex) only when one of the three changed.
+    struct VoiceRecord {
+        std::string path;
+        bool loop{false};
+        uint8_t group{AudioGroups::Sfx};
+        uint8_t priority{128};
+    };
+    std::unordered_map<VoiceId, VoiceRecord> m_voicePaths;
     std::string m_noPath;
 
     // The names of slots 6 and up; slots 0 to 5 are AudioGroups' own.

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <string>
 #include <limits>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -1427,6 +1428,153 @@ static void testAStolenOneShotLeavesTheMixerAfterItsFade() {
     CHECK_MSG(shortLived.Stats().fading == 0u, "a stolen voice that ran out of clip before it ran out of fade is swept as well");
 }
 
+// A voice's loop flag, group and priority edited while it plays (S10 review). Add fixes them, and an Inspector or a game that
+// changes them on a component source that is already sounding reached the voice only when it was next started.
+static void testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce() {
+    // ---- the group: a straight 128-frame fade from the old group's gain to the new one's, never a step ----
+    {
+        const AudioClip clip = levelClip(16384, 100000);   // 0.5 in every frame
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);   // the first call of a mixer that has rendered nothing applies at once
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        const std::vector<float> before = oneBlock(mixer, 16);
+        CHECK_MSG(before[0] == 0.5f && before[15] == 0.5f, "in Sfx at gain 1 the voice is heard at 0.5");
+
+        mixer.SetVoiceMode(voice, true, AudioGroups::Music, 128);
+        const std::vector<float> out = oneBlock(mixer, 300);
+        bool straight = true;
+        for (uint32_t f = 0; f < 300; ++f) {
+            const float expected = 0.5f * (f >= 128 ? 0.25f : 1.0f + (0.25f - 1.0f) * (static_cast<float>(f) / 128.0f));
+            straight = straight && std::fabs(out[f] - expected) < 1e-6f;
+        }
+        CHECK_MSG(straight, "frame 0 is the old group's gain, frame 64 the midpoint, frame 128 the new group's: a straight line, no step");
+        CHECK_MSG(out[0] == 0.5f && out[299] == 0.125f, "it starts where it was and ends at the new group's gain");
+        CHECK_MSG(mixer.IsPlaying(voice), "and the voice plays on");
+
+        // The fade is indexed by the frame, not by the block: one block and seven odd ones are the same bits.
+        const auto make = [&]() {
+            auto m = std::make_unique<AudioMixer>(48000, 1);
+            m->SetGroupGain(AudioGroups::Music, 0.25f);
+            const auto v = m->Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+            (void)oneBlock(*m, 16);
+            m->SetVoiceMode(v, true, AudioGroups::Music, 128);
+            return m;
+        };
+        const auto whole = make();
+        const auto split = make();
+        CHECK_MSG(sameBits(render(*whole, 400, {400}, 1), render(*split, 400, {7, 13, 128, 61}, 1)), "the crossfade does not depend on how the blocks fall");
+
+        // A group the voice is already in is no fade at all: bit for bit a voice that was never touched.
+        AudioMixer untouched(48000, 1);
+        untouched.SetGroupGain(AudioGroups::Music, 0.25f);
+        const auto twin = untouched.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        AudioMixer same(48000, 1);
+        same.SetGroupGain(AudioGroups::Music, 0.25f);
+        const auto self = same.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        (void)twin;
+        (void)oneBlock(untouched, 16);
+        (void)oneBlock(same, 16);
+        same.SetVoiceMode(self, true, AudioGroups::Sfx, 128);
+        CHECK_MSG(sameBits(render(untouched, 300, {300}, 1), render(same, 300, {300}, 1)), "naming the group it is already in changes nothing");
+
+        // A group that is not one of the sixteen, and an id that is not there, change nothing.
+        AudioMixer odd(48000, 1);
+        const auto stays = odd.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        (void)oneBlock(odd, 8);
+        odd.SetVoiceMode(stays, true, 16, 128);
+        odd.SetVoiceMode(stays, true, 200, 128);
+        odd.SetVoiceMode(AudioMixer::kInvalidVoice, true, AudioGroups::Music, 1);
+        odd.SetVoiceMode(9999, false, AudioGroups::Music, 1);
+        const std::vector<float> unchanged = oneBlock(odd, 4);
+        CHECK_MSG(unchanged[0] == 0.5f && odd.IsPlaying(stays), "an unknown slot or voice is ignored");
+    }
+    {   // a voice nobody has heard yet takes its group at once: there is nothing to be continuous with
+        const AudioClip clip = levelClip(16384, 100000);
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        mixer.SetVoiceMode(voice, true, AudioGroups::Music, 128);
+        const std::vector<float> out = oneBlock(mixer, 4);
+        CHECK_MSG(out[0] == 0.125f, "the first frame of a voice that was moved before it was mixed is already in the new group");
+    }
+    {   // a second change after the first fade is over fades from the group the first one went to (a change INSIDE a fade starts from the group the first was going to, and is documented as such)
+        const AudioClip clip = levelClip(16384, 100000);
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);
+        mixer.SetGroupGain(AudioGroups::Ui, 0.0f);
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        (void)oneBlock(mixer, 8);
+        mixer.SetVoiceMode(voice, true, AudioGroups::Music, 128);
+        (void)oneBlock(mixer, 200);          // the fade to Music is over
+        mixer.SetVoiceMode(voice, true, AudioGroups::Ui, 128);
+        const std::vector<float> out = oneBlock(mixer, 200);
+        CHECK_MSG(out[0] == 0.125f && std::fabs(out[64] - 0.0625f) < 1e-6f && out[199] == 0.0f, "from Music (0.25) to Ui (0): the old value, the midpoint, silence");
+    }
+
+    // ---- the priority: applied at once, what the cap ranks by from then on ----
+    {
+        const AudioClip clip = levelClip(12000, 100000);
+        const auto outcome = [&](bool raise) {
+            AudioMixer mixer(48000, 1);
+            mixer.SetMaxVoices(1);
+            const auto old = mixer.Add(clip, capVoice(1.0f, 100));
+            (void)oneBlock(mixer, 8);
+            if (raise) mixer.SetVoiceMode(old, false, AudioGroups::Sfx, 220);
+            AudioPlayStatus status = AudioPlayStatus::Started;
+            const auto newcomer = mixer.Add(clip, capVoice(1.0f, 150), &status);
+            return std::make_pair(newcomer != AudioMixer::kInvalidVoice, mixer.IsPlaying(old));
+        };
+        CHECK_MSG(outcome(false).first && !outcome(false).second, "control: a priority-150 newcomer takes the place of a priority-100 voice");
+        CHECK_MSG(!outcome(true).first && outcome(true).second, "after the voice is raised to 220 the same newcomer is the one refused");
+    }
+
+    // ---- the loop flag: a loop turned off ends at the end of the clip, a one-shot turned into a loop never does ----
+    {
+        const AudioClip clip = levelClip(8000, 100);
+        AudioMixer mixer(48000, 1);
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true));
+        (void)oneBlock(mixer, 250);   // two and a half times round: the cursor is at 50
+        CHECK_MSG(mixer.IsPlaying(voice) && mixer.PositionOf(voice) == 50.0, "a loop has gone round and is at 50");
+        mixer.SetVoiceMode(voice, false, AudioGroups::Sfx, 128);
+        (void)oneBlock(mixer, 49);
+        CHECK_MSG(mixer.IsPlaying(voice), "turned off, it plays to the end of the clip: 49 frames in, one to go");
+        (void)oneBlock(mixer, 1);
+        CHECK_MSG(!mixer.IsPlaying(voice), "and the frame that renders the last one ends it");
+
+        AudioMixer atEnd(48000, 1);
+        const auto edge = atEnd.Add(clip, capVoice(1.0f, 128, true));
+        (void)oneBlock(atEnd, 100);   // a loop's cursor sits AT the end until the top of the next frame wraps it
+        CHECK_MSG(atEnd.PositionOf(edge) == 100.0, "a loop that has just rendered its last frame has its cursor on the end");
+        atEnd.SetVoiceMode(edge, false, AudioGroups::Sfx, 128);
+        const std::vector<float> after = oneBlock(atEnd, 4);
+        CHECK_MSG(!atEnd.IsPlaying(edge) && after[0] == 0.0f, "turned off there it is over, and plays no second pass");
+
+        AudioMixer once(48000, 1);
+        const auto shot = once.Add(clip, capVoice(1.0f, 128, false));
+        (void)oneBlock(once, 60);
+        once.SetVoiceMode(shot, true, AudioGroups::Sfx, 128);
+        (void)oneBlock(once, 500);
+        CHECK_MSG(once.IsPlaying(shot), "a one-shot turned into a loop goes round and never ends");
+    }
+
+    // ---- what the cap sees: a voice moved into a muted group no longer holds a slot ----
+    {
+        const AudioClip clip = levelClip(12000, 100000);
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.0f);
+        mixer.SetMaxVoices(1);
+        const auto first = mixer.Add(clip, capVoice(1.0f, 200, true));
+        const auto second = mixer.Add(clip, capVoice(1.0f, 100, true));   // held silent by the cap
+        CHECK_EQ(mixer.Stats().virtualVoices, 1u);
+        (void)oneBlock(mixer, 8);
+        mixer.SetVoiceMode(first, true, AudioGroups::Music, 200);
+        (void)oneBlock(mixer, 300);
+        CHECK_MSG(mixer.IsPlaying(first) && mixer.IsPlaying(second), "both go on");
+        const std::vector<float> out = oneBlock(mixer, 4);
+        CHECK_MSG(std::fabs(out[0] - levelOf(12000)) < 1e-6f, "the first is muted by its new group and the held loop has the slot: one voice is heard, at its own level");
+    }
+}
+
 // THE CLIP'S LIFETIME (S10 review). A voice the cap took the place of keeps reading its clip for 128 frames while it fades,
 // with nobody holding its id: the engine's clip-lifetime calls (StopVoicesUsing, UnloadClip, AddClip over a name) ask the
 // mixer about it through these two, because the clip's buffer is what they are about to free or replace.
@@ -1808,9 +1956,10 @@ static void runTests() {
     testASlotAFreeingCallMakesIsGivenAtOnce();
     testAStolenOneShotLeavesTheMixerAfterItsFade();
     testTheMixerSaysWhichVoicesStillReadAClipAndDropsTheFadingOnes();
+    testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce();
     testAnInvalidOrEmptyClipIsRefusedAndSaysSo();
 }
 
-// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (553: S10's mutation pass and the review's
-// clip-lifetime case included), so a case that stops running is seen.
-TEST_MAIN("test_mixer", 553)
+// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (573: S10's mutation pass and the review's
+// clip-lifetime and live-mode cases included), so a case that stops running is seen.
+TEST_MAIN("test_mixer", 573)

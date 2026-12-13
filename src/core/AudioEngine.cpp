@@ -913,6 +913,22 @@ void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, f
     m_mixer->SetParameters(voice, volume, pitch, pan);
 }
 
+void AudioEngine::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority) {
+    if (!m_available) return;
+    // A voice the engine does not hold (stopped, reaped, taken by the cap, or never started) is nothing to edit; the
+    // mixer would say the same, but this is also where "nothing changed" is known without taking its lock.
+    const auto it = m_voicePaths.find(voice);
+    if (it == m_voicePaths.end()) return;
+    VoiceRecord& record = it->second;
+    // A slot that does not exist is not a request to move: the voice stays where it is, as the mixer does.
+    const uint8_t newGroup = group < AudioGroups::kSlots ? group : record.group;
+    if (record.loop == loop && record.group == newGroup && record.priority == priority) return;
+    m_mixer->SetVoiceMode(voice, loop, newGroup, priority);
+    record.loop = loop;
+    record.group = newGroup;
+    record.priority = priority;
+}
+
 bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
     if (!m_available) return false;
     return m_mixer->IsPlaying(voice);
@@ -936,7 +952,11 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayP
     if (m_mixer) {
         for (const VoiceId taken : m_mixer->TakeStolen()) m_voicePaths.erase(taken);
     }
-    if (id != kInvalidVoice) m_voicePaths.emplace(id, path);
+    if (id != kInvalidVoice) {
+        // What the mixer made of the request: a group that is not one of the sixteen slots is Sfx (AudioMixer::Add).
+        m_voicePaths.emplace(id, VoiceRecord{path, params.loop, params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx,
+                                             params.priority});
+    }
     return id;
 }
 
@@ -1025,13 +1045,13 @@ std::size_t AudioEngine::ReapFinishedVoices() {
 
 const std::string& AudioEngine::PathOf(VoiceId voice) const {
     const auto it = m_voicePaths.find(voice);
-    return it == m_voicePaths.end() ? m_noPath : it->second;
+    return it == m_voicePaths.end() ? m_noPath : it->second.path;
 }
 
 std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string& path) {
     std::vector<VoiceId> stopped;
-    for (const auto& [voice, playing] : m_voicePaths) {
-        if (playing == path) stopped.push_back(voice);
+    for (const auto& [voice, record] : m_voicePaths) {
+        if (record.path == path) stopped.push_back(voice);
     }
     // Collected first: Stop erases from the map being read.
     for (const VoiceId voice : stopped) Stop(voice);

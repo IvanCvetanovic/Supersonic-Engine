@@ -638,6 +638,98 @@ static void testAClipUnderAFadingVoiceIsNotReplaced() {
     CHECK_MSG(plain.AddClip("generated:short", toneClip(70)) != nullptr, "and does not once it is stopped");
 }
 
+// The sum of the absolute values of the next `frames` frames of a headless engine: what a group that is muted makes zero.
+static double heard(AudioEngine& engine, size_t frames) {
+    std::vector<float> out(frames * 2, 0.0f);
+    engine.PumpHeadless(frames, out.data());
+    double total = 0.0;
+    for (const float sample : out) total += std::fabs(sample);
+    return total;
+}
+
+static void testALiveVoiceTakesANewGroupLoopAndPriorityFromTheEngine() {
+    // The loop flag, group and priority were fixed by Play, and a component edited while its voice played changed none of them
+    // until the voice was restarted.
+    {   // the group: a voice moved into a muted group is silent once the crossfade is over, and one that was not moved is not
+        AudioEngine moved(headlessEngine(8000));
+        AudioEngine kept(headlessEngine(8000));
+        for (AudioEngine* engine : {&moved, &kept}) {
+            engine->AddClip("generated:tone", toneClip(100));
+            engine->SetGroupGain(AudioGroups::Music, 0.0f);
+        }
+        const auto a = moved.Play("generated:tone", true, 1.0f, 1.0f);
+        const auto b = kept.Play("generated:tone", true, 1.0f, 1.0f);
+        CHECK_MSG(heard(moved, 64) > 0.0 && heard(kept, 64) > 0.0, "both are heard in Sfx");
+        moved.SetVoiceMode(a, true, AudioGroups::Music, 192);
+        kept.SetVoiceMode(b, true, AudioGroups::Sfx, 192);   // naming what it already has
+        const double during = heard(moved, 64);
+        CHECK_MSG(during > 0.0, "the first half of the crossfade is still heard: it fades, it is not cut");
+        heard(moved, 200);
+        CHECK_MSG(heard(moved, 100) == 0.0, "and once it is over the voice is in the muted group");
+        heard(kept, 264);
+        CHECK_MSG(heard(kept, 100) > 0.0, "a voice that was told the group it is in is untouched");
+        CHECK_MSG(moved.IsVoicePlaying(a), "the moved voice plays on, silent");
+
+        // A group that is not one of the sixteen slots is not a request to move.
+        moved.SetVoiceMode(a, true, AudioGroups::Sfx, 192);
+        heard(moved, 200);
+        CHECK_MSG(heard(moved, 100) > 0.0, "brought back to Sfx it is heard again");
+        moved.SetVoiceMode(a, true, 99, 192);
+        heard(moved, 200);
+        CHECK_MSG(heard(moved, 100) > 0.0, "slot 99 does not exist: the voice stays in Sfx");
+    }
+    {   // the loop flag, both ways and back: what the engine remembers must follow what it was told
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        const auto voice = engine.Play("generated:tone", true, 1.0f, 1.0f);
+        engine.PumpHeadless(250);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a loop has been round the clip twice");
+        engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 192);
+        engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 192);   // changed again in the same frame: the last word counts
+        engine.PumpHeadless(400);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a loop turned off and on again is still a loop");
+        engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 192);
+        engine.PumpHeadless(100);
+        CHECK_MSG(!engine.IsVoicePlaying(voice), "turned off it ends at the end of the clip");
+    }
+    {   // the priority: what the cap ranks the voice by from now on
+        const auto newcomerStarts = [](bool raise) {
+            AudioEngine engine(headlessEngine(8000));
+            engine.AddClip("generated:tone", toneClip(4000));
+            engine.SetMaxVoices(1);
+            AudioPlayParams low;
+            low.priority = 100;
+            const auto old = engine.Play("generated:tone", low);
+            engine.PumpHeadless(10);
+            if (raise) engine.SetVoiceMode(old, false, AudioGroups::Sfx, 220);
+            AudioPlayParams mid;
+            mid.priority = 150;
+            return engine.Play("generated:tone", mid) != AudioEngine::kInvalidVoice;
+        };
+        CHECK_MSG(newcomerStarts(false), "control: a priority-150 newcomer takes the place of a priority-100 one-shot");
+        CHECK_MSG(!newcomerStarts(true), "after the voice is raised to 220 the newcomer is refused");
+    }
+    {   // a voice the engine does not hold is nothing: stopped, reaped, taken by the cap, never started, or not an id at all
+        StolenVoiceFixture f;
+        const AudioStats before = f.engine.GetStats();
+        f.engine.SetVoiceMode(f.victim, false, AudioGroups::Ui, 255);   // the cap took it: it is fading and has no owner
+        f.engine.SetVoiceMode(AudioEngine::kInvalidVoice, true, AudioGroups::Ui, 1);
+        f.engine.SetVoiceMode(123456, true, AudioGroups::Ui, 1);
+        const AudioStats after = f.engine.GetStats();
+        CHECK_MSG(after.voices == before.voices && after.fading == before.fading && after.stolen == before.stolen,
+                  "nothing changed in the mixer");
+        CHECK_MSG(f.engine.IsVoicePlaying(f.taker), "and the voice that took its place is not disturbed");
+
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(20));
+        const auto once = engine.Play("generated:tone", false, 1.0f, 1.0f);
+        engine.PumpHeadless(40);
+        engine.Stop(once);
+        engine.SetVoiceMode(once, true, AudioGroups::Sfx, 128);
+        CHECK_MSG(!engine.IsVoicePlaying(once), "a voice that was stopped is not brought back by a flag");
+    }
+}
+
 static void testAClipWithNoBitDepthIsRefusedRatherThanSilent() {
     // It used to be accepted, cached, and then silent: the backend computes its
     // block alignment as channels * (bitsPerSample / 8), gets zero, and
@@ -2236,6 +2328,7 @@ static void runTests() {
     testStoppingTheVoicesOfAClipEndsTheFadeOfAVoiceTheCapTook();
     testUnloadingAClipEndsTheFadeOfAVoiceTheCapTook();
     testAClipUnderAFadingVoiceIsNotReplaced();
+    testALiveVoiceTakesANewGroupLoopAndPriorityFromTheEngine();
     testAVoiceIsFoundByWhatItPlaysNotByWhatItsSourceNamesNow();
     testALoopingSourceFollowsAChangedSoundFile();
 
@@ -2359,6 +2452,11 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
 // Raised from 269 to 291 with the review's three clip-lifetime cases (a voice the cap took the place of is ended by
 // StopVoicesUsing and UnloadClip and holds its clip against AddClip): 22 checks, none near a device.
 //
+// Raised from 291 to 355 with the review's live-mode case (an edit to a playing voice's group, loop flag and priority reaches
+// it through the engine) and so that the floor is the count this executable prints on a machine with no sound card: 355, 148
+// before the MP3 group and 207 in it. The 291 was the 269 plus the 22 of the clip-lifetime cases, and the suite printed
+// 318 then, so a case that stopped running would have been seen only past 27 checks.
+//
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
 // runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
@@ -2385,5 +2483,5 @@ int main(int argc, char** argv) {
     const int before = ::test::g_checks;
     runMp3Tests();
     std::printf("  %d checks before the MP3 group, %d in it\n", before, ::test::g_checks - before);
-    return ::test::summary("test_audio", 291);
+    return ::test::summary("test_audio", 355);
 }

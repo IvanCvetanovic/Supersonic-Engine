@@ -342,6 +342,10 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
             continue;
         }
 
+        // The loop flag, group and priority are fixed when a voice starts, and a component can be edited while it plays: the
+        // voice is told every frame, and the engine passes it on only when one of the three has changed.
+        const uint8_t group = audio.GroupByName(source.group);
+        audio.SetVoiceMode(source.voice, source.loop, group == AudioGroups::Invalid ? AudioGroups::Sfx : group, source.priority);
         audio.SetVoiceParameters(source.voice, volume, source.pitch, pan);
     }
 

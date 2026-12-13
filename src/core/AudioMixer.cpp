@@ -366,6 +366,26 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
     rebalance();
 }
 
+void AudioMixer::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    // A voice that has finished is not brought back by a flag, and one the cap took the place of is not there.
+    if (!v || v->finished) return;
+    v->loop = loop;
+    v->priority = priority;
+    if (group < AudioGroups::kSlots && group != v->group) {
+        // A voice that has been heard crossfades; one that has not has nothing to be continuous with. A change inside a fade
+        // starts from the group the first change was going to.
+        if (v->mixed) {
+            v->fromGroup = v->group;
+            v->swap = Ramp{0.0f, 1.0f, 0u};
+        }
+        v->group = group;
+    }
+    // The ranking changed, and so may what the voice's group makes of its gain: a slot may have been freed or taken.
+    rebalance();
+}
+
 bool AudioMixer::IsPlaying(VoiceId voice) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     const Voice* v = find(voice);
@@ -420,7 +440,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     // zero: it is not sampled, but the cursor still moves as far as it would have, frame by frame.
     const Ramp& master = m_groups[AudioGroups::Master];
     const Ramp& own = m_groups[voice.group];
-    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled());
+    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled();
     const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
     const bool silent = groupsSettled && voiceSettled &&
                         (voice.cap.to == 0.0f || voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
@@ -429,7 +449,12 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
 
     for (size_t frame = 0; frame < frames; ++frame) {
         if (voice.cursor >= sourceEnd) {
-            // Only a loop gets here: a one-shot is marked finished below, in the frame that carries it past the end.
+            // Only a loop gets here, or a loop that was turned off after it rendered its last frame (SetVoiceMode): a
+            // one-shot is marked finished below, in the frame that carries it past the end.
+            if (!voice.loop) {
+                voice.finished = true;
+                break;
+            }
             // Wrap by the length rather than resetting to zero, so a loop does not lose the fractional remainder and
             // drift out of time over a long session.
             voice.cursor = std::fmod(voice.cursor, sourceEnd);
@@ -440,9 +465,17 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             const float left = voice.left.now();
             const float right = voice.right.now();
             // Times the cap's own ramp, which is exactly 1.0f for a voice the cap has never touched.
-            const float gain = (groupsSettled ? groupGain
-                                              : chainAt(voice.group, static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames)))) *
-                               voice.cap.now();
+            float chain = groupGain;
+            if (!groupsSettled) {
+                const auto p = static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames));
+                chain = chainAt(voice.group, p);
+                // Crossfading out of another group: from its gain to this one's, by the voice's own ramp.
+                if (!voice.swap.settled()) {
+                    const float from = chainAt(voice.fromGroup, p);
+                    chain = from + (chain - from) * voice.swap.now();
+                }
+            }
+            const float gain = chain * voice.cap.now();
 
             for (uint16_t channel = 0; channel < channels; ++channel) {
                 const float sample = sampleInterpolated(clip, voice.cursor, channel);
@@ -455,6 +488,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             voice.left.advance(1);
             voice.right.advance(1);
             voice.cap.advance(1);
+            voice.swap.advance(1);
         }
 
         voice.cursor += voice.step;

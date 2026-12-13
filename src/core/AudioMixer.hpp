@@ -101,6 +101,16 @@ public:
     // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
 
+    // What Add fixed and a component can edit while its voice plays (S10 review): the loop flag, the group and the priority.
+    // Loop and priority apply at once and are not heard: a loop turned off ends at the end of the clip (even if its cursor is
+    // already past it), one turned on never ends, and the priority is what the cap ranks the voice by from now on. A group change
+    // is heard, so for a voice that has been mixed it is a crossfade from the old group's gain to the new one's over
+    // kRampFrames frames, indexed by the frame like every ramp; a voice nobody has heard takes it at once. A group outside the
+    // sixteen slots, a group the voice is already in, and an id that is not in the mixer, change nothing. A second change of
+    // group inside the fade starts a new fade from the group the first was going to (the part of the first fade that had not
+    // happened is not heard).
+    void SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority);
+
     // False once a non-looping voice has rendered its last frame, and for an id that is not in the mixer.
     // What AudioSystem uses to notice a one-shot has finished (it was XAudio2's BuffersQueued check on the old Windows path).
     bool IsPlaying(VoiceId voice) const;
@@ -177,6 +187,10 @@ private:
         uint8_t priority{128};
         bool loop{false};
         bool finished{false};
+        // A change of group while the voice plays (SetVoiceMode): the group it was in and how far along the crossfade from it to
+        // `group` has got. 1.0 and settled is the voice that never changed group, and then `fromGroup` is not read.
+        uint8_t fromGroup{AudioGroups::Sfx};
+        Ramp swap{1.0f, 1.0f, kRampFrames};
         // Whether a frame of this voice has been rendered: until then its parameters apply at once.
         bool mixed{false};
 
