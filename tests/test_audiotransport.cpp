@@ -7,17 +7,33 @@
 // is exactly as long as the test says and a run is the same on every machine.
 
 #include "TestHarness.hpp"
+#include "core/AudioClipInfo.hpp"
 #include "core/AudioEngine.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
+#include "core/EngineLayer.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/Log.hpp"
+#include "core/PlayMode.hpp"
+#include "core/RecordingSession.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
+#include "core/TimeControl.hpp"
+#include "core/TimeTravelDebugger.hpp"
 
 #include <entt/entt.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1351,6 +1367,1209 @@ void testTheSimulationsPauseReachesTheVoicesOfSourcesAndALoopsPositionStandsStil
     CHECK(engine.VoicePositionSeconds(effectVoice) > 2000.0 / 48000.0 + 1440.0 / 48000.0 - 1e-9);
 }
 
+// ---- THE AUDIO LEDGER (S11, stage 3) ---------------------------------------------------------------------------------
+//
+// A tick of 1/64 s is exact in a float and in a double, and at 48 kHz it is 750 frames, so every number below is an integer and a
+// finish tick is the quotient. The expectations that are not integers are computed here by the same double recurrence the ledger
+// is specified to use, written out again in this file.
+
+constexpr float kTick = 0.015625f;
+
+// What a tick of the ledger consumes of a clip at `rate`, at `pitch`: the recurrence, in this file's own arithmetic.
+int recurrenceFinishTick(double frames, double rate, double pitch) {
+    double elapsed = 0.0;
+    for (int tick = 1; tick < 1000000; ++tick) {
+        elapsed += rate * pitch * static_cast<double>(kTick);
+        if (elapsed >= frames) return tick;
+    }
+    return -1;
+}
+
+void rememberClip(const std::string& name, uint64_t frames, uint32_t rate = 48000) {
+    AudioClipInfo::Remember(name, AudioClipInfo::Info{frames, rate, 1});
+}
+
+// A registry with a ledger in it, and the ticks to run it.
+struct LedgerWorld {
+    entt::registry registry;
+    AudioLedger& ledger() { return AudioLedger::For(registry); }
+    void tick(int count = 1) {
+        for (int i = 0; i < count; ++i) AudioLedger::Tick(registry, kTick);
+    }
+    // Ticks until the handle reads finished, and says which tick that was (0 if it never did within `limit`).
+    int ticksToFinish(AudioHandle handle, int limit = 100000) {
+        for (int t = 1; t <= limit; ++t) {
+            tick();
+            if (ledger().WasFinished(handle)) return t;
+        }
+        return 0;
+    }
+};
+
+namespace fs = std::filesystem;
+
+fs::path scratchDir() {
+    const fs::path dir = fs::temp_directory_path() / "supersonic-s11-ledger-tests";
+    std::error_code ignored;
+    fs::create_directories(dir, ignored);
+    return dir;
+}
+
+// A 16-bit PCM WAV file of `clip` (mono or stereo), for the paths a clip can come from.
+bool writeWavFile(const fs::path& path, const AudioClip& clip) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    const auto put32 = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+    const auto put16 = [&](uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+    out.write("RIFF", 4);
+    put32(static_cast<uint32_t>(36 + clip.pcm.size()));
+    out.write("WAVEfmt ", 8);
+    put32(16);
+    put16(1);
+    put16(static_cast<uint16_t>(clip.channels));
+    put32(clip.sampleRate);
+    put32(clip.sampleRate * clip.channels * 2);
+    put16(static_cast<uint16_t>(clip.channels * 2));
+    put16(16);
+    out.write("data", 4);
+    put32(static_cast<uint32_t>(clip.pcm.size()));
+    out.write(reinterpret_cast<const char*>(clip.pcm.data()), static_cast<std::streamsize>(clip.pcm.size()));
+    return static_cast<bool>(out);
+}
+
+void testTheClipInfoServiceKnowsWhatItIsToldForgetsAndCachesAFailure() {
+    AudioClipInfo::Clear();
+    AudioClipInfo::Info info{7, 7, 7};
+    CHECK(!AudioClipInfo::Get("generated:nobody-told-me", info));
+    CHECK_EQ(info.frames, uint64_t{0});
+    CHECK_EQ(info.sampleRate, 0u);
+    CHECK_EQ(info.channels, uint16_t{0});
+
+    AudioClipInfo::Remember("generated:told", AudioClipInfo::Info{1234, 44100, 2});
+    CHECK(AudioClipInfo::Get("generated:told", info));
+    CHECK_EQ(info.frames, uint64_t{1234});
+    CHECK_EQ(info.sampleRate, 44100u);
+    CHECK_EQ(info.channels, uint16_t{2});
+
+    // What it is told again replaces what it knew; a clip of no frames is a clip that could not be read, and says zeros.
+    AudioClipInfo::Remember("generated:told", AudioClipInfo::Info{99, 22050, 1});
+    CHECK(AudioClipInfo::Get("generated:told", info));
+    CHECK_EQ(info.frames, uint64_t{99});
+    CHECK_EQ(info.sampleRate, 22050u);
+    AudioClipInfo::Remember("generated:told", AudioClipInfo::Info{0, 22050, 1});
+    CHECK(!AudioClipInfo::Get("generated:told", info));
+    CHECK_EQ(info.frames, uint64_t{0});
+    CHECK_EQ(info.sampleRate, 0u);   // zeros, not what it was told: the ledger reads it as one thing
+    AudioClipInfo::Remember("generated:told", AudioClipInfo::Info{50, 48000, 1});
+    AudioClipInfo::Forget("generated:told");
+    CHECK(!AudioClipInfo::Get("generated:told", info));   // forgotten: it is a name and not a file, so there is nothing to find
+
+    // A failure is cached: a file that appears later is not looked at until the name is forgotten.
+    const fs::path late = scratchDir() / "late.wav";
+    std::error_code ignored;
+    fs::remove(late, ignored);
+    CHECK(!AudioClipInfo::Get(late.string(), info));
+    CHECK(writeWavFile(late, sawClip(2400)));
+    CHECK(!AudioClipInfo::Get(late.string(), info));
+    AudioClipInfo::Forget(late.string());
+    CHECK(AudioClipInfo::Get(late.string(), info));
+    CHECK_EQ(info.frames, uint64_t{2400});
+    CHECK_EQ(info.sampleRate, 48000u);
+    CHECK_EQ(info.channels, uint16_t{1});
+    // And a success is kept: the file can go, and the answer stays.
+    fs::remove(late, ignored);
+    CHECK(AudioClipInfo::Get(late.string(), info));
+    CHECK_EQ(info.frames, uint64_t{2400});
+
+    // Clear drops everything, successes and failures.
+    AudioClipInfo::Clear();
+    CHECK(!AudioClipInfo::Get(late.string(), info));
+}
+
+void testTheEngineTeachesAndForgetsTheLengthOfWhatItHolds() {
+    AudioClipInfo::Clear();
+    AudioEngine engine(headlessOptions());
+    AudioClipInfo::Info info;
+    engine.AddClip("generated:added", sawClip(1234, 44100));
+    CHECK(AudioClipInfo::Get("generated:added", info));
+    CHECK_EQ(info.frames, uint64_t{1234});
+    CHECK_EQ(info.sampleRate, 44100u);
+    CHECK_EQ(info.channels, uint16_t{1});
+    engine.AddClip("generated:added", sawClip(2000));   // replaced
+    CHECK(AudioClipInfo::Get("generated:added", info));
+    CHECK_EQ(info.frames, uint64_t{2000});
+    CHECK_EQ(info.sampleRate, 48000u);
+
+    // A clip the engine decoded from a file is remembered too, so the file may go and the answer stays.
+    const fs::path file = scratchDir() / "loaded.wav";
+    CHECK(writeWavFile(file, sawClip(3100)));
+    CHECK(engine.LoadClip(file.string()) != nullptr);
+    std::error_code ignored;
+    fs::remove(file, ignored);
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(info.frames, uint64_t{3100});
+
+    // Unloading forgets: the name is now only a path, and the path is gone.
+    CHECK(engine.UnloadClip(file.string()));
+    CHECK(!AudioClipInfo::Get(file.string(), info));
+
+    // ReloadClip forgets even a name the engine never held (a ledger voice can have asked for it first).
+    entt::registry registry;
+    AudioClipInfo::Remember("generated:only-told", AudioClipInfo::Info{10, 48000, 1});
+    CHECK(AudioClipInfo::Get("generated:only-told", info));
+    AudioSystem::ReloadClip(registry, engine, "generated:only-told");
+    CHECK(!AudioClipInfo::Get("generated:only-told", info));
+    AudioSystem::ReloadClip(registry, engine, "generated:added");
+    CHECK(!AudioClipInfo::Get("generated:added", info));
+}
+
+void testHandlesAreACounterFromOneAndHandleZeroOrAnUnknownOneIsInert() {
+    rememberClip("generated:len", 3000);
+    LedgerWorld w;
+    AudioLedger& ledger = w.ledger();
+    CHECK_EQ(ledger.NextHandle(), 1u);
+    CHECK_EQ(ledger.EntryCount(), size_t{0});
+    const AudioHandle a = ledger.Play("generated:len", AudioPlayParams{});
+    const AudioHandle b = ledger.Play("generated:len", AudioPlayParams{});
+    CHECK_EQ(a, 1u);
+    CHECK_EQ(b, 2u);
+    CHECK_EQ(ledger.NextHandle(), 3u);
+
+    // Handle 0 and a handle nobody was given are nothing: they answer no and change not one bit of state.
+    const uint64_t before = StateHash::Compute(w.registry);
+    for (const AudioHandle h : {AudioHandle{0}, AudioHandle{999}}) {
+        ledger.Stop(h, 1.0f);
+        ledger.Stop(h, 0.0f);
+        ledger.SetVolume(h, 0.1f, 0.0f);
+        ledger.SetVolume(h, 0.1f, 1.0f);
+        ledger.SetPitch(h, 2.0f);
+        ledger.Pause(h, true);
+        ledger.Seek(h, 1.0f);
+        CHECK(!ledger.IsPlaying(h));
+        CHECK(!ledger.WasFinished(h));
+        CHECK_EQ(ledger.ElapsedFrames(h), -1.0);
+        CHECK_EQ(ledger.VolumeOf(h), -1.0f);
+    }
+    CHECK_EQ(StateHash::Compute(w.registry), before);
+
+    AudioLedger::Reset(w.registry);
+    CHECK_EQ(ledger.NextHandle(), 1u);
+    CHECK_EQ(ledger.EntryCount(), size_t{0});
+    CHECK(!ledger.IsPlaying(a));   // a handle from before the reset is nobody's
+    CHECK_EQ(ledger.Play("generated:len", AudioPlayParams{}), 1u);
+}
+
+void testTheFinishTickIsTheRecurrenceAndWasFinishedIsOneTick() {
+    struct Case { uint64_t frames; uint32_t rate; float pitch; };
+    const std::vector<Case> cases = {
+        {3000, 48000, 1.0f},      // an exact multiple of a tick's 750 frames: tick 4, from the closed form as well
+        {3001, 48000, 1.0f},      // one frame past it: tick 5
+        {2999, 48000, 1.0f},      // one frame short: tick 4
+        {3000, 44100, 1.0f},      // another rate: 689.0625 frames a tick
+        {3000, 48000, 2.0f},
+        {3000, 48000, 0.25f},     // clamped to 0.5
+        {3000, 48000, 4.0f},      // clamped to 2
+        {3000, 48000, kNaN},      // a NaN is 1
+        {100000, 22050, 1.5f},
+        {1, 48000, 1.0f},         // a clip shorter than a tick
+    };
+    for (const Case& c : cases) {
+        rememberClip("generated:case", c.frames, c.rate);
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.pitch = c.pitch;
+        const AudioHandle h = w.ledger().Play("generated:case", params);
+        const double pitch = std::isnan(c.pitch) ? 1.0 : std::clamp(static_cast<double>(c.pitch), 0.5, 2.0);
+        const int expected = recurrenceFinishTick(static_cast<double>(c.frames), c.rate, pitch);
+        CHECK(expected > 0);
+        // Playing at every tick before it, and finished at it: the edge.
+        bool playingBefore = true;
+        for (int t = 1; t < expected; ++t) {
+            w.tick();
+            playingBefore = playingBefore && w.ledger().IsPlaying(h) && !w.ledger().WasFinished(h);
+        }
+        CHECK(playingBefore);
+        w.tick();
+        CHECK(!w.ledger().IsPlaying(h));
+        CHECK(w.ledger().WasFinished(h));
+        w.tick();
+        CHECK(!w.ledger().IsPlaying(h));
+        CHECK(!w.ledger().WasFinished(h));   // one tick, and then it is gone
+        CHECK_EQ(w.ledger().EntryCount(), size_t{0});   // retired
+    }
+    // The closed form where a boundary falls: 3000 frames at 750 a tick is tick 4, and the double recurrence says so too.
+    CHECK_EQ(recurrenceFinishTick(3000.0, 48000.0, 1.0), 4);
+    CHECK_EQ(recurrenceFinishTick(3001.0, 48000.0, 1.0), 5);
+}
+
+void testPauseSeekPitchAndDelayMoveTheFinishTickByTheirOwnTerms() {
+    rememberClip("generated:long", 3000);
+
+    // A pause of k ticks delays the end by k, and holds every number it has.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:long", AudioPlayParams{});
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 750.0);
+        w.ledger().Pause(h, true);
+        w.tick();
+        const uint64_t paused = StateHash::Compute(w.registry);
+        w.tick(2);
+        CHECK_EQ(StateHash::Compute(w.registry), paused);   // nothing moved in three paused ticks
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 750.0);
+        CHECK(w.ledger().IsPlaying(h));
+        w.ledger().Pause(h, true);   // again: a call made every tick changes nothing
+        CHECK_EQ(StateHash::Compute(w.registry), paused);
+        w.ledger().Pause(h, false);
+        CHECK_EQ(w.ticksToFinish(h), 3);   // 1500, 2250, 3000
+    }
+    // A pitch changed in the middle: 750 at 1, then 1500 a tick.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:long", AudioPlayParams{});
+        w.tick();
+        w.ledger().SetPitch(h, 2.0f);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 2250.0);
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick();   // 3750 >= 3000
+        CHECK(w.ledger().WasFinished(h));
+        w.ledger().SetPitch(h, 0.5f);   // a finished sound is not changed
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 3750.0);
+    }
+    // Seek: in the clip's own seconds, clamped, a NaN ignored, the end of a one-shot is its end.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:long", AudioPlayParams{});
+        w.ledger().Seek(h, 0.03125f);
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 1500.0);
+        w.ledger().Seek(h, kNaN);
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 1500.0);
+        w.ledger().Seek(h, -3.0f);
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 0.0);
+        w.ledger().Seek(h, 100.0f);
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 3000.0);   // clamped into the clip
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));   // a one-shot at its end is over at the next tick, even while paused
+    }
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:long", AudioPlayParams{});
+        w.ledger().Pause(h, true);
+        w.ledger().Seek(h, 100.0f);
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+    }
+    // A loop that is sought to its end wraps at the next tick, and never finishes.
+    {
+        LedgerWorld w;
+        AudioPlayParams loop;
+        loop.loop = true;
+        const AudioHandle h = w.ledger().Play("generated:long", loop);
+        w.ledger().Seek(h, 100.0f);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 750.0);   // 3000 + 750 - 3000
+        w.tick(5000);
+        CHECK(w.ledger().IsPlaying(h));
+        CHECK(w.ledger().ElapsedFrames(h) >= 0.0 && w.ledger().ElapsedFrames(h) < 3000.0);
+        // 5001 ticks of 750 frames, wrapped by subtraction: the same number the recurrence gives.
+        double expected = 750.0;
+        for (int t = 0; t < 5000; ++t) {
+            expected += 750.0;
+            while (expected >= 3000.0) expected -= 3000.0;
+        }
+        CHECK_EQ(w.ledger().ElapsedFrames(h), expected);
+    }
+    // A start delay is waited out first, and what is left of its tick is what is heard: 1.5 ticks of delay.
+    {
+        LedgerWorld w;
+        AudioPlayParams delayed;
+        delayed.startDelaySeconds = 0.0234375f;
+        const AudioHandle h = w.ledger().Play("generated:long", delayed);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 0.0);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 375.0);
+        w.ledger().Pause(h, true);   // a paused sound waits for nothing
+        AudioPlayParams waiting;
+        waiting.startDelaySeconds = 0.03125f;
+        const AudioHandle g = w.ledger().Play("generated:long", waiting);
+        w.ledger().Pause(g, true);
+        w.tick(10);
+        CHECK_EQ(w.ledger().ElapsedFrames(g), 0.0);
+        w.ledger().Pause(g, false);
+        w.tick(2);
+        CHECK_EQ(w.ledger().ElapsedFrames(g), 0.0);   // its two ticks of delay, only now
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(g), 750.0);
+    }
+    // A NaN or negative delay is none; an offset enters the clip, clamped; one at the end is over at the first tick.
+    {
+        LedgerWorld w;
+        AudioPlayParams bad;
+        bad.startDelaySeconds = kNaN;
+        bad.startOffsetSeconds = -1.0f;
+        const AudioHandle h = w.ledger().Play("generated:long", bad);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 750.0);
+        AudioPlayParams offset;
+        offset.startOffsetSeconds = 0.03125f;
+        const AudioHandle g = w.ledger().Play("generated:long", offset);
+        CHECK_EQ(w.ledger().ElapsedFrames(g), 1500.0);   // at once, before any tick
+        CHECK_EQ(w.ticksToFinish(g), 2);
+        AudioPlayParams past;
+        past.startOffsetSeconds = 10.0f;
+        const AudioHandle k = w.ledger().Play("generated:long", past);
+        CHECK_EQ(w.ledger().ElapsedFrames(k), 3000.0);
+        CHECK_EQ(w.ticksToFinish(k), 1);
+        AudioPlayParams nan;
+        nan.startOffsetSeconds = kNaN;
+        CHECK_EQ(w.ledger().ElapsedFrames(w.ledger().Play("generated:long", nan)), 0.0);
+    }
+}
+
+void testStopFadesAndVolumeFadesAreCountedInTicks() {
+    rememberClip("generated:very-long", 1000000);
+    // A stop with a time ends at the tick its fade has run out: 0.0625 s is four ticks.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Stop(h, 0.0625f);
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick(3);
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+    }
+    // A stop with no time (zero, negative, NaN) ends at the next tick, and overrides a fade that was running; a second stop with a
+    // time does not start the first one again.
+    for (const float none : {0.0f, -2.0f, kNaN}) {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Stop(h, none);
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+    }
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Stop(h, 0.0625f);
+        w.tick(2);
+        w.ledger().Stop(h, 0.0625f);   // a second stop of a sound that is stopping changes nothing: it still ends at tick 4
+        w.tick();
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+    }
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Stop(h, 0.0625f);
+        w.tick(2);
+        w.ledger().Stop(h, 0.0f);   // no time is now
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+    }
+    // A stop with a time on a paused sound waits for the resume; one with no time does not.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Pause(h, true);
+        w.ledger().Stop(h, 0.03125f);
+        w.tick(5);
+        CHECK(w.ledger().IsPlaying(h));
+        w.ledger().Pause(h, false);
+        w.tick();
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+        const AudioHandle g = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Pause(g, true);
+        w.ledger().Stop(g, 0.0f);
+        w.tick();
+        CHECK(w.ledger().WasFinished(g));
+    }
+    // A stop that begins while the start delay is running is counted after it.
+    {
+        LedgerWorld w;
+        AudioPlayParams delayed;
+        delayed.startDelaySeconds = 0.0625f;
+        const AudioHandle h = w.ledger().Play("generated:very-long", delayed);
+        w.ledger().Stop(h, 0.03125f);
+        w.tick(5);   // 4 ticks of delay, then one of the stop's two
+        CHECK(w.ledger().IsPlaying(h));
+        w.tick();
+        CHECK(w.ledger().WasFinished(h));
+    }
+    // The clip can end before the stop's fade does: a short clip with a long stop is over when the clip is.
+    {
+        LedgerWorld w;
+        rememberClip("generated:short", 1500);
+        const AudioHandle h = w.ledger().Play("generated:short", AudioPlayParams{});
+        w.ledger().Stop(h, 10.0f);
+        CHECK_EQ(w.ticksToFinish(h), 2);
+    }
+
+    // A volume fade moves the volume a tick at a time, along the straight line, and lands exactly on its target.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        CHECK_EQ(w.ledger().VolumeOf(h), 1.0f);
+        w.ledger().SetVolume(h, 0.0f, 0.0625f);
+        CHECK_EQ(w.ledger().VolumeOf(h), 1.0f);   // a fade starts at the next tick
+        const float expected[] = {0.75f, 0.5f, 0.25f, 0.0f};
+        for (const float e : expected) {
+            w.ledger().SetVolume(h, 0.0f, 0.0625f);   // the same call every tick does not restart the fade
+            w.tick();
+            CHECK(closeTo(w.ledger().VolumeOf(h), e, 1e-7f));
+        }
+        w.tick(2);
+        CHECK_EQ(w.ledger().VolumeOf(h), 0.0f);
+    }
+    // A fade to another volume starts from where the first has got to; no time is a step; a NaN volume is silence and is clamped.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().SetVolume(h, 0.0f, 0.0625f);
+        w.tick(2);
+        CHECK(closeTo(w.ledger().VolumeOf(h), 0.5f, 1e-7f));
+        w.ledger().SetVolume(h, 1.0f, 0.0625f);   // from 0.5 to 1 over four ticks: 0.625 after the first
+        w.tick();
+        CHECK(closeTo(w.ledger().VolumeOf(h), 0.625f, 1e-7f));
+        w.ledger().SetVolume(h, 0.3f, 0.0f);
+        CHECK(closeTo(w.ledger().VolumeOf(h), 0.3f, 1e-7f));   // a step, and it ended the fade
+        w.tick(8);
+        CHECK(closeTo(w.ledger().VolumeOf(h), 0.3f, 1e-7f));
+        w.ledger().SetVolume(h, 7.0f, 0.0f);
+        CHECK_EQ(w.ledger().VolumeOf(h), 1.0f);
+        w.ledger().SetVolume(h, kNaN, 0.0f);
+        CHECK_EQ(w.ledger().VolumeOf(h), 0.0f);
+        w.ledger().SetVolume(h, 0.5f, kNaN);
+        CHECK_EQ(w.ledger().VolumeOf(h), 0.5f);
+    }
+    // A fade in: silent, then up to the volume over the time, counted from when the sound is heard (after its delay).
+    {
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.volume = 0.8f;
+        params.fadeInSeconds = 0.0625f;
+        params.startDelaySeconds = 0.03125f;
+        const AudioHandle h = w.ledger().Play("generated:very-long", params);
+        CHECK_EQ(w.ledger().VolumeOf(h), 0.0f);
+        w.tick(2);   // the delay
+        CHECK_EQ(w.ledger().VolumeOf(h), 0.0f);
+        w.tick();
+        CHECK(closeTo(w.ledger().VolumeOf(h), 0.2f, 1e-6f));
+        w.tick(3);
+        CHECK(closeTo(w.ledger().VolumeOf(h), 0.8f, 1e-7f));
+        AudioPlayParams silent;
+        silent.volume = 0.0f;
+        silent.fadeInSeconds = 1.0f;
+        CHECK_EQ(w.ledger().VolumeOf(w.ledger().Play("generated:very-long", silent)), 0.0f);
+    }
+    // A fade of a paused sound is held, and the volume of a sound that is stopping is not anybody's to change.
+    {
+        LedgerWorld w;
+        const AudioHandle h = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().SetVolume(h, 0.0f, 0.0625f);
+        w.ledger().Pause(h, true);
+        w.tick(6);
+        CHECK_EQ(w.ledger().VolumeOf(h), 1.0f);
+        const AudioHandle g = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Stop(g, 0.0625f);
+        w.ledger().SetVolume(g, 0.1f, 0.0f);
+        CHECK_EQ(w.ledger().VolumeOf(g), 1.0f);
+        const AudioHandle k = w.ledger().Play("generated:very-long", AudioPlayParams{});
+        w.ledger().Stop(k, 0.0f);
+        w.ledger().SetVolume(k, 0.1f, 0.0f);
+        CHECK_EQ(w.ledger().VolumeOf(k), 1.0f);
+    }
+}
+
+void testAFileThatCannotBeReadIsZeroFramesAndFinishesTheNextTick() {
+    AudioClipInfo::Clear();
+    LedgerWorld w;
+    AudioLedger& ledger = w.ledger();
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioHandle missing = ledger.Play("tests/there/is/no/such/file.wav", AudioPlayParams{});
+    const AudioHandle missingLoop = ledger.Play("tests/there/is/no/such/file.wav", loop);
+    CHECK_EQ(missing, 1u);   // a handle is minted all the same
+    CHECK_EQ(missingLoop, 2u);
+    CHECK(ledger.IsPlaying(missing));   // until the tick says otherwise
+    w.tick();
+    CHECK(!ledger.IsPlaying(missing));
+    CHECK(ledger.WasFinished(missing));
+    CHECK(ledger.WasFinished(missingLoop));   // even a loop: there is nothing to loop
+    w.tick();
+    CHECK(!ledger.WasFinished(missing));
+    CHECK_EQ(ledger.EntryCount(), size_t{0});
+
+    // A clip with no rate has no duration either; so has one that was told it has no frames.
+    AudioClipInfo::Remember("generated:norate", AudioClipInfo::Info{1000, 0, 1});
+    const AudioHandle noRate = ledger.Play("generated:norate", AudioPlayParams{});
+    w.tick();
+    CHECK(ledger.WasFinished(noRate));
+    AudioClipInfo::Remember("generated:noframes", AudioClipInfo::Info{0, 48000, 1});
+    const AudioHandle noFrames = ledger.Play("generated:noframes", AudioPlayParams{});
+    w.tick();
+    CHECK(ledger.WasFinished(noFrames));
+}
+
+void testTheCapIs256LiveEntriesWithOneWarning() {
+    rememberClip("generated:forever", 1000000000);
+    Log::Clear();
+    LedgerWorld w;
+    AudioLedger& ledger = w.ledger();
+    AudioPlayParams loop;
+    loop.loop = true;
+    bool counted = true;
+    for (uint32_t i = 1; i <= AudioLedger::kMaxEntries; ++i) counted = counted && ledger.Play("generated:forever", loop) == i;
+    CHECK(counted);
+    CHECK_EQ(ledger.EntryCount(), AudioLedger::kMaxEntries);
+    const auto warnings = [] {
+        size_t n = 0;
+        for (const auto& entry : Log::Snapshot()) {
+            if (entry.level == Log::Level::Warning && entry.category == "AudioLedger") ++n;
+        }
+        return n;
+    };
+    CHECK_EQ(warnings(), size_t{0});
+    CHECK_EQ(ledger.Play("generated:forever", loop), 0u);   // the 257th: nothing minted
+    CHECK_EQ(ledger.Play("generated:forever", loop), 0u);
+    CHECK_EQ(ledger.PlayAt("generated:forever", glm::vec3(0.0f), AudioPlayParams{}), 0u);
+    CHECK_EQ(ledger.NextHandle(), AudioLedger::kMaxEntries + 1u);
+    CHECK_EQ(warnings(), size_t{1});   // once, however many are refused
+    // A place is free when a sound ends (and its edge has been seen), and the handle that comes is the next number.
+    ledger.Stop(5, 0.0f);
+    w.tick(2);
+    CHECK_EQ(ledger.EntryCount(), AudioLedger::kMaxEntries - 1);
+    CHECK_EQ(ledger.Play("generated:forever", loop), AudioLedger::kMaxEntries + 1u);
+    // A reset starts the count of warnings again as it starts everything else.
+    AudioLedger::Reset(w.registry);
+    for (uint32_t i = 0; i <= AudioLedger::kMaxEntries; ++i) ledger.Play("generated:forever", loop);
+    CHECK_EQ(warnings(), size_t{2});
+}
+
+void testAnUnusedLedgerDoesNotMoveTheHash() {
+    rememberClip("generated:len", 3000);
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    const uint64_t none = StateHash::Compute(registry);
+
+    // Tick and Reset make nothing: a registry that never played through the ledger has none to fold.
+    AudioLedger::Tick(registry, kTick);
+    AudioLedger::Reset(registry);
+    CHECK(registry.ctx().find<AudioLedger>() == nullptr);
+    CHECK_EQ(StateHash::Compute(registry), none);
+
+    // An empty ledger, from For(), is the same number: nothing has been asked of it.
+    AudioLedger& ledger = AudioLedger::For(registry);
+    CHECK(registry.ctx().find<AudioLedger>() != nullptr);
+    CHECK_EQ(StateHash::Compute(registry), none);
+    // Commands that ask for nothing leave no trace: a group set to what it already is, a call about a sound nobody has.
+    ledger.SetGroupVolume(AudioGroups::Music, 1.0f, 0.0f);
+    ledger.Stop(3, 1.0f);
+    CHECK_EQ(StateHash::Compute(registry), none);
+
+    // A play differs; the reset puts it back exactly.
+    ledger.Play("generated:len", AudioPlayParams{});
+    const uint64_t played = StateHash::Compute(registry);
+    CHECK(played != none);
+    AudioLedger::Reset(registry);
+    CHECK_EQ(StateHash::Compute(registry), none);
+
+    // So does a group's volume, which is a thing the simulation set.
+    ledger.SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f);
+    CHECK(StateHash::Compute(registry) != none);
+    AudioLedger::Reset(registry);
+    CHECK_EQ(StateHash::Compute(registry), none);
+
+    // And a ledger whose sounds have all ended still has a counter that is past 1: it is state (the next handle).
+    const AudioHandle h = ledger.Play("generated:len", AudioPlayParams{});
+    ledger.Stop(h, 0.0f);
+    for (int i = 0; i < 3; ++i) AudioLedger::Tick(registry, kTick);
+    CHECK_EQ(ledger.EntryCount(), size_t{0});
+    CHECK(StateHash::Compute(registry) != none);
+
+    // No contributor was registered to get here: that would have moved every hash of every game.
+    CHECK_EQ(StateHash::ContributorCount(), size_t{0});
+}
+
+// Two ledgers that were asked the same things hash the same; two that were asked one thing differently do not, BEFORE either sound
+// has ended. `setup` does everything, ticks included.
+uint64_t hashAfter(const std::function<void(LedgerWorld&)>& setup) {
+    LedgerWorld w;
+    rememberClip("generated:hashed", 1000000);
+    setup(w);
+    return StateHash::Compute(w.registry);
+}
+
+void testTheHashSeesEveryTickWrittenFieldAndNothingOfTheEngine() {
+    AudioPlayParams base;
+    base.volume = 0.5f;
+    const auto play = [&](LedgerWorld& w, AudioPlayParams p = AudioPlayParams{}) { return w.ledger().Play("generated:hashed", p); };
+    const auto baseline = [&](LedgerWorld& w) {
+        const AudioHandle h = play(w, base);
+        w.tick(2);
+        return h;
+    };
+    const uint64_t reference = hashAfter([&](LedgerWorld& w) { baseline(w); });
+    CHECK_EQ(hashAfter([&](LedgerWorld& w) { baseline(w); }), reference);   // the same asks, the same number
+
+    struct Variant {
+        const char* what;
+        std::function<void(LedgerWorld&)> setup;
+    };
+    const std::vector<Variant> variants = {
+        {"one more tick of play", [&](LedgerWorld& w) { play(w, base); w.tick(3); }},
+        {"the clip", [&](LedgerWorld& w) { rememberClip("generated:other", 999999); w.ledger().Play("generated:other", base); w.tick(2); }},
+        {"the clip's rate", [&](LedgerWorld& w) { rememberClip("generated:rate", 1000000, 44100); w.ledger().Play("generated:rate", base); w.tick(2); }},
+        {"the loop flag", [&](LedgerWorld& w) { AudioPlayParams p = base; p.loop = true; play(w, p); w.tick(2); }},
+        {"the pitch it started at", [&](LedgerWorld& w) { AudioPlayParams p = base; p.pitch = 1.25f; play(w, p); w.tick(2); }},
+        {"a pitch that was set and set back", [&](LedgerWorld& w) { const AudioHandle h = play(w, base); w.tick(); w.ledger().SetPitch(h, 1.5f); w.tick(); w.ledger().SetPitch(h, 1.0f); }},
+        {"the volume it started at", [&](LedgerWorld& w) { AudioPlayParams p = base; p.volume = 0.75f; play(w, p); w.tick(2); }},
+        {"a volume that was set", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().SetVolume(h, 0.25f, 0.0f); }},
+        {"a seek", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().Seek(h, 0.01f); }},
+        {"a start offset", [&](LedgerWorld& w) { AudioPlayParams p = base; p.startOffsetSeconds = 0.01f; play(w, p); w.tick(2); }},
+        {"a start delay", [&](LedgerWorld& w) { AudioPlayParams p = base; p.startDelaySeconds = 0.5f; play(w, p); w.tick(2); }},
+        {"a fade in", [&](LedgerWorld& w) { AudioPlayParams p = base; p.fadeInSeconds = 1.0f; play(w, p); w.tick(2); }},
+        {"a fade's target", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().SetVolume(h, 0.1f, 1.0f); }},
+        {"another fade target", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().SetVolume(h, 0.2f, 1.0f); }},
+        {"a fade's length", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().SetVolume(h, 0.1f, 2.0f); }},
+        {"a stop with a fade", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().Stop(h, 5.0f); }},
+        {"a stop with a longer fade", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().Stop(h, 6.0f); }},
+        {"a stop with no fade", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().Stop(h, 0.0f); }},
+        {"a pause", [&](LedgerWorld& w) { const AudioHandle h = baseline(w); w.ledger().Pause(h, true); }},
+        {"a group", [&](LedgerWorld& w) { AudioPlayParams p = base; p.group = AudioGroups::Music; play(w, p); w.tick(2); }},
+        {"a position", [&](LedgerWorld& w) { w.ledger().PlayAt("generated:hashed", glm::vec3(1.0f, 2.0f, 3.0f), base); w.tick(2); }},
+        {"another position", [&](LedgerWorld& w) { w.ledger().PlayAt("generated:hashed", glm::vec3(1.0f, 2.0f, 4.0f), base); w.tick(2); }},
+        {"a second sound", [&](LedgerWorld& w) { baseline(w); play(w, base); }},
+        {"a group's volume", [&](LedgerWorld& w) { baseline(w); w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f); }},
+        {"a group's volume over a time", [&](LedgerWorld& w) { baseline(w); w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 2.0f); }},
+        {"another group's volume", [&](LedgerWorld& w) { baseline(w); w.ledger().SetGroupVolume(AudioGroups::Ui, 0.5f, 0.0f); }},
+    };
+    std::vector<uint64_t> seen{reference};
+    for (const Variant& v : variants) {
+        const uint64_t h = hashAfter(v.setup);
+        CHECK_MSG(h != reference, v.what);
+        // And no two of them are the same state either: a field that two different asks both left untouched would agree here.
+        const bool fresh = std::find(seen.begin(), seen.end(), h) == seen.end();
+        CHECK_MSG(fresh, v.what);
+        seen.push_back(h);
+    }
+
+    // Group volumes are a table: the order two commute is not state.
+    const uint64_t musicThenUi = hashAfter([&](LedgerWorld& w) {
+        w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f);
+        w.ledger().SetGroupVolume(AudioGroups::Ui, 0.25f, 0.0f);
+    });
+    const uint64_t uiThenMusic = hashAfter([&](LedgerWorld& w) {
+        w.ledger().SetGroupVolume(AudioGroups::Ui, 0.25f, 0.0f);
+        w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f);
+    });
+    CHECK_EQ(musicThenUi, uiThenMusic);
+
+    // NOTHING OF THE ENGINE is in it: the same asks with an engine attached and pumped in pieces of every size hash the same.
+    AudioClipInfo::Clear();
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:hashed", sawClip(1000000));
+    const uint64_t withEngine = [&] {
+        LedgerWorld w;
+        AudioSystem::Attach(w.registry, engine);
+        baseline(w);
+        AudioSystem::Update(w.registry, engine, kTick);
+        CHECK(!w.ledger().EngineVoices().empty());   // the engine half did make a voice
+        engine.PumpHeadless(777);
+        engine.PumpHeadless(13);
+        const uint64_t value = StateHash::Compute(w.registry);
+        AudioSystem::Detach(w.registry);
+        return value;
+    }();
+    CHECK_EQ(withEngine, reference);
+}
+
+// The engine voice a handle made, or kInvalidVoice (so that a ledger with no engine half is a failed check and not a crash).
+AudioEngine::VoiceId voiceOf(AudioLedger& ledger, AudioHandle handle) {
+    const auto& voices = ledger.EngineVoices();
+    const auto found = voices.find(handle);
+    return found == voices.end() ? AudioEngine::kInvalidVoice : found->second.voice;
+}
+
+// What a scripted run saw: the handles it was given, what each handle answered after every tick, and the hash after every tick.
+struct ScriptedRun {
+    std::vector<AudioHandle> handles;
+    std::vector<std::string> answers;
+    std::vector<uint64_t> hashes;
+    size_t mostVoices{0};
+};
+
+ScriptedRun runTheScript(int leg, const std::string& filePath) {
+    AudioClipInfo::Clear();
+    ScriptedRun run;
+    entt::registry registry;
+    std::unique_ptr<AudioEngine> engine;
+    if (leg == 0) {
+        rememberClip("generated:b", 1500);
+    } else {
+        engine = std::make_unique<AudioEngine>(headlessOptions());
+        engine->AddClip("generated:b", sawClip(1500));
+        AudioSystem::Attach(registry, *engine);
+    }
+    const std::string missing = "tests/there/is/no/such/file.wav";
+    AudioHandle a = 0, b = 0, c = 0, d = 0, e = 0;
+    for (int t = 0; t < 40; ++t) {
+        AudioLedger& ledger = AudioLedger::For(registry);
+        if (t == 0) {
+            AudioPlayParams half;
+            half.volume = 0.5f;
+            AudioPlayParams loop;
+            loop.loop = true;
+            a = ledger.Play(filePath, half);
+            b = ledger.Play("generated:b", loop);
+            c = ledger.Play(missing, AudioPlayParams{});
+            d = ledger.PlayAt("generated:b", glm::vec3(3.0f, 0.0f, 0.0f), AudioPlayParams{});
+        }
+        if (t == 2) ledger.SetPitch(a, 2.0f);
+        if (t == 3) ledger.Pause(b, true);
+        if (t == 5) {
+            ledger.Pause(b, false);
+            ledger.SetVolume(b, 0.2f, 0.0625f);
+        }
+        if (t == 7) ledger.Seek(b, 0.01f);
+        if (t == 9) ledger.Stop(b, 0.03125f);
+        if (t == 10) e = ledger.Play(filePath, AudioPlayParams{});
+        if (t == 12) ledger.SetGroupVolume(AudioGroups::Music, 0.5f, 0.1f);
+        if (t == 14) ledger.Stop(e, 0.0f);
+        if (t == 0) run.handles = {a, b, c, d};
+        if (t == 10) run.handles.push_back(e);
+
+        AudioLedger::Tick(registry, kTick);
+        if (engine) {
+            AudioSystem::Update(registry, *engine, kTick);
+            if (leg == 1) {
+                engine->PumpHeadless(750);
+            } else {
+                const size_t pieces[] = {61, 7, 1, 333};
+                size_t left = 750;
+                for (size_t k = 0; left > 0; ++k) {
+                    const size_t n = std::min(left, pieces[k % 4]);
+                    engine->PumpHeadless(n);
+                    left -= n;
+                }
+            }
+            run.mostVoices = std::max(run.mostVoices, AudioLedger::For(registry).EngineVoices().size());
+        }
+        std::string answer;
+        for (const AudioHandle h : {a, b, c, d, e}) {
+            answer.push_back(ledger.WasFinished(h) ? 'F' : ledger.IsPlaying(h) ? 'P' : '-');
+        }
+        run.answers.push_back(answer);
+        run.hashes.push_back(StateHash::Compute(registry));
+    }
+    if (engine) AudioSystem::Detach(registry);
+    return run;
+}
+
+void testTheLedgerAnswersTheSameWithNoEngineAHeadlessEngineAndOddBlocks() {
+    const fs::path file = scratchDir() / "script-a.wav";
+    CHECK(writeWavFile(file, sawClip(3000)));
+    const ScriptedRun none = runTheScript(0, file.string());
+    const ScriptedRun one = runTheScript(1, file.string());
+    const ScriptedRun odd = runTheScript(2, file.string());
+
+    // What the script did, worked out by hand from the clips (3000 frames from a file, 1500 named, one that is not there) at 750 a tick.
+    CHECK_EQ(none.handles.size(), size_t{5});
+    CHECK_EQ(none.handles[0], 1u);
+    CHECK_EQ(none.handles[1], 2u);
+    CHECK_EQ(none.handles[2], 3u);   // a file that is not there still has a handle
+    CHECK_EQ(none.handles[3], 4u);
+    CHECK_EQ(none.handles[4], 5u);
+    CHECK(none.answers[0] == "PPFP-");   // the missing file is over at its first tick
+    CHECK(none.answers[1] == "PP-F-");   // and gone at the next; the positional 1500 frames is over at its second
+    CHECK(none.answers[2] == "FP---");   // a at pitch 2 from the third tick: 1500 + 1500 = 3000
+    CHECK(none.answers[3] == "-P---");
+
+    CHECK(one.answers == none.answers);
+    CHECK(odd.answers == none.answers);
+    CHECK(one.handles == none.handles);
+    CHECK(odd.handles == none.handles);
+    CHECK(one.hashes == none.hashes);
+    CHECK(odd.hashes == none.hashes);
+    // The comparison was not between three runs of nothing: the engines made voices, and the hashes moved.
+    CHECK(one.mostVoices >= 3);
+    CHECK(odd.mostVoices >= 3);
+    CHECK(none.hashes.front() != none.hashes.back());
+    std::error_code ignored;
+    fs::remove(file, ignored);
+}
+
+// ---- Resets ---------------------------------------------------------------------------------------------------------
+
+// A ledger with two sounds playing on a headless engine, and a group volume the ledger changed: what a reset has to put right.
+struct SoundingWorld {
+    AudioEngine engine{headlessOptions()};
+    entt::registry registry;
+    AudioHandle first{0};
+    AudioHandle second{0};
+    AudioEngine::VoiceId voice1{AudioEngine::kInvalidVoice};
+    AudioEngine::VoiceId voice2{AudioEngine::kInvalidVoice};
+
+    SoundingWorld() {
+        engine.AddClip("generated:tone", levelClip(16384, 48000));
+        AudioSystem::Attach(registry, engine);
+        AudioPlayParams loop;
+        loop.loop = true;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        first = ledger.Play("generated:tone", loop);
+        second = ledger.Play("generated:tone", loop);
+        ledger.SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f);
+        AudioSystem::Update(registry, engine, kTick);
+        voice1 = voiceOf(ledger, first);
+        voice2 = voiceOf(ledger, second);
+    }
+    ~SoundingWorld() { AudioSystem::Detach(registry); }
+};
+
+// What a reset must have done, once the engine has had its Update.
+void checkReset(SoundingWorld& s, const char* site) {
+    AudioLedger& ledger = AudioLedger::For(s.registry);
+    CHECK_MSG(ledger.NextHandle() == 1u, site);
+    CHECK_MSG(ledger.EntryCount() == 0, site);
+    CHECK_MSG(!ledger.IsPlaying(s.first), site);
+    AudioSystem::Update(s.registry, s.engine, kTick);
+    s.engine.PumpHeadless(300);
+    CHECK_MSG(!s.engine.IsVoicePlaying(s.voice1), site);   // the voices the ledger made are stopped
+    CHECK_MSG(!s.engine.IsVoicePlaying(s.voice2), site);
+    CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Music) == 1.0f, site);   // and the gain it set is given back
+    CHECK_MSG(ledger.EngineVoices().empty(), site);
+    CHECK_MSG(ledger.Play("generated:tone", AudioPlayParams{}) == 1u, site);   // the first handle of the new session
+}
+
+void testTheLedgerStartsAgainAtPlayStopSceneLoadReplayStartAndRewind() {
+    AudioClipInfo::Clear();
+    // PlayMode::Play (which restores nothing, so resets for itself) and Stop (which restores through the scene loader).
+    {
+        SoundingWorld s;
+        const entt::entity e = s.registry.create();
+        s.registry.emplace<TransformComponent>(e);
+        PlayMode play;
+        CHECK(play.Play(s.registry).ok);
+        checkReset(s, "PlayMode::Play");
+    }
+    {
+        SoundingWorld s;
+        s.registry.emplace<TransformComponent>(s.registry.create());
+        PlayMode play;
+        CHECK(play.Play(s.registry).ok);
+        AudioLedger& ledger = AudioLedger::For(s.registry);
+        ledger.Play("generated:tone", AudioPlayParams{});
+        ledger.SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f);
+        AudioSystem::Update(s.registry, s.engine, kTick);
+        s.first = ledger.NextHandle() - 1;
+        s.voice1 = voiceOf(ledger, s.first);
+        s.voice2 = s.voice1;
+        CHECK(play.Stop(s.registry).ok);
+        checkReset(s, "PlayMode::Stop");
+    }
+    // A scene load.
+    {
+        SoundingWorld s;
+        s.registry.emplace<TransformComponent>(s.registry.create());
+        const std::string text = SceneSerializer::SerializeSnapshot(s.registry);
+        CHECK(SceneSerializer::DeserializeFromString(s.registry, text).ok);
+        checkReset(s, "a scene load");
+    }
+    // A recording or a replay's start.
+    {
+        SoundingWorld s;
+        RecordingSession session;
+        CHECK(session.SetUp(s.registry, RecordingSession::Paths{}, "scene"));
+        checkReset(s, "RecordingSession::SetUp");
+    }
+    // A rewind.
+    {
+        SoundingWorld s;
+        const entt::entity e = s.registry.create();
+        s.registry.emplace<TransformComponent>(e);
+        TimeTravelDebugger::Clear();
+        TimeTravelDebugger::RecordFrame(s.registry, 0.0f);
+        CHECK(TimeTravelDebugger::RestoreFrame(s.registry, 0) >= 1);
+        checkReset(s, "TimeTravelDebugger::RestoreFrame");
+        TimeTravelDebugger::Clear();
+    }
+    // A rewind to a frame that is not there is no rewind: nothing was undone, so nothing is reset.
+    {
+        SoundingWorld s;
+        TimeTravelDebugger::Clear();
+        CHECK_EQ(TimeTravelDebugger::RestoreFrame(s.registry, 5), size_t{0});
+        CHECK_EQ(AudioLedger::For(s.registry).NextHandle(), 3u);
+    }
+}
+
+// ---- The engine's half ----------------------------------------------------------------------------------------------
+
+void testTheEnginesHalfDoesWhatTheLedgerAsked() {
+    AudioClipInfo::Clear();
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:tone", levelClip(16384, 48000));
+    engine.AddClip("generated:blip", levelClip(16384, 240));
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    AudioLedger& ledger = AudioLedger::For(registry);
+    const auto settle = [&] { AudioSystem::Update(registry, engine, kTick); };
+
+    AudioPlayParams loop;
+    loop.loop = true;
+    loop.volume = 0.5f;
+    const AudioHandle h = ledger.Play("generated:tone", loop);
+    CHECK_EQ(ledger.QueuedCommandCount(), size_t{1});
+    settle();
+    CHECK_EQ(ledger.QueuedCommandCount(), size_t{0});
+    const AudioEngine::VoiceId voice = voiceOf(ledger, h);
+    CHECK(engine.IsVoicePlaying(voice));
+    std::vector<float> out(2 * 2000);
+    engine.PumpHeadless(600, out.data());
+    CHECK(closeTo(leftAt(out, 300), levelOf(16384) * kCentre * 0.5f));
+
+    // A volume step, then a fade over 0.01 s (480 frames), then a pitch.
+    ledger.SetVolume(h, 0.25f, 0.0f);
+    settle();
+    engine.PumpHeadless(600, out.data());
+    CHECK(closeTo(leftAt(out, 300), levelOf(16384) * kCentre * 0.25f));
+    ledger.SetVolume(h, 1.0f, 0.01f);
+    settle();
+    engine.PumpHeadless(600, out.data());
+    CHECK(closeTo(leftAt(out, 240), levelOf(16384) * kCentre * 0.625f, 1e-5f));
+    CHECK(closeTo(leftAt(out, 500), levelOf(16384) * kCentre * 1.0f, 1e-5f));
+    const double before = engine.VoicePositionSeconds(voice);
+    ledger.SetPitch(h, 2.0f);
+    settle();
+    engine.PumpHeadless(480);
+    CHECK(closeTo(static_cast<float>(engine.VoicePositionSeconds(voice) - before), 0.02f, 1e-6f));   // 960 frames of clip in 480 output frames
+
+    // Pause, then seek while paused, then resume: the engine voice is where it was told.
+    ledger.Pause(h, true);
+    settle();
+    engine.PumpHeadless(400);
+    const double paused = engine.VoicePositionSeconds(voice);
+    engine.PumpHeadless(400);
+    CHECK_EQ(engine.VoicePositionSeconds(voice), paused);
+    CHECK(engine.IsVoicePaused(voice));
+    ledger.Seek(h, 0.25f);
+    ledger.Pause(h, false);
+    settle();
+    CHECK(!engine.IsVoicePaused(voice));
+    CHECK(closeTo(static_cast<float>(engine.VoicePositionSeconds(voice)), 0.25f, 1e-6f));
+
+    // A group's volume over a time, and a stop with a fade, then a stop with none.
+    ledger.SetGroupVolume(AudioGroups::Sfx, 0.5f, 0.1f);
+    settle();
+    CHECK_EQ(engine.GetGroupGain(AudioGroups::Sfx), 0.5f);
+    ledger.Stop(h, 0.01f);
+    settle();
+    engine.PumpHeadless(1000);
+    settle();
+    CHECK(!engine.IsVoicePlaying(voice));   // the fade ran out and the engine voice ended
+    CHECK(ledger.EngineVoices().empty());   // and the mapping went with it
+    const AudioHandle g = ledger.Play("generated:tone", loop);
+    settle();
+    const AudioEngine::VoiceId gVoice = voiceOf(ledger, g);
+    ledger.Stop(g, 0.0f);
+    settle();
+    engine.PumpHeadless(300);
+    CHECK(!engine.IsVoicePlaying(gVoice));
+
+    // A one-shot that plays out: the mapping is forgotten at the Update after.
+    const AudioHandle blip = ledger.Play("generated:blip", AudioPlayParams{});
+    settle();
+    CHECK_EQ(ledger.EngineVoices().size(), size_t{1});
+    engine.PumpHeadless(1000);
+    settle();
+    CHECK(ledger.EngineVoices().empty());
+    CHECK(ledger.IsPlaying(blip));   // the device's clock is not the ledger's: it ends at the tick, not at the Update
+
+    // A file that is not there makes no voice, and the sound is still playing as far as the simulation can tell.
+    const AudioHandle none = ledger.Play("tests/there/is/no/such/file.wav", AudioPlayParams{});
+    settle();
+    CHECK(ledger.EngineVoices().empty());
+    CHECK(ledger.IsPlaying(none));
+    AudioLedger::Tick(registry, kTick);
+    CHECK(ledger.WasFinished(none));
+
+    // Commands about a voice the engine never made are nothing to it (and the ledger's own answers go on).
+    const AudioHandle unheard = ledger.Play("tests/there/is/no/such/file.wav", AudioPlayParams{});
+    ledger.SetVolume(unheard, 0.5f, 0.0f);
+    ledger.SetVolume(unheard, 0.25f, 1.0f);
+    ledger.SetPitch(unheard, 1.5f);
+    ledger.Seek(unheard, 1.0f);
+    ledger.Pause(unheard, true);
+    ledger.Pause(unheard, false);
+    ledger.Stop(unheard, 0.5f);
+    settle();
+    CHECK(ledger.EngineVoices().empty());
+    CHECK(ledger.IsPlaying(unheard));
+
+    // The queue is bounded: past it the ledger still answers, and the engine's half loses the rest.
+    AudioLedger::Reset(registry);
+    settle();
+    const AudioHandle many = ledger.Play("generated:tone", loop);
+    for (size_t i = 0; i < AudioLedger::kMaxQueuedCommands + 100; ++i) ledger.SetPitch(many, i % 2 == 0 ? 1.5f : 1.0f);
+    CHECK_EQ(ledger.QueuedCommandCount(), AudioLedger::kMaxQueuedCommands);
+    CHECK_EQ(ledger.DroppedCommands(), uint64_t{101});   // one Play and the pitches that did not fit
+    settle();
+    CHECK_EQ(ledger.QueuedCommandCount(), size_t{0});
+
+    // No engine attached, no queue: the ledger asks nobody for anything.
+    AudioSystem::Detach(registry);
+    CHECK(!ledger.QueuesForEngine());
+    ledger.SetPitch(many, 1.25f);
+    CHECK_EQ(ledger.QueuedCommandCount(), size_t{0});
+    entt::registry bare;
+    CHECK(!AudioLedger::For(bare).QueuesForEngine());
+    AudioLedger::For(bare).Play("generated:tone", loop);
+    CHECK_EQ(AudioLedger::For(bare).QueuedCommandCount(), size_t{0});
+}
+
+void testAPositionalOneShotIsHeardFromWhereItIsAndMakesNoEntity() {
+    AudioClipInfo::Clear();
+    AudioEngine engine(headlessOptions());
+    AudioEngine oracle(headlessOptions());
+    for (AudioEngine* e : {&engine, &oracle}) e->AddClip("generated:tone", levelClip(16384, 48000));
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    const entt::entity listener = registry.create();
+    registry.emplace<TransformComponent>(listener);
+    registry.emplace<AudioListenerComponent>(listener);
+    const auto entitiesBefore = registry.storage<entt::entity>().size();
+
+    AudioPlayParams params;
+    params.volume = 0.8f;
+    const glm::vec3 place(10.0f, 0.0f, 0.0f);
+    const AudioHandle h = AudioLedger::For(registry).PlayAt("generated:tone", place, params);
+    AudioSystem::Update(registry, engine, kTick);
+    CHECK_EQ(registry.storage<entt::entity>().size(), entitiesBefore);   // no entity: the hash's entity walk does not see it
+    CHECK_EQ(AudioLedger::For(registry).EngineVoices().count(h), size_t{1});
+
+    // What an AudioSourceComponent at that place would be heard as, from the same pure function, on a second engine.
+    const AudioListenerPose pose = AudioSystem::FindListener(registry);
+    const AudioSourceComponent defaults;
+    const AudioSpatialResult spatial = AudioSystem::ComputeSpatial(pose, place, defaults.spatialBlend, defaults.rolloff, defaults.rolloffFactor,
+                                                                   defaults.referenceDistance, defaults.maxDistance);
+    CHECK(spatial.pan > 0.5f);   // to the right of a listener facing -Z: not a comparison of two silences
+    CHECK(spatial.gain > 0.0f && spatial.gain < 1.0f);
+    AudioPlayParams heard;
+    heard.volume = std::clamp(0.8f * spatial.gain, 0.0f, 1.0f);
+    heard.pan = spatial.pan;
+    oracle.Play("generated:tone", heard);
+    std::vector<float> a(2 * 600), b(2 * 600);
+    engine.PumpHeadless(600, a.data());
+    oracle.PumpHeadless(600, b.data());
+    CHECK(sameBits(a, b));
+    CHECK(a[2 * 300 + 1] > a[2 * 300]);   // louder in the right ear
+
+    // The listener moves past it: the next frame's Update hears it from the left, and far enough away not at all.
+    registry.get<TransformComponent>(listener).position = glm::vec3(20.0f, 0.0f, 0.0f);
+    AudioSystem::Update(registry, engine, kTick);
+    engine.PumpHeadless(600, a.data());
+    CHECK(a[2 * 500] > a[2 * 500 + 1]);
+    registry.get<TransformComponent>(listener).position = glm::vec3(500.0f, 0.0f, 0.0f);
+    AudioSystem::Update(registry, engine, kTick);
+    engine.PumpHeadless(600, a.data());
+    CHECK(silentBetween(a, 300, 600));
+    CHECK(engine.IsVoicePlaying(voiceOf(AudioLedger::For(registry), h)));   // out of earshot is not over
+
+    // A positional sound is played once, whatever it was asked: a loop flag is ignored by the ledger and by the engine.
+    engine.AddClip("generated:short", levelClip(16384, 1500));
+    AudioPlayParams loop;
+    loop.loop = true;
+    AudioLedger& ledger = AudioLedger::For(registry);
+    const AudioHandle once = ledger.PlayAt("generated:short", glm::vec3(0.0f), loop);
+    AudioSystem::Update(registry, engine, kTick);
+    const AudioEngine::VoiceId onceVoice = voiceOf(ledger, once);
+    for (int t = 0; t < 2; ++t) AudioLedger::Tick(registry, kTick);
+    CHECK(ledger.WasFinished(once));
+    engine.PumpHeadless(2000);
+    CHECK(!engine.IsVoicePlaying(onceVoice));
+    AudioSystem::Detach(registry);
+}
+
+// ---- The tick ---------------------------------------------------------------------------------------------------------
+
+// A layer that plays a sound in its first tick and writes down, in every tick, what the ledger says of it.
+class LedgerProbe final : public EngineLayer {
+public:
+    explicit LedgerProbe(int holdAtCall) : m_holdAtCall(holdAtCall) {}
+    const char* Name() const override { return "LedgerProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        ++m_calls;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        if (m_calls == 1) m_handle = ledger.Play("generated:probe", AudioPlayParams{});
+        if (ledger.WasFinished(m_handle) && m_finishedAtCall == 0) m_finishedAtCall = m_calls;
+        if (ledger.IsPlaying(m_handle)) m_playingCalls.push_back(m_calls);
+        if (m_calls == m_holdAtCall) TimeControl::Get(registry).RequestWorldHold(2);
+    }
+    int finishedAtCall() const { return m_finishedAtCall; }
+    const std::vector<int>& playingCalls() const { return m_playingCalls; }
+
+private:
+    int m_holdAtCall;
+    int m_calls{0};
+    AudioHandle m_handle{0};
+    int m_finishedAtCall{0};
+    std::vector<int> m_playingCalls;
+};
+
+struct HostRun {
+    int finishedAtCall{0};
+    std::vector<int> playingCalls;
+    uint64_t hash{0};
+    bool ledgerExists{false};
+};
+
+HostRun runHost(int holdAtCall, bool play = true) {
+    rememberClip("generated:probe", 1500);   // 800 frames a tick at 1/60: over at the end of the second
+    const char* args[] = {"test_audiotransport", "--headless", "--scene", "assets/scenes/MainScene.scene", "--frames", "12"};
+    const LaunchOptions options = LaunchOptions::Parse(6, args);
+    HostRun run;
+    if (!options.ok) return run;
+    SimulationHost host(options);
+    if (play) {
+        auto layer = std::make_unique<LedgerProbe>(holdAtCall);
+        const LedgerProbe* probe = layer.get();
+        host.PushLayer(std::move(layer));
+        host.RunFrames(12);
+        run.finishedAtCall = probe->finishedAtCall();
+        run.playingCalls = probe->playingCalls();
+    } else {
+        host.RunFrames(12);
+    }
+    run.hash = host.Hash();
+    run.ledgerExists = host.Registry().ctx().find<AudioLedger>() != nullptr;
+    return run;
+}
+
+void testTheDriverTicksTheLedgerAfterTheLayersAndNotWhileTheWorldIsHeld() {
+    // A sound played in the layer's first tick has had one tick of the clock when the second asks, and is over at the end of the
+    // second, so the third tick's layer sees the edge: one tick after the sound ended, and in no tick before.
+    const HostRun plain = runHost(0);
+    CHECK_EQ(plain.finishedAtCall, 3);
+    CHECK((plain.playingCalls == std::vector<int>{1, 2}));
+    CHECK(plain.ledgerExists);
+
+    // Two held ticks after the first pass no world time, so the ledger does not advance in them: the end is two ticks later.
+    const HostRun held = runHost(1);
+    CHECK_EQ(held.finishedAtCall, 5);
+    CHECK((held.playingCalls == std::vector<int>{1, 2, 3, 4}));
+
+    // A scene that never plays through the ledger has none, and hashes as it always did.
+    const HostRun silent = runHost(0, false);
+    CHECK(!silent.ledgerExists);
+    CHECK(silent.hash != plain.hash);
+}
+
 } // namespace
 
 static void runTests() {
@@ -1405,6 +2624,22 @@ static void runTests() {
     testGroupPauseAndTheSimulationsPause();
     testAGroupsGainOverATimeThroughTheEngine();
     testTheSimulationsPauseReachesTheVoicesOfSourcesAndALoopsPositionStandsStill();
+    // The clip-length service, the ledger, its hash fold, its resets, its engine half and its tick
+    testTheClipInfoServiceKnowsWhatItIsToldForgetsAndCachesAFailure();
+    testTheEngineTeachesAndForgetsTheLengthOfWhatItHolds();
+    testHandlesAreACounterFromOneAndHandleZeroOrAnUnknownOneIsInert();
+    testTheFinishTickIsTheRecurrenceAndWasFinishedIsOneTick();
+    testPauseSeekPitchAndDelayMoveTheFinishTickByTheirOwnTerms();
+    testStopFadesAndVolumeFadesAreCountedInTicks();
+    testAFileThatCannotBeReadIsZeroFramesAndFinishesTheNextTick();
+    testTheCapIs256LiveEntriesWithOneWarning();
+    testAnUnusedLedgerDoesNotMoveTheHash();
+    testTheHashSeesEveryTickWrittenFieldAndNothingOfTheEngine();
+    testTheLedgerAnswersTheSameWithNoEngineAHeadlessEngineAndOddBlocks();
+    testTheLedgerStartsAgainAtPlayStopSceneLoadReplayStartAndRewind();
+    testTheEnginesHalfDoesWhatTheLedgerAsked();
+    testAPositionalOneShotIsHeardFromWhereItIsAndMakesNoEntity();
+    testTheDriverTicksTheLedgerAfterTheLayersAndNotWhileTheWorldIsHeld();
 }
 
-TEST_MAIN("test_audiotransport", 571)
+TEST_MAIN("test_audiotransport", 978)

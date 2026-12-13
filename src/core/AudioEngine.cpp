@@ -1,3 +1,4 @@
+#include "core/AudioClipInfo.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/Log.hpp"
@@ -1062,6 +1063,18 @@ AudioStats AudioEngine::GetStats() const {
 }
 
 namespace {
+// What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds.
+void rememberLength(const std::string& name, const AudioClip& clip) {
+    AudioClipInfo::Info info;
+    const uint32_t bytesPerFrame = clip.channels * (clip.bitsPerSample / 8u);
+    info.frames = bytesPerFrame == 0 ? 0 : static_cast<uint64_t>(clip.pcm.size() / bytesPerFrame);
+    info.sampleRate = clip.sampleRate;
+    info.channels = clip.channels;
+    AudioClipInfo::Remember(name, info);
+}
+} // namespace
+
+namespace {
 constexpr const char* kBuiltinGroups[] = {"Master", "Music", "Sfx", "Ui", "Voice", "Ambient"};
 constexpr size_t kBuiltinGroupCount = sizeof(kBuiltinGroups) / sizeof(kBuiltinGroups[0]);
 } // namespace
@@ -1164,6 +1177,8 @@ bool AudioEngine::UnloadClip(const std::string& path) {
     // one a caller cannot stop).
     if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);
     m_clips.erase(clip);
+    // The length the ledger knows goes with it, a cached failure included: the next ask looks at the file again.
+    AudioClipInfo::Forget(path);
     return true;
 }
 
@@ -1180,10 +1195,12 @@ const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
         // holds silent, and one the cap took the place of that is fading out (which no id names any more).
         if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;
         existing->second = std::move(clip);
+        rememberLength(name, existing->second);
         return &existing->second;
     }
 
     auto [it, inserted] = m_clips.emplace(name, std::move(clip));
+    rememberLength(name, it->second);
     return &it->second;
 }
 
@@ -1213,6 +1230,7 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
               << clip.durationSeconds() << "s)." << std::endl;
 
     auto [it, inserted] = m_clips.emplace(path, std::move(clip));
+    rememberLength(path, it->second);
     return &it->second;
 }
 

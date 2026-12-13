@@ -1,0 +1,436 @@
+#include "core/AudioLedger.hpp"
+
+#include "core/AudioClipInfo.hpp"
+#include "core/AudioEngine.hpp"
+#include "core/AudioMixer.hpp"
+#include "core/Log.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace Supersonic {
+
+namespace {
+
+// How many times a loop may wrap inside one tick before the ledger gives up and puts the cursor at the loop's start. A loop of a
+// frame or two played at a high pitch on a long tick is the only way to need any; the bound is what keeps a tick's cost a
+// number and not a function of the data.
+constexpr int kMaxWrapsPerTick = 65536;
+
+double clampSeconds(float seconds) {
+    // NaN and anything not above zero is "no time". An infinity is a very long time and stays one.
+    return std::isnan(seconds) || !(seconds > 0.0f) ? 0.0 : static_cast<double>(seconds);
+}
+
+} // namespace
+
+AudioLedger::AudioLedger() {
+    for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+        m_groupTarget[g] = 1.0f;
+        m_groupFade[g] = 0.0f;
+    }
+}
+
+AudioLedger& AudioLedger::For(entt::registry& registry) {
+    AudioLedger* ledger = registry.ctx().find<AudioLedger>();
+    if (!ledger) ledger = &registry.ctx().emplace<AudioLedger>();
+    // Whether an engine hears this registry is read each time: one attached after the ledger was made is still given the commands
+    // that follow, and one detached stops being queued for.
+    auto* engine = registry.ctx().find<AudioEngine*>();
+    if (engine && *engine) ledger->m_queue = true;
+    return *ledger;
+}
+
+void AudioLedger::Reset(entt::registry& registry) {
+    AudioLedger* ledger = registry.ctx().find<AudioLedger>();
+    if (!ledger) return;
+
+    // The engine's half: what the entries were sounding as is orphaned for the next Update to stop, and what was asked and not yet
+    // done is dropped (a Play that was never started has nothing to stop).
+    for (const auto& [handle, voice] : ledger->m_engineVoices) {
+        (void)handle;
+        ledger->m_orphans.push_back(voice.voice);
+    }
+    ledger->m_engineVoices.clear();
+    ledger->m_commands.clear();
+
+    // A group gain the ledger set is the ledger's to give back: the next Update puts it at 1 again.
+    for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+        if (ledger->m_groupTarget[g] != 1.0f || ledger->m_groupFade[g] != 0.0f) {
+            Command restore;
+            restore.kind = Command::Kind::SetGroupVolume;
+            restore.group = g;
+            restore.value = 1.0f;
+            restore.seconds = 0.0f;
+            ledger->queue(std::move(restore));
+        }
+        ledger->m_groupTarget[g] = 1.0f;
+        ledger->m_groupFade[g] = 0.0f;
+    }
+
+    ledger->m_entries.clear();
+    ledger->m_next = 1;
+    ledger->m_warnedFull = false;
+}
+
+void AudioLedger::Tick(entt::registry& registry, float tickSeconds) {
+    if (AudioLedger* ledger = registry.ctx().find<AudioLedger>()) ledger->Advance(tickSeconds);
+}
+
+void AudioLedger::Warm(const std::string& path) {
+    AudioClipInfo::Info info;
+    AudioClipInfo::Get(path, info);
+}
+
+void AudioLedger::SetEngineAttached(bool attached) {
+    m_queue = attached;
+    if (!attached) {
+        // The voices went with the engine, and there is nobody to give the queue to.
+        m_commands.clear();
+        m_engineVoices.clear();
+        m_orphans.clear();
+    }
+}
+
+std::vector<AudioLedger::Command> AudioLedger::TakeCommands() {
+    std::vector<Command> out;
+    out.swap(m_commands);
+    return out;
+}
+
+std::vector<uint32_t> AudioLedger::TakeOrphans() {
+    std::vector<uint32_t> out;
+    out.swap(m_orphans);
+    return out;
+}
+
+void AudioLedger::queue(Command&& command) {
+    if (!m_queue) return;
+    if (m_commands.size() >= kMaxQueuedCommands) {
+        ++m_droppedCommands;
+        return;
+    }
+    m_commands.push_back(std::move(command));
+}
+
+AudioLedger::Entry* AudioLedger::find(AudioHandle handle) {
+    if (handle == 0) return nullptr;
+    // Handles only increase and Play appends, so the entries are sorted by handle.
+    const auto it = std::lower_bound(m_entries.begin(), m_entries.end(), handle,
+                                     [](const Entry& e, AudioHandle h) { return e.handle < h; });
+    return it != m_entries.end() && it->handle == handle ? &*it : nullptr;
+}
+
+const AudioLedger::Entry* AudioLedger::find(AudioHandle handle) const {
+    return const_cast<AudioLedger*>(this)->find(handle);
+}
+
+AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& params, bool positional, const glm::vec3& position) {
+    if (m_entries.size() >= kMaxEntries) {
+        if (!m_warnedFull) {
+            m_warnedFull = true;
+            SUPERSONIC_LOG_WARN("AudioLedger") << "More than " << kMaxEntries
+                                               << " sounds are live in the ledger; Play now returns 0 until some end. A looping sound that is never stopped stays for ever."
+                                               << std::endl;
+        }
+        return 0;
+    }
+    if (m_next == 0xFFFFFFFFu) return 0;   // a counter that has run out mints nothing (and a reset starts it again)
+
+    AudioClipInfo::Info info;
+    AudioClipInfo::Get(path, info);   // zeros when the file cannot be read
+    if (info.sampleRate == 0) info.frames = 0;   // a clip with no rate has no duration: it reads as one that could not be read
+
+    Entry entry;
+    entry.handle = m_next++;
+    entry.frames = info.frames;
+    entry.sampleRate = info.sampleRate;
+    entry.loop = positional ? false : params.loop;
+    entry.loopStart = 0.0;
+    entry.loopEnd = static_cast<double>(info.frames);
+    entry.pitch = std::clamp(numberOr(params.pitch, 1.0f), AudioMixer::kMinPitch, AudioMixer::kMaxPitch);
+    entry.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx;
+    entry.positional = positional;
+    entry.position = position;
+
+    const float volume = std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f);
+    entry.volume = volume;
+    entry.delayLeft = clampSeconds(params.startDelaySeconds);
+
+    // Where in the clip it starts: the offset in the clip's own seconds, clamped into [0, the clip's length].
+    const double offset = clampSeconds(params.startOffsetSeconds) * static_cast<double>(info.sampleRate);
+    entry.elapsed = std::min(offset, static_cast<double>(info.frames));
+
+    // A fade in is a straight line from silence to the volume, counted from the first moment the sound is heard (after its delay).
+    const double fadeIn = clampSeconds(params.fadeInSeconds);
+    if (fadeIn > 0.0 && volume > 0.0f) {
+        entry.fadeActive = true;
+        entry.fadeFrom = 0.0f;
+        entry.fadeTo = volume;
+        entry.fadeLength = fadeIn;
+        entry.fadePos = 0.0;
+        entry.volume = 0.0f;
+    }
+
+    m_entries.push_back(entry);
+    return entry.handle;
+}
+
+AudioHandle AudioLedger::Play(const std::string& path, const AudioPlayParams& params) {
+    const AudioHandle handle = add(path, params, false, glm::vec3(0.0f));
+    if (handle == 0) return 0;
+    Command command;
+    command.kind = Command::Kind::Play;
+    command.handle = handle;
+    command.path = path;
+    command.params = params;
+    queue(std::move(command));
+    return handle;
+}
+
+AudioHandle AudioLedger::PlayAt(const std::string& path, const glm::vec3& position, const AudioPlayParams& params) {
+    const AudioHandle handle = add(path, params, true, position);
+    if (handle == 0) return 0;
+    Command command;
+    command.kind = Command::Kind::Play;
+    command.handle = handle;
+    command.path = path;
+    command.params = params;
+    command.params.loop = false;
+    command.positional = true;
+    command.position = position;
+    queue(std::move(command));
+    return handle;
+}
+
+void AudioLedger::Stop(AudioHandle handle, float fadeSeconds) {
+    Entry* entry = find(handle);
+    if (!entry || entry->finished || entry->stopNow) return;
+    const double fade = clampSeconds(fadeSeconds);
+    if (fade > 0.0) {
+        if (entry->stopping) return;   // already on its way out: a second stop with a time changes nothing
+        entry->stopping = true;
+        entry->stopLength = fade;
+        entry->stopPos = 0.0;
+    } else {
+        entry->stopNow = true;   // no time is now, and it overrides a fade that was running
+    }
+    Command command;
+    command.kind = Command::Kind::Stop;
+    command.handle = handle;
+    command.seconds = static_cast<float>(fade);
+    queue(std::move(command));
+}
+
+void AudioLedger::SetVolume(AudioHandle handle, float volume, float fadeSeconds) {
+    Entry* entry = find(handle);
+    // A sound that is stopping is on its way to silence and its volume is no longer anybody's to change.
+    if (!entry || entry->finished || entry->stopping || entry->stopNow) return;
+    const float target = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
+    const double fade = clampSeconds(fadeSeconds);
+    if (fade > 0.0) {
+        // The same target while a fade to it is running is a call made again, which must not restart the fade.
+        if (entry->fadeActive && entry->fadeTo == target) return;
+        if (!entry->fadeActive && entry->volume == target) return;
+        entry->fadeActive = true;
+        entry->fadeFrom = entry->volume;
+        entry->fadeTo = target;
+        entry->fadeLength = fade;
+        entry->fadePos = 0.0;
+    } else {
+        entry->fadeActive = false;
+        entry->volume = target;
+    }
+    Command command;
+    command.kind = Command::Kind::SetVolume;
+    command.handle = handle;
+    command.value = target;
+    command.seconds = static_cast<float>(fade);
+    queue(std::move(command));
+}
+
+void AudioLedger::SetPitch(AudioHandle handle, float pitch) {
+    Entry* entry = find(handle);
+    if (!entry || entry->finished) return;
+    const float clamped = std::clamp(numberOr(pitch, 1.0f), AudioMixer::kMinPitch, AudioMixer::kMaxPitch);
+    entry->pitch = clamped;
+    Command command;
+    command.kind = Command::Kind::SetPitch;
+    command.handle = handle;
+    command.value = clamped;
+    queue(std::move(command));
+}
+
+void AudioLedger::Pause(AudioHandle handle, bool paused) {
+    Entry* entry = find(handle);
+    if (!entry || entry->finished || entry->paused == paused) return;
+    entry->paused = paused;
+    Command command;
+    command.kind = Command::Kind::Pause;
+    command.handle = handle;
+    command.flag = paused;
+    queue(std::move(command));
+}
+
+void AudioLedger::Seek(AudioHandle handle, float seconds) {
+    Entry* entry = find(handle);
+    if (!entry || entry->finished || std::isnan(seconds)) return;
+    // In the clip's own seconds, clamped into the clip; the end of a one-shot is its end (Advance finishes it), and a loop's
+    // wraps at its next tick.
+    const double frames = static_cast<double>(entry->frames);
+    const double wanted = static_cast<double>(seconds) * static_cast<double>(entry->sampleRate);
+    entry->elapsed = std::clamp(wanted, 0.0, frames);
+    Command command;
+    command.kind = Command::Kind::Seek;
+    command.handle = handle;
+    command.value = seconds;
+    queue(std::move(command));
+}
+
+void AudioLedger::SetGroupVolume(uint8_t group, float volume, float fadeSeconds) {
+    if (group >= AudioGroups::kSlots || std::isnan(volume)) return;
+    const float target = std::clamp(volume, 0.0f, 1.0f);
+    const float fade = static_cast<float>(clampSeconds(fadeSeconds));
+    m_groupTarget[group] = target;
+    m_groupFade[group] = fade;
+    Command command;
+    command.kind = Command::Kind::SetGroupVolume;
+    command.group = group;
+    command.value = target;
+    command.seconds = fade;
+    queue(std::move(command));
+}
+
+bool AudioLedger::IsPlaying(AudioHandle handle) const {
+    const Entry* entry = find(handle);
+    return entry && !entry->finished;
+}
+
+bool AudioLedger::WasFinished(AudioHandle handle) const {
+    const Entry* entry = find(handle);
+    return entry && entry->finished;
+}
+
+double AudioLedger::ElapsedFrames(AudioHandle handle) const {
+    const Entry* entry = find(handle);
+    return entry ? entry->elapsed : -1.0;
+}
+
+float AudioLedger::VolumeOf(AudioHandle handle) const {
+    const Entry* entry = find(handle);
+    return entry ? entry->volume : -1.0f;
+}
+
+void AudioLedger::Advance(float tickSeconds) {
+    // The entries that finished in the last tick were visible for the whole of this one, and are gone now.
+    m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(), [](const Entry& e) { return e.finished; }), m_entries.end());
+
+    const double dt = clampSeconds(tickSeconds);
+    for (Entry& e : m_entries) {
+        if (e.stopNow || e.frames == 0) {
+            e.finished = true;
+            continue;
+        }
+
+        // A paused sound lets no time pass: not its start delay, its fades, its stop or its cursor.
+        double usable = e.paused ? 0.0 : dt;
+
+        // The start delay comes first, and what is left of the tick after it is what the sound is heard for.
+        if (e.delayLeft > 0.0) {
+            const double spent = std::min(e.delayLeft, usable);
+            e.delayLeft -= spent;
+            usable -= spent;
+        }
+
+        if (e.fadeActive) {
+            e.fadePos += usable;
+            if (e.fadePos >= e.fadeLength) {
+                e.volume = e.fadeTo;
+                e.fadeActive = false;
+            } else {
+                const double from = static_cast<double>(e.fadeFrom);
+                e.volume = static_cast<float>(from + (static_cast<double>(e.fadeTo) - from) * (e.fadePos / e.fadeLength));
+            }
+        }
+
+        if (e.stopping) {
+            e.stopPos += usable;
+            if (e.stopPos >= e.stopLength) {
+                e.finished = true;   // a stop's last tick is the tick it finishes in
+                continue;
+            }
+        }
+
+        // The cursor, in the clip's own frames.
+        e.elapsed += static_cast<double>(e.sampleRate) * static_cast<double>(e.pitch) * usable;
+        if (e.loop) {
+            const double span = e.loopEnd - e.loopStart;
+            int wraps = 0;
+            while (e.elapsed >= e.loopEnd && wraps < kMaxWrapsPerTick) {
+                e.elapsed -= span;
+                ++wraps;
+            }
+            if (e.elapsed >= e.loopEnd) e.elapsed = e.loopStart;
+        } else if (e.elapsed >= static_cast<double>(e.frames)) {
+            e.finished = true;
+        }
+    }
+}
+
+bool AudioLedger::Active() const {
+    if (m_next > 1) return true;
+    for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+        if (m_groupTarget[g] != 1.0f || m_groupFade[g] != 0.0f) return true;
+    }
+    return false;
+}
+
+void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+    out.U64(static_cast<uint64_t>(m_next));
+    out.U64(static_cast<uint64_t>(m_entries.size()));
+
+    // Each entry's whole logical state, on its own and added across entries, so no order the entries are visited in is state.
+    uint64_t total = 0;
+    for (const Entry& e : m_entries) {
+        StateHash::Mixer one(0xcbf29ce484222325ull);
+        one.U64(e.handle);
+        one.U64(e.frames);
+        one.U64(e.sampleRate);
+        one.Bool(e.loop);
+        one.F64(e.loopStart);
+        one.F64(e.loopEnd);
+        one.F32(e.pitch);
+        one.Bool(e.paused);
+        one.F64(e.elapsed);
+        one.F64(e.delayLeft);
+        one.F32(e.volume);
+        one.Bool(e.fadeActive);
+        one.F32(e.fadeFrom);
+        one.F32(e.fadeTo);
+        one.F64(e.fadeLength);
+        one.F64(e.fadePos);
+        one.Bool(e.stopping);
+        one.F64(e.stopLength);
+        one.F64(e.stopPos);
+        one.Bool(e.stopNow);
+        one.U64(e.group);
+        one.Bool(e.positional);
+        one.F32(e.position.x);
+        one.F32(e.position.y);
+        one.F32(e.position.z);
+        one.Bool(e.finished);
+        total += one.Value();
+    }
+    out.U64(total);
+
+    // The groups' gains, which a tick set and which nothing in the ledger reads back: they are state all the same (a replay that
+    // set another gain is a different run), and a table, so in slot order.
+    for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+        out.F32(m_groupTarget[g]);
+        out.F32(m_groupFade[g]);
+    }
+}
+
+} // namespace Supersonic

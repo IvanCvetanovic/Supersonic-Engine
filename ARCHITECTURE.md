@@ -5112,6 +5112,55 @@ after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` a
 did: `voices` (not finished, not fading), `virtualVoices`, `peakVoices`, `stolen`, `refused`, `virtualised`, and `fading`, the stolen one-shots still in the mixer
 (out of reach of every other call, so this is the one place a stolen voice that was never swept out can be seen: it is 0 a block after the fade ends, and a
 number that does not fall back is a leak).
+
+**The audio ledger and the two clocks (S11).** The rule: NOTHING FROM THE AUDIO DEVICE MAY REACH A SIMULATION RESULT. A device pulls its
+blocks when it likes, so "is that voice still playing" read from `AudioEngine::IsVoicePlaying`, a voice id, a position or a polled event is
+a fact about the machine, and a tick that branches on it is a replay that stops reproducing on the machine with another sound card, another
+buffer size, or none (the third place this engine has put an input channel on the tick: the input versions 11 to 13 were the first two). Frame-side
+code - `AudioSystem::Update`, a layer's `OnUpdate`, the editor - may read all of it. Code that runs IN A TICK (a script through the ABI's audio
+block, a layer's `OnFixedUpdate`) goes through `AudioLedger` (`core/AudioLedger.hpp`), which lives in `registry.ctx()`, is made by `AudioLedger::For`
+on the first command and never at start-up, and answers from the tick clock and a clip's length:
+
+- A handle (`AudioHandle`, 0 is none) is a plain counter from 1; `Play`, `PlayAt` (a world position: heard from there each frame by the
+  listener, as a footstep is, with no entity made and so nothing for the hash's entity walk to see), `Stop` (with a fade), `SetVolume` (over a time),
+  `SetPitch`, `Pause`, `Seek` and `SetGroupVolume` change an entry; `IsPlaying` and `WasFinished` read it. `WasFinished` is a one-tick EDGE (true from
+  the tick that finished the entry until the next ledger tick, which retires it), like `wasPressed` since input version 11. A handle that is 0, unknown,
+  already retired or finished is inert, and a call repeated every tick (the same pause, the same fade target) changes nothing.
+- `AudioLedger::Tick`, once per tick at the tick's `commands` step, after the layers and the scripts and before the next tick reads anything, advances
+  every entry in DOUBLE arithmetic with no libm: `elapsed += clipRate * pitch * dt` for an unpaused entry past its start delay, a loop wraps by
+  bounded repeated subtraction (never `fmod`), pitch is clamped to [0.5, 2] with a NaN read as 1 exactly as the mixer does (the constants are the
+  mixer's, public), a fade moves the volume a tick at a time and lands exactly on its target, and an entry is finished in the tick its elapsed
+  frames reach the clip's length, or its stop-fade has run out, or it was stopped with no fade. So a command issued in tick T is first advanced at the end
+  of T, and a sound that ends is visible to scripts in T+1. The `dt` is the one the scripts are given, and a HELD tick (a world hold, `TimeControl`)
+  does not advance the ledger, as it does not run the scripts or advance the world's seconds. A registry with no ledger is one lookup.
+- The clip's length is not the engine's to say. `AudioClipInfo` (`core/AudioClipInfo.hpp`) is a process-wide, mutex-guarded cache of three numbers a
+  name (`frames`, `sampleRate`, `channels`), filled by `AudioEngine::AddClip` and `LoadClip` (and emptied by `UnloadClip` and `AudioSystem::ReloadClip`),
+  by a game's own `Remember`, and on a miss by decoding the file through `AudioClip::Load` - the code playback uses, so the length is the voice's by
+  construction. A file that cannot be decoded is defined as ZERO frames, and the failure is cached: the entry is finished in the tick it starts,
+  a handle was still minted, and the answer is the same on every run and every machine (`Forget` makes the next ask look at the file again).
+  `AudioLedger::Warm(path)` pays for a first decode at a scene load and not in a tick; it cannot change an answer.
+- THE HASH. `StateHash::Compute` folds the ledger in a guarded block of its own, after the random service and before the registered contributors, only while
+  `Active()` (a command has been issued since the last reset, or a group volume is off its default). It is NOT a registered contributor: a contributor
+  moves every hash because the total and the count are mixed whenever the list is non-empty, so one registered at start-up would have moved tick zero of
+  every recording of every game. It folds the handle counter, every entry's whole logical state (summed per entry, so no order is state) and the group
+  volumes; everything in it was written by a tick, so a replay that issued a different `SetPitch`, `Seek` or fade differs before the sound ends. Never in
+  it: engine voice ids, mixer cursors, events, the device. A registry that never played through the ledger hashes exactly as before, which is why no
+  `kCanonical`, replay checkpoint or corpus line moved. **A new readable value on the ledger must also be folded**: `FoldInto` is where, and the
+  suite's every-field case fails for a field that is not.
+- RESETS (the counter back to 1, the entries dropped, the engine's voices stopped by the next `AudioSystem::Update`, a group gain the ledger set given
+  back): `PlayMode::Play`, a scene load (`SceneSerializer`, which `PlayMode::Stop` and the startup scene go through, beside `RandomService::ResetStreams`),
+  `RecordingSession::SetUp` and `TimeTravelDebugger::RestoreFrame` (a rewind undoes ticks, and the entries were made by them). A ledger that does not exist is
+  not made by a reset. A loop a script forgot to stop does not outlive the scene.
+- THE ENGINE'S HALF is presentation, queued by the commands and drained once per frame by `AudioSystem::Update` (after the component pass, before the
+  reap): each command becomes the engine call of the same name, mapping a handle to the voice it made (a `FadeVoice`, a `StopVoiceWithFade`, a seek, a pause
+  and so on), a positional voice's gain and pan are `ComputeSpatial` with the defaults of an `AudioSourceComponent` each frame (its volume changes are
+  ramped sets and its fade-in is not heard as a fade, so the distance can move it), and a voice the device finished is forgotten. A play the engine refuses
+  (no device, no file, the voice cap) is still a sound the ledger says is playing. The queue is bounded (8192 commands, the rest counted and dropped from the
+  engine's half only), and 256 live entries is the ledger's cap (one warning; `Play` then returns 0 until some end).
+
+**THE TWO CLOCKS.** The ledger is the truth for the simulation and the mixer is the truth for the ear. They agree to within a device buffer plus a decoder's
+latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a
+device that stalls. By design: nothing may be lip-synced to the ledger, and nothing in a tick may be read from the mixer.
 ---
 
 ## Validation layers

@@ -1,5 +1,6 @@
 #include "core/RecordingSession.hpp"
 
+#include "core/AudioLedger.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/SimulationClock.hpp"
@@ -25,6 +26,11 @@ namespace Supersonic {
 // tick-zero hash it checks are both properties of the world the run starts
 // from, and neither exists until the scene is in the registry.
 bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const std::string& startupScene) {
+    // A recording or a replay starts from a ledger nobody has used: handles count from 1, as in the run that is recorded or replayed
+    // (core/AudioLedger.hpp), and the tick-zero hash it takes or checks has nothing of an earlier run in it. The scene load and Play
+    // that come before it in the app reset it too; a program that sets a session up on a world it did not just load is the one this is for.
+    AudioLedger::Reset(registry);
+
     if (!paths.replayPath.empty()) {
         auto loaded = std::make_unique<InputRecording>(
             InputRecording::Load(paths.replayPath));

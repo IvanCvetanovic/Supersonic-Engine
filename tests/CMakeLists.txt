@@ -159,6 +159,9 @@ add_engine_test(test_audio)
 add_engine_test(test_audiospatial)
 # The audio transport (S11): pause, seek, loop points, sample-accurate fades and scheduled starts, voice events, on a mixer with no device. Grows with the engine API, the ledger and the script block.
 add_engine_test(test_audiotransport)
+# WORKING_DIRECTORY: the host case runs a headless SimulationHost over assets/scenes/MainScene.scene, and the format cases read
+# files beside the sources, which resolve against the repository root.
+set_tests_properties(test_audiotransport PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_scripts)
 set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
 # THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (S2): test_scripts loads GameScripts, in place, and runs its PlatformerCharacter script over a floor and a character. No other suite loaded

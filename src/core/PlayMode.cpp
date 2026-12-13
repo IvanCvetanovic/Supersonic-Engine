@@ -1,4 +1,5 @@
 #include "core/PlayMode.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
 #include "core/TimeTravelDebugger.hpp"
@@ -35,6 +36,10 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     // A timeline recorded in edit mode refers to entities that are about to be
     // replaced by the snapshot's, so it would restore nothing.
     TimeTravelDebugger::Clear();
+
+    // The sounds the edit mode's scripts and layers asked for are not the play session's (core/AudioLedger.hpp). Stop restores the
+    // snapshot through the scene loader, which resets the ledger itself; Play restores nothing, so it does it here.
+    AudioLedger::Reset(registry);
 
     m_state = State::Play;
     SUPERSONIC_LOG_INFO("PlayMode") << "Entering play mode (scene snapshotted)." << std::endl;

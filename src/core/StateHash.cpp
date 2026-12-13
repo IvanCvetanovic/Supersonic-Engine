@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -85,6 +86,7 @@ constexpr uint64_t kExceptionsDomain = 0x49474e4f5245ull;     // "IGNORE"
 constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a body's gravity scale and speed limits, when any is set (S2)
 constexpr uint64_t kCharacterDomain = 0x4348415241435452ull;   // "CHARACTR": a character controller's state (S2)
 constexpr uint64_t kPlatformDomain = 0x504c4154464f524dull;    // "PLATFORM": a moving platform's place on its path (S35)
+constexpr uint64_t kAudioLedgerDomain = 0x415544494f4c4447ull; // "AUDIOLDG": the simulation's ledger of the sounds it asked for (S11)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -626,6 +628,18 @@ uint64_t Compute(const entt::registry& registry) {
     if (const auto* random = registry.ctx().find<const RandomService>(); random != nullptr && random->StreamCount() != 0) {
         Mixer folded(mix(kSeed, &kRandomDomain, sizeof(kRandomDomain)));
         random->FoldInto(folded);
+        const uint64_t value = folded.Value();
+        hash = mix(hash, &value, sizeof(value));
+    }
+
+    // THE AUDIO LEDGER (S11): what the simulation asked of audio and the clock it is answered from, only once a command has been
+    // issued since the last reset. Guarded like the services above and NOT a registered contributor, which moves every hash even
+    // when it folds nothing (the contributor total and count below): a registry that never played through the ledger hashes exactly
+    // as it did before the ledger existed. The fold order stays: the random service, THIS, then the game's contributors. Nothing of
+    // the engine's half is in it (core/AudioLedger.hpp).
+    if (const auto* ledger = registry.ctx().find<AudioLedger>(); ledger != nullptr && ledger->Active()) {
+        Mixer folded(mix(kSeed, &kAudioLedgerDomain, sizeof(kAudioLedgerDomain)));
+        ledger->FoldInto(folded);
         const uint64_t value = folded.Value();
         hash = mix(hash, &value, sizeof(value));
     }

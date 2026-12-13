@@ -1,4 +1,6 @@
 #include "core/Activation.hpp"
+#include "core/AudioClipInfo.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
@@ -69,15 +71,125 @@ void onAudioSourceDestroyed(entt::registry& registry, entt::entity entity) {
     }
 }
 
+// What a positional one-shot is heard as: the defaults of an AudioSourceComponent (inverse rolloff, a reference distance of 1.5, a
+// maximum of 40, fully positional), so a footstep played from a script is heard as a source placed there would be.
+AudioSpatialResult positionalSpatial(const AudioListenerPose& listener, const glm::vec3& position) {
+    static const AudioSourceComponent defaults;
+    return AudioSystem::ComputeSpatial(listener, position, defaults.spatialBlend, defaults.rolloff, defaults.rolloffFactor,
+                                       defaults.referenceDistance, defaults.maxDistance);
+}
+
+// THE ENGINE'S HALF OF THE AUDIO LEDGER (core/AudioLedger.hpp), once per frame: what the simulation asked of audio since the last
+// frame, in the order it asked, becomes calls on the engine, and what the ledger's Reset left behind is stopped. This is
+// presentation: nothing here is hashed or read by a tick, a Play the engine refuses (no device, no file, the voice cap) is still a
+// sound the ledger says is playing, and a voice that ends on the device's clock is forgotten here without the ledger hearing of it.
+void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListenerPose& listener) {
+    AudioLedger* ledger = registry.ctx().find<AudioLedger>();
+    if (!ledger) return;
+    // An Update was handed an engine, whether or not anybody attached it to the registry: commands from now on are for it.
+    ledger->SetEngineAttached(true);
+
+    // Voices of entries a reset dropped.
+    for (const uint32_t voice : ledger->TakeOrphans()) audio.Stop(voice);
+
+    auto& voices = ledger->EngineVoices();
+    for (const AudioLedger::Command& command : ledger->TakeCommands()) {
+        using Kind = AudioLedger::Command::Kind;
+        if (command.kind == Kind::SetGroupVolume) {
+            audio.SetGroupGain(command.group, command.value, command.seconds);
+            continue;
+        }
+
+        if (command.kind == Kind::Play) {
+            AudioPlayParams params = command.params;
+            AudioLedger::EngineVoice made;
+            made.volume = std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f);
+            made.pitch = params.pitch;
+            made.pan = params.pan;
+            made.positional = command.positional;
+            made.position = command.position;
+            if (command.positional) {
+                // Heard from where it is, from its first frame; its fades are not (a fade-in would be cancelled by the next frame's
+                // distance, so it is not asked of the engine: the volume is what the listener hears).
+                const AudioSpatialResult spatial = positionalSpatial(listener, command.position);
+                params.volume = std::clamp(made.volume * spatial.gain, 0.0f, 1.0f);
+                params.pan = spatial.pan;
+                params.fadeInSeconds = 0.0f;
+                made.pan = spatial.pan;
+            }
+            const AudioEngine::VoiceId voice = audio.Play(command.path, params);
+            if (voice != AudioEngine::kInvalidVoice) {
+                made.voice = voice;
+                voices[command.handle] = made;
+            }
+            continue;
+        }
+
+        const auto found = voices.find(command.handle);
+        if (found == voices.end()) continue;
+        AudioLedger::EngineVoice& voice = found->second;
+        switch (command.kind) {
+        case Kind::Stop:
+            if (command.seconds > 0.0f) {
+                audio.StopVoiceWithFade(voice.voice, command.seconds);
+                voice.stopping = true;
+            } else {
+                audio.Stop(voice.voice);
+                voices.erase(found);
+            }
+            break;
+        case Kind::SetVolume:
+            voice.volume = command.value;
+            // A positional voice's volume is set every frame below, from this and the distance.
+            if (voice.positional || voice.stopping) break;
+            if (command.seconds > 0.0f) audio.FadeVoice(voice.voice, command.value, command.seconds);
+            else audio.SetVoiceParameters(voice.voice, voice.volume, voice.pitch, voice.pan);
+            break;
+        case Kind::SetPitch:
+            voice.pitch = command.value;
+            if (!voice.positional && !voice.stopping) audio.SetVoiceParameters(voice.voice, voice.volume, voice.pitch, voice.pan);
+            break;
+        case Kind::Pause:
+            if (command.flag) audio.PauseVoice(voice.voice);
+            else audio.ResumeVoice(voice.voice);
+            break;
+        case Kind::Seek:
+            audio.SeekVoice(voice.voice, static_cast<double>(command.value));
+            break;
+        case Kind::Play:
+        case Kind::SetGroupVolume:
+            break;
+        }
+    }
+
+    // Each frame: a voice the device finished is forgotten, and a positional one is heard from where it is now.
+    for (auto it = voices.begin(); it != voices.end();) {
+        AudioLedger::EngineVoice& voice = it->second;
+        if (!audio.IsVoicePlaying(voice.voice)) {
+            it = voices.erase(it);
+            continue;
+        }
+        if (voice.positional && !voice.stopping) {
+            const AudioSpatialResult spatial = positionalSpatial(listener, voice.position);
+            voice.pan = spatial.pan;
+            audio.SetVoiceParameters(voice.voice, std::clamp(voice.volume * spatial.gain, 0.0f, 1.0f), voice.pitch, voice.pan);
+        }
+        ++it;
+    }
+}
+
 } // namespace
 
 void AudioSystem::Attach(entt::registry& registry, AudioEngine& audio) {
     registry.ctx().insert_or_assign<AudioEngine*>(&audio);
     registry.on_destroy<AudioSourceComponent>().connect<&onAudioSourceDestroyed>();
+    if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(true);
 }
 
 void AudioSystem::Detach(entt::registry& registry) {
     registry.on_destroy<AudioSourceComponent>().disconnect<&onAudioSourceDestroyed>();
+    // The ledger's voices went with the engine's, and its queue has nobody to go to.
+    if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(false);
     registry.ctx().erase<AudioEngine*>();
 }
 
@@ -94,6 +206,9 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
 
     // Only now is nothing reading the samples.
     audio.UnloadClip(path);
+    // The length the simulation's ledger knows for this name goes too, even when the engine never held the clip (a script's
+    // ledger voice can have asked for it first): the next ask looks at the file that changed.
+    AudioClipInfo::Forget(path);
 
     size_t interrupted = 0;
     for (auto entity : registry.view<AudioSourceComponent>()) {
@@ -348,6 +463,9 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         audio.SetVoiceMode(source.voice, source.loop, group == AudioGroups::Invalid ? AudioGroups::Sfx : group, source.priority);
         audio.SetVoiceParameters(source.voice, volume, source.pitch, pan);
     }
+
+    // What the simulation asked of audio through the ledger, as engine calls (a no-op for a registry with no ledger).
+    driveLedger(registry, audio, listener);
 
     // AFTER the component pass, and this is the engine's only per-frame audio
     // housekeeping, so it is the only place a fire-and-forget voice can be
