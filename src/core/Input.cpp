@@ -22,6 +22,18 @@ StickProcessing g_sticks[2];
 std::vector<std::string> g_actionNames;
 std::vector<std::string> g_axisNames;
 
+// What the game's own code added through the Bind* calls and SetStickProcessing, as opposed to what a map says (Input.hpp,
+// CodeBoundMap). Every entry is a source the table really holds: ApplyMap drops the ones its map leaves out.
+struct CodeBound {
+    bool forAxis{false};
+    std::string name;
+    InputSource source;
+};
+std::vector<CodeBound> g_codeBound;
+bool g_stickByCode[2] = {false, false};
+// Off while the defaults are loaded: they are the engine's, not a game's code.
+bool g_recordCodeBinds = true;
+
 RawInputState g_current;
 RawInputState g_previous;
 bool g_hasPrevious = false;
@@ -307,6 +319,8 @@ void Input::ClearBindings() {
     g_sticks[1] = StickProcessing{};
     g_actionNames.clear();
     g_axisNames.clear();
+    g_codeBound.clear();
+    g_stickByCode[0] = g_stickByCode[1] = false;
     g_listen = ListenState{};
     g_actionCurrent.clear();
     g_actionPrevious.clear();
@@ -427,6 +441,10 @@ InputSource makeSource(InputSource::Kind kind, int a, int b, int pad, float valu
     return source;
 }
 
+bool sameStickProcessing(const StickProcessing& a, const StickProcessing& b) {
+    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
+}
+
 // A threshold a binding can use: 0 and NaN are the default, and past one is one (a trigger never reaches more).
 float sanitisedThreshold(float threshold) {
     if (!(threshold == threshold) || threshold == 0.0f) return 0.5f;
@@ -435,47 +453,61 @@ float sanitisedThreshold(float threshold) {
 
 } // namespace
 
+namespace {
+
+// What every Bind* call comes to: the source added to the end of the name's list unless the list has it already (a call made
+// twice is one source, which matters on an axis, where two copies of a key pair add up before the clamp), and remembered as
+// the code's when it was really added.
+void addCodeSource(bool forAxis, const std::string& name, const InputSource& source) {
+    auto& table = forAxis ? g_axes : g_actions;
+    auto& names = forAxis ? g_axisNames : g_actionNames;
+    SourceList& list = listFor(table, names, name);
+    if (std::find(list.begin(), list.end(), source) != list.end()) return;
+    list.push_back(source);
+    if (g_recordCodeBinds) g_codeBound.push_back(CodeBound{forAxis, name, source});
+}
+
+} // namespace
+
 void Input::BindActionKey(const std::string& action, int key) {
     if (!InputMap::IsPlainName(action) || !keyInRange(key)) return;
-    listFor(g_actions, g_actionNames, action).push_back(makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f));
+    addCodeSource(false, action, makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindActionMouseButton(const std::string& action, int button) {
     if (!InputMap::IsPlainName(action) || button < 0 || button >= MouseButton::Count) return;
-    listFor(g_actions, g_actionNames, action)
-        .push_back(makeSource(InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f));
+    addCodeSource(false, action, makeSource(InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindActionPadButton(const std::string& action, int button, int pad) {
     if (!InputMap::IsPlainName(action) || button < 0 || button >= Pad::ButtonCount || !slotInRange(pad)) return;
-    listFor(g_actions, g_actionNames, action).push_back(makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f));
+    addCodeSource(false, action, makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f));
 }
 
 void Input::BindActionPadAxis(const std::string& action, int padAxis, float threshold, int pad) {
     if (!InputMap::IsPlainName(action) || padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
-    listFor(g_actions, g_actionNames, action)
-        .push_back(makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, sanitisedThreshold(threshold)));
+    addCodeSource(false, action, makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, sanitisedThreshold(threshold)));
 }
 
 void Input::BindAxisKeys(const std::string& axis, int positiveKey, int negativeKey) {
     if (!InputMap::IsPlainName(axis)) return;
-    listFor(g_axes, g_axisNames, axis)
-        .push_back(makeSource(InputSource::Kind::KeyPair, positiveKey, negativeKey, Pad::kAnyPad, 1.0f));
+    addCodeSource(true, axis, makeSource(InputSource::Kind::KeyPair, positiveKey, negativeKey, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindAxisPad(const std::string& axis, int padAxis, float scale, int pad) {
     if (!InputMap::IsPlainName(axis) || padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
-    listFor(g_axes, g_axisNames, axis).push_back(makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, scale));
+    addCodeSource(true, axis, makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, scale));
 }
 
 void Input::BindAxisPadButtons(const std::string& axis, int positiveButton, int negativeButton, int pad) {
     if (!InputMap::IsPlainName(axis) || !slotInRange(pad)) return;
-    listFor(g_axes, g_axisNames, axis)
-        .push_back(makeSource(InputSource::Kind::PadButtonPair, positiveButton, negativeButton, pad, 1.0f));
+    addCodeSource(true, axis, makeSource(InputSource::Kind::PadButtonPair, positiveButton, negativeButton, pad, 1.0f));
 }
 
 void Input::SetStickProcessing(Stick stick, const StickProcessing& processing) {
-    g_sticks[stick == Stick::Left ? 0 : 1] = sanitised(processing);
+    const int index = stick == Stick::Left ? 0 : 1;
+    g_sticks[index] = sanitised(processing);
+    if (g_recordCodeBinds) g_stickByCode[index] = true;
 }
 
 StickProcessing Input::GetStickProcessing(Stick stick) { return g_sticks[stick == Stick::Left ? 0 : 1]; }
@@ -674,8 +706,19 @@ bool Input::ApplyMap(const InputMap& map) {
     g_axes = std::move(axes);
     g_actionNames = std::move(actionNames);
     g_axisNames = std::move(axisNames);
-    g_sticks[0] = sanitised(map.sticks[0]);
-    g_sticks[1] = sanitised(map.sticks[1]);
+    for (int i = 0; i < 2; ++i) {
+        const StickProcessing next = sanitised(map.sticks[i]);
+        // A stick the code set stays the code's while the map hands the same value back (a controls screen reads the live map,
+        // changes one binding and applies it whole): only a different value is somebody else's choice.
+        if (!sameStickProcessing(g_sticks[i], next)) g_stickByCode[i] = false;
+        g_sticks[i] = next;
+    }
+    // What the code added stays the code's only where the new tables still hold it.
+    std::erase_if(g_codeBound, [](const CodeBound& bound) {
+        const auto& table = bound.forAxis ? g_axes : g_actions;
+        const auto it = table.find(bound.name);
+        return it == table.end() || std::find(it->second.begin(), it->second.end(), bound.source) == it->second.end();
+    });
 
     // An action that is no longer there has no state: its held flag, its edges and its latches go, so a name that
     // comes back later does not report a press from before.
@@ -699,8 +742,53 @@ InputMap Input::CurrentMap() {
     return map;
 }
 
+InputMap Input::CodeBoundMap() {
+    InputMap map;
+    const auto collect = [](bool forAxis, const std::vector<std::string>& names, std::vector<InputBinding>& out) {
+        for (const std::string& name : names) {
+            InputBinding binding;
+            binding.name = name;
+            for (const CodeBound& bound : g_codeBound) {
+                if (bound.forAxis == forAxis && bound.name == name) binding.sources.push_back(bound.source);
+            }
+            if (!binding.sources.empty()) out.push_back(std::move(binding));
+        }
+    };
+    collect(false, g_actionNames, map.actions);
+    collect(true, g_axisNames, map.axes);
+    return map;
+}
+
+bool Input::StickSetByCode(Stick stick) { return g_stickByCode[stick == Stick::Left ? 0 : 1]; }
+
+bool Input::ApplyMapKeepingBinds(const InputMap& map) {
+    if (g_replayingTick) return false;
+    const std::vector<CodeBound> code = g_codeBound;
+    StickProcessing sticks[2] = {g_sticks[0], g_sticks[1]};
+    const bool byCode[2] = {g_stickByCode[0], g_stickByCode[1]};
+    if (!ApplyMap(map)) return false;
+    for (const CodeBound& bound : code) {
+        auto& table = bound.forAxis ? g_axes : g_actions;
+        auto& names = bound.forAxis ? g_axisNames : g_actionNames;
+        SourceList& list = listFor(table, names, bound.name);
+        if (std::find(list.begin(), list.end(), bound.source) == list.end()) list.push_back(bound.source);
+        g_codeBound.push_back(bound);
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (!byCode[i]) continue;
+        g_sticks[i] = sticks[i];
+        g_stickByCode[i] = true;
+    }
+    return true;
+}
+
 void Input::LoadDefaultBindings() {
     ClearBindings();
+    // The defaults are the engine's, not a game's code: nothing below is remembered as the code's.
+    struct Unrecorded {
+        Unrecorded() { g_recordCodeBinds = false; }
+        ~Unrecorded() { g_recordCodeBinds = true; }
+    } unrecorded;
 
     // Movement: WASD and arrows, plus the left stick. Y is inverted on the pad
     // because GLFW reports stick up as negative.

@@ -372,6 +372,21 @@ public:
     static bool ApplyMap(const InputMap& map);
     static InputMap CurrentMap();
 
+    // What the game's OWN CODE added, as opposed to what a map says (S12 review). A source the Bind* calls really added (one already
+    // there is not added twice, so a call is idempotent) is remembered as the code's until ClearBindings, or until an ApplyMap leaves
+    // it out; SetStickProcessing likewise marks a stick. SaveControlOverrides leaves these out of the player's file, so a game that
+    // binds an extra key in OnAttach does not see it written down as the player's choice and bound a second time at every start,
+    // and ResetControlOverrides puts them back through ApplyMapKeepingBinds. LoadDefaultBindings records nothing: the defaults are
+    // not a game's code. CodeBoundMap is in binding order, a name with nothing from code left out, the sticks at the default.
+    // StickSetByCode is true until an ApplyMap gives that stick a value other than the one it has.
+    static InputMap CodeBoundMap();
+    static bool StickSetByCode(Stick stick);
+
+    // ApplyMap, and then every source CodeBoundMap held before the call that the map lacks is added again, and a stick the code set
+    // keeps the code's value. For "put the controls back": the map's own bindings, with what the game's code adds on top as at
+    // startup. False, and nothing changed, while a replay is feeding the ticks, as ApplyMap.
+    static bool ApplyMapKeepingBinds(const InputMap& map);
+
     // --- Rebinding: FRAME level, never for a tick ----------------------------
     //
     // "Press the control you want", for a controls screen in OnUpdate. They read the LIVE devices (the frame's

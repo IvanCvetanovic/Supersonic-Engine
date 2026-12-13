@@ -1502,6 +1502,336 @@ static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
     std::filesystem::remove_all(folder, ec);
 }
 
+// ---- What the game's code binds is not the player's (S12 review) ----------------------------------------------------------
+
+static std::size_t sourcesOf(const InputMap& map, bool axes, const std::string& name) {
+    for (const InputBinding& binding : axes ? map.axes : map.actions) {
+        if (binding.name == name) return binding.sources.size();
+    }
+    return 0;
+}
+
+static InputSource keySource(int key) { return InputSource{InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f}; }
+
+static void testABindCallThatIsMadeTwiceIsOneSource() {
+    reset();
+    // The sum of the key pairs of an axis is clamped, so a pair bound three times and another that points the other way
+    // used to read +1 where one of each reads 0: a call made twice is not a call made once, unless the table says so.
+    for (int i = 0; i < 3; ++i) Input::BindAxisKeys("X", Key::D, Key::A);
+    Input::BindAxisKeys("X", Key::Right, Key::Left);
+    Input::BindAxisPad("X", Pad::LeftX, 1.0f);
+    Input::BindAxisPad("X", Pad::LeftX, 1.0f);
+    Input::BindAxisPad("X", Pad::LeftX, -1.0f);
+    Input::BindAxisPadButtons("X", Pad::DpadRight, Pad::DpadLeft);
+    Input::BindAxisPadButtons("X", Pad::DpadRight, Pad::DpadLeft);
+    Input::BindAxisPadButtons("X", Pad::DpadRight, Pad::DpadLeft, 1);
+    for (int i = 0; i < 2; ++i) {
+        Input::BindActionKey("Jump", Key::Space);
+        Input::BindActionMouseButton("Jump", MouseButton::Left);
+        Input::BindActionPadButton("Jump", Pad::A);
+        Input::BindActionPadAxis("Jump", Pad::RightTrigger, 0.5f);
+        Input::BindActionPadAxis("Jump", Pad::RightTrigger, 0.0f);   // 0 is the default, 0.5: the same source
+    }
+    Input::BindActionPadAxis("Jump", Pad::RightTrigger, 0.75f);
+    Input::BindActionPadButton("Jump", Pad::A, 2);
+    const InputMap map = Input::CurrentMap();
+    CHECK_EQ(static_cast<int>(sourcesOf(map, true, "X")), 6);   // two key pairs, two scales of LeftX, a d-pad on any pad and one on pad 2
+    CHECK_EQ(static_cast<int>(sourcesOf(map, false, "Jump")), 6);
+
+    // D and Left held: +1 and -1, the way one of each reads. Three D/A pairs used to add up to +2 before the clamp.
+    RawInputState held = withKey(Key::D);
+    held.keys[Key::Left] = true;
+    frame(held);
+    CHECK_MSG(sameBits(Input::GetAxis("X"), 0.0f), "D and Left cancel, however many times the pair was bound");
+    reset();
+}
+
+// One run of a game that follows the documented pattern: the defaults, the authored map with the player's file over it,
+// and then the game's own Bind* calls, which add on top.
+static void startTheGame(const std::string& authoredPath, const std::string& overridesPath) {
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    Input::BindActionKey("Jump", Key::F1);                   // an extra jump key the game always adds
+    Input::BindAxisKeys("MoveX", Key::Right, Key::Left);     // arrows on an axis the map gives WASD
+    Input::BindAxisPad("MoveX", Pad::RightX, 1.0f);
+    Input::BindActionKey("DebugMenu", Key::F9);              // a name no map has
+}
+
+static void testWhatTheCodeBindsIsNotSavedAsThePlayersAndDoesNotGrow() {
+    const std::filesystem::path folder = scratchFolder("codebound");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    // A run in which the player changes nothing leaves no file, though the code added a source to three names.
+    startTheGame(authoredPath, overridesPath);
+    const std::size_t jump = sourcesOf(Input::CurrentMap(), false, "Jump");
+    const std::size_t move = sourcesOf(Input::CurrentMap(), true, "MoveX");
+    CHECK_EQ(static_cast<int>(jump), 5);
+    CHECK_EQ(static_cast<int>(move), 5);
+    CHECK_EQ(static_cast<int>(sourcesOf(Input::CurrentMap(), false, "DebugMenu")), 1);
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    CHECK_MSG(!std::filesystem::exists(overridesPath), "a save with no change of the player's writes no file: what the code binds is not a change");
+
+    // Then the player rebinds Back, and every later run saves again (a controls screen saves when it closes, and some games on every exit).
+    InputMap player = Input::CurrentMap();
+    for (InputBinding& binding : player.actions) {
+        if (binding.name == "Back") binding.sources = {keySource(Key::X)};
+    }
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap onDisk;
+    CHECK_MSG(InputMap::Load(overridesPath, onDisk, error), error);
+    CHECK_MSG(onDisk.actions.size() == 1 && onDisk.actions[0].name == "Back" && onDisk.axes.empty(),
+              "the file holds Back and nothing the code added");
+    const std::string firstFile = readFile(overridesPath);
+
+    for (int session = 1; session <= 36; ++session) {
+        startTheGame(authoredPath, overridesPath);
+        const InputMap live = Input::CurrentMap();
+        CHECK_MSG(sourcesOf(live, false, "Jump") == jump && sourcesOf(live, true, "MoveX") == move &&
+                      sourcesOf(live, false, "DebugMenu") == 1 && sourcesOf(live, false, "Back") == 1,
+                  "session " + std::to_string(session) + ": the counts are what they were at the first run");
+        CHECK_MSG(SaveControlOverrides(overridesPath, error), "session " + std::to_string(session) + ": " + error);
+        if (readFile(overridesPath) != firstFile) {
+            CHECK_MSG(false, "session " + std::to_string(session) + ": the file is not what the first save wrote");
+            break;
+        }
+    }
+    CHECK_MSG(sourcesOf(Input::CurrentMap(), false, "Jump") == jump, "no growth over 36 runs");
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testThePlayerEditsABindingTheCodeAddedTo() {
+    const std::filesystem::path folder = scratchFolder("codebound-edit");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    startTheGame(authoredPath, overridesPath);
+    // The player takes Space off Jump and gives it Q; the F1 the code added is still in the live list, and goes through the edit as it is.
+    InputMap player = Input::CurrentMap();
+    for (InputBinding& binding : player.actions) {
+        if (binding.name != "Jump") continue;
+        std::vector<InputSource> kept;
+        for (const InputSource& source : binding.sources) {
+            if (!(source.kind == InputSource::Kind::Key && source.a == Key::Space)) kept.push_back(source);
+        }
+        kept.push_back(keySource(Key::Q));
+        binding.sources = kept;
+    }
+    // ...and a name of the code's own gets a second key from the player.
+    for (InputBinding& binding : player.actions) {
+        if (binding.name == "DebugMenu") binding.sources.push_back(keySource(Key::F10));
+    }
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap onDisk;
+    CHECK_MSG(InputMap::Load(overridesPath, onDisk, error), error);
+    const auto find = [&](const std::string& name) -> const InputBinding* {
+        for (const InputBinding& binding : onDisk.actions) {
+            if (binding.name == name) return &binding;
+        }
+        return nullptr;
+    };
+    const InputBinding* jump = find("Jump");
+    CHECK_MSG(jump && jump->sources.size() == 4 && jump->sources.back() == keySource(Key::Q), "Jump in the file is the player's four, F1 not among them");
+    bool f1 = false;
+    if (jump) {
+        for (const InputSource& source : jump->sources) f1 = f1 || source == keySource(Key::F1);
+    }
+    CHECK_MSG(!f1, "the code's F1 is not written as the player's");
+    const InputBinding* debug = find("DebugMenu");
+    CHECK_MSG(debug && debug->sources.size() == 1 && debug->sources[0] == keySource(Key::F10), "a name only the code has: the player's key alone");
+
+    // The next run has the code's source again, after the player's.
+    startTheGame(authoredPath, overridesPath);
+    const InputMap live = Input::CurrentMap();
+    for (const InputBinding& binding : live.actions) {
+        if (binding.name == "Jump") {
+            CHECK_MSG(binding.sources.size() == 5 && binding.sources[3] == keySource(Key::Q) && binding.sources[4] == keySource(Key::F1),
+                      "the player's sources, then the code's");
+        }
+        if (binding.name == "DebugMenu") {
+            CHECK_MSG(binding.sources.size() == 2 && binding.sources[0] == keySource(Key::F10) && binding.sources[1] == keySource(Key::F9),
+                      "DebugMenu: the player's F10, then the code's F9");
+        }
+    }
+
+    // A player who empties a name the authored map has, and the code bound a source to, saves the empty list for the part that is the map's.
+    InputMap emptied = Input::CurrentMap();
+    for (InputBinding& binding : emptied.actions) {
+        if (binding.name == "Back") binding.sources.clear();
+    }
+    CHECK(Input::ApplyMap(emptied));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap again;
+    CHECK_MSG(InputMap::Load(overridesPath, again, error), error);
+    bool backEmpty = false;
+    for (const InputBinding& binding : again.actions) {
+        if (binding.name == "Back" && binding.sources.empty()) backEmpty = true;
+    }
+    CHECK_MSG(backEmpty, "a deliberate unbinding of an authored name is still a change");
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testResetPutsTheMapBackAndKeepsWhatTheCodeBound() {
+    const std::filesystem::path folder = scratchFolder("codebound-reset");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    startTheGame(authoredPath, overridesPath);
+    const InputMap beforeAnything = Input::CurrentMap();
+    InputMap player = Input::CurrentMap();
+    for (InputBinding& binding : player.actions) {
+        if (binding.name == "Back") binding.sources = {keySource(Key::X)};
+    }
+    player.sticks[0].deadzone = 0.4f;
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    CHECK(std::filesystem::exists(overridesPath));
+
+    CHECK_MSG(ResetControlOverrides(overridesPath, error), error);
+    CHECK_MSG(!std::filesystem::exists(overridesPath), "the player's file is gone");
+    CHECK_MSG(Input::CurrentMap() == beforeAnything, "the controls are the authored map's, with the code's F1, F9 and arrows still on top");
+    CHECK_MSG(sourcesOf(Input::CurrentMap(), false, "DebugMenu") == 1, "a name only the code has survives a reset");
+
+    // And a save after a reset has nothing to write.
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    CHECK(!std::filesystem::exists(overridesPath));
+
+    // A reset during a replay refuses and keeps what was there.
+    Input::BeginReplayedTick(Input::TickInput{});
+    CHECK_MSG(!Input::ApplyMapKeepingBinds(authored), "no map is applied while a tick is replayed");
+    Input::EndReplayedTick();
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static bool sameStickValues(const StickProcessing& a, const StickProcessing& b) {
+    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
+}
+
+static void testASticksTheCodeSetIsNotSavedAsThePlayers() {
+    const std::filesystem::path folder = scratchFolder("codebound-sticks");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    Input::LoadDefaultBindings();
+    CHECK(!Input::StickSetByCode(Stick::Left) && !Input::StickSetByCode(Stick::Right));
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    StickProcessing mine;
+    mine.deadzone = 0.33f;
+    Input::SetStickProcessing(Stick::Right, mine);
+    CHECK(Input::StickSetByCode(Stick::Right) && !Input::StickSetByCode(Stick::Left));
+    CHECK(sameStickValues(Input::GetStickProcessing(Stick::Right), mine));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    CHECK_MSG(!std::filesystem::exists(overridesPath), "the code's own stick is no change of the player's");
+
+    // The player changes the left stick; the right one passes through the controls screen unchanged and stays the code's.
+    InputMap player = Input::CurrentMap();
+    player.sticks[0].deadzone = 0.35f;
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(!Input::StickSetByCode(Stick::Left), "the left stick was never the code's");
+    CHECK_MSG(Input::StickSetByCode(Stick::Right), "a stick the map hands back unchanged is still the code's");
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap onDisk;
+    CHECK_MSG(InputMap::Load(overridesPath, onDisk, error), error);
+    CHECK_MSG(onDisk.sticks[0].deadzone == 0.35f && sameStickValues(onDisk.sticks[1], StickProcessing{}), "only the left stick is in the file");
+
+    // A reset puts the authored sticks back and keeps the code's.
+    CHECK_MSG(ResetControlOverrides(overridesPath, error), error);
+    CHECK(sameStickValues(Input::GetStickProcessing(Stick::Left), authored.sticks[0]));
+    CHECK_MSG(sameStickValues(Input::GetStickProcessing(Stick::Right), mine) && Input::StickSetByCode(Stick::Right), "the code's stick survives the reset");
+
+    // The player changing the right stick takes it from the code (the player's value is saved).
+    InputMap takes = Input::CurrentMap();
+    takes.sticks[1].deadzone = 0.5f;
+    CHECK(Input::ApplyMap(takes));
+    CHECK(!Input::StickSetByCode(Stick::Right));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap onDisk2;
+    CHECK_MSG(InputMap::Load(overridesPath, onDisk2, error), error);
+    CHECK_MSG(onDisk2.sticks[1].deadzone == 0.5f, "now the right stick is the player's and is saved");
+
+    // The registry is the code's alone: ClearBindings and LoadDefaultBindings forget it.
+    Input::SetStickProcessing(Stick::Left, mine);
+    Input::BindActionKey("Zed", Key::Z);
+    CHECK(Input::StickSetByCode(Stick::Left) && sourcesOf(Input::CodeBoundMap(), false, "Zed") == 1);
+    Input::LoadDefaultBindings();
+    CHECK_MSG(!Input::StickSetByCode(Stick::Left) && Input::CodeBoundMap().actions.empty() && Input::CodeBoundMap().axes.empty(),
+              "the defaults are not the code's, and a new load forgets the old run");
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testTheCodeBoundMapIsFilteredByWhatTheNextMapKeeps() {
+    reset();
+    Input::BindActionKey("Jump", Key::F1);
+    Input::BindActionKey("Jump", Key::F2);
+    Input::BindAxisKeys("MoveX", Key::D, Key::A);
+    Input::BindActionKey("Jump", Key::F1);   // already there: not a second entry
+    InputMap code = Input::CodeBoundMap();
+    CHECK_MSG(code.actions.size() == 1 && code.actions[0].name == "Jump" && code.actions[0].sources.size() == 2 && code.axes.size() == 1,
+              "two sources of Jump, one of MoveX, in binding order");
+    CHECK(sameStickValues(code.sticks[0], StickProcessing{}) && sameStickValues(code.sticks[1], StickProcessing{}));
+
+    // A map that drops F2 and keeps F1 and the axis: F2 is gone, and it is not the code's if it comes back through a map.
+    InputMap map = Input::CurrentMap();
+    map.actions[0].sources.erase(map.actions[0].sources.begin() + 1);
+    CHECK(Input::ApplyMap(map));
+    code = Input::CodeBoundMap();
+    CHECK_MSG(code.actions.size() == 1 && code.actions[0].sources.size() == 1 && code.actions[0].sources[0] == keySource(Key::F1) && code.axes.size() == 1,
+              "what the map kept is still the code's");
+    map.actions[0].sources.push_back(keySource(Key::F2));
+    CHECK(Input::ApplyMap(map));
+    code = Input::CodeBoundMap();
+    CHECK_MSG(code.actions.size() == 1 && code.actions[0].sources.size() == 1, "F2 back by a map is the player's");
+
+    // A map that drops the name altogether takes the code's source with it; ClearBindings forgets the rest.
+    CHECK(Input::ApplyMap(InputMap{}));
+    CHECK_MSG(Input::CodeBoundMap().actions.empty() && Input::CodeBoundMap().axes.empty(), "no name, no code-bound source");
+    Input::BindActionKey("Late", Key::L);
+    CHECK(Input::CodeBoundMap().actions.size() == 1);
+    Input::ClearBindings();
+    CHECK(Input::CodeBoundMap().actions.empty());
+
+    // A source that is refused is not remembered, nor is one the table has from a map.
+    Input::BindActionKey("Jump", 100000);
+    CHECK(Input::CodeBoundMap().actions.empty());
+    InputMap fromFile;
+    fromFile.actions.push_back({"Jump", {keySource(Key::Space)}});
+    CHECK(Input::ApplyMap(fromFile));
+    Input::BindActionKey("Jump", Key::Space);
+    CHECK_MSG(Input::CodeBoundMap().actions.empty() && sourcesOf(Input::CurrentMap(), false, "Jump") == 1,
+              "a source the map already has is neither added again nor the code's");
+    reset();
+}
+
 // ---- The editor's Input Map panel (stage D) -------------------------------------------------------------------------------
 
 static void testDescribeReadsASourceTheWayAPersonWould() {
@@ -2038,6 +2368,12 @@ static void runTests() {
     testEachFieldOfAStickIsSeenByDiffAgainstAndOverlay();
     testTheControlsFileHasNoPlaceWhenTheGameHasNoUsableName();
     testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn();
+    testABindCallThatIsMadeTwiceIsOneSource();
+    testTheCodeBoundMapIsFilteredByWhatTheNextMapKeeps();
+    testWhatTheCodeBindsIsNotSavedAsThePlayersAndDoesNotGrow();
+    testThePlayerEditsABindingTheCodeAddedTo();
+    testResetPutsTheMapBackAndKeepsWhatTheCodeBound();
+    testASticksTheCodeSetIsNotSavedAsThePlayers();
     testDescribeReadsASourceTheWayAPersonWould();
     testAdoptingAHeardControlMakesTheKindTheListWants();
     testThePanelKeepsItsOwnCopyUntilSaved();

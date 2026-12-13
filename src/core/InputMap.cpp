@@ -817,6 +817,48 @@ bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std
     return true;
 }
 
+namespace {
+
+bool sameStickSettings(const StickProcessing& a, const StickProcessing& b) {
+    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
+}
+
+// The live bindings as the PLAYER made them: without the sources the game's own code added (Input::CodeBoundMap), which a start
+// adds again and so are no part of a file the next start reads, and with a stick the code set standing as the authored map has it.
+// A name only the code has, and nothing else, goes too. A name the authored map has stays, empty if the player emptied it.
+InputMap playersControls(const InputMap& authored) {
+    InputMap live = Input::CurrentMap();
+    const InputMap code = Input::CodeBoundMap();
+    const auto strip = [](std::vector<InputBinding>& list, const std::vector<InputBinding>& added, const std::vector<InputBinding>& base) {
+        for (const InputBinding& from : added) {
+            const auto binding = std::find_if(list.begin(), list.end(), [&](const InputBinding& b) { return b.name == from.name; });
+            if (binding == list.end()) continue;
+            for (const InputSource& source : from.sources) {
+                const auto at = std::find(binding->sources.begin(), binding->sources.end(), source);
+                if (at != binding->sources.end()) binding->sources.erase(at);
+            }
+            if (binding->sources.empty() && !find(base, from.name)) list.erase(binding);
+        }
+    };
+    strip(live.actions, code.actions, authored.actions);
+    strip(live.axes, code.axes, authored.axes);
+    for (int i = 0; i < 2; ++i) {
+        const Stick stick = i == 0 ? Stick::Left : Stick::Right;
+        if (Input::StickSetByCode(stick)) {
+            live.sticks[i] = authored.sticks[i];
+        } else if (sameStickSettings(live.sticks[i], StickProcessing{}) && !sameStickSettings(authored.sticks[i], StickProcessing{})) {
+            // The file has no way to say "the engine's default" (a stick that differs from it is what it records), so this
+            // cannot be saved, and the authored stick is what the next start reads.
+            SUPERSONIC_LOG_WARN("InputMap") << "The " << (i == 0 ? "left" : "right")
+                                            << " stick was put back to the engine's default over an authored stick, which the controls file cannot say; "
+                                               "the authored stick returns at the next start." << std::endl;
+        }
+    }
+    return live;
+}
+
+} // namespace
+
 bool SaveControlOverrides(const std::string& overridesPath, std::string& error) {
     if (!g_haveAuthored) {
         error = "no authored map was applied at startup, so there is nothing for the controls to differ from";
@@ -826,7 +868,7 @@ bool SaveControlOverrides(const std::string& overridesPath, std::string& error) 
         error = "there is nowhere to save the controls";
         return false;
     }
-    const InputMap diff = Input::CurrentMap().DiffAgainst(g_authored);
+    const InputMap diff = playersControls(g_authored).DiffAgainst(g_authored);
     std::error_code ec;
     if (diff.IsEmpty()) {
         // Nothing differs from the authored map: the player's file, if there is one, is out of date, and a next start reads none.
@@ -843,7 +885,7 @@ bool ResetControlOverrides(const std::string& overridesPath, std::string& error)
     }
     std::error_code ec;
     if (!overridesPath.empty()) std::filesystem::remove(overridesPath, ec);
-    if (!Input::ApplyMap(g_authored)) {
+    if (!Input::ApplyMapKeepingBinds(g_authored)) {
         error = "the authored map could not be applied (a replay is running)";
         return false;
     }

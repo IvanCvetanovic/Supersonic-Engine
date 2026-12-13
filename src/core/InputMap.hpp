@@ -147,11 +147,14 @@ bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std
 
 // For a game's controls screen, after the player rebinds (Input::BeginListening / PollListened / ApplyMap): writes the
 // live bindings' difference from the authored map to `overridesPath` through AtomicFile (and removes the file when nothing
-// differs). False, with `error`, where no authored map was applied (a game that names none keeps no controls file).
+// differs). What the game's own code added (Input::CodeBoundMap, StickSetByCode) is left out: a start adds it again, so
+// writing it down would bind it twice. A stick put back to the engine's default over an authored one cannot be written (the
+// file records only what differs from the default): a warning says so. False, with `error`, where no authored map was applied
+// (a game that names none keeps no controls file).
 bool SaveControlOverrides(const std::string& overridesPath, std::string& error);
 
-// "Restore defaults": applies the authored map again and removes the player's file. False, with `error`, with no
-// authored map or while a replay runs.
+// "Restore defaults": applies the authored map again (through Input::ApplyMapKeepingBinds, so what the game's code bound
+// stays bound) and removes the player's file. False, with `error`, with no authored map or while a replay runs.
 bool ResetControlOverrides(const std::string& overridesPath, std::string& error);
 
 } // namespace Supersonic
