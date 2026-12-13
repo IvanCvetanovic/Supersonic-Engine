@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 54d89bd..9d4f574 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1185,7 +1185,7 @@ bool AudioEngine::UnloadClip(const std::string& path) {
+     m_clips.erase(clip);
+     // The length the ledger knows of a FILE goes with it, a cached failure included: the next ask looks at the file again. A length it was TOLD
+     // (AddClip: a clip a game made, with no file behind it) stays: what the simulation sees of a name is not for a presentation-side unload to change.
+-    AudioClipInfo::ForgetDecoded(path);
++    AudioClipInfo::Forget(path);
+     return true;
+ }
+ 

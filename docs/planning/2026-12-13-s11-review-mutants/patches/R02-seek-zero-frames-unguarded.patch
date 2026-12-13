@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..307d4cd 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -339,7 +339,7 @@ void AudioLedger::Seek(AudioHandle handle, float seconds) {
+     // A clip with no length (one that could not be read: its rate is 0 too) is at its start, and the product is not formed for it: an
+     // infinite seek times a rate of 0 is a NaN, which is a CPU's own bits in the hash. A position of zero of either sign is +0.
+     const double frames = static_cast<double>(entry->frames);
+-    if (entry->frames == 0) {
++    if (false) {
+         entry->elapsed = 0.0;
+     } else {
+         const double wanted = static_cast<double>(seconds) * static_cast<double>(entry->sampleRate);

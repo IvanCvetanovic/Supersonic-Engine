@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..daaeef9 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -197,7 +197,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     std::lock_guard<std::mutex> lock(m_mutex);
+ 
+     // A one-shot that starts at the end of its clip has nothing to play: it is over before it begins, and takes no slot of the cap.
+-    if (!voice.loop && voice.cursor >= sourceFrames) {
++    if (false && !voice.loop && voice.cursor >= sourceFrames) {
+         voice.id = m_nextId++;
+         m_voices.push_back(voice);
+         finishVoice(m_voices.back());

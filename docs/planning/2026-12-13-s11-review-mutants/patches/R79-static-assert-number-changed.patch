@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..c57d34b 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -458,7 +458,7 @@ bool AudioLedger::Active() const {
+ // of the 26 fields as they are. Add the field to FoldInto and to both tests, then change the number. (A 32-bit target has other
+ // padding and is not asserted; the field list is held by the tests there.)
+ #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+-static_assert(sizeof(AudioLedger::Entry) == 144,
++static_assert(sizeof(AudioLedger::Entry) == 152,
+               "AudioLedger::Entry changed: fold the new field in AudioLedger::FoldInto, add it to the two every-field tests in "
+               "tests/test_audiotransport.cpp, and only then change this number");
+ #endif

@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index ea7f94a..5a6cd3f 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1776,7 +1776,6 @@ void SupersonicApp::Run() {
+         // (Sfx, Voice, Ambient and a game's own: AudioEngine::SetGroupPausesWithSimulation) are paused, and Music, Ui and Master are not.
+         // A packaged game is always playing, so this never pauses anything there. A frame that steps is paused too: a stepped frame
+         // advances the world, not the sound. Repeating the same value costs nothing.
+-        m_audioEngine->SetSimulationPaused(!m_playMode.ShouldSimulate());
+ 
+         if (m_playMode.ShouldSimulate() || stepping) {
+         if (!TimeTravelDebugger::IsRewinding()) {

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index e9c470c..e0627ba 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -40,7 +40,6 @@ glm::mat4 currentWorldMatrix(const entt::registry& registry, entt::entity entity
+     for (entt::entity current = entity; chain.size() < kMaxChain;) {
+         const entt::entity parent = registry.get<HierarchyComponent>(current).parent;
+         if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;
+-        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;
+         chain.push_back(parent);
+         if (!registry.all_of<HierarchyComponent>(parent)) break;
+         current = parent;

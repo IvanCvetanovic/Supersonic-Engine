@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..0af005c 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -29,7 +29,7 @@ uint64_t outputFramesOf(double seconds, uint32_t rate) {
+ 
+ // The same for a group's ramp (a uint32 of frames, about six hours at 48 kHz at most).
+ uint32_t rampFramesOf(double seconds, uint32_t rate) {
+-    return static_cast<uint32_t>(std::min<uint64_t>(outputFramesOf(seconds, rate), uint64_t{1} << 30));
++    return static_cast<uint32_t>(std::min<uint64_t>(outputFramesOf(seconds, rate), uint64_t{1} << 40));
+ }
+ 
+ } // namespace

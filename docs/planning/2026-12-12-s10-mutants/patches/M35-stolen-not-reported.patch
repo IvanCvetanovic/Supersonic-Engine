@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..9b9f537 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -239,7 +239,6 @@ void AudioMixer::takeFrom(VoiceId id) {
+     const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
+                                      [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
+     if (it == m_voices.end() || it->id != id) return;
+-    m_stolenIds.push_back(id);
+     if (it->mixed) {
+         // It was heard, so it is not cut: it fades out under whatever took its place, and is gone after kRampFrames.
+         it->dying = true;

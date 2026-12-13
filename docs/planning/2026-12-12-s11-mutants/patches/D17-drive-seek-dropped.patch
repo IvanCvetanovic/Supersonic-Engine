@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..d88a848 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -154,7 +154,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+             else audio.ResumeVoice(voice.voice);
+             break;
+         case Kind::Seek:
+-            audio.SeekVoice(voice.voice, static_cast<double>(command.value));
+             break;
+         case Kind::Play:
+         case Kind::SetGroupVolume:

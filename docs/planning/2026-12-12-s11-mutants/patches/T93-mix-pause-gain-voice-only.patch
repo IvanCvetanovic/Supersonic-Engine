@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..88e3639 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -792,7 +792,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+                     const float from = chainAt(voice.fromGroup, p);
+                     chain = from + (chain - from) * voice.swap.now();
+                 }
+-                if (!pausesOpen) pauseGain = voice.pause.now() * pauseChainAt(voice.group, p);
++                if (!pausesOpen) pauseGain = voice.pause.now();
+             }
+             const float gain = (chain * voice.cap.now()) * pauseGain;
+ 

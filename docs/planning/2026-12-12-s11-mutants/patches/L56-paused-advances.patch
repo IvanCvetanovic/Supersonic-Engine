@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..3a3d73c 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -342,7 +342,7 @@ void AudioLedger::Advance(float tickSeconds) {
+         }
+ 
+         // A paused sound lets no time pass: not its start delay, its fades, its stop or its cursor.
+-        double usable = e.paused ? 0.0 : dt;
++        double usable = dt;
+ 
+         // The start delay comes first, and what is left of the tick after it is what the sound is heard for.
+         if (e.delayLeft > 0.0) {

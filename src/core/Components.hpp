@@ -1845,6 +1845,16 @@ struct HeightfieldColliderComponent {
     uint32_t collidesWith{CollisionLayer::kAll};
 };
 
+// How a source's loudness falls off with the distance to the listener (S10). Inverse is what the engine has always
+// done (referenceDistance / d); every model ends in the same tail band, so the gain reaches exactly zero at maxDistance
+// without a step. Declared here rather than in an audio header so Components.hpp stays free of audio includes.
+enum class AudioRolloff : uint8_t { Inverse, Linear, Logarithmic, None };
+
+// Which axes of a listener's world a source is heard in (S10). Spatial3D is the world; PlaneXY and PlaneXZ drop the
+// depth axis from the distance and project the right axis onto the plane, for a 2D game whose camera sits some way in
+// front of the sprite plane (attenuating every sprite sound by the camera's own height is not what such a game wants).
+enum class ListenerSpace : uint8_t { Spatial3D, PlaneXY, PlaneXZ };
+
 struct AudioSourceComponent {
     std::string soundFile{"assets/audio/ambient.wav"};
     float volume{0.8f};
@@ -1856,14 +1866,36 @@ struct AudioSourceComponent {
     float referenceDistance{1.5f};
     float maxDistance{40.0f};
 
+    // S10. How much of the distance and the direction the listener hears: 1 is fully positional (today), 0 is the
+    // source's own volume, centred, wherever it is (music, a UI click), and between is the midpoint of the two.
+    float spatialBlend{1.0f};
+    AudioRolloff rolloff{AudioRolloff::Inverse};
+    // A multiplier on the distance past referenceDistance: 1 is the model as written, 2 falls off twice as fast.
+    float rolloffFactor{1.0f};
+
+    // The volume group this source is heard through (AudioEngine::GroupByName; a name that is no group is Sfx) and the
+    // priority it keeps its voice with when the voice cap is full (higher wins; 128 is a sound effect, 192 a loop).
+    std::string group{"Sfx"};
+    uint8_t priority{128};
+
     // Runtime state owned by AudioSystem. 0xFFFFFFFF is AudioEngine::kInvalidVoice;
     // spelled out here so Components.hpp stays free of renderer/audio includes.
     uint32_t voice{0xFFFFFFFFu};
     bool failedToLoad{false};
+
+    // More runtime state, device-timed presentation that is NOT serialised and NOT hashed (a tick must not branch on
+    // it). finishedFile: the file a NON-looping source has played to its end, or lost its voice to the cap in; while
+    // it equals soundFile and loop is off the source does not start again (it plays once). Pointing the source at
+    // another file, turning loop on or toggling Playing clears it. retryAfter: seconds before a looping source that
+    // the cap refused tries again, counted down by Update's delta.
+    std::string finishedFile;
+    float retryAfter{0.0f};
 };
 
 struct AudioListenerComponent {
     bool isPrimary{true};
+    // S10: Spatial3D (the world) or one of the planes a 2D game hears in (ListenerSpace).
+    ListenerSpace space{ListenerSpace::Spatial3D};
 };
 
 // Playback state for a skinned mesh. Authored, serialised and editable.

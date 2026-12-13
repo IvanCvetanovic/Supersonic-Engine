@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..eee5165 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -497,7 +497,7 @@ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+         one.F32(e.position.y);
+         one.F32(e.position.z);
+         one.Bool(e.finished);
+-        total += one.Value();
++        total = total * 31u + one.Value();
+     }
+     out.U64(total);
+ 

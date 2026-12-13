@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..4efe952 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -517,7 +517,7 @@ void AudioMixer::finishVoice(Voice& voice) {
+ }
+ 
+ float AudioMixer::currentVolume(const Voice& voice) const {
+-    return voice.fade.active ? voice.fade.valueAt(voice.fade.pos) : voice.volume.now();
++    return voice.volume.now();
+ }
+ 
+ size_t AudioMixer::TakeEvents(std::vector<AudioEvent>& out) {

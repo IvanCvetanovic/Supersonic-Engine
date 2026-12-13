@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..b1b09e4 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -240,7 +240,7 @@ void AudioLedger::SetVolume(AudioHandle handle, float volume, float fadeSeconds)
+         if (entry->fadeActive && entry->fadeTo == target) return;
+         if (!entry->fadeActive && entry->volume == target) return;
+         entry->fadeActive = true;
+-        entry->fadeFrom = entry->volume;
++        entry->fadeFrom = 0.0f;
+         entry->fadeTo = target;
+         entry->fadeLength = fade;
+         entry->fadePos = 0.0;

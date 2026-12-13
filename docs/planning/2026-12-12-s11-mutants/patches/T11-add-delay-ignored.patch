@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..be19a38 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -175,7 +175,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     // The transport's first state: a start the caller scheduled, a place in the clip to start from, the whole clip as the loop
+     // and a fade-in that begins when the voice is first heard (after the delay).
+     const auto sourceFrames = static_cast<double>(frameCount(clip));
+-    voice.delayLeft = outputFramesOf(static_cast<double>(numberOr(params.startDelaySeconds, 0.0f)), m_outputSampleRate);
++    voice.delayLeft = 0;
+     const double offsetSeconds = static_cast<double>(numberOr(params.startOffsetSeconds, 0.0f));
+     voice.cursor = offsetSeconds > 0.0 ? std::min(offsetSeconds * static_cast<double>(clip.sampleRate), sourceFrames) : 0.0;
+     voice.loopStart = 0.0;

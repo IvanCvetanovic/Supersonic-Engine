@@ -34,7 +34,7 @@ const char* dragPayloadFor(const std::filesystem::path& path) {
     if (ext == ".gltf" || ext == ".glb" || ext == ".obj") return "SUPERSONIC_MESH";
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
         ext == ".tga" || ext == ".bmp")                   return "SUPERSONIC_TEXTURE";
-    if (ext == ".wav" || ext == ".ogg" || ext == ".mp3") return "SUPERSONIC_AUDIO";
+    if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") return "SUPERSONIC_AUDIO";
     if (ext == ".material")                               return "SUPERSONIC_MATERIAL";
     if (ext == ".prefab")                                 return "SUPERSONIC_PREFAB";
     if (ext == ".scene")                                  return "SUPERSONIC_SCENE";
@@ -50,7 +50,7 @@ const char* iconForFile(const std::filesystem::path& path) {
 
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") return ICON_FA_IMAGE;
     if (ext == ".gltf" || ext == ".glb" || ext == ".obj")                  return ICON_FA_DIAGRAM;
-    if (ext == ".wav" || ext == ".ogg" || ext == ".mp3")                   return ICON_FA_MUSIC;
+    if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") return ICON_FA_MUSIC;
     if (ext == ".scene" || ext == ".prefab")                               return ICON_FA_LAYER_GROUP;
     if (ext == ".vert" || ext == ".frag" || ext == ".spv")                 return ICON_FA_CODE;
     if (ext == ".svg")                                                     return ICON_FA_IMAGE;

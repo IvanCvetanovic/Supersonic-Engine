@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..f0a0a1e 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -627,6 +627,7 @@ void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape sh
+     fade.from = currentVolume(*v);
+     fade.to = target;
+     fade.length = frames;
++    fade.stopAtEnd = v->fade.stopAtEnd;
+     v->fade = fade;   // the last call wins: a fade that was stopping the voice is not stopping it any more
+     rebalance();
+ }

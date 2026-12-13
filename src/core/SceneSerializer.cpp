@@ -1,5 +1,6 @@
 #include "core/SceneSerializer.hpp"
 #include "core/AssetVersion.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
@@ -431,6 +432,13 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         // service that exists is reset: a load does not make one, and a registry that never drew has nothing
         // to forget (and so nothing in its hash, core/RandomService.hpp).
         if (auto* random = registry.ctx().find<RandomService>()) random->ResetStreams();
+
+        // THE AUDIO LEDGER (S11, core/AudioLedger.hpp) starts again with the world: the handle counter is back at 1, its entries are
+        // gone and the engine's voices they made are stopped by the next AudioSystem::Update, so a handle from the scene that was
+        // left cannot name a sound of the one that is opening, and Stop, Play and a replay's second launch count from 1 as the first
+        // did. Only a ledger that exists is reset: a load does not make one, and a game that never played through it has nothing to
+        // forget (and nothing in its hash).
+        AudioLedger::Reset(registry);
     }
 
     if (root.Has("Physics")) {

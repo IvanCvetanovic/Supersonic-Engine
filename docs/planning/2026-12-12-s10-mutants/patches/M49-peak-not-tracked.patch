@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..3df6f51 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -183,7 +183,6 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+ 
+     voice.id = m_nextId++;
+     m_voices.push_back(voice);
+-    m_peakVoices = std::max<uint32_t>(m_peakVoices, static_cast<uint32_t>(liveCount()));
+     return voice.id;
+ }
+ 

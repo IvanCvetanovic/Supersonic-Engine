@@ -1,0 +1,12 @@
+diff --git a/third_party/stb/stb_vorbis.c b/third_party/stb/stb_vorbis.c
+index cb1a676..05eb97b 100644
+--- a/third_party/stb/stb_vorbis.c
++++ b/third_party/stb/stb_vorbis.c
+@@ -3669,7 +3669,6 @@ static int start_decoder(vorb *f)
+       // dereferenced it: a segmentation fault on a damaged file. The count now says only what is allocated and given a value (NULL) before the
+       // loop below can stop early at a comment that cannot be allocated, which left the entries after it as whatever the allocator had last held.
+       int wanted = f->comment_list_length;
+-      f->comment_list_length = 0;
+       if (wanted > (1 << 20))                       return error(f, VORBIS_invalid_setup);   // no file has a million comments, and 8 bytes each is the most we allocate
+       f->comment_list = (char**) setup_malloc(f, (int) sizeof(char*) * wanted);
+       if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);

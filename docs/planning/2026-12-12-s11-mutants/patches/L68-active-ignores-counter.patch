@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..fd54363 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -387,7 +387,6 @@ void AudioLedger::Advance(float tickSeconds) {
+ }
+ 
+ bool AudioLedger::Active() const {
+-    if (m_next > 1) return true;
+     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+         if (m_groupTarget[g] != 1.0f || m_groupFade[g] != 0.0f) return true;
+     }

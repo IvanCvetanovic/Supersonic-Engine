@@ -12,7 +12,10 @@
 
 #include <entt/entt.hpp>
 #include "core/AudioClip.hpp"
+#include "core/AudioMixer.hpp"
+#include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
+#include "AudioFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 
 #include <algorithm>
@@ -33,6 +36,10 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>   // mallopt(M_PERTURB): see testADamagedOggCommentHeaderIsRefusedAndNeverCrashes
+#endif
 
 using namespace Supersonic;
 
@@ -85,6 +92,14 @@ void writeWav(const std::string& path, uint32_t frames, bool withExtraChunk) {
     f.write("data", 4);
     writeU32(f, dataBytes);
     for (uint32_t i = 0; i < frames; ++i) writeU16(f, static_cast<uint16_t>(i * 7));
+}
+
+// A headless engine (a mixer with no device, pumped by hand) at `rate`, which a test sets to its clip's so the step is exactly 1.0.
+AudioEngineOptions headlessEngine(uint32_t rate = 48000) {
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = rate;
+    return options;
 }
 
 } // namespace
@@ -269,28 +284,29 @@ static void testReloadClipLetsASourceThatGaveUpTryAgain() {
 }
 
 static void testReloadClipStopsTheVoiceReadingTheOldSamples() {
-    // Needs a real output device, so the three checks inside are not counted in
-    // this suite's floor. Without one, Play returns kInvalidVoice and there is
-    // no voice to be dangling - which is the honest answer, not a skipped test.
+    // On a HEADLESS engine (a mixer with no device, pumped by hand), so the voice exists on every machine and the
+    // checks are counted. They used to be guarded by "if Play returned a voice", which on a machine with no sound
+    // card - every CI runner - was never: a clip dropped under a live voice was then not tested at all.
     const std::string path = "test_audio_voice_tmp.wav";
     writeWav(path, 22050, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     entt::registry registry;
     const auto entity = registry.create();
     auto& source = registry.emplace<AudioSourceComponent>(entity);
     source.soundFile = path;
     source.voice = engine.Play(path, true, 1.0f, 1.0f);
 
-    if (source.voice != AudioEngine::kInvalidVoice) {
-        const size_t interrupted = AudioSystem::ReloadClip(registry, engine, path);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    const AudioEngine::VoiceId started = source.voice;
+    CHECK_MSG(engine.IsVoicePlaying(started), "and it is playing before the clip is reloaded");
 
-        CHECK_EQ(interrupted, size_t{1});
-        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
-                  "the handle must be cleared, or a looping source never restarts and goes silent");
-        CHECK_MSG(!engine.IsVoicePlaying(AudioEngine::kInvalidVoice),
-                  "and the stopped voice must really be gone");
-    }
+    const size_t interrupted = AudioSystem::ReloadClip(registry, engine, path);
+
+    CHECK_EQ(interrupted, size_t{1});
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
+              "the handle must be cleared, or a looping source never restarts and goes silent");
+    CHECK_MSG(!engine.IsVoicePlaying(started), "and the stopped voice must really be gone");
 
     std::remove(path.c_str());
 }
@@ -303,15 +319,14 @@ static void testAVoiceIsFoundByWhatItPlaysNotByWhatItsSourceNamesNow() {
     const std::string path = "test_audio_moved_tmp.wav";
     writeWav(path, 22050, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     const AudioEngine::VoiceId voice = engine.Play(path, true, 1.0f, 1.0f);
 
-    if (voice != AudioEngine::kInvalidVoice) {
-        const auto stopped = engine.StopVoicesUsing(path);
-        CHECK_MSG(stopped.size() == 1 && stopped[0] == voice,
-                  "the engine must find a voice by the clip it is reading");
-        CHECK_MSG(engine.StopVoicesUsing(path).empty(), "and stopping it must be idempotent");
-    }
+    CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    const auto stopped = engine.StopVoicesUsing(path);
+    CHECK_MSG(stopped.size() == 1 && stopped[0] == voice,
+              "the engine must find a voice by the clip it is reading");
+    CHECK_MSG(engine.StopVoicesUsing(path).empty(), "and stopping it must be idempotent");
 
     std::remove(path.c_str());
 }
@@ -327,7 +342,7 @@ static void testALoopingSourceFollowsAChangedSoundFile() {
     writeWav(first, 22050, false);
     writeWav(second, 4410, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     entt::registry registry;
     const auto entity = registry.create();
     registry.emplace<TransformComponent>(entity);
@@ -338,16 +353,16 @@ static void testALoopingSourceFollowsAChangedSoundFile() {
 
     AudioSystem::Update(registry, engine, 0.016f);
 
-    if (registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice) {
-        CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == first,
-                  "the voice must start on the file the source names");
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice,
+              "the source starts a voice on a headless engine");
+    CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == first,
+              "the voice must start on the file the source names");
 
-        registry.get<AudioSourceComponent>(entity).soundFile = second;
-        AudioSystem::Update(registry, engine, 0.016f);
+    registry.get<AudioSourceComponent>(entity).soundFile = second;
+    AudioSystem::Update(registry, engine, 0.016f);
 
-        CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == second,
-                  "and must follow when that name changes, with no toggle of Playing");
-    }
+    CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == second,
+              "and must follow when that name changes, with no toggle of Playing");
 
     // Device-free, and load-bearing: if a handle nothing started named some
     // file, the comparison above would differ every frame and restart the
@@ -468,18 +483,18 @@ static void testALoopingVoiceIsNeverFinishedAndIsNeverReaped() {
     const std::string path = "test_audio_reap_loop_tmp.wav";
     writeWav(path, 22050, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     const AudioEngine::VoiceId voice = engine.Play(path, true, 1.0f, 1.0f);
 
-    if (voice != AudioEngine::kInvalidVoice) {
-        // Needs a real output device, so these are not counted in the floor -
-        // without one Play returns kInvalidVoice and there is no voice to keep.
-        CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
-        CHECK_MSG(engine.PathOf(voice) == path,
-                  "a looping voice keeps its place in the table");
-        CHECK_MSG(engine.IsVoicePlaying(voice), "and keeps playing");
-        engine.Stop(voice);
-    }
+    CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    // Three times round the clip first (a second of audio at the clip's own 22050 Hz, three seconds of the engine's 48000 Hz output):
+    // a loop that was marked finished at its end would be reaped here.
+    engine.PumpHeadless(48000 * 3);
+    CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
+    CHECK_MSG(engine.PathOf(voice) == path,
+              "a looping voice keeps its place in the table");
+    CHECK_MSG(engine.IsVoicePlaying(voice), "and keeps playing");
+    engine.Stop(voice);
 
     std::remove(path.c_str());
 }
@@ -491,42 +506,311 @@ static void testAFinishedOneShotIsFreedRatherThanKept() {
     // sound design - therefore accumulated a live backend voice per sound for
     // the whole session.
     //
-    // A tiny clip so it finishes on its own within the window below. The wait
-    // is bounded and polled rather than slept, so on a machine where the sound
-    // finishes instantly this costs nothing.
+    // A tiny clip, and a headless engine at ITS rate so the step is exactly 1.0: the sound finishes when its 160
+    // frames have been pumped, and not after a wait that was polled and slept on a real device's clock.
     AudioClip clip;
     clip.sampleRate = 8000;
     clip.channels = 1;
     clip.bitsPerSample = 16;
     clip.pcm.assign(160 * sizeof(int16_t), 0);   // 20 ms of silence
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine(8000));
     CHECK_MSG(engine.AddClip("generated:reap", std::move(clip)) != nullptr,
               "a generated clip registers");
 
     const AudioEngine::VoiceId voice = engine.Play("generated:reap", false, 1.0f, 1.0f);
 
-    if (voice != AudioEngine::kInvalidVoice) {
-        // Not counted in the floor: needs a real output device.
-        CHECK_MSG(engine.PathOf(voice) == "generated:reap",
-                  "the engine is tracking it while it plays");
+    CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    CHECK_MSG(engine.PathOf(voice) == "generated:reap",
+              "the engine is tracking it while it plays");
+    CHECK_MSG(engine.IsVoicePlaying(voice), "and it plays until its frames have been rendered");
 
-        bool finished = false;
-        for (int i = 0; i < 400 && !finished; ++i) {
-            finished = !engine.IsVoicePlaying(voice);
-            if (!finished) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        CHECK_MSG(finished, "twenty milliseconds of audio finishes within two seconds");
+    // The mixer marks a one-shot finished in the block that renders its last frame (S10), so exactly 160 frames end it.
+    engine.PumpHeadless(159);
+    CHECK_MSG(engine.IsVoicePlaying(voice), "one frame short of the end it still plays");
+    engine.PumpHeadless(1);
+    CHECK_MSG(!engine.IsVoicePlaying(voice), "twenty milliseconds of audio are over once they have been rendered");
+    CHECK_EQ(engine.ReapFinishedVoices(), size_t{1});
+    CHECK_MSG(engine.PathOf(voice).empty(),
+              "and the engine has forgotten it, got \"" + engine.PathOf(voice) + "\"");
+    CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
+}
 
-        if (finished) {
-            CHECK_EQ(engine.ReapFinishedVoices(), size_t{1});
-            CHECK_MSG(engine.PathOf(voice).empty(),
-                      "and the engine has forgotten it, got \"" + engine.PathOf(voice) + "\"");
-            CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
+
+// --- A voice the cap took the place of still reads its clip (S10 review) ------------------------------------------
+//
+// A one-shot the cap takes the slot of is not cut: it fades out under its replacement for 128 frames, still reading its
+// clip, and the engine forgets it at once (nothing can name it). StopVoicesUsing, UnloadClip and AddClip over a name are
+// the three calls that make a clip's buffer go away, and each used to look only at the voices the engine remembered, so
+// a stolen voice was read after it was freed (found by an AddressSanitizer probe; the same sequence is what
+// AudioSystem::ReloadClip runs). The cases read what the engine can SAY (AudioStats::fading, what AddClip answers);
+// under AddressSanitizer the same sequences are the use-after-free itself.
+
+// A tone of `frames` frames at 8000 Hz, so a headless engine at 8000 Hz steps exactly 1.0.
+static AudioClip toneClip(size_t frames) {
+    AudioClip clip;
+    clip.sampleRate = 8000;
+    clip.channels = 1;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * sizeof(int16_t));
+    for (size_t i = 0; i < frames; ++i) {
+        const auto v = static_cast<int16_t>(static_cast<int>(i % 50u) * 400);
+        std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &v, sizeof(v));
+    }
+    return clip;
+}
+
+// A headless engine at 8000 Hz with a cap of one voice, a clip "victim" playing at a low priority, and "taker" playing at a
+// high one: the victim has been heard, so it fades out instead of being cut.
+struct StolenVoiceFixture {
+    AudioEngine engine{headlessEngine(8000)};
+    AudioEngine::VoiceId victim{AudioEngine::kInvalidVoice};
+    AudioEngine::VoiceId taker{AudioEngine::kInvalidVoice};
+
+    StolenVoiceFixture() {
+        engine.AddClip("generated:victim", toneClip(8000));
+        engine.AddClip("generated:taker", toneClip(8000));
+        engine.SetMaxVoices(1);
+        AudioPlayParams low;
+        low.priority = 100;
+        AudioPlayParams high;
+        high.priority = 200;
+        victim = engine.Play("generated:victim", low);
+        engine.PumpHeadless(10);
+        taker = engine.Play("generated:taker", high);
+    }
+};
+
+static void testStoppingTheVoicesOfAClipEndsTheFadeOfAVoiceTheCapTook() {
+    StolenVoiceFixture f;
+    CHECK_MSG(f.victim != AudioEngine::kInvalidVoice && f.taker != AudioEngine::kInvalidVoice, "both start");
+    CHECK_MSG(f.engine.GetStats().stolen == 1u && f.engine.GetStats().fading == 1u, "the cap took the first, which is fading");
+    CHECK_MSG(f.engine.PathOf(f.victim).empty(), "and the engine has forgotten it: nothing can name it any more");
+
+    const auto stopped = f.engine.StopVoicesUsing("generated:victim");
+    CHECK_MSG(stopped.empty(), "no id is handed back for a voice its owner already lost");
+    CHECK_MSG(f.engine.GetStats().fading == 0u, "but it is taken out of the mixer, or the clip about to be dropped is read for 128 more frames");
+    CHECK_MSG(f.engine.IsVoicePlaying(f.taker) && f.engine.GetStats().voices == 1u, "the voice that took its place plays on");
+    CHECK_MSG(f.engine.UnloadClip("generated:victim"), "the clip can be dropped");
+    CHECK_EQ(f.engine.PumpHeadless(300), size_t{300});   // under AddressSanitizer this read the freed clip
+    CHECK_MSG(f.engine.IsVoicePlaying(f.taker), "and the engine goes on");
+}
+
+static void testUnloadingAClipEndsTheFadeOfAVoiceTheCapTook() {
+    // UnloadClip's own contract is "after StopVoicesUsing", and the voice the cap took is not one a caller can stop:
+    // so it is the engine's to end, whichever of the two calls comes first.
+    StolenVoiceFixture f;
+    CHECK_MSG(f.engine.GetStats().fading == 1u, "a voice is fading");
+    CHECK_MSG(f.engine.UnloadClip("generated:victim"), "the clip is dropped");
+    CHECK_MSG(f.engine.GetStats().fading == 0u, "and with it the fade that was reading it");
+    f.engine.PumpHeadless(300);
+    CHECK_MSG(f.engine.IsVoicePlaying(f.taker), "the taker is not touched");
+
+    // A clip that is not loaded is nothing to drop, and a clip nothing fades under is not disturbed.
+    CHECK(!f.engine.UnloadClip("generated:never-loaded"));
+    StolenVoiceFixture g;
+    g.engine.AddClip("generated:idle", toneClip(100));
+    CHECK(g.engine.UnloadClip("generated:idle"));
+    CHECK_MSG(g.engine.GetStats().fading == 1u, "dropping ANOTHER clip leaves the fade of the victim alone");
+}
+
+static void testAClipUnderAFadingVoiceIsNotReplaced() {
+    StolenVoiceFixture f;
+    CHECK_MSG(f.engine.AddClip("generated:victim", toneClip(4000)) == nullptr,
+              "AddClip refuses to replace a clip a stolen voice is still fading under, as it does for one that plays");
+    f.engine.PumpHeadless(10);
+    CHECK_MSG(f.engine.AddClip("generated:victim", toneClip(4000)) == nullptr, "and still does part-way through the fade");
+
+    // The documented way out: StopVoicesUsing first, as for a clip that plays.
+    f.engine.StopVoicesUsing("generated:victim");
+    const AudioClip* replaced = f.engine.AddClip("generated:victim", toneClip(4000));
+    CHECK_MSG(replaced != nullptr && replaced->pcm.size() == 4000 * sizeof(int16_t), "after StopVoicesUsing the clip is replaced");
+
+    // And the fade ends by itself too: 128 frames after the steal the sweep has taken the voice, and the name is free.
+    StolenVoiceFixture g;
+    g.engine.PumpHeadless(200);
+    CHECK_MSG(g.engine.GetStats().fading == 0u, "the fade is over");
+    CHECK_MSG(g.engine.AddClip("generated:victim", toneClip(4000)) != nullptr, "and the clip can be replaced without anyone stopping anything");
+
+    // A one-shot that is only finished, not reaped, reads nothing: its clip can be replaced.
+    AudioEngine plain(headlessEngine(8000));
+    plain.AddClip("generated:short", toneClip(50));
+    const auto id = plain.Play("generated:short", false, 1.0f, 1.0f);
+    plain.PumpHeadless(60);
+    CHECK_MSG(!plain.IsVoicePlaying(id), "the one-shot has ended and nobody has reaped it");
+    CHECK_MSG(plain.AddClip("generated:short", toneClip(60)) != nullptr, "a finished voice does not hold its clip");
+    // A playing one holds it.
+    const auto live = plain.Play("generated:short", true, 1.0f, 1.0f);
+    CHECK_MSG(plain.AddClip("generated:short", toneClip(70)) == nullptr, "a playing voice does hold it");
+    plain.Stop(live);
+    CHECK_MSG(plain.AddClip("generated:short", toneClip(70)) != nullptr, "and does not once it is stopped");
+}
+
+// The sum of the absolute values of the next `frames` frames of a headless engine: what a group that is muted makes zero.
+static double heard(AudioEngine& engine, size_t frames) {
+    std::vector<float> out(frames * 2, 0.0f);
+    engine.PumpHeadless(frames, out.data());
+    double total = 0.0;
+    for (const float sample : out) total += std::fabs(sample);
+    return total;
+}
+
+static void testALiveVoiceTakesANewGroupLoopAndPriorityFromTheEngine() {
+    // The loop flag, group and priority were fixed by Play, and a component edited while its voice played changed none of them
+    // until the voice was restarted.
+    {   // the group: a voice moved into a muted group is silent once the crossfade is over, and one that was not moved is not
+        AudioEngine moved(headlessEngine(8000));
+        AudioEngine kept(headlessEngine(8000));
+        for (AudioEngine* engine : {&moved, &kept}) {
+            engine->AddClip("generated:tone", toneClip(100));
+            engine->SetGroupGain(AudioGroups::Music, 0.0f);
         }
+        const auto a = moved.Play("generated:tone", true, 1.0f, 1.0f);
+        const auto b = kept.Play("generated:tone", true, 1.0f, 1.0f);
+        CHECK_MSG(heard(moved, 64) > 0.0 && heard(kept, 64) > 0.0, "both are heard in Sfx");
+        moved.SetVoiceMode(a, true, AudioGroups::Music, 192);
+        kept.SetVoiceMode(b, true, AudioGroups::Sfx, 192);   // naming what it already has
+        const double during = heard(moved, 64);
+        CHECK_MSG(during > 0.0, "the first half of the crossfade is still heard: it fades, it is not cut");
+        heard(moved, 200);
+        CHECK_MSG(heard(moved, 100) == 0.0, "and once it is over the voice is in the muted group");
+        heard(kept, 264);
+        CHECK_MSG(heard(kept, 100) > 0.0, "a voice that was told the group it is in is untouched");
+        CHECK_MSG(moved.IsVoicePlaying(a), "the moved voice plays on, silent");
+
+        // A group that is not one of the sixteen slots is not a request to move.
+        moved.SetVoiceMode(a, true, AudioGroups::Sfx, 192);
+        heard(moved, 200);
+        CHECK_MSG(heard(moved, 100) > 0.0, "brought back to Sfx it is heard again");
+        moved.SetVoiceMode(a, true, 99, 192);
+        heard(moved, 200);
+        CHECK_MSG(heard(moved, 100) > 0.0, "slot 99 does not exist: the voice stays in Sfx");
+    }
+    {   // the loop flag, both ways and back: what the engine remembers must follow what it was told
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        const auto voice = engine.Play("generated:tone", true, 1.0f, 1.0f);
+        engine.PumpHeadless(250);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a loop has been round the clip twice");
+        engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 192);
+        engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 192);   // changed again in the same frame: the last word counts
+        engine.PumpHeadless(400);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a loop turned off and on again is still a loop");
+        engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 192);
+        engine.PumpHeadless(100);
+        CHECK_MSG(!engine.IsVoicePlaying(voice), "turned off it ends at the end of the clip");
+    }
+    {   // the priority: what the cap ranks the voice by from now on
+        const auto newcomerStarts = [](bool raise) {
+            AudioEngine engine(headlessEngine(8000));
+            engine.AddClip("generated:tone", toneClip(4000));
+            engine.SetMaxVoices(1);
+            AudioPlayParams low;
+            low.priority = 100;
+            const auto old = engine.Play("generated:tone", low);
+            engine.PumpHeadless(10);
+            if (raise) engine.SetVoiceMode(old, false, AudioGroups::Sfx, 220);
+            AudioPlayParams mid;
+            mid.priority = 150;
+            return engine.Play("generated:tone", mid) != AudioEngine::kInvalidVoice;
+        };
+        CHECK_MSG(newcomerStarts(false), "control: a priority-150 newcomer takes the place of a priority-100 one-shot");
+        CHECK_MSG(!newcomerStarts(true), "after the voice is raised to 220 the newcomer is refused");
+    }
+    {   // a voice the engine does not hold is nothing: stopped, reaped, taken by the cap, never started, or not an id at all
+        StolenVoiceFixture f;
+        const AudioStats before = f.engine.GetStats();
+        f.engine.SetVoiceMode(f.victim, false, AudioGroups::Ui, 255);   // the cap took it: it is fading and has no owner
+        f.engine.SetVoiceMode(AudioEngine::kInvalidVoice, true, AudioGroups::Ui, 1);
+        f.engine.SetVoiceMode(123456, true, AudioGroups::Ui, 1);
+        const AudioStats after = f.engine.GetStats();
+        CHECK_MSG(after.voices == before.voices && after.fading == before.fading && after.stolen == before.stolen,
+                  "nothing changed in the mixer");
+        CHECK_MSG(f.engine.IsVoicePlaying(f.taker), "and the voice that took its place is not disturbed");
+
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(20));
+        const auto once = engine.Play("generated:tone", false, 1.0f, 1.0f);
+        engine.PumpHeadless(40);
+        engine.Stop(once);
+        engine.SetVoiceMode(once, true, AudioGroups::Sfx, 128);
+        CHECK_MSG(!engine.IsVoicePlaying(once), "a voice that was stopped is not brought back by a flag");
     }
 }
 
+// What the engine remembers a voice was started with is what it compares an edit against, so a first edit that names the value the
+// voice already has must not be taken for "unchanged" when the voice was started with another (found by the review pass's mutants:
+// a record that said a loop was a one-shot, a priority of 100 was 128, a group was Sfx, passed every case above).
+static void testAnEditIsComparedWithWhatTheVoiceWasStartedWith() {
+    {   // a loop, turned off by one call: it was started as a loop, and the engine must know
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        AudioPlayParams params;
+        params.loop = true;
+        const auto voice = engine.Play("generated:tone", params);
+        engine.PumpHeadless(250);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a loop has been round the clip");
+        engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 128);
+        engine.PumpHeadless(100);
+        CHECK_MSG(!engine.IsVoicePlaying(voice), "one call turning Looping off ends it at the end of the clip");
+    }
+    {   // a priority of 100 edited to 128 is a change, and the cap ranks by it: a newcomer of 120 must now be refused
+        const auto newcomerStarts = [](bool edit) {
+            AudioEngine engine(headlessEngine(8000));
+            engine.AddClip("generated:tone", toneClip(4000));
+            engine.SetMaxVoices(1);
+            AudioPlayParams low;
+            low.priority = 100;
+            const auto old = engine.Play("generated:tone", low);
+            engine.PumpHeadless(10);
+            if (edit) engine.SetVoiceMode(old, false, AudioGroups::Sfx, 128);
+            AudioPlayParams newcomer;
+            newcomer.priority = 120;
+            return engine.Play("generated:tone", newcomer) != AudioEngine::kInvalidVoice;
+        };
+        CHECK_MSG(newcomerStarts(false), "control: a priority-120 newcomer takes the place of a priority-100 voice");
+        CHECK_MSG(!newcomerStarts(true), "after the voice is edited to 128 (the engine's default, which it must not assume the voice has) it is refused");
+    }
+    {   // and a priority edited up and back down: the second edit is a change from the first
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(4000));
+        engine.SetMaxVoices(1);
+        AudioPlayParams low;
+        low.priority = 100;
+        const auto old = engine.Play("generated:tone", low);
+        engine.PumpHeadless(10);
+        engine.SetVoiceMode(old, false, AudioGroups::Sfx, 220);
+        engine.SetVoiceMode(old, false, AudioGroups::Sfx, 100);
+        AudioPlayParams newcomer;
+        newcomer.priority = 150;
+        CHECK_MSG(engine.Play("generated:tone", newcomer) != AudioEngine::kInvalidVoice, "raised to 220 and put back to 100, the voice is taken from by a newcomer of 150");
+    }
+    {   // a voice started in a muted group, moved to Sfx by one call: audible once the crossfade is over
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        engine.SetGroupGain(AudioGroups::Music, 0.0f);
+        AudioPlayParams params;
+        params.loop = true;
+        params.group = AudioGroups::Music;
+        const auto voice = engine.Play("generated:tone", params);
+        CHECK_MSG(heard(engine, 300) == 0.0, "a loop started in a muted group is silent");
+        engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 128);
+        heard(engine, 200);
+        CHECK_MSG(heard(engine, 100) > 0.0, "and is heard once one call moves it to Sfx: the engine knew it was in Music, not in the default");
+    }
+    {   // a group that is not one of the sixteen, at Play, is Sfx, and a call naming Sfx is then no change at all
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        engine.SetGroupGain(AudioGroups::Music, 0.0f);
+        AudioPlayParams params;
+        params.loop = true;
+        params.group = 99;
+        const auto voice = engine.Play("generated:tone", params);
+        CHECK_MSG(heard(engine, 300) > 0.0, "a group that does not exist at Play is heard (Sfx)");
+        engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 128);
+        CHECK_MSG(heard(engine, 300) > 0.0, "and naming Sfx changes nothing");
+    }
+}
 
 static void testAClipWithNoBitDepthIsRefusedRatherThanSilent() {
     // It used to be accepted, cached, and then silent: the backend computes its
@@ -566,8 +850,9 @@ void testAnUnknownSoundExtensionIsRefusedByName() {
     AudioClip clip;
     std::string error;
 
-    CHECK_MSG(!AudioClip::Load("music/theme.flac", clip, error), "a .flac is not read");
-    CHECK_MSG(error.find("theme.flac") != std::string::npos,
+    // .opus, not the .flac this case used before S11 step 5 made FLAC a format: the engine reads no Opus.
+    CHECK_MSG(!AudioClip::Load("music/theme.opus", clip, error), "a .opus is not read");
+    CHECK_MSG(error.find("theme.opus") != std::string::npos,
               "and the message names the file: " + error);
     CHECK(!clip.valid());
 
@@ -1960,6 +2245,974 @@ static void testAnMp3IsRecognisedWhateverTheCaseOfItsName() {
     CHECK(clip.valid());
 }
 
+// --- FLAC, 24-bit WAV and the loops a file carries (S11, step 5) -----------------------------------------------------
+//
+// The files are in AudioFixtures.hpp, whose header says how each was made. Every sample of them is integer arithmetic the
+// tests below regenerate (fixtureSaw), so what a decoder returns is compared with what the encoder was GIVEN and not with
+// another run of the decoder: a FLAC is lossless, so the comparison is exact, byte for byte.
+
+namespace {
+
+using AudioFixtures::kLoopOgg;
+using AudioFixtures::kLoopStartOgg;
+using AudioFixtures::kMono16Flac;
+using AudioFixtures::kMono16Wav;
+using AudioFixtures::kMono24Flac;
+using AudioFixtures::kMono24Wav;
+using AudioFixtures::kSmplWav;
+using AudioFixtures::kStereo16Flac;
+using AudioFixtures::kThreeChannelFlac;
+
+template <size_t N>
+Bytes fixtureBytes(const uint8_t (&array)[N]) {
+    return Bytes(array, array + N);
+}
+
+// The signal of AudioFixtures.hpp: a saw of 2001 steps with noise from a 31-bit linear congruential generator seeded `seed`,
+// one draw (made BEFORE the sample is used) per sample.
+std::vector<int32_t> fixtureSaw(size_t frames, uint32_t seed) {
+    std::vector<int32_t> out(frames);
+    uint32_t x = seed;
+    for (size_t n = 0; n < frames; ++n) {
+        x = (x * 1103515245u + 12345u) & 0x7FFFFFFFu;
+        const int32_t noise = static_cast<int32_t>((x >> 16) & 0x3FFu) - 512;
+        out[n] = (static_cast<int32_t>((n * 37u) % 2001u) - 1000) * 12 + noise;
+    }
+    return out;
+}
+
+// The 24-bit source: the 16-bit signal of seed 1 shifted up a byte, with a low byte from a generator seeded 5.
+std::vector<int32_t> fixtureSaw24(size_t frames) {
+    const std::vector<int32_t> s16 = fixtureSaw(frames, 1);
+    std::vector<int32_t> out(frames);
+    uint32_t x = 5;
+    for (size_t n = 0; n < frames; ++n) {
+        x = (x * 1103515245u + 12345u) & 0x7FFFFFFFu;
+        out[n] = s16[n] * 256 + static_cast<int32_t>((x >> 8) & 0xFFu);
+    }
+    return out;
+}
+
+// The stereo source: seed 2 on the left, seed 3 negated and halved (rounding down) on the right, interleaved.
+std::vector<int32_t> fixtureStereo(size_t frames) {
+    const std::vector<int32_t> left = fixtureSaw(frames, 2);
+    const std::vector<int32_t> right = fixtureSaw(frames, 3);
+    std::vector<int32_t> out;
+    for (size_t n = 0; n < frames; ++n) {
+        out.push_back(left[n]);
+        out.push_back((-right[n]) >> 1);
+    }
+    return out;
+}
+
+Bytes littleEndian(const std::vector<int32_t>& samples, unsigned bytesPerSample) {
+    Bytes out;
+    for (const int32_t v : samples) {
+        for (unsigned b = 0; b < bytesPerSample; ++b) out.push_back(static_cast<uint8_t>((static_cast<uint32_t>(v) >> (8 * b)) & 0xFFu));
+    }
+    return out;
+}
+
+// What a file on disk goes through: written, loaded by its extension and removed.
+bool loadFromAFile(const Bytes& bytes, const char* extension, AudioClip& clip, std::string& error) {
+    const std::string path = freshTempPath("test_audio_fmt", extension);
+    writeBinary(path, bytes);
+    const bool ok = AudioClip::Load(path, clip, error);
+    std::filesystem::remove(path);
+    return ok;
+}
+
+bool loadWavBytes(const std::string& bytes, AudioClip& clip, std::string& error) {
+    return loadFromAFile(Bytes(bytes.begin(), bytes.end()), ".wav", clip, error);
+}
+
+// A clip that is valid, with a loop, so that a refused load is seen to EMPTY all of it.
+AudioClip aClipWithALoop() {
+    AudioClip clip = aClipWithSamples();
+    clip.loopStartFrame = 3;
+    clip.loopEndFrame = 9;
+    return clip;
+}
+
+bool isEmptyClip(const AudioClip& clip) {
+    return !clip.valid() && clip.channels == 0 && clip.sampleRate == 0 && clip.bitsPerSample == 0 && clip.pcm.empty() &&
+           clip.loopStartFrame == 0 && clip.loopEndFrame == 0;
+}
+
+// What must hold of ANY answer the FLAC decoder gives, however the input was damaged.
+bool flacAnswerIsSane(bool ok, const detail::FlacPcm& out, const std::string& reason, size_t cap, std::string& why) {
+    if (!ok) {
+        if (reason.empty()) why = "refused without a reason";
+        else if (out.channels != 0 || !out.pcm.empty()) why = "refused but left audio in the output";
+        return why.empty();
+    }
+    if (out.channels < 1 || out.channels > 2) why = "channel count " + std::to_string(out.channels);
+    else if (out.sampleRate == 0) why = "sample rate zero";
+    else if (out.bitsPerSample != 16 && out.bitsPerSample != 24) why = "bit depth " + std::to_string(out.bitsPerSample);
+    else if (out.pcm.empty()) why = "accepted with no audio";
+    else if (out.pcm.size() % (static_cast<size_t>(out.channels) * (out.bitsPerSample / 8u)) != 0) why = "a partial frame of PCM";
+    else if (out.pcm.size() > cap) why = "more PCM than the cap";
+    else if (out.pcm.capacity() > cap) why = "more capacity than the cap";
+    return why.empty();
+}
+
+// ---- WAV chunks the tests assemble ------------------------------------------------------------------------------------
+
+std::string u32le(uint32_t v) {
+    return std::string{static_cast<char>(v & 0xFF), static_cast<char>((v >> 8) & 0xFF), static_cast<char>((v >> 16) & 0xFF),
+                       static_cast<char>((v >> 24) & 0xFF)};
+}
+
+std::string chunkOf(const char* id, const std::string& body) {
+    std::string out(id, 4);
+    out += u32le(static_cast<uint32_t>(body.size()));
+    out += body;
+    if (body.size() & 1u) out.push_back('\0');   // chunks are word-aligned
+    return out;
+}
+
+struct SmplLoop {
+    uint32_t cue{0};
+    uint32_t type{0};
+    uint32_t start{0};
+    uint32_t end{0};
+    uint32_t fraction{0};
+    uint32_t playCount{0};
+};
+
+// The body of a `smpl` chunk: its 36 bytes of header (the last word is the number of loops it SAYS it has) and the records.
+std::string smplBody(const std::vector<SmplLoop>& loops, uint32_t declared) {
+    std::string body;
+    for (const uint32_t word : {0u, 0u, 45351u, 60u, 0u, 0u, 0u, declared, 0u}) body += u32le(word);
+    for (const SmplLoop& loop : loops) {
+        for (const uint32_t word : {loop.cue, loop.type, loop.start, loop.end, loop.fraction, loop.playCount}) body += u32le(word);
+    }
+    return body;
+}
+
+std::string smplChunk(const std::vector<SmplLoop>& loops) {
+    return chunkOf("smpl", smplBody(loops, static_cast<uint32_t>(loops.size())));
+}
+
+// A WAV of `frames` frames of mono 16-bit PCM at 22050 Hz with `before` between the fmt and the data chunks and `after` behind.
+std::string wavWithChunks(size_t frames, const std::string& before, const std::string& after, uint16_t bits = 16,
+                          uint16_t channels = 1) {
+    const std::string fmt = [&] {
+        std::string f;
+        f += std::string{1, 0};   // PCM
+        f += std::string{static_cast<char>(channels), 0};
+        f += u32le(22050);
+        f += u32le(22050u * channels * (bits / 8u));
+        f += std::string{static_cast<char>(channels * (bits / 8)), 0};
+        f += std::string{static_cast<char>(bits), 0};
+        return f;
+    }();
+    std::string body = "WAVE" + chunkOf("fmt ", fmt) + before + chunkOf("data", std::string(frames * channels * (bits / 8u), '\x05')) + after;
+    return "RIFF" + u32le(static_cast<uint32_t>(body.size())) + body;
+}
+
+// What a WAV of 1000 frames with this smpl chunk (before the audio) loads as: the loop's two frames, and whether it has one.
+struct LoopRead {
+    bool loaded{false};
+    uint64_t start{0};
+    uint64_t end{0};
+    bool has{false};
+};
+
+LoopRead loopOfSmpl(const std::string& smpl, size_t frames = 1000) {
+    AudioClip clip;
+    std::string error;
+    LoopRead r;
+    r.loaded = loadWavBytes(wavWithChunks(frames, smpl, ""), clip, error);
+    r.start = clip.loopStartFrame;
+    r.end = clip.loopEndFrame;
+    r.has = clip.hasLoopPoints();
+    return r;
+}
+
+} // namespace
+
+static void testAMonoFlacDecodesToExactlyTheSamplesItWasMadeFrom() {
+    // Fails under: the decoder missing; a sample read at the wrong depth or order; the clip's fields not filled in.
+    const Bytes flac = fixtureBytes(kMono16Flac);
+    AudioClip clip = aClipWithSamples();
+    std::string error;
+    const bool ok = loadFromAFile(flac, ".flac", clip, error);
+    CHECK_MSG(ok, error);
+    if (!ok) return;
+    CHECK_EQ(static_cast<unsigned>(clip.channels), 1u);
+    CHECK_EQ(clip.sampleRate, 22050u);
+    CHECK_EQ(static_cast<unsigned>(clip.bitsPerSample), 16u);
+    CHECK_EQ(clip.frames(), uint64_t{1000});
+    // Against what the encoder was given...
+    CHECK_MSG(clip.pcm == littleEndian(fixtureSaw(1000, 1), 2), "the decoded samples are the source's, bit for bit");
+    // ...and against the WAV it was made from, through the other loader.
+    AudioClip twin;
+    CHECK_MSG(loadFromAFile(fixtureBytes(kMono16Wav), ".wav", twin, error), error);
+    CHECK(twin.pcm == clip.pcm);
+    CHECK(twin.sampleRate == clip.sampleRate && twin.channels == clip.channels && twin.bitsPerSample == clip.bitsPerSample);
+    // No loop: a FLAC carries none this engine reads.
+    CHECK(clip.loopStartFrame == 0 && clip.loopEndFrame == 0 && !clip.hasLoopPoints());
+}
+
+static void testLoadFlacIsWhatLoadDoesForAFlacName() {
+    // Fails under: the route missing in Load; LoadFlac not leaving the clip as Load does.
+    const std::string path = freshTempPath("test_audio_direct", ".flac");
+    writeBinary(path, fixtureBytes(kMono16Flac));
+    AudioClip viaLoad;
+    AudioClip direct;
+    std::string error;
+    const bool a = AudioClip::Load(path, viaLoad, error);
+    CHECK_MSG(a, error);
+    const bool b = AudioClip::LoadFlac(path, direct, error);
+    CHECK_MSG(b, error);
+    std::filesystem::remove(path);
+    CHECK(viaLoad.pcm == direct.pcm && viaLoad.valid());
+}
+
+static void testAStereoFlacKeepsItsChannelsApart() {
+    // Fails under: the channels interleaved the wrong way round; a stereo file read as mono.
+    AudioClip clip;
+    std::string error;
+    const bool ok = loadFromAFile(fixtureBytes(kStereo16Flac), ".flac", clip, error);
+    CHECK_MSG(ok, error);
+    if (!ok) return;
+    CHECK_EQ(static_cast<unsigned>(clip.channels), 2u);
+    CHECK_EQ(clip.sampleRate, 8000u);
+    CHECK_EQ(clip.frames(), uint64_t{500});
+    CHECK_MSG(clip.pcm == littleEndian(fixtureStereo(500), 2), "left and right as they were written");
+}
+
+static void testMoreThanTwoChannelsAreRefusedByName() {
+    // Fails under: the channel check missing (the backends compute their block alignment from it).
+    AudioClip clip = aClipWithALoop();
+    std::string error;
+    const std::string path = freshTempPath("test_audio_three", ".flac");
+    writeBinary(path, fixtureBytes(kThreeChannelFlac));
+    const bool ok = AudioClip::Load(path, clip, error);
+    std::filesystem::remove(path);
+    CHECK_MSG(!ok, "a three-channel FLAC is refused");
+    CHECK_MSG(error.find(path) != std::string::npos, "the reason names the file: " + error);
+    CHECK_MSG(error.find("unsupported channel count 3") != std::string::npos, "and the count: " + error);
+    CHECK_MSG(isEmptyClip(clip), "and the clip is left empty");
+}
+
+static void testA24BitWavIsReadAtTheRightLevel() {
+    // Fails under: 24-bit refused (as it was); the three bytes read in the wrong order or without the sign; the clip's depth
+    // not kept as 24.
+    AudioClip clip = aClipWithALoop();
+    std::string error;
+    const bool ok = loadFromAFile(fixtureBytes(kMono24Wav), ".wav", clip, error);
+    CHECK_MSG(ok, error);
+    if (!ok) return;
+    CHECK_EQ(static_cast<unsigned>(clip.bitsPerSample), 24u);
+    CHECK_EQ(static_cast<unsigned>(clip.channels), 1u);
+    CHECK_EQ(clip.frames(), uint64_t{1000});
+    CHECK_EQ(clip.pcm.size(), size_t{3000});
+    CHECK_MSG(clip.pcm == littleEndian(fixtureSaw24(1000), 3), "three bytes a sample, as written");
+
+    // The level the MIXER reads: rate 48000 so that the step is one frame, centre pan, so every output frame is the clip's
+    // frame times the constant-power side.
+    clip.sampleRate = 48000;
+    AudioMixer mixer(48000, 2);
+    const AudioMixer::VoiceId voice = mixer.Add(clip, false, 1.0f, 1.0f);
+    CHECK(voice != AudioMixer::kInvalidVoice);
+    std::vector<float> out(2 * 1000);
+    mixer.Mix(out.data(), 1000);
+    const std::vector<int32_t> source = fixtureSaw24(1000);
+    const float centre = 0.70710678118654752f;
+    bool level = true;
+    float peak = 0.0f;
+    for (size_t i = 0; i < 1000; ++i) {
+        const float expected = static_cast<float>(source[i]) / 8388608.0f * centre;
+        level = level && std::fabs(out[2 * i] - expected) <= 1e-6f;
+        peak = std::max(peak, std::fabs(out[2 * i]));
+    }
+    CHECK_MSG(level, "every frame is the 24-bit sample over 2^23, as a 16-bit one is over 2^15");
+    CHECK_MSG(peak > 0.1f && peak < 0.4f, "and the signal is audible and not full scale: " + std::to_string(peak));
+}
+
+static void testA24BitFlacIsTheSamplesOfItsWav() {
+    // Fails under: a 24-bit FLAC returned as 16 (the low byte lost), or its samples left-justified in 32 bits.
+    AudioClip flac;
+    AudioClip wav;
+    std::string error;
+    CHECK_MSG(loadFromAFile(fixtureBytes(kMono24Flac), ".flac", flac, error), error);
+    CHECK_MSG(loadFromAFile(fixtureBytes(kMono24Wav), ".wav", wav, error), error);
+    CHECK_EQ(static_cast<unsigned>(flac.bitsPerSample), 24u);
+    CHECK_EQ(flac.pcm.size(), size_t{3000});
+    CHECK_MSG(flac.pcm == wav.pcm, "bit for bit the 24-bit WAV it was made from");
+    CHECK(flac.pcm == littleEndian(fixtureSaw24(1000), 3));
+}
+
+static void testA24BitWavThatIsFloatIsStillRefused() {
+    // IEEE float is 32 or 64 bits; the refusal for the wrong width is the one that was there, and 24 does not slip through
+    // the depth that is now allowed.
+    AudioClip clip;
+    std::string error;
+    std::string fmtWav = wavWithChunks(10, "", "", 24);
+    fmtWav[20] = 3;   // the format tag, in the fmt chunk's first word
+    CHECK(!loadWavBytes(fmtWav, clip, error));
+    CHECK_MSG(error.find("IEEE float at 24 bits") != std::string::npos, error);
+    CHECK(isEmptyClip(clip));
+}
+
+static void testADepthThatIsNotEightSixteenTwentyFourOrThirtyTwoIsRefused() {
+    AudioClip clip;
+    std::string error;
+    for (const uint16_t bits : {uint16_t{4}, uint16_t{12}, uint16_t{20}, uint16_t{40}}) {
+        CHECK_MSG(!loadWavBytes(wavWithChunks(10, "", "", bits), clip, error), "depth " + std::to_string(bits));
+        CHECK_MSG(error.find("unsupported bit depth " + std::to_string(bits)) != std::string::npos, error);
+    }
+}
+
+static void testATruncatedFlacDecodesAsFarAsItGoes() {
+    // The pattern of the MP3 case: cut short, the decoder reports the end of the data and not why it ended, so a clip of the frames
+    // that are whole plays, and a stream with no whole frame is refused. The fixture is four FLAC frames of 256 samples (the last 232)
+    // after 60 bytes of headers.
+    // Fails under: the truncation turned into a refusal or a crash; a partial frame of PCM kept.
+    const Bytes whole = fixtureBytes(kMono16Flac);
+    const Bytes twin = littleEndian(fixtureSaw(1000, 1), 2);
+    struct Cut {
+        size_t at;
+        bool audio;
+    };
+    for (const Cut& cut : {Cut{whole.size() * 3 / 4, true}, Cut{whole.size() / 2, true}, Cut{whole.size() - 1, true},
+                           Cut{whole.size() / 4, false}, Cut{300, false}, Cut{60, false}}) {
+        const Bytes part(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(cut.at));
+        detail::FlacPcm out;
+        std::string reason;
+        const bool ok = detail::DecodeFlac(part.data(), part.size(), out, reason);
+        const std::string where = "cut at " + std::to_string(cut.at) + ": ";
+        std::string why;
+        CHECK_MSG(flacAnswerIsSane(ok, out, reason, detail::kFlacMaxPcmBytes, why), where + why);
+        if (cut.audio) {
+            CHECK_MSG(ok, where + reason);
+            CHECK_MSG(out.pcm.size() >= 2 * 256 && out.pcm.size() < twin.size() && out.pcm.size() % (2 * 256) == 0,
+                      where + "whole frames of the stream and not all of them: " + std::to_string(out.pcm.size()));
+            CHECK_MSG(out.pcm.size() <= twin.size() && std::equal(out.pcm.begin(), out.pcm.end(), twin.begin()),
+                      where + "and the frames it has are the first ones, intact");
+        } else {
+            CHECK_MSG(!ok, where + "no whole frame, no clip");
+            CHECK_MSG(reason.find("no audio") != std::string::npos, where + "says there was no audio: " + reason);
+        }
+    }
+
+    // Short of the metadata that ends before the audio begins (STREAMINFO is 42 bytes, and a block header follows it): not a FLAC.
+    detail::FlacPcm out;
+    std::string reason;
+    CHECK_MSG(!detail::DecodeFlac(whole.data(), 42, out, reason), "a stream cut inside its metadata is refused");
+    CHECK_MSG(reason.find("FLAC") != std::string::npos, reason);
+}
+
+static void testWhatIsNotAFlacIsRefusedWithAReason() {
+    // Fails under: any refusal that leaves the clip holding the previous sound or names no file.
+    const std::string path = "test_audio_notflac_tmp.flac";
+    struct Case {
+        const char* what;
+        Bytes bytes;
+        const char* reasonHas;
+    };
+    Bytes ogg;   // the first page of an Ogg stream that holds FLAC: not read (the engine's Ogg loader says so of FLAC in Ogg too)
+    {
+        const std::string page = oggFirstPageHeader(5) + "\x7f" "FLAC";
+        ogg.assign(page.begin(), page.end());
+    }
+    const Case cases[] = {
+        {"nothing at all", {}, "empty"},
+        {"text", Bytes{'n', 'o', 't', ' ', 'a', ' ', 'f', 'l', 'a', 'c', ' ', 'f', 'i', 'l', 'e'}, "FLAC"},
+        {"a WAV named .flac", fixtureBytes(kMono16Wav), "FLAC"},
+        {"the marker and no header", Bytes{'f', 'L', 'a', 'C'}, "FLAC"},
+        {"FLAC inside Ogg", ogg, "FLAC"},
+    };
+    for (const Case& c : cases) {
+        AudioClip clip = aClipWithALoop();
+        std::string error;
+        writeBinary(path, c.bytes);
+        const bool ok = AudioClip::Load(path, clip, error);
+        std::filesystem::remove(path);
+        CHECK_MSG(!ok, std::string(c.what) + " is refused");
+        CHECK_MSG(error.find(path) != std::string::npos, std::string(c.what) + ": the reason names the file: " + error);
+        CHECK_MSG(error.find(c.reasonHas) != std::string::npos, std::string(c.what) + ": " + error);
+        CHECK_MSG(isEmptyClip(clip), std::string(c.what) + ": the clip is left empty");
+    }
+
+    AudioClip clip = aClipWithALoop();
+    std::string error;
+    CHECK(!AudioClip::LoadFlac("no_such_sound_file_here.flac", clip, error));
+    CHECK_MSG(error.find("no_such_sound_file_here.flac") != std::string::npos, "a missing file is named: " + error);
+    CHECK(isEmptyClip(clip));
+}
+
+static void testAFlacIsRecognisedWhateverTheCaseOfItsNameAndTheRefusalNamesIt() {
+    // Fails under: a case-sensitive route; the refusal for an unread extension still listing three formats.
+    for (const char* extension : {".FLAC", ".Flac", ".fLaC"}) {
+        AudioClip clip;
+        std::string error;
+        CHECK_MSG(loadFromAFile(fixtureBytes(kMono16Flac), extension, clip, error), std::string(extension) + ": " + error);
+        CHECK(clip.valid());
+    }
+    AudioClip clip = aClipWithALoop();
+    std::string error;
+    CHECK(!AudioClip::Load("music/theme.opus", clip, error));
+    CHECK_MSG(error.find("theme.opus") != std::string::npos, error);
+    CHECK_MSG(error.find(".flac") != std::string::npos && error.find(".wav") != std::string::npos &&
+                  error.find(".mp3") != std::string::npos && error.find(".ogg") != std::string::npos,
+              "it says what the engine does read: " + error);
+}
+
+static void testAFlacBehindAnId3TagIsRead() {
+    // dr_flac skips an ID3v2 tag in front of the marker, as the MP3 decoder does. Fails under: the tag making the file "not a FLAC".
+    Bytes tagged{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 20};   // version 2.3, no flags, a 20-byte body (a synchsafe size)
+    tagged.insert(tagged.end(), 20, 'x');
+    const Bytes flac = fixtureBytes(kMono16Flac);
+    tagged.insert(tagged.end(), flac.begin(), flac.end());
+    AudioClip clip;
+    std::string error;
+    const bool ok = loadFromAFile(tagged, ".flac", clip, error);
+    CHECK_MSG(ok, error);
+    CHECK(ok && clip.pcm == littleEndian(fixtureSaw(1000, 1), 2));
+}
+
+// An ID3v2.3 tag in front of `rest`: `flags`, a body of `body` bytes of 'x', and the ten-byte footer when the flags say so.
+static Bytes id3Tagged(uint8_t flags, uint8_t sizeLowByte, size_t body, const Bytes& rest) {
+    Bytes out{'I', 'D', '3', 3, 0, flags, 0, 0, 0, sizeLowByte};
+    out.insert(out.end(), body, 'x');
+    if ((flags & 0x10u) != 0) out.insert(out.end(), {'3', 'D', 'I', 3, 0, flags, 0, 0, 0, sizeLowByte});
+    out.insert(out.end(), rest.begin(), rest.end());
+    return out;
+}
+
+static void testTheFlacDecodersReadingOfAnId3TagIsExactAboutWhereItEnds() {
+    // Written for the defects of the closing pass of S11 (docs/planning/2026-12-12-s11-mutants/README.md): F26 (a tag's footer was left
+    // in front of the stream), F27 (a size with bit 7 set was believed), F28 (a tag longer than the file was skipped into nothing), F29
+    // (a file that is only a tag was handed on empty), F39 (a size past INT_MAX was read) and F40 (a null buffer was read).
+    // Fails under: any of them.
+    const Bytes flac = fixtureBytes(kMono16Flac);
+    detail::FlacPcm out;
+    std::string reason;
+    // A tag of 20 bytes with the flag for a footer: the footer is 10 more bytes, in front of the stream as far as the size is concerned.
+    {
+        const Bytes tagged = id3Tagged(0x10, 20, 20, flac);
+        const bool ok = detail::DecodeFlac(tagged.data(), tagged.size(), out, reason);
+        CHECK_MSG(ok, reason);
+        CHECK(ok && out.pcm == littleEndian(fixtureSaw(1000, 1), 2));
+    }
+    // A size byte with bit 7 set is not a synchsafe size and the bytes are not a tag. Were it believed, the stream below would be where its
+    // 138 bytes end, and it would be read from there.
+    {
+        const Bytes bogus = id3Tagged(0, 0x80, 128, flac);
+        CHECK_MSG(!detail::DecodeFlac(bogus.data(), bogus.size(), out, reason), "a tag whose size is not a size is not skipped by that size");
+        CHECK_MSG(reason.find("no valid native FLAC stream") != std::string::npos, reason);
+    }
+    // A tag that says it is longer than the file.
+    {
+        const Bytes cut = id3Tagged(0, 0x7F, 5, Bytes{});
+        CHECK(!detail::DecodeFlac(cut.data(), cut.size(), out, reason));
+        CHECK_MSG(reason.find("runs past") != std::string::npos, reason);
+    }
+    // A file that is only a tag: nothing follows it.
+    {
+        const Bytes only = id3Tagged(0, 0, 0, Bytes{});
+        CHECK(!detail::DecodeFlac(only.data(), only.size(), out, reason));
+        CHECK_MSG(reason.find("nothing follows its ID3 tag") != std::string::npos, reason);
+    }
+    // A size past INT_MAX is refused before anything is read (the buffer is far smaller than the size it is said to have).
+    {
+        const Bytes small(64, 0);
+        CHECK(!detail::DecodeFlac(small.data(), static_cast<std::size_t>(INT_MAX) + 1u, out, reason));
+        CHECK_MSG(reason.find("too large") != std::string::npos, reason);
+    }
+    // No buffer at all.
+    CHECK(!detail::DecodeFlac(nullptr, 10, out, reason));
+    CHECK_MSG(reason.find("is empty") != std::string::npos, reason);
+}
+
+static void testTheFirstSmplChunkOfAWavIsTheOneRead() {
+    // The mutant F23: the last one won. A file with two (a sampler's own and an editor's) loops where the first says.
+    // Fails under: the last smpl chunk read in place of the first.
+    const LoopRead r = loopOfSmpl(smplChunk({{0, 0, 100, 299, 0, 0}}) + smplChunk({{0, 0, 500, 799, 0, 0}}));
+    CHECK(r.loaded && r.has);
+    CHECK_MSG(r.start == 100 && r.end == 300, "the first chunk's loop: " + std::to_string(r.start) + ", " + std::to_string(r.end));
+}
+
+// The frames of a FLAC file said again `copies` times after its metadata, with the total of samples in STREAMINFO set to "unknown" (zero): a stream
+// of as many pulls of the decoder as it is repeated, from the one small fixture there is. (The same frame numbers repeat; the decoder does not care.)
+Bytes flacRepeated(const Bytes& flac, int copies) {
+    size_t at = 4;   // "fLaC"
+    for (;;) {
+        const uint8_t header = flac[at];
+        const size_t length = (static_cast<size_t>(flac[at + 1]) << 16) | (static_cast<size_t>(flac[at + 2]) << 8) | flac[at + 3];
+        at += 4 + length;
+        if ((header & 0x80u) != 0) break;
+    }
+    Bytes out(flac.begin(), flac.begin() + static_cast<std::ptrdiff_t>(at));
+    out[21] = static_cast<uint8_t>(out[21] & 0xF0u);
+    for (size_t i = 22; i <= 25; ++i) out[i] = 0;
+    for (int i = 0; i < copies; ++i) out.insert(out.end(), flac.begin() + static_cast<std::ptrdiff_t>(at), flac.end());
+    return out;
+}
+
+static void testAStreamOfManyPullsIsHeldInRoomOfItsOwnSizeAndARefusalEmptiesWhatWasThere() {
+    // The sweep: `if (needed <= pcm.capacity()) return;` of reserveWithin (without it every pull asked for double the room, and a long file ended
+    // holding as much as the cap) and `out = FlacPcm{}` at the head of DecodeFlac (a refusal left the last answer in place).
+    const Bytes flac = flacRepeated(fixtureBytes(kMono16Flac), 50);
+    detail::FlacPcm out;
+    std::string reason;
+    const bool ok = detail::DecodeFlac(flac.data(), flac.size(), out, reason, size_t{64} * 1024 * 1024);
+    CHECK_MSG(ok, reason);
+    CHECK_EQ(out.pcm.size(), size_t{50 * 2000});   // fifty times the fixture's thousand frames, two bytes each
+    CHECK_MSG(out.pcm.capacity() <= 2 * out.pcm.size() + size_t{64} * 1024,
+              "capacity " + std::to_string(out.pcm.capacity()) + " for " + std::to_string(out.pcm.size()) + " bytes");
+
+    // Held to a cap that is exactly its size, the room it takes is the cap and no more, however many pulls it grew by (a vector's own doubling
+    // would end at 131072 here).
+    detail::FlacPcm capped;
+    const bool fits = detail::DecodeFlac(flac.data(), flac.size(), capped, reason, out.pcm.size());
+    CHECK_MSG(fits, reason);
+    CHECK_MSG(capped.pcm.capacity() <= out.pcm.size(), "capacity " + std::to_string(capped.pcm.capacity()) + " exceeds the cap " + std::to_string(out.pcm.size()));
+    CHECK(!detail::DecodeFlac(flac.data(), flac.size(), capped, reason, out.pcm.size() - 1));
+
+    CHECK(!detail::DecodeFlac(nullptr, 0, out, reason));
+    CHECK_MSG(out.pcm.empty() && out.channels == 0 && out.sampleRate == 0 && out.bitsPerSample == 0, "a refusal leaves nothing of the answer before it");
+}
+
+static void testALoopThatIsRefusedLeavesNoStartOrEndBehind() {
+    // The sweep: `start = 0; end = 0;` at the head of FromSmpl. A caller that hands in the numbers it has and reads them back whether or not it
+    // was told there is a loop is given zeros for the loop there is not.
+    uint64_t start = 7;
+    uint64_t end = 9;
+    CHECK(!AudioLoopPoints::FromSmpl(nullptr, 0, 1000, start, end));
+    CHECK_MSG(start == 0 && end == 0, "a chunk that is not there");
+    start = 7;
+    end = 9;
+    const std::string chunk = smplBody({{0, 0, 100, 5000, 0, 0}}, 1);   // ends past the clip
+    CHECK(!AudioLoopPoints::FromSmpl(reinterpret_cast<const uint8_t*>(chunk.data()), chunk.size(), 1000, start, end));
+    CHECK_MSG(start == 0 && end == 0, "a loop that does not fit the clip");
+}
+
+static void testAFileTooLargeToDecodeInOnePieceIsRefusedByName() {
+    // The sweep: the sentence of readWholeFile for a file past INT_MAX. A sparse file one byte past it says no without reading it.
+    if constexpr (sizeof(std::size_t) > 4) {
+        namespace fs = std::filesystem;
+        const std::string path = freshTempPath("test_audio_huge", ".flac");
+        { std::ofstream make(path, std::ios::binary); }
+        std::error_code failed;
+        fs::resize_file(path, static_cast<std::uintmax_t>(INT_MAX) + 1u, failed);
+        if (failed) {
+            ::test::notChecked("a file one byte past INT_MAX could not be made here (" + failed.message() + ")");
+        } else {
+            AudioClip clip;
+            std::string error;
+            CHECK(!AudioClip::LoadFlac(path, clip, error));
+            CHECK_MSG(error.find("too large") != std::string::npos && error.find(path) != std::string::npos, "the file is named and so is what is wrong with it: " + error);
+        }
+        std::remove(path.c_str());
+    }
+}
+
+static void testTheDecodedSizeIsCappedAndTheAllocationWithIt() {
+    // The cap is exact: a stream that decodes to S bytes is refused at S - 1 and accepted at S, and the buffer it grows is held to
+    // the cap as well (a vector's own growth would end 64 KiB past a 2000-byte cap).
+    // Fails under: the cap check removed; made exclusive; the reserve not clamped.
+    const Bytes flac = fixtureBytes(kMono16Flac);
+    detail::FlacPcm out;
+    std::string reason;
+    CHECK(!detail::DecodeFlac(flac.data(), flac.size(), out, reason, 1999));
+    CHECK_MSG(reason.find("more than 1999") != std::string::npos, "the reason says what the cap was: " + reason);
+    CHECK_MSG(out.pcm.empty() && out.channels == 0, "and nothing is kept");
+    const bool ok = detail::DecodeFlac(flac.data(), flac.size(), out, reason, 2000);
+    CHECK_MSG(ok, reason);
+    CHECK_EQ(out.pcm.size(), size_t{2000});
+    CHECK_MSG(out.pcm.capacity() <= 2000, "capacity " + std::to_string(out.pcm.capacity()) + " exceeds the cap 2000");
+    CHECK(detail::kFlacMaxPcmBytes >= size_t{64} * 1024 * 1024 && detail::kFlacMaxPcmBytes <= size_t{1024} * 1024 * 1024);
+}
+
+static void testALengthTheHeaderClaimsIsNotBelieved() {
+    // STREAMINFO says how many samples the stream holds. A file that claims 2^36 - 1 of them (the most the field can say) holds
+    // the 1000 it holds, and what is allocated follows what was decoded, not the claim.
+    // Fails under: an allocation, or a refusal, made from totalPCMFrameCount.
+    Bytes flac = fixtureBytes(kMono16Flac);
+    CHECK(flac.size() > 26);
+    flac[21] = static_cast<uint8_t>(flac[21] | 0x0F);   // the low nibble of byte 21 and bytes 22 to 25 are the 36-bit total
+    for (size_t i = 22; i <= 25; ++i) flac[i] = 0xFF;
+    detail::FlacPcm out;
+    std::string reason;
+    const bool ok = detail::DecodeFlac(flac.data(), flac.size(), out, reason);
+    CHECK_MSG(ok, reason);
+    CHECK_EQ(out.pcm.size(), size_t{2000});
+    CHECK_MSG(out.pcm.capacity() < size_t{1} << 20, "capacity " + std::to_string(out.pcm.capacity()));
+    // And under a cap that is far below what the claim would need, it still decodes what is there.
+    detail::FlacPcm small;
+    CHECK_MSG(detail::DecodeFlac(flac.data(), flac.size(), small, reason, 2000), reason);
+}
+
+static void testDamagedFlacsNeverBreakTheDecoder() {
+    // Fixed seed, so a failure repeats. Three streams damaged six ways; the invariants are flacAnswerIsSane's. Under ASan and UBSan
+    // (the sanitizer job) this is the test that would show a read past the end.
+    // Fails under: damage let through to an unchecked read, a partial frame of PCM, an allocation past the cap, an empty result accepted.
+    const Bytes streams[] = {fixtureBytes(kMono16Flac), fixtureBytes(kStereo16Flac), fixtureBytes(kMono24Flac)};
+    Rng rng{0x5EEDu};
+    size_t accepted = 0;
+    size_t refused = 0;
+    std::string firstProblem;
+    for (int i = 0; i < 1500; ++i) {
+        const Bytes flac = damaged(streams[static_cast<size_t>(i) % 3], rng);
+        detail::FlacPcm out;
+        std::string reason;
+        const bool ok = detail::DecodeFlac(flac.data(), flac.size(), out, reason);
+        std::string why;
+        if (!flacAnswerIsSane(ok, out, reason, detail::kFlacMaxPcmBytes, why) && firstProblem.empty()) {
+            firstProblem = "case " + std::to_string(i) + ": " + why;
+        }
+        (ok ? accepted : refused) += 1;
+    }
+    CHECK_MSG(firstProblem.empty(), firstProblem);
+    // Both answers have to happen, or the damage is testing nothing.
+    CHECK_MSG(accepted > 100 && refused > 10, "accepted " + std::to_string(accepted) + ", refused " + std::to_string(refused));
+}
+
+// ---- Loop points from a WAV smpl chunk ---------------------------------------------------------------------------------
+
+static void testAWavWithNoSmplChunkHasNoLoop() {
+    const LoopRead r = loopOfSmpl("");
+    CHECK(r.loaded);
+    CHECK(!r.has && r.start == 0 && r.end == 0);
+}
+
+static void testTheFirstLoopOfAnSmplChunkIsTheClipsLoopAndItsEndIsInclusive() {
+    // Fails under: the smpl chunk not read; the end taken as exclusive (800 would read 799); a later loop used; the play count believed.
+    const LoopRead r = loopOfSmpl(smplChunk({{0, 0, 200, 799, 0, 0}}));
+    CHECK(r.loaded);
+    CHECK(r.has && r.start == 200 && r.end == 800);
+
+    const LoopRead two = loopOfSmpl(smplChunk({{0, 0, 100, 399, 0, 0}, {1, 0, 500, 899, 0, 0}}));
+    CHECK_MSG(two.has && two.start == 100 && two.end == 400, "the first of two loops");
+
+    const LoopRead counted = loopOfSmpl(smplChunk({{0, 0, 200, 799, 0, 5}}));
+    CHECK_MSG(counted.has && counted.start == 200 && counted.end == 800, "a play count of five does not make it a loop of five");
+
+    const LoopRead lastFrame = loopOfSmpl(smplChunk({{0, 0, 1, 999, 0, 0}}));
+    CHECK_MSG(lastFrame.has && lastFrame.start == 1 && lastFrame.end == 1000, "an end on the last frame is the end of the clip");
+
+    const LoopRead oneFrame = loopOfSmpl(smplChunk({{0, 0, 10, 10, 0, 0}}));
+    CHECK_MSG(oneFrame.has && oneFrame.start == 10 && oneFrame.end == 11, "start equal to end is one frame, since the end is inclusive");
+}
+
+static void testTheEmbeddedSmplWavHasItsLoopAndItsAudio() {
+    AudioClip clip;
+    std::string error;
+    CHECK_MSG(loadFromAFile(fixtureBytes(kSmplWav), ".wav", clip, error), error);
+    CHECK_EQ(clip.frames(), uint64_t{1000});
+    CHECK(clip.loopStartFrame == 200 && clip.loopEndFrame == 800 && clip.hasLoopPoints());
+    CHECK_MSG(clip.pcm == littleEndian(fixtureSaw(1000, 1), 2), "the smpl chunk is not mistaken for audio");
+}
+
+static void testALoopThatDoesNotFitTheClipIsNoLoop() {
+    // Fails under: a loop clamped into place; the whole clip stored as a loop; the end read as a 32-bit wrap.
+    struct Case {
+        const char* what;
+        SmplLoop loop;
+    };
+    const Case cases[] = {
+        {"an end past the data", {0, 0, 200, 1000, 0, 0}},
+        {"an end far past the data", {0, 0, 200, 5000, 0, 0}},
+        {"an end of 2^32 - 1, which plus one wraps in 32 bits", {0, 0, 200, 0xFFFFFFFFu, 0, 0}},
+        {"a start past the data", {0, 0, 1000, 1500, 0, 0}},
+        {"a start after the end", {0, 0, 500, 400, 0, 0}},
+        {"a start one past the inclusive end, which is no frames", {0, 0, 400, 399, 0, 0}},
+        {"the whole clip", {0, 0, 0, 999, 0, 0}},
+        {"a ping-pong loop", {0, 1, 200, 799, 0, 0}},
+        {"a backward loop", {0, 2, 200, 799, 0, 0}},
+        {"a loop of a type nobody defined", {0, 0xFFFFFFFFu, 200, 799, 0, 0}},
+    };
+    for (const Case& c : cases) {
+        const LoopRead r = loopOfSmpl(smplChunk({c.loop}));
+        CHECK_MSG(r.loaded, std::string(c.what) + ": the audio still loads");
+        CHECK_MSG(!r.has && r.start == 0 && r.end == 0, std::string(c.what) + ": no loop");
+    }
+    // The first loop decides: a good second one does not rescue a bad first.
+    const LoopRead second = loopOfSmpl(smplChunk({{0, 0, 500, 400, 0, 0}, {1, 0, 200, 799, 0, 0}}));
+    CHECK_MSG(second.loaded && !second.has, "only the first loop is read");
+}
+
+static void testAnSmplChunkThatIsShortOrLiesAboutItsLoopsIsSafe() {
+    // Fails under: a read past the chunk's body (ASan); a loop count believed.
+    CHECK_MSG(!loopOfSmpl(chunkOf("smpl", "")).has, "an empty chunk");
+    CHECK_MSG(!loopOfSmpl(chunkOf("smpl", smplBody({}, 1).substr(0, 35))).has, "a header cut one byte short");
+    CHECK_MSG(!loopOfSmpl(chunkOf("smpl", smplBody({}, 1))).has, "a header that says one loop and has none");
+    CHECK_MSG(!loopOfSmpl(chunkOf("smpl", smplBody({{0, 0, 200, 799, 0, 0}}, 1).substr(0, 59))).has, "a loop record cut one byte short");
+    CHECK_MSG(!loopOfSmpl(chunkOf("smpl", smplBody({{0, 0, 200, 799, 0, 0}}, 0))).has, "a chunk that says it has no loops");
+    const LoopRead many = loopOfSmpl(chunkOf("smpl", smplBody({{0, 0, 200, 799, 0, 0}}, 0xFFFFFFFFu)));
+    CHECK_MSG(many.has && many.start == 200 && many.end == 800, "a count of four billion, one record: the one there is is read");
+    // A chunk of an odd length is padded to a word, and what follows it is still found.
+    const std::string odd = chunkOf("smpl", smplBody({{0, 0, 200, 799, 0, 0}}, 1) + "x");
+    const LoopRead padded = loopOfSmpl(odd);
+    CHECK_MSG(padded.loaded && padded.has && padded.end == 800, "an odd-sized smpl chunk, then the audio");
+}
+
+static void testAnSmplChunkBehindTheAudioIsRead() {
+    AudioClip clip;
+    std::string error;
+    CHECK_MSG(loadWavBytes(wavWithChunks(1000, "", smplChunk({{0, 0, 200, 799, 0, 0}})), clip, error), error);
+    CHECK_MSG(clip.hasLoopPoints() && clip.loopStartFrame == 200 && clip.loopEndFrame == 800, "a chunk after the data is as good as one before it");
+}
+
+static void testTheLoopIsInFramesWhateverTheDepthAndChannels() {
+    // The frames are counted from the audio as the clip holds it: a 32-bit integer WAV is converted to float (the same size), a
+    // stereo clip's frame is two samples, a 24-bit one's three bytes a sample. Fails under: the loop checked against bytes or samples.
+    AudioClip clip;
+    std::string error;
+    const std::string smpl = smplChunk({{0, 0, 200, 799, 0, 0}});
+    CHECK_MSG(loadWavBytes(wavWithChunks(1000, smpl, "", 24, 2), clip, error), error);
+    CHECK_MSG(clip.frames() == 1000 && clip.loopStartFrame == 200 && clip.loopEndFrame == 800, "24-bit stereo");
+    CHECK_MSG(loadWavBytes(wavWithChunks(1000, smpl, "", 8, 1), clip, error), error);
+    CHECK_MSG(clip.loopStartFrame == 200 && clip.loopEndFrame == 800, "8-bit mono");
+    CHECK_MSG(loadWavBytes(wavWithChunks(1000, smpl, "", 32, 2), clip, error), error);
+    CHECK_MSG(clip.frames() == 1000 && clip.loopStartFrame == 200 && clip.loopEndFrame == 800, "32-bit integer stereo, converted to float");
+    // The same loop in a clip that is only 500 frames long is past its end.
+    CHECK_MSG(loadWavBytes(wavWithChunks(500, smpl, "", 16, 2), clip, error), error);
+    CHECK_MSG(clip.frames() == 500 && !clip.hasLoopPoints(), "a stereo clip of 500 frames is not 1000 samples long to a loop");
+}
+
+static void testARefusedWavLeavesNoLoopBehind() {
+    AudioClip clip = aClipWithALoop();
+    std::string error;
+    // A WAV that has its smpl chunk and no data chunk.
+    std::string bytes = wavWithChunks(0, smplChunk({{0, 0, 200, 799, 0, 0}}), "");
+    CHECK(!loadWavBytes(bytes, clip, error));
+    CHECK(isEmptyClip(clip));
+}
+
+// ---- Loop points from Vorbis comments ----------------------------------------------------------------------------------
+
+static void testAnOggWithLoopTagsHasItsLoop() {
+    // Fails under: the comments not read; LOOPLENGTH taken as an end; the loop ending at the clip's end when a length is given.
+    AudioClip clip = aClipWithALoop();
+    std::string error;
+    const bool ok = loadFromAFile(fixtureBytes(kLoopOgg), ".ogg", clip, error);
+    CHECK_MSG(ok, error);
+    if (!ok) return;
+    CHECK_EQ(static_cast<unsigned>(clip.channels), 1u);
+    CHECK_EQ(clip.sampleRate, 22050u);
+    CHECK_EQ(clip.frames(), uint64_t{6000});
+    CHECK_MSG(clip.loopStartFrame == 1000 && clip.loopEndFrame == 4000, "LOOPSTART=1000 LOOPLENGTH=3000 is the frames [1000, 4000)");
+    CHECK(clip.hasLoopPoints());
+
+    AudioClip toTheEnd;
+    CHECK_MSG(loadFromAFile(fixtureBytes(kLoopStartOgg), ".ogg", toTheEnd, error), error);
+    CHECK_MSG(toTheEnd.loopStartFrame == 2000 && toTheEnd.loopEndFrame == toTheEnd.frames(), "LOOPSTART alone loops to the end of the clip");
+    CHECK_EQ(toTheEnd.frames(), uint64_t{6000});
+}
+
+// ---- A damaged Ogg comment header (S11 review, finding 23) ----------------------------------------------------------------
+
+// `fixture` with its comment header's count of user comments, and optionally the length of the first of them, rewritten. The comment header is the packet that
+// begins 0x03 "vorbis"; after that come the vendor string (a 32-bit length and its bytes), the count (32 bits) and each comment as a 32-bit length and its bytes.
+static Bytes oggWithCommentCount(Bytes bytes, uint32_t count, bool setFirstLength, uint32_t firstLength) {
+    static const uint8_t kMarker[7] = {0x03, 'v', 'o', 'r', 'b', 'i', 's'};
+    const auto at = std::search(bytes.begin(), bytes.end(), std::begin(kMarker), std::end(kMarker));
+    CHECK_MSG(at != bytes.end(), "the fixture holds a comment header");
+    if (at == bytes.end()) return bytes;
+    size_t pos = static_cast<size_t>(at - bytes.begin()) + 7;
+    const auto get32 = [&](size_t where) {
+        return static_cast<uint32_t>(bytes[where]) | (static_cast<uint32_t>(bytes[where + 1]) << 8) | (static_cast<uint32_t>(bytes[where + 2]) << 16) |
+               (static_cast<uint32_t>(bytes[where + 3]) << 24);
+    };
+    const auto put32 = [&](size_t where, uint32_t v) {
+        for (size_t k = 0; k < 4; ++k) bytes[where + k] = static_cast<uint8_t>((v >> (8 * k)) & 0xFFu);
+    };
+    pos += 4 + get32(pos);   // the vendor string
+    put32(pos, count);
+    if (setFirstLength) put32(pos + 4, firstLength);
+    return bytes;
+}
+
+static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
+    // The file says how many comments it holds and how long each is. A count the allocator cannot give (its size overflows the 32-bit size stb_vorbis
+    // hands setup_malloc) left the count in place and the list null, and vorbis_deinit then walked the count's worth of null entries: a segmentation
+    // fault on a damaged file (found by the decoders' fuzzing, in vendored stb_vorbis, and not fixed until this review pass; a SUPERSONIC PATCH now).
+    // The cases below are the file's own bytes with that field rewritten, so they need nothing but the fixture the loop-tag cases use. On the unpatched
+    // library the counts END THE PROCESS (the 2^29 + 1 one measured alone: a list of eight bytes and 2^29 entries written into it, exit 139), and so do
+    // the last two on glibc (the allocator is told to fill what it hands out, so the entries behind a comment that could not be allocated are wild
+    // pointers on every run), where elsewhere they are unpredictable; here all are a clean refusal.
+    const Bytes good = fixtureBytes(kLoopOgg);
+    {
+        AudioClip clip;
+        std::string error;
+        CHECK_MSG(loadFromAFile(good, ".ogg", clip, error), "the undamaged fixture loads: " + error);
+    }
+    struct Case {
+        const char* what;
+        uint32_t count;
+        bool setLength;
+        uint32_t length;
+    };
+    const Case cases[] = {
+        {"a count whose list cannot be allocated (2^31 - 1 comments)", 0x7FFFFFFFu, false, 0},
+        {"a count whose list size wraps a 32-bit size to zero (2^29 comments)", 0x20000000u, false, 0},
+        {"a count of 2^30 comments", 0x40000000u, false, 0},
+        {"a count whose list size wraps a 32-bit size to eight bytes (2^29 + 1 comments)", 0x20000001u, false, 0},
+        {"a count of 2^28 + 1 comments, a list of two gigabytes", 0x10000001u, false, 0},
+        {"a count that is negative as a signed 32-bit number", 0xFFFFFFFFu, false, 0},
+        {"three comments, the first longer than anything can be allocated", 3u, true, 0x7FFFFFFFu},
+        {"three comments, the first of a negative length", 3u, true, 0xFFFFFFF0u},
+    };
+#if defined(__GLIBC__)
+    // Memory the allocator hands out is filled with a pattern, so that an entry of the comment list that nothing gave a value is a wild pointer on every run
+    // (a fresh process's heap is mostly zeros, which hides it: the pointer an unpatched decoder frees is then null and harmless). A no-op under a sanitizer.
+    mallopt(M_PERTURB, 0xA5);
+#endif
+    for (const Case& c : cases) {
+        AudioClip clip = aClipWithALoop();
+        std::string error;
+        const bool ok = loadFromAFile(oggWithCommentCount(good, c.count, c.setLength, c.length), ".ogg", clip, error);
+        CHECK_MSG(!ok, std::string(c.what) + " is refused");
+        CHECK_MSG(!error.empty(), std::string(c.what) + " is refused with a reason");
+        CHECK_MSG(isEmptyClip(clip), std::string(c.what) + " leaves the clip empty");
+    }
+#if defined(__GLIBC__)
+    mallopt(M_PERTURB, 0);
+#endif
+}
+
+static void testVorbisLoopTagsAreParsedStrictly() {
+    // Fails under: any of the shapes below read as a loop (or, where one is wanted, not read).
+    using AudioLoopPoints::FromVorbisTags;
+    struct Case {
+        const char* what;
+        std::vector<std::string> tags;
+        uint64_t frames;
+        bool loop;
+        uint64_t start;
+        uint64_t end;
+    };
+    const Case cases[] = {
+        {"start and length", {"LOOPSTART=1000", "LOOPLENGTH=3000"}, 6000, true, 1000, 4000},
+        {"names in any case", {"loopstart=1000", "LoopLength=3000"}, 6000, true, 1000, 4000},
+        {"the length first", {"LOOPLENGTH=3000", "LOOPSTART=1000"}, 6000, true, 1000, 4000},
+        {"no length: to the end", {"LOOPSTART=1000"}, 6000, true, 1000, 6000},
+        {"a start in the last frame", {"LOOPSTART=5999"}, 6000, true, 5999, 6000},
+        {"spaces around the digits", {"LOOPSTART= 1000 ", "LOOPLENGTH=  3000"}, 6000, true, 1000, 4000},
+        {"a loop from the first frame", {"LOOPSTART=0", "LOOPLENGTH=3000"}, 6000, true, 0, 3000},
+        {"the first of a name wins", {"LOOPSTART=1000", "LOOPSTART=2000", "LOOPLENGTH=500", "LOOPLENGTH=900"}, 6000, true, 1000, 1500},
+        {"other comments around them", {"TITLE=x", "ARTIST=y=z", "LOOPSTART=1000", "COMMENT=LOOPSTART=7"}, 6000, true, 1000, 6000},
+        {"a length alone", {"LOOPLENGTH=3000"}, 6000, false, 0, 0},
+        {"no tags", {}, 6000, false, 0, 0},
+        {"a start that is not a number", {"LOOPSTART=abc"}, 6000, false, 0, 0},
+        {"a start with a sign", {"LOOPSTART=+1000"}, 6000, false, 0, 0},
+        {"a negative start", {"LOOPSTART=-1"}, 6000, false, 0, 0},
+        {"a hexadecimal start", {"LOOPSTART=0x10"}, 6000, false, 0, 0},
+        {"an exponent", {"LOOPSTART=1e3"}, 6000, false, 0, 0},
+        {"a fraction", {"LOOPSTART=10.5"}, 6000, false, 0, 0},
+        {"digits with something after them", {"LOOPSTART=1000abc"}, 6000, false, 0, 0},
+        {"digits with a space inside", {"LOOPSTART=1 000"}, 6000, false, 0, 0},
+        {"an empty start", {"LOOPSTART="}, 6000, false, 0, 0},
+        {"an empty start beside a length", {"LOOPSTART=", "LOOPLENGTH=3000"}, 6000, false, 0, 0},
+        {"a start of spaces beside a length", {"LOOPSTART=   ", "LOOPLENGTH=3000"}, 6000, false, 0, 0},
+        {"a start's name with one letter wrong", {"LOOPSTARX=1000"}, 6000, false, 0, 0},
+        {"a length's name with one letter wrong is no length", {"LOOPSTART=1000", "LOOPLENGTX=500"}, 6000, true, 1000, 6000},
+        {"a start of spaces", {"LOOPSTART=   "}, 6000, false, 0, 0},
+        {"a start of non-ASCII digits", {"LOOPSTART=\xEF\xBC\x91\xEF\xBC\x90"}, 6000, false, 0, 0},
+        {"a comment with no equals sign", {"LOOPSTART"}, 6000, false, 0, 0},
+        {"a name that only contains the name", {"XLOOPSTART=1000", "LOOPSTARTS=1000"}, 6000, false, 0, 0},
+        {"a space before the equals sign", {"LOOPSTART =1000"}, 6000, false, 0, 0},
+        {"a start that overflows 64 bits", {"LOOPSTART=18446744073709551616"}, 6000, false, 0, 0},
+        {"a start that wraps round to 100", {"LOOPSTART=18446744073709551716"}, 6000, false, 0, 0},
+        {"a length that wraps round to 100", {"LOOPSTART=100", "LOOPLENGTH=18446744073709551716"}, 6000, false, 0, 0},
+        {"a colon, which follows the nine in ASCII", {"LOOPSTART=100:"}, 6000, false, 0, 0},
+        {"a slash, which comes before the zero in ASCII", {"LOOPSTART=1/"}, 6000, false, 0, 0},
+        {"a start that is not a number beside a length", {"LOOPSTART=abc", "LOOPLENGTH=500"}, 6000, false, 0, 0},
+        {"a start of twenty digits", {"LOOPSTART=00000000000000001000"}, 6000, true, 1000, 6000},
+        {"the largest start", {"LOOPSTART=18446744073709551615"}, 6000, false, 0, 0},
+        {"a start at the end of the clip", {"LOOPSTART=6000"}, 6000, false, 0, 0},
+        {"a length of zero", {"LOOPSTART=1000", "LOOPLENGTH=0"}, 6000, false, 0, 0},
+        {"a length that is not a number, which is not 'to the end'", {"LOOPSTART=1000", "LOOPLENGTH=x"}, 6000, false, 0, 0},
+        {"an empty length", {"LOOPSTART=1000", "LOOPLENGTH="}, 6000, false, 0, 0},
+        {"an end past the clip", {"LOOPSTART=4000", "LOOPLENGTH=3000"}, 6000, false, 0, 0},
+        {"an end one past the clip", {"LOOPSTART=1000", "LOOPLENGTH=5001"}, 6000, false, 0, 0},
+        {"an end exactly at the clip's", {"LOOPSTART=1000", "LOOPLENGTH=5000"}, 6000, true, 1000, 6000},
+        {"a start and length whose sum wraps", {"LOOPSTART=9223372036854775808", "LOOPLENGTH=9223372036854775808"}, 6000, false, 0, 0},
+        {"the whole clip as a loop", {"LOOPSTART=0", "LOOPLENGTH=6000"}, 6000, false, 0, 0},
+        {"a start of zero alone is the whole clip", {"LOOPSTART=0"}, 6000, false, 0, 0},
+        {"an empty clip", {"LOOPSTART=0", "LOOPLENGTH=1"}, 0, false, 0, 0},
+    };
+    for (const Case& c : cases) {
+        uint64_t start = 77;
+        uint64_t end = 77;
+        const bool loop = FromVorbisTags(c.tags, c.frames, start, end);
+        CHECK_MSG(loop == c.loop, std::string(c.what) + ": loop " + (loop ? "yes" : "no"));
+        CHECK_MSG(start == c.start && end == c.end,
+                  std::string(c.what) + ": " + std::to_string(start) + ", " + std::to_string(end));
+    }
+}
+
+static void testTheLoopHelpersAgreeOnWhatIsUsable() {
+    using AudioLoopPoints::IsUsable;
+    CHECK(IsUsable(1, 2, 10));
+    CHECK(IsUsable(0, 9, 10));
+    CHECK(IsUsable(9, 10, 10));
+    CHECK_MSG(!IsUsable(0, 10, 10), "the whole clip is no loop");
+    CHECK_MSG(!IsUsable(5, 5, 10) && !IsUsable(6, 5, 10), "a loop of no frames, or backwards");
+    CHECK_MSG(!IsUsable(0, 11, 10), "an end past the clip");
+    CHECK_MSG(!IsUsable(0, 1, 0), "no clip");
+    CHECK_MSG(!IsUsable(0, UINT64_MAX, 10), "an end that is all ones");
+}
+
+// ---- The manual mode's tool ---------------------------------------------------------------------------------------------
+
+// `out` is where the tool says what it found: stdout when it is run by hand, and a temporary file in the self-test below, which is made to fail on purpose
+// and must not print FAIL lines into a run that passes (a reader of the log took them for failures).
+static int runMp3Directory(const std::string& directory, std::FILE* out = stdout);
+
+static void testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould() {
+    // `test_audio --mp3-dir <folder>` is the tool the local agent runs over a game's own files before the MP3 decoder on Windows is
+    // changed (S11, step 8), and a tool that is only ever run by hand is one nobody has seen fail. It must pass on a folder of
+    // files that decode, and fail on a folder that is missing, one with no .mp3 in it and one holding a file that is not an MP3.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::current_path() / "test_audio_mp3dir_tmp";
+    fs::remove_all(root);
+    fs::create_directories(root / "good");
+    fs::create_directories(root / "empty");
+    fs::create_directories(root / "notmp3");
+    fs::create_directories(root / "bad");
+    writeBinary((root / "good" / "a.mp3").string(), stereoTagged());
+    writeBinary((root / "good" / "b.MP3").string(), monoTagged());
+    writeBinary((root / "good" / "ignored.txt").string(), Bytes{'x'});
+    writeBinary((root / "notmp3" / "readme.txt").string(), Bytes{'x'});
+    writeBinary((root / "bad" / "a.mp3").string(), stereoTagged());
+    writeBinary((root / "bad" / "broken.mp3").string(), Bytes{'n', 'o', 't', ' ', 'a', 'n', ' ', 'm', 'p', '3'});
+
+    // What the tool said, read back from a temporary file: the refusals below are the point of the case and are not printed into the run.
+    const auto run = [](const fs::path& folder, std::string& said) {
+        std::FILE* sink = std::tmpfile();
+        CHECK_MSG(sink != nullptr, "a temporary file to read the tool's words back from");
+        if (!sink) return -1;
+        const int result = runMp3Directory(folder.string(), sink);
+        std::rewind(sink);
+        said.clear();
+        char chunk[512];
+        for (size_t n = std::fread(chunk, 1, sizeof(chunk), sink); n > 0; n = std::fread(chunk, 1, sizeof(chunk), sink)) said.append(chunk, n);
+        std::fclose(sink);
+        return result;
+    };
+    std::string said;
+    CHECK_MSG(run(root / "good", said) == 0, "a folder of MP3s that decode passes");
+    CHECK_MSG(said.find("2 files: 2 decoded, 0 failed") != std::string::npos, "and says how many it decoded: " + said);
+    CHECK_MSG(run(root / "bad", said) == 1, "a folder with a file that does not decode fails");
+    CHECK_MSG(said.find("FAIL broken.mp3") != std::string::npos && said.find("2 files: 1 decoded, 1 failed") != std::string::npos,
+              "and names the file: " + said);
+    CHECK_MSG(run(root / "empty", said) == 1, "an empty folder fails");
+    CHECK_MSG(said.find("no .mp3 files in") != std::string::npos, "saying so: " + said);
+    CHECK_MSG(run(root / "notmp3", said) == 1, "a folder with no .mp3 in it fails");
+    CHECK_MSG(said.find("no .mp3 files in") != std::string::npos, "saying so: " + said);
+    CHECK_MSG(run(root / "no_such_folder", said) == 1, "a folder that is not there fails");
+    CHECK_MSG(said.find("is not a folder that can be read") != std::string::npos, "saying so: " + said);
+    CHECK_MSG(run(root / "good" / "a.mp3", said) == 1, "a file is not a folder");
+    CHECK_MSG(said.find("is not a folder that can be read") != std::string::npos, "saying so: " + said);
+    fs::remove_all(root);
+}
+
 // --- The manual mode: decode a folder of the owner's own MP3s ---------------
 //
 //     test_audio --mp3-dir <folder>
@@ -1992,11 +3245,11 @@ std::string lowered(std::string s) {
 
 } // namespace
 
-static int runMp3Directory(const std::string& directory) {
+static int runMp3Directory(const std::string& directory, std::FILE* out) {
     namespace fs = std::filesystem;
     std::error_code ec;
     if (!fs::is_directory(pathOf(directory), ec)) {
-        std::printf("FAIL: %s is not a folder that can be read\n", directory.c_str());
+        std::fprintf(out, "FAIL: %s is not a folder that can be read\n", directory.c_str());
         return 1;
     }
     std::vector<fs::path> files;
@@ -2006,16 +3259,16 @@ static int runMp3Directory(const std::string& directory) {
         }
     }
     if (ec) {
-        std::printf("FAIL: cannot list %s: %s\n", directory.c_str(), ec.message().c_str());
+        std::fprintf(out, "FAIL: cannot list %s: %s\n", directory.c_str(), ec.message().c_str());
         return 1;
     }
     std::sort(files.begin(), files.end());
     if (files.empty()) {
-        std::printf("FAIL: no .mp3 files in %s\n", directory.c_str());
+        std::fprintf(out, "FAIL: no .mp3 files in %s\n", directory.c_str());
         return 1;
     }
 
-    std::printf("decoding %zu .mp3 files from %s with %s\n", files.size(), directory.c_str(),
+    std::fprintf(out, "decoding %zu .mp3 files from %s with %s\n", files.size(), directory.c_str(),
                 kDecodedByMediaFoundation ? "Media Foundation (AudioClip::Load), compared with dr_mp3" : "dr_mp3 (AudioClip::Load)");
     size_t failures = 0;
     size_t decoded = 0;
@@ -2036,20 +3289,20 @@ static int runMp3Directory(const std::string& directory) {
         // The engine's path is AudioClip::Load; compareLoadWithDecoder times
         // LoadMp3, which is what Load calls for this extension.
         if (!r.loadOk) {
-            std::printf("FAIL %-44s %s", name.c_str(), r.loadError.c_str());
+            std::fprintf(out, "FAIL %-44s %s", name.c_str(), r.loadError.c_str());
             if constexpr (kDecodedByMediaFoundation) {
                 // What the other platforms' decoder makes of it, since a file that
                 // Media Foundation refuses is exactly where the two need comparing.
                 if (r.decodeOk) {
                     ++refusedOnlyByMediaFoundation;
-                    std::printf("  | dr_mp3 DECODES it: %u Hz %u ch %zu frames", r.decoded.sampleRate,
+                    std::fprintf(out, "  | dr_mp3 DECODES it: %u Hz %u ch %zu frames", r.decoded.sampleRate,
                                 static_cast<unsigned>(r.decoded.channels),
                                 r.decoded.pcm.size() / (2u * std::max<unsigned>(r.decoded.channels, 1)));
                 } else {
-                    std::printf("  | dr_mp3 also fails: %s", r.decodeReason.c_str());
+                    std::fprintf(out, "  | dr_mp3 also fails: %s", r.decodeReason.c_str());
                 }
             }
-            std::printf("\n");
+            std::fprintf(out, "\n");
             ++failures;
             continue;
         }
@@ -2061,11 +3314,11 @@ static int runMp3Directory(const std::string& directory) {
             largestBytes = r.clip.pcm.size();
             largestName = name;
         }
-        std::printf("ok   %-44s %5u Hz %u ch %9zu frames %8.2f s %8.1f ms", name.c_str(), r.clip.sampleRate,
+        std::fprintf(out, "ok   %-44s %5u Hz %u ch %9zu frames %8.2f s %8.1f ms", name.c_str(), r.clip.sampleRate,
                     static_cast<unsigned>(r.clip.channels), frames, static_cast<double>(frames) / r.clip.sampleRate, r.loadMs);
         if constexpr (kDecodedByMediaFoundation) {
             if (!r.decodeOk) {
-                std::printf("  | dr_mp3 FAILED: %s\n", r.decodeReason.c_str());
+                std::fprintf(out, "  | dr_mp3 FAILED: %s\n", r.decodeReason.c_str());
                 ++failures;
                 continue;
             }
@@ -2075,8 +3328,9 @@ static int runMp3Directory(const std::string& directory) {
             const bool lengthFinding = diff > mpegFrameSamples(r.clip.sampleRate);
             const bool waveFinding = !formatSame || r.alignment.normalizedError() > kMaxNormalizedRmsError ||
                                      r.alignment.correlation < kMinCorrelation;
-            std::printf("  | dr_mp3 %u Hz %u ch %9zu frames %7.1f ms  d=%zu lag=%d err=%.4f corr=%.5f%s%s", r.decoded.sampleRate,
-                        static_cast<unsigned>(r.decoded.channels), other, r.decodeMs, diff, r.alignment.lag,
+            std::fprintf(out, "  | dr_mp3 %u Hz %u ch %9zu frames %7.1f ms  d=%zu (%.2f ms) lag=%d err=%.4f corr=%.5f%s%s", r.decoded.sampleRate,
+                        static_cast<unsigned>(r.decoded.channels), other, r.decodeMs, diff,
+                        1000.0 * static_cast<double>(diff) / std::max<unsigned>(r.clip.sampleRate, 1u), r.alignment.lag,
                         r.alignment.normalizedError(), r.alignment.correlation, lengthFinding ? "  FINDING:length" : "",
                         waveFinding ? "  FINDING:waveform" : "");
             findings += (lengthFinding || waveFinding) ? 1 : 0;
@@ -2084,14 +3338,14 @@ static int runMp3Directory(const std::string& directory) {
             worstError = std::max(worstError, r.alignment.normalizedError());
             worstCorrelation = std::min(worstCorrelation, r.alignment.correlation);
         }
-        std::printf("\n");
+        std::fprintf(out, "\n");
     }
 
-    std::printf("\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
+    std::fprintf(out, "\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
                 files.size(), decoded, failures, totalSeconds, totalMs, largestName.c_str(),
                 static_cast<double>(largestBytes) / (1024.0 * 1024.0));
     if constexpr (kDecodedByMediaFoundation) {
-        std::printf("against dr_mp3: %zu with a finding; worst length difference %zu frames, worst normalised RMS error %.4f, "
+        std::fprintf(out, "against dr_mp3: %zu with a finding; worst length difference %zu frames, worst normalised RMS error %.4f, "
                     "lowest correlation %.5f; %zu refused by Media Foundation that dr_mp3 decodes\n",
                     findings, worstFrames, worstError, worstCorrelation, refusedOnlyByMediaFoundation);
     }
@@ -2123,6 +3377,11 @@ static void runTests() {
     testReapingAnEngineWithNoVoicesIsANoOp();
     testALoopingVoiceIsNeverFinishedAndIsNeverReaped();
     testAFinishedOneShotIsFreedRatherThanKept();
+    testStoppingTheVoicesOfAClipEndsTheFadeOfAVoiceTheCapTook();
+    testUnloadingAClipEndsTheFadeOfAVoiceTheCapTook();
+    testAClipUnderAFadingVoiceIsNotReplaced();
+    testALiveVoiceTakesANewGroupLoopAndPriorityFromTheEngine();
+    testAnEditIsComparedWithWhatTheVoiceWasStartedWith();
     testAVoiceIsFoundByWhatItPlaysNotByWhatItsSourceNamesNow();
     testALoopingSourceFollowsAChangedSoundFile();
 
@@ -2130,6 +3389,44 @@ static void runTests() {
     testAnEmptyClipIsRefusedRatherThanCached();
     testARegisteredClipCanBeReplacedWhileNothingIsPlayingIt();
     testAnUnregisteredNameStillFailsRatherThanInventingSilence();
+}
+
+// The formats group (S11, step 5): FLAC, 24-bit WAV and the loops a file carries, and the MP3 folder tool. Counted apart from
+// the two groups before it, which must not change.
+static void runFormatTests() {
+    testAMonoFlacDecodesToExactlyTheSamplesItWasMadeFrom();
+    testLoadFlacIsWhatLoadDoesForAFlacName();
+    testAStereoFlacKeepsItsChannelsApart();
+    testMoreThanTwoChannelsAreRefusedByName();
+    testA24BitWavIsReadAtTheRightLevel();
+    testA24BitFlacIsTheSamplesOfItsWav();
+    testA24BitWavThatIsFloatIsStillRefused();
+    testADepthThatIsNotEightSixteenTwentyFourOrThirtyTwoIsRefused();
+    testATruncatedFlacDecodesAsFarAsItGoes();
+    testWhatIsNotAFlacIsRefusedWithAReason();
+    testAFlacIsRecognisedWhateverTheCaseOfItsNameAndTheRefusalNamesIt();
+    testAFlacBehindAnId3TagIsRead();
+    testTheFlacDecodersReadingOfAnId3TagIsExactAboutWhereItEnds();
+    testTheFirstSmplChunkOfAWavIsTheOneRead();
+    testAStreamOfManyPullsIsHeldInRoomOfItsOwnSizeAndARefusalEmptiesWhatWasThere();
+    testALoopThatIsRefusedLeavesNoStartOrEndBehind();
+    testAFileTooLargeToDecodeInOnePieceIsRefusedByName();
+    testTheDecodedSizeIsCappedAndTheAllocationWithIt();
+    testALengthTheHeaderClaimsIsNotBelieved();
+    testDamagedFlacsNeverBreakTheDecoder();
+    testAWavWithNoSmplChunkHasNoLoop();
+    testTheFirstLoopOfAnSmplChunkIsTheClipsLoopAndItsEndIsInclusive();
+    testTheEmbeddedSmplWavHasItsLoopAndItsAudio();
+    testALoopThatDoesNotFitTheClipIsNoLoop();
+    testAnSmplChunkThatIsShortOrLiesAboutItsLoopsIsSafe();
+    testAnSmplChunkBehindTheAudioIsRead();
+    testTheLoopIsInFramesWhateverTheDepthAndChannels();
+    testARefusedWavLeavesNoLoopBehind();
+    testAnOggWithLoopTagsHasItsLoop();
+    testADamagedOggCommentHeaderIsRefusedAndNeverCrashes();
+    testVorbisLoopTagsAreParsedStrictly();
+    testTheLoopHelpersAgreeOnWhatIsUsable();
+    testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould();
 }
 
 // The MP3 group, apart from the rest so main can say how many checks it added: the
@@ -2156,10 +3453,71 @@ static void runMp3Tests() {
     testAnMp3IsRecognisedWhateverTheCaseOfItsName();
 }
 
-// The floor is what runs WITHOUT an output device: 54 checks, where a machine
-// with one runs more. The voice cases above say they are not counted in it, and
-// until this number agreed with them a machine with no sound card - a Linux CI
-// runner, WSL - failed the suite for skipping exactly what it was told it may.
+// The Windows A/B (S10 step 5), and any listening check of a backend: `--play <file> <seconds> [pan] [loop]` opens the REAL
+// output device, plays one file for that long, and says what happened. It is not a check and counts nothing. A
+// loopback capture of one run is what is compared with another: the old per-voice XAudio2 backend (build this file
+// against the commit before step 5's, whose engine API it uses unchanged) against the output device that pulls from the
+// mixer, for the RMS of an unpanned mono and stereo clip, the start latency and, with `loop` and 600 seconds, a ten
+// minute run in which the log must hold no "ran dry" line. Exit 0: a voice started and played; 1: the engine refused it;
+// 2: the command line; 77: there is no output device here (NOT CHECKED, never a pass).
+static int runPlay(const char* file, const char* secondsText, const char* panText, bool loop) {
+    char* end = nullptr;
+    const double seconds = std::strtod(secondsText, &end);
+    float pan = 0.0f;
+    bool panOk = true;
+    if (panText) {
+        char* panEnd = nullptr;
+        pan = std::strtof(panText, &panEnd);
+        panOk = panEnd != panText && *panEnd == '\0' && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f;
+    }
+    if (end == secondsText || *end != '\0' || !(seconds > 0.0) || seconds > 3600.0 || !panOk) {
+        std::printf("usage: test_audio --play <file> <seconds 0..3600> [pan -1..1] [loop]\n");
+        return 2;
+    }
+
+    AudioEngine engine;
+    std::printf("AudioEngine: %s\n", engine.GetStatus().c_str());
+    if (!engine.IsAvailable() || engine.IsHeadless()) {
+        std::printf("NOT CHECKED: there is no audio output device on this machine.\n");
+        return 77;
+    }
+
+    AudioPlayParams params;
+    params.loop = loop;
+    params.pan = pan;
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    const AudioEngine::VoiceId voice = engine.Play(file, params, &status);
+    if (voice == AudioEngine::kInvalidVoice) {
+        std::printf("FAIL: Play(%s) was refused, status %d (0 Started, 1 Virtualised, 2 NoDevice, 3 ClipUnavailable, 4 Refused)\n", file,
+                    static_cast<int>(status));
+        return 1;
+    }
+    std::printf("playing %s for up to %.1f s, pan %.2f%s\n", file, seconds, static_cast<double>(pan), loop ? ", looping" : "");
+
+    const auto begin = std::chrono::steady_clock::now();
+    bool endedByItself = false;
+    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() < seconds) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (!engine.IsVoicePlaying(voice)) {
+            endedByItself = true;
+            break;
+        }
+    }
+    const double played = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    // The mixer says a one-shot is over a device block before the device has played it out; the tail is let finish.
+    if (endedByItself) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+
+    const AudioStats stats = engine.GetStats();
+    std::printf("%s after %.2f s: %u voice(s), peak %u, %llu stolen, %llu refused. Any 'ran dry' line above is an underrun.\n",
+                endedByItself ? "ended by itself" : "stopped", played, stats.voices, stats.peakVoices,
+                static_cast<unsigned long long>(stats.stolen), static_cast<unsigned long long>(stats.refused));
+    return 0;
+}
+
+// The floor is what runs WITHOUT an output device, where a machine with one runs a few more; the
+// executable prints the figure each run (see the last paragraph for today's). It began at 54 checks, when the voice cases
+// were not counted without a device (since S10's headless engine they are), and until the number agreed with what the suite
+// did a machine with no sound card - a Linux CI runner, WSL - failed the suite for skipping exactly what it was told it may.
 //
 // Raised from 47 with the two decoder-choice cases, which need no device: they
 // only ask AudioClip which loader a name resolves to. A floor left behind by
@@ -2177,19 +3535,55 @@ static void runMp3Tests() {
 // figures each run, "N checks before the MP3 group, M in it": read them there, not
 // from this comment, which is only right until the next test is added.)
 //
+// Raised from 250 to 269 with S10's headless engine: the five voice-level cases above (reload stops the voice, a voice is
+// found by what it plays, a looping source follows a changed file, a looping voice is never reaped, a finished one-shot is
+// freed) were guarded by "if Play returned a voice" and counted nothing on a machine with no sound card; on a headless
+// engine they are counted, 19 more checks than the 295 this suite printed without a device.
+//
+// Raised from 269 to 291 with the review's three clip-lifetime cases (a voice the cap took the place of is ended by
+// StopVoicesUsing and UnloadClip and holds its clip against AddClip): 22 checks, none near a device.
+//
+// Raised from 291 to 355 with the review's live-mode case (an edit to a playing voice's group, loop flag and priority reaches
+// it through the engine) and so that the floor is the count this executable prints on a machine with no sound card: 355, 148
+// before the MP3 group and 207 in it. The 291 was the 269 plus the 22 of the clip-lifetime cases, and the suite printed
+// 318 then, so a case that stopped running would have been seen only past 27 checks.
+//
+// Raised from 355 to 367 with the case that holds an edit to what the voice was STARTED with (the engine's record of a voice:
+// a loop started by its parameters turned off by one edit, a priority raised and put back, a voice started in a muted group
+// moved out of it, a group that does not exist taken for Sfx): 12 checks, 160 before the MP3 group and 207 in it.
+//
+// Raised from 682 to 727 with S11's review pass, so that the floor is again the count this executable prints from the build folder on a machine with
+// no sound card (730 from the repository root, which is where three checks that read the working directory find their files): the folder tool's
+// self-test, which reads what the tool printed back from a file, and the damaged Ogg comment headers (eight cases, three checks each).
+//
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
-// runs it) nothing extra happens.
+// runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
+// file on the real device, for a loopback capture.
 int main(int argc, char** argv) {
     if (argc >= 2) {
         if (argc == 3 && std::strcmp(argv[1], "--mp3-dir") == 0) return runMp3Directory(argv[2]);
+        if (argc >= 4 && argc <= 6 && std::strcmp(argv[1], "--play") == 0) {
+            // The optional words may come in either order after the seconds: a number is the pan, "loop" is the loop.
+            const char* pan = nullptr;
+            bool loop = false;
+            for (int i = 4; i < argc; ++i) {
+                if (std::strcmp(argv[i], "loop") == 0) loop = true;
+                else pan = argv[i];
+            }
+            return runPlay(argv[2], argv[3], pan, loop);
+        }
         std::printf("usage: test_audio                  run the suite\n"
-                    "       test_audio --mp3-dir <dir>  decode every .mp3 in <dir> and report\n");
+                    "       test_audio --mp3-dir <dir>  decode every .mp3 in <dir> and report\n"
+                    "       test_audio --play <file> <seconds> [pan] [loop]  play one file on the real device (the Windows A/B)\n");
         return 2;
     }
     runTests();
     const int before = ::test::g_checks;
     runMp3Tests();
-    std::printf("  %d checks before the MP3 group, %d in it\n", before, ::test::g_checks - before);
-    return ::test::summary("test_audio", 250);
+    const int afterMp3 = ::test::g_checks;
+    std::printf("  %d checks before the MP3 group, %d in it\n", before, afterMp3 - before);
+    runFormatTests();
+    std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
+    return ::test::summary("test_audio", 727);
 }

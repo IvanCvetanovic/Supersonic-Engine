@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..62c0b41 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -532,7 +532,7 @@ void AudioMixer::Pause(VoiceId voice) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     Voice* v = find(voice);
+     // Already paused, or on its way: a call that repeats itself every frame must not restart the ramp, which would never land.
+-    if (!v || v->finished || v->pause.to == 0.0f) return;
++    if (!v || v->finished || v->pause.to == 2.0f) return;
+     // A voice nobody has heard has nothing to ramp down from: it is paused at once.
+     if (v->mixed) v->pause.retarget(0.0f); else v->pause.setNow(0.0f);
+ }

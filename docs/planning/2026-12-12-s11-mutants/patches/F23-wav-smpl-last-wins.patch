@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..6423054 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -648,7 +648,7 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
+         } else if (std::memcmp(id, "data", 4) == 0) {
+             out.pcm.assign(bytes.begin() + static_cast<std::ptrdiff_t>(body),
+                            bytes.begin() + static_cast<std::ptrdiff_t>(body + chunkSize));
+-        } else if (std::memcmp(id, "smpl", 4) == 0 && smplBody == nullptr) {
++        } else if (std::memcmp(id, "smpl", 4) == 0) {
+             smplBody = bytes.data() + body;
+             smplSize = chunkSize;
+         }

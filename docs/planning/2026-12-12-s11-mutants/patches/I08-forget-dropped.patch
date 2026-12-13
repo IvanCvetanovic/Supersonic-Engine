@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index bfb69a7..f6a79a5 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -70,7 +70,7 @@ void Remember(const std::string& name, const Info& info) {
+ 
+ void Forget(const std::string& name) {
+     std::lock_guard<std::mutex> lock(mutex());
+-    cache().erase(name);
++
+ }
+ 
+ void Clear() {

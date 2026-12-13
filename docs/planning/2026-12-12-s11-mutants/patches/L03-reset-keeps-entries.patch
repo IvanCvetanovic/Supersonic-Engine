@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..094088a 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -70,7 +70,6 @@ void AudioLedger::Reset(entt::registry& registry) {
+         ledger->m_groupFade[g] = 0.0f;
+     }
+ 
+-    ledger->m_entries.clear();
+     ledger->m_next = 1;
+     ledger->m_warnedFull = false;
+ }

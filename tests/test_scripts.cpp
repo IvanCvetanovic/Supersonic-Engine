@@ -14,6 +14,8 @@
 #include <cstddef>
 #include "core/Log.hpp"
 #include "core/ScriptRegistry.hpp"
+#include "core/AudioClipInfo.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/Input.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SceneManager.hpp"
@@ -220,7 +222,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 8);   // 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 9);   // 14.9 (provisional): S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -1631,7 +1633,71 @@ static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyO
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// THE SAMPLE PLUGIN'S AUDIO SCRIPT (S11, ABI 14.9 provisional): AudioDemoScript plays a one-shot from where its entity stands on a timer (`interval` ticks, 90 by default), and from the AUDIO
+// LEDGER'S answer alone decides what to do next: it counts the tick on which each sound is reported finished, and starts the next only once none is. The clip is made known to the ledger
+// (a length of 1600 frames at 48 kHz is two ticks of 1/60 s), so the run needs neither the file nor a device, and it is the same run on every machine.
+static float stateOf(entt::registry& registry, entt::entity entity, const char* name) {
+    for (const auto& [key, value] : registry.get<ScriptComponent>(entity).state) {
+        if (key == name) return value;
+    }
+    return -1.0f;
+}
+
+static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("AudioDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the audio script");
+        ScriptRegistry::Get().UnregisterPluginScripts();
+        return;
+    }
+    AudioClipInfo::Clear();
+    AudioClipInfo::Remember("assets/audio/ambient.wav", AudioClipInfo::Info{1600, 48000, 1});
+    constexpr float kTick = 1.0f / 60.0f;
+
+    struct Result { float started, finished; AudioHandle next; };
+    const auto run = [&](int ticks, float interval, std::vector<AudioLedger::Command>* commands) {
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = glm::vec3(4.0f, 5.0f, 6.0f);
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = "AudioDemoScript";
+        if (interval != 0.0f) script.parameters.emplace_back("interval", interval);
+        AudioLedger::For(registry).SetEngineAttached(true);   // so that the engine's half keeps what the script asked of it
+        for (int t = 0; t < ticks; ++t) {
+            ScriptEngine::Update(registry, kTick);
+            AudioLedger::Tick(registry, kTick);
+        }
+        if (commands) *commands = AudioLedger::For(registry).TakeCommands();
+        return Result{stateOf(registry, entity, "started"), stateOf(registry, entity, "finished"), AudioLedger::For(registry).NextHandle()};
+    };
+
+    // Every third tick a sound is started, if none is playing: ticks 0, 3 and 6 start one (the clip is two ticks long, so each is over by the next start), and the edge is seen at ticks 2, 5 and 8.
+    std::vector<AudioLedger::Command> commands;
+    const Result nine = run(9, 3.0f, &commands);
+    CHECK_EQ(nine.started, 3.0f);
+    CHECK_EQ(nine.finished, 3.0f);
+    CHECK_EQ(nine.next, 4u);   // three handles were minted, from 1
+    CHECK_EQ(commands.size(), size_t{3});
+    for (const AudioLedger::Command& c : commands) {
+        CHECK(c.kind == AudioLedger::Command::Kind::Play);
+        CHECK(c.path == "assets/audio/ambient.wav");
+        CHECK(c.positional);   // from where the entity stands
+        CHECK(c.position == glm::vec3(4.0f, 5.0f, 6.0f));
+    }
+    // Eight ticks: the third sound has been started and has not been seen to end.
+    const Result eight = run(8, 3.0f, nullptr);
+    CHECK_EQ(eight.started, 3.0f);
+    CHECK_EQ(eight.finished, 2.0f);
+    // The default interval is 90 ticks: one sound in the first 90 ticks, the second at the tick 90.
+    CHECK_EQ(run(90, 0.0f, nullptr).started, 1.0f);
+    CHECK_EQ(run(91, 0.0f, nullptr).started, 2.0f);
+    // And an interval that is none (below 1) plays nothing at all, which a script that divided by it would not survive.
+    CHECK_EQ(run(10, -1.0f, nullptr).started, 0.0f);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
+static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
 }
@@ -1649,6 +1715,7 @@ static void runTests() {
     testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
     testTheDefaultCutOfAReleasedJumpIsHalf();
+    testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1668,12 +1735,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (239 checks); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (262 checks, measured 13 December 2026, after S11's audio block; this comment said 239); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
 // game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 205 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 230)
+TEST_MAIN("test_scripts", 257)
 #else
 TEST_MAIN("test_scripts", 200)
 #endif

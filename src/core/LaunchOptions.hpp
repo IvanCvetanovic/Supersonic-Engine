@@ -120,6 +120,12 @@ struct LaunchOptions {
     // created at, so the capture's size depends on the command line alone.
     bool hidden = false;
 
+    // --no-audio: build the audio engine HEADLESS (AudioEngine, AudioEngineOptions::headless): a mixer with no device and no
+    // thread, pumped by the frame's delta, so every voice call works and nothing is heard. A `--hidden` capture on a desk somebody
+    // is using plays its sound aloud otherwise. It does not change what a run computes (audio is outside the state hash and the
+    // replay format), and it is accepted beside `--headless`, which has no audio at all, where it changes nothing.
+    bool noAudio = false;
+
     // --headless: run with no window, no device and no audio, in virtual time, through a SimulationHost (core/SimulationHost.hpp) and
     // not a SupersonicApp: `--frames <n>` frames of the scene, or the ticks of a `--replay`, then ONE verdict line (`[Headless] ...`,
     // core/HeadlessRun.hpp) and an exit status of 0 (it ran, and a replay reproduced), 1 (it ran and did not pass: a replay that diverged,

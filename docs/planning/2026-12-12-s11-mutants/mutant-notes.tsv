@@ -1,0 +1,21 @@
+# id <TAB> what became of the defect (one line). Read by tools/collate.py into mutants.tsv.
+T03	EQUIVALENT in effect: a double past 2^64 cast to an integer is undefined; the cap in front of it is what makes the result defined, and here the cast and the clamp after it give the same number. A test would have to rely on the undefined value
+T21	THE REAL DEFECT. In the first run the line the mutant removes (`it->pause.setNow(1.0f)` in takeFrom) was the code's: a paused voice the cap took was let out of its pause and heard for its 128-frame fade-out. The line is deleted in the code now (f4b2162), the case written red against it, and this entry is the inverse (the line put back), killed by testAPausedVoiceTheCapTakesFromStaysSilentWhileItFadesOut
+T29	EQUIVALENT: no caller reaches finishVoice with a voice that has already finished (each guards on `finished`)
+T38	EQUIVALENT: a finished voice cannot be heard to be paused (IsPaused reads false for it either way); T39, the form that can be seen, is killed
+T46	EQUIVALENT: SetLoop's rebalance has nothing to do, because a loop flag does not change what counts as audible
+L19	UNREACHABLE: the counter's run-out is 4,294,967,295 Plays
+L59	EQUIVALENT: differs only in the tick an internal flag of an entry that is already over is cleared, which nothing reads
+H02	UNOBSERVABLE: the fold's domain separation is a property of its seed; nothing compares two folds of different domains, and a value pinned to say so would be a recorded golden
+K09	HELD BY A LOCAL STEP: the one line of SupersonicApp that hands the editor's Pause to the audio engine; no suite constructs the app (handoff step 5)
+D01	killed by testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate (sweep round)
+D04	EQUIVALENT: the same Update sets a placed sound's volume from the distance before any block is mixed
+D05	EQUIVALENT: as D04, for the side
+D06	killed by testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice (sweep round)
+D08	EQUIVALENT: a voice the engine refused is recorded, and the frame's own loop at the end of the same Update forgets it
+D11	EQUIVALENT: a stopped voice's record is forgotten by the frame's own loop at the end of the same Update
+D13	killed by testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice (sweep round)
+D15	EQUIVALENT: as D04, for the pitch
+I02	EQUIVALENT: a clip that loads and is valid() has frames
+F18	EQUIVALENT: a length of 0 makes an end that is not past the start, which IsUsable refuses
+F19	EQUIVALENT: a start and a length that wrap make an end that is not past the start, which IsUsable refuses

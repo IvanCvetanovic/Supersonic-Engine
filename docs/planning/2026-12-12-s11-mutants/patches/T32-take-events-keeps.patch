@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..d21a1ac 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -524,7 +524,6 @@ size_t AudioMixer::TakeEvents(std::vector<AudioEvent>& out) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const size_t count = m_events.size();
+     out.insert(out.end(), m_events.begin(), m_events.end());
+-    m_events.clear();
+     return count;
+ }
+ 

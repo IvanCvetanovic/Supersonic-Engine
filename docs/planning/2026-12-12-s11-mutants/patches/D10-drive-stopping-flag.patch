@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..2097c71 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -132,7 +132,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+         case Kind::Stop:
+             if (command.seconds > 0.0f) {
+                 audio.StopVoiceWithFade(voice.voice, command.seconds);
+-                voice.stopping = true;
+             } else {
+                 audio.Stop(voice.voice);
+                 voices.erase(found);

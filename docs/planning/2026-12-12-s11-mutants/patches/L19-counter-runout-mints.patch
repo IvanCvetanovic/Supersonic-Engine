@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..e331707 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -137,7 +137,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+         }
+         return 0;
+     }
+-    if (m_next == 0xFFFFFFFFu) return 0;   // a counter that has run out mints nothing (and a reset starts it again)
++   // a counter that has run out mints nothing (and a reset starts it again)
+ 
+     AudioClipInfo::Info info;
+     AudioClipInfo::Get(path, info);   // zeros when the file cannot be read

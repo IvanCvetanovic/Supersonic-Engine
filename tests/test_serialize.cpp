@@ -3624,6 +3624,183 @@ static void testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip() 
     CHECK_EQ(sparseSeen, 1u);
 }
 
+
+// S10: what an audio source and an audio listener are, as scene data.
+
+static const AudioRolloff kRolloffModels[] = {AudioRolloff::Inverse, AudioRolloff::Linear, AudioRolloff::Logarithmic, AudioRolloff::None};
+
+static void testAudioSourceAndListenerNewFieldsRoundTrip() {
+    entt::registry source;
+    for (int i = 0; i < 4; ++i) {
+        const auto entity = source.create();
+        source.emplace<TagComponent>(entity, "Source" + std::to_string(i));
+        source.emplace<TransformComponent>(entity);
+        auto& audio = source.emplace<AudioSourceComponent>(entity);
+        audio.spatialBlend = 0.25f + 0.125f * static_cast<float>(i);
+        audio.rolloff = kRolloffModels[i];
+        audio.rolloffFactor = 2.5f;
+        audio.group = i == 3 ? std::string(R"(Odd "Name" \ Group)") : std::string("Music");
+        audio.priority = static_cast<uint8_t>(200 + i);
+    }
+    const ListenerSpace spaces[] = {ListenerSpace::Spatial3D, ListenerSpace::PlaneXY, ListenerSpace::PlaneXZ};
+    for (int i = 0; i < 3; ++i) {
+        const auto entity = source.create();
+        source.emplace<TagComponent>(entity, "Listener" + std::to_string(i));
+        source.emplace<TransformComponent>(entity);
+        auto& listener = source.emplace<AudioListenerComponent>(entity);
+        listener.isPrimary = i != 1;
+        listener.space = spaces[i];
+    }
+
+    const std::string text = SceneSerializer::SerializeToString(source);
+    CHECK_MSG(text.find("\"Rolloff\": \"linear\"") != std::string::npos && text.find("\"Rolloff\": \"logarithmic\"") != std::string::npos &&
+                  text.find("\"Rolloff\": \"none\"") != std::string::npos && text.find("\"Space\": \"xy\"") != std::string::npos &&
+                  text.find("\"Space\": \"xz\"") != std::string::npos,
+              "the enums are written as words");
+    CHECK_MSG(text.find("\"Rolloff\": \"inverse\"") == std::string::npos && text.find("\"Space\": \"3d\"") == std::string::npos,
+              "and the default of each is not written at all");
+
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    int sources = 0, listeners = 0;
+    for (const auto entity : loaded.view<TagComponent>()) {
+        const std::string& tag = loaded.get<TagComponent>(entity).tag;
+        if (tag.rfind("Source", 0) == 0) {
+            const int i = tag.back() - '0';
+            const auto* audio = loaded.try_get<AudioSourceComponent>(entity);
+            CHECK_MSG(audio != nullptr, tag + " lost its AudioSource");
+            if (!audio) continue;
+            ++sources;
+            CHECK_NEAR(audio->spatialBlend, 0.25f + 0.125f * static_cast<float>(i));
+            CHECK_MSG(audio->rolloff == kRolloffModels[i], tag + " keeps its rolloff model");
+            CHECK_NEAR(audio->rolloffFactor, 2.5f);
+            CHECK_MSG(audio->group == (i == 3 ? std::string(R"(Odd "Name" \ Group)") : std::string("Music")), tag + " keeps its group: " + audio->group);
+            CHECK_EQ(static_cast<int>(audio->priority), 200 + i);
+        } else if (tag.rfind("Listener", 0) == 0) {
+            const int i = tag.back() - '0';
+            const auto* listener = loaded.try_get<AudioListenerComponent>(entity);
+            CHECK_MSG(listener != nullptr, tag + " lost its AudioListener");
+            if (!listener) continue;
+            ++listeners;
+            CHECK_MSG(listener->space == spaces[i] && listener->isPrimary == (i != 1), tag + " keeps its space and its primary flag");
+        }
+    }
+    CHECK_EQ(sources, 4);
+    CHECK_EQ(listeners, 3);
+
+    // A prefab carries them too (the same codec, through the prefab writer and the instantiate path).
+    entt::registry world;
+    const auto original = world.create();
+    world.emplace<TagComponent>(original, "Speaker");
+    world.emplace<TransformComponent>(original);
+    auto& audio = world.emplace<AudioSourceComponent>(original);
+    audio.spatialBlend = 0.5f;
+    audio.rolloff = AudioRolloff::Logarithmic;
+    audio.rolloffFactor = 3.0f;
+    audio.group = "Ambient";
+    audio.priority = 40;
+    world.emplace<AudioListenerComponent>(original).space = ListenerSpace::PlaneXZ;
+    const std::string prefab = "test_audio_fields_tmp.prefab";
+    CHECK(PrefabSerializer::SavePrefab(world, original, prefab).ok);
+    SerializationResult loadResult;
+    const auto clone = PrefabSerializer::InstantiatePrefab(world, prefab, &loadResult);
+    std::remove(prefab.c_str());
+    CHECK_MSG(loadResult.ok && clone != entt::null, loadResult.message);
+    if (clone != entt::null) {
+        const auto* a = world.try_get<AudioSourceComponent>(clone);
+        CHECK_MSG(a != nullptr && a->spatialBlend == 0.5f && a->rolloff == AudioRolloff::Logarithmic && a->rolloffFactor == 3.0f && a->group == "Ambient" && a->priority == 40,
+                  "a prefab instance keeps the new source fields");
+        const auto* l = world.try_get<AudioListenerComponent>(clone);
+        CHECK_MSG(l != nullptr && l->space == ListenerSpace::PlaneXZ, "and the listener's space");
+    }
+}
+
+static void testOldSceneWithoutNewKeysLoadsWithDefaults() {
+    // A scene as it was written before S10: the audio blocks hold only the keys they always did.
+    const std::string text = R"({"Version": 2, "Entities": [
+        {"Tag": "Speaker", "AudioSource": {"Clip": "assets/audio/ambient.wav", "Volume": 0.3, "Pitch": 1.5, "Playing": false, "Loop": false,
+                                           "ReferenceDistance": 2.0, "MaxDistance": 50.0}},
+        {"Tag": "Ears", "AudioListener": {"IsPrimary": false}}]})";
+    entt::registry registry;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+    CHECK_MSG(result.ok, result.message);
+    int seen = 0;
+    for (const auto entity : registry.view<AudioSourceComponent>()) {
+        const auto& audio = registry.get<AudioSourceComponent>(entity);
+        ++seen;
+        CHECK_MSG(audio.spatialBlend == 1.0f && audio.rolloff == AudioRolloff::Inverse && audio.rolloffFactor == 1.0f && audio.group == "Sfx" && audio.priority == 128,
+                  "a source without the new keys is fully positional, inverse, factor 1, in Sfx, at priority 128");
+        CHECK_MSG(audio.volume == 0.3f && !audio.isPlaying && !audio.loop && audio.maxDistance == 50.0f, "and keeps what it had");
+    }
+    for (const auto entity : registry.view<AudioListenerComponent>()) {
+        ++seen;
+        CHECK_MSG(registry.get<AudioListenerComponent>(entity).space == ListenerSpace::Spatial3D && !registry.get<AudioListenerComponent>(entity).isPrimary,
+                  "a listener without a Space hears in 3D");
+    }
+    CHECK_EQ(seen, 2);
+
+    // Written again it is the text it was: not one of the new keys appears for a default.
+    const std::string again = SceneSerializer::SerializeToString(registry);
+    for (const char* key : {"SpatialBlend", "\"Rolloff\"", "RolloffFactor", "\"Group\"", "\"Priority\"", "\"Space\""}) {
+        CHECK_MSG(again.find(key) == std::string::npos, std::string("a default is not written: ") + key);
+    }
+}
+
+static void testAHandEditedAudioBlockLoadsClampedOrDefaulted() {
+    const std::string text = R"({"Version": 2, "Entities": [
+        {"Tag": "A", "AudioSource": {"Rolloff": "steep", "Priority": 300, "Group": 7, "SpatialBlend": "loud"}},
+        {"Tag": "B", "AudioSource": {"Rolloff": 2, "Priority": -4, "Group": "Ui"}},
+        {"Tag": "C", "AudioListener": {"IsPrimary": true, "Space": "diagonal"}}]})";
+    entt::registry registry;
+    CHECK(SceneSerializer::DeserializeFromString(registry, text).ok);
+    int seen = 0;
+    for (const auto entity : registry.view<TagComponent>()) {
+        const std::string& tag = registry.get<TagComponent>(entity).tag;
+        if (tag == "A") {
+            const auto& audio = registry.get<AudioSourceComponent>(entity);
+            ++seen;
+            CHECK_MSG(audio.rolloff == AudioRolloff::Inverse && audio.priority == 255 && audio.group == "Sfx" && audio.spatialBlend == 1.0f,
+                      "an unknown rolloff word is inverse, a priority past 255 is 255, a group that is not a string is Sfx, a blend that is not a number is 1");
+        } else if (tag == "B") {
+            const auto& audio = registry.get<AudioSourceComponent>(entity);
+            ++seen;
+            CHECK_MSG(audio.rolloff == AudioRolloff::Inverse && audio.priority == 0 && audio.group == "Ui", "a rolloff that is a number is inverse, a negative priority is 0");
+        } else if (tag == "C") {
+            ++seen;
+            CHECK_MSG(registry.get<AudioListenerComponent>(entity).space == ListenerSpace::Spatial3D, "an unknown space word is 3D");
+        }
+    }
+    CHECK_EQ(seen, 3);
+}
+
+static void testRuntimeAudioStateIsNotSerialised() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Speaker");
+    registry.emplace<TransformComponent>(entity);
+    auto& audio = registry.emplace<AudioSourceComponent>(entity);
+    audio.finishedFile = "assets/audio/finished_clip_name.wav";
+    audio.retryAfter = 0.2f;
+    audio.voice = 7;
+    audio.failedToLoad = true;
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("finished_clip_name") == std::string::npos && text.find("inishedFile") == std::string::npos && text.find("etryAfter") == std::string::npos &&
+                  text.find("\"Voice\"") == std::string::npos && text.find("ailedToLoad") == std::string::npos,
+              "finishedFile, retryAfter, voice and failedToLoad are runtime state and are never written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int seen = 0;
+    for (const auto e : loaded.view<AudioSourceComponent>()) {
+        const auto& a = loaded.get<AudioSourceComponent>(e);
+        ++seen;
+        CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad, "and a loaded source starts with none of it");
+    }
+    CHECK_EQ(seen, 1);
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -3692,6 +3869,12 @@ static void runTests() {
     testAHandEditedSolverBlockLoadsClampedOrDefaulted();
     testSceneTextIsUnchangedByTheEntityListCodec();
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
+
+    // S10: the audio source's and listener's new fields.
+    testAudioSourceAndListenerNewFieldsRoundTrip();
+    testOldSceneWithoutNewKeysLoadsWithDefaults();
+    testAHandEditedAudioBlockLoadsClampedOrDefaulted();
+    testRuntimeAudioStateIsNotSerialised();
 }
 
-TEST_MAIN("test_serialize", 940)
+TEST_MAIN("test_serialize", 1003)

@@ -1,4 +1,5 @@
 #include "core/TimeTravelDebugger.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/Log.hpp"
 #include "imgui.h"
 
@@ -69,6 +70,11 @@ void TimeTravelDebugger::RecordFrame(entt::registry& registry, float currentTime
 
 size_t TimeTravelDebugger::RestoreFrame(entt::registry& registry, size_t frameIndex) {
     if (frameIndex >= s_history.size()) return 0;
+
+    // A rewind undoes ticks, and the ledger's entries were made by them: left alone the world resumes with sounds nobody asked for
+    // in the tick it is back at (core/AudioLedger.hpp). The ledger has no history to rewind to, so it starts again, and the engine's
+    // voices are stopped by the next AudioSystem::Update.
+    AudioLedger::Reset(registry);
 
     size_t restored = 0;
     const auto& snapshot = s_history[frameIndex];

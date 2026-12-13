@@ -1,0 +1,13 @@
+diff --git a/tests/test_audio.cpp b/tests/test_audio.cpp
+index 0463779..ad6ac46 100644
+--- a/tests/test_audio.cpp
++++ b/tests/test_audio.cpp
+@@ -3249,7 +3249,7 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
+     namespace fs = std::filesystem;
+     std::error_code ec;
+     if (!fs::is_directory(pathOf(directory), ec)) {
+-        std::fprintf(out, "FAIL: %s is not a folder that can be read\n", directory.c_str());
++        std::printf("FAIL: %s is not a folder that can be read\n", directory.c_str());
+         return 1;
+     }
+     std::vector<fs::path> files;

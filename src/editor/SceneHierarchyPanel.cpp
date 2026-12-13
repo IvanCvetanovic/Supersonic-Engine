@@ -152,6 +152,8 @@ const char* iconForEntity(entt::registry& registry, entt::entity entity) {
     if (registry.all_of<AnimatorComponent>(entity))           return ICON_FA_PERSON_RUNNING;
     if (registry.all_of<ParticleEmitterComponent>(entity))    return ICON_FA_FIRE;
     if (registry.all_of<AudioSourceComponent>(entity))        return ICON_FA_VOLUME;
+    // S10: the listener reuses the speaker (a dedicated ear glyph would mean regenerating the icon font's table from Font Awesome's TTF).
+    if (registry.all_of<AudioListenerComponent>(entity))      return ICON_FA_VOLUME;
     if (registry.all_of<ScriptComponent>(entity))             return ICON_FA_CODE;
     if (registry.all_of<RigidBodyComponent>(entity))          return ICON_FA_CUBES;
     if (const auto* mesh = registry.try_get<MeshComponent>(entity)) {
@@ -425,6 +427,14 @@ void SceneHierarchyPanel::drawCreateMenu() {
         registry.emplace<TagComponent>(entity, "3D Audio Source");
         registry.emplace<TransformComponent>(entity);
         registry.emplace<AudioSourceComponent>(entity);
+        m_selectedEntity = entity;
+    }
+    if (ImGui::MenuItem("Create Audio Listener")) {
+        const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
+        registry.emplace<TagComponent>(entity, "Audio Listener");
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<AudioListenerComponent>(entity);
         m_selectedEntity = entity;
     }
     if (ImGui::MenuItem("Create Particle Emitter")) {

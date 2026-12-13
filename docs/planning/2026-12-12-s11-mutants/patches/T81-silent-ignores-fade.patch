@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..49dc4c8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -743,7 +743,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+     const bool pausesOpen = playing(voice.pause) && playing(pauseMaster) && (voice.group == AudioGroups::Master || playing(pauseOwn));
+     const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled() && pausesOpen;
+     const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
+-    const bool silent = groupsSettled && voiceSettled && !voice.fade.active &&
++    const bool silent = groupsSettled && voiceSettled &&
+                         (voice.cap.to == 0.0f || voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
+     // With the groups settled the gain is one number for the whole block.
+     const float groupGain = groupsSettled ? chainAt(voice.group, kRampFrames) : 1.0f;

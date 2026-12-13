@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..fa01a3f 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -151,7 +151,6 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     // The ceiling: every voice that has not finished, the silent and the held ones too.
+     if (liveCount() >= AudioVoiceLimits::kCeiling) {
+         ++m_refusedCount;
+-        if (status) *status = AudioPlayStatus::Refused;
+         return kInvalidVoice;
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..02f24a7 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -144,7 +144,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+         return false;
+     }
+ 
+-    if (pcm.empty()) {
++    if (false) {
+         reason = "decoded to no audio at all";
+         return false;
+     }

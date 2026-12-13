@@ -19,6 +19,8 @@
  *    nothing about a narrowing to one is an error to the compiler by default, which is why this
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
+ *  - Sound is played through ctx->audio (14.9, provisional number): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
+ *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
  *  - A character is moved by ctx->character->move (14.8): the engine's collide-and-slide, slopes, steps and platform carry. For the entity the script is
  *    running as, the engine pushes ctx->position into the transform before the call and pulls the moved transform back into it after, so a script may
  *    read ctx->position after move (and may teleport by writing it first). PlatformerCharacter and PlatformLiftScript below are the two examples, over
@@ -579,6 +581,50 @@ void platformLiftScript(SupersonicScriptContext* ctx) {
     ctx->character->moveKinematic(ctx->character->opaque, self, target, ctx->deltaTime);
 }
 
+// Plays a sound from where its entity stands, on a timer, and decides what to do next from the AUDIO LEDGER's answer alone (S11, ABI 14.9, the audio block).
+//
+// THE POINT OF THE EXAMPLE is what it reads: `isPlaying` and `wasFinished` come from the engine's ledger, a deterministic count of ticks against the clip's length, and never from the sound card,
+// so this script may BRANCH on them (it starts the next sound only once the last has ended) and a recording of it still replays on a machine with another device, other buffer sizes or none. A
+// script that waited on what it HEARD could not be replayed. `wasFinished` is a one-tick edge, like `wasPressed`: this script counts the tick it reads it and forgets the handle.
+//
+// The handle is kept in the script's per-entity state (data->setState), not in a variable of this library: state is in the hash, a replay sees it, and it survives a hot reload of this very
+// library, which a file-static does not. A float holds a handle exactly up to 16,777,216, far past the 256 sounds a ledger holds live. After a scene load the ledger starts again at handle 1
+// and so does this entity's state, so a stale handle never meets a new sound.
+//
+// Parameters: `interval` (ticks between one-shots, 90). A value below 1 plays nothing. State: `ticks`, `sound` (the handle, 0 for none), `started` and `finished` (counts of sounds begun and
+// of ends read). The sound is assets/audio/ambient.wav, played in the Sfx group at half volume; a path that is not there is a sound of no length, over in the tick after it began, which is
+// still a handle and still an edge.
+void audioDemoScript(SupersonicScriptContext* ctx) {
+    if (!ctx->audio || !ctx->data) return;
+    const SupersonicScriptAudio* audio = ctx->audio;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float interval = data->param(data->opaque, self, "interval", 90.0f);
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    unsigned int sound = static_cast<unsigned int>(data->getState(data->opaque, self, "sound", 0.0f));
+    float started = data->getState(data->opaque, self, "started", 0.0f);
+    float finished = data->getState(data->opaque, self, "finished", 0.0f);
+
+    if (sound != 0u) {
+        if (audio->wasFinished(audio->opaque, sound)) {
+            finished += 1.0f;
+            sound = 0u;
+        } else if (!audio->isPlaying(audio->opaque, sound)) {
+            sound = 0u;   // a handle that is none: the scene was loaded under it
+        }
+    }
+    if (sound == 0u && interval >= 1.0f && std::fmod(ticks, std::floor(interval)) == 0.0f) {
+        sound = audio->playAt(audio->opaque, "assets/audio/ambient.wav", ctx->position, 0.5f, 1.0f, SUPERSONIC_AUDIO_GROUP_SFX);
+        if (sound != 0u) started += 1.0f;
+    }
+
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+    data->setState(data->opaque, self, "sound", static_cast<float>(sound));
+    data->setState(data->opaque, self, "started", started);
+    data->setState(data->opaque, self, "finished", finished);
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -608,6 +654,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "RandomWalkScript", &randomWalkScript);
     host->registerScript(host->opaque, "PlatformerCharacter", &platformerCharacterScript);
     host->registerScript(host->opaque, "PlatformLiftScript", &platformLiftScript);
+    host->registerScript(host->opaque, "AudioDemoScript", &audioDemoScript);
 }
 
 } // extern "C"

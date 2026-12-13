@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..f7f87d8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -374,7 +374,6 @@ void AudioMixer::SetGroupGain(uint8_t group, float gain) {
+     if (m_framesRendered == 0) m_groups[group].setNow(target);
+     else m_groups[group].retarget(target);
+     // A group taken to zero frees the slots of its voices, and one brought back may have held voices to return to.
+-    rebalance();
+ }
+ 
+ float AudioMixer::GroupGain(uint8_t group) const {

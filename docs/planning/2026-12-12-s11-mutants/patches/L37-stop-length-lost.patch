@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..063a2ec 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -217,7 +217,6 @@ void AudioLedger::Stop(AudioHandle handle, float fadeSeconds) {
+     if (fade > 0.0) {
+         if (entry->stopping) return;   // already on its way out: a second stop with a time changes nothing
+         entry->stopping = true;
+-        entry->stopLength = fade;
+         entry->stopPos = 0.0;
+     } else {
+         entry->stopNow = true;   // no time is now, and it overrides a fade that was running

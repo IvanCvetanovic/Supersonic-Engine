@@ -156,7 +156,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Before any system can ask for input, and before the first frame.
     Input::LoadDefaultBindings();
 
-    m_audioEngine = std::make_unique<AudioEngine>();
+    // `--no-audio` builds the engine headless: the same voices, a mixer with no device, pumped by the frame's delta.
+    AudioEngineOptions audioOptions;
+    audioOptions.headless = options.noAudio;
+    m_audioEngine = std::make_unique<AudioEngine>(audioOptions);
     m_animationLibrary = std::make_unique<AnimationLibrary>();
     m_materialLibrary = std::make_unique<MaterialLibrary>();
 
@@ -1768,6 +1771,12 @@ void SupersonicApp::Run() {
         // the paused flag is cleared, so a frame whose simulate block does not run reads not paused.
         m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
                              timeControl.DiscardsQueuedInput());
+
+        // THE EDITOR'S PAUSE REACHES THE SOUND (S11): while the simulation is stopped (Edit, Pause) the groups that follow it
+        // (Sfx, Voice, Ambient and a game's own: AudioEngine::SetGroupPausesWithSimulation) are paused, and Music, Ui and Master are not.
+        // A packaged game is always playing, so this never pauses anything there. A frame that steps is paused too: a stepped frame
+        // advances the world, not the sound. Repeating the same value costs nothing.
+        m_audioEngine->SetSimulationPaused(!m_playMode.ShouldSimulate());
 
         if (m_playMode.ShouldSimulate() || stepping) {
         if (!TimeTravelDebugger::IsRewinding()) {

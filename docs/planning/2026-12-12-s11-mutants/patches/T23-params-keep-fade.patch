@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..6d731e9 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -416,7 +416,7 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
+     // A fade that is heading to this very volume is what the caller asked for: it is left alone. Another volume ends it, and the
+     // ramp that follows starts from the volume the fade had reached.
+     const bool fadeStays = v->fade.active && targetVolume == v->fade.to;
+-    if (v->fade.active && !fadeStays) {
++    if (false) {
+         v->volume.setNow(currentVolume(*v));
+         v->fade.active = false;
+         v->fade.stopAtEnd = false;

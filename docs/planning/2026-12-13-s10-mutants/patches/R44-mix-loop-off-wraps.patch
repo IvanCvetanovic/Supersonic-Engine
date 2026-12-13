@@ -1,0 +1,15 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..c97b442 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -451,10 +451,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+         if (voice.cursor >= sourceEnd) {
+             // Only a loop gets here, or a loop that was turned off after it rendered its last frame (SetVoiceMode): a
+             // one-shot is marked finished below, in the frame that carries it past the end.
+-            if (!voice.loop) {
+-                voice.finished = true;
+-                break;
+-            }
+             // Wrap by the length rather than resetting to zero, so a loop does not lose the fractional remainder and
+             // drift out of time over a long session.
+             voice.cursor = std::fmod(voice.cursor, sourceEnd);

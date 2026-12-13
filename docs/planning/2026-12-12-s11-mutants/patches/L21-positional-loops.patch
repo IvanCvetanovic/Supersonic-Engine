@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..8c2d56d 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -147,7 +147,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+     entry.handle = m_next++;
+     entry.frames = info.frames;
+     entry.sampleRate = info.sampleRate;
+-    entry.loop = positional ? false : params.loop;
++    entry.loop = params.loop;
+     // The loop the clip carries, where it has one (AudioClipInfo only holds one that fits): the voice wraps inside the same frames.
+     entry.loopStart = 0.0;
+     entry.loopEnd = static_cast<double>(info.frames);

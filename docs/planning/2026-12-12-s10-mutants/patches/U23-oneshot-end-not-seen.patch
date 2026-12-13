@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..623c115 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -234,7 +234,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+         // A NON-LOOPING SOURCE PLAYS ONCE. Its voice is over when it has rendered its last frame, and also when the voice
+         // cap took its place (which reads the same: there is nothing left to hear). It used to restart for ever, because a
+         // finished voice made `needsVoice` true on the next frame.
+-        if (!source.loop && source.voice != AudioEngine::kInvalidVoice && !audio.IsVoicePlaying(source.voice)) {
++        if (!source.loop && source.voice != AudioEngine::kInvalidVoice && audio.IsVoicePlaying(source.voice)) {
+             // The file the voice READ, if the engine still knows (it forgets a voice the cap took, and a reaped one), so a
+             // soundFile changed on the very frame the voice ended is not mistaken for the file that played.
+             const std::string& read = audio.PathOf(source.voice);

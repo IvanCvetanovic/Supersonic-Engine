@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..00dbe34 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -353,7 +353,6 @@ bool FromSmpl(const uint8_t* body, std::size_t size, uint64_t frames, uint64_t&
+     // says more than the chunk holds is not believed, and one that says none is none).
+     if (readU32(body + 28) == 0) return false;
+     const uint8_t* loop = body + kHeaderBytes;
+-    if (readU32(loop + 4) != 0) return false;   // forward only
+     const uint64_t first = readU32(loop + 8);
+     const uint64_t last = readU32(loop + 12);   // INCLUSIVE: the frame the loop ends on
+     if (!IsUsable(first, last + 1, frames)) return false;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..fdeea89 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -694,7 +694,7 @@ void AudioMixer::SetGroupGain(uint8_t group, float gain, float seconds) {
+     const float target = std::clamp(gain, 0.0f, 1.0f);
+     // No time (zero, negative or NaN) is the usual ramp: a gain does not step.
+     const uint32_t frames = std::max<uint32_t>(rampFramesOf(static_cast<double>(seconds), m_outputSampleRate), 1u);
+-    const uint32_t length = std::isnan(seconds) || seconds <= 0.0f ? kRampFrames : frames;
++    const uint32_t length = std::isnan(seconds) || seconds <= 0.0f ? 1u : frames;
+ 
+     std::lock_guard<std::mutex> lock(m_mutex);
+     if (m_framesRendered == 0) m_groups[group].setNow(target);

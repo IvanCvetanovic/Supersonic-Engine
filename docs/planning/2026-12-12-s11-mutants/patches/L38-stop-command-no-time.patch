@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..b749b14 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -225,7 +225,7 @@ void AudioLedger::Stop(AudioHandle handle, float fadeSeconds) {
+     Command command;
+     command.kind = Command::Kind::Stop;
+     command.handle = handle;
+-    command.seconds = static_cast<float>(fade);
++    command.seconds = 0.0f;
+     queue(std::move(command));
+ }
+ 

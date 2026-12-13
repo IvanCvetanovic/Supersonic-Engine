@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..b1e1c09 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -133,7 +133,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+                     pcm[at + 2 * i] = static_cast<uint8_t>((sample >> 16) & 0xFFu);
+                     pcm[at + 2 * i + 1] = static_cast<uint8_t>((sample >> 24) & 0xFFu);
+                 } else {
+-                    pcm[at + 3 * i] = static_cast<uint8_t>((sample >> 8) & 0xFFu);
++                    pcm[at + 3 * i] = 0;
+                     pcm[at + 3 * i + 1] = static_cast<uint8_t>((sample >> 16) & 0xFFu);
+                     pcm[at + 3 * i + 2] = static_cast<uint8_t>((sample >> 24) & 0xFFu);
+                 }

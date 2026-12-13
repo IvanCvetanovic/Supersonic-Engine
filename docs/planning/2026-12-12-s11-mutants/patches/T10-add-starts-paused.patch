@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..f2aca18 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -171,7 +171,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     voice.priority = params.priority;
+     voice.loop = params.loop;
+     voice.cap.setNow(1.0f);
+-    voice.pause.setNow(1.0f);
++    voice.pause.setNow(0.0f);
+     // The transport's first state: a start the caller scheduled, a place in the clip to start from, the whole clip as the loop
+     // and a fade-in that begins when the voice is first heard (after the delay).
+     const auto sourceFrames = static_cast<double>(frameCount(clip));

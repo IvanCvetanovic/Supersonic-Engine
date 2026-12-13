@@ -1,0 +1,67 @@
+id	name	file	what it breaks	first run	final run
+R01	reading-skips-fading	src/core/AudioMixer.cpp	a clip a fading voice reads is said to be free: AddClip replaces it under the voice	killed test_mixer	killed test_mixer
+R02	reading-skips-held	src/core/AudioMixer.cpp	a clip a loop the cap holds silent reads is said to be free	killed test_mixer	killed test_mixer
+R03	reading-counts-finished	src/core/AudioMixer.cpp	a one-shot that has ended still holds its clip against AddClip	killed test_mixer	killed test_mixer
+R04	reading-any-clip	src/core/AudioMixer.cpp	every clip is in use while any voice plays	does not compile	killed test_mixer
+R05	drop-removes-live	src/core/AudioMixer.cpp	unloading a clip also removes the voices a caller holds on it	killed test_mixer	killed test_mixer
+R06	drop-ignores-clip	src/core/AudioMixer.cpp	unloading one clip ends every fading voice, of any clip	killed test_mixer	killed test_mixer
+R07	drop-no-erase	src/core/AudioMixer.cpp	the fading voices are counted and never taken out of the mixer	killed test_mixer	killed test_mixer
+R08	drop-count-wrong	src/core/AudioMixer.cpp	the number of voices dropped is one too many	killed test_mixer	killed test_mixer
+R09	stop-voices-keeps-fading	src/core/AudioEngine.cpp	StopVoicesUsing leaves a fading voice reading the clip about to be unloaded	killed test_audio	killed test_audio
+R10	unload-keeps-fading	src/core/AudioEngine.cpp	UnloadClip frees a clip a fading voice reads	killed test_audio	killed test_audio
+R11	addclip-replaces-anyway	src/core/AudioEngine.cpp	AddClip replaces a clip a voice is reading	killed test_audio	killed test_audio
+R12	now-ignores-parents	src/core/AudioSystem.cpp	a source under a moved parent is heard at its local offset	killed test_audiospatial	killed test_audiospatial
+R13	now-composes-backwards	src/core/AudioSystem.cpp	a child is moved by its parent the wrong way round	SURVIVED	killed test_audiospatial
+R14	now-no-cycle-guard	src/core/AudioSystem.cpp	a hierarchy that is a cycle climbs to the cap and composes the same transforms over and over	SURVIVED	killed test_audiospatial
+R15	now-no-chain-cap	src/core/AudioSystem.cpp	a very deep hierarchy costs an unbounded climb	does not compile	killed test_audiospatial
+R16	now-no-transform-is-identity	src/core/AudioSystem.cpp	an entity with only a resolved matrix is heard from the origin	SURVIVED	killed test_audiospatial
+R17	now-stops-at-first-parent	src/core/AudioSystem.cpp	a grandparent is not part of where a source is	SURVIVED	killed test_audiospatial
+R18	listener-reads-cache	src/core/AudioSystem.cpp	the listener is heard from where the last transform pass left it	killed test_audiospatial	killed test_audiospatial
+R19	update-reads-cache	src/core/AudioSystem.cpp	a source is heard from where the last transform pass left it	killed test_audiospatial	killed test_audiospatial
+R20	reference-rule-dropped	src/core/AudioSystem.cpp	a reference distance past the maximum steps from full volume to silence	killed test_audiospatial	killed test_audiospatial
+R21	reference-rule-strict	src/core/AudioSystem.cpp	a reference exactly at the maximum still steps	killed test_audiospatial	killed test_audiospatial
+R22	reference-rule-no-range-guard	src/core/AudioSystem.cpp	a maximum of zero (no range) moves the reference to zero	killed test_audiospatial	killed test_audiospatial
+R23	reference-rule-half	src/core/AudioSystem.cpp	the reference is read as half of the maximum, not 0.9	killed test_audiospatial	killed test_audiospatial
+R24	nan-curve-not-silent	src/core/AudioSystem.cpp	an infinite factor with an infinite maximum is a NaN gain	killed test_audiospatial	killed test_audiospatial
+R25	nan-curve-is-full	src/core/AudioSystem.cpp	a curve that is not a number is full volume	killed test_audiospatial	killed test_audiospatial
+R26	finite-curve-unclamped	src/core/AudioSystem.cpp	a curve that goes negative is a negative gain	killed test_audiospatial	killed test_audiospatial
+R30	mode-loop-ignored	src/core/AudioMixer.cpp	the loop flag of a playing voice does not change	killed test_mixer	killed test_mixer
+R31	mode-priority-ignored	src/core/AudioMixer.cpp	the priority of a playing voice does not change	killed test_mixer	killed test_mixer
+R32	mode-group-ignored	src/core/AudioMixer.cpp	the group of a playing voice does not change	killed test_mixer	killed test_mixer
+R33	mode-revives-finished	src/core/AudioMixer.cpp	a finished voice is edited (it is not rendered, so nothing is heard)	SURVIVED	SURVIVED
+R34	mode-group-immediate	src/core/AudioMixer.cpp	a heard voice changes group with a step, not a crossfade	killed test_mixer	killed test_mixer
+R35	mode-from-group-unset	src/core/AudioMixer.cpp	the crossfade starts from the default group, not from the one the voice was in	killed test_mixer	killed test_mixer
+R36	mode-swap-starts-done	src/core/AudioMixer.cpp	the crossfade is over before it starts	killed test_mixer	killed test_mixer
+R37	mode-slot-unchecked	src/core/AudioMixer.cpp	a group that is not one of the sixteen indexes past the table	killed test_mixer	killed test_mixer
+R38	mode-same-group-fades	src/core/AudioMixer.cpp	naming the group the voice is in starts a crossfade from it to itself	SURVIVED	SURVIVED
+R39	mode-no-rebalance	src/core/AudioMixer.cpp	a voice moved into a muted group keeps its slot against a held loop	killed test_mixer	killed test_mixer
+R40	mix-swap-not-advanced	src/core/AudioMixer.cpp	a crossfade never finishes	killed test_mixer	killed test_mixer
+R41	mix-swap-not-unsettled	src/core/AudioMixer.cpp	the block takes the new group's gain whole, whatever the crossfade says	killed test_mixer	killed test_mixer
+R42	mix-swap-reversed	src/core/AudioMixer.cpp	the crossfade runs from the new group to the old	killed test_mixer	killed test_mixer
+R43	mix-swap-from-new	src/core/AudioMixer.cpp	the crossfade starts from the new group: no fade	killed test_mixer	killed test_mixer
+R44	mix-loop-off-wraps	src/core/AudioMixer.cpp	a loop turned off after its last frame goes round once more	killed test_mixer	killed test_mixer
+R45	mix-loop-off-renders	src/core/AudioMixer.cpp	a loop turned off after its last frame renders one more frame from the top	killed test_mixer	killed test_mixer
+R46	mix-swap-blend-dropped	src/core/AudioMixer.cpp	the crossfade between two groups is computed and not applied: the voice jumps to the new group at once	killed test_mixer	killed test_mixer
+R47	reading-never	src/core/AudioMixer.cpp	no clip is ever in use: AddClip replaces one under a playing voice	does not compile	killed test_mixer
+R73	stop-voices-stops-nothing	src/core/AudioEngine.cpp	StopVoicesUsing finds no voice of the file	killed test_audio	killed test_audio
+R74	now-climb-no-stop-conditions	src/core/AudioSystem.cpp	the climb goes past a null parent, a destroyed one and one with no transform	killed test_audiospatial	killed test_audiospatial
+R75	now-climb-null-parent	src/core/AudioSystem.cpp	a root that carries a hierarchy component with a null parent is composed with the null entity	SURVIVED	SURVIVED
+R76	now-climb-invalid-parent	src/core/AudioSystem.cpp	a destroyed parent is composed	SURVIVED	SURVIVED
+R77	now-climb-no-transform-parent	src/core/AudioSystem.cpp	a parent that only groups is composed as if it had a transform	killed test_audiospatial	killed test_audiospatial
+R50	engine-mode-noop	src/core/AudioEngine.cpp	the engine passes nothing on	killed test_audio,test_audiospatial	killed test_audio,test_audiospatial
+R51	engine-mode-always-forwards	src/core/AudioEngine.cpp	the mixer is asked every frame, whether or not anything changed	SURVIVED	SURVIVED
+R52	engine-record-loop-stale	src/core/AudioEngine.cpp	the engine forgets what it last told the voice about the loop flag	killed test_audio,test_audiospatial	killed test_audio,test_audiospatial
+R53	engine-record-priority-stale	src/core/AudioEngine.cpp	the engine forgets what it last told the voice about its priority	SURVIVED	killed test_audio
+R54	engine-record-group-stale	src/core/AudioEngine.cpp	the engine forgets what it last told the voice about its group	killed test_audio,test_audiospatial	killed test_audio,test_audiospatial
+R55	engine-slot-unchecked	src/core/AudioEngine.cpp	the engine records a group that does not exist	SURVIVED	SURVIVED
+R56	play-record-loop-wrong	src/core/AudioEngine.cpp	a voice started as a loop is recorded as a one-shot	SURVIVED	killed test_audio
+R57	play-record-priority-wrong	src/core/AudioEngine.cpp	a voice started at another priority is recorded at 128	SURVIVED	killed test_audio
+R58	play-record-group-wrong	src/core/AudioEngine.cpp	a voice started in another group is recorded in Sfx	SURVIVED	killed test_audio
+R60	update-mode-not-sent	src/core/AudioSystem.cpp	an edited Group, Looping or Priority never reaches the voice	killed test_audiospatial	killed test_audiospatial
+R61	update-loop-not-sent	src/core/AudioSystem.cpp	Looping is not passed	killed test_audiospatial	killed test_audiospatial
+R62	update-priority-not-sent	src/core/AudioSystem.cpp	Priority is not passed	killed test_audiospatial	killed test_audiospatial
+R63	update-group-not-sent	src/core/AudioSystem.cpp	Group is not passed	killed test_audiospatial	killed test_audiospatial
+R64	update-unknown-group-is-master	src/core/AudioSystem.cpp	a group nobody defined is the Master bus once the voice is playing	SURVIVED	killed test_audiospatial
+R70	pump-first-guard-dropped	src/core/AudioEngine.cpp	a NaN delta reaches the carry (E08 of the first pass, which only a timeout caught)	killed test_audiospatial	killed test_audiospatial
+R71	pump-bound-nan-passes	src/core/AudioEngine.cpp	the second guard hands a NaN carry back (unreachable behind the first)	SURVIVED	SURVIVED
+R72	pump-bound-too-low	src/core/AudioEngine.cpp	a stall of ten seconds renders only one	killed test_audiospatial	killed test_audiospatial

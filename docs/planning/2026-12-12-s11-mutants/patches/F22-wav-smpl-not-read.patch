@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..cce808f 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -696,7 +696,7 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
+     }
+ 
+     // The loop a smpl chunk names, judged against the frames the clip holds now (after the conversion above, which keeps their count).
+-    if (smplBody != nullptr) AudioLoopPoints::FromSmpl(smplBody, smplSize, out.frames(), out.loopStartFrame, out.loopEndFrame);
++
+ 
+     return true;
+ }

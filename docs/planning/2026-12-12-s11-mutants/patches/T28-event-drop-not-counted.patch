@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..5cabf1e 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -502,7 +502,6 @@ void AudioMixer::pushEvent(const Voice& voice, AudioEventKind kind) {
+     if (voice.dying) return;
+     if (m_events.size() >= AudioVoiceLimits::kEventQueue) {
+         m_events.pop_front();
+-        ++m_eventsDropped;
+     }
+     AudioEvent event;
+     event.voice = voice.id;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..ba1cfa6 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -58,7 +58,7 @@ void AudioLedger::Reset(entt::registry& registry) {
+ 
+     // A group gain the ledger set is the ledger's to give back: the next Update puts it at 1 again.
+     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+-        if (ledger->m_groupTarget[g] != 1.0f || ledger->m_groupFade[g] != 0.0f) {
++        if (true) {
+             Command restore;
+             restore.kind = Command::Kind::SetGroupVolume;
+             restore.group = g;

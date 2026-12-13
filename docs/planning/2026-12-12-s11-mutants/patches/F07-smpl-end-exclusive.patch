@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..7bdd50a 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -358,7 +358,7 @@ bool FromSmpl(const uint8_t* body, std::size_t size, uint64_t frames, uint64_t&
+     const uint64_t last = readU32(loop + 12);   // INCLUSIVE: the frame the loop ends on
+     if (!IsUsable(first, last + 1, frames)) return false;
+     start = first;
+-    end = last + 1;
++    end = last;
+     return true;
+ }
+ 

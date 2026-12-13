@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..8958757 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -471,7 +471,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+                 chain = chainAt(voice.group, p);
+                 // Crossfading out of another group: from its gain to this one's, by the voice's own ramp.
+                 if (!voice.swap.settled()) {
+-                    const float from = chainAt(voice.fromGroup, p);
++                    const float from = chainAt(voice.group, p);
+                     chain = from + (chain - from) * voice.swap.now();
+                 }
+             }

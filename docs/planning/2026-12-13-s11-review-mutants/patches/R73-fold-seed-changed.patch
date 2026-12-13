@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..60a6f86 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -470,7 +470,7 @@ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+     // Each entry's whole logical state, on its own and added across entries, so no order the entries are visited in is state.
+     uint64_t total = 0;
+     for (const Entry& e : m_entries) {
+-        StateHash::Mixer one(0xcbf29ce484222325ull);
++        StateHash::Mixer one(0xcbf29ce484222326ull);
+         one.U64(e.handle);
+         one.U64(e.frames);
+         one.U64(e.sampleRate);

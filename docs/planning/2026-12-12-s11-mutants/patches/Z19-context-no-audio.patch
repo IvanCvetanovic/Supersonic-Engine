@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..05c8311 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1616,7 +1616,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
+         ctx.timeControl = &blocks.timeControl;
+         ctx.rng = &blocks.rng;
+         ctx.character = &blocks.character;
+-        ctx.audio = &blocks.audio;
++        ctx.audio = nullptr;
+         // A transform-less entity is handed an identity one, so a script that
+         // only touches the UI does not have to care.
+         if (transform) {

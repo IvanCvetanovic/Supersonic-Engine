@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..5a9d9e2 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -523,7 +523,7 @@ float AudioMixer::currentVolume(const Voice& voice) const {
+ size_t AudioMixer::TakeEvents(std::vector<AudioEvent>& out) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const size_t count = m_events.size();
+-    out.insert(out.end(), m_events.begin(), m_events.end());
++
+     m_events.clear();
+     return count;
+ }

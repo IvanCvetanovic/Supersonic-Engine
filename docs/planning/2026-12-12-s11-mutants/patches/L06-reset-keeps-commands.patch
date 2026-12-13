@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..6f25969 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -54,7 +54,6 @@ void AudioLedger::Reset(entt::registry& registry) {
+         ledger->m_orphans.push_back(voice.voice);
+     }
+     ledger->m_engineVoices.clear();
+-    ledger->m_commands.clear();
+ 
+     // A group gain the ledger set is the ledger's to give back: the next Update puts it at 1 again.
+     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {

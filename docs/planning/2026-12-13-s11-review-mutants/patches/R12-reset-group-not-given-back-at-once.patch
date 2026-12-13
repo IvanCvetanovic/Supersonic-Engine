@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..fe37684 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -75,7 +75,7 @@ void AudioLedger::Reset(entt::registry& registry) {
+     // A group gain the ledger set is the ledger's to give back, to what the game had.
+     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+         if (ledger->m_groupHold[g].held) {
+-            if (engine) {
++            if (false) {
+                 ledger->GiveBackGroup(*engine, g);
+             } else {
+                 // One command for a group, however many resets come before the Update that makes it: the queue was cleared above.

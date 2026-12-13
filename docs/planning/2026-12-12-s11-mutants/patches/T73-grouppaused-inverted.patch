@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..7961ff7 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -686,7 +686,7 @@ void AudioMixer::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
+ bool AudioMixer::IsGroupPaused(uint8_t group) const {
+     if (group >= AudioGroups::kSlots) return false;
+     std::lock_guard<std::mutex> lock(m_mutex);
+-    return m_groupPause[group].to == 0.0f;
++    return m_groupPause[group].to == 1.0f;
+ }
+ 
+ void AudioMixer::SetGroupGain(uint8_t group, float gain, float seconds) {

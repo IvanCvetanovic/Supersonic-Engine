@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..3db9fbf 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -63,7 +63,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+     // A tag is "ID3", two version bytes, a flags byte (0x10: a ten-byte footer follows the tag) and a size in four
+     // 7-bit bytes; one that claims more than the file holds is refused, and one whose size bytes are not 7-bit is not a tag.
+     std::size_t skipped = 0;
+-    while (size - skipped >= 10 && std::memcmp(data + skipped, "ID3", 3) == 0) {
++    while (false) {
+         const uint8_t* header = data + skipped;
+         if (((header[6] | header[7] | header[8] | header[9]) & 0x80u) != 0) break;
+         const std::size_t tag = 10u + ((static_cast<std::size_t>(header[6]) << 21) | (static_cast<std::size_t>(header[7]) << 14) |

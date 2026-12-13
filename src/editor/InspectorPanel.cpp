@@ -1461,6 +1461,21 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::SliderFloat("Pitch", &audio.pitch, 0.5f, 2.0f);
             ImGui::DragFloat("Reference Distance", &audio.referenceDistance, 0.1f, 0.1f, 100.0f);
             ImGui::DragFloat("Max Distance", &audio.maxDistance, 0.5f, 1.0f, 500.0f);
+
+            // S10. How the sound is heard from the listener: 1 is fully positional (the default), 0 is the same volume and
+            // centred wherever the source is (music, a UI click).
+            ImGui::SliderFloat("Spatial Blend", &audio.spatialBlend, 0.0f, 1.0f);
+            static const char* const kRolloffNames[] = {"Inverse", "Linear", "Logarithmic", "None"};
+            int rolloff = static_cast<int>(audio.rolloff);
+            if (ImGui::Combo("Rolloff", &rolloff, kRolloffNames, 4)) audio.rolloff = static_cast<AudioRolloff>(rolloff);
+            ImGui::DragFloat("Rolloff Factor", &audio.rolloffFactor, 0.05f, 0.0f, 10.0f);
+            // The group the sound is heard through (Master, Music, Sfx, Ui, Voice, Ambient, or one a game defined); a name that
+            // is no group is Sfx.
+            ImGui::InputText("Group", audio.group.data(), audio.group.capacity() + 1, ImGuiInputTextFlags_CallbackResize, &resizeLayerName,
+                             &audio.group);
+            int priority = audio.priority;
+            if (ImGui::SliderInt("Priority", &priority, 0, 255)) audio.priority = static_cast<uint8_t>(priority);
+            ImGui::TextDisabled("Decided when a sound starts: with 64 already playing, a new one replaces a lower priority one or is left out.");
             if (audio.soundFile.empty()) {
                 ImGui::TextDisabled("Clip: <none>   (drop a .wav here)");
             } else {
@@ -1474,6 +1489,22 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), "Clip failed to load.");
                 if (ImGui::Button("Retry Load")) { audio.failedToLoad = false; }
             }
+        }
+    }
+
+    ImGui::Spacing();
+
+    // 5b. AudioListenerComponent (S10): what the scene is heard from. The first primary one is the listener; with none, the
+    // primary camera is.
+    if (registry.all_of<AudioListenerComponent>(entity)) {
+        if (removableHeader<AudioListenerComponent>("Audio Listener", registry, entity)) {
+            auto& listener = registry.get<AudioListenerComponent>(entity);
+
+            ImGui::Checkbox("Primary##listener", &listener.isPrimary);
+            static const char* const kSpaceNames[] = {"3D", "Plane XY (2D, side view)", "Plane XZ (2D, top-down)"};
+            int space = static_cast<int>(listener.space);
+            if (ImGui::Combo("Space##listener", &space, kSpaceNames, 3)) listener.space = static_cast<ListenerSpace>(space);
+            ImGui::TextDisabled("A plane space ignores depth: a camera in front of a sprite plane hears a sprite at its own x and y at full volume.");
         }
     }
 
@@ -2423,6 +2454,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<AudioSourceComponent>(entity) && ImGui::MenuItem("Audio Source")) {
             registry.emplace<AudioSourceComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<AudioListenerComponent>(entity) && ImGui::MenuItem("Audio Listener")) {
+            registry.emplace<AudioListenerComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<ScriptComponent>(entity) && ImGui::MenuItem("Script Component")) {

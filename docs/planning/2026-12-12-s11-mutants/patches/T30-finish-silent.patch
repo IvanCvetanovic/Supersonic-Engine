@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..bc2a8c7 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -513,7 +513,6 @@ void AudioMixer::pushEvent(const Voice& voice, AudioEventKind kind) {
+ void AudioMixer::finishVoice(Voice& voice) {
+     if (voice.finished) return;
+     voice.finished = true;
+-    pushEvent(voice, AudioEventKind::Finished);
+ }
+ 
+ float AudioMixer::currentVolume(const Voice& voice) const {

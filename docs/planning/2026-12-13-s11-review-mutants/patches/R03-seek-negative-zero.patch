@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..a17b57c 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -343,7 +343,7 @@ void AudioLedger::Seek(AudioHandle handle, float seconds) {
+         entry->elapsed = 0.0;
+     } else {
+         const double wanted = static_cast<double>(seconds) * static_cast<double>(entry->sampleRate);
+-        entry->elapsed = wanted > 0.0 ? std::min(wanted, frames) : 0.0;
++        entry->elapsed = std::clamp(wanted, 0.0, frames);
+     }
+     if (entry->loop && entry->elapsed >= frames) entry->elapsed = entry->loopEnd;
+     Command command;

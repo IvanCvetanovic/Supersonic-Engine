@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..ca3be48 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1066,7 +1066,7 @@ namespace {
+ // What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds.
+ void rememberLength(const std::string& name, const AudioClip& clip) {
+     AudioClipInfo::Info info;
+-    info.frames = clip.frames();
++    info.frames = 0;
+     info.sampleRate = clip.sampleRate;
+     info.channels = clip.channels;
+     if (clip.hasLoopPoints()) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..1b302e2 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -63,7 +63,7 @@ void AudioLedger::Reset(entt::registry& registry) {
+     // load and a rewind happen where it does not, so what was left for "the next Update" was left sounding (and a frozen voice holds a slot of
+     // the voice cap). An engine that was only handed to Update is given them as orphans, for the next one.
+     AudioEngine* engine = nullptr;
+-    if (auto* slot = registry.ctx().find<AudioEngine*>()) engine = *slot;
++    if (auto* slot = registry.ctx().find<AudioEngine*>()) (void)slot;
+     for (const auto& [handle, voice] : ledger->m_engineVoices) {
+         (void)handle;
+         if (engine) engine->Stop(voice.voice);

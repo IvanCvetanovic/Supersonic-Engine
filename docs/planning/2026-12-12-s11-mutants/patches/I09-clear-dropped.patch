@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index bfb69a7..646362c 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -75,7 +75,7 @@ void Forget(const std::string& name) {
+ 
+ void Clear() {
+     std::lock_guard<std::mutex> lock(mutex());
+-    cache().clear();
++
+ }
+ 
+ } // namespace Supersonic::AudioClipInfo

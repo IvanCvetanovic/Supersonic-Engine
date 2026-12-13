@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..080147c 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -174,7 +174,6 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+             // later) every model also falls on a straight line to 0 at maxDistance.
+             const float fadeStart = std::max(reference, 0.9f * maximum);
+             if (distance > fadeStart) attenuation *= (maximum - distance) / (maximum - fadeStart);
+-            attenuation = std::clamp(attenuation, 0.0f, 1.0f);
+         }
+     }
+ 

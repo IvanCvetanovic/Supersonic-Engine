@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..bdb24ff 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -131,7 +131,7 @@ void AudioLedger::SetEngineAttached(bool attached) {
+         m_commands.clear();
+         m_engineVoices.clear();
+         m_orphans.clear();
+-        for (GroupHold& hold : m_groupHold) hold = GroupHold{};   // and so did the gains it had set
++
+     }
+ }
+ 

@@ -143,6 +143,42 @@ UIAnchor readAnchor(const Json::Value& value, UIAnchor fallback) {
     return static_cast<UIAnchor>(std::clamp(raw, 0, static_cast<int>(UIAnchor::BottomRight)));
 }
 
+// S10. The spelled-out words of the audio enums: a scene file is read by people, and a number would mean something else the
+// day an enumerator moved. A word this build does not know is the default (the behaviour before the key existed), not an error.
+const char* rolloffWord(AudioRolloff rolloff) {
+    switch (rolloff) {
+    case AudioRolloff::Linear: return "linear";
+    case AudioRolloff::Logarithmic: return "logarithmic";
+    case AudioRolloff::None: return "none";
+    case AudioRolloff::Inverse: break;
+    }
+    return "inverse";
+}
+
+AudioRolloff readRolloff(const Json::Value& value) {
+    const std::string word = value.AsString("inverse");
+    if (word == "linear") return AudioRolloff::Linear;
+    if (word == "logarithmic") return AudioRolloff::Logarithmic;
+    if (word == "none") return AudioRolloff::None;
+    return AudioRolloff::Inverse;
+}
+
+const char* listenerSpaceWord(ListenerSpace space) {
+    switch (space) {
+    case ListenerSpace::PlaneXY: return "xy";
+    case ListenerSpace::PlaneXZ: return "xz";
+    case ListenerSpace::Spatial3D: break;
+    }
+    return "3d";
+}
+
+ListenerSpace readListenerSpace(const Json::Value& value) {
+    const std::string word = value.AsString("3d");
+    if (word == "xy") return ListenerSpace::PlaneXY;
+    if (word == "xz") return ListenerSpace::PlaneXZ;
+    return ListenerSpace::Spatial3D;
+}
+
 glm::vec4 readVec4(const Json::Value& value, const glm::vec4& fallback) {
     const auto& arr = value.AsArray();
     if (arr.size() != 4) return fallback;
@@ -540,7 +576,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
 
     if (const auto* listener = registry.try_get<AudioListenerComponent>(entity)) {
         out << indent << "\"AudioListener\": { \"IsPrimary\": "
-             << (listener->isPrimary ? "true" : "false") << " },\n";
+             << (listener->isPrimary ? "true" : "false");
+        // S10: written only when it is not the default, so a listener that hears in 3D is the line it always was.
+        if (listener->space != ListenerSpace::Spatial3D) out << ", \"Space\": \"" << listenerSpaceWord(listener->space) << "\"";
+        out << " },\n";
     }
 
     if (const auto* audio = registry.try_get<AudioSourceComponent>(entity)) {
@@ -553,8 +592,15 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Playing\": " << (audio->isPlaying ? "true" : "false") << ",\n";
         out << indent << "  \"Loop\": " << (audio->loop ? "true" : "false") << ",\n";
         out << indent << "  \"ReferenceDistance\": " << audio->referenceDistance << ",\n";
-        out << indent << "  \"MaxDistance\": " << audio->maxDistance << "\n";
-        out << indent << "},\n";
+        out << indent << "  \"MaxDistance\": " << audio->maxDistance;
+        // S10: each key only when it is not the default, so a source that does not use the new fields is the text it always
+        // was. finishedFile and retryAfter are runtime state, like voice and failedToLoad, and are never written.
+        if (audio->spatialBlend != 1.0f) out << ",\n" << indent << "  \"SpatialBlend\": " << audio->spatialBlend;
+        if (audio->rolloff != AudioRolloff::Inverse) out << ",\n" << indent << "  \"Rolloff\": \"" << rolloffWord(audio->rolloff) << "\"";
+        if (audio->rolloffFactor != 1.0f) out << ",\n" << indent << "  \"RolloffFactor\": " << audio->rolloffFactor;
+        if (audio->group != "Sfx") out << ",\n" << indent << "  \"Group\": \"" << Json::Escape(audio->group) << "\"";
+        if (audio->priority != 128) out << ",\n" << indent << "  \"Priority\": " << static_cast<int>(audio->priority);
+        out << "\n" << indent << "},\n";
     }
 
     if (const auto* probe = registry.try_get<ReflectionProbeComponent>(entity)) {
@@ -1271,6 +1317,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
     if (node.Has("AudioListener")) {
         auto& listener = registry.emplace_or_replace<AudioListenerComponent>(entity);
         listener.isPrimary = node["AudioListener"]["IsPrimary"].AsBool(true);
+        listener.space = readListenerSpace(node["AudioListener"]["Space"]);
     }
 
     if (node.Has("ReflectionProbe")) {
@@ -1291,6 +1338,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         audio.loop = a["Loop"].AsBool(true);
         audio.referenceDistance = a["ReferenceDistance"].AsFloat(1.5f);
         audio.maxDistance = a["MaxDistance"].AsFloat(40.0f);
+        // S10. A scene written before these keys existed has none of them and reads as it always did.
+        audio.spatialBlend = a["SpatialBlend"].AsFloat(1.0f);
+        audio.rolloff = readRolloff(a["Rolloff"]);
+        audio.rolloffFactor = a["RolloffFactor"].AsFloat(1.0f);
+        audio.group = a["Group"].AsString("Sfx");
+        audio.priority = static_cast<uint8_t>(std::clamp(asI32(a["Priority"].AsNumber(128.0)), 0, 255));
     }
 
     if (node.Has("UIText")) {

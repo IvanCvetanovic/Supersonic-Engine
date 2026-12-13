@@ -42,7 +42,8 @@
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs; the two startup paths no corpus line runs (a scene named only by
 #                                 game.manifest, a scene that does not load: tools/verify-startup-paths.sh, held to what the unmodified app printed, with controls); a
 #                                 start that cannot succeed exits 1 with its error, and so does
-#                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host)
+#                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host);
+#                                 and `--no-audio` read by the app (S10: its log line says the engine has no device, and the same run without it does not: tools/verify-no-audio.sh)
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
@@ -748,6 +749,16 @@ check_frames() {
     case "$code" in
         0)  ;;
         77) echo "frames: the startup paths are NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
+    # And the flag that keeps a capture silent (S10): `--no-audio` builds the audio engine with no device (its log line says so, exit 0) and without it the line is absent,
+    # with three stand-ins as controls that must each fail their check (tools/verify-no-audio.sh: no suite can construct the app, so only a process shows the flag is read).
+    code=0
+    bash tools/verify-no-audio.sh --exe "$BUILD_ROOT/release/SupersonicEngine" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "frames: --no-audio is NOT CHECKED (above). This is not a pass."
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
         *)  return "$code" ;;
     esac

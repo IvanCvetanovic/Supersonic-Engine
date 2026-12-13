@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..fb23fba 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1181,7 +1181,7 @@ bool AudioEngine::UnloadClip(const std::string& path) {
+     if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);
+     m_clips.erase(clip);
+     // The length the ledger knows goes with it, a cached failure included: the next ask looks at the file again.
+-    AudioClipInfo::Forget(path);
++
+     return true;
+ }
+ 

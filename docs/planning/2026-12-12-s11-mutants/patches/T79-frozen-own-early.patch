@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..c345220 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -722,7 +722,7 @@ bool AudioMixer::groupFrozenAt(uint8_t group, uint32_t p) const {
+     if (master.to == 0.0f && master.pos + p >= master.length) return true;
+     if (group == AudioGroups::Master) return false;
+     const Ramp& own = m_groupPause[group];
+-    return own.to == 0.0f && own.pos + p >= own.length;
++    return own.to == 0.0f;
+ }
+ 
+ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..76c5bfd 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1066,7 +1066,7 @@ std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string
+     // goes on reading this clip for up to 128 frames while it fades out. It is not anyone's to stop, so the engine ends it
+     // here, or the clip about to be dropped is read after it is freed.
+     const auto clip = m_clips.find(path);
+-    if (m_mixer && clip != m_clips.end()) m_mixer->DropFadingVoicesReading(clip->second);
++    (void)clip;
+     return stopped;
+ }
+ 

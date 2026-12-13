@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..f19428f 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -194,7 +194,7 @@ float AudioMixer::targetGain(const Voice& voice) const {
+ }
+ 
+ bool AudioMixer::countsAsAudible(const Voice& voice) const {
+-    return !voice.finished && !voice.dying && !voice.capHeld && targetGain(voice) > 0.0f;
++    return !voice.finished && !voice.capHeld && targetGain(voice) > 0.0f;
+ }
+ 
+ size_t AudioMixer::audibleCount() const {

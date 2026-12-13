@@ -96,6 +96,20 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.9 - PROVISIONAL NUMBER (S11, wave 2 lane A: the integrator assigns the final minor when the lanes merge, and renumbers this entry, the pins and the tests' constants
+ *       together; nothing outside this header and its tests names the number): the audio block, one new BLOCK, SupersonicScriptAudio, after the last pointer of the context
+ *       (`audio`, slot 13), of ELEVEN pointers: `opaque` and ten calls. A script plays a sound by path (play, or playAt a place in the world), stops it (with a fade), changes
+ *       its volume (with a fade) and pitch, pauses it, seeks it, asks whether it is still playing and whether it finished, and sets a group's volume. Every call is made through
+ *       the AUDIO LEDGER (core/AudioLedger.hpp), never through the audio engine: THE HANDLE IS A NUMBER THE LEDGER MINTS (a plain counter that starts at 1 and starts again at every
+ *       scene load, Play, rewind and recording or replay start), not a device voice id, and `isPlaying` and `wasFinished` are answered from the tick clock and the clip's length and
+ *       from nothing a sound card does, so a script may BRANCH on them and a replay still reproduces, on a machine with another device, other buffer sizes or none at all. That is
+ *       the whole reason the block exists, and the rule a plugin author must keep: read audio through this block and never time a branch on what you hear. 0 is "no sound": a
+ *       call that cannot start one (a null or empty path, a path over 4096 bytes, a ledger holding 256 live sounds, a position that is not finite) returns 0, and every call that takes a
+ *       handle is inert for 0, for a handle that was never minted, and for one that has ended. Strings are copied before the call returns. `wasFinished` is a one-tick EDGE, as
+ *       `wasPressed` is: true in exactly the tick after the one the sound finished in, then the handle is retired. Calls are queued for the engine and heard at the next frame
+ *       (presentation), and are legal anywhere in the pass.
+ *       The block takes the registry as its `opaque`, like the other blocks that carry no binding. A plugin built against 14.8 or earlier loads in an engine of 14.9 and has no
+ *       audio block; one built against 14.9 is refused by an older engine, naming both numbers. No existing slot changed signature or meaning.
  *  14.8 - the character block (S2): one new BLOCK, SupersonicScriptCharacter, after the last pointer of the context (`character`, slot 12), and the
  *       record it fills, SupersonicCharacterState (72 bytes, the 64-bit token at offset 64, no padding on any ABI). move walks a kinematic character
  *       through the world by the controller of core/CharacterController.hpp (collide-and-slide on the shape casts, slopes, floor snap, step offset,
@@ -256,10 +270,13 @@
  *                       14.5 on their own branch and became 14.7 when they were merged after S1's and S5's.
  *  14.8 [S2]  LANDED    the character block: move, moveKinematic, addImpulse, addImpulseAtPoint and trySetHeight, a new block after the last pointer of the
  *                       context (`character`), with the own-entity coherence rule (the 14.8 entry above). S2 took the number the table gave it.
- *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf.
- *  14.10 [S10, S11]     the audio block, owned by S11 (handles come from the AudioLedger, never a
- *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
- *                       event kind.
+ *  14.9 [S11] PROVISIONAL, LANDED ON ITS LANE   the audio block (handles come from the AudioLedger, never a
+ *                       device voice id; wasFinished is a one-tick edge). The table gave it 14.10 together with S10 and an
+ *                       AUDIO_FINISHED event kind; S10 added no slot, and S11 did not add the event kind (the one-tick edge of
+ *                       wasFinished is the answer a tick can use; an event would be a second, and a replay would have to hold both).
+ *                       Wave 2's lanes each took a provisional number and the integrator renumbers them at the merge.
+ *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf. (The number went to S11's audio block, on the row above, in wave 2's lane A; this row
+ *                       takes the next free one when it lands.)
  *  14.11 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
@@ -270,7 +287,7 @@
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 8
+#define SUPERSONIC_SCRIPT_API_MINOR 9
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -1129,6 +1146,54 @@ typedef struct SupersonicScriptCharacter {
     int (*trySetHeight)(void* opaque, SupersonicEntity entity, float newHeight);
 } SupersonicScriptCharacter;
 
+/* The audio block (14.9 PROVISIONAL, S11): sounds, by a handle the engine's ledger hands out.
+ *
+ * THE RULE: a script may read this block and branch on it, and a replay still reproduces. `play` and `playAt` return a handle from the AUDIO LEDGER (core/AudioLedger.hpp): a plain counter that starts
+ * at 1 and starts again at every scene load, entry to Play, rewind and recording or replay start, never a device's voice id. `isPlaying` and `wasFinished` are answered by that ledger from the
+ * number of ticks that have gone by and the clip's length (a clip that cannot be read is ZERO frames: it finishes in the tick after it was started, the same on every machine; an MP3 is measured with dr_mp3 on every platform, so its length is the same everywhere even where Windows plays it through Media Foundation and the voice ends a decoder delay earlier or later), so they are the same
+ * on a machine with another sound card, another buffer size or none. WHAT YOU HEAR IS NOT WHAT THIS ANSWERS: the mixer is the truth for the ear and the ledger the truth for the simulation, and
+ * they can differ by a device buffer (and by a world hold, which does not advance the ledger while the sound goes on). Do not time a branch to what you hear, and do not lip-sync to this.
+ *
+ * `path` is an asset path as the engine loads audio from (WAV, MP3 and Ogg Vorbis, and FLAC where the engine has it), copied before the call returns. `volume` is clamped to [0, 1] (a number that
+ * is not a number is silence), `pitch` to [0.5, 2] (not a number is 1), and `group` is one of the SUPERSONIC_AUDIO_GROUP_* values, 6 to 15 being the game's own; anything else plays in Sfx. `loop`
+ * is nonzero for a sound that loops until it is stopped. play returns 0 when no sound was started: a null or empty path, a path over 4096 bytes, or 256 live sounds already. A handle is retired
+ * the tick after the tick it finished in; calls on it after that are inert. `playAt` is a one-shot heard from a world position (`position` is three floats and must be finite) by the listener each frame
+ * until it is over; it never loops and makes no entity.
+ *
+ * stop ends a sound: `fadeSeconds` of 0 or less (or not a number) ends it in the next tick, more fades it out over that time and ends it when the fade has run (a second timed stop of a sound that
+ * is already fading out changes nothing; a stop with no time overrides one). setVolume moves a sound's volume to `volume` over `fadeSeconds` (0 or less: at once, within the engine's short ramp);
+ * a call that asks for the volume it is already fading to does not restart the fade, and one made on a sound that is stopping is ignored. setPitch changes the rate the clip is read at (and so how long it
+ * takes: the ledger's clock follows it). pause(handle, 1) holds the sound where it is and pause(handle, 0) lets it go on; a paused sound is still playing. seek moves a sound to `seconds` in the clip's
+ * own time, clamped to [0, the clip's length]; a one-shot sought to its end finishes. setGroupVolume sets the gain of a group (0 to 1) over `fadeSeconds`; the ledger owns the group gains it sets, and
+ * every one of them is back at 1 when the ledger starts again (a scene load).
+ *
+ * isPlaying is 1 for a sound that has been started and has not finished (a paused one is playing), and 0 for 0, for a handle that was never minted, for a retired one and for one that has finished: in the tick after the one it
+ * finished in, isPlaying is already 0 and wasFinished says so, once.
+ * wasFinished is a one-tick edge: 1 in exactly the tick after the one the sound finished in (its clip ran out, its fade-out ran out, or it was stopped), for a handle that was minted and has just ended, and
+ * 0 otherwise, including for a sound that is still playing and for a handle that was never one.
+ *
+ * Scope: tick. The calls are legal anywhere in the pass. They are queued for the engine and heard at the next frame; they change the ledger at once, so two calls in one tick are decided by the order the scripts ran in. */
+#define SUPERSONIC_AUDIO_GROUP_MASTER  0
+#define SUPERSONIC_AUDIO_GROUP_MUSIC   1
+#define SUPERSONIC_AUDIO_GROUP_SFX     2
+#define SUPERSONIC_AUDIO_GROUP_UI      3
+#define SUPERSONIC_AUDIO_GROUP_VOICE   4
+#define SUPERSONIC_AUDIO_GROUP_AMBIENT 5
+
+typedef struct SupersonicScriptAudio {
+    void* opaque;
+    unsigned int (*play)(void* opaque, const char* path, float volume, float pitch, int loop, int group);
+    unsigned int (*playAt)(void* opaque, const char* path, const float position[3], float volume, float pitch, int group);
+    void (*stop)(void* opaque, unsigned int handle, float fadeSeconds);
+    void (*setVolume)(void* opaque, unsigned int handle, float volume, float fadeSeconds);
+    void (*setPitch)(void* opaque, unsigned int handle, float pitch);
+    void (*pause)(void* opaque, unsigned int handle, int paused);
+    void (*seek)(void* opaque, unsigned int handle, float seconds);
+    int (*isPlaying)(void* opaque, unsigned int handle);
+    int (*wasFinished)(void* opaque, unsigned int handle);
+    void (*setGroupVolume)(void* opaque, int group, float volume, float fadeSeconds);
+} SupersonicScriptAudio;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1169,6 +1234,7 @@ typedef struct SupersonicScriptContext {
     /* Named "rng" and not "random", which would shadow random() from <stdlib.h> in a plugin that includes it. */
     const SupersonicScriptRandom* rng;   /* appended in 14.3 */
     const SupersonicScriptCharacter* character;   /* appended in 14.8 */
+    const SupersonicScriptAudio* audio;   /* appended in 14.9 (provisional) */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1286,6 +1352,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRandom) == 5 * sizeof(void*),
     "SupersonicScriptRandom changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCharacter) == 6 * sizeof(void*),
     "SupersonicScriptCharacter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
+    "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1363,6 +1431,18 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicCharacterState, grounded) == 0 && offse
                       offsetof(SupersonicCharacterState, floorVelocity) == 40 && offsetof(SupersonicCharacterState, velocity) == 52 &&
                       offsetof(SupersonicCharacterState, floorEntity) == 64, "14.8 character state layout changed");
 
+/* 14.9 (provisional), frozen: the audio block (S11), every slot, a block of its own after the character block. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, play) == 1 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, playAt) == 2 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, stop) == 3 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, setVolume) == 4 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, setPitch) == 5 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, pause) == 6 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, seek) == 7 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, isPlaying) == 8 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, wasFinished) == 9 * sizeof(void*), "14.9 audio layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, setGroupVolume) == 10 * sizeof(void*), "14.9 audio layout changed");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -1385,11 +1465,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, events)    == 56 + 8 * s
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, timeControl) == 56 + 9 * sizeof(void*), "14.2 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * sizeof(void*), "14.3 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, character) == 56 + 11 * sizeof(void*), "14.8 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, audio)     == 56 + 12 * sizeof(void*), "14.9 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 12 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 13 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

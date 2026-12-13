@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..87bfb2d 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -464,7 +464,6 @@ static_assert(sizeof(AudioLedger::Entry) == 144,
+ #endif
+ 
+ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+-    out.U64(static_cast<uint64_t>(m_next));
+     out.U64(static_cast<uint64_t>(m_entries.size()));
+ 
+     // Each entry's whole logical state, on its own and added across entries, so no order the entries are visited in is state.

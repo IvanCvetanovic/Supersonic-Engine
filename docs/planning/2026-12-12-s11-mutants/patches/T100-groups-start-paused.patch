@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..2bd0abf 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -50,7 +50,7 @@ AudioMixer::AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels)
+     : m_outputSampleRate(outputSampleRate ? outputSampleRate : 48000u),
+       m_outputChannels(outputChannels ? outputChannels : uint16_t{2}) {
+     for (Ramp& group : m_groups) group.setNow(1.0f);
+-    for (Ramp& pause : m_groupPause) pause.setNow(1.0f);
++    for (Ramp& pause : m_groupPause) pause.setNow(0.0f);
+ }
+ 
+ float AudioMixer::sampleAt(const AudioClip& clip, size_t frame, uint16_t channel) {

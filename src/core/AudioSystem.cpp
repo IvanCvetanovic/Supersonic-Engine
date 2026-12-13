@@ -1,22 +1,62 @@
 #include "core/Activation.hpp"
+#include "core/AudioClipInfo.hpp"
+#include "core/AudioLedger.hpp"
+#include "core/AudioMixer.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Supersonic {
 
 namespace {
 
-// Inverse-distance attenuation with a reference distance, which is better
-// behaved near the listener than the old 1/(1 + 0.1*d^2).
-float attenuationFor(float distance, float referenceDistance, float maxDistance) {
-    if (distance <= referenceDistance) return 1.0f;
-    if (distance >= maxDistance) return 0.0f;
-    return referenceDistance / distance;
+// A column of a world matrix as a unit axis, or `fallback` when it has no direction (a zero scale) or is not a number.
+glm::vec3 unitAxis(const glm::vec3& column, const glm::vec3& fallback) {
+    const float length = glm::length(column);
+    if (!std::isfinite(length) || !(length > 1e-6f)) return fallback;
+    return column / length;
 }
+
+// Where an entity IS, composed from the LOCAL transforms of it and its ancestors, and not read from the resolved cache.
+//
+// AudioSystem::Update runs before the frame's transform passes (SupersonicApp.cpp: the Audio zone, then the layers, then
+// ResolveWorldTransforms), so the cache is the previous frame's: a pooled source that is placed and switched on in a frame
+// started with the volume of where it was parked, and one that was teleported was a frame behind a camera that is read live.
+// The old code read the entity's own local position, which the tick had already moved. An entity with no parent is that
+// local transform, exactly (its model matrix's last column IS its position, bit for bit); a parented one is the chain
+// composed the way TransformSystem::UpdateWorldTransforms composes it (the same malformed-cycle rule: stop at an ancestor
+// already in the chain), and the chain is capped, so a hierarchy no scene is built with costs a bounded climb per source.
+// An entity that has only a resolved matrix (a listener made of nothing else) has nothing but the cache to read.
+glm::mat4 currentWorldMatrix(const entt::registry& registry, entt::entity entity) {
+    const auto* local = registry.try_get<TransformComponent>(entity);
+    if (!local) return TransformSystem::GetWorldMatrix(registry, entity);
+    if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();
+
+    constexpr size_t kMaxChain = 256;
+    std::vector<entt::entity> chain{entity};
+    for (entt::entity current = entity; chain.size() < kMaxChain;) {
+        const entt::entity parent = registry.get<HierarchyComponent>(current).parent;
+        if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;
+        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;
+        chain.push_back(parent);
+        if (!registry.all_of<HierarchyComponent>(parent)) break;
+        current = parent;
+    }
+    glm::mat4 world(1.0f);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) world = world * registry.get<TransformComponent>(*it).getModelMatrix();
+    return world;
+}
+
+// How long a LOOPING source the voice cap refused (only possible at the 256-voice ceiling, where nothing can be silenced
+// to make room) waits before it asks again.
+constexpr float kRefusedRetrySeconds = 0.25f;
+
+float numberOrZero(float value) { return std::isnan(value) ? 0.0f : value; }
 
 // Fired by EnTT just before the component is removed, so the handle is still
 // readable here. Covers both registry.destroy() and registry.clear().
@@ -31,15 +71,132 @@ void onAudioSourceDestroyed(entt::registry& registry, entt::entity entity) {
     }
 }
 
+// What a positional one-shot is heard as: the defaults of an AudioSourceComponent (inverse rolloff, a reference distance of 1.5, a
+// maximum of 40, fully positional), so a footstep played from a script is heard as a source placed there would be.
+AudioSpatialResult positionalSpatial(const AudioListenerPose& listener, const glm::vec3& position) {
+    static const AudioSourceComponent defaults;
+    return AudioSystem::ComputeSpatial(listener, position, defaults.spatialBlend, defaults.rolloff, defaults.rolloffFactor,
+                                       defaults.referenceDistance, defaults.maxDistance);
+}
+
+// THE ENGINE'S HALF OF THE AUDIO LEDGER (core/AudioLedger.hpp), once per frame: what the simulation asked of audio since the last
+// frame, in the order it asked, becomes calls on the engine, and what the ledger's Reset left behind is stopped. This is
+// presentation: nothing here is hashed or read by a tick, a Play the engine refuses (no device, no file, the voice cap) is still a
+// sound the ledger says is playing, and a voice that ends on the device's clock is forgotten here without the ledger hearing of it.
+void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListenerPose& listener) {
+    AudioLedger* ledger = registry.ctx().find<AudioLedger>();
+    if (!ledger) return;
+    // An Update was handed an engine, whether or not anybody attached it to the registry: commands from now on are for it.
+    ledger->SetEngineAttached(true);
+
+    // Voices of entries a reset dropped.
+    for (const uint32_t voice : ledger->TakeOrphans()) audio.Stop(voice);
+
+    auto& voices = ledger->EngineVoices();
+    for (const AudioLedger::Command& command : ledger->TakeCommands()) {
+        using Kind = AudioLedger::Command::Kind;
+        if (command.kind == Kind::SetGroupVolume) {
+            if (command.flag) {
+                // A Reset's, for an engine it could not reach: the gain the game had comes back.
+                ledger->GiveBackGroup(audio, command.group);
+            } else {
+                // What the game had is noted before the ledger's value goes over it.
+                ledger->HoldGroup(audio, command.group, command.value);
+                audio.SetGroupGain(command.group, command.value, command.seconds);
+            }
+            continue;
+        }
+
+        if (command.kind == Kind::Play) {
+            AudioPlayParams params = command.params;
+            AudioLedger::EngineVoice made;
+            made.volume = std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f);
+            made.pitch = params.pitch;
+            made.pan = params.pan;
+            made.positional = command.positional;
+            made.position = command.position;
+            if (command.positional) {
+                // Heard from where it is, from its first frame; its fades are not (a fade-in would be cancelled by the next frame's
+                // distance, so it is not asked of the engine: the volume is what the listener hears).
+                const AudioSpatialResult spatial = positionalSpatial(listener, command.position);
+                params.volume = std::clamp(made.volume * spatial.gain, 0.0f, 1.0f);
+                params.pan = spatial.pan;
+                params.fadeInSeconds = 0.0f;
+                made.pan = spatial.pan;
+            }
+            const AudioEngine::VoiceId voice = audio.Play(command.path, params);
+            if (voice != AudioEngine::kInvalidVoice) {
+                made.voice = voice;
+                voices[command.handle] = made;
+            }
+            continue;
+        }
+
+        const auto found = voices.find(command.handle);
+        if (found == voices.end()) continue;
+        AudioLedger::EngineVoice& voice = found->second;
+        switch (command.kind) {
+        case Kind::Stop:
+            if (command.seconds > 0.0f) {
+                audio.StopVoiceWithFade(voice.voice, command.seconds);
+                voice.stopping = true;
+            } else {
+                audio.Stop(voice.voice);
+                voices.erase(found);
+            }
+            break;
+        case Kind::SetVolume:
+            voice.volume = command.value;
+            // A positional voice's volume is set every frame below, from this and the distance.
+            if (voice.positional || voice.stopping) break;
+            if (command.seconds > 0.0f) audio.FadeVoice(voice.voice, command.value, command.seconds);
+            else audio.SetVoiceParameters(voice.voice, voice.volume, voice.pitch, voice.pan);
+            break;
+        case Kind::SetPitch:
+            voice.pitch = command.value;
+            if (!voice.positional && !voice.stopping) audio.SetVoiceParameters(voice.voice, voice.volume, voice.pitch, voice.pan);
+            break;
+        case Kind::Pause:
+            if (command.flag) audio.PauseVoice(voice.voice);
+            else audio.ResumeVoice(voice.voice);
+            break;
+        case Kind::Seek:
+            audio.SeekVoice(voice.voice, static_cast<double>(command.value));
+            break;
+        case Kind::Play:
+        case Kind::SetGroupVolume:
+            break;
+        }
+    }
+
+    // Each frame: a voice the device finished is forgotten, and a positional one is heard from where it is now.
+    for (auto it = voices.begin(); it != voices.end();) {
+        AudioLedger::EngineVoice& voice = it->second;
+        if (!audio.IsVoicePlaying(voice.voice)) {
+            it = voices.erase(it);
+            continue;
+        }
+        if (voice.positional && !voice.stopping) {
+            const AudioSpatialResult spatial = positionalSpatial(listener, voice.position);
+            voice.pan = spatial.pan;
+            audio.SetVoiceParameters(voice.voice, std::clamp(voice.volume * spatial.gain, 0.0f, 1.0f), voice.pitch, voice.pan);
+        }
+        ++it;
+    }
+}
+
 } // namespace
 
 void AudioSystem::Attach(entt::registry& registry, AudioEngine& audio) {
     registry.ctx().insert_or_assign<AudioEngine*>(&audio);
     registry.on_destroy<AudioSourceComponent>().connect<&onAudioSourceDestroyed>();
+    if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(true);
 }
 
 void AudioSystem::Detach(entt::registry& registry) {
     registry.on_destroy<AudioSourceComponent>().disconnect<&onAudioSourceDestroyed>();
+    // The ledger's voices went with the engine's, and its queue has nobody to go to.
+    if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(false);
     registry.ctx().erase<AudioEngine*>();
 }
 
@@ -56,6 +213,9 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
 
     // Only now is nothing reading the samples.
     audio.UnloadClip(path);
+    // The length the simulation's ledger learnt from this FILE goes too, even when the engine never held the clip (a script's
+    // ledger voice can have asked for it first): the next ask looks at the file that changed. A length it was told (a clip a game made) stays.
+    AudioClipInfo::ForgetDecoded(path);
 
     size_t interrupted = 0;
     for (auto entity : registry.view<AudioSourceComponent>()) {
@@ -80,6 +240,121 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
     return interrupted;
 }
 
+AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+    AudioListenerPose pose;
+
+    // The first ACTIVE primary listener that has somewhere to be. A listener switched off in the hierarchy does not hear
+    // (core/Activation.hpp), a non-primary one is not the listener, and an entity with the component and no transform has
+    // no position to hear from.
+    const bool anyInactive = Activation::Any(registry);
+    for (const entt::entity entity : registry.view<AudioListenerComponent>()) {
+        const AudioListenerComponent& listener = registry.get<AudioListenerComponent>(entity);
+        if (!listener.isPrimary) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (!registry.all_of<TransformComponent>(entity) && !registry.all_of<WorldTransformComponent>(entity)) continue;
+
+        // Where the listener is now (see currentWorldMatrix: the resolved cache is last frame's), so a source and a listener
+        // made or moved this frame are both where they are.
+        const glm::mat4 world = currentWorldMatrix(registry, entity);
+        pose.position = glm::vec3(world[3]);
+        pose.right = unitAxis(glm::vec3(world[0]), pose.right);
+        pose.forward = -unitAxis(glm::vec3(world[2]), -pose.forward);
+        pose.space = listener.space;
+        return pose;
+    }
+
+    // No listener: the scene's primary camera, with its own position and right axis exactly as the engine always read them.
+    if (const entt::entity camEntity = FindPrimaryCamera(registry); camEntity != entt::null) {
+        const CameraComponent& camera = registry.get<CameraComponent>(camEntity);
+        pose.position = camera.position;
+        pose.right = camera.right;
+        pose.forward = camera.front;
+    }
+    return pose;
+}
+
+AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener, const glm::vec3& sourcePosition, float spatialBlend,
+                                               AudioRolloff rolloff, float rolloffFactor, float referenceDistance, float maxDistance) {
+    const AudioSpatialResult silent{0.0f, 0.0f};
+
+    glm::vec3 toSource = sourcePosition - listener.position;
+    glm::vec3 right = listener.right;
+    switch (listener.space) {
+    case ListenerSpace::Spatial3D:
+        break;
+    case ListenerSpace::PlaneXY:
+        // A 2D game in the XY plane: depth is not distance, and the listener's right axis is the part of it that lies in
+        // the plane (an axis that points across the plane has none, and is the default axis).
+        toSource.z = 0.0f;
+        right = unitAxis(glm::vec3(right.x, right.y, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        break;
+    case ListenerSpace::PlaneXZ:
+        toSource.y = 0.0f;
+        right = unitAxis(glm::vec3(right.x, 0.0f, right.z), glm::vec3(1.0f, 0.0f, 0.0f));
+        break;
+    }
+
+    // A source that is not anywhere (a NaN, an infinity) is not heard, and is never a NaN handed to a voice.
+    const float distance = glm::length(toSource);
+    if (!std::isfinite(distance)) return silent;
+
+    float reference = std::max(numberOr(referenceDistance, 0.0f), 1e-4f);
+    const float maximum = numberOr(maxDistance, 0.0f);
+    const float factor = std::max(numberOr(rolloffFactor, 1.0f), 0.0f);
+    // maxDistance is where the sound is silent. The Inspector lets the reference distance go past it (the two sliders are
+    // independent), which left full volume out to the reference and then a step to 0: the click the tail band is there to
+    // remove, and a source heard beyond its own maximum. A reference at or past a maximum that exists is read as 0.9 of it, so
+    // the fall happens inside the range the author gave. (A maximum of 0, or a NaN, has no range at all: silence beyond the
+    // reference distance, as it always was.)
+    if (maximum > 0.0f && reference >= maximum) reference = 0.9f * maximum;
+
+    // What each model says at this distance, between the reference distance (full volume) and maxDistance (silent).
+    float attenuation = 1.0f;
+    if (distance > reference) {
+        if (distance >= maximum) {
+            attenuation = 0.0f;
+        } else {
+            // maximum > distance > reference here, so every division below is by a positive number.
+            switch (rolloff) {
+            case AudioRolloff::Inverse:
+                attenuation = reference / (reference + factor * (distance - reference));
+                break;
+            case AudioRolloff::Linear:
+                attenuation = 1.0f - factor * (distance - reference) / (maximum - reference);
+                break;
+            case AudioRolloff::Logarithmic:
+                attenuation = 1.0f - std::log(1.0f + factor * (distance - reference) / reference) / std::log(maximum / reference);
+                break;
+            case AudioRolloff::None:
+                break;
+            }
+            // THE TAIL BAND. Inverse distance is still 0.0375 a hair inside maxDistance and then exactly 0 at it, which is
+            // a click as a source walks out of range; so for the last tenth (or from the reference distance, if that is
+            // later) every model also falls on a straight line to 0 at maxDistance.
+            const float fadeStart = std::max(reference, 0.9f * maximum);
+            if (distance > fadeStart) attenuation *= (maximum - distance) / (maximum - fadeStart);
+            // An infinite factor and an infinite maximum divide infinity by infinity; the std::clamp of a NaN is a NaN. A
+            // curve that is not a number is a sound that has fallen away entirely, never a NaN handed to a voice.
+            attenuation = std::isfinite(attenuation) ? std::clamp(attenuation, 0.0f, 1.0f) : 0.0f;
+        }
+    }
+
+    // The blend: 0 is the source as authored (unattenuated, centred), 1 is fully positional. A blend that is not a number is
+    // positional, which is what a source authored before the field existed is.
+    const float blend = std::clamp(numberOr(spatialBlend, 1.0f), 0.0f, 1.0f);
+
+    // Pan from the component of the direction to the source along the listener's right axis, so turning the listener moves
+    // the sound between speakers.
+    float pan = 0.0f;
+    if (distance > 0.0001f) pan = glm::dot(toSource / distance, right);
+    if (!std::isfinite(pan)) pan = 0.0f;
+
+    AudioSpatialResult result;
+    result.gain = std::clamp(1.0f - blend + blend * attenuation, 0.0f, 1.0f);
+    result.pan = std::clamp(pan * blend, -1.0f, 1.0f);
+    return result;
+}
+
 bool AudioSystem::ShouldSound(const entt::registry& registry, entt::entity entity, const AudioSourceComponent& source,
                               bool anyInactive) {
     if (!source.isPlaying) return false;
@@ -87,29 +362,17 @@ bool AudioSystem::ShouldSound(const entt::registry& registry, entt::entity entit
 }
 
 void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float deltaTime) {
-    (void)deltaTime;
+    // A headless engine has no device to pull frames from it, so the frame's delta is how much sound goes by: the
+    // voices of the last frame are rendered before this frame touches them, as a device's thread would have done
+    // while the frame was being made (AudioEngine::PumpHeadlessFor carries the fraction of a frame).
+    if (audio.AutoPumps()) audio.PumpHeadlessFor(static_cast<double>(deltaTime));
 
-    // Listener: the active camera. It carries a TransformComponent now, which
-    // is why this query used to match nothing at all.
-    glm::vec3 listenerPos(0.0f);
-    glm::vec3 listenerRight(1.0f, 0.0f, 0.0f);
-    glm::vec3 listenerForward(0.0f, 0.0f, -1.0f);
-
-    // The first ACTIVE camera: a camera that is switched off does not hear (core/Activation.hpp). It is not the primary
-    // camera today and that stays the audio card's question.
-    if (const auto camEntity = FirstActiveEntityOf(registry, registry.view<CameraComponent>());
-        camEntity != entt::null) {
-        const auto& camera = registry.get<CameraComponent>(camEntity);
-        listenerPos = camera.position;
-        listenerRight = camera.right;
-        listenerForward = camera.front;
-    }
-    (void)listenerForward; // reserved for cone attenuation / doppler
+    // Where the sources are heard from: the primary AudioListener, else the primary camera (FindListener).
+    const AudioListenerPose listener = FindListener(registry);
 
     const bool anyInactive = Activation::Any(registry);
 
     for (auto entity : registry.view<TransformComponent, AudioSourceComponent>()) {
-        const auto& transform = registry.get<TransformComponent>(entity);
         auto& source = registry.get<AudioSourceComponent>(entity);
 
         // AUDIO IS A REACTION, NOT A SKIP: a source on a switched-off entity is treated as not playing, so the branch
@@ -120,58 +383,96 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
                 audio.Stop(source.voice);
                 source.voice = AudioEngine::kInvalidVoice;
             }
+            // Switched off (or told not to play) and on again, a source that had played through plays again.
+            source.finishedFile.clear();
+            source.retryAfter = 0.0f;
             continue;
         }
 
-        // Start, restart a finished non-looping voice, or replace one that is
-        // reading the wrong file.
+        // A refused looping source counts its wait down on the frame's delta, whatever else this frame does with it.
+        if (source.retryAfter > 0.0f) source.retryAfter = std::max(0.0f, source.retryAfter - std::max(0.0f, numberOrZero(deltaTime)));
+
+        // A NON-LOOPING SOURCE PLAYS ONCE. Its voice is over when it has rendered its last frame, and also when the voice
+        // cap took its place (which reads the same: there is nothing left to hear). It used to restart for ever, because a
+        // finished voice made `needsVoice` true on the next frame.
+        if (!source.loop && source.voice != AudioEngine::kInvalidVoice && !audio.IsVoicePlaying(source.voice)) {
+            // The file the voice READ, if the engine still knows (it forgets a voice the cap took, and a reaped one), so a
+            // soundFile changed on the very frame the voice ended is not mistaken for the file that played.
+            const std::string& read = audio.PathOf(source.voice);
+            source.finishedFile = read.empty() ? source.soundFile : read;
+            audio.Stop(source.voice);
+            source.voice = AudioEngine::kInvalidVoice;
+        }
+        if (source.loop || source.finishedFile != source.soundFile) source.finishedFile.clear();
+        if (!source.loop && !source.finishedFile.empty()) continue;   // played through, and the file is still the one it played
+
+        // Start, or replace a voice that is reading the wrong file.
         //
-        // That last case used to be missing, and it was invisible in the only
-        // way that matters: this function STARTS a voice and then never looks
-        // at soundFile again, so changing the file on a LOOPING source did
-        // nothing at all - not an error, not a fallback, just the old sound
-        // continuing - until somebody toggled Playing off and on. A non-looping
-        // source hid it, because the voice ends and the next one reads the new
-        // name.
+        // That last case used to be missing, and it was invisible in the only way that matters: this function STARTS a
+        // voice and then never looks at soundFile again, so changing the file on a LOOPING source did nothing at all - not
+        // an error, not a fallback, just the old sound continuing - until somebody toggled Playing off and on. A
+        // non-looping source hid it, because the voice ends and the next one reads the new name.
         //
-        // Asked of the ENGINE, which records what each voice is reading,
-        // rather than of the component, which only records what it asks for.
+        // Asked of the ENGINE, which records what each voice is reading, rather than of the component, which only records
+        // what it asks for.
         const bool needsVoice = source.voice == AudioEngine::kInvalidVoice ||
-                                (!source.loop && !audio.IsVoicePlaying(source.voice)) ||
                                 audio.PathOf(source.voice) != source.soundFile;
+
+        // From where the source IS in the world, not from its local position (a source under a moved parent is heard there) and
+        // not from where the last transform pass left it (a source moved this frame is heard there this frame).
+        const glm::vec3 sourcePosition = glm::vec3(currentWorldMatrix(registry, entity)[3]);
+        const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
+                                                          source.referenceDistance, source.maxDistance);
+        const float volume = std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);
+        const float pan = spatial.pan;
+
         if (needsVoice) {
             if (source.voice != AudioEngine::kInvalidVoice) {
                 audio.Stop(source.voice);
                 source.voice = AudioEngine::kInvalidVoice;
             }
-            if (!source.failedToLoad) {
-                source.voice = audio.Play(source.soundFile, source.loop, 0.0f, source.pitch);
-                if (source.voice == AudioEngine::kInvalidVoice) {
-                    // Remember the failure so a missing file is not retried
-                    // every single frame.
+            // A looping source the cap refused is waiting out its quarter second.
+            if (source.failedToLoad || source.retryAfter > 0.0f) continue;
+
+            AudioPlayParams params;
+            params.loop = source.loop;
+            params.volume = volume;
+            params.pitch = source.pitch;
+            params.pan = pan;
+            const uint8_t group = audio.GroupByName(source.group);
+            params.group = group == AudioGroups::Invalid ? AudioGroups::Sfx : group;
+            params.priority = source.priority;
+            AudioPlayStatus status = AudioPlayStatus::Started;
+            source.voice = audio.Play(source.soundFile, params, &status);
+            if (source.voice == AudioEngine::kInvalidVoice) {
+                switch (status) {
+                case AudioPlayStatus::Refused:
+                    // The cap is full, which is true for a moment and says nothing about the file. A loop tries again soon;
+                    // a one-shot that could not be made room for is over, as one the cap took the place of is.
+                    if (source.loop) source.retryAfter = kRefusedRetrySeconds;
+                    else source.finishedFile = source.soundFile;
+                    break;
+                default:
+                    // No device, or a file that is missing or will not decode: remember it so it is not retried every
+                    // single frame (ReloadClip and the inspector's Retry clear it).
                     source.failedToLoad = true;
-                    continue;
+                    break;
                 }
-            } else {
                 continue;
             }
+            // The voice has this frame's volume and pan from its first frame; there is nothing more to set.
+            continue;
         }
 
-        const glm::vec3 toSource = transform.position - listenerPos;
-        const float distance = glm::length(toSource);
-
-        const float attenuation = attenuationFor(distance, source.referenceDistance, source.maxDistance);
-        const float volume = std::clamp(source.volume * attenuation, 0.0f, 1.0f);
-
-        // Pan from the component of the source direction along the listener's
-        // right vector, so turning the camera moves the sound between speakers.
-        float pan = 0.0f;
-        if (distance > 0.0001f) {
-            pan = glm::dot(toSource / distance, listenerRight);
-        }
-
+        // The loop flag, group and priority are fixed when a voice starts, and a component can be edited while it plays: the
+        // voice is told every frame, and the engine passes it on only when one of the three has changed.
+        const uint8_t group = audio.GroupByName(source.group);
+        audio.SetVoiceMode(source.voice, source.loop, group == AudioGroups::Invalid ? AudioGroups::Sfx : group, source.priority);
         audio.SetVoiceParameters(source.voice, volume, source.pitch, pan);
     }
+
+    // What the simulation asked of audio through the ledger, as engine calls (a no-op for a registry with no ledger).
+    driveLedger(registry, audio, listener);
 
     // AFTER the component pass, and this is the engine's only per-frame audio
     // housekeeping, so it is the only place a fire-and-forget voice can be

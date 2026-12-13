@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..7c72c7a 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -944,7 +944,7 @@ bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
+ // ---- THE TRANSPORT (S11) ----
+ // The mixer ignores an id it does not hold (stopped, reaped, finished and reaped, taken by the cap), so these are straight calls.
+ void AudioEngine::PauseVoice(VoiceId voice) {
+-    if (m_available) m_mixer->Pause(voice);
++    if (m_available) m_mixer->Resume(voice);
+ }
+ 
+ void AudioEngine::ResumeVoice(VoiceId voice) {

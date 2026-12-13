@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..dd3eca7 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -964,7 +964,6 @@ void AudioEngine::SetVoiceLoop(VoiceId voice, bool loop) {
+     m_mixer->SetLoop(voice, loop);
+     // What the voice was last told, so that SetVoiceMode compares the component's flag with the mixer's.
+     const auto it = m_voicePaths.find(voice);
+-    if (it != m_voicePaths.end()) it->second.loop = loop;
+ }
+ 
+ void AudioEngine::SetVoiceLoopPoints(VoiceId voice, double startSeconds, double endSeconds) {

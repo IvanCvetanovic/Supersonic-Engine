@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..9fa3e31 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -97,7 +97,6 @@ void AudioLedger::Reset(entt::registry& registry) {
+ }
+ 
+ void AudioLedger::HoldGroup(AudioEngine& engine, uint8_t group, float applied) {
+-    if (group >= AudioGroups::kSlots) return;
+     GroupHold& hold = m_groupHold[group];
+     if (!hold.held) {
+         hold.held = true;

@@ -393,11 +393,12 @@ target_include_directories(SupersonicCore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imguizmo
 )
 
-# dr_mp3, which decodes MP3 wherever Media Foundation is not. PRIVATE, unlike the
-# paths above: only Mp3Decode.cpp and DrMp3Implementation.cpp include it, and no
+# dr_mp3, which decodes MP3 wherever Media Foundation is not, and dr_flac, which decodes
+# FLAC everywhere (S11). PRIVATE, unlike the paths above: only Mp3Decode.cpp,
+# DrMp3Implementation.cpp, FlacDecode.cpp and DrFlacImplementation.cpp include them, and no
 # public header does, so a consumer of SupersonicCore has no use for the path
-# (and a game that wants its own copy of dr_mp3 is not handed this one's include
-# path). That is all PRIVATE keeps apart: the drmp3_* symbols themselves are in
+# (and a game that wants its own copy of dr_mp3 or dr_flac is not handed this one's include
+# path). That is all PRIVATE keeps apart: the drmp3_* and drflac_* symbols themselves are in
 # SupersonicCore, and a second definition linked after its archive collides
 # (ARCHITECTURE.md, in the audio section, lists the link shapes that do and do not).
 target_include_directories(SupersonicCore PRIVATE
@@ -452,6 +453,9 @@ set(VENDORED_SOURCES
     # reached from AudioClip::LoadMp3). The same arrangement: the decoder includes
     # only the declarations.
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core/DrMp3Implementation.cpp
+    # dr_flac, which decodes FLAC on every platform (FlacDecode.cpp, reached from AudioClip::LoadFlac, S11). The same
+    # arrangement again.
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/DrFlacImplementation.cpp
     # stb_image, which decodes every texture. Its implementation used to be defined in
     # TextureRegistry.cpp, so its warnings were the engine's.
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core/StbImageImplementation.cpp
@@ -472,6 +476,16 @@ else()
         target_compile_options(SupersonicEngine PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     set_source_files_properties(${VENDORED_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+    # dr_flac adds signed integers that a damaged stream makes overflow (dr_flac.h: the
+    # unencoded-residual decoder, line 4824 of the vendored copy, and the 32-bit prediction
+    # above it; "signed integer overflow" under UBSan on a bit-flipped file, found by S11's
+    # damage fuzz). Upstream marks both with clang's no_sanitize("signed-integer-overflow")
+    # and with nothing for GCC, so upstream itself regards the wrap as acceptable and the
+    # samples a damaged frame yields are junk either way. -fwrapv gives GCC the same
+    # defined answer without touching the vendored file; MSVC has no such check.
+    # APPEND, because the call above REPLACES the property.
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/core/DrFlacImplementation.cpp
+                 APPEND PROPERTY COMPILE_OPTIONS -fwrapv)
 endif()
 
 if (SUPERSONIC_WERROR)

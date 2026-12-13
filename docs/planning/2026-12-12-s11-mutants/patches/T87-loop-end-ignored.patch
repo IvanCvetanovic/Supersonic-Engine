@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..7ed8588 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -765,7 +765,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+         progressed = true;
+ 
+         // Where this voice ends: its loop's end, or the clip's. With the loop at its default they are the same number.
+-        if (voice.cursor >= (voice.loop ? voice.loopEnd : sourceEnd)) {
++        if (voice.cursor >= sourceEnd) {
+             // Only a loop gets here, or a loop that was turned off after it rendered its last frame: a
+             // one-shot is marked finished below, in the frame that carries it past the end.
+             if (!voice.loop) {

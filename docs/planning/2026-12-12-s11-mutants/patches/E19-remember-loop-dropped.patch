@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..5e9834b 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1069,7 +1069,7 @@ void rememberLength(const std::string& name, const AudioClip& clip) {
+     info.frames = clip.frames();
+     info.sampleRate = clip.sampleRate;
+     info.channels = clip.channels;
+-    if (clip.hasLoopPoints()) {
++    if (false) {
+         info.loopStart = clip.loopStartFrame;
+         info.loopEnd = clip.loopEndFrame;
+     }

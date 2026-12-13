@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..a6d0822 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -176,7 +176,6 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+         entry.fadeTo = volume;
+         entry.fadeLength = fadeIn;
+         entry.fadePos = 0.0;
+-        entry.volume = 0.0f;
+     }
+ 
+     m_entries.push_back(entry);

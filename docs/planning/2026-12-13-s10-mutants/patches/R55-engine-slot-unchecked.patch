@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..41513cd 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -927,7 +927,7 @@ void AudioEngine::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t
+     if (it == m_voicePaths.end()) return;
+     VoiceRecord& record = it->second;
+     // A slot that does not exist is not a request to move: the voice stays where it is, as the mixer does.
+-    const uint8_t newGroup = group < AudioGroups::kSlots ? group : record.group;
++    const uint8_t newGroup = group;
+     if (record.loop == loop && record.group == newGroup && record.priority == priority) return;
+     m_mixer->SetVoiceMode(voice, loop, newGroup, priority);
+     record.loop = loop;

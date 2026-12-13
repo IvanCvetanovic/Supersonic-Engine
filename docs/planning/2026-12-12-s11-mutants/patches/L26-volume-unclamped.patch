@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..c75292b 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -160,7 +160,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+     entry.positional = positional;
+     entry.position = position;
+ 
+-    const float volume = std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f);
++    const float volume = numberOr(params.volume, 0.0f);
+     entry.volume = volume;
+     entry.delayLeft = clampSeconds(params.startDelaySeconds);
+ 

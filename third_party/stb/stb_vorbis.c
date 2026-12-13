@@ -3650,6 +3650,9 @@ static int start_decoder(vorb *f)
    if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
    //file vendor
    len = get32_packet(f);
+   // SUPERSONIC PATCH (S11 review, finding 23): a length that is negative, or so large that len+1 and the allocator's rounding overflow an int, is the file's
+   // damage; with a caller-supplied buffer a negative size moved the allocator's offset backwards and the terminator below was written before the buffer.
+   if (len < 0 || len > 0x7ffffff0)                 return error(f, VORBIS_invalid_setup);
    f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
    if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
    for(i=0; i < len; ++i) {
@@ -3661,12 +3664,22 @@ static int start_decoder(vorb *f)
    f->comment_list = NULL;
    if (f->comment_list_length > 0)
    {
-      f->comment_list = (char**) setup_malloc(f, sizeof(char*) * (f->comment_list_length));
+      // SUPERSONIC PATCH (S11 review, finding 23): vorbis_deinit walks comment_list_length entries and frees each. Where the list could not be allocated
+      // (the size below wraps the 32-bit size setup_malloc takes, or the memory is not there) the count stayed and the list was NULL, and the walk
+      // dereferenced it: a segmentation fault on a damaged file. The count now says only what is allocated and given a value (NULL) before the
+      // loop below can stop early at a comment that cannot be allocated, which left the entries after it as whatever the allocator had last held.
+      int wanted = f->comment_list_length;
+      f->comment_list_length = 0;
+      if (wanted > (1 << 20))                       return error(f, VORBIS_invalid_setup);   // no file has a million comments, and 8 bytes each is the most we allocate
+      f->comment_list = (char**) setup_malloc(f, (int) sizeof(char*) * wanted);
       if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);
+      for (i=0; i < wanted; ++i) f->comment_list[i] = NULL;
+      f->comment_list_length = wanted;
    }
 
    for(i=0; i < f->comment_list_length; ++i) {
       len = get32_packet(f);
+      if (len < 0 || len > 0x7ffffff0)              return error(f, VORBIS_invalid_setup);   // SUPERSONIC PATCH (S11 review, finding 23), as for the vendor string
       f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
       if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
 

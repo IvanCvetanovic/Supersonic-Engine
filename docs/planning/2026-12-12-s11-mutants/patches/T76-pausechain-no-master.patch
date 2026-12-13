@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..2fb8e32 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -714,7 +714,7 @@ float AudioMixer::pauseChainAt(uint8_t group, uint32_t p) const {
+     const float masterGain = master.at(master.pos + p);
+     if (group == AudioGroups::Master) return masterGain;
+     const Ramp& own = m_groupPause[group];
+-    return own.at(own.pos + p) * masterGain;
++    return own.at(own.pos + p);
+ }
+ 
+ bool AudioMixer::groupFrozenAt(uint8_t group, uint32_t p) const {

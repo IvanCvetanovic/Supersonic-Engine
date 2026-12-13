@@ -1,0 +1,15 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..9ab5341 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -165,10 +165,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+     // Each frame: a voice the device finished is forgotten, and a positional one is heard from where it is now.
+     for (auto it = voices.begin(); it != voices.end();) {
+         AudioLedger::EngineVoice& voice = it->second;
+-        if (!audio.IsVoicePlaying(voice.voice)) {
+-            it = voices.erase(it);
+-            continue;
+-        }
+         if (voice.positional && !voice.stopping) {
+             const AudioSpatialResult spatial = positionalSpatial(listener, voice.position);
+             voice.pan = spatial.pan;

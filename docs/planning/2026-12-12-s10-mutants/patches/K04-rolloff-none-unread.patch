@@ -1,0 +1,12 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..f49f6a6 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -159,7 +159,6 @@ AudioRolloff readRolloff(const Json::Value& value) {
+     const std::string word = value.AsString("inverse");
+     if (word == "linear") return AudioRolloff::Linear;
+     if (word == "logarithmic") return AudioRolloff::Logarithmic;
+-    if (word == "none") return AudioRolloff::None;
+     return AudioRolloff::Inverse;
+ }
+ 

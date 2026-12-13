@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..eafccd9 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -92,7 +92,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+     const uint32_t channels = flac->channels;
+     const uint32_t rate = flac->sampleRate;
+     // The same channel limit LoadWav, LoadOgg and DecodeMp3 state, and for the same reason: the mixer reads one or two.
+-    if (channels == 0 || channels > 2) {
++    if (channels == 0) {
+         reason = "has unsupported channel count " + std::to_string(channels);
+         return false;
+     }

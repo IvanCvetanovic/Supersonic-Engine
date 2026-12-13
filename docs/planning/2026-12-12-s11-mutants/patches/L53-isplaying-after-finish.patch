@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..c5f797c 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -312,7 +312,7 @@ void AudioLedger::SetGroupVolume(uint8_t group, float volume, float fadeSeconds)
+ 
+ bool AudioLedger::IsPlaying(AudioHandle handle) const {
+     const Entry* entry = find(handle);
+-    return entry && !entry->finished;
++    return entry != nullptr;
+ }
+ 
+ bool AudioLedger::WasFinished(AudioHandle handle) const {

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.hpp b/src/core/AudioLedger.hpp
+index a36fe0a..997e932 100644
+--- a/src/core/AudioLedger.hpp
++++ b/src/core/AudioLedger.hpp
+@@ -158,6 +158,7 @@ public:
+         uint8_t group{AudioGroups::Sfx};
+         bool positional{false};
+         glm::vec3 position{0.0f};
++        double extraNotFolded{0.0};
+         bool finished{false};        // finished in the last Tick: WasFinished, until the next Tick retires it
+     };
+     std::vector<Entry>& Entries() { return m_entries; }

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..fbdf6c1 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -167,6 +167,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+                 attenuation = 1.0f - std::log(1.0f + factor * (distance - reference) / reference) / std::log(maximum / reference);
+                 break;
+             case AudioRolloff::None:
++                attenuation = 0.5f;
+                 break;
+             }
+             // THE TAIL BAND. Inverse distance is still 0.0375 a hair inside maxDistance and then exactly 0 at it, which is

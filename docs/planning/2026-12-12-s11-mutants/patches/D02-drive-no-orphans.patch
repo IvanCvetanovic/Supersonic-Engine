@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..2686fd2 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -90,7 +90,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+     ledger->SetEngineAttached(true);
+ 
+     // Voices of entries a reset dropped.
+-    for (const uint32_t voice : ledger->TakeOrphans()) audio.Stop(voice);
+ 
+     auto& voices = ledger->EngineVoices();
+     for (const AudioLedger::Command& command : ledger->TakeCommands()) {

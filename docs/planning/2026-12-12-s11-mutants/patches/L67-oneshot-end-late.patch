@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..12e3f64 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -380,7 +380,7 @@ void AudioLedger::Advance(float tickSeconds) {
+                 ++wraps;
+             }
+             if (e.elapsed >= e.loopEnd) e.elapsed = e.loopStart;
+-        } else if (e.elapsed >= static_cast<double>(e.frames)) {
++        } else if (e.elapsed > static_cast<double>(e.frames)) {
+             e.finished = true;
+         }
+     }

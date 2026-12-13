@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..d9caaf0 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -291,7 +291,6 @@ AudioStats AudioMixer::Stats() const {
+     AudioStats stats;
+     for (const Voice& voice : m_voices) {
+         if (voice.dying) {
+-            ++stats.fading;
+             continue;
+         }
+         if (voice.finished) continue;

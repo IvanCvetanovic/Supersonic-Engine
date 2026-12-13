@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..823ddbe 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -920,7 +920,8 @@ void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, f
+ }
+ 
+ void AudioEngine::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority) {
+-    if (!m_available) return;
++    (void)voice; (void)loop; (void)group; (void)priority;
++    if (m_available) return;
+     // A voice the engine does not hold (stopped, reaped, taken by the cap, or never started) is nothing to edit; the
+     // mixer would say the same, but this is also where "nothing changed" is known without taking its lock.
+     const auto it = m_voicePaths.find(voice);

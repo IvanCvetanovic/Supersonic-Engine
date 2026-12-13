@@ -1,0 +1,13 @@
+diff --git a/tests/test_audio.cpp b/tests/test_audio.cpp
+index 0463779..024096d 100644
+--- a/tests/test_audio.cpp
++++ b/tests/test_audio.cpp
+@@ -3341,7 +3341,7 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
+         std::fprintf(out, "\n");
+     }
+ 
+-    std::fprintf(out, "\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
++    std::printf("\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
+                 files.size(), decoded, failures, totalSeconds, totalMs, largestName.c_str(),
+                 static_cast<double>(largestBytes) / (1024.0 * 1024.0));
+     if constexpr (kDecodedByMediaFoundation) {

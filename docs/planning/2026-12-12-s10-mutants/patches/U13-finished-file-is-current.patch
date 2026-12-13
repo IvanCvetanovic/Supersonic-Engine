@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..0992b34 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -238,7 +238,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+             // The file the voice READ, if the engine still knows (it forgets a voice the cap took, and a reaped one), so a
+             // soundFile changed on the very frame the voice ended is not mistaken for the file that played.
+             const std::string& read = audio.PathOf(source.voice);
+-            source.finishedFile = read.empty() ? source.soundFile : read;
++            source.finishedFile = source.soundFile; (void)read;
+             audio.Stop(source.voice);
+             source.voice = AudioEngine::kInvalidVoice;
+         }

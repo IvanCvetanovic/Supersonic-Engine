@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..c39eb06 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -385,7 +385,7 @@ bool FromVorbisTags(const std::vector<std::string>& comments, uint64_t frames, u
+     uint64_t last = frames;   // no length: to the end of the clip
+     if (sawLength) {
+         // A length that is not a number is not "to the end": whoever wrote it meant a loop that is not the clip's tail.
+-        if (!lengthOk || length == 0 || first > UINT64_MAX - length) return false;
++        if (!lengthOk || first > UINT64_MAX - length) return false;
+         last = first + length;
+     }
+     if (!IsUsable(first, last, frames)) return false;

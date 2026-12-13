@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..f08e76a 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -213,7 +213,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+ 
+     // Where in the clip it starts: the offset in the clip's own seconds, clamped into [0, the clip's length]. A clip with no length starts where
+     // it ends, at 0, and the product is not formed for it: an infinite offset times a rate of 0 is a NaN.
+-    if (info.frames > 0) {
++    if (true) {
+         const double offset = clampSeconds(params.startOffsetSeconds) * static_cast<double>(info.sampleRate);
+         entry.elapsed = std::min(offset, static_cast<double>(info.frames));
+     }

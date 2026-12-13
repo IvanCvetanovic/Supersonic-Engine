@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..05f3497 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -611,7 +611,7 @@ void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape sh
+     const uint64_t frames = outputFramesOf(static_cast<double>(seconds), m_outputSampleRate);
+     // A fade that is already heading there, by the same shape, is left running: a call a script repeats every frame would
+     // otherwise restart it every frame and it would never arrive.
+-    if (frames > 0 && v->fade.active && !v->fade.stopAtEnd && v->fade.to == target && v->fade.shape == shape) return;
++    if (frames > 0 && v->fade.active && !v->fade.stopAtEnd && v->fade.to == target) return;
+     if (frames == 0) {
+         // A fade with no time is a step, and says it is done.
+         v->fade.active = false;

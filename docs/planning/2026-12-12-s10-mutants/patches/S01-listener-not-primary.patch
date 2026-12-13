@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..20a266e 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -96,7 +96,6 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+     const bool anyInactive = Activation::Any(registry);
+     for (const entt::entity entity : registry.view<AudioListenerComponent>()) {
+         const AudioListenerComponent& listener = registry.get<AudioListenerComponent>(entity);
+-        if (!listener.isPrimary) continue;
+         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+         if (!registry.all_of<TransformComponent>(entity) && !registry.all_of<WorldTransformComponent>(entity)) continue;
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..31dacfb 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -808,7 +808,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+             voice.right.advance(1);
+             voice.cap.advance(1);
+             voice.swap.advance(1);
+-            voice.pause.advance(1);
+         }
+ 
+         voice.cursor += voice.step;

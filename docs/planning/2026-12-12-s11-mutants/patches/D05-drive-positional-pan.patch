@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..59be8ec 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -113,7 +113,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+                 // distance, so it is not asked of the engine: the volume is what the listener hears).
+                 const AudioSpatialResult spatial = positionalSpatial(listener, command.position);
+                 params.volume = std::clamp(made.volume * spatial.gain, 0.0f, 1.0f);
+-                params.pan = spatial.pan;
+                 params.fadeInSeconds = 0.0f;
+                 made.pan = spatial.pan;
+             }

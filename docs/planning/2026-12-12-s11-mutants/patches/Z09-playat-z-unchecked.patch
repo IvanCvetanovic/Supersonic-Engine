@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..1dedabf 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1307,7 +1307,7 @@ unsigned int scriptAudioPlay(void* opaque, const char* path, float volume, float
+ unsigned int scriptAudioPlayAt(void* opaque, const char* path, const float position[3], float volume, float pitch, int group) {
+     std::string name;
+     if (opaque == nullptr || position == nullptr || !audioPathOf(path, name)) return 0;
+-    if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2])) return 0;
++    if (!std::isfinite(position[0]) || !std::isfinite(position[1])) return 0;
+     AudioPlayParams params;
+     params.volume = volume;
+     params.pitch = pitch;

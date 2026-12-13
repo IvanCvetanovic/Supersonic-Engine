@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..9116981 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -328,7 +328,7 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
+ 
+     const float targetVolume = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
+     const float targetPan = std::clamp(numberOr(pan, 0.0f), -1.0f, 1.0f);
+-    if (!v->mixed) {
++    if (false && !v->mixed) {
+         // Nothing has been heard of this voice yet, so there is no value to move from.
+         v->volume.setNow(targetVolume);
+         v->left.setNow(leftSideOf(targetPan));

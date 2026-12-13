@@ -155,6 +155,13 @@ add_engine_test(test_character)
 # WORKING_DIRECTORY: it loads assets/scenes/PlatformerDemo.scene, which resolves against the repository root.
 set_tests_properties(test_character PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_audio)
+# The audio engine's voice core, listener and spatial model (S10), on a HEADLESS engine: a mixer with no device, pumped by hand.
+add_engine_test(test_audiospatial)
+# The audio transport (S11): pause, seek, loop points, sample-accurate fades and scheduled starts, voice events, on a mixer with no device. Grows with the engine API, the ledger and the script block.
+add_engine_test(test_audiotransport)
+# WORKING_DIRECTORY: the host case runs a headless SimulationHost over assets/scenes/MainScene.scene, and the format cases read
+# files beside the sources, which resolve against the repository root.
+set_tests_properties(test_audiotransport PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_scripts)
 set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
 # THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (S2): test_scripts loads GameScripts, in place, and runs its PlatformerCharacter script over a floor and a character. No other suite loaded
@@ -177,8 +184,8 @@ add_engine_test(test_prefabtree)
 # the interpolation rule that makes pooling safe, and what physics, scripts, flipbooks, particles, lights, the camera, audio,
 # navigation, the UI and the slot gathers do with an inactive entity: the same as if it were deleted.
 add_engine_test(test_activation)
-# SKIP_RETURN_CODE 77: the audio leg needs a voice to start, and a machine with no audio device cannot start one, so it says NOT CHECKED (tests/TestHarness.hpp
-# notChecked) and the suite ends Skipped with everything else passed; the decision that leg observes (AudioSystem::ShouldSound) is held without a device.
+# SKIP_RETURN_CODE 77: kept for a leg that cannot run (tests/TestHarness.hpp notChecked). Its audio leg runs on a HEADLESS engine since S10 (a mixer with no
+# device), so it no longer says NOT CHECKED where there is no sound card; the decision that leg observes (AudioSystem::ShouldSound) is held without any engine.
 set_tests_properties(test_activation PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
@@ -270,6 +277,24 @@ if (SUPERSONIC_WERROR)
         target_compile_options(collider_tool_host PRIVATE /WX)
     else()
         target_compile_options(collider_tool_host PRIVATE -Werror)
+    endif()
+endif()
+
+# NOT a suite: a listening pass for the voice transport of S11 (pause, resume, seek, two fades, loop points, a stop with a fade) on a real output device, with a
+# line printed for every action. A suite holds the numbers and cannot hear a click; `--headless` runs the same sequence on the engine's own mixer with no waiting, so
+# the cloud could run it (and heard nothing). Run by the person at the keyboard (docs/planning/2026-12-12-s11-local-handoff.md, step 6).
+add_executable(audio_listen_host audio_listen_host.cpp)
+target_link_libraries(audio_listen_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(audio_listen_host PRIVATE /W4)
+else()
+    target_compile_options(audio_listen_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(audio_listen_host PRIVATE /WX)
+    else()
+        target_compile_options(audio_listen_host PRIVATE -Werror)
     endif()
 endif()
 

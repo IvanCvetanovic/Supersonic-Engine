@@ -1,7 +1,7 @@
 // Regression tests for the software mixer.
 //
-// The mixer is what makes audio possible off Windows: XAudio2 sums voices
-// itself, ALSA and CoreAudio hand you one stream and expect the summing to have
+// The mixer is where every voice lives, on every platform (S10): XAudio2, ALSA,
+// AAudio and CoreAudio hand you one stream and expect the summing to have
 // already happened. It has no platform header in it, so all of it is testable
 // without an output device - which is the whole reason it is a separate class
 // rather than code inside each backend.
@@ -9,10 +9,16 @@
 #include "TestHarness.hpp"
 #include "core/AudioMixer.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <limits>
+#include <memory>
+#include <thread>
 #include <vector>
 
 using namespace Supersonic;
@@ -56,6 +62,129 @@ float peak(const std::vector<float>& buffer) {
     float highest = 0.0f;
     for (const float v : buffer) highest = std::max(highest, std::abs(v));
     return highest;
+}
+
+// ---- The voice core (S10) ---------------------------------------------------------------------------------
+//
+// Every expectation below is computed by code in THIS file from the numbers the test chose, never by asking the
+// mixer what it would do.
+
+// A 16-bit clip whose frames all differ from their neighbours (a saw of large integers), so that a cursor that is a
+// single frame out, or a channel that is swapped, is a different number.
+AudioClip sawClip16(size_t frames, uint16_t channels = 1, uint32_t rate = 48000) {
+    AudioClip clip;
+    clip.channels = channels;
+    clip.sampleRate = rate;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * channels * sizeof(int16_t));
+    for (size_t i = 0; i < frames * channels; ++i) {
+        const auto v = static_cast<int16_t>((static_cast<int>(i * 37u % 2001u) - 1000) * 30);
+        std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &v, sizeof(v));
+    }
+    return clip;
+}
+
+// A clip of one integer level, so that a gain is read straight off the output.
+AudioClip levelClip(int16_t level, size_t frames, uint32_t rate = 48000) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = rate;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * sizeof(int16_t));
+    for (size_t i = 0; i < frames; ++i) std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &level, sizeof(level));
+    return clip;
+}
+
+float levelOf(int16_t level) { return static_cast<float>(level) / 32768.0f; }
+
+// What a frame of a ramp reads: a straight line from `from` to `to` over 128 frames, then `to`.
+float rampValue(float from, float to, uint32_t frame) {
+    if (frame >= AudioMixer::kRampFrames) return to;
+    return from + (to - from) * (static_cast<float>(frame) / 128.0f);
+}
+
+float leftSide(float pan) { return std::sqrt(0.5f * (1.0f - pan)); }
+float rightSide(float pan) { return std::sqrt(0.5f * (1.0f + pan)); }
+
+// A mixer's output for `total` frames, asked for in the blocks given (cycled), as one buffer.
+std::vector<float> render(AudioMixer& mixer, size_t total, const std::vector<size_t>& blocks, uint16_t channels = 2) {
+    std::vector<float> all(total * channels, 0.0f);
+    size_t done = 0;
+    for (size_t b = 0; done < total; ++b) {
+        const size_t n = std::min(blocks[b % blocks.size()], total - done);
+        mixer.Mix(all.data() + done * channels, n);
+        done += n;
+    }
+    return all;
+}
+
+bool sameBits(const std::vector<float>& a, const std::vector<float>& b) {
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+}
+
+// A FROZEN transcription of what the mixer did for ONE voice before S10: parameters applied at once, the finish
+// noticed at the top of the next frame asked for, the cursor wrapped by fmod, constant-power sides, the sum clamped.
+// It reads a 16-bit clip itself. It is a second opinion on the arithmetic, and it never changes: a voice that
+// differs from it differs from what every game has always heard.
+struct LegacyVoice {
+    const AudioClip* clip{nullptr};
+    uint32_t outputRate{48000};
+    uint16_t outputChannels{2};
+    double cursor{0.0};
+    double step{1.0};
+    float volume{1.0f};
+    float pan{0.0f};
+    bool loop{false};
+    bool finished{false};
+};
+
+float legacySample(const AudioClip& clip, size_t frame, uint16_t channel) {
+    const uint16_t source = channel < clip.channels ? channel : uint16_t{0};
+    int16_t v = 0;
+    std::memcpy(&v, clip.pcm.data() + (frame * clip.channels + source) * sizeof(int16_t), sizeof(v));
+    return static_cast<float>(v) / 32768.0f;
+}
+
+LegacyVoice legacyVoice(const AudioClip& clip, uint32_t outputRate, uint16_t outputChannels, bool loop, float volume,
+                        float pitch, float pan) {
+    LegacyVoice v;
+    v.clip = &clip;
+    v.outputRate = outputRate;
+    v.outputChannels = outputChannels;
+    v.step = static_cast<double>(clip.sampleRate) / static_cast<double>(outputRate) *
+             static_cast<double>(std::clamp(pitch, 0.5f, 2.0f));
+    v.volume = std::clamp(volume, 0.0f, 1.0f);
+    v.pan = std::clamp(pan, -1.0f, 1.0f);
+    v.loop = loop;
+    return v;
+}
+
+void legacyMix(LegacyVoice& voice, float* out, size_t frames) {
+    const AudioClip& clip = *voice.clip;
+    const size_t sourceFrames = clip.pcm.size() / (clip.channels * sizeof(int16_t));
+    const size_t channels = voice.outputChannels;
+    std::fill(out, out + frames * channels, 0.0f);
+    if (!voice.finished) {
+        const float left = std::sqrt(0.5f * (1.0f - voice.pan));
+        const float right = std::sqrt(0.5f * (1.0f + voice.pan));
+        for (size_t frame = 0; frame < frames; ++frame) {
+            if (voice.cursor >= static_cast<double>(sourceFrames)) {
+                if (!voice.loop) { voice.finished = true; break; }
+                voice.cursor = std::fmod(voice.cursor, static_cast<double>(sourceFrames));
+            }
+            const double floored = std::floor(voice.cursor);
+            const auto index = static_cast<size_t>(floored);
+            for (uint16_t channel = 0; channel < channels; ++channel) {
+                const float a = legacySample(clip, index, channel);
+                const float b = (index + 1 < sourceFrames) ? legacySample(clip, index + 1, channel) : a;
+                const float sample = a + (b - a) * static_cast<float>(voice.cursor - floored);
+                const float sided = (channels >= 2) ? sample * (channel == 0 ? left : right) : sample;
+                out[frame * channels + channel] += sided * voice.volume;
+            }
+            voice.cursor += voice.step;
+        }
+    }
+    for (size_t i = 0; i < frames * channels; ++i) out[i] = (out[i] != out[i]) ? 0.0f : std::clamp(out[i], -1.0f, 1.0f);
 }
 
 } // namespace
@@ -237,6 +366,14 @@ static void testPanMovesEnergyBetweenChannels() {
     CHECK_MSG(std::abs(out[1]) < 0.01f, "hard left must be silent on the right");
 
     mixer.SetParameters(voice, 1.0f, 1.0f, 1.0f);    // hard right
+
+    // A change after a mixed block ramps (S10), so frame 0 is still the hard-left value and the right-hand assertions
+    // wait for a settling block of kRampFrames frames.
+    std::vector<float> settle(AudioMixer::kRampFrames * 2, 0.0f);
+    mixer.Mix(settle.data(), AudioMixer::kRampFrames);
+    CHECK_MSG(std::abs(settle[0]) > 0.5f && std::abs(settle[1]) < 0.01f,
+              "frame 0 after a pan change is still the old value: the change is a ramp, not a step");
+
     mixer.Mix(out.data(), 64);
     CHECK_MSG(std::abs(out[0]) < 0.01f, "hard right must be silent on the left");
     CHECK_MSG(std::abs(out[1]) > 0.5f, "hard right must be loud on the right");
@@ -395,6 +532,1510 @@ static void testANonNumberParameterDoesNotPoisonTheVoice() {
     }
 }
 
+// ---- S10: the voice core ----------------------------------------------------------------------------------
+
+static void testNumberOrReplacesOnlyANaN() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(numberOr(nan, 0.25f) == 0.25f);
+    CHECK(numberOr(-nan, 0.25f) == 0.25f);
+    CHECK_MSG(numberOr(inf, 0.25f) == inf && numberOr(-inf, 0.25f) == -inf, "an infinity is a number: the clamp handles it");
+    CHECK(numberOr(3.5f, 0.25f) == 3.5f);
+    CHECK(numberOr(0.0f, 0.25f) == 0.0f);
+}
+
+static void testANonLoopingVoiceIsFinishedInTheBlockThatRendersItsLastFrame() {
+    constexpr size_t N = 100;
+    const AudioClip clip = sawClip16(N);
+
+    // One frame short is still playing; the very next frame ends it.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = mixer.Add(clip, false, 1.0f, 1.0f);
+        std::vector<float> out(N * 2, 0.0f);
+        mixer.Mix(out.data(), N - 1);
+        CHECK_MSG(mixer.IsPlaying(voice), "N-1 frames of an N-frame clip: its last frame is not rendered yet");
+        mixer.Mix(out.data(), 1);
+        CHECK_MSG(!mixer.IsPlaying(voice), "the block that renders the last frame finishes the voice");
+    }
+
+    // Exactly N from a fresh mixer in ONE block: finished, and the samples are what the old mixer rendered.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = mixer.Add(clip, false, 0.5f, 1.0f);
+        std::vector<float> out(N * 2, 99.0f);
+        mixer.Mix(out.data(), N);
+        CHECK_MSG(!mixer.IsPlaying(voice), "N frames pumped: an N-frame one-shot at step 1.0 is over, not one block later");
+
+        LegacyVoice old = legacyVoice(clip, 48000, 2, false, 0.5f, 1.0f, 0.0f);
+        std::vector<float> expected(N * 2, 0.0f);
+        legacyMix(old, expected.data(), N);
+        CHECK_MSG(sameBits(out, expected), "the samples are the old mixer's, bit for bit; only the flag moved");
+        // A few of them as literals, printed by the old mixer's own code before it was changed (hex floats are exact).
+        CHECK(out[0] == -0x1.4b74dp-2f);
+        CHECK(out[1] == -0x1.4b74dp-2f);
+        CHECK(out[2 * 50] == 0x1.19bce4p-2f);
+        CHECK(out[2 * 99 + 1] == 0x1.b6d92p-3f);
+    }
+
+    // At pitch 2 the cursor moves two frames at a time: N/2 frames.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = mixer.Add(clip, false, 1.0f, 2.0f);
+        std::vector<float> out(N * 2, 0.0f);
+        mixer.Mix(out.data(), N / 2 - 1);
+        CHECK(mixer.IsPlaying(voice));
+        mixer.Mix(out.data(), 1);
+        CHECK_MSG(!mixer.IsPlaying(voice), "at pitch 2 it is over after N/2 frames");
+    }
+
+    // A clip at half the output's rate lasts twice as long.
+    {
+        AudioMixer mixer(48000, 2);
+        const AudioClip half = sawClip16(N, 1, 24000);
+        const auto voice = mixer.Add(half, false, 1.0f, 1.0f);
+        std::vector<float> out(2 * N * 2, 0.0f);
+        mixer.Mix(out.data(), 2 * N - 1);
+        CHECK(mixer.IsPlaying(voice));
+        mixer.Mix(out.data(), 1);
+        CHECK(!mixer.IsPlaying(voice));
+    }
+
+    // A loop is never finished, and a voice that is not in the mixer is not playing.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = mixer.Add(clip, true, 1.0f, 1.0f);
+        std::vector<float> out(3 * N * 2, 0.0f);
+        mixer.Mix(out.data(), 3 * N);
+        CHECK(mixer.IsPlaying(voice));
+        CHECK(!mixer.IsPlaying(AudioMixer::kInvalidVoice));
+        CHECK(!mixer.IsPlaying(voice + 1000));
+    }
+}
+
+static void testParameterChangesRampWithoutAStep() {
+    const int16_t level = 24000;
+    const float s = levelOf(level);
+    const AudioClip clip = levelClip(level, 8192);
+
+    // (a) A voice that has not been mixed takes its parameters at once: nothing to be continuous with.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = mixer.Add(clip, false, 1.0f, 1.0f);
+        mixer.SetParameters(voice, 0.5f, 1.0f, -1.0f);
+        std::vector<float> out(64 * 2, 0.0f);
+        mixer.Mix(out.data(), 64);
+        CHECK_MSG(out[0] == (s * leftSide(-1.0f)) * 0.5f && out[1] == 0.0f, "a first block is the new parameters from frame 0");
+        CHECK(out[2 * 63] == out[0]);
+
+        // Mix(0) renders nothing, so it does not count as mixed either.
+        AudioMixer idle(48000, 2);
+        const auto v2 = idle.Add(clip, false, 1.0f, 1.0f);
+        idle.Mix(out.data(), 0);
+        idle.SetParameters(v2, 0.25f, 1.0f, 0.0f);
+        idle.Mix(out.data(), 8);
+        CHECK(out[0] == (s * leftSide(0.0f)) * 0.25f);
+    }
+
+    // (b) After one mixed block a change keeps the old value at frame 0, moves in a straight line, reaches the new
+    // value at frame 128, and nowhere steps by more than the slope allows.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = mixer.Add(clip, false, 1.0f, 1.0f);
+        std::vector<float> warm(32 * 2, 0.0f);
+        mixer.Mix(warm.data(), 32);
+        mixer.SetParameters(voice, 0.25f, 1.0f, 1.0f);   // quieter and hard right
+
+        constexpr size_t total = 300;
+        std::vector<float> out(total * 2, 0.0f);
+        mixer.Mix(out.data(), total);
+
+        const float l0 = leftSide(0.0f), l1 = leftSide(1.0f), r0 = rightSide(0.0f), r1 = rightSide(1.0f);
+        CHECK_MSG(out[0] == (s * l0) * 1.0f && out[1] == (s * r0) * 1.0f, "frame 0 is still the old value");
+
+        bool onTheLine = true;
+        float steepest = 0.0f;
+        for (uint32_t f = 0; f < total; ++f) {
+            const float expectLeft = ((s * rampValue(l0, l1, f)) * rampValue(1.0f, 0.25f, f));
+            const float expectRight = ((s * rampValue(r0, r1, f)) * rampValue(1.0f, 0.25f, f));
+            onTheLine = onTheLine && std::abs(out[2 * f] - expectLeft) < 2e-6f && std::abs(out[2 * f + 1] - expectRight) < 2e-6f;
+            if (f > 0) {
+                steepest = std::max(steepest, std::abs(out[2 * f] - out[2 * (f - 1)]));
+                steepest = std::max(steepest, std::abs(out[2 * f + 1] - out[2 * (f - 1) + 1]));
+            }
+        }
+        CHECK_MSG(onTheLine, "volume and both sides are on their straight lines, frame by frame");
+        // The old mixer stepped by about 0.5 here. A product of two straight lines changes per frame by at most
+        // (|change of side| * the largest volume + the largest side * |change of volume|) / 128, times the level.
+        const float slope = s * (std::max(std::abs(l1 - l0), std::abs(r1 - r0)) * 1.0f + 1.0f * 0.75f) / 128.0f;
+        CHECK_MSG(steepest <= slope * 1.001f, "no step larger than the ramp's slope: " + std::to_string(steepest) + " against " + std::to_string(slope));
+        CHECK_MSG(steepest > slope * 0.5f, "and the ramp really moves");
+
+        // At frame 128 it is the new value EXACTLY: the same bits as a voice that had it from the start.
+        AudioMixer fresh(48000, 2);
+        const auto direct = fresh.Add(clip, false, 1.0f, 1.0f);
+        fresh.SetParameters(direct, 0.25f, 1.0f, 1.0f);
+        std::vector<float> want(2, 0.0f);
+        fresh.Mix(want.data(), 1);
+        CHECK_MSG(out[2 * 128] == want[0] && out[2 * 128 + 1] == want[1], "frame 128 is the new value, bit for bit");
+        CHECK(out[2 * 127] != want[0] || out[2 * 127 + 1] != want[1]);
+        CHECK(out[2 * 299] == want[0] && out[2 * 299 + 1] == want[1]);
+    }
+
+    // (c) The ramp is counted in OUTPUT FRAMES: 512 frames as one block and as seven odd ones are the same bits,
+    // with a voice ramp, a group ramp and the Master's all running.
+    {
+        const auto scenario = [&](const std::vector<size_t>& blocks) {
+            AudioMixer mixer(48000, 2);
+            const AudioClip a = sawClip16(700, 2, 44100);
+            const AudioClip b = sawClip16(333, 1, 48000);
+            const auto va = mixer.Add(a, true, 0.8f, 1.37f);
+            const auto vb = mixer.Add(b, false, 0.6f, 1.0f);
+            AudioPlayParams music;
+            music.group = AudioGroups::Music;
+            music.volume = 0.9f;
+            mixer.Add(b, music);
+            std::vector<float> warm(37 * 2, 0.0f);
+            mixer.Mix(warm.data(), 37);
+            mixer.SetParameters(va, 0.2f, 0.8f, 0.9f);
+            mixer.SetParameters(vb, 1.0f, 1.0f, -0.7f);
+            mixer.SetGroupGain(AudioGroups::Music, 0.3f);
+            mixer.SetGroupGain(AudioGroups::Master, 0.8f);
+            return render(mixer, 512, blocks);
+        };
+        const std::vector<float> one = scenario({512});
+        const std::vector<float> odd = scenario({1, 127, 3, 100, 129, 2, 150});
+        CHECK_MSG(sameBits(one, odd), "512 frames as one block and as seven odd blocks are bit-identical");
+        const std::vector<float> ones = scenario({1});
+        CHECK_MSG(sameBits(one, ones), "and one frame at a time");
+    }
+
+    // (d) A retarget in the middle of a ramp restarts from the value the ramp has reached, and pitch is not ramped.
+    {
+        AudioMixer mixer(48000, 1);
+        const auto voice = mixer.Add(clip, false, 1.0f, 1.0f);
+        std::vector<float> out(256, 0.0f);
+        mixer.Mix(out.data(), 8);
+        mixer.SetParameters(voice, 0.0f, 1.0f, 0.0f);
+        mixer.Mix(out.data(), 64);                       // half way down: the value is 0.5
+        CHECK(out[0] == s * rampValue(1.0f, 0.0f, 0));
+        mixer.SetParameters(voice, 1.0f, 1.0f, 0.0f);    // and back up, from there
+        mixer.Mix(out.data(), 130);
+        CHECK_MSG(out[0] == s * 0.5f, "the retarget starts at the value reached (0.5), not at the old target or the old start");
+        CHECK(out[128] == s * 1.0f);
+
+        const double before = mixer.PositionOf(voice);
+        mixer.SetParameters(voice, 1.0f, 2.0f, 0.0f);
+        mixer.Mix(out.data(), 10);
+        CHECK_MSG(mixer.PositionOf(voice) == before + 20.0, "pitch applies at once: ten frames at twice the rate move twenty");
+    }
+}
+
+static void testAVirtualVoiceKeepsTheCursorOfAnAudibleTwin() {
+    // A voice at gain 0 is not sampled, but it must be where an audible one is, to the bit, whatever the loop wraps and
+    // the rate conversion do to the cursor: a step of 0.5 * 1.37 is not a number that survives being multiplied.
+    const std::vector<size_t> blocks = {1, 17, 128, 3, 250, 41, 999, 64, 5};
+    for (const bool loop : {true, false}) {
+        for (const float pitch : {1.0f, 1.37f, 0.61f, 2.0f}) {
+            AudioMixer mixer(44100, 2);
+            const AudioClip clip = sawClip16(300, 1, 22050);
+            const auto audible = mixer.Add(clip, loop, 0.5f, pitch);
+            const auto silent = mixer.Add(clip, loop, 0.0f, pitch);
+
+            bool same = true;
+            bool wrapped = false;
+            double last = 0.0;
+            for (size_t b = 0; b < 30; ++b) {
+                std::vector<float> out(blocks[b % blocks.size()] * 2, 0.0f);
+                mixer.Mix(out.data(), blocks[b % blocks.size()]);
+                const double pa = mixer.PositionOf(audible);
+                const double ps = mixer.PositionOf(silent);
+                same = same && pa > 0.0 && pa == ps && mixer.IsPlaying(audible) == mixer.IsPlaying(silent);
+                wrapped = wrapped || pa < last;
+                last = pa;
+            }
+            CHECK_MSG(same, std::string("a virtual twin is at the audible one's position, bit for bit (") + (loop ? "loop" : "one-shot") +
+                                ", pitch " + std::to_string(pitch) + ")");
+            if (loop) CHECK_MSG(wrapped, "the run crossed a loop wrap");
+            else CHECK_MSG(!mixer.IsPlaying(audible) && !mixer.IsPlaying(silent), "and a virtual one-shot finishes in the same block");
+        }
+    }
+
+    // It contributes nothing: alone it renders exact zeros, and a NaN in its clip does not reach the output.
+    {
+        AudioMixer mixer(48000, 2);
+        const AudioClip loud = levelClip(30000, 400);   // a clip outlives its voice: never a temporary
+        const auto silent = mixer.Add(loud, true, 0.0f, 1.0f);
+        std::vector<float> out(100 * 2, 7.0f);
+        mixer.Mix(out.data(), 100);
+        bool zeros = true;
+        for (const float v : out) zeros = zeros && v == 0.0f;
+        CHECK(zeros);
+        CHECK(mixer.IsPlaying(silent));
+        CHECK(mixer.PositionOf(silent) == 100.0);
+    }
+
+    // A group at gain 0 makes its voices virtual too, and an unknown id has no position.
+    {
+        AudioMixer mixer(48000, 2);
+        const AudioClip clip = sawClip16(300);
+        AudioPlayParams music;
+        music.loop = true;
+        music.group = AudioGroups::Music;
+        const auto muted = mixer.Add(clip, music);
+        AudioPlayParams sfx = music;
+        sfx.group = AudioGroups::Sfx;
+        const auto heard = mixer.Add(clip, sfx);
+        mixer.SetGroupGain(AudioGroups::Music, 0.0f);
+        std::vector<float> out(700 * 2, 0.0f);
+        mixer.Mix(out.data(), 700);
+        CHECK(mixer.PositionOf(muted) == mixer.PositionOf(heard));
+        CHECK(mixer.PositionOf(AudioMixer::kInvalidVoice) == -1.0);
+        CHECK(mixer.PositionOf(muted + 1000) == -1.0);
+    }
+}
+
+static void testGroupGainScalesItsVoicesOnlyAndDefaultsToUnity() {
+    const int16_t level = 16000;
+    const AudioClip clip = levelClip(level, 4096);
+    const auto addIn = [&](AudioMixer& mixer, uint8_t group, float volume = 1.0f) {
+        AudioPlayParams params;
+        params.group = group;
+        params.volume = volume;
+        params.loop = true;
+        return mixer.Add(clip, params);
+    };
+    // One voice alone at unity, per group, for the reference values.
+    const auto alone = [&](uint8_t group) {
+        AudioMixer mixer(48000, 2);
+        addIn(mixer, group);
+        std::vector<float> out(4, 0.0f);
+        mixer.Mix(out.data(), 2);
+        return out[0];
+    };
+    const float unity = alone(AudioGroups::Sfx);
+    CHECK(unity > 0.1f);
+
+    {
+        AudioMixer mixer(48000, 2);
+        for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) CHECK_MSG(mixer.GroupGain(g) == 1.0f, "every gain starts at 1.0");
+        CHECK(mixer.GroupGain(AudioGroups::kSlots) == 0.0f);
+    }
+
+    // Music at a half scales the music voice and nobody else (set before anything is rendered, so it applies at once).
+    {
+        AudioMixer mixer(48000, 2);
+        addIn(mixer, AudioGroups::Music);
+        addIn(mixer, AudioGroups::Sfx);
+        mixer.SetGroupGain(AudioGroups::Music, 0.5f);
+        CHECK(mixer.GroupGain(AudioGroups::Music) == 0.5f && mixer.GroupGain(AudioGroups::Sfx) == 1.0f);
+        std::vector<float> out(8, 0.0f);
+        mixer.Mix(out.data(), 4);
+        CHECK_MSG(out[0] == unity * 0.5f + unity, "a half of music plus a whole of sfx");
+    }
+
+    // Master scales every voice, and a voice IN the Master group is scaled once, not squared.
+    {
+        AudioMixer mixer(48000, 2);
+        addIn(mixer, AudioGroups::Music);
+        addIn(mixer, AudioGroups::Sfx);
+        mixer.SetGroupGain(AudioGroups::Master, 0.5f);
+        std::vector<float> out(8, 0.0f);
+        mixer.Mix(out.data(), 4);
+        CHECK(out[0] == (unity * 0.5f) + (unity * 0.5f));
+
+        AudioMixer inMaster(48000, 2);
+        addIn(inMaster, AudioGroups::Master);
+        inMaster.SetGroupGain(AudioGroups::Master, 0.5f);
+        inMaster.Mix(out.data(), 4);
+        CHECK_MSG(out[0] == unity * 0.5f, "a voice in the Master group is heard at Master once, not Master squared");
+    }
+
+    // Master and the group multiply.
+    {
+        AudioMixer mixer(48000, 2);
+        addIn(mixer, AudioGroups::Ui);
+        mixer.SetGroupGain(AudioGroups::Ui, 0.5f);
+        mixer.SetGroupGain(AudioGroups::Master, 0.25f);
+        std::vector<float> out(4, 0.0f);
+        mixer.Mix(out.data(), 2);
+        CHECK(out[0] == (unity * 1.0f) * (0.5f * 0.25f));
+    }
+
+    // A gain is a linear number in [0, 1]; a NaN and a group that is not a slot change nothing.
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        AudioMixer mixer(48000, 2);
+        mixer.SetGroupGain(AudioGroups::Voice, 0.4f);
+        mixer.SetGroupGain(AudioGroups::Voice, nan);
+        CHECK_MSG(mixer.GroupGain(AudioGroups::Voice) == 0.4f, "a NaN gain is ignored");
+        mixer.SetGroupGain(AudioGroups::Voice, 7.0f);
+        CHECK(mixer.GroupGain(AudioGroups::Voice) == 1.0f);
+        mixer.SetGroupGain(AudioGroups::Voice, -3.0f);
+        CHECK(mixer.GroupGain(AudioGroups::Voice) == 0.0f);
+        mixer.SetGroupGain(AudioGroups::Voice, inf);
+        CHECK(mixer.GroupGain(AudioGroups::Voice) == 1.0f);
+        mixer.SetGroupGain(AudioGroups::kSlots, 0.1f);
+        mixer.SetGroupGain(200, 0.1f);
+        CHECK(mixer.GroupGain(AudioGroups::kSlots) == 0.0f && mixer.GroupGain(200) == 0.0f);
+    }
+
+    // A voice that names a group that is not one is an Sfx voice.
+    {
+        AudioMixer mixer(48000, 2);
+        addIn(mixer, 200);
+        mixer.SetGroupGain(AudioGroups::Sfx, 0.5f);
+        std::vector<float> out(4, 0.0f);
+        mixer.Mix(out.data(), 2);
+        CHECK(out[0] == unity * 0.5f);
+    }
+
+    // After a block has been rendered a group's change ramps over 128 frames, like a voice's.
+    {
+        AudioMixer mixer(48000, 2);
+        addIn(mixer, AudioGroups::Music);
+        std::vector<float> warm(16, 0.0f);
+        mixer.Mix(warm.data(), 8);
+        mixer.SetGroupGain(AudioGroups::Music, 0.0f);
+        std::vector<float> out(200 * 2, 0.0f);
+        mixer.Mix(out.data(), 200);
+        CHECK_MSG(out[0] == unity, "frame 0 of a group change is the old gain");
+        CHECK(out[2 * 64] == unity * 0.5f);
+        CHECK_MSG(out[2 * 128] == 0.0f && out[2 * 199] == 0.0f, "and 128 frames on it is silent");
+    }
+
+    // With every gain at 1 a voice is exactly what it is without groups: (sample * side) * volume.
+    {
+        AudioMixer mixer(48000, 2);
+        const auto voice = addIn(mixer, AudioGroups::Ambient, 0.7f);
+        mixer.SetParameters(voice, 0.7f, 1.0f, 0.3f);
+        std::vector<float> out(4, 0.0f);
+        mixer.Mix(out.data(), 2);
+        CHECK(out[0] == (levelOf(level) * leftSide(0.3f)) * 0.7f);
+        CHECK(out[1] == (levelOf(level) * rightSide(0.3f)) * 0.7f);
+    }
+}
+
+static void testTheSumIsInVoiceIdOrder() {
+    // Float addition is not associative, and these three levels are chosen so that the order they are summed in
+    // changes the last bit. Ids only increase, so the mixer's list is in id order whatever was added and removed.
+    const int16_t levels[3] = {16384, 7, 16384};
+    const float volumes[3] = {0.123f, 0.3f, 0.05f};
+    const float side = std::sqrt(0.5f * (1.0f - 0.0f));
+    const auto sumIn = [&](int a, int b, int c) {
+        float sum = 0.0f;
+        for (const int i : {a, b, c}) sum += ((levelOf(levels[i]) * side) * volumes[i]) * 1.0f;
+        return sum;
+    };
+    const float inOrder = sumIn(0, 1, 2);
+    const float rotated = sumIn(2, 0, 1);
+    CHECK_MSG(inOrder != rotated, "the levels are chosen so that the order is visible in the result");
+
+    const auto frameOne = [&](AudioMixer& mixer) {
+        std::vector<float> out(4, 0.0f);
+        mixer.Mix(out.data(), 2);
+        return out[0];
+    };
+    const auto clips = std::vector<AudioClip>{levelClip(levels[0], 64), levelClip(levels[1], 64), levelClip(levels[2], 64)};
+
+    {   // 0, 1, 2 added in turn
+        AudioMixer mixer(48000, 2);
+        for (int i = 0; i < 3; ++i) mixer.Add(clips[i], true, volumes[i], 1.0f);
+        CHECK(frameOne(mixer) == inOrder);
+    }
+    {   // the same three with other voices coming and going among them
+        AudioMixer mixer(48000, 2);
+        const AudioClip other = levelClip(900, 64);
+        const auto stray = mixer.Add(other, true, 1.0f, 1.0f);
+        mixer.Add(clips[0], true, volumes[0], 1.0f);
+        const auto stray2 = mixer.Add(other, true, 0.5f, 1.0f);
+        mixer.Remove(stray);
+        mixer.Add(clips[1], true, volumes[1], 1.0f);
+        mixer.Remove(stray2);
+        const auto stray3 = mixer.Add(other, true, 0.5f, 1.0f);
+        mixer.Add(clips[2], true, volumes[2], 1.0f);
+        mixer.Remove(stray3);
+        CHECK_MSG(mixer.VoiceCount() == 3, "three voices left");
+        CHECK_MSG(frameOne(mixer) == inOrder, "the same set in the same id order sums to the same bits");
+    }
+    {   // added in another order: the id order is the order they were added in
+        AudioMixer mixer(48000, 2);
+        for (const int i : {2, 0, 1}) mixer.Add(clips[i], true, volumes[i], 1.0f);
+        CHECK(frameOne(mixer) == rotated);
+    }
+}
+
+static void testAFreshSingleVoiceIsBitIdenticalToTheOldMixer() {
+    // The claim the whole card rests on: with nothing ramping and every gain 1.0 a single voice is the old mixer, in
+    // every channel layout, rate, pitch, pan and loop, over blocks of every awkward size.
+    struct Case { uint16_t clipChannels; uint32_t clipRate; uint32_t outRate; uint16_t outChannels; bool loop; float volume; float pitch; float pan; };
+    const Case cases[] = {
+        {1, 48000, 48000, 2, false, 1.0f, 1.0f, 0.0f},
+        {1, 48000, 48000, 2, true, 0.8f, 1.0f, -0.4f},
+        {2, 48000, 48000, 2, false, 0.55f, 1.0f, 0.9f},
+        {2, 44100, 48000, 2, true, 1.0f, 1.37f, 0.0f},
+        {1, 22050, 48000, 2, false, 0.3f, 0.61f, 1.0f},
+        {1, 8000, 48000, 2, true, 0.9f, 2.0f, -1.0f},
+        {2, 48000, 44100, 1, true, 0.7f, 0.5f, 0.3f},
+        {1, 48000, 48000, 1, false, 1.0f, 1.0f, 0.0f},
+    };
+    const std::vector<size_t> blocks = {1, 63, 128, 7, 300, 501, 2, 94};
+    int index = 0;
+    for (const Case& c : cases) {
+        const AudioClip clip = sawClip16(400, c.clipChannels, c.clipRate);
+        AudioMixer mixer(c.outRate, c.outChannels);
+        const auto voice = mixer.Add(clip, c.loop, c.volume, c.pitch);
+        mixer.SetParameters(voice, c.volume, c.pitch, c.pan);   // before the first block: applies at once
+
+        LegacyVoice old = legacyVoice(clip, c.outRate, c.outChannels, c.loop, c.volume, c.pitch, c.pan);
+        constexpr size_t total = 1700;
+        const std::vector<float> got = render(mixer, total, blocks, c.outChannels);
+        std::vector<float> want(total * c.outChannels, 0.0f);
+        {
+            size_t done = 0;
+            for (size_t b = 0; done < total; ++b) {
+                const size_t n = std::min(blocks[b % blocks.size()], total - done);
+                legacyMix(old, want.data() + done * c.outChannels, n);
+                done += n;
+            }
+        }
+        CHECK_MSG(sameBits(got, want), "case " + std::to_string(index) + ": a single voice renders what the old mixer rendered, bit for bit");
+        ++index;
+    }
+}
+
+static void testMixerSurvivesConcurrentParameterChanges() {
+    // The audio thread mixes in a loop while TWO game threads add, remove, ramp, pause, seek, fade, re-group and ask for 200 ms. Run under
+    // `tools/check.sh tsan` this is the check that the mutex covers every path; everywhere else it checks that nothing
+    // comes out that is not a number inside [-1, 1] and that nothing deadlocks. EVERY public call of the mixer that takes the lock is made here, by each of
+    // the two game threads (the list below is that list: S11's transport calls were not in the first version of this case, and a lock_guard deleted from
+    // SeekSeconds passed it), and the case fails when one of them was never reached, so a call added to the list that is not made is not silent.
+    // Two game threads and not one because a question or a change made by the one thread that makes every change cannot race with them: the review pass of
+    // S11 deleted the lock_guard of each of the thirty locked calls in turn and ran this under ThreadSanitizer, and with one game thread eight of the thirty
+    // (the questions IsPlaying, PositionOf, IsPaused, IsGroupPaused, GroupGain and MaxVoices, and SetGroupPaused and TakeStolen) were not noticed. One call to an
+    // operation, too: a lock-free read that comes straight after a locked call of the same thread is ordered after every write that call saw, and races only in the
+    // nanoseconds between the two, so a pair of calls hid the second of them from ThreadSanitizer as well.
+    AudioMixer mixer(48000, 2);
+    const AudioClip clips[2] = {sawClip16(900, 2, 44100), sawClip16(512, 1, 48000)};
+    std::atomic<bool> stop{false};
+    std::atomic<bool> bad{false};
+    std::atomic<uint64_t> blocksMixed{0};
+
+    std::thread audio([&] {
+        std::vector<float> out(257 * 2, 0.0f);
+        while (!stop.load()) {
+            mixer.Mix(out.data(), 257);
+            for (const float v : out) {
+                if (!std::isfinite(v) || v < -1.0f || v > 1.0f) bad.store(true);
+            }
+            blocksMixed.fetch_add(1);
+        }
+    });
+
+    // What one game thread made of the list below, by position (the two threads have the same list).
+    struct Made {
+        std::vector<uint64_t> counts;
+        uint64_t performed = 0;
+    };
+    std::vector<const char*> names;
+
+    const auto gameThread = [&](uint32_t firstSeed, bool recordNames) -> Made {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        std::vector<AudioMixer::VoiceId> live;
+        uint32_t seed = firstSeed;
+        const auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return (seed >> 8) & 0xFFFFu; };
+        const auto unit = [&] { return static_cast<float>(next()) / 65535.0f; };
+        const auto anyLive = [&]() -> AudioMixer::VoiceId { return live.empty() ? AudioMixer::kInvalidVoice : live[next() % live.size()]; };
+        std::vector<AudioEvent> events;
+
+        struct Operation {
+            const char* name;
+            int weight;
+            std::function<void()> run;
+            uint64_t made = 0;
+        };
+        std::vector<Operation> operations = {
+            {"Add", 3, [&] {
+                AudioPlayParams params;
+                params.loop = (next() & 1u) != 0;
+                params.volume = unit();
+                params.pitch = 0.5f + 1.5f * unit();
+                params.pan = unit() * 2.0f - 1.0f;
+                params.group = static_cast<uint8_t>(next() % 8u);
+                params.startDelaySeconds = (next() % 4 == 0) ? 0.002f : 0.0f;
+                params.startOffsetSeconds = (next() % 4 == 0) ? 0.001f : 0.0f;
+                params.fadeInSeconds = (next() % 4 == 0) ? 0.003f : 0.0f;
+                const auto id = mixer.Add(clips[next() & 1u], params);
+                if (id != AudioMixer::kInvalidVoice) live.push_back(id);
+            }},
+            {"SetParameters", 1, [&] { mixer.SetParameters(anyLive(), (next() % 9 == 0) ? nan : unit(), 0.5f + 1.5f * unit(), unit() * 2.0f - 1.0f); }},
+            {"SetGroupGain(group, gain)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit()); }},
+            {"Remove", 2, [&] {
+                if (live.empty()) return;
+                const size_t at = next() % live.size();
+                mixer.Remove(live[at]);
+                live.erase(live.begin() + static_cast<std::ptrdiff_t>(at));
+            }},
+            {"IsPlaying", 1, [&] { (void)mixer.IsPlaying(anyLive()); }},
+            {"PositionOf", 1, [&] { (void)mixer.PositionOf(anyLive()); }},
+            {"VoiceCount", 1, [&] { (void)mixer.VoiceCount(); }},
+            {"GroupGain", 1, [&] { (void)mixer.GroupGain(static_cast<uint8_t>(next() % 8u)); }},
+            {"Pause", 1, [&] { mixer.Pause(anyLive()); }},
+            {"Resume", 1, [&] { mixer.Resume(anyLive()); }},
+            {"IsPaused", 1, [&] { (void)mixer.IsPaused(anyLive()); }},
+            {"SeekSeconds", 1, [&] { (void)mixer.SeekSeconds(anyLive(), (next() % 11 == 0) ? nan : static_cast<double>(unit()) * 0.02); }},
+            {"SetLoop", 1, [&] { mixer.SetLoop(anyLive(), (next() & 1u) != 0); }},
+            {"SetLoopPointsSeconds", 1, [&] { mixer.SetLoopPointsSeconds(anyLive(), static_cast<double>(unit()) * 0.005, static_cast<double>(unit()) * 0.02); }},
+            {"FadeTo", 1, [&] { mixer.FadeTo(anyLive(), unit(), unit() * 0.01f, (next() & 1u) ? FadeShape::Linear : FadeShape::EqualPower); }},
+            {"StopWithFade", 1, [&] { mixer.StopWithFade(anyLive(), unit() * 0.005f); }},
+            {"PositionSecondsOf", 1, [&] { (void)mixer.PositionSecondsOf(anyLive()); }},
+            {"DurationSecondsOf", 1, [&] { (void)mixer.DurationSecondsOf(anyLive()); }},
+            {"SetGroupPaused", 1, [&] { mixer.SetGroupPaused(static_cast<uint8_t>(next() % 8u), (next() & 1u) != 0, unit() * 0.005f); }},
+            {"IsGroupPaused", 1, [&] { (void)mixer.IsGroupPaused(static_cast<uint8_t>(next() % 8u)); }},
+            {"SetGroupGain(group, gain, seconds)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit(), unit() * 0.01f); }},
+            {"SetVoiceMode", 1, [&] { mixer.SetVoiceMode(anyLive(), (next() & 1u) != 0, static_cast<uint8_t>(next() % 8u), static_cast<uint8_t>(next() & 0xFFu)); }},
+            {"SetMaxVoices", 1, [&] { mixer.SetMaxVoices(2u + next() % 40u); }},
+            {"MaxVoices", 1, [&] { (void)mixer.MaxVoices(); }},
+            {"Stats", 1, [&] { (void)mixer.Stats(); }},
+            {"TakeStolen", 1, [&] { (void)mixer.TakeStolen(); }},
+            {"TakeEvents", 1, [&] { events.clear(); (void)mixer.TakeEvents(events); }},
+            {"IsReadingClip", 1, [&] { (void)mixer.IsReadingClip(clips[next() & 1u]); }},
+            {"DropFadingVoicesReading", 1, [&] { (void)mixer.DropFadingVoicesReading(clips[next() & 1u]); }},
+        };
+        int totalWeight = 0;
+        for (const Operation& op : operations) totalWeight += op.weight;
+        uint64_t performed = 0;
+        // 200 ms, and on past that (a loaded machine, a thread that started late) until every call has been made once, and never past ten seconds.
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+        const auto hardEnd = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        const auto everyCallMade = [&] {
+            for (const Operation& op : operations) {
+                if (op.made == 0) return false;
+            }
+            return true;
+        };
+        while (std::chrono::steady_clock::now() < end || (!everyCallMade() && std::chrono::steady_clock::now() < hardEnd)) {
+            for (int i = 0; i < 40; ++i) {
+                int pick = static_cast<int>(next() % static_cast<uint32_t>(totalWeight));
+                for (Operation& op : operations) {
+                    if (pick < op.weight) {
+                        op.run();
+                        ++op.made;
+                        break;
+                    }
+                    pick -= op.weight;
+                }
+                ++performed;
+            }
+            std::this_thread::yield();
+        }
+        Made made;
+        made.performed = performed;
+        for (const Operation& op : operations) made.counts.push_back(op.made);
+        if (recordNames) {
+            for (const Operation& op : operations) names.push_back(op.name);
+        }
+        return made;
+    };
+
+    Made other;
+    std::thread second([&] { other = gameThread(987654321u, false); });
+    const Made first = gameThread(12345u, true);
+    second.join();
+    stop.store(true);
+    audio.join();
+
+    CHECK_MSG(!bad.load(), "every sample that came out was a number inside [-1, 1]");
+    CHECK_MSG(blocksMixed.load() > 0 && first.performed > 0 && other.performed > 0, "all three threads ran");
+    CHECK_EQ(first.counts.size(), names.size());
+    CHECK_EQ(other.counts.size(), names.size());
+    for (size_t i = 0; i < names.size() && i < first.counts.size() && i < other.counts.size(); ++i) {
+        CHECK_MSG(first.counts[i] > 0, std::string("the first game thread made the call ") + names[i] + " while the audio thread mixed");
+        CHECK_MSG(other.counts[i] > 0, std::string("the second game thread made the call ") + names[i] + " while the audio thread mixed");
+    }
+}
+
+// ---- S10: the voice cap -----------------------------------------------------------------------------------
+//
+// Voices here play a clip of one constant level, so what a voice contributes is read straight off the output, and an
+// audible voice is told from a silent one by what the mixer renders, never by asking it whom it kept.
+
+static AudioPlayParams capVoice(float volume, uint8_t priority, bool loop = false, uint8_t group = AudioGroups::Sfx) {
+    AudioPlayParams params;
+    params.volume = volume;
+    params.priority = priority;
+    params.loop = loop;
+    params.group = group;
+    return params;
+}
+
+static std::vector<float> oneBlock(AudioMixer& mixer, size_t frames = 4) {
+    std::vector<float> out(frames * 2, 0.0f);
+    mixer.Mix(out.data(), frames);
+    return out;
+}
+
+static void testVoiceCapStealsLowestPriorityThenQuietestThenOldest() {
+    const AudioClip clip = levelClip(8000, 100000);
+
+    CHECK_MSG(AudioVoiceLimits::kDefaultAudible == 64 && AudioVoiceLimits::kCeiling == 256, "the cap's defaults are 64 audible and 256 in all");
+
+    {   // The cap is 64 until it is set, and is clamped to 1..256.
+        AudioMixer mixer(48000, 2);
+        CHECK_EQ(mixer.MaxVoices(), 64u);
+        mixer.SetMaxVoices(0);
+        CHECK_EQ(mixer.MaxVoices(), 1u);
+        mixer.SetMaxVoices(1000);
+        CHECK_EQ(mixer.MaxVoices(), 256u);
+        mixer.SetMaxVoices(5);
+        CHECK_EQ(mixer.MaxVoices(), 5u);
+    }
+
+    // (a) The lowest PRIORITY goes first, whatever the others' loudness.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(4);
+        const auto a = mixer.Add(clip, capVoice(0.2f, 130));
+        const auto b = mixer.Add(clip, capVoice(0.9f, 128));   // the loudest, and the lowest priority
+        const auto c = mixer.Add(clip, capVoice(0.2f, 129));
+        const auto d = mixer.Add(clip, capVoice(0.2f, 131));
+        oneBlock(mixer);   // all four have been heard: this is the steady state of a busy level
+        AudioPlayStatus status = AudioPlayStatus::Refused;
+        const auto n = mixer.Add(clip, capVoice(0.1f, 140), &status);
+        CHECK_MSG(n != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started, "a higher-priority newcomer gets a voice, however quiet");
+        CHECK_MSG(!mixer.IsPlaying(b), "and takes the place of the lowest priority, the loudest or not");
+        CHECK_MSG(mixer.IsPlaying(a) && mixer.IsPlaying(c) && mixer.IsPlaying(d) && mixer.IsPlaying(n), "the others play on");
+        const std::vector<AudioMixer::VoiceId> stolen = mixer.TakeStolen();
+        CHECK_MSG(stolen.size() == 1 && stolen[0] == b, "the owner is told which voice went");
+        CHECK_MSG(mixer.TakeStolen().empty(), "and told once");
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(stats.stolen == 1 && stats.refused == 0 && stats.virtualised == 0, "the counts say one steal");
+        CHECK_MSG(stats.voices == 4 && stats.virtualVoices == 0, "four voices, all heard");
+    }
+
+    // (b) Among equal priorities the QUIETEST goes, and what a voice is heard at is its volume times its group times Master's.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(4);
+        mixer.SetGroupGain(AudioGroups::Music, 0.1f);
+        mixer.SetGroupGain(AudioGroups::Master, 0.5f);
+        const auto loud = mixer.Add(clip, capVoice(0.8f, 128));                              // 0.8 * 0.5
+        const auto muted = mixer.Add(clip, capVoice(1.0f, 128, false, AudioGroups::Music));  // 1.0 * 0.1 * 0.5: quietest by its group
+        const auto mid = mixer.Add(clip, capVoice(0.4f, 128));                               // 0.4 * 0.5
+        const auto mid2 = mixer.Add(clip, capVoice(0.45f, 128));                             // 0.45 * 0.5
+        oneBlock(mixer);
+        const auto n = mixer.Add(clip, capVoice(0.3f, 128));                                 // 0.3 * 0.5: louder than the muted one
+        CHECK(n != AudioMixer::kInvalidVoice);
+        CHECK_MSG(!mixer.IsPlaying(muted), "the voice made quiet by its GROUP is the quietest, though its own volume is the highest");
+        CHECK(mixer.IsPlaying(loud) && mixer.IsPlaying(mid) && mixer.IsPlaying(mid2) && mixer.IsPlaying(n));
+    }
+
+    // (c) Among equal priority and equal loudness the OLDEST goes.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(3);
+        const auto first = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto second = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto third = mixer.Add(clip, capVoice(0.5f, 128));
+        oneBlock(mixer);
+        const auto n = mixer.Add(clip, capVoice(0.5f, 128));
+        CHECK_MSG(n != AudioMixer::kInvalidVoice, "an equal newcomer takes the place: the victim is not louder than it");
+        CHECK_MSG(!mixer.IsPlaying(first) && mixer.IsPlaying(second) && mixer.IsPlaying(third), "the oldest of equals goes");
+        const auto n2 = mixer.Add(clip, capVoice(0.5f, 128));
+        CHECK(n2 != AudioMixer::kInvalidVoice);
+        CHECK_MSG(!mixer.IsPlaying(second) && mixer.IsPlaying(third) && mixer.IsPlaying(n), "and then the next oldest");
+        CHECK_EQ(mixer.Stats().stolen, uint64_t{2});
+    }
+
+    // (d) A newcomer of lower priority than every voice is the one left out, a quieter one than every equal-priority
+    // voice too, and a one-shot that is left out is refused with kInvalidVoice and a status that says why.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        const auto a = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto b = mixer.Add(clip, capVoice(0.6f, 128));
+        oneBlock(mixer);
+
+        AudioPlayStatus status = AudioPlayStatus::Started;
+        CHECK_MSG(mixer.Add(clip, capVoice(1.0f, 127), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused,
+                  "a lower-priority newcomer is refused, though it is the loudest");
+        CHECK_MSG(mixer.Add(clip, capVoice(0.4f, 128), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused,
+                  "a newcomer quieter than every voice of its priority is refused, not allowed to cut a louder one");
+        CHECK_MSG(mixer.IsPlaying(a) && mixer.IsPlaying(b), "nothing was taken from");
+        CHECK_MSG(mixer.Stats().refused == 2 && mixer.Stats().stolen == 0, "two refusals counted");
+        CHECK_MSG(mixer.VoiceCount() == 2, "and no voice was made for a refused newcomer");
+
+        // The boundary: equal to the quietest voice takes its place.
+        CHECK_MSG(mixer.Add(clip, capVoice(0.5f, 128), &status) != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started,
+                  "equal to the quietest voice's loudness is enough");
+        CHECK_MSG(!mixer.IsPlaying(a) && mixer.IsPlaying(b), "and it took the quietest");
+    }
+
+    // (e) A voice that is SILENT when it is added needs no slot, and one made audible later is not taken from, so the
+    // audible count can be over the cap: stated, and held here.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        const auto a = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto b = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto silent = mixer.Add(clip, capVoice(0.0f, 128));
+        CHECK_MSG(silent != AudioMixer::kInvalidVoice, "a silent voice needs no slot");
+        oneBlock(mixer);
+        AudioStats stats = mixer.Stats();
+        CHECK_MSG(stats.voices == 3 && stats.virtualVoices == 1 && stats.stolen == 0, "three voices, one of them silent, nothing taken");
+
+        mixer.SetParameters(silent, 0.7f, 1.0f, 0.0f);
+        std::vector<float> out = oneBlock(mixer, 200);
+        stats = mixer.Stats();
+        CHECK_MSG(stats.voices == 3 && stats.virtualVoices == 0, "made audible, it is heard: three audible voices on a cap of two");
+        CHECK_MSG(mixer.IsPlaying(a) && mixer.IsPlaying(b) && mixer.IsPlaying(silent) && stats.stolen == 0, "and nobody was taken from for it");
+        CHECK_MSG(out[2 * 199] > levelOf(8000) * 0.5f * std::sqrt(0.5f) * 1.5f, "the output holds all three");
+
+        // A newcomer now finds the audible cap full (three on two) and takes the lowest-ranked of them.
+        const auto n = mixer.Add(clip, capVoice(0.6f, 128));
+        CHECK(n != AudioMixer::kInvalidVoice);
+        CHECK_MSG(!mixer.IsPlaying(a) && mixer.Stats().stolen == 1, "the next newcomer takes one, and the count is three again, not two");
+        CHECK_EQ(mixer.Stats().voices, 3u);
+    }
+
+    // (f) Priority 255 is taken from by nobody and a full cap of them refuses even the loudest equal one that is quieter.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        const auto keep = mixer.Add(clip, capVoice(0.5f, 255));
+        oneBlock(mixer);
+        CHECK(mixer.Add(clip, capVoice(1.0f, 254)) == AudioMixer::kInvalidVoice);
+        CHECK(mixer.IsPlaying(keep));
+    }
+}
+
+static void testALoopingVoiceIsDemotedNotKilledAndComesBack() {
+    const AudioClip clip = sawClip16(700, 1, 44100);
+    const AudioClip longClip = sawClip16(200000, 1, 44100);   // the boss outlasts the run: it ends only when removed
+    const std::vector<size_t> blocks = {1, 17, 128, 3, 250, 41, 99, 64, 5};
+
+    // `mixer` has a cap of two. `twin` is the same two loops with no cap to meet and no boss, so its loop is where the
+    // demoted one would be if it were being heard. `reference` never had the loop: it is what `mixer` must sound like
+    // while the loop is held.
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(2);
+    AudioMixer twin(48000, 2);
+    AudioMixer reference(48000, 2);
+    const auto loop = mixer.Add(clip, capVoice(0.6f, 128, true));
+    const auto twinLoop = twin.Add(clip, capVoice(0.6f, 128, true));
+    mixer.Add(clip, capVoice(0.6f, 128, true));
+    twin.Add(clip, capVoice(0.6f, 128, true));
+    reference.Add(clip, capVoice(0.6f, 128, true));
+    CHECK(loop == twinLoop);
+
+    struct Three { std::vector<float> mine, twin, reference; };
+    size_t b = 0;
+    const auto all = [&](size_t n) {
+        Three out{std::vector<float>(n * 2, 0.0f), std::vector<float>(n * 2, 0.0f), std::vector<float>(n * 2, 0.0f)};
+        mixer.Mix(out.mine.data(), n);
+        twin.Mix(out.twin.data(), n);
+        reference.Mix(out.reference.data(), n);
+        return out;
+    };
+    for (; b < 4; ++b) all(blocks[b]);
+    CHECK_MSG(mixer.PositionOf(loop) == twin.PositionOf(twinLoop), "before the cap acts they are the same");
+
+    // A higher-priority newcomer takes the slot of the oldest equal voice: the loop. A loop is demoted, not killed.
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+    const auto boss = mixer.Add(longClip, capVoice(0.6f, 200, false), &status);
+    const auto referenceBoss = reference.Add(longClip, capVoice(0.6f, 200, false));
+    CHECK_MSG(boss != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started, "the newcomer is heard");
+    CHECK_MSG(mixer.IsPlaying(loop) && mixer.PositionOf(loop) >= 0.0, "the loop keeps its id and is still playing");
+    CHECK_MSG(mixer.TakeStolen().empty(), "a demoted loop is not a removed voice");
+    AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.virtualised == 1 && stats.stolen == 0, "it was virtualised, not stolen");
+    CHECK_MSG(stats.voices == 3 && stats.virtualVoices == 1, "three voices, one of them silent");
+
+    // It fades out over 128 frames (frame 0 still has it: no click) and is then silent.
+    {
+        const Three first = all(1);
+        CHECK_MSG(!sameBits(first.mine, first.reference), "frame 0 of the fade-out still has the loop in it");
+        all(127);
+    }
+    // And from then on the mixer renders exactly what a mixer that never had the loop renders, while the loop's cursor
+    // is where its audible twin's is, bit for bit, across wraps and odd blocks.
+    bool silentAsReference = true, cursorAsTwin = true, twinHearsIt = true;
+    for (int i = 0; i < 40; ++i, ++b) {
+        const Three out = all(blocks[b % blocks.size()]);
+        cursorAsTwin = cursorAsTwin && mixer.PositionOf(loop) == twin.PositionOf(twinLoop);
+        silentAsReference = silentAsReference && sameBits(out.mine, out.reference);
+        twinHearsIt = twinHearsIt && !sameBits(out.twin, out.mine);
+    }
+    CHECK_MSG(cursorAsTwin, "a demoted loop's cursor is its audible twin's, to the bit");
+    CHECK_MSG(silentAsReference, "and it adds nothing to the sound");
+    CHECK_MSG(twinHearsIt, "(control: the twin, which still has it, sounds different)");
+
+    // The boss goes: a slot frees, and the loop comes back.
+    mixer.Remove(boss);
+    reference.Remove(referenceBoss);
+    for (int i = 0; i < 6; ++i, ++b) all(blocks[b % blocks.size()]);
+    CHECK_MSG(mixer.PositionOf(loop) == twin.PositionOf(twinLoop), "the same cursor after it came back");
+    stats = mixer.Stats();
+    CHECK_MSG(stats.virtualVoices == 0 && stats.voices == 2, "both loops are heard again");
+    all(AudioMixer::kRampFrames + 1);
+    const Three settled = all(256);
+    CHECK_MSG(sameBits(settled.mine, settled.twin), "and once the ramp is over the mixer renders exactly what the uncapped twin does");
+    CHECK_MSG(!sameBits(settled.mine, settled.reference), "(control: not what the mixer that never had the loop does)");
+}
+
+static void testPromotionIsBestRankFirstAndOnlyIntoAFreeSlot() {
+    const AudioClip clip = levelClip(9000, 100000);
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(1);
+    const auto holder = mixer.Add(clip, capVoice(0.5f, 250, true));    // holds the one slot
+    // Three loops that lose the slot, of different ranks, added oldest first.
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    const auto lowPriority = mixer.Add(clip, capVoice(0.9f, 100, true), &status);
+    CHECK_MSG(status == AudioPlayStatus::Virtualised && lowPriority != AudioMixer::kInvalidVoice, "a loop that loses is a valid voice, said to be Virtualised");
+    const auto quiet = mixer.Add(clip, capVoice(0.2f, 200, true));
+    const auto loud = mixer.Add(clip, capVoice(0.4f, 200, true));
+    const auto loudAndLater = mixer.Add(clip, capVoice(0.4f, 200, true));
+    oneBlock(mixer, 8);
+    AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.voices == 5 && stats.virtualVoices == 4 && stats.virtualised == 4, "one heard, four held");
+
+    mixer.Remove(holder);
+    oneBlock(mixer, 8);
+    stats = mixer.Stats();
+    CHECK_MSG(stats.voices == 4 && stats.virtualVoices == 3, "one slot freed: one voice comes back");
+    // The one that came back is the loudest of the highest priority, and of two equals the older.
+    std::vector<float> out = oneBlock(mixer, 300);
+    const float expected = (levelOf(9000) * std::sqrt(0.5f)) * 0.4f;
+    CHECK_MSG(std::abs(out[2 * 299] - expected) < 1e-6f, "exactly one voice of loudness 0.4 is heard: the best rank, the older of the two equals");
+    mixer.Remove(loud);
+    out = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(out[2 * 299] - expected) < 1e-6f, "removing it brings back the other equal, not a quieter or a lower-priority one");
+    mixer.Remove(loudAndLater);
+    out = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(out[2 * 299] - (levelOf(9000) * std::sqrt(0.5f)) * 0.2f) < 1e-6f, "then the quieter of priority 200, before the louder of priority 100");
+    CHECK(mixer.IsPlaying(quiet) && mixer.IsPlaying(lowPriority));
+    CHECK_MSG(mixer.Stats().virtualVoices == 1, "and the lowest priority is still held");
+}
+
+static void testTheCeilingRefusesEveryNewcomerAndFinishedVoicesDoNotCountTowardIt() {
+    const AudioClip clip = levelClip(1000, 50000);
+    const AudioClip tiny = levelClip(1000, 4);
+    AudioMixer mixer(48000, 2);
+    std::vector<AudioMixer::VoiceId> ids;
+    bool allMade = true, firstSixtyFourStarted = true;
+    for (int i = 0; i < 256; ++i) {
+        AudioPlayStatus status = AudioPlayStatus::Refused;
+        const auto id = mixer.Add(clip, capVoice(0.01f, 128, true), &status);
+        allMade = allMade && id != AudioMixer::kInvalidVoice;
+        if (i < 64) firstSixtyFourStarted = firstSixtyFourStarted && status == AudioPlayStatus::Started;
+        ids.push_back(id);
+    }
+    CHECK_MSG(allMade, "every loop up to the ceiling is a valid voice, the ones that did not fit silent");
+    CHECK_MSG(firstSixtyFourStarted, "and the first sixty-four are Started");
+    AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.voices == 256 && stats.virtualVoices == 192 && stats.peakVoices == 256, "256 voices, 64 heard");
+    CHECK_MSG(stats.virtualised == 192 && stats.stolen == 0, "the loops that did not fit were silenced, none killed");
+
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    CHECK_MSG(mixer.Add(clip, capVoice(1.0f, 255, true), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused,
+              "at the ceiling a newcomer is refused, a loop at the highest priority too");
+    CHECK(mixer.Add(clip, capVoice(1.0f, 255, false), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused);
+    CHECK_EQ(mixer.Stats().refused, uint64_t{2});
+    CHECK_EQ(mixer.VoiceCount(), size_t{256});
+
+    mixer.Remove(ids[100]);
+    CHECK_MSG(mixer.Add(clip, capVoice(0.01f, 128, true)) != AudioMixer::kInvalidVoice, "a freed voice makes room");
+
+    // Voices that have finished are in the list until somebody reaps them, and are not voices for the ceiling.
+    AudioMixer other(48000, 2);
+    bool noneRefused = true;
+    for (int i = 0; i < 300; ++i) {
+        const auto id = other.Add(tiny, capVoice(0.5f, 128));
+        noneRefused = noneRefused && id != AudioMixer::kInvalidVoice;
+        oneBlock(other, 8);
+    }
+    CHECK_MSG(noneRefused, "a finished one-shot that was never reaped does not fill the ceiling");
+    CHECK_EQ(other.Stats().voices, 0u);
+    CHECK_EQ(other.Stats().refused, uint64_t{0});
+}
+
+// The stolen voice is out of reach of every call (VoiceCount, IsPlaying, Stats().voices all skip it), so the one place its removal can be seen is Stats().fading:
+// without the sweep at the end of a block, every steal would leave a dead voice in the mixer for good.
+static void testAStolenOneShotLeavesTheMixerAfterItsFade() {
+    const AudioClip clip = levelClip(12000, 100000);
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    CHECK_EQ(mixer.Stats().fading, 0u);
+
+    // A voice that has not been heard is simply gone: there is nothing to fade.
+    const auto unheard = mixer.Add(clip, capVoice(1.0f, 128));
+    (void)unheard;
+    CHECK(mixer.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice);
+    CHECK_MSG(mixer.Stats().fading == 0u && mixer.Stats().voices == 1u, "taking the slot of a voice no block has rendered leaves nothing fading");
+
+    // A voice that has been heard fades: one fading while the fade runs, none a block after it ended.
+    oneBlock(mixer, 32);
+    CHECK(mixer.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice);
+    CHECK_MSG(mixer.Stats().fading == 1u && mixer.Stats().voices == 1u, "the stolen voice is fading, and is not a voice");
+    oneBlock(mixer, 64);
+    CHECK_MSG(mixer.Stats().fading == 1u, "halfway through its fade (64 of 128 frames) it is still there");
+    oneBlock(mixer, 200);
+    CHECK_MSG(mixer.Stats().fading == 0u && mixer.Stats().voices == 1u, "after the fade the block's sweep has removed it");
+
+    // A hundred steals in a row leave nothing behind.
+    bool allTaken = true;
+    for (int i = 0; i < 100; ++i) {
+        oneBlock(mixer, 16);
+        allTaken = allTaken && mixer.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice;
+        oneBlock(mixer, 200);
+    }
+    CHECK_MSG(allTaken, "every one of them took the slot");
+    CHECK_MSG(mixer.Stats().fading == 0u && mixer.Stats().voices == 1u && mixer.Stats().stolen == 102u,
+              "a hundred more steals, and no voice is left fading");
+
+    // A stolen voice whose clip ends before its fade does is swept too (the clip's last frame comes first).
+    AudioMixer shortLived(48000, 1);
+    shortLived.SetMaxVoices(1);
+    const AudioClip tiny = levelClip(12000, 40);
+    (void)shortLived.Add(tiny, capVoice(1.0f, 128));
+    oneBlock(shortLived, 8);
+    CHECK(shortLived.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice);
+    CHECK_EQ(shortLived.Stats().fading, 1u);
+    oneBlock(shortLived, 60);   // the clip's 40 frames are over (8 + 60 rendered), the fade's 128 are not
+    CHECK_MSG(shortLived.Stats().fading == 0u, "a stolen voice that ran out of clip before it ran out of fade is swept as well");
+}
+
+// WHEN A HELD LOOP COMES BACK (S10 review). The engine's header said the output "does not depend on how a run is split into calls". That
+// holds for everything but the cap's return of a held loop: the slot a one-shot frees is given away at the END of the block that
+// rendered the one-shot's last frame, so the loop's 128-frame return starts at the next block, and a run split differently starts it
+// at a different frame. Deliberate (promotion is a block-end bookkeeping step, as the card's deviation 4 says), and pinned here so the
+// sentence in the headers stays the true one: split-invariant with no cap in play, block-granular with one.
+static void testAHeldLoopComesBackAtTheEndOfTheBlockThatFreedItsSlotAndNothingElseDependsOnTheSplit() {
+    const AudioClip shot = levelClip(16384, 50);        // 0.5 for 50 frames
+    const AudioClip loopClip = levelClip(8192, 100000); // 0.25
+    const auto make = [&](uint32_t cap) {
+        auto mixer = std::make_unique<AudioMixer>(48000, 1);
+        mixer->SetMaxVoices(cap);
+        mixer->Add(shot, capVoice(1.0f, 200, false));
+        mixer->Add(loopClip, capVoice(1.0f, 100, true));   // with a cap of 1 this one is held silent
+        return mixer;
+    };
+
+    // A cap of one: the one-shot holds the slot for 50 frames and the loop is held.
+    const auto whole = make(1);
+    const auto split = make(1);
+    CHECK_EQ(whole->Stats().virtualVoices, 1u);
+    const std::vector<float> one = render(*whole, 400, {200, 200}, 1);
+    const std::vector<float> two = render(*split, 400, {60, 140, 200}, 1);
+    CHECK_MSG(one[0] == 0.5f && one[49] == 0.5f && one[50] == 0.0f && one[199] == 0.0f,
+              "one block of 200: the one-shot is heard for 50 frames and the held loop is still silent at frame 199 (the slot is given away when the block ends)");
+    CHECK_MSG(std::fabs(one[200 + 64] - 0.25f * 0.5f) < 1e-6f && one[200] == 0.0f,
+              "and it comes back from the next block's first frame, a straight 128 frames up: half way at frame 264");
+    CHECK_MSG(two[59] == 0.0f && two[60] == 0.0f && std::fabs(two[60 + 64] - 0.25f * 0.5f) < 1e-6f && std::fabs(two[60 + 128] - 0.25f) < 1e-6f,
+              "the same run asked for as 60 and 140: the one-shot ended in the first block, so the loop starts coming back at frame 60");
+    CHECK_MSG(!sameBits(one, two), "so with a cap acting the output does depend on how the run is split into blocks (block-granular, by design)");
+
+    // No cap in play: the same two voices, every split, one set of bits.
+    const auto a = make(64);
+    const auto b = make(64);
+    const auto c = make(64);
+    const std::vector<float> ra = render(*a, 400, {400}, 1);
+    CHECK_MSG(sameBits(ra, render(*b, 400, {60, 140, 200}, 1)) && sameBits(ra, render(*c, 400, {7, 13, 128, 61}, 1)),
+              "with the cap out of the way the output is bit for bit the same whichever way it is asked for");
+    CHECK_MSG(ra[0] == 0.5f + 0.25f && ra[60] == 0.25f, "and both voices are heard");
+}
+
+// A voice's loop flag, group and priority edited while it plays (S10 review). Add fixes them, and an Inspector or a game that
+// changes them on a component source that is already sounding reached the voice only when it was next started.
+static void testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce() {
+    // ---- the group: a straight 128-frame fade from the old group's gain to the new one's, never a step ----
+    {
+        const AudioClip clip = levelClip(16384, 100000);   // 0.5 in every frame
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);   // the first call of a mixer that has rendered nothing applies at once
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        const std::vector<float> before = oneBlock(mixer, 16);
+        CHECK_MSG(before[0] == 0.5f && before[15] == 0.5f, "in Sfx at gain 1 the voice is heard at 0.5");
+
+        mixer.SetVoiceMode(voice, true, AudioGroups::Music, 128);
+        const std::vector<float> out = oneBlock(mixer, 300);
+        bool straight = true;
+        for (uint32_t f = 0; f < 300; ++f) {
+            const float expected = 0.5f * (f >= 128 ? 0.25f : 1.0f + (0.25f - 1.0f) * (static_cast<float>(f) / 128.0f));
+            straight = straight && std::fabs(out[f] - expected) < 1e-6f;
+        }
+        CHECK_MSG(straight, "frame 0 is the old group's gain, frame 64 the midpoint, frame 128 the new group's: a straight line, no step");
+        CHECK_MSG(out[0] == 0.5f && out[299] == 0.125f, "it starts where it was and ends at the new group's gain");
+        CHECK_MSG(mixer.IsPlaying(voice), "and the voice plays on");
+
+        // The fade is indexed by the frame, not by the block: one block and seven odd ones are the same bits.
+        const auto make = [&]() {
+            auto m = std::make_unique<AudioMixer>(48000, 1);
+            m->SetGroupGain(AudioGroups::Music, 0.25f);
+            const auto v = m->Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+            (void)oneBlock(*m, 16);
+            m->SetVoiceMode(v, true, AudioGroups::Music, 128);
+            return m;
+        };
+        const auto whole = make();
+        const auto split = make();
+        CHECK_MSG(sameBits(render(*whole, 400, {400}, 1), render(*split, 400, {7, 13, 128, 61}, 1)), "the crossfade does not depend on how the blocks fall");
+
+        // A group the voice is already in is no fade at all: bit for bit a voice that was never touched.
+        AudioMixer untouched(48000, 1);
+        untouched.SetGroupGain(AudioGroups::Music, 0.25f);
+        const auto twin = untouched.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        AudioMixer same(48000, 1);
+        same.SetGroupGain(AudioGroups::Music, 0.25f);
+        const auto self = same.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        (void)twin;
+        (void)oneBlock(untouched, 16);
+        (void)oneBlock(same, 16);
+        same.SetVoiceMode(self, true, AudioGroups::Sfx, 128);
+        CHECK_MSG(sameBits(render(untouched, 300, {300}, 1), render(same, 300, {300}, 1)), "naming the group it is already in changes nothing");
+
+        // A group that is not one of the sixteen, and an id that is not there, change nothing.
+        AudioMixer odd(48000, 1);
+        const auto stays = odd.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        (void)oneBlock(odd, 8);
+        odd.SetVoiceMode(stays, true, 16, 128);
+        odd.SetVoiceMode(stays, true, 200, 128);
+        odd.SetVoiceMode(AudioMixer::kInvalidVoice, true, AudioGroups::Music, 1);
+        odd.SetVoiceMode(9999, false, AudioGroups::Music, 1);
+        const std::vector<float> unchanged = oneBlock(odd, 4);
+        CHECK_MSG(unchanged[0] == 0.5f && odd.IsPlaying(stays), "an unknown slot or voice is ignored");
+    }
+    {   // a voice nobody has heard yet takes its group at once: there is nothing to be continuous with
+        const AudioClip clip = levelClip(16384, 100000);
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        mixer.SetVoiceMode(voice, true, AudioGroups::Music, 128);
+        const std::vector<float> out = oneBlock(mixer, 4);
+        CHECK_MSG(out[0] == 0.125f, "the first frame of a voice that was moved before it was mixed is already in the new group");
+    }
+    {   // a second change after the first fade is over fades from the group the first one went to (a change INSIDE a fade starts from the group the first was going to, and is documented as such)
+        const AudioClip clip = levelClip(16384, 100000);
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);
+        mixer.SetGroupGain(AudioGroups::Ui, 0.0f);
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true, AudioGroups::Sfx));
+        (void)oneBlock(mixer, 8);
+        mixer.SetVoiceMode(voice, true, AudioGroups::Music, 128);
+        (void)oneBlock(mixer, 200);          // the fade to Music is over
+        mixer.SetVoiceMode(voice, true, AudioGroups::Ui, 128);
+        const std::vector<float> out = oneBlock(mixer, 200);
+        CHECK_MSG(out[0] == 0.125f && std::fabs(out[64] - 0.0625f) < 1e-6f && out[199] == 0.0f, "from Music (0.25) to Ui (0): the old value, the midpoint, silence");
+    }
+
+    // ---- the priority: applied at once, what the cap ranks by from then on ----
+    {
+        const AudioClip clip = levelClip(12000, 100000);
+        const auto outcome = [&](bool raise) {
+            AudioMixer mixer(48000, 1);
+            mixer.SetMaxVoices(1);
+            const auto old = mixer.Add(clip, capVoice(1.0f, 100));
+            (void)oneBlock(mixer, 8);
+            if (raise) mixer.SetVoiceMode(old, false, AudioGroups::Sfx, 220);
+            AudioPlayStatus status = AudioPlayStatus::Started;
+            const auto newcomer = mixer.Add(clip, capVoice(1.0f, 150), &status);
+            return std::make_pair(newcomer != AudioMixer::kInvalidVoice, mixer.IsPlaying(old));
+        };
+        CHECK_MSG(outcome(false).first && !outcome(false).second, "control: a priority-150 newcomer takes the place of a priority-100 voice");
+        CHECK_MSG(!outcome(true).first && outcome(true).second, "after the voice is raised to 220 the same newcomer is the one refused");
+    }
+
+    // ---- the loop flag: a loop turned off ends at the end of the clip, a one-shot turned into a loop never does ----
+    {
+        const AudioClip clip = levelClip(8000, 100);
+        AudioMixer mixer(48000, 1);
+        const auto voice = mixer.Add(clip, capVoice(1.0f, 128, true));
+        (void)oneBlock(mixer, 250);   // two and a half times round: the cursor is at 50
+        CHECK_MSG(mixer.IsPlaying(voice) && mixer.PositionOf(voice) == 50.0, "a loop has gone round and is at 50");
+        mixer.SetVoiceMode(voice, false, AudioGroups::Sfx, 128);
+        (void)oneBlock(mixer, 49);
+        CHECK_MSG(mixer.IsPlaying(voice), "turned off, it plays to the end of the clip: 49 frames in, one to go");
+        (void)oneBlock(mixer, 1);
+        CHECK_MSG(!mixer.IsPlaying(voice), "and the frame that renders the last one ends it");
+
+        AudioMixer atEnd(48000, 1);
+        const auto edge = atEnd.Add(clip, capVoice(1.0f, 128, true));
+        (void)oneBlock(atEnd, 100);   // a loop's cursor sits AT the end until the top of the next frame wraps it
+        CHECK_MSG(atEnd.PositionOf(edge) == 100.0, "a loop that has just rendered its last frame has its cursor on the end");
+        atEnd.SetVoiceMode(edge, false, AudioGroups::Sfx, 128);
+        const std::vector<float> after = oneBlock(atEnd, 4);
+        CHECK_MSG(!atEnd.IsPlaying(edge) && after[0] == 0.0f, "turned off there it is over, and plays no second pass");
+
+        AudioMixer once(48000, 1);
+        const auto shot = once.Add(clip, capVoice(1.0f, 128, false));
+        (void)oneBlock(once, 60);
+        once.SetVoiceMode(shot, true, AudioGroups::Sfx, 128);
+        (void)oneBlock(once, 500);
+        CHECK_MSG(once.IsPlaying(shot), "a one-shot turned into a loop goes round and never ends");
+    }
+
+    // ---- what the cap sees: a voice moved into a muted group no longer holds a slot ----
+    {
+        const AudioClip clip = levelClip(12000, 100000);
+        AudioMixer mixer(48000, 1);
+        mixer.SetGroupGain(AudioGroups::Music, 0.0f);
+        mixer.SetMaxVoices(1);
+        const auto first = mixer.Add(clip, capVoice(1.0f, 200, true));
+        const auto second = mixer.Add(clip, capVoice(1.0f, 100, true));   // held silent by the cap
+        CHECK_EQ(mixer.Stats().virtualVoices, 1u);
+        (void)oneBlock(mixer, 8);
+        mixer.SetVoiceMode(first, true, AudioGroups::Music, 200);
+        (void)oneBlock(mixer, 300);
+        CHECK_MSG(mixer.IsPlaying(first) && mixer.IsPlaying(second), "both go on");
+        const std::vector<float> out = oneBlock(mixer, 4);
+        CHECK_MSG(std::fabs(out[0] - levelOf(12000)) < 1e-6f, "the first is muted by its new group and the held loop has the slot: one voice is heard, at its own level");
+    }
+}
+
+// THE CLIP'S LIFETIME (S10 review). A voice the cap took the place of keeps reading its clip for 128 frames while it fades,
+// with nobody holding its id: the engine's clip-lifetime calls (StopVoicesUsing, UnloadClip, AddClip over a name) ask the
+// mixer about it through these two, because the clip's buffer is what they are about to free or replace.
+static void testTheMixerSaysWhichVoicesStillReadAClipAndDropsTheFadingOnes() {
+    const AudioClip a = levelClip(12000, 100000);
+    const AudioClip b = levelClip(9000, 100000);
+    const AudioClip tiny = levelClip(12000, 40);
+
+    {   // a live voice, a loop the cap holds silent, a finished voice and a removed one
+        AudioMixer mixer(48000, 1);
+        CHECK_MSG(!mixer.IsReadingClip(a), "no voice, no reader");
+        const auto live = mixer.Add(a, capVoice(1.0f, 128));
+        CHECK_MSG(mixer.IsReadingClip(a) && !mixer.IsReadingClip(b), "a voice reads ITS clip and no other");
+        mixer.Remove(live);
+        CHECK_MSG(!mixer.IsReadingClip(a), "a removed voice reads nothing");
+
+        mixer.SetMaxVoices(1);
+        (void)mixer.Add(b, capVoice(1.0f, 200, true));
+        (void)mixer.Add(a, capVoice(1.0f, 100, true));   // refused a slot: a loop is held silent, not dropped
+        CHECK_EQ(mixer.Stats().virtualVoices, 1u);
+        CHECK_MSG(mixer.IsReadingClip(a), "a loop the cap holds silent still reads its clip (its cursor moves over it)");
+
+        AudioMixer ender(48000, 1);
+        (void)ender.Add(tiny, capVoice(1.0f, 128));
+        CHECK(ender.IsReadingClip(tiny));
+        oneBlock(ender, 60);
+        CHECK_MSG(!ender.IsReadingClip(tiny), "a one-shot that has rendered its last frame reads nothing, reaped or not");
+    }
+    {   // a voice the cap took the place of: it reads its clip until the fade is over, and nobody holds its id
+        AudioMixer mixer(48000, 1);
+        mixer.SetMaxVoices(1);
+        const auto victim = mixer.Add(a, capVoice(1.0f, 100));
+        oneBlock(mixer, 10);
+        const auto taker = mixer.Add(b, capVoice(1.0f, 200));
+        CHECK(taker != AudioMixer::kInvalidVoice);
+        CHECK_EQ(mixer.Stats().fading, 1u);
+        CHECK_MSG(!mixer.IsPlaying(victim) && mixer.PositionOf(victim) < 0.0, "the stolen voice is out of reach of every call that takes its id");
+        CHECK_MSG(mixer.IsReadingClip(a), "and it is reading its clip nonetheless: that is what makes the clip undroppable");
+        CHECK_MSG(mixer.IsReadingClip(b), "(the voice that took its place reads the other clip)");
+
+        CHECK_EQ(mixer.DropFadingVoicesReading(b), size_t{0});
+        CHECK_MSG(mixer.Stats().fading == 1u && mixer.IsReadingClip(a), "dropping the fading voices of ANOTHER clip leaves it");
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{1});
+        CHECK_MSG(mixer.Stats().fading == 0u, "dropping the fading voices of its clip takes it out at once");
+        CHECK_MSG(!mixer.IsReadingClip(a), "and nothing reads the clip any more: it can be freed");
+        CHECK_MSG(mixer.IsReadingClip(b) && mixer.IsPlaying(taker) && mixer.Stats().voices == 1u, "the voice that took its place is untouched");
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{0});
+        // What it renders afterwards is the taker alone, which is what the fade's end would have left.
+        const std::vector<float> out = oneBlock(mixer, 256);
+        const float expected = levelOf(9000);   // a one-channel mixer: no side gains
+        CHECK_MSG(std::fabs(out[0] - expected) < 1e-6f && std::fabs(out[100] - expected) < 1e-6f,
+                  "from the first frame after the drop the output is the taker's level and nothing of the victim (a fade would still be adding it)");
+    }
+    {   // a voice a caller holds is not a fading one: Drop does not take it, and the clip stays read
+        AudioMixer mixer(48000, 1);
+        const auto held = mixer.Add(a, capVoice(1.0f, 128));
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{0});
+        CHECK_MSG(mixer.IsPlaying(held) && mixer.IsReadingClip(a), "a live voice outlives a Drop: ending it is its owner's Remove");
+    }
+    {   // two voices fading under one clip, and one under another
+        AudioMixer mixer(48000, 1);
+        mixer.SetMaxVoices(2);
+        (void)mixer.Add(a, capVoice(1.0f, 100));
+        (void)mixer.Add(a, capVoice(1.0f, 101));
+        oneBlock(mixer, 10);
+        (void)mixer.Add(b, capVoice(1.0f, 200));
+        (void)mixer.Add(b, capVoice(1.0f, 201));
+        CHECK_EQ(mixer.Stats().fading, 2u);
+        CHECK_EQ(mixer.DropFadingVoicesReading(a), size_t{2});
+        CHECK_EQ(mixer.Stats().fading, 0u);
+    }
+}
+
+// An empty or invalid clip is refused by the mixer itself, and says so; a caller that passes no status pointer gets the same refusal.
+static void testAnInvalidOrEmptyClipIsRefusedAndSaysSo() {
+    AudioMixer mixer(48000, 2);
+    const AudioClip invalid;
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    CHECK(mixer.Add(invalid, AudioPlayParams{}, &status) == AudioMixer::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::Refused, "an invalid clip is Refused, not Started");
+    CHECK(mixer.Add(invalid, AudioPlayParams{}) == AudioMixer::kInvalidVoice);
+    CHECK_EQ(mixer.VoiceCount(), size_t{0});
+
+    const AudioClip good = levelClip(12000, 100);
+    status = AudioPlayStatus::Refused;
+    CHECK(mixer.Add(good, AudioPlayParams{}, &status) != AudioMixer::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::Started, "and a good clip resets it to Started");
+}
+
+static void testAStolenOneShotFadesOutInsteadOfClicking() {
+    const AudioClip clip = levelClip(12000, 100000);   // low enough that two of them do not reach the clamp
+    const float s = levelOf(12000);
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    const auto victim = mixer.Add(clip, capVoice(1.0f, 128));
+    oneBlock(mixer, 32);
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+    const auto n = mixer.Add(clip, capVoice(1.0f, 128, false, AudioGroups::Ui), &status);
+    CHECK(status == AudioPlayStatus::Started);
+    // The newcomer at once, at its own volume; the victim is not in the mixer's API any more, and fades out under it.
+    CHECK(n != AudioMixer::kInvalidVoice);
+    CHECK_MSG(!mixer.IsPlaying(victim) && mixer.PositionOf(victim) == -1.0, "the victim is gone as far as every call is concerned, at once");
+    CHECK_EQ(mixer.VoiceCount(), size_t{1});
+    std::vector<float> out(300, 0.0f);
+    mixer.Mix(out.data(), 300);
+    // Mono output: one frame is one float. The newcomer is a constant s; the victim adds a straight line from s to 0.
+    CHECK_MSG(out[0] == s + s, "frame 0 still has the victim at its old level: no click");
+    CHECK(std::abs(out[64] - (s + s * 0.5f)) < 1e-6f);
+    CHECK_MSG(out[128] == s && out[299] == s, "and 128 frames on it is gone");
+    float steepest = 0.0f;
+    for (size_t i = 1; i < out.size(); ++i) steepest = std::max(steepest, std::abs(out[i] - out[i - 1]));
+    CHECK_MSG(steepest <= s / 128.0f * 1.001f, "no step bigger than the ramp's slope");
+    CHECK_EQ(mixer.Stats().voices, 1u);
+
+    // A victim that was never heard has nothing to fade: it is simply gone.
+    AudioMixer fresh(48000, 1);
+    fresh.SetMaxVoices(1);
+    fresh.Add(clip, capVoice(1.0f, 128));
+    fresh.Add(clip, capVoice(1.0f, 128));
+    std::vector<float> first(4, 0.0f);
+    fresh.Mix(first.data(), 4);
+    CHECK_MSG(first[0] == s, "a stolen voice that had not been mixed leaves no trace");
+}
+
+// ---- S10: the cases the mutation sweep asked for ---------------------------------------------------------------
+//
+// Each is a defect that no earlier case failed (docs/planning/2026-12-12-s10-mutants/README.md names it by id).
+
+static void testAPanOutOfRangeIsTheNearestEndAtAddAndAtSet() {
+    const AudioClip clip = levelClip(12000, 4000);
+    for (const float wild : {2.0f, 7.5f, -3.0f, -100.0f}) {
+        const float edge = wild > 0.0f ? 1.0f : -1.0f;
+        AudioMixer wildMixer(48000, 2);
+        AudioMixer edgeMixer(48000, 2);
+        AudioPlayParams a;
+        a.volume = 0.8f;
+        a.pan = wild;
+        AudioPlayParams b = a;
+        b.pan = edge;
+        wildMixer.Add(clip, a);
+        edgeMixer.Add(clip, b);
+        CHECK_MSG(sameBits(render(wildMixer, 200, {64, 136}), render(edgeMixer, 200, {64, 136})),
+                  "a pan of " + std::to_string(wild) + " at Add is a pan of " + std::to_string(edge) + ", to the bit (a square root of a negative number is not a side)");
+    }
+    // The same through SetParameters, after a block was heard, so that the sides ramp.
+    AudioMixer wildMixer(48000, 2);
+    AudioMixer edgeMixer(48000, 2);
+    AudioPlayParams params;
+    params.volume = 0.8f;
+    const auto w = wildMixer.Add(clip, params);
+    const auto e = edgeMixer.Add(clip, params);
+    render(wildMixer, 32, {32});
+    render(edgeMixer, 32, {32});
+    wildMixer.SetParameters(w, 0.8f, 1.0f, 5.0f);
+    edgeMixer.SetParameters(e, 0.8f, 1.0f, 1.0f);
+    CHECK_MSG(sameBits(render(wildMixer, 300, {100, 200}), render(edgeMixer, 300, {100, 200})), "and a pan of 5 given to SetParameters is a pan of 1");
+}
+
+static void testTheCapsFadesAreStraightRampsInBothDirections() {
+    const AudioClip clip = levelClip(12000, 200000);
+    const float s = levelOf(12000);
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    const auto first = mixer.Add(clip, capVoice(1.0f, 128, true));
+    oneBlock(mixer, 32);
+    const auto second = mixer.Add(clip, capVoice(1.0f, 200, true));   // more important: it takes the slot, and the first loop is held
+    CHECK(second != AudioMixer::kInvalidVoice && mixer.Stats().virtualised == 1);
+    std::vector<float> out(300, 0.0f);
+    mixer.Mix(out.data(), 300);
+    bool down = true;
+    for (size_t i = 0; i < out.size(); ++i) down = down && std::abs(out[i] - (s + s * rampValue(1.0f, 0.0f, static_cast<uint32_t>(i)))) < 1e-6f;
+    CHECK_MSG(down, "a loop the cap silences fades out on a straight line over 128 frames under the voice that took its slot");
+
+    mixer.Remove(second);
+    std::vector<float> back(300, 0.0f);
+    mixer.Mix(back.data(), 300);
+    bool up = true;
+    for (size_t i = 0; i < back.size(); ++i) up = up && std::abs(back[i] - s * rampValue(0.0f, 1.0f, static_cast<uint32_t>(i))) < 1e-6f;
+    CHECK_MSG(up && mixer.IsPlaying(first), "and when a slot frees it comes back on a straight line over 128 frames, from silence: no step either way");
+}
+
+static void testOnlyVoicesThatCanBeHeardHoldASlotOfTheCap() {
+    const AudioClip clip = levelClip(1000, 50000);
+    const AudioClip tiny = levelClip(1000, 4);
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+
+    // Voices at volume zero hold none: with a cap of two, two silent loops and a third that is heard take nothing from anyone.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        mixer.Add(clip, capVoice(0.0f, 128, true));
+        mixer.Add(clip, capVoice(0.0f, 128, true));
+        const auto heard = mixer.Add(clip, capVoice(0.5f, 128, true), &status);
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(heard != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started && stats.virtualised == 0 && stats.stolen == 0,
+                  "two voices at volume zero hold no slot: the third is heard and nothing was silenced");
+    }
+    // Voices that have finished hold none, reaped or not.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        mixer.Add(tiny, capVoice(0.5f, 128));
+        mixer.Add(tiny, capVoice(0.5f, 128));
+        oneBlock(mixer, 8);   // both have rendered their last frame; nobody has removed them
+        const auto next = mixer.Add(clip, capVoice(0.5f, 128), &status);
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(next != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started && stats.stolen == 0 && stats.refused == 0,
+                  "two finished one-shots that are still in the list hold no slot: nothing was taken from");
+    }
+    // A voice fading out under its replacement holds none.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(3);
+        mixer.Add(clip, capVoice(0.5f, 128));
+        const auto b = mixer.Add(clip, capVoice(0.5f, 128));
+        mixer.Add(clip, capVoice(0.5f, 128));
+        oneBlock(mixer, 8);
+        mixer.Add(clip, capVoice(0.5f, 200));   // takes the first one's place; the first fades out
+        CHECK_EQ(mixer.Stats().stolen, uint64_t{1});
+        mixer.Remove(b);                        // so of the four, two are heard and one fades: there is a free slot
+        const auto next = mixer.Add(clip, capVoice(0.5f, 128), &status);
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(next != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started && stats.stolen == 1 && stats.refused == 0,
+                  "the voice that is fading out holds no slot: the newcomer takes the free one and nothing more is taken");
+    }
+}
+
+static void testAVoiceTheCapTookIsOutOfReachAndItsFadeDoesNotDependOnTheBlocks() {
+    const AudioClip clip = levelClip(12000, 100000);
+    auto build = [&](AudioMixer& mixer, bool poke) {
+        mixer.SetMaxVoices(1);
+        const auto victim = mixer.Add(clip, capVoice(1.0f, 128));
+        oneBlock(mixer, 32);
+        mixer.Add(clip, capVoice(1.0f, 128, false, AudioGroups::Ui));
+        if (poke) {
+            // Every call a caller can make with the id it was given: none of them reaches the voice that is fading out.
+            mixer.SetParameters(victim, 1.0f, 2.0f, 1.0f);
+            mixer.Remove(victim);
+        }
+        return victim;
+    };
+    AudioMixer plain(48000, 2);
+    AudioMixer poked(48000, 2);
+    const auto victim = build(plain, false);
+    build(poked, true);
+    CHECK_MSG(!poked.IsPlaying(victim) && poked.PositionOf(victim) == -1.0 && poked.VoiceCount() == 1u, "the voice the cap took is gone as far as every call is concerned");
+    CHECK_MSG(sameBits(render(plain, 400, {400}), render(poked, 400, {400})),
+              "a SetParameters or a Remove with its id changes nothing: it fades out exactly as it would have");
+
+    // And the fade is the same frames whatever the blocks: a voice swept at the first block would be cut at frame 1.
+    AudioMixer whole(48000, 2);
+    AudioMixer pieces(48000, 2);
+    build(whole, false);
+    build(pieces, false);
+    CHECK_MSG(sameBits(render(whole, 400, {400}), render(pieces, 400, {1, 17, 3, 50, 64, 37, 128})), "a fade that straddles blocks is the same bits as one rendered in a single block");
+}
+
+static void testAFreedSlotGoesToTheBestRankedHeldLoopThatCanBeHeard() {
+    const AudioClip a = levelClip(9000, 100000);
+    const AudioClip b = levelClip(5000, 100000);
+    const AudioClip c = levelClip(7000, 100000);
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(1);
+    const auto holder = mixer.Add(a, capVoice(0.5f, 250, true));
+    mixer.Add(a, capVoice(0.4f, 200, true));   // the older of two equals: clip a
+    mixer.Add(b, capVoice(0.4f, 200, true));   // the newer: clip b, so that which of them is heard is in the number
+    const auto silent = mixer.Add(c, capVoice(0.5f, 220, true));   // the most important of the held, and then turned to nothing
+    oneBlock(mixer, 8);
+    mixer.SetParameters(silent, 0.0f, 1.0f, 0.0f);
+    oneBlock(mixer, 8);
+    mixer.Remove(holder);
+    const std::vector<float> out = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(out[2 * 299] - (levelOf(9000) * leftSide(0.0f)) * 0.4f) < 1e-6f,
+              "the freed slot goes to the older of two equal loops, and not to a more important one that has gone silent (it could not use it)");
+    // The silent one was not handed the slot either, so turning it up again does not make a second voice under a cap of one.
+    mixer.SetParameters(silent, 0.5f, 1.0f, 0.0f);
+    oneBlock(mixer, 8);
+    const std::vector<float> later = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(later[2 * 299] - (levelOf(9000) * leftSide(0.0f)) * 0.4f) < 1e-6f && mixer.Stats().virtualVoices == 2,
+              "and turning that loop up again does not take a second slot: it is still held, with the other equal");
+}
+
+static void testASlotAFreeingCallMakesIsGivenAtOnce() {
+    const AudioClip a = levelClip(9000, 100000);
+    const AudioClip b = levelClip(5000, 100000);
+    const float sa = levelOf(9000) * leftSide(0.0f);
+    const float sb = levelOf(5000) * leftSide(0.0f);
+    const auto within = [](float x, float y) { return std::abs(x - y) < 1e-6f; };
+
+    // (1) the loop that held the slot is turned to nothing: the held loop's ramp starts at the next frame, not one block later.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        const auto holder = mixer.Add(a, capVoice(0.5f, 128, true));
+        mixer.Add(b, capVoice(0.4f, 10, true));
+        oneBlock(mixer, 8);
+        mixer.SetParameters(holder, 0.0f, 1.0f, 0.0f);
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sa * 0.5f * rampValue(1.0f, 0.0f, i) + sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "SetParameters to volume zero gives the slot to a held loop at once");
+    }
+    // (2) the slot's group is taken to zero.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        mixer.Add(a, capVoice(0.5f, 128, true, AudioGroups::Music));
+        mixer.Add(b, capVoice(0.4f, 10, true, AudioGroups::Sfx));
+        oneBlock(mixer, 8);
+        mixer.SetGroupGain(AudioGroups::Music, 0.0f);
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sa * 0.5f * rampValue(1.0f, 0.0f, i) + sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "SetGroupGain to zero gives the slot to a held loop at once");
+    }
+    // (3) the cap is raised.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        mixer.Add(a, capVoice(0.5f, 128, true));
+        mixer.Add(b, capVoice(0.4f, 10, true));
+        oneBlock(mixer, 8);
+        mixer.SetMaxVoices(2);
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sa * 0.5f + sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "SetMaxVoices gives the new slot to a held loop at once");
+    }
+    // (4) the one-shot that held the slot ends: the held loop comes back from the block after the one that ended it.
+    {
+        const AudioClip shortClip = levelClip(9000, 200);
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        mixer.Add(shortClip, capVoice(0.5f, 128));
+        mixer.Add(b, capVoice(0.4f, 10, true));
+        oneBlock(mixer, 200);   // the last frame of the one-shot
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "a one-shot that ends in a block gives its slot to a held loop at the end of that block");
+    }
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -412,6 +2053,32 @@ static void runTests() {
     testEmptyClipIsRejected();
     testANonNumberSampleDoesNotReachTheOutput();
     testANonNumberParameterDoesNotPoisonTheVoice();
+    testNumberOrReplacesOnlyANaN();
+    testANonLoopingVoiceIsFinishedInTheBlockThatRendersItsLastFrame();
+    testParameterChangesRampWithoutAStep();
+    testAVirtualVoiceKeepsTheCursorOfAnAudibleTwin();
+    testGroupGainScalesItsVoicesOnlyAndDefaultsToUnity();
+    testTheSumIsInVoiceIdOrder();
+    testAFreshSingleVoiceIsBitIdenticalToTheOldMixer();
+    testMixerSurvivesConcurrentParameterChanges();
+    testVoiceCapStealsLowestPriorityThenQuietestThenOldest();
+    testALoopingVoiceIsDemotedNotKilledAndComesBack();
+    testPromotionIsBestRankFirstAndOnlyIntoAFreeSlot();
+    testTheCeilingRefusesEveryNewcomerAndFinishedVoicesDoNotCountTowardIt();
+    testAStolenOneShotFadesOutInsteadOfClicking();
+    testAPanOutOfRangeIsTheNearestEndAtAddAndAtSet();
+    testTheCapsFadesAreStraightRampsInBothDirections();
+    testOnlyVoicesThatCanBeHeardHoldASlotOfTheCap();
+    testAVoiceTheCapTookIsOutOfReachAndItsFadeDoesNotDependOnTheBlocks();
+    testAFreedSlotGoesToTheBestRankedHeldLoopThatCanBeHeard();
+    testASlotAFreeingCallMakesIsGivenAtOnce();
+    testAStolenOneShotLeavesTheMixerAfterItsFade();
+    testTheMixerSaysWhichVoicesStillReadAClipAndDropsTheFadingOnes();
+    testAHeldLoopComesBackAtTheEndOfTheBlockThatFreedItsSlotAndNothingElseDependsOnTheSplit();
+    testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce();
+    testAnInvalidOrEmptyClipIsRefusedAndSaysSo();
 }
 
-TEST_MAIN("test_mixer", 190)
+// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580: S10's mutation pass and the review's
+// clip-lifetime, live-mode and block-granular promotion cases included), so a case that stops running is seen.
+TEST_MAIN("test_mixer", 640)

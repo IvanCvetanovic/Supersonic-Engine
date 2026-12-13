@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..09b049a 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -501,7 +501,7 @@ void AudioMixer::pushEvent(const Voice& voice, AudioEventKind kind) {
+     // A voice the cap took from is fading out behind its owner's back, and says nothing.
+     if (voice.dying) return;
+     if (m_events.size() >= AudioVoiceLimits::kEventQueue) {
+-        m_events.pop_front();
++        m_events.pop_back();
+         ++m_eventsDropped;
+     }
+     AudioEvent event;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..98bd176 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -352,7 +352,7 @@ void AudioLedger::Advance(float tickSeconds) {
+         }
+ 
+         if (e.fadeActive) {
+-            e.fadePos += usable;
++            e.fadePos += dt;
+             if (e.fadePos >= e.fadeLength) {
+                 e.volume = e.fadeTo;
+                 e.fadeActive = false;

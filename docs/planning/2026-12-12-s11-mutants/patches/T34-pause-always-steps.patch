@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..63e0bfd 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -534,7 +534,7 @@ void AudioMixer::Pause(VoiceId voice) {
+     // Already paused, or on its way: a call that repeats itself every frame must not restart the ramp, which would never land.
+     if (!v || v->finished || v->pause.to == 0.0f) return;
+     // A voice nobody has heard has nothing to ramp down from: it is paused at once.
+-    if (v->mixed) v->pause.retarget(0.0f); else v->pause.setNow(0.0f);
++    v->pause.setNow(0.0f);
+ }
+ 
+ void AudioMixer::Resume(VoiceId voice) {

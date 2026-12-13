@@ -1,0 +1,39 @@
+file	lines	statement	first pass	final pass	why it stays
+src/core/AudioEngine.cpp	923-923	if (!m_available) return;	SURVIVED	SURVIVED	equivalent: m_voicePaths is empty whenever the engine has no mixer (Play returns before it records a voice), so the lookup on the next line returns first; the line only keeps the mixer from being dereferenced if that ever changed
+src/core/AudioEngine.cpp	927-927	if (it == m_voicePaths.end()) return;	killed	killed test_audio	
+src/core/AudioEngine.cpp	931-931	if (record.loop == loop && record.group == newGroup && record.priority == priority) return;	SURVIVED	SURVIVED	equivalent (R51): the mixer's SetVoiceMode with values the voice already has changes nothing, and rebalance has already run since the last event that frees a slot; the comparison only saves the mixer's lock on every Update
+src/core/AudioEngine.cpp	932-932	m_mixer->SetVoiceMode(voice, loop, newGroup, priority);	killed	killed test_audio,test_audiospatial	
+src/core/AudioEngine.cpp	933-933	record.loop = loop;	killed	killed test_audio,test_audiospatial	
+src/core/AudioEngine.cpp	934-934	record.group = newGroup;	killed	killed test_audio,test_audiospatial	
+src/core/AudioEngine.cpp	935-935	record.priority = priority;	killed	killed test_audio	
+src/core/AudioEngine.cpp	963-964	m_voicePaths.emplace(id, VoiceRecord{path, params.loop, params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx, params.priority});	killed	killed test_audio,test_audiospatial	
+src/core/AudioEngine.cpp	1060-1060	if (record.path == path) stopped.push_back(voice);	does not compile	killed test_audio	
+src/core/AudioEngine.cpp	1069-1069	if (m_mixer && clip != m_clips.end()) m_mixer->DropFadingVoicesReading(clip->second);	does not compile	killed test_audio	
+src/core/AudioEngine.cpp	1075-1075	if (clip == m_clips.end()) return false;	killed	killed test_audio	
+src/core/AudioEngine.cpp	1078-1078	if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);	killed	killed test_audio	
+src/core/AudioEngine.cpp	1079-1079	m_clips.erase(clip);	killed	killed test_audio	
+src/core/AudioEngine.cpp	1094-1094	if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;	killed	killed test_audio	
+src/core/AudioMixer.cpp	320-320	if (voice.clip == &clip && !voice.finished) return true;	does not compile	killed test_mixer	
+src/core/AudioMixer.cpp	331-331	m_voices.erase(removed, m_voices.end());	killed	killed test_mixer	
+src/core/AudioMixer.cpp	373-373	if (!v || v->finished) return;	killed	killed test_mixer	
+src/core/AudioMixer.cpp	374-374	v->loop = loop;	does not compile	killed test_mixer	
+src/core/AudioMixer.cpp	375-375	v->priority = priority;	does not compile	killed test_mixer	
+src/core/AudioMixer.cpp	380-380	v->fromGroup = v->group;	killed	killed test_mixer	
+src/core/AudioMixer.cpp	381-381	v->swap = Ramp{0.0f, 1.0f, 0u};	killed	killed test_mixer	
+src/core/AudioMixer.cpp	383-383	v->group = group;	killed	killed test_mixer	
+src/core/AudioMixer.cpp	386-386	rebalance();	killed	killed test_mixer	
+src/core/AudioMixer.cpp	455-455	voice.finished = true;	killed	killed test_mixer	
+src/core/AudioMixer.cpp	456-456	break;	killed	killed test_mixer	
+src/core/AudioMixer.cpp	471-471	chain = chainAt(voice.group, p);	killed	killed test_mixer	
+src/core/AudioMixer.cpp	475-475	chain = from + (chain - from) * voice.swap.now();	does not compile	killed test_mixer	
+src/core/AudioMixer.cpp	491-491	voice.swap.advance(1);	killed	killed test_mixer	
+src/core/AudioSystem.cpp	35-35	if (!local) return TransformSystem::GetWorldMatrix(registry, entity);	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	36-36	if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	42-42	if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;	SURVIVED	killed test_audiospatial	
+src/core/AudioSystem.cpp	43-43	if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	44-44	chain.push_back(parent);	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	45-45	if (!registry.all_of<HierarchyComponent>(parent)) break;	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	46-46	current = parent;	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	187-187	if (maximum > 0.0f && reference >= maximum) reference = 0.9f * maximum;	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	216-216	attenuation = std::isfinite(attenuation) ? std::clamp(attenuation, 0.0f, 1.0f) : 0.0f;	killed	killed test_audiospatial	
+src/core/AudioSystem.cpp	348-348	audio.SetVoiceMode(source.voice, source.loop, group == AudioGroups::Invalid ? AudioGroups::Sfx : group, source.priority);	does not compile	killed test_audiospatial	

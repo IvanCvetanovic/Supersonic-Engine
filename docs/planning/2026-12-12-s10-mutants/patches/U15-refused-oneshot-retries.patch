@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..e84da69 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -288,7 +288,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+                     // The cap is full, which is true for a moment and says nothing about the file. A loop tries again soon;
+                     // a one-shot that could not be made room for is over, as one the cap took the place of is.
+                     if (source.loop) source.retryAfter = kRefusedRetrySeconds;
+-                    else source.finishedFile = source.soundFile;
++                    else {}
+                     break;
+                 default:
+                     // No device, or a file that is missing or will not decode: remember it so it is not retried every

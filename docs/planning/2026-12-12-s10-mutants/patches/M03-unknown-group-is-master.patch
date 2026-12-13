@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..5e451bb 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -141,7 +141,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     voice.left.setNow(leftSideOf(pan));
+     voice.right.setNow(rightSideOf(pan));
+     // A group that is not one of the sixteen is the default's.
+-    voice.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx;
++    voice.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Master;
+     voice.priority = params.priority;
+     voice.loop = params.loop;
+     voice.cap.setNow(1.0f);

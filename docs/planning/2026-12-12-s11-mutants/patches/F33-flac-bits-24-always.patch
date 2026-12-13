@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..c041dbf 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -103,7 +103,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+     // Up to sixteen bits a clip holds 16 (what dr_flac returns for fewer is the sample shifted to the top of the 16, so it
+     // is exact), deeper than that 24 (deeper than 24 loses its low bits: a 32-bit FLAC is not a thing a mixer that reads
+     // floats can keep, and 24 bits are more than a float holds).
+-    const uint16_t outBits = flac->bitsPerSample <= 16 ? uint16_t{16} : uint16_t{24};
++    const uint16_t outBits = uint16_t{16};
+     const std::size_t bytesPerSample = outBits / 8u;
+ 
+     std::vector<drflac_int32> chunk(kFramesPerPull * channels);

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..a45e220 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -203,7 +203,6 @@ AudioHandle AudioLedger::PlayAt(const std::string& path, const glm::vec3& positi
+     command.handle = handle;
+     command.path = path;
+     command.params = params;
+-    command.params.loop = false;
+     command.positional = true;
+     command.position = position;
+     queue(std::move(command));

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..a95b337 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -866,7 +866,6 @@ size_t AudioEngine::PumpHeadless(size_t frames, float* interleavedOut) {
+             left -= block;
+         }
+     }
+-    m_framesPumped += frames;
+     return frames;
+ }
+ 

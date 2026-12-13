@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..09701db 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -467,7 +467,6 @@ void AudioMixer::Mix(float* out, size_t frames) {
+ 
+     // The groups' ramps move by the frames this call rendered, once, whatever the voices did.
+     for (Ramp& group : m_groups) group.advance(frames);
+-    m_framesRendered += frames;
+ 
+     if (m_voices.empty()) return;
+ 

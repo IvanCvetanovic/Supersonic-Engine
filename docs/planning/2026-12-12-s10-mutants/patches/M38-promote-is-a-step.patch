@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..ca6872c 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -232,7 +232,7 @@ void AudioMixer::demote(Voice& voice) {
+ 
+ void AudioMixer::promote(Voice& voice) {
+     voice.capHeld = false;
+-    if (voice.mixed) voice.cap.retarget(1.0f); else voice.cap.setNow(1.0f);
++    voice.cap.setNow(1.0f);
+ }
+ 
+ void AudioMixer::takeFrom(VoiceId id) {

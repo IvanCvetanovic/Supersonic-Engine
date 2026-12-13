@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index e9c470c..42fc5e9 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -184,7 +184,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+     // remove, and a source heard beyond its own maximum. A reference at or past a maximum that exists is read as 0.9 of it, so
+     // the fall happens inside the range the author gave. (A maximum of 0, or a NaN, has no range at all: silence beyond the
+     // reference distance, as it always was.)
+-    if (maximum > 0.0f && reference >= maximum) reference = 0.9f * maximum;
++    if (reference >= maximum) reference = 0.9f * maximum;
+ 
+     // What each model says at this distance, between the reference distance (full volume) and maxDistance (silent).
+     float attenuation = 1.0f;

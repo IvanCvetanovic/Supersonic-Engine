@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..3e9b357 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -874,7 +874,6 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
+     if (!m_headless || !m_mixer) return 0;
+     // `!(x > 0)` is also the NaN test. A stall of more than ten seconds is not rendered as one block.
+     if (!(seconds > 0.0)) return 0;
+-    if (seconds > 10.0) seconds = 10.0;
+ 
+     // The fraction of a frame is carried in a double, so sixty updates of 1/60 s render the 48000 frames of the
+     // second they add up to, whatever the float delta rounds to.

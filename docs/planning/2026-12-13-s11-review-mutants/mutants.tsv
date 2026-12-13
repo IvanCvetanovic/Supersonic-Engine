@@ -1,0 +1,76 @@
+id	name	file	breaks	first run	final run	note
+R01	positive-zero-identity	src/core/AudioLedger.cpp	a volume of -0.0 is a negative zero in the hash	killed test_audiotransport	killed test_audiotransport	
+R02	seek-zero-frames-unguarded	src/core/AudioLedger.cpp	an infinite seek on a clip with no length is inf times 0	SURVIVED	SURVIVED	EQUIVALENT: a seek of a clip with no frames is `wanted > 0.0 ? min(wanted, frames) : 0.0` in the code, and a NaN (infinity times a rate of 0) fails `wanted > 0.0`, so the clip is at 0 without the frames == 0 branch too; the branch is there so that no product is formed for a clip with no length (read: it says so), and takes no part in the answer.
+R03	seek-negative-zero	src/core/AudioLedger.cpp	a seek to -0.0 leaves a negative zero in the cursor	killed test_audiotransport	killed test_audiotransport	
+R04	add-offset-unguarded	src/core/AudioLedger.cpp	an infinite start offset on a clip with no length is inf times 0	killed test_audiotransport	killed test_audiotransport	
+R05	tick-uncapped	src/core/AudioLedger.cpp	an infinite tick over an infinite delay is inf minus inf	killed test_audiotransport	killed test_audiotransport	
+R06	play-volume-negative-zero	src/core/AudioLedger.cpp	a Play at -0.0 keeps the sign	SURVIVED	killed test_audiotransport	
+R07	set-volume-negative-zero	src/core/AudioLedger.cpp	a SetVolume of -0.0 keeps the sign	killed test_audiotransport	killed test_audiotransport	
+R08	group-volume-negative-zero	src/core/AudioLedger.cpp	a group volume of -0.0 keeps the sign	killed test_audiotransport	killed test_audiotransport	
+R10	reset-voices-left-orphans	src/core/AudioLedger.cpp	a reset leaves the voices for an Update that the editor's Stop never runs	killed test_audiotransport	killed test_audiotransport	
+R11	reset-engine-not-found	src/core/AudioLedger.cpp	a reset does not find the attached engine	killed test_audiotransport	killed test_audiotransport	
+R12	reset-group-not-given-back-at-once	src/core/AudioLedger.cpp	a reset with an engine attached leaves the group to a later Update	killed test_audiotransport	killed test_audiotransport	
+R13	reset-queued-restore-not-flagged	src/core/AudioLedger.cpp	the queued restore sets the group to the command's zero instead of giving it back	killed test_audiotransport	killed test_audiotransport	
+R14	hold-captures-every-time	src/core/AudioLedger.cpp	the gain the game had is overwritten by the ledger's own the second time it sets the group	killed test_audiotransport	killed test_audiotransport	
+R15	hold-applied-not-kept	src/core/AudioLedger.cpp	the value the ledger applied is forgotten, so a later give-back cannot tell a slider from the ledger	does not compile	killed test_audiotransport	The first definition removed the statement and left the parameter unused (a compile error under SUPERSONIC_WERROR, "does not compile" in the first run); redefined with `(void)applied;` and killed.
+R16	giveback-unconditional	src/core/AudioLedger.cpp	a slider the player moved since is undone	killed test_audiotransport	killed test_audiotransport	
+R17	giveback-to-one	src/core/AudioLedger.cpp	a group is given back as 1 and not as what the game had	killed test_audiotransport	killed test_audiotransport	
+R18	giveback-hold-kept	src/core/AudioLedger.cpp	a group stays held after it was given back, so a second reset undoes the game's own later setting	killed test_audiotransport	killed test_audiotransport	
+R19	detach-keeps-holds	src/core/AudioLedger.cpp	a detached engine's holds are given back to the next engine	SURVIVED	killed test_audiotransport	
+R20	giveback-out-of-range	src/core/AudioLedger.cpp	a group past the table is indexed	SURVIVED	SURVIVED	UNOBSERVABLE without an address sanitizer: GiveBackGroup of a group past the table reads the bytes after the ledger's own table and returns at `!held`, or writes nothing; no caller passes one (SetGroupVolume refuses a group past the table before anything is queued). The case calls it with 200 and with the table's size so that the orchestrator's ASan run has a call to look at, and R21, the same guard in HoldGroup, which WRITES past the table, is killed (a crash or a corrupted neighbour).
+R21	hold-out-of-range	src/core/AudioLedger.cpp	a group past the table is indexed	SURVIVED	killed test_audiotransport	
+R22	drive-hold-skipped	src/core/AudioSystem.cpp	the gain the game had is never noted	killed test_audiotransport	killed test_audiotransport	
+R23	drive-flag-ignored	src/core/AudioSystem.cpp	a reset's restore command sets the group instead of giving it back	killed test_audiotransport	killed test_audiotransport	
+R30	queue-full-silent	src/core/AudioLedger.cpp	a full queue says nothing	killed test_audiotransport	killed test_audiotransport	
+R31	queue-full-says-every-time	src/core/AudioLedger.cpp	a full queue says it for every command	killed test_audiotransport	killed test_audiotransport	
+R32	queue-warning-kept-across-reset	src/core/AudioLedger.cpp	a second session's full queue is silent	killed test_audiotransport	killed test_audiotransport	
+R33	failure-silent	src/core/AudioClipInfo.cpp	a file that cannot be read for its length says nothing	killed test_audiotransport	killed test_audiotransport	
+R34	growth-silent	src/core/AudioClipInfo.cpp	a cache that grows without bound says nothing	killed test_audiotransport	killed test_audiotransport	
+R35	growth-says-every-time	src/core/AudioClipInfo.cpp	a cache that grows says it for every name past the limit	killed test_audiotransport	killed test_audiotransport	
+R36	growth-flag-kept-by-clear	src/core/AudioClipInfo.cpp	a cleared cache is silent about its next growth	SURVIVED	killed test_audiotransport	
+R37	growth-limit-off-by-one	src/core/AudioClipInfo.cpp	the warning comes one name early	SURVIVED	killed test_audiotransport	
+R38	growth-after-remember-skipped	src/core/AudioClipInfo.cpp	told names are not counted toward the warning	killed test_audiotransport	killed test_audiotransport	
+R40	told-flag-lost	src/core/AudioClipInfo.cpp	what a game told is no more than a decode	killed test_audiotransport	killed test_audiotransport	
+R41	decoded-overwrites-told	src/core/AudioClipInfo.cpp	a decode replaces a length the game told	does not compile	killed test_audiotransport	The first definition removed the `if` and left its variable unused (does not compile under WERROR in the first run); redefined with `(void)found;` and killed.
+R42	forget-decoded-forgets-told	src/core/AudioClipInfo.cpp	an unload forgets a length the game told (the defect)	killed test_audiotransport	killed test_audiotransport	
+R43	forget-decoded-does-nothing	src/core/AudioClipInfo.cpp	an unload leaves a stale decoded length	killed test_audiotransport	killed test_audiotransport	
+R44	decoded-marked-told	src/core/AudioClipInfo.cpp	what an engine decoded is kept like a told one, so an unload leaves it	killed test_audiotransport	killed test_audiotransport	
+R45	addclip-told-as-decoded	src/core/AudioEngine.cpp	a clip a game made is forgotten by an unload	killed test_audiotransport	killed test_audiotransport	
+R46	addclip-replace-told-as-decoded	src/core/AudioEngine.cpp	a clip a game replaced is forgotten by an unload	killed test_audiotransport	killed test_audiotransport	
+R47	loadclip-told	src/core/AudioEngine.cpp	a file's decoded length is kept after an unload	killed test_audiotransport	killed test_audiotransport	
+R48	unload-forgets-everything	src/core/AudioEngine.cpp	an unload forgets what a game told (the defect)	killed test_audiotransport	killed test_audiotransport	
+R49	unload-forgets-nothing	src/core/AudioEngine.cpp	an unload leaves the length of a file that is gone	killed test_audiotransport	killed test_audiotransport	
+R50	reload-forgets-everything	src/core/AudioSystem.cpp	a reload forgets what a game told (the defect)	killed test_audiotransport	killed test_audiotransport	
+R51	reload-forgets-nothing	src/core/AudioSystem.cpp	a reload leaves the length of the file that changed	killed test_audiotransport	killed test_audiotransport	
+R60	length-service-uses-load	src/core/AudioClipInfo.cpp	the length service decodes an MP3 with what plays it (equivalent off Windows)	SURVIVED	SURVIVED	EQUIVALENT on every platform that is not Windows (this one): there `AudioClip::Load` of an MP3 IS the portable decode (LoadMp3 is LoadMp3Portable), so the length service reading with Load or with LoadForLength is one answer. What the mutant breaks is the Windows half, which only a Windows run can tell: step 3 of the local handoff (the ledger measures the MP3 fixture at 13230 frames where Media Foundation gives 15600).
+R61	for-length-always-load	src/core/AudioClip.cpp	LoadForLength is Load (equivalent off Windows)	SURVIVED	SURVIVED	EQUIVALENT off Windows, as R60 (LoadForLength is Load for everything but an MP3, and for an MP3 off Windows they are one decode); the Windows half is step 3 of the local handoff.
+R62	for-length-always-portable-mp3	src/core/AudioClip.cpp	every file is read as an MP3	killed test_audiotransport	killed test_audiotransport	
+R63	matches-never	src/core/AudioClip.cpp	a decode is never what the ledger would measure, off Windows	killed test_audiotransport	killed test_audiotransport	
+R64	portable-read-skipped	src/core/AudioClip.cpp	a file that cannot be read is decoded as nothing	killed test_audiotransport	killed test_audiotransport	
+R65	loadmp3-not-portable	src/core/AudioClip.cpp	LoadMp3 off Windows refuses everything	does not compile	killed test_audio,test_audiotransport	The first definition left three parameters unused (does not compile in the first run); redefined with `(void)` forms and killed.
+R70	fold-entry-count-deleted	src/core/AudioLedger.cpp	the number of entries is not folded (the closing sweep's row 246, called equivalent while no ledger hash was pinned)	killed test_audiotransport	killed test_audiotransport	
+R71	fold-counter-deleted	src/core/AudioLedger.cpp	the handle counter is not folded	killed test_audiotransport	killed test_audiotransport	
+R72	fold-order-dependent	src/core/AudioLedger.cpp	the order the entries were made in is state	killed test_audiotransport	killed test_audiotransport	
+R73	fold-seed-changed	src/core/AudioLedger.cpp	an entry's fold starts from another number	killed test_audiotransport	killed test_audiotransport	
+R74	fold-fields-swapped	src/core/AudioLedger.cpp	two fields of an entry are folded in the other order	killed test_audiotransport	killed test_audiotransport	
+R75	fold-group-fade-deleted	src/core/AudioLedger.cpp	a group's fade is not folded	killed test_audiotransport	killed test_audiotransport	
+R76	fold-group-target-deleted	src/core/AudioLedger.cpp	a group's target is not folded	killed test_audiotransport	killed test_audiotransport	
+R77	fold-total-deleted	src/core/AudioLedger.cpp	no entry is folded	killed test_audiotransport	killed test_audiotransport	
+R78	fold-extra-field	src/core/AudioLedger.hpp	a field is added to Entry and not folded: the build must stop (the static_assert)	does not compile	does not compile	KILLED BY THE BUILD, which is the guard's job: the compile stops with "static assertion failed: AudioLedger::Entry changed: fold the new field in AudioLedger::FoldInto, add it to the two every-field tests in tests/test_audiotransport.cpp, and only then change this number" (evidence/S11/review/r78-compile.txt). The judge reports it as "does not compile" because it reads a failed build as no verdict.
+R79	static-assert-number-changed	src/core/AudioLedger.cpp	the guard's number is wrong: the build must stop	does not compile	does not compile	KILLED BY THE BUILD: the same static_assert, the number changed to 152 (r79-compile.txt).
+R80	vorbis-count-cap-removed	third_party/stb/stb_vorbis.c	a count between 2^20 and 2^28 allocates up to two gigabytes (the outcome is the same refusal: a bound on memory)	SURVIVED	killed test_audio	
+R81	vorbis-null-init-removed	third_party/stb/stb_vorbis.c	the entries behind a comment that cannot be allocated are wild	killed test_audio	killed test_audio	
+R82	vorbis-count-not-kept	third_party/stb/stb_vorbis.c	the list is allocated and its count never set: the comments are not read	killed test_audio	killed test_audio	
+R83	vorbis-count-not-zeroed	third_party/stb/stb_vorbis.c	a count that could not be allocated stays above a null list (the defect)	killed test_audio	killed test_audio	
+R84	vorbis-vendor-guard-removed	third_party/stb/stb_vorbis.c	a vendor string of a negative length (a refusal by the allocator anyway, off a caller's buffer)	SURVIVED	SURVIVED	EQUIVALENT in outcome for the engine's allocator (malloc): a vendor length below zero or past 0x7ffffff0 makes `setup_malloc` ask for a size that rounds to 0 (and answers NULL) or that wraps negative (malloc of a huge size_t, NULL), or a transient allocation of up to 2 GB whose read then runs out of packet: a refusal every way, with and without the guard. The guard is for a caller that gives the decoder its own buffer (stb_vorbis's alloc_buffer), where a negative size moved the allocator's offset backwards and the terminator was written before the buffer: the engine passes none. The patch stays, it is the cheap half of the fix.
+R85	vorbis-comment-guard-removed	third_party/stb/stb_vorbis.c	a comment of a negative length (a refusal by the allocator anyway)	SURVIVED	SURVIVED	EQUIVALENT in outcome, as R84, for a comment's length.
+R86	vorbis-guard-too-tight	third_party/stb/stb_vorbis.c	a file with three comments is refused	killed test_audio	killed test_audio	
+R90	tool-folder-message-to-stdout	tests/test_audio.cpp	the refusal of a missing folder is printed into the run again	killed test_audio	killed test_audio	
+R91	tool-file-failure-to-stdout	tests/test_audio.cpp	the line for a file that does not decode is printed into the run again	killed test_audio	killed test_audio	
+R92	tool-summary-to-stdout	tests/test_audio.cpp	the summary line is printed into the run again	killed test_audio	killed test_audio	
+R93	tool-empty-folder-silent	tests/test_audio.cpp	an empty folder fails and says nothing	killed test_audio	killed test_audio	
+R95	hammer-never-seeks	tests/test_mixer.cpp	the case no longer makes a call it lists	killed test_mixer	killed test_mixer	
+R96	hammer-never-fades	tests/test_mixer.cpp	the case no longer makes a call it lists	killed test_mixer	killed test_mixer	
+R97	hammer-never-pauses-groups	tests/test_mixer.cpp	the case no longer makes a call it lists	killed test_mixer	killed test_mixer	
+R98	whole-hash-ledger-domain-dropped	src/core/StateHash.cpp	the ledger's term of StateHash::Compute is not domain-separated (the old H02, called unobservable while nothing pinned the whole hash)		killed test_audiotransport	Added after the first run, with the whole-hash pin (finding 10, the part the fold's pin left).
+R99	whole-hash-ledger-always-folded	src/core/StateHash.cpp	a ledger nobody has used is in the hash: every pinned hash of a game that never plays through it moves		killed test_audiotransport	Added after the first run, with the whole-hash pin.

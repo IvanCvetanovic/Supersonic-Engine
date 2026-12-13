@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..ed10105 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -149,7 +149,7 @@ const char* rolloffWord(AudioRolloff rolloff) {
+     switch (rolloff) {
+     case AudioRolloff::Linear: return "linear";
+     case AudioRolloff::Logarithmic: return "logarithmic";
+-    case AudioRolloff::None: return "none";
++    case AudioRolloff::None: return "inverse";
+     case AudioRolloff::Inverse: break;
+     }
+     return "inverse";

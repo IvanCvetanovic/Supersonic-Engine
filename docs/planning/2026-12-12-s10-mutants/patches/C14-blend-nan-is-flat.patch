@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..ece2d07 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -180,7 +180,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+ 
+     // The blend: 0 is the source as authored (unattenuated, centred), 1 is fully positional. A blend that is not a number is
+     // positional, which is what a source authored before the field existed is.
+-    const float blend = std::clamp(numberOr(spatialBlend, 1.0f), 0.0f, 1.0f);
++    const float blend = std::clamp(numberOr(spatialBlend, 0.0f), 0.0f, 1.0f);
+ 
+     // Pan from the component of the direction to the source along the listener's right axis, so turning the listener moves
+     // the sound between speakers.

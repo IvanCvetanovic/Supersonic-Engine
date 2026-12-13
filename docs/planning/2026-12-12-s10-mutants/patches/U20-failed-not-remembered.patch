@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..35c8974 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -293,7 +293,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+                 default:
+                     // No device, or a file that is missing or will not decode: remember it so it is not retried every
+                     // single frame (ReloadClip and the inspector's Retry clear it).
+-                    source.failedToLoad = true;
++                    source.failedToLoad = false;
+                     break;
+                 }
+                 continue;

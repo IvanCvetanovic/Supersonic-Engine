@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..63c89fc 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -40,7 +40,7 @@ float AudioMixer::Fade::valueAt(uint64_t p) const {
+     if (shape == FadeShape::EqualPower) {
+         // The square root keeps the POWER of a crossfade's two halves constant: up is from + (to - from) * sqrt(t), and down
+         // is its mirror, so that the pair sums to one in power.
+-        if (to >= from) return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * std::sqrt(t));
++        if (to >= from) return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * t);
+         return static_cast<float>(static_cast<double>(to) + (static_cast<double>(from) - to) * std::sqrt(1.0 - t));
+     }
+     return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * t);

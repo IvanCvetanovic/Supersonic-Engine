@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..8958c27 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -955,7 +955,7 @@ constexpr size_t kBuiltinGroupCount = sizeof(kBuiltinGroups) / sizeof(kBuiltinGr
+ 
+ std::string DescribeVoiceCapActivity(const AudioStats& stats) {
+     if (stats.stolen == 0 && stats.refused == 0 && stats.virtualised == 0) return {};
+-    return "The voice cap acted: " + std::to_string(stats.stolen) + " one-shot(s) taken from, " + std::to_string(stats.refused) +
++    return "The voice cap acted: " + std::to_string(stats.stolen) + " one-shot(s) taken from, " + std::to_string(stats.stolen) +
+            " refused, " + std::to_string(stats.virtualised) + " loop(s) silenced; at most " + std::to_string(stats.peakVoices) +
+            " voices at once (AudioEngine::SetMaxVoices raises the cap)";
+ }

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index e9c470c..195b206 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -133,7 +133,7 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
+ 
+         // Where the listener is now (see currentWorldMatrix: the resolved cache is last frame's), so a source and a listener
+         // made or moved this frame are both where they are.
+-        const glm::mat4 world = currentWorldMatrix(registry, entity);
++        const glm::mat4 world = TransformSystem::GetWorldMatrix(registry, entity);
+         pose.position = glm::vec3(world[3]);
+         pose.right = unitAxis(glm::vec3(world[0]), pose.right);
+         pose.forward = -unitAxis(glm::vec3(world[2]), -pose.forward);

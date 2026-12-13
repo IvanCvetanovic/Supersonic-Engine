@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..dbbb5d7 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -147,7 +147,7 @@ UIAnchor readAnchor(const Json::Value& value, UIAnchor fallback) {
+ // day an enumerator moved. A word this build does not know is the default (the behaviour before the key existed), not an error.
+ const char* rolloffWord(AudioRolloff rolloff) {
+     switch (rolloff) {
+-    case AudioRolloff::Linear: return "linear";
++    case AudioRolloff::Linear: return "lineal";
+     case AudioRolloff::Logarithmic: return "logarithmic";
+     case AudioRolloff::None: return "none";
+     case AudioRolloff::Inverse: break;

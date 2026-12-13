@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioMixer.hpp b/src/core/AudioMixer.hpp
+index 8cb76ca..2158fd6 100644
+--- a/src/core/AudioMixer.hpp
++++ b/src/core/AudioMixer.hpp
+@@ -143,7 +143,8 @@ private:
+         }
+         void advance(size_t frames) {
+             const size_t left = kRampFrames - (pos < kRampFrames ? pos : kRampFrames);
+-            pos += static_cast<uint32_t>(frames < left ? frames : left);
++            (void)left;
++            pos += static_cast<uint32_t>(frames);
+         }
+     };
+ 

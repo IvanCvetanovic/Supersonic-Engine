@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..62810f5 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1007,7 +1007,7 @@ bool AudioEngine::IsGroupPaused(uint8_t group) const {
+ }
+ 
+ void AudioEngine::SetGroupGain(uint8_t group, float gain, float seconds) {
+-    if (m_mixer) m_mixer->SetGroupGain(group, gain, seconds);
++    if (m_mixer) m_mixer->SetGroupGain(group, gain, 0.0f);
+ }
+ 
+ void AudioEngine::SetSimulationPaused(bool paused) {

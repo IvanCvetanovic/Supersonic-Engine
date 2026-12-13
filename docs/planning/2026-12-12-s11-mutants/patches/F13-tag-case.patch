@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..7c00af6 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -329,7 +329,7 @@ bool isField(const std::string& comment, const char* wanted, std::size_t& valueA
+     if (equals != length) return false;
+     for (std::size_t i = 0; i < length; ++i) {
+         const char c = comment[i];
+-        const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
++        const char lower = c;
+         const char want = (wanted[i] >= 'A' && wanted[i] <= 'Z') ? static_cast<char>(wanted[i] - 'A' + 'a') : wanted[i];
+         if (lower != want) return false;
+     }

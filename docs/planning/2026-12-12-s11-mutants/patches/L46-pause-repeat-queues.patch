@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..a073e4a 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -270,7 +270,7 @@ void AudioLedger::SetPitch(AudioHandle handle, float pitch) {
+ 
+ void AudioLedger::Pause(AudioHandle handle, bool paused) {
+     Entry* entry = find(handle);
+-    if (!entry || entry->finished || entry->paused == paused) return;
++    if (!entry || entry->finished) return;
+     entry->paused = paused;
+     Command command;
+     command.kind = Command::Kind::Pause;

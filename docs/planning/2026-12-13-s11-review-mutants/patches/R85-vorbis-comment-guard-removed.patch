@@ -1,0 +1,12 @@
+diff --git a/third_party/stb/stb_vorbis.c b/third_party/stb/stb_vorbis.c
+index cb1a676..4056200 100644
+--- a/third_party/stb/stb_vorbis.c
++++ b/third_party/stb/stb_vorbis.c
+@@ -3679,7 +3679,6 @@ static int start_decoder(vorb *f)
+ 
+    for(i=0; i < f->comment_list_length; ++i) {
+       len = get32_packet(f);
+-      if (len < 0 || len > 0x7ffffff0)              return error(f, VORBIS_invalid_setup);   // SUPERSONIC PATCH (S11 review, finding 23), as for the vendor string
+       f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
+       if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
+ 

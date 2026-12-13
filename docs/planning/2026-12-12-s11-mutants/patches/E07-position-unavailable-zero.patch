@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..59cb3b5 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -980,7 +980,7 @@ void AudioEngine::StopVoiceWithFade(VoiceId voice, float seconds) {
+ }
+ 
+ double AudioEngine::VoicePositionSeconds(VoiceId voice) const {
+-    return m_available ? m_mixer->PositionSecondsOf(voice) : -1.0;
++    return m_available ? m_mixer->PositionSecondsOf(voice) : 0.0;
+ }
+ 
+ double AudioEngine::VoiceDurationSeconds(VoiceId voice) const {

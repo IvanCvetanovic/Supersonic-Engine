@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..29574a7 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -988,7 +988,7 @@ double AudioEngine::VoiceDurationSeconds(VoiceId voice) const {
+ }
+ 
+ size_t AudioEngine::PollEvents(std::vector<AudioEvent>& out) {
+-    return m_available ? m_mixer->TakeEvents(out) : 0;
++    return 0;
+ }
+ 
+ void AudioEngine::applyGroupPause(uint8_t group, float fadeSeconds) {

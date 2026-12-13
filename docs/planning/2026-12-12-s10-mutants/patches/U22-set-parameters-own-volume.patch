@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..20a0bcf 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -302,7 +302,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+             continue;
+         }
+ 
+-        audio.SetVoiceParameters(source.voice, volume, source.pitch, pan);
++        audio.SetVoiceParameters(source.voice, source.volume, source.pitch, pan);
+     }
+ 
+     // AFTER the component pass, and this is the engine's only per-frame audio

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..b114e68 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -167,7 +167,6 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+                 ++m_virtualisedCount;
+             } else {
+                 takeFrom(victim->id);   // the vector may move: `victim` is not read again
+-                ++m_stolenCount;
+             }
+         } else if (voice.loop) {
+             voice.capHeld = true;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..250b763 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -984,7 +984,7 @@ double AudioEngine::VoicePositionSeconds(VoiceId voice) const {
+ }
+ 
+ double AudioEngine::VoiceDurationSeconds(VoiceId voice) const {
+-    return m_available ? m_mixer->DurationSecondsOf(voice) : -1.0;
++    return m_available ? m_mixer->DurationSecondsOf(voice) : 0.0;
+ }
+ 
+ size_t AudioEngine::PollEvents(std::vector<AudioEvent>& out) {

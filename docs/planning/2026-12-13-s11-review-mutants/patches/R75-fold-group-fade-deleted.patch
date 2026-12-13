@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..6402cd7 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -505,7 +505,7 @@ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+     // set another gain is a different run), and a table, so in slot order.
+     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+         out.F32(m_groupTarget[g]);
+-        out.F32(m_groupFade[g]);
++
+     }
+ }
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 5903e71..7b31043 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -890,7 +890,6 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
+ }
+ 
+ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioPlayParams& params, AudioPlayStatus& status) {
+-    status = AudioPlayStatus::NoDevice;
+     if (!m_available) return kInvalidVoice;
+ 
+     status = AudioPlayStatus::ClipUnavailable;

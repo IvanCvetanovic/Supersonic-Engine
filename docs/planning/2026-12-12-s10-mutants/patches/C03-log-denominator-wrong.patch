@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..931909c 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -164,7 +164,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+                 attenuation = 1.0f - factor * (distance - reference) / (maximum - reference);
+                 break;
+             case AudioRolloff::Logarithmic:
+-                attenuation = 1.0f - std::log(1.0f + factor * (distance - reference) / reference) / std::log(maximum / reference);
++                attenuation = 1.0f - std::log(1.0f + factor * (distance - reference) / reference) / std::log(maximum);
+                 break;
+             case AudioRolloff::None:
+                 break;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..602c9ae 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -740,7 +740,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+     // Playing, and settled so: no pause is moving and none is holding. (One that holds freezes the voice at its first frame, except
+     // for a voice the cap took from, which fades out silently under it: that one takes the slow path and finds its pause gain zero.)
+     const auto playing = [](const Ramp& ramp) { return ramp.settled() && ramp.to == 1.0f; };
+-    const bool pausesOpen = playing(voice.pause) && playing(pauseMaster) && (voice.group == AudioGroups::Master || playing(pauseOwn));
++    const bool pausesOpen = playing(pauseMaster) && (voice.group == AudioGroups::Master || playing(pauseOwn));
+     const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled() && pausesOpen;
+     const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
+     const bool silent = groupsSettled && voiceSettled && !voice.fade.active &&

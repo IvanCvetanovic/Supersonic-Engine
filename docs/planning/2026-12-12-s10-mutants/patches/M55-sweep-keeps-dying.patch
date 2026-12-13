@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..e06ba39 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -251,7 +251,7 @@ void AudioMixer::takeFrom(VoiceId id) {
+ 
+ void AudioMixer::sweepDying() {
+     m_voices.erase(std::remove_if(m_voices.begin(), m_voices.end(),
+-                                  [](const Voice& voice) { return voice.dying && (voice.finished || voice.volume.settled()); }),
++                                  [](const Voice& voice) { return voice.dying && voice.finished; }),
+                    m_voices.end());
+ }
+ 

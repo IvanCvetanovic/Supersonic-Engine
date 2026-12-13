@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 54d89bd..d6f8e0a 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1202,7 +1202,7 @@ const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
+         // holds silent, and one the cap took the place of that is fading out (which no id names any more).
+         if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;
+         existing->second = std::move(clip);
+-        rememberLength(name, existing->second, false);
++        rememberLength(name, existing->second, true);
+         return &existing->second;
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..35c1d08 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1091,7 +1091,7 @@ const AudioClip* AudioEngine::AddClip(const std::string& name, AudioClip clip) {
+     if (existing != m_clips.end()) {
+         // A voice that is still rendered holds a pointer into the buffer this would free: one that plays, a loop the cap
+         // holds silent, and one the cap took the place of that is fading out (which no id names any more).
+-        if (m_mixer && m_mixer->IsReadingClip(existing->second)) return nullptr;
++        if (false) return nullptr;
+         existing->second = std::move(clip);
+         return &existing->second;
+     }

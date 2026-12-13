@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..cdd644d 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -348,7 +348,6 @@ void AudioLedger::Advance(float tickSeconds) {
+         if (e.delayLeft > 0.0) {
+             const double spent = std::min(e.delayLeft, usable);
+             e.delayLeft -= spent;
+-            usable -= spent;
+         }
+ 
+         if (e.fadeActive) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..a058290 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -504,7 +504,7 @@ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+     // The groups' gains, which a tick set and which nothing in the ledger reads back: they are state all the same (a replay that
+     // set another gain is a different run), and a table, so in slot order.
+     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+-        out.F32(m_groupTarget[g]);
++
+         out.F32(m_groupFade[g]);
+     }
+ }

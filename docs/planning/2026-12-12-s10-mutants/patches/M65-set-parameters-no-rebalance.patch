@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..8d9ced8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -343,7 +343,6 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
+     v->step = stepFor(*v->clip, pitch);
+     // A held voice whose gain just came back from zero may now have a slot to come back to, and one that went silent
+     // has freed one.
+-    rebalance();
+ }
+ 
+ bool AudioMixer::IsPlaying(VoiceId voice) const {

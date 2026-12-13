@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..8cab894 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -128,7 +128,7 @@ const AudioLedger::Entry* AudioLedger::find(AudioHandle handle) const {
+ }
+ 
+ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& params, bool positional, const glm::vec3& position) {
+-    if (m_entries.size() >= kMaxEntries) {
++    if (m_entries.size() > kMaxEntries) {
+         if (!m_warnedFull) {
+             m_warnedFull = true;
+             SUPERSONIC_LOG_WARN("AudioLedger") << "More than " << kMaxEntries

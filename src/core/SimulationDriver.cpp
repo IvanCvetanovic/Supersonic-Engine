@@ -1,6 +1,7 @@
 #include "core/SimulationDriver.hpp"
 
 #include "core/Application.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Input.hpp"
@@ -293,7 +294,15 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // the pass is in the middle of, and a spawn queued by one tick
         // must exist before the next one runs rather than appearing at
         // the end of the frame.
-        ScriptEngine::ApplyPendingCommands(m_p.registry);
+        {
+            ScriptEngine::ApplyPendingCommands(m_p.registry);
+            // THE AUDIO LEDGER's clock (S11, core/AudioLedger.hpp): one tick of the simulation's own answer to "is that sound
+            // still going", the same length of tick the scripts were just given, after everything that can command audio from
+            // a tick (layers, scripts) and before anything reads it (the next tick). It does nothing for a registry with no
+            // ledger, so a game that never plays through it pays one lookup. A HELD tick passes no world time - the layers
+            // tick under a hold and the scripts do not - and so does not advance it, as it does not advance the world's seconds.
+            if (tickPlan.runScripts) AudioLedger::Tick(m_p.registry, gameTick);
+        }
 
         // The tick's events end HERE, after the last thing that can emit: the commands just
         // applied emit ENTITY_DESTROYED for a script's queued destroy. What was delivered this

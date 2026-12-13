@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..1f78ef6 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -127,7 +127,6 @@ void ForgetDecoded(const std::string& name) {
+ void Clear() {
+     std::lock_guard<std::mutex> lock(mutex());
+     cache().clear();
+-    g_warnedGrowth = false;
+ }
+ 
+ } // namespace Supersonic::AudioClipInfo

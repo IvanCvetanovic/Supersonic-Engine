@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..3528b62 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -553,7 +553,7 @@ bool AudioMixer::IsPaused(VoiceId voice) const {
+ bool AudioMixer::SeekSeconds(VoiceId voice, double seconds) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     Voice* v = find(voice);
+-    if (!v || v->finished || std::isnan(seconds)) return false;
++    if (!v || v->finished) return false;
+     const auto end = static_cast<double>(frameCount(*v->clip));
+     double target = seconds * static_cast<double>(v->clip->sampleRate);
+     if (!(target > 0.0)) target = 0.0;

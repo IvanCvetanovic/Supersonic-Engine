@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index bfb69a7..8cf2b81 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -58,7 +58,7 @@ bool Get(const std::string& path, Info& info) {
+ void Remember(const std::string& name, const Info& info) {
+     std::lock_guard<std::mutex> lock(mutex());
+     Entry entry;
+-    entry.known = info.frames > 0;
++    entry.known = true;
+     entry.info = entry.known ? info : Info{};   // a clip of no frames is told as a clip that could not be read: zeros
+     // A loop is kept only if it fits the length it comes with and is not the whole clip: the same rule the loaders apply to a file's.
+     if (!AudioLoopPoints::IsUsable(entry.info.loopStart, entry.info.loopEnd, entry.info.frames)) {

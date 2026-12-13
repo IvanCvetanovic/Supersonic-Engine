@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..e3e6135 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -834,7 +834,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+             break;
+         }
+     }
+-    if (progressed) voice.mixed = true;
++    voice.mixed = true;
+ }
+ 
+ void AudioMixer::Mix(float* out, size_t frames) {

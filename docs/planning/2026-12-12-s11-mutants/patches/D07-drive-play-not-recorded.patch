@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..9f8ffb0 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -120,7 +120,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+             const AudioEngine::VoiceId voice = audio.Play(command.path, params);
+             if (voice != AudioEngine::kInvalidVoice) {
+                 made.voice = voice;
+-                voices[command.handle] = made;
+             }
+             continue;
+         }

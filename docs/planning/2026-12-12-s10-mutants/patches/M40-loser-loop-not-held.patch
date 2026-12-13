@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..98701b7 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -170,7 +170,6 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+                 ++m_stolenCount;
+             }
+         } else if (voice.loop) {
+-            voice.capHeld = true;
+             voice.cap.setNow(0.0f);
+             ++m_virtualisedCount;
+             if (status) *status = AudioPlayStatus::Virtualised;

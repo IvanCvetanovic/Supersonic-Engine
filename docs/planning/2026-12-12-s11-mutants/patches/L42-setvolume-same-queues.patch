@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..926f644 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -238,7 +238,6 @@ void AudioLedger::SetVolume(AudioHandle handle, float volume, float fadeSeconds)
+     if (fade > 0.0) {
+         // The same target while a fade to it is running is a call made again, which must not restart the fade.
+         if (entry->fadeActive && entry->fadeTo == target) return;
+-        if (!entry->fadeActive && entry->volume == target) return;
+         entry->fadeActive = true;
+         entry->fadeFrom = entry->volume;
+         entry->fadeTo = target;

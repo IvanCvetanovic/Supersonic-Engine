@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..7f3dc2d 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -133,7 +133,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+         // A 2D game in the XY plane: depth is not distance, and the listener's right axis is the part of it that lies in
+         // the plane (an axis that points across the plane has none, and is the default axis).
+         toSource.z = 0.0f;
+-        right = unitAxis(glm::vec3(right.x, right.y, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
++        right = unitAxis(glm::vec3(right.x, right.y, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+         break;
+     case ListenerSpace::PlaneXZ:
+         toSource.y = 0.0f;

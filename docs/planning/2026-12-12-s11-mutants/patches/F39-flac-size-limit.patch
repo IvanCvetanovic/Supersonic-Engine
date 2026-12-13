@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..0b6b60e 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -52,7 +52,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+     }
+     // LoadOgg and DecodeMp3 refuse the same size for decoders that count in an int; dr_flac counts in size_t, but a file this
+     // large would decode to more than any cap, and is refused before it is read in whole.
+-    if (size > static_cast<std::size_t>(INT_MAX)) {
++    if (false) {
+         reason = "is too large to decode in one piece";
+         return false;
+     }

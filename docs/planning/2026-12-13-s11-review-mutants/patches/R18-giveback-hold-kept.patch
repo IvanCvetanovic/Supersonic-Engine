@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..2054d0f 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -110,7 +110,6 @@ void AudioLedger::GiveBackGroup(AudioEngine& engine, uint8_t group) {
+     if (group >= AudioGroups::kSlots) return;
+     GroupHold& hold = m_groupHold[group];
+     if (!hold.held) return;
+-    hold.held = false;
+     // Only what the ledger itself set is the ledger's to give back: a game that moved the group since is not undone.
+     if (engine.GetGroupGain(group) == hold.applied) engine.SetGroupGain(group, hold.before, 0.0f);
+ }

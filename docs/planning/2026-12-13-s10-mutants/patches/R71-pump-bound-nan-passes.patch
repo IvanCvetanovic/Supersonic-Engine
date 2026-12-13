@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..76f8b81 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -890,7 +890,7 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
+     // back, and a NaN or a huge double cast to size_t is undefined and was an hours-long block: a guard above that is edited
+     // away now renders ten seconds, which a check sees, instead of for ever, which only a timeout does.
+     const double ceiling = 10.0 * static_cast<double>(m_mixer->SampleRate()) + 1.0;
+-    const double whole = std::min(ceiling, std::floor(m_pumpCarry + 1e-4));
++    const double whole = std::min(std::floor(m_pumpCarry + 1e-4), ceiling);
+     m_pumpCarry -= whole;
+     return PumpHeadless(static_cast<size_t>(whole));
+ }

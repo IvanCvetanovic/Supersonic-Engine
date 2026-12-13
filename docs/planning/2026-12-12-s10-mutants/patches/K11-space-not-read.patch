@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..b721b9b 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1317,7 +1317,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+     if (node.Has("AudioListener")) {
+         auto& listener = registry.emplace_or_replace<AudioListenerComponent>(entity);
+         listener.isPrimary = node["AudioListener"]["IsPrimary"].AsBool(true);
+-        listener.space = readListenerSpace(node["AudioListener"]["Space"]);
++        (void)&readListenerSpace;
+     }
+ 
+     if (node.Has("ReflectionProbe")) {

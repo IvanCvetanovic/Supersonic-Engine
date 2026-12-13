@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.hpp b/src/core/AudioMixer.hpp
+index 8cb76ca..a763c1e 100644
+--- a/src/core/AudioMixer.hpp
++++ b/src/core/AudioMixer.hpp
+@@ -137,7 +137,7 @@ private:
+         void setNow(float value) { from = value; to = value; pos = kRampFrames; }
+         void retarget(float value) {
+             if (settled() && to == value) return;   // already there: nothing to move, and nothing pending
+-            from = now();
++            from = to;
+             to = value;
+             pos = 0;
+         }

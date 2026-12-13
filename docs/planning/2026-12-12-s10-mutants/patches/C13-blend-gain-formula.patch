@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 96f9b55..ab8101c 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -189,7 +189,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+     if (!std::isfinite(pan)) pan = 0.0f;
+ 
+     AudioSpatialResult result;
+-    result.gain = std::clamp(1.0f - blend + blend * attenuation, 0.0f, 1.0f);
++    result.gain = std::clamp(blend * attenuation, 0.0f, 1.0f);
+     result.pan = std::clamp(pan * blend, -1.0f, 1.0f);
+     return result;
+ }

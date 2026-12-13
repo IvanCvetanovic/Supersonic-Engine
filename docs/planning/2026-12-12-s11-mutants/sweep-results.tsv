@@ -1,0 +1,493 @@
+file	lines	statement	first pass	killed by	second pass	killed by	note
+src/core/AudioClip.cpp	66-66	error =  + path;	killed	test_audio			
+src/core/AudioClip.cpp	72-72	error =  + path;	SURVIVED		not run again		UNREACHABLE: a stream that opens and cannot say how large it is
+src/core/AudioClip.cpp	76-76	error = path + ;	killed	test_audio			
+src/core/AudioClip.cpp	80-80	error = path + ;	SURVIVED		killed	test_audio	ANSWERED: testAFileTooLargeToDecodeInOnePieceIsRefusedByName (a sparse file one byte past INT_MAX)
+src/core/AudioClip.cpp	83-83	bytes.resize(static_cast<size_t>(size));	killed	test_audio			
+src/core/AudioClip.cpp	84-84	file.seekg(0);	killed	test_audio			
+src/core/AudioClip.cpp	85-85	file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));	killed	test_audio			
+src/core/AudioClip.cpp	87-87	error =  + path;	SURVIVED		not run again		UNREACHABLE: a read error after the size was read
+src/core/AudioClip.cpp	174-174	if (ext == ) return LoadFlac(path, out, error);	killed	test_audio			
+src/core/AudioClip.cpp	176-176	error = path + ;	killed	test_audio			
+src/core/AudioClip.cpp	273-273	if (comments.comment_list != nullptr && comments.comment_list[i] != nullptr) tags.emplace_back(comments.comment_list[i]);	killed	test_audio			
+src/core/AudioClip.cpp	275-275	AudioLoopPoints::FromVorbisTags(tags, out.frames(), out.loopStartFrame, out.loopEndFrame);	killed	test_audio			
+src/core/AudioClip.cpp	280-280	out = AudioClip{};	killed	test_audio			
+src/core/AudioClip.cpp	285-285	if (!readWholeFile(path, bytes, error)) return false;	killed	test_audio			
+src/core/AudioClip.cpp	290-290	error = path +  + reason;	killed	test_audio			
+src/core/AudioClip.cpp	294-294	out.channels = decoded.channels;	killed	test_audio			
+src/core/AudioClip.cpp	295-295	out.sampleRate = decoded.sampleRate;	killed	test_audio			
+src/core/AudioClip.cpp	296-296	out.bitsPerSample = decoded.bitsPerSample;	killed	test_audio			
+src/core/AudioClip.cpp	297-297	out.pcm = std::move(decoded.pcm);	killed	test_audio			
+src/core/AudioClip.cpp	312-312	if (i == last) return false;	SURVIVED		killed	test_audio	ANSWERED: two rows of testVorbisLoopTagsAreParsedStrictly (an empty start and a start of spaces, each beside a length: alone they were the whole clip, which is refused anyway)
+src/core/AudioClip.cpp	315-315	if (text[i] <  || text[i] > ) return false;	killed	test_audio			
+src/core/AudioClip.cpp	317-317	if (v > (UINT64_MAX - digit) / 10u) return false;	killed	test_audio			
+src/core/AudioClip.cpp	318-318	v = v * 10u + digit;	killed	test_audio			
+src/core/AudioClip.cpp	320-320	value = v;	killed	test_audio			
+src/core/AudioClip.cpp	327-327	if (equals == std::string::npos) return false;	SURVIVED		not run again		EQUIVALENT: a comment with no '=' has `equals` of npos, which is not the name's length
+src/core/AudioClip.cpp	329-329	if (equals != length) return false;	killed	test_audio			
+src/core/AudioClip.cpp	334-334	if (lower != want) return false;	SURVIVED		killed	test_audio	ANSWERED: two rows of testVorbisLoopTagsAreParsedStrictly (a name of the right length and the wrong letters, for the start and for the length)
+src/core/AudioClip.cpp	336-336	valueAt = equals + 1;	killed	test_audio			
+src/core/AudioClip.cpp	347-347	start = 0;	SURVIVED		killed	test_audio	ANSWERED: testALoopThatIsRefusedLeavesNoStartOrEndBehind
+src/core/AudioClip.cpp	348-348	end = 0;	SURVIVED		killed	test_audio	ANSWERED: testALoopThatIsRefusedLeavesNoStartOrEndBehind
+src/core/AudioClip.cpp	351-351	if (body == nullptr || size < kHeaderBytes + kLoopBytes) return false;	killed	test_audio			
+src/core/AudioClip.cpp	354-354	if (readU32(body + 28) == 0) return false;	killed	test_audio			
+src/core/AudioClip.cpp	356-356	if (readU32(loop + 4) != 0) return false;	killed	test_audio			
+src/core/AudioClip.cpp	359-359	if (!IsUsable(first, last + 1, frames)) return false;	killed	test_audio			
+src/core/AudioClip.cpp	360-360	start = first;	killed	test_audio			
+src/core/AudioClip.cpp	361-361	end = last + 1;	killed	test_audio			
+src/core/AudioClip.cpp	366-366	start = 0;	killed	test_audio			
+src/core/AudioClip.cpp	367-367	end = 0;	killed	test_audio			
+src/core/AudioClip.cpp	377-377	sawStart = true;	killed	test_audio			
+src/core/AudioClip.cpp	378-378	startOk = parseDecimal(comment, at, first);	killed	test_audio			
+src/core/AudioClip.cpp	380-380	sawLength = true;	killed	test_audio			
+src/core/AudioClip.cpp	381-381	lengthOk = parseDecimal(comment, at, length);	killed	test_audio			
+src/core/AudioClip.cpp	384-384	if (!sawStart || !startOk) return false;	killed	test_audio			
+src/core/AudioClip.cpp	388-388	if (!lengthOk || length == 0 || first > UINT64_MAX - length) return false;	SURVIVED		not run again		EQUIVALENT: a length that is not a number, is zero or wraps makes an end that is not past the start, and IsUsable refuses that
+src/core/AudioClip.cpp	389-389	last = first + length;	killed	test_audio			
+src/core/AudioClip.cpp	391-391	if (!IsUsable(first, last, frames)) return false;	killed	test_audio			
+src/core/AudioClip.cpp	392-392	start = first;	killed	test_audio			
+src/core/AudioClip.cpp	393-393	end = last;	killed	test_audio			
+src/core/AudioClip.cpp	652-652	smplBody = bytes.data() + body;	killed	test_audio			
+src/core/AudioClip.cpp	653-653	smplSize = chunkSize;	killed	test_audio			
+src/core/AudioClip.cpp	699-699	if (smplBody != nullptr) AudioLoopPoints::FromSmpl(smplBody, smplSize, out.frames(), out.loopStartFrame, out.loopEndFrame);	killed	test_audio			
+src/core/AudioClipInfo.cpp	35-35	info = found->second.info;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	43-43	entry.info.frames = clip.frames();	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	44-44	entry.info.sampleRate = clip.sampleRate;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	45-45	entry.info.channels = clip.channels;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	47-47	entry.info.loopStart = clip.loopStartFrame;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	48-48	entry.info.loopEnd = clip.loopEndFrame;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	50-50	entry.known = entry.info.frames > 0;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	51-51	if (!entry.known) entry.info = Info{};	SURVIVED		not run again		EQUIVALENT: a clip that loads and is valid() has frames (the named defect I02)
+src/core/AudioClipInfo.cpp	53-53	cache()[path] = entry;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	54-54	info = entry.info;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	61-61	entry.known = info.frames > 0;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	62-62	entry.info = entry.known ? info : Info{};	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	65-65	entry.info.loopStart = 0;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	66-66	entry.info.loopEnd = 0;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	68-68	cache()[name] = entry;	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	73-73	cache().erase(name);	killed	test_audiotransport			
+src/core/AudioClipInfo.cpp	78-78	cache().clear();	killed	test_audiotransport			
+src/core/AudioEngine.cpp	947-947	if (m_available) m_mixer->Pause(voice);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	951-951	if (m_available) m_mixer->Resume(voice);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	963-963	if (!m_available) return;	SURVIVED		killed	test_audiotransport	ANSWERED: testAnEngineWithNoDeviceTakesTheGroupAndLoopCallsAndAnImpossibleGroupIsNone (an engine with no device has no mixer)
+src/core/AudioEngine.cpp	964-964	m_mixer->SetLoop(voice, loop);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	967-967	if (it != m_voicePaths.end()) it->second.loop = loop;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	971-971	if (m_available) m_mixer->SetLoopPointsSeconds(voice, startSeconds, endSeconds);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	975-975	if (m_available) m_mixer->FadeTo(voice, volume, seconds, shape);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	979-979	if (m_available) m_mixer->StopWithFade(voice, seconds);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	995-995	if (!m_available || group >= AudioGroups::kSlots) return;	SURVIVED		killed	test_audiotransport	ANSWERED: as :963
+src/core/AudioEngine.cpp	996-996	m_mixer->SetGroupPaused(group, m_groupPaused[group] || (m_simulationPaused && m_groupFollowsSimulation[group]), fadeSeconds);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1000-1000	if (group >= AudioGroups::kSlots) return;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1001-1001	m_groupPaused[group] = paused;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1002-1002	applyGroupPause(group, fadeSeconds);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1010-1010	if (m_mixer) m_mixer->SetGroupGain(group, gain, seconds);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1014-1014	if (m_simulationPaused == paused) return;	SURVIVED		not run again		EQUIVALENT: a group's pause that is set again to the state it is in lands without a restart (the mixer says so in SetGroupPaused)
+src/core/AudioEngine.cpp	1015-1015	m_simulationPaused = paused;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1017-1017	if (m_groupFollowsSimulation[group]) applyGroupPause(group, 0.02f);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1022-1022	if (group >= AudioGroups::kSlots || m_groupFollowsSimulation[group] == follows) return;	SURVIVED		SURVIVED		UNOBSERVABLE: the guard of an out-of-range group index (as AudioMixer.cpp:675); the case that calls it with 200 is for a sanitizer that sees such a write
+src/core/AudioEngine.cpp	1023-1023	m_groupFollowsSimulation[group] = follows;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1024-1024	applyGroupPause(group, 0.02f);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1069-1069	info.frames = clip.frames();	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1070-1070	info.sampleRate = clip.sampleRate;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1071-1071	info.channels = clip.channels;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1073-1073	info.loopStart = clip.loopStartFrame;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1074-1074	info.loopEnd = clip.loopEndFrame;	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1076-1076	AudioClipInfo::Remember(name, info);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1184-1184	AudioClipInfo::Forget(path);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1201-1201	rememberLength(name, existing->second);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1206-1206	rememberLength(name, it->second);	killed	test_audiotransport			
+src/core/AudioEngine.cpp	1236-1236	rememberLength(path, it->second);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	31-31	m_groupTarget[g] = 1.0f;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	32-32	m_groupFade[g] = 0.0f;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	38-38	if (!ledger) ledger = &registry.ctx().emplace<AudioLedger>();	killed	test_audiotransport			
+src/core/AudioLedger.cpp	42-42	if (engine && *engine) ledger->m_queue = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	48-48	if (!ledger) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	53-53	(void)handle;	SURVIVED		not run again		EQUIVALENT: `(void)handle;` only names the unused half of a structured binding
+src/core/AudioLedger.cpp	54-54	ledger->m_orphans.push_back(voice.voice);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	56-56	ledger->m_engineVoices.clear();	killed	test_audiotransport			
+src/core/AudioLedger.cpp	57-57	ledger->m_commands.clear();	killed	test_audiotransport			
+src/core/AudioLedger.cpp	63-63	restore.kind = Command::Kind::SetGroupVolume;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	64-64	restore.group = g;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	65-65	restore.value = 1.0f;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	66-66	restore.seconds = 0.0f;	SURVIVED		not run again		EQUIVALENT: a Command's `seconds` is 0 until something sets it
+src/core/AudioLedger.cpp	67-67	ledger->queue(std::move(restore));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	69-69	ledger->m_groupTarget[g] = 1.0f;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	70-70	ledger->m_groupFade[g] = 0.0f;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	73-73	ledger->m_entries.clear();	killed	test_audiotransport			
+src/core/AudioLedger.cpp	74-74	ledger->m_next = 1;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	75-75	ledger->m_warnedFull = false;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	79-79	if (AudioLedger* ledger = registry.ctx().find<AudioLedger>()) ledger->Advance(tickSeconds);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	84-84	AudioClipInfo::Get(path, info);	SURVIVED		killed	test_audiotransport	ANSWERED: testWarmingAClipLearnsItsLengthNowAndKeepsIt (the answer is still there when the file is not; it did not compile in the tree that has -Werror, and was run in the other)
+src/core/AudioLedger.cpp	88-88	m_queue = attached;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	91-91	m_commands.clear();	SURVIVED		killed	test_audiotransport	ANSWERED: testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks
+src/core/AudioLedger.cpp	92-92	m_engineVoices.clear();	SURVIVED		killed	test_audiotransport	ANSWERED: testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks
+src/core/AudioLedger.cpp	93-93	m_orphans.clear();	killed	test_audiotransport			
+src/core/AudioLedger.cpp	99-99	out.swap(m_commands);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	105-105	out.swap(m_orphans);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	110-110	if (!m_queue) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	112-112	++m_droppedCommands;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	113-113	return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	115-115	m_commands.push_back(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	119-119	if (handle == 0) return nullptr;	SURVIVED		not run again		EQUIVALENT: handles start at 1, so the search for 0 finds no entry
+src/core/AudioLedger.cpp	133-133	m_warnedFull = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	134-136	SUPERSONIC_LOG_WARN() <<  << kMaxEntries << << std::endl;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	140-140	if (m_next == 0xFFFFFFFFu) return 0;	SURVIVED		not run again		UNREACHABLE: 4,294,967,295 Plays (the named defect L19)
+src/core/AudioLedger.cpp	143-143	AudioClipInfo::Get(path, info);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	144-144	if (info.sampleRate == 0) info.frames = 0;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	147-147	entry.handle = m_next++;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	148-148	entry.frames = info.frames;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	149-149	entry.sampleRate = info.sampleRate;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	150-150	entry.loop = positional ? false : params.loop;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	152-152	entry.loopStart = 0.0;	SURVIVED		not run again		EQUIVALENT: an Entry's loopStart is 0 until something sets it
+src/core/AudioLedger.cpp	153-153	entry.loopEnd = static_cast<double>(info.frames);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	155-155	entry.loopStart = static_cast<double>(info.loopStart);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	156-156	entry.loopEnd = static_cast<double>(info.loopEnd);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	158-158	entry.pitch = std::clamp(numberOr(params.pitch, 1.0f), AudioMixer::kMinPitch, AudioMixer::kMaxPitch);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	159-159	entry.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	160-160	entry.positional = positional;	SURVIVED		killed	test_audiotransport	ANSWERED: testAnEntryPlayedAtAPlaceIsNotTheSameStateAsOneThatWasNot
+src/core/AudioLedger.cpp	161-161	entry.position = position;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	164-164	entry.volume = volume;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	165-165	entry.delayLeft = clampSeconds(params.startDelaySeconds);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	169-169	entry.elapsed = std::min(offset, static_cast<double>(info.frames));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	174-174	entry.fadeActive = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	175-175	entry.fadeFrom = 0.0f;	SURVIVED		not run again		EQUIVALENT: an Entry's fadeFrom is 0 until something sets it
+src/core/AudioLedger.cpp	176-176	entry.fadeTo = volume;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	177-177	entry.fadeLength = fadeIn;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	178-178	entry.fadePos = 0.0;	SURVIVED		not run again		EQUIVALENT: an Entry's fadePos is 0 until something sets it
+src/core/AudioLedger.cpp	179-179	entry.volume = 0.0f;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	182-182	m_entries.push_back(entry);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	188-188	if (handle == 0) return 0;	SURVIVED		killed	test_audiotransport	ANSWERED: testAPlayTheFullLedgerRefusedQueuesNothing
+src/core/AudioLedger.cpp	190-190	command.kind = Command::Kind::Play;	SURVIVED		not run again		EQUIVALENT: Kind::Play is the default kind
+src/core/AudioLedger.cpp	191-191	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	192-192	command.path = path;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	193-193	command.params = params;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	194-194	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	200-200	if (handle == 0) return 0;	SURVIVED		killed	test_audiotransport	ANSWERED: testAPlayTheFullLedgerRefusedQueuesNothing
+src/core/AudioLedger.cpp	202-202	command.kind = Command::Kind::Play;	SURVIVED		not run again		EQUIVALENT: Kind::Play is the default kind
+src/core/AudioLedger.cpp	203-203	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	204-204	command.path = path;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	205-205	command.params = params;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	206-206	command.params.loop = false;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	207-207	command.positional = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	208-208	command.position = position;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	209-209	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	215-215	if (!entry || entry->finished || entry->stopNow) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	218-218	if (entry->stopping) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	219-219	entry->stopping = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	220-220	entry->stopLength = fade;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	221-221	entry->stopPos = 0.0;	SURVIVED		not run again		EQUIVALENT: a stop's place is 0 until the first tick moves it, and only an entry that is not yet stopping reaches the line
+src/core/AudioLedger.cpp	223-223	entry->stopNow = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	226-226	command.kind = Command::Kind::Stop;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	227-227	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	228-228	command.seconds = static_cast<float>(fade);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	229-229	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	235-235	if (!entry || entry->finished || entry->stopping || entry->stopNow) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	240-240	if (entry->fadeActive && entry->fadeTo == target) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	241-241	if (!entry->fadeActive && entry->volume == target) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	242-242	entry->fadeActive = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	243-243	entry->fadeFrom = entry->volume;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	244-244	entry->fadeTo = target;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	245-245	entry->fadeLength = fade;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	246-246	entry->fadePos = 0.0;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	248-248	entry->fadeActive = false;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	249-249	entry->volume = target;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	252-252	command.kind = Command::Kind::SetVolume;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	253-253	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	254-254	command.value = target;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	255-255	command.seconds = static_cast<float>(fade);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	256-256	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	261-261	if (!entry || entry->finished) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	263-263	entry->pitch = clamped;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	265-265	command.kind = Command::Kind::SetPitch;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	266-266	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	267-267	command.value = clamped;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	268-268	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	273-273	if (!entry || entry->finished || entry->paused == paused) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	274-274	entry->paused = paused;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	276-276	command.kind = Command::Kind::Pause;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	277-277	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	278-278	command.flag = paused;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	279-279	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	284-284	if (!entry || entry->finished || std::isnan(seconds)) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	290-290	entry->elapsed = std::clamp(wanted, 0.0, frames);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	291-291	if (entry->loop && entry->elapsed >= frames) entry->elapsed = entry->loopEnd;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	293-293	command.kind = Command::Kind::Seek;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	294-294	command.handle = handle;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	295-295	command.value = seconds;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	296-296	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	300-300	if (group >= AudioGroups::kSlots || std::isnan(volume)) return;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	303-303	m_groupTarget[group] = target;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	304-304	m_groupFade[group] = fade;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	306-306	command.kind = Command::Kind::SetGroupVolume;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	307-307	command.group = group;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	308-308	command.value = target;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	309-309	command.seconds = fade;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	310-310	queue(std::move(command));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	335-335	m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(), [](const Entry& e) { return e.finished; }), m_entries.end());	killed	test_audiotransport			
+src/core/AudioLedger.cpp	340-340	e.finished = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	341-341	continue;	SURVIVED		killed	test_audiotransport	ANSWERED: testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn (for the stop with no fade; a clip of no frames has no rate to move its cursor by)
+src/core/AudioLedger.cpp	350-350	e.delayLeft -= spent;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	351-351	usable -= spent;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	355-355	e.fadePos += usable;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	357-357	e.volume = e.fadeTo;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	358-358	e.fadeActive = false;	SURVIVED		killed	test_audiotransport	ANSWERED: testAFadeThatHasRunIsNotActiveAndIsNotFedTimeAfterIt
+src/core/AudioLedger.cpp	361-361	e.volume = static_cast<float>(from + (static_cast<double>(e.fadeTo) - from) * (e.fadePos / e.fadeLength));	killed	test_audiotransport			
+src/core/AudioLedger.cpp	366-366	e.stopPos += usable;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	368-368	e.finished = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	369-369	continue;	SURVIVED		killed	test_audiotransport	ANSWERED: testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn (the stop with a fade)
+src/core/AudioLedger.cpp	374-374	e.elapsed += static_cast<double>(e.sampleRate) * static_cast<double>(e.pitch) * usable;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	379-379	e.elapsed -= span;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	380-380	++wraps;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	382-382	if (e.elapsed >= e.loopEnd) e.elapsed = e.loopStart;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	384-384	e.finished = true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	390-390	if (m_next > 1) return true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	392-392	if (m_groupTarget[g] != 1.0f || m_groupFade[g] != 0.0f) return true;	killed	test_audiotransport			
+src/core/AudioLedger.cpp	398-398	out.U64(static_cast<uint64_t>(m_next));	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (the counter on its own)
+src/core/AudioLedger.cpp	399-399	out.U64(static_cast<uint64_t>(m_entries.size()));	SURVIVED		not run again		EQUIVALENT: the number of entries is folded beside the sum of their hashes; a different count with the same sum is a collision of the hash
+src/core/AudioLedger.cpp	405-405	one.U64(e.handle);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	406-406	one.U64(e.frames);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	407-407	one.U64(e.sampleRate);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	408-408	one.Bool(e.loop);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	409-409	one.F64(e.loopStart);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	410-410	one.F64(e.loopEnd);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	411-411	one.F32(e.pitch);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	412-412	one.Bool(e.paused);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	413-413	one.F64(e.elapsed);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	414-414	one.F64(e.delayLeft);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	415-415	one.F32(e.volume);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	416-416	one.Bool(e.fadeActive);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	417-417	one.F32(e.fadeFrom);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	418-418	one.F32(e.fadeTo);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	419-419	one.F64(e.fadeLength);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	420-420	one.F64(e.fadePos);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	421-421	one.Bool(e.stopping);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	422-422	one.F64(e.stopLength);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	423-423	one.F64(e.stopPos);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	424-424	one.Bool(e.stopNow);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	425-425	one.U64(e.group);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	426-426	one.Bool(e.positional);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	427-427	one.F32(e.position.x);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	428-428	one.F32(e.position.y);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	429-429	one.F32(e.position.z);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	430-430	one.Bool(e.finished);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp	431-431	total += one.Value();	killed	test_audiotransport			
+src/core/AudioLedger.cpp	433-433	out.U64(total);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	438-438	out.F32(m_groupTarget[g]);	killed	test_audiotransport			
+src/core/AudioLedger.cpp	439-439	out.F32(m_groupFade[g]);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	25-25	if (!(seconds > 0.0)) return 0;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	38-38	if (p >= length) return to;	SURVIVED		not run again		EQUIVALENT: a fade is completed by the block that reaches its length, so a position past it is never asked for, and at it the formula is exactly `to`
+src/core/AudioMixer.cpp	43-43	if (to >= from) return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * std::sqrt(t));	killed	test_audiotransport			
+src/core/AudioMixer.cpp	174-174	voice.pause.setNow(1.0f);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	178-178	voice.delayLeft = outputFramesOf(static_cast<double>(numberOr(params.startDelaySeconds, 0.0f)), m_outputSampleRate);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	180-180	voice.cursor = offsetSeconds > 0.0 ? std::min(offsetSeconds * static_cast<double>(clip.sampleRate), sourceFrames) : 0.0;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	181-181	voice.loopStart = 0.0;	SURVIVED		not run again		EQUIVALENT: a Voice's loopStart is 0 until something sets it
+src/core/AudioMixer.cpp	182-182	voice.loopEnd = sourceFrames;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	186-186	voice.loopStart = static_cast<double>(clip.loopStartFrame);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	187-187	voice.loopEnd = static_cast<double>(clip.loopEndFrame);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	191-191	voice.fade.active = true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	192-192	voice.fade.from = 0.0f;	SURVIVED		not run again		EQUIVALENT: a Fade's `from` is 0 until something sets it
+src/core/AudioMixer.cpp	193-193	voice.fade.to = voice.volume.to;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	194-194	voice.fade.length = fadeIn;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	201-201	voice.id = m_nextId++;	SURVIVED		killed	test_audiotransport	ANSWERED: testAOneShotThatIsOverBeforeItBeginsHasAnIdOfItsOwn
+src/core/AudioMixer.cpp	202-202	m_voices.push_back(voice);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	203-203	finishVoice(m_voices.back());	killed	test_audiotransport			
+src/core/AudioMixer.cpp	306-306	it->volume.setNow(currentVolume(*it));	SURVIVED		killed	test_audiotransport	ANSWERED: testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt
+src/core/AudioMixer.cpp	307-307	it->fade.active = false;	SURVIVED		killed	test_audiotransport	ANSWERED: testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt
+src/core/AudioMixer.cpp	308-308	it->fade.stopAtEnd = false;	SURVIVED		not run again		EQUIVALENT: `stopAtEnd` is read only where `fade.active` is, and every place that starts a fade sets it
+src/core/AudioMixer.cpp	369-369	stats.eventsDropped = m_eventsDropped;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	420-420	v->volume.setNow(currentVolume(*v));	killed	test_audiotransport			
+src/core/AudioMixer.cpp	421-421	v->fade.active = false;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	422-422	v->fade.stopAtEnd = false;	SURVIVED		not run again		EQUIVALENT: as :308
+src/core/AudioMixer.cpp	426-426	if (!fadeStays) v->volume.setNow(targetVolume);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	430-430	if (!fadeStays) v->volume.retarget(targetVolume);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	502-502	if (voice.dying) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	504-504	m_events.pop_front();	killed	test_audiotransport			
+src/core/AudioMixer.cpp	505-505	++m_eventsDropped;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	508-508	event.voice = voice.id;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	509-509	event.kind = kind;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	510-510	m_events.push_back(event);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	514-514	if (voice.finished) return;	SURVIVED		not run again		EQUIVALENT: no caller reaches finishVoice with a voice that has finished (the named defect T29)
+src/core/AudioMixer.cpp	515-515	voice.finished = true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	516-516	pushEvent(voice, AudioEventKind::Finished);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	526-526	out.insert(out.end(), m_events.begin(), m_events.end());	killed	test_audiotransport			
+src/core/AudioMixer.cpp	527-527	m_events.clear();	killed	timeout			
+src/core/AudioMixer.cpp	535-535	if (!v || v->finished || v->pause.to == 0.0f) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	537-537	if (v->mixed) v->pause.retarget(0.0f); else v->pause.setNow(0.0f);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	543-543	if (!v || v->finished || v->pause.to == 1.0f) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	544-544	if (v->mixed) v->pause.retarget(1.0f); else v->pause.setNow(1.0f);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	556-556	if (!v || v->finished || std::isnan(seconds)) return false;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	559-559	if (!(target > 0.0)) target = 0.0;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	563-563	v->cursor = end;	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock (the position of a one-shot sought to its end)
+src/core/AudioMixer.cpp	564-564	finishVoice(*v);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	565-565	rebalance();	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp	569-569	target = v->loopEnd;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	571-571	v->cursor = target;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	579-579	if (!v || v->finished) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	580-580	v->loop = loop;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	582-582	rebalance();	SURVIVED		not run again		EQUIVALENT: a loop flag does not change what counts as audible, so SetLoop never frees a slot (the named defect T46)
+src/core/AudioMixer.cpp	586-586	if (std::isnan(startSeconds) || std::isnan(endSeconds)) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	589-589	if (!v || !v->clip) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	595-595	if (!(end > 0.0) || end >= sourceEnd) end = sourceEnd;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	598-598	v->loopStart = 0.0;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	599-599	v->loopEnd = sourceEnd;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	600-600	return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	602-602	v->loopStart = start;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	603-603	v->loopEnd = end;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	609-609	if (!v || v->finished) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	614-614	if (frames > 0 && v->fade.active && !v->fade.stopAtEnd && v->fade.to == target && v->fade.shape == shape) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	617-617	v->fade.active = false;	SURVIVED		killed	test_audiotransport	ANSWERED: testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce
+src/core/AudioMixer.cpp	618-618	v->fade.stopAtEnd = false;	SURVIVED		not run again		EQUIVALENT: as :308
+src/core/AudioMixer.cpp	619-619	v->volume.setNow(target);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	620-620	pushEvent(*v, AudioEventKind::FadeDone);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	621-621	rebalance();	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock (the first answer to it was vacuous, because at equal priority it is the older voice that is held; found by running the statement again)
+src/core/AudioMixer.cpp	622-622	return;	SURVIVED		killed	test_audiotransport	ANSWERED: testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce
+src/core/AudioMixer.cpp	625-625	fade.active = true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	626-626	fade.shape = shape;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	627-627	fade.from = currentVolume(*v);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	628-628	fade.to = target;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	629-629	fade.length = frames;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	630-630	v->fade = fade;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	631-631	rebalance();	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp	637-637	if (!v || v->finished) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	639-639	if (frames > 0 && v->fade.active && v->fade.stopAtEnd) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	641-641	v->fade.active = false;	SURVIVED		SURVIVED		EQUIVALENT: the voice is finished on the next line and a finished voice is out of every read
+src/core/AudioMixer.cpp	642-642	v->fade.stopAtEnd = false;	SURVIVED		SURVIVED		EQUIVALENT: as :641 and :308
+src/core/AudioMixer.cpp	643-643	pushEvent(*v, AudioEventKind::FadeDone);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	644-644	finishVoice(*v);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	645-645	rebalance();	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp	646-646	return;	SURVIVED		SURVIVED		EQUIVALENT: the fall-through makes a fade on a finished voice, which nothing advances or reads
+src/core/AudioMixer.cpp	649-649	fade.active = true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	650-650	fade.stopAtEnd = true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	651-651	fade.from = currentVolume(*v);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	652-652	fade.to = 0.0f;	SURVIVED		SURVIVED		EQUIVALENT: a Fade's `to` is 0 until something sets it
+src/core/AudioMixer.cpp	653-653	fade.length = frames;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	654-654	v->fade = fade;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	655-655	rebalance();	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp	661-661	if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	670-670	if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	675-675	if (group >= AudioGroups::kSlots) return;	SURVIVED		SURVIVED		UNOBSERVABLE: the guard of an out-of-range group index; without it the write lands past a table inside the mixer and nothing reads there (no sanitizer sees an overflow inside one object)
+src/core/AudioMixer.cpp	680-680	if (m_groupPause[group].to == target) return;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	682-682	if (m_framesRendered == 0) m_groupPause[group].setNow(target);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	687-687	if (group >= AudioGroups::kSlots) return false;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	693-693	if (group >= AudioGroups::kSlots || std::isnan(gain)) return;	SURVIVED		killed	test_audiotransport	ANSWERED: testAFadeThatStopsAVoiceEndsItsBlockAtTheFrameItEndsAndAGroupGainThatIsNotANumberIsNone (the NaN half; the index half is as :675)
+src/core/AudioMixer.cpp	700-700	if (m_framesRendered == 0) m_groups[group].setNow(target);	does not compile				NOT A CANDIDATE: removing the guarded statement leaves an `else` with nothing before it
+src/core/AudioMixer.cpp	702-702	rebalance();	SURVIVED		killed	test_audiotransport	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock (the group's gain)
+src/core/AudioMixer.cpp	715-715	if (group == AudioGroups::Master) return masterGain;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	722-722	if (master.to == 0.0f && master.pos + p >= master.length) return true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	723-723	if (group == AudioGroups::Master) return false;	SURVIVED		SURVIVED		EQUIVALENT: for Master the lines below it read the same ramp as the line above
+src/core/AudioMixer.cpp	759-759	if (!voice.dying && ((voice.pause.to == 0.0f && voice.pause.settled()) || groupFrozenAt(voice.group, p))) break;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	762-762	--voice.delayLeft;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	763-763	continue;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	765-765	progressed = true;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	772-772	finishVoice(voice);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	777-777	voice.cursor = voice.loopStart + std::fmod(voice.cursor - voice.loopStart, voice.loopEnd - voice.loopStart);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	778-778	pushEvent(voice, AudioEventKind::Looped);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	795-795	if (!pausesOpen) pauseGain = voice.pause.now() * pauseChainAt(voice.group, p);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	811-811	voice.pause.advance(1);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	819-819	voice.volume.setNow(voice.fade.to);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	821-821	voice.fade.active = false;	killed	test_audiotransport			
+src/core/AudioMixer.cpp	822-822	voice.fade.stopAtEnd = false;	SURVIVED		SURVIVED		EQUIVALENT: as :308
+src/core/AudioMixer.cpp	823-823	pushEvent(voice, AudioEventKind::FadeDone);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	825-825	finishVoice(voice);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	826-826	break;	SURVIVED		killed	test_audiotransport	ANSWERED: testAFadeThatStopsAVoiceEndsItsBlockAtTheFrameItEndsAndAGroupGainThatIsNotANumberIsNone
+src/core/AudioMixer.cpp	833-833	finishVoice(voice);	killed	test_audiotransport			
+src/core/AudioMixer.cpp	837-837	if (progressed) voice.mixed = true;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	88-88	if (!ledger) return;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	90-90	ledger->SetEngineAttached(true);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate
+src/core/AudioSystem.cpp	99-99	audio.SetGroupGain(command.group, command.value, command.seconds);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	100-100	continue;	SURVIVED		not run again		EQUIVALENT: a SetGroupVolume command carries handle 0, which the table of voices never holds
+src/core/AudioSystem.cpp	106-106	made.volume = std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	107-107	made.pitch = params.pitch;	SURVIVED		killed	test_audiotransport	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a placed sound's pitch)
+src/core/AudioSystem.cpp	108-108	made.pan = params.pan;	SURVIVED		killed	test_audiotransport	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (the side a sound is heard on after a volume)
+src/core/AudioSystem.cpp	109-109	made.positional = command.positional;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	110-110	made.position = command.position;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	115-115	params.volume = std::clamp(made.volume * spatial.gain, 0.0f, 1.0f);	SURVIVED		not run again		EQUIVALENT: the same Update sets the placed sound's volume from the distance before any block is mixed
+src/core/AudioSystem.cpp	116-116	params.pan = spatial.pan;	SURVIVED		not run again		EQUIVALENT: as :115, for the side
+src/core/AudioSystem.cpp	117-117	params.fadeInSeconds = 0.0f;	SURVIVED		killed	test_audiotransport	ANSWERED: testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice
+src/core/AudioSystem.cpp	118-118	made.pan = spatial.pan;	SURVIVED		not run again		EQUIVALENT: as :115, for the side
+src/core/AudioSystem.cpp	122-122	made.voice = voice;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	123-123	voices[command.handle] = made;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	125-125	continue;	SURVIVED		not run again		EQUIVALENT: it falls into `case Kind::Play: break;`
+src/core/AudioSystem.cpp	129-129	if (found == voices.end()) continue;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	134-134	audio.StopVoiceWithFade(voice.voice, command.seconds);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	135-135	voice.stopping = true;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	137-137	audio.Stop(voice.voice);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	138-138	voices.erase(found);	SURVIVED		SURVIVED		EQUIVALENT: the frame's own loop, at the end of the same Update, forgets a voice the engine no longer plays
+src/core/AudioSystem.cpp	140-140	break;	SURVIVED		killed	test_audiotransport	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a stop with a time no longer writes the volume as nothing; the no-fade form fell into a freed entry)
+src/core/AudioSystem.cpp	142-142	voice.volume = command.value;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	144-144	if (voice.positional || voice.stopping) break;	SURVIVED		killed	test_audiotransport	ANSWERED: testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice
+src/core/AudioSystem.cpp	145-145	if (command.seconds > 0.0f) audio.FadeVoice(voice.voice, command.value, command.seconds);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	147-147	break;	SURVIVED		killed	test_audiotransport	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a volume no longer sets the pitch)
+src/core/AudioSystem.cpp	149-149	voice.pitch = command.value;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	150-150	if (!voice.positional && !voice.stopping) audio.SetVoiceParameters(voice.voice, voice.volume, voice.pitch, voice.pan);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	151-151	break;	SURVIVED		killed	test_audiotransport	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a pitch no longer resumes a pause)
+src/core/AudioSystem.cpp	153-153	if (command.flag) audio.PauseVoice(voice.voice);	does not compile				NOT A CANDIDATE: removing the guarded statement leaves an `else` with nothing before it
+src/core/AudioSystem.cpp	155-155	break;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	157-157	audio.SeekVoice(voice.voice, static_cast<double>(command.value));	killed	test_audiotransport			
+src/core/AudioSystem.cpp	158-158	break;	SURVIVED		not run again		EQUIVALENT: it falls into the case that breaks
+src/core/AudioSystem.cpp	161-161	break;	does not compile				NOT A CANDIDATE: the last label of the switch would be left with no statement
+src/core/AudioSystem.cpp	169-169	it = voices.erase(it);	killed	timeout			
+src/core/AudioSystem.cpp	170-170	continue;	killed	timeout			
+src/core/AudioSystem.cpp	174-174	voice.pan = spatial.pan;	killed	test_audiotransport			
+src/core/AudioSystem.cpp	175-175	audio.SetVoiceParameters(voice.voice, std::clamp(voice.volume * spatial.gain, 0.0f, 1.0f), voice.pitch, voice.pan);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	177-177	++it;	killed	timeout			
+src/core/AudioSystem.cpp	186-186	if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(true);	SURVIVED		killed	test_audiotransport	ANSWERED: testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate (an engine attached to a registry whose ledger came first)
+src/core/AudioSystem.cpp	192-192	if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(false);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	211-211	AudioClipInfo::Forget(path);	killed	test_audiotransport			
+src/core/AudioSystem.cpp	468-468	driveLedger(registry, audio, listener);	killed	test_audiotransport			
+src/core/FlacDecode.cpp	39-39	if (needed <= pcm.capacity()) return;	SURVIVED		killed	test_audio	ANSWERED: testAStreamOfManyPullsIsHeldInRoomOfItsOwnSizeAndARefusalEmptiesWhatWasThere
+src/core/FlacDecode.cpp	41-41	pcm.reserve(std::min(grown, cap));	SURVIVED		killed	test_audio	ANSWERED: as :39 (under a cap that is the stream's size)
+src/core/FlacDecode.cpp	47-47	out = FlacPcm{};	SURVIVED		killed	test_audio	ANSWERED: as :39 (a refusal empties the answer)
+src/core/FlacDecode.cpp	50-50	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	56-56	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	68-68	if (((header[6] | header[7] | header[8] | header[9]) & 0x80u) != 0) break;	killed	test_audio			
+src/core/FlacDecode.cpp	73-73	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	76-76	skipped += tag;	killed	timeout			
+src/core/FlacDecode.cpp	79-79	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	88-88	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	96-96	reason =  + std::to_string(channels);	killed	test_audio			
+src/core/FlacDecode.cpp	100-100	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	114-114	if (frames == 0) break;	killed	timeout			
+src/core/FlacDecode.cpp	120-121	reason =  + std::to_string(maxPcmBytes) + ;	killed	test_audio			
+src/core/FlacDecode.cpp	126-126	reserveWithin(pcm, at + bytes, maxPcmBytes);	SURVIVED		killed	test_audio	ANSWERED: as :39 (under a cap that is the stream's size)
+src/core/FlacDecode.cpp	127-127	pcm.resize(at + bytes);	killed	test_audio			
+src/core/FlacDecode.cpp	133-133	pcm[at + 2 * i] = static_cast<uint8_t>((sample >> 16) & 0xFFu);	killed	test_audio			
+src/core/FlacDecode.cpp	134-134	pcm[at + 2 * i + 1] = static_cast<uint8_t>((sample >> 24) & 0xFFu);	killed	test_audio			
+src/core/FlacDecode.cpp	136-136	pcm[at + 3 * i] = static_cast<uint8_t>((sample >> 8) & 0xFFu);	killed	test_audio			
+src/core/FlacDecode.cpp	137-137	pcm[at + 3 * i + 1] = static_cast<uint8_t>((sample >> 16) & 0xFFu);	killed	test_audio			
+src/core/FlacDecode.cpp	138-138	pcm[at + 3 * i + 2] = static_cast<uint8_t>((sample >> 24) & 0xFFu);	killed	test_audio			
+src/core/FlacDecode.cpp	143-143	reason = ;	SURVIVED		not run again		UNREACHABLE: an allocation failure while decoding
+src/core/FlacDecode.cpp	148-148	reason = ;	killed	test_audio			
+src/core/FlacDecode.cpp	152-152	out.channels = static_cast<uint16_t>(channels);	killed	test_audio			
+src/core/FlacDecode.cpp	153-153	out.sampleRate = rate;	killed	test_audio			
+src/core/FlacDecode.cpp	154-154	out.bitsPerSample = outBits;	killed	test_audio			
+src/core/FlacDecode.cpp	155-155	out.pcm = std::move(pcm);	killed	test_audio			
+src/core/PlayMode.cpp	42-42	AudioLedger::Reset(registry);	killed	test_audiotransport			
+src/core/RecordingSession.cpp	32-32	AudioLedger::Reset(registry);	killed	test_audiotransport			
+src/core/SceneSerializer.cpp	441-441	AudioLedger::Reset(registry);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1284-1284	if (path == nullptr || path[0] == ) return false;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1286-1286	if (end == nullptr) return false;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1287-1287	out.assign(path, static_cast<const char*>(end));	killed	test_audiotransport,test_scripts			
+src/core/ScriptEngine.cpp	1298-1298	if (opaque == nullptr || !audioPathOf(path, name)) return 0;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1300-1300	params.loop = loop != 0;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1301-1301	params.volume = volume;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1302-1302	params.pitch = pitch;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1303-1303	params.group = audioGroupOf(group);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1309-1309	if (opaque == nullptr || position == nullptr || !audioPathOf(path, name)) return 0;	killed	test_audiotransport,test_scripts			
+src/core/ScriptEngine.cpp	1310-1310	if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2])) return 0;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1312-1312	params.volume = volume;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1313-1313	params.pitch = pitch;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1314-1314	params.group = audioGroupOf(group);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1319-1319	if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Stop(handle, fadeSeconds);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1323-1323	if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->SetVolume(handle, volume, fadeSeconds);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1327-1327	if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->SetPitch(handle, pitch);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1331-1331	if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Pause(handle, paused != 0);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1335-1335	if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Seek(handle, seconds);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1349-1349	if (opaque == nullptr || group < 0 || group >= static_cast<int>(AudioGroups::kSlots)) return;	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1350-1350	AudioLedger::For(*static_cast<entt::registry*>(opaque)).SetGroupVolume(static_cast<uint8_t>(group), volume, fadeSeconds);	killed	test_audiotransport			
+src/core/ScriptEngine.cpp	1619-1619	ctx.audio = &blocks.audio;	killed	test_audiotransport,test_scripts			
+src/core/SimulationDriver.cpp	298-298	ScriptEngine::ApplyPendingCommands(m_p.registry);	killed	test_simdriver			
+src/core/SimulationDriver.cpp	304-304	if (tickPlan.runScripts) AudioLedger::Tick(m_p.registry, gameTick);	killed	test_audiotransport			
+src/core/StateHash.cpp	642-642	ledger->FoldInto(folded);	killed	test_audiotransport			
+src/core/StateHash.cpp	644-644	hash = mix(hash, &value, sizeof(value));	killed	test_audiotransport			
+src/core/TimeTravelDebugger.cpp	77-77	AudioLedger::Reset(registry);	killed	test_audiotransport			

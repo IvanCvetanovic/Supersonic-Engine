@@ -1,0 +1,12 @@
+diff --git a/third_party/stb/stb_vorbis.c b/third_party/stb/stb_vorbis.c
+index cb1a676..0e6fd4a 100644
+--- a/third_party/stb/stb_vorbis.c
++++ b/third_party/stb/stb_vorbis.c
+@@ -3673,7 +3673,6 @@ static int start_decoder(vorb *f)
+       if (wanted > (1 << 20))                       return error(f, VORBIS_invalid_setup);   // no file has a million comments, and 8 bytes each is the most we allocate
+       f->comment_list = (char**) setup_malloc(f, (int) sizeof(char*) * wanted);
+       if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);
+-      for (i=0; i < wanted; ++i) f->comment_list[i] = NULL;
+       f->comment_list_length = wanted;
+    }
+ 

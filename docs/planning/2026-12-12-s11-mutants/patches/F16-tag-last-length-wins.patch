@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..3f75341 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -376,7 +376,7 @@ bool FromVorbisTags(const std::vector<std::string>& comments, uint64_t frames, u
+         if (!sawStart && isField(comment, "LOOPSTART", at)) {
+             sawStart = true;
+             startOk = parseDecimal(comment, at, first);
+-        } else if (!sawLength && isField(comment, "LOOPLENGTH", at)) {
++        } else if (isField(comment, "LOOPLENGTH", at)) {
+             sawLength = true;
+             lengthOk = parseDecimal(comment, at, length);
+         }

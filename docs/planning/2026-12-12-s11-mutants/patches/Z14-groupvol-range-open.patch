@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..b63f61b 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1346,7 +1346,7 @@ int scriptAudioWasFinished(void* opaque, unsigned int handle) {
+ }
+ 
+ void scriptAudioSetGroupVolume(void* opaque, int group, float volume, float fadeSeconds) {
+-    if (opaque == nullptr || group < 0 || group >= static_cast<int>(AudioGroups::kSlots)) return;
++    if (opaque == nullptr || group < 0) return;
+     AudioLedger::For(*static_cast<entt::registry*>(opaque)).SetGroupVolume(static_cast<uint8_t>(group), volume, fadeSeconds);
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..d681bd3 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1233,7 +1233,7 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
+               << clip.durationSeconds() << "s)." << std::endl;
+ 
+     auto [it, inserted] = m_clips.emplace(path, std::move(clip));
+-    rememberLength(path, it->second);
++
+     return &it->second;
+ }
+ 

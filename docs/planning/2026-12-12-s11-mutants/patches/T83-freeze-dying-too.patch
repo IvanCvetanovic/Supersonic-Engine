@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..6f70497 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -756,7 +756,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+ 
+         // A paused voice whose ramp has reached zero, or one in a paused group, does not move at all: not its cursor, not its
+         // delay, not its fade, and a loop does not wrap. (A voice the cap took from is fading out and is not held by a pause.)
+-        if (!voice.dying && ((voice.pause.to == 0.0f && voice.pause.settled()) || groupFrozenAt(voice.group, p))) break;
++        if (((voice.pause.to == 0.0f && voice.pause.settled()) || groupFrozenAt(voice.group, p))) break;
+ 
+         if (voice.delayLeft > 0) {
+             --voice.delayLeft;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..14e63be 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -660,7 +660,7 @@ double AudioMixer::PositionSecondsOf(VoiceId voice) const {
+     const Voice* v = find(voice);
+     if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;
+     // A finished voice, and a loop between its last frame and its wrap, are at the end of the clip and no further.
+-    const double cursor = std::min(v->cursor, static_cast<double>(frameCount(*v->clip)));
++    const double cursor = v->cursor;
+     return cursor / static_cast<double>(v->clip->sampleRate);
+ }
+ 

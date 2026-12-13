@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..2f763e3 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -441,7 +441,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+         if (!voice.loop && voice.cursor >= sourceEnd) {
+             // The block that renders the last frame is the one that ends the voice.
+             voice.finished = true;
+-            break;
+         }
+     }
+     voice.mixed = true;

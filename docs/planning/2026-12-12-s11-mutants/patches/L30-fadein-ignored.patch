@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..c3743f7 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -170,7 +170,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+ 
+     // A fade in is a straight line from silence to the volume, counted from the first moment the sound is heard (after its delay).
+     const double fadeIn = clampSeconds(params.fadeInSeconds);
+-    if (fadeIn > 0.0 && volume > 0.0f) {
++    if (false) {
+         entry.fadeActive = true;
+         entry.fadeFrom = 0.0f;
+         entry.fadeTo = volume;

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 8af8b1e..a5d977d 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -296,7 +296,7 @@ AudioStats AudioMixer::Stats() const {
+         }
+         if (voice.finished) continue;
+         ++stats.voices;
+-        if (voice.capHeld || targetGain(voice) <= 0.0f) ++stats.virtualVoices;
++        if (targetGain(voice) <= 0.0f) ++stats.virtualVoices;
+     }
+     stats.peakVoices = m_peakVoices;
+     stats.stolen = m_stolenCount;

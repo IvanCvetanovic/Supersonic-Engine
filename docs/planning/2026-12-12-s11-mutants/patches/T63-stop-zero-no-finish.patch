@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..94457ac 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -641,7 +641,6 @@ void AudioMixer::StopWithFade(VoiceId voice, float seconds) {
+         v->fade.active = false;
+         v->fade.stopAtEnd = false;
+         pushEvent(*v, AudioEventKind::FadeDone);
+-        finishVoice(*v);
+         rebalance();
+         return;
+     }

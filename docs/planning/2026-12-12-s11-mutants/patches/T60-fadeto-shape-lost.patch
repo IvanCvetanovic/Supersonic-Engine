@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..34006b8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -623,7 +623,6 @@ void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape sh
+     }
+     Fade fade;
+     fade.active = true;
+-    fade.shape = shape;
+     fade.from = currentVolume(*v);
+     fade.to = target;
+     fade.length = frames;

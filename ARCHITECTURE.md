@@ -300,7 +300,7 @@ Teardown order is load-bearing: `EditorLayer` must be destroyed before
 | Meshes | `MeshRegistry` | Cube/Sphere/Plane/Terrain primitives, OBJ, and glTF |
 | glTF/GLB | `GltfLoader` (tinygltf) | Bakes each node's transform chain into its primitives |
 | Textures | `TextureRegistry` (stb_image) | Cached by path; one material descriptor set per triple of maps, given back to a freeable pool of 1024 when a texture is dropped |
-| Audio | `AudioClip` | Uncompressed RIFF/WAVE; Ogg Vorbis (stb_vorbis); MP3 (Media Foundation on Windows, dr_mp3 elsewhere). All decoded whole to PCM |
+| Audio | `AudioClip` | RIFF/WAVE (8, 16, 24 and 32-bit, with `smpl` loop points); Ogg Vorbis (stb_vorbis, with `LOOPSTART`/`LOOPLENGTH` tags); FLAC (dr_flac); MP3 (Media Foundation on Windows, dr_mp3 elsewhere). All decoded whole to PCM |
 
 Both registries cache failures so a missing or broken asset is not reopened
 every frame, and both fall back to something visible (unit cube, checkerboard)
@@ -341,9 +341,9 @@ problem whenever the count happens to match, which for a re-export is almost
 always.
 
 An **audio clip** cannot be dropped at all while it is playing. A voice reads its
-sample buffer directly — XAudio2 is handed `clip->pcm.data()` and reads it from
-its own thread, and the software mixer keeps a `const AudioClip*` whose contract
-is "the clip must outlive the voice". So `AudioSystem::ReloadClip` stops the
+sample buffer directly — the mixer keeps a `const AudioClip*` and reads it from
+the audio thread (before S10 the Windows path handed XAudio2 `clip->pcm.data()`
+with the same hazard), and its contract is "the clip must outlive the voice". So `AudioSystem::ReloadClip` stops the
 voices, then drops the clip, then clears the handles the components hold; every
 other order is either the use-after-free or a voice that can no longer be
 stopped. Which voices to stop is answered by `AudioEngine`, which records what
@@ -1294,7 +1294,7 @@ than the include guard; it is held against a dozen spellings of the mistake, so 
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l); the minors that are planned after them, by owning card, are
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (a provisional number, S11's, taken on wave 2's audio lane and renumbered by the integrator) is the audio block, after the character block, below in section 11; the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
@@ -3679,9 +3679,12 @@ passes, because `RenderSystem::SyncResources` is what reaches
 
 **Threads that exist but are not the pool.** `AudioEngine`'s ALSA backend spawns
 its own writer thread, which pulls from `AudioMixer` while the main thread adds
-and stops voices — that is the entire reason `AudioMixer` is mutex-guarded. The
-Windows backend spawns no thread of its own and constructs no mixer; XAudio2 does
-that summing internally, behind per-sound source voices. `AudioMixer` itself is
+and stops voices — that is the entire reason `AudioMixer` is mutex-guarded. Since
+S10 the Windows backend does the same: it spawns a small feeder thread that tops
+up three 10 ms buffers of one XAudio2 source voice from `AudioMixer::MixInt16`
+(it used to spawn none and construct no mixer, with XAudio2 summing per-sound source
+voices internally; that second implementation is gone). AAudio and CoreAudio pull
+from their own callback threads. `AudioMixer` itself is
 compiled on every platform — it carries no platform header, which is what lets
 `test_mixer` exercise it without an audio device. `Log` is mutex-guarded too, and
 its state is a function-local static specifically because a namespace-scope one
@@ -4841,12 +4844,24 @@ nothing above `AudioEngine` carries a platform branch.
 
 | Platform | Backend | Where sounds are summed | Selected by |
 |---|---|---|---|
-| Windows | XAudio2 | XAudio2 itself — one source voice per sound onto the mastering voice | unconditional; `xaudio2` and `ole32` ship with the OS |
+| Windows | XAudio2 | `AudioMixer`, pulled by a feeder thread of the engine's into the three 10 ms buffers of ONE 16-bit 48 kHz source voice (mono only when the mastering voice has one input channel; XAudio2 resamples to the device rate). **Written from the documentation and never built or run (S10, step 5): the cloud has no MSVC and no sound card** | unconditional; `xaudio2` and `ole32` ship with the OS |
 | Linux, ALSA headers present | ALSA | `AudioMixer`, on a thread the engine owns | `SUPERSONIC_AUDIO_ALSA=1`, defined when `find_path` and `find_library` both succeed |
 | Linux, headers absent | none | — | CMake prints `Audio backend: none (install libasound2-dev for sound on Linux)` and carries on |
 | Android | AAudio | `AudioMixer`, pulled from AAudio's data callback on AAudio's own thread; the stream is closed with the activity and a NEW one opened when the app is certainly in front (below), reopened on a thread of the engine's when the device disconnects, and by `maintain()` once a frame when it is missing or disconnected. The policy is tested on the host; **nothing was ever heard on a device** and the AAudio calls and the reopen are unexercised (the emulator ran with `-no-audio`; only `dumpsys audio` was read) | `SUPERSONIC_AUDIO_AAUDIO=1`, unconditional under the NDK (API 26+) |
 | macOS, iOS | CoreAudio | `AudioMixer`, pulled from an output audio unit's render callback (the default output unit on macOS, RemoteIO on iOS), which converts the mixer's 48 kHz 16-bit stereo to the device's format; on iOS stopped when the app leaves the screen or its audio session is interrupted. Measured on GitHub's macOS runners: 384000 frames pulled in 750 callbacks by the macOS game's virtual sound device, and RemoteIO pulling in the iOS simulator; the stop and restart are unexercised | `SUPERSONIC_AUDIO_COREAUDIO=1`, unconditional under `APPLE` |
 | anything else | none | — | falls through to the `#else` no-op |
+
+**The mixer belongs to the engine, and the engine can have no device (S10).** `AudioEngine` owns the `AudioMixer` (a
+`std::unique_ptr`, declared before the backend's `Impl` so the device, whose thread or callback reads the mixer, goes first).
+ALSA, AAudio and CoreAudio keep only open, close, suspend, resume and the thread or callback that calls `MixInt16`; the four voice
+calls (`playImpl`, `stopImpl`, `SetVoiceParameters`, `IsVoicePlaying`) are written once, in the shared section at the foot of
+`AudioEngine.cpp`, with no platform branch in any of them. (Windows used to keep a source voice per sound beside this; since step 5
+it is an output device like the others, and the per-voice path is deleted.) `AudioEngineOptions::headless` builds the mixer with NO device and NO thread, on every platform:
+`PumpHeadless(frames, out)` renders by hand, `AudioSystem::Update` pumps a headless engine by the frame's delta (`PumpHeadlessFor`:
+a double carries the fraction of a frame, so sixty updates of 1/60 s render exactly 48000 frames), and everything above it behaves
+as with a device: `Play` returns a real voice, `IsVoicePlaying` turns false, `ReapFinishedVoices` frees it. It is single-threaded
+and reads no clock, so what it renders is bit-reproducible; it is how `test_audio` and `test_audiospatial` hold voice-level
+behaviour on a machine with no sound card, and what `--no-audio` gives a hidden capture on a desk somebody is using.
 
 **The Android sound across a minimise.** Reported on 2026-11-08 (an Android 17
 phone): "when I minimize the app and come back to it, it loses the sound". The
@@ -4908,14 +4923,14 @@ real files routinely carry `LIST` and `fact` chunks ahead of the data; it
 honours word alignment between chunks and stops cleanly on one whose declared
 size runs past the end of the file. It accepts format tag 1 (PCM) and 3 (IEEE
 float), including `WAVE_FORMAT_EXTENSIBLE`, where the real tag is read out of
-the sub-format GUID; one or two channels; and 8, 16 or 32 bits. Anything else
+the sub-format GUID; one or two channels; and 8, 16, 24 or 32 bits. Anything else
 is rejected with a message naming the file and the reason rather than guessed
-at. Those checks are independent, though, and the clip does not keep the format
-tag, so a 32-bit integer PCM file passes and is then read as float everywhere
-downstream — by the mixer and by the `WAVEFORMATEX` the XAudio2 path builds
-from the bit depth alone. `AudioMixer`'s comment claiming the loader only
-accepts 32-bit as IEEE float states the assumption, not a check. The mixer can
-also decode 24-bit samples, which the loader will never hand it.
+at, and the checks that depend on each other are made together: a float tag
+means 32 bits (a "float" at 16 or 24 is refused by name), and 32-bit INTEGER PCM
+is converted to the float the rest of the engine reads a 32-bit clip as (the mixer
+reads the bit depth alone), so it is not misread. 24-bit PCM (S11) is kept as it
+came, three bytes a sample, which the mixer has always been able to read. A `smpl`
+chunk, wherever it sits among the others, gives the clip its loop (below).
 
 `AudioClip::Load` chooses the decoder by extension, case-insensitively, and
 refuses any other name by name rather than handing it to the WAV parser, whose
@@ -4924,8 +4939,10 @@ through Media Foundation on Windows, which ships with the system — no
 dependency — and through `dr_mp3` everywhere else (below). `.ogg` goes through
 `stb_vorbis`, a vendored codec: a single public-domain file, compiled once in
 `StbVorbisImplementation.cpp` so its warnings are silenced without silencing the
-loader, and the same on every platform. All decode to 16-bit PCM and take one or
-two channels, as the WAV reader does. `LoadOgg` reads the whole file and decodes
+loader, and the same on every platform. `.flac` goes through `dr_flac` (S11,
+below). The compressed formats decode to 16-bit PCM (a FLAC deeper than 16 bits
+decodes to 24-bit packed, see below) and take one or two channels, as the WAV
+reader does. `LoadOgg` reads the whole file and decodes
 it from memory, so a missing file, a file that is not Ogg, one cut short after
 its first page and an Ogg stream that is not Vorbis (Opus, FLAC) each say which
 they are. The limits are stb_vorbis's: a chained file decodes only its first
@@ -4967,6 +4984,40 @@ A file that is cut short or damaged part way through decodes as far as it can be
 followed and succeeds, as an Ogg file does; what is refused is a file that is not
 MPEG audio at all, an empty one, and one that decodes past the cap.
 
+`LoadFlac` (S11) does the same with `dr_flac`: the third vendored codec, one
+public-domain / MIT-0 header in `third_party/dr_libs/`, compiled once in
+`DrFlacImplementation.cpp` (with `DR_FLAC_NO_STDIO` and `DR_FLAC_NO_OGG`, so FLAC
+inside Ogg is not read) and driven by `detail::DecodeFlac` (`FlacDecode.cpp`,
+internal). It reads 4096 frames at a time through `drflac_read_pcm_frames_s32`: a
+stream of 16 bits or fewer becomes 16-bit PCM, a deeper one 24-bit packed PCM (the
+low bits of a 32-bit stream are dropped), one or two channels, any rate above zero.
+More than two channels are refused by name. The decoded size is capped at 256 MiB
+as the MP3's is, and nothing the header says about the total number of samples is
+believed: the output is grown from what decodes. A stream cut short decodes as far
+as whole frames go and succeeds; one with no whole frame at all is refused as
+having no audio. An ID3v2 tag in front of the stream is skipped by `DecodeFlac`
+itself, because dr_flac's own skip fails on a seekable stream (measured: it seeks to
+an absolute offset of the metadata that the tag has moved). A file that is not a
+FLAC says so. dr_flac adds signed integers that a damaged stream makes overflow, which
+upstream tolerates on clang only, so its translation unit is compiled with `-fwrapv`
+(a sanitizer build would otherwise fail on a damaged file). The same rule holds for
+a game's own copy as for dr_mp3's: the plain C `drflac_*` symbols are in
+`SupersonicCore`.
+
+**Loop points in the file (S11).** A clip may carry the loop its author set: a WAV's
+`smpl` chunk (the first loop only, forward type only, the end read as inclusive, so
+one past it; the play count is ignored) and an Ogg's `LOOPSTART` and `LOOPLENGTH`
+comment tags (decimal digits only, `LOOPLENGTH` absent meaning to the end; `LOOPEND`
+is not read). They land in `AudioClip::loopStartFrame` and `loopEndFrame`, in source
+frames, and are kept only when they fit: an end past the clip, an end at or before
+the start, or a loop covering the whole clip is no loop, never a clamp.
+`AudioMixer::Add` gives a voice that loops the clip's own loop, and a voice that does
+not loop plays to the end; `SetLoopPointsSeconds` still overrides it and `(0, 0)` means
+the whole clip. `AudioClipInfo` carries the same two numbers, so that the ledger
+(`AudioLedger`) loops a voice inside them exactly as the mixer does, and the ledger's
+`Seek` on a looping voice past the end of the clip lands at the loop's end, as the
+mixer's does.
+
 A game that vendors its own copy of dr_mp3 meets this one at link time, because
 `SupersonicCore` now defines the plain C `drmp3_*` symbols. Linked as a static
 library (either order against the engine's), or as an object file placed before the
@@ -5001,27 +5052,35 @@ flag straight back. In Edit mode it does not even do that, because
 `AudioSystem::Update` only runs while playing: the red line vanishes on the
 click and returns on the next frame that simulates.
 
-Positioning is deliberately modest. The listener is a camera: its position and
-its right vector. Volume is inverse-distance — full inside `referenceDistance`,
-`referenceDistance / distance` beyond it, silent past `maxDistance` — which is
-better behaved near the listener than the `1/(1 + 0.1*d^2)` falloff it replaced.
-Pan is the dot product of the direction to the source with the listener's right
-vector, so turning the camera moves a sound between the speakers. A voice is
-started at volume zero and given its attenuated volume by `SetVoiceParameters`
-later in the same update, so nothing gets a frame at full volume before its
-distance is known.
+**Positioning (S10).** The listener (`AudioSystem::FindListener`) is the first active, primary `AudioListenerComponent` whose entity
+has a transform, read from its WORLD matrix AS IT IS AT THE CALL: audio runs before the frame's transform passes, so the resolved cache
+(`TransformSystem::GetWorldMatrix`) is the previous frame's, and the pose is composed from the local transforms of the entity and its
+ancestors instead (`currentWorldMatrix` in `AudioSystem.cpp`: the chain the pass composes, a cycle stopping where the pass stops it, a climb
+capped at 256; an unparented entity is exactly its `TransformComponent::position`, and only an entity with a `WorldTransformComponent`
+and no `TransformComponent` still reads the cache): position is column 3, right is the normalised column 0, forward is minus the normalised column 2, and a
+zero-length axis is the default axis, so a listener of scale 3 or scale 0 pans like one of scale 1 and makes no NaN. With no listener
+it is the primary camera (`FindPrimaryCamera`, which falls back to the first active camera; before S10 it was the first camera in
+pool order whether or not it was primary), with the camera's own position and right axis, and with neither the origin looking
+down -Z. `AudioListenerComponent::space` is `Spatial3D`, or `PlaneXY` / `PlaneXZ` for a 2D game: the depth axis is dropped from the
+distance and the listener's right axis is projected onto the plane (an axis across the plane is the default axis), so a camera ten
+units in front of a sprite plane hears a sprite at its own x and y at full volume.
 
-Two things are reserved rather than done: the listener's forward vector is read
-and then discarded, the code marking it reserved for cone attenuation and
-Doppler, and delta time is accepted by `Update` and discarded too, which is the
-other half of what a Doppler term would need. Three more are simply not wired
-up. The listener is whichever camera the view yields first — pool order, not
-the `isPrimary` flag that `FindPrimaryCamera` exists to honour.
-`AudioListenerComponent` is serialised and round-tripped and read by nothing:
-no panel adds it and no system consults it. And source positions come from
-`TransformComponent`, which is local to the parent, so a source attached to a
-moving vehicle attenuates and pans from its offset rather than from where it
-actually is.
+`AudioSystem::ComputeSpatial(listener, sourcePosition, blend, rolloff, factor, reference, max)` is pure (no registry, no engine; the
+voice a positional one-shot will own can call it too) and returns `{gain, pan}`. The attenuation is `Inverse` `ref / (ref + factor *
+(d - ref))` (the old `ref / d` at factor 1), `Linear` `1 - factor * (d - ref) / (max - ref)`, `Logarithmic` `1 - ln(1 + factor * (d -
+ref) / ref) / ln(max / ref)`, or `None`; all are 1 inside the reference distance, and ALL have a tail band: from `fadeStart =
+max(ref, 0.9 * max)` the gain is also multiplied by `(max - d) / (max - fadeStart)`, so it is continuous there and exactly 0 at
+`maxDistance` (the old curve was still 0.0375 a hair inside it and then 0, a click as a source walked out of range). `spatialBlend`
+mixes the source's own volume with the attenuated one, `gain = 1 - blend + blend * attenuation`, and scales the pan, so 0 is a sound
+heard the same everywhere (music, a UI click) and 1 is fully positional (the default, and what every scene authored before the field
+existed is). The pan is the direction to the source dotted with the listener's right axis, as before. A source whose position is not
+a number is silent, never a NaN handed to a voice. A source's position is its WORLD position as it is now (above), so one parented to a moving vehicle is
+heard where it is, not at its offset, and a pooled one-shot that is placed and switched on in one frame starts at the volume and pan of
+where it was placed, not of where it was parked. A range that ends before its reference distance (`maxDistance` above 0 and not above
+`referenceDistance`) reads the reference as 0.9 of the maximum, so the falloff is inside the range and 0 at its end (it used to step
+from full volume to 0), and no gain or pan is ever a NaN, for any mix of infinities and NaNs in the range, the factor or the distance. The volume is the source's own times that gain, and it is the first volume and pan the voice is
+STARTED with; later updates ramp it (the voice core). Still reserved, not done: the forward axis is in the pose and nothing reads it
+(cone attenuation, Doppler, occlusion and reverb zones are not in S10), and `deltaTime` feeds only the headless pump and the retry timer.
 
 Voice lifetime is tied to the entity, not to the sound. `AudioSystem::Attach`
 stores the `AudioEngine*` in the registry context and connects
@@ -5041,17 +5100,120 @@ platform header in it, which is also what makes it testable without an audio
 device. A voice is little more than a pointer to a clip, a fractional cursor
 and a step — pitch and sample-rate conversion are the same operation, and a
 fractional cursor is what stops every pitch being quantised to a ratio the
-source rate happens to allow. Its semantics match the XAudio2 path on purpose:
+source rate happens to allow. Its semantics match the per-voice XAudio2 path the Windows backend had until S10, on purpose:
 volume clamped to [0, 1], pitch as a frequency ratio clamped to [0.5, 2],
 constant-power pan. Clamping happens after summing rather than per voice, so
 two half-volume sounds can still add up to full scale. The ALSA backend's
 thread is not a job-system user: it is a `std::thread` paced by
 `snd_pcm_writei` blocking until the device has room, and it recovers from
 underruns but exits on an error `snd_pcm_recover` cannot fix, because spinning
-on a dead device would peg a core forever. It is the only audio code the engine
-runs off the game thread, and the mixer's mutex is what makes that safe; the
-XAudio2 path holds no lock of its own, because every engine call into it
-arrives on the game thread.
+on a dead device would peg a core forever. It, and the Windows feeder thread that
+pulls from it the same way, are the only audio code the engine runs off the game thread
+(AAudio's and CoreAudio's callbacks are the other two), and the mixer's mutex is what makes that safe.
+
+**The voice core (S10).** Voices live in a vector in id order (ids only increase, so the float sum of the voices that are there is the
+same whichever voices came and went in between; it is the order the survivors were ADDED in that the sum follows). A parameter change does not step: volume and the two side gains of the pan move linearly to
+their new value over `AudioMixer::kRampFrames` = 128 OUTPUT frames, counted from the first frame rendered after the change and
+indexed by the frame and never by the block, so the output is the same bits whether a backend asks for 512 frames at once or in seven
+odd calls (the one exception is the cap's return of a held loop, which is given its slot at the end of a block, below); a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
+mixer that has rendered nothing, for a group) takes its first value at once. Sixteen linear group gains (`AudioGroups`: Master,
+Music, Sfx, Ui, Voice, Ambient, ten more named by `DefineGroup`) ramp the same way; a voice is heard at its volume times its
+group's gain times Master's, and with every gain 1.0 and nothing ramping a single voice is the old arithmetic operation for
+operation (`-ffp-contract=off` is what makes that a claim about bits). A one-shot is marked finished in the block that renders its
+last frame, so a clip of N frames at step 1.0 is over after exactly N. A voice whose gain is exactly zero with nothing ramping is
+virtual for that block: not sampled, but its cursor advances every frame by the same step and the same wrap-or-finish test, so it is
+where an audible twin is. What `Add` fixed can be edited while the voice plays (`AudioMixer::SetVoiceMode`, which `AudioSystem::Update`
+calls every frame for a live component source through `AudioEngine::SetVoiceMode`, so an Inspector edit of Looping, Group or Priority
+reaches the voice that is playing): loop and priority apply at once, and a group change is a `kRampFrames` crossfade from the old
+group's gain to the new one's, at once for a voice that has not been heard. None of it is in the state hash or the replay: audio is presentation, and the headless engine is what
+makes every one of these a counted check.
+
+**The voice cap (S10).** At most `MaxVoices()` (64 by default, 1 to 256) voices are AUDIBLE, and no more than 256 exist, silent ones
+counted (a finished one-shot waiting for its reap is not a voice for the ceiling). "Audible" is not finished, not held by the
+cap, and a gain (volume times group times Master, as targets) above zero: a voice that is silent when added needs no slot, and
+one made audible later is not taken from, so the audible count can pass the cap for a while, on purpose (no rebalancing, so no
+thrash). A newcomer that finds the cap full competes with the LOWEST-RANKED audible voice (lowest priority, then quietest,
+then oldest): it takes the place only if that voice has a lower priority, or an equal one at a loudness not greater than its
+own; otherwise it is the one left out. A one-shot that loses is removed (a victim fades out over `kRampFrames` frames, under
+its replacement, and is invisible to every call from the moment it is taken) or refused (`kInvalidVoice`, status `Refused`);
+a LOOP never dies of it - it fades to silence and becomes a virtual voice that steps through its clip frame by frame like any
+silent voice, `AudioPlayStatus::Virtualised` for a newcomer - and comes back, best rank first, at the end of the block in which
+a slot frees (a finished one-shot, a `Remove`, a larger cap, a group taken to zero, a held voice whose own gain came back from
+zero). The decisions are made when a voice is added and at block boundaries, so they depend on the calls made and the blocks
+rendered and on nothing else (the mixer reads no clock): with a loop held, WHICH FRAME it starts coming back at is the block's, so the
+one thing that depends on how a run is split into blocks is a held loop's return (`test_mixer` pins it, and pins that nothing else does).
+On a tie the oldest voice is the one taken from and, among held loops, the best-ranked and then the oldest is the one that comes back. `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
+four-argument `Play` is priority 128, 192 for a loop. `AudioSystem::Update` reads the status: a refused looping source retries
+after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`. `GetStats()` says what the cap
+did: `voices` (not finished, not fading), `virtualVoices`, `peakVoices`, `stolen`, `refused`, `virtualised`, and `fading`, the stolen one-shots still in the mixer
+(out of reach of every other call, so this is the one place a stolen voice that was never swept out can be seen: it is 0 a block after the fade ends, and a
+number that does not fall back is a leak).
+
+**The audio ledger and the two clocks (S11).** The rule: NOTHING FROM THE AUDIO DEVICE MAY REACH A SIMULATION RESULT. A device pulls its
+blocks when it likes, so "is that voice still playing" read from `AudioEngine::IsVoicePlaying`, a voice id, a position or a polled event is
+a fact about the machine, and a tick that branches on it is a replay that stops reproducing on the machine with another sound card, another
+buffer size, or none (the third place this engine has put an input channel on the tick: the input versions 11 to 13 were the first two). Frame-side
+code - `AudioSystem::Update`, a layer's `OnUpdate`, the editor - may read all of it. Code that runs IN A TICK (a script through the ABI's audio
+block, a layer's `OnFixedUpdate`) goes through `AudioLedger` (`core/AudioLedger.hpp`), which lives in `registry.ctx()`, is made by `AudioLedger::For`
+on the first command and never at start-up, and answers from the tick clock and a clip's length:
+
+- A handle (`AudioHandle`, 0 is none) is a plain counter from 1; `Play`, `PlayAt` (a world position: heard from there each frame by the
+  listener, as a footstep is, with no entity made and so nothing for the hash's entity walk to see), `Stop` (with a fade), `SetVolume` (over a time),
+  `SetPitch`, `Pause`, `Seek` and `SetGroupVolume` change an entry; `IsPlaying` and `WasFinished` read it. `WasFinished` is a one-tick EDGE (true from
+  the tick that finished the entry until the next ledger tick, which retires it), like `wasPressed` since input version 11. A handle that is 0, unknown,
+  already retired or finished is inert, and a call repeated every tick (the same pause, the same fade target) changes nothing.
+- `AudioLedger::Tick`, once per tick at the tick's `commands` step, after the layers and the scripts and before the next tick reads anything, advances
+  every entry in DOUBLE arithmetic with no libm: `elapsed += clipRate * pitch * dt` for an unpaused entry past its start delay, a loop wraps by
+  bounded repeated subtraction (never `fmod`), pitch is clamped to [0.5, 2] with a NaN read as 1 exactly as the mixer does (the constants are the
+  mixer's, public), a fade moves the volume a tick at a time and lands exactly on its target, and an entry is finished in the tick its elapsed
+  frames reach the clip's length, or its stop-fade has run out, or it was stopped with no fade. So a command issued in tick T is first advanced at the end
+  of T, and a sound that ends is visible to scripts in T+1. The `dt` is the one the scripts are given, and a HELD tick (a world hold, `TimeControl`)
+  does not advance the ledger, as it does not run the scripts or advance the world's seconds. A registry with no ledger is one lookup.
+- The clip's length is not the engine's to say. `AudioClipInfo` (`core/AudioClipInfo.hpp`) is a process-wide, mutex-guarded cache of three numbers a
+  name (`frames`, `sampleRate`, `channels`), filled by `AudioEngine::AddClip` (TOLD: a clip a game made, which an unload or a reload of the engine's does not drop) and `LoadClip` (DECODED: dropped by `UnloadClip` and `AudioSystem::ReloadClip`, which look at the file again),
+  by a game's own `Remember`, and on a miss by decoding the file through `AudioClip::LoadForLength` - `AudioClip::Load`, the code playback uses, so the
+  length is the voice's by construction, **except that an MP3 is measured with dr_mp3 on every platform** (`AudioClip::LoadMp3Portable`): Windows plays
+  an MP3 through Media Foundation, whose clip is another length (528 samples fewer for a stream with no header, and a LAME header's Info frame played
+  as silence: 15600 frames against 13230 for the test fixture), and a ledger that measured what plays would answer differently there, so a recording made
+  on Linux would diverge on Windows at the first checkpoint after the play. On Windows the voice of an MP3 therefore ends a decoder delay (or the length of an
+  Info frame) away from the tick the ledger finishes it in: the two clocks, by design, until Windows also decodes with dr_mp3 (card step 8, not landed).
+  `AudioEngine::LoadClip` tells the service the length it decoded only where it is what would be measured (`AudioClip::LoadMatchesLoadForLength`). A file that
+  cannot be decoded is defined as ZERO frames, and the failure is cached (and said, once per name, in a warning that names the file and why): the entry is finished in the tick it starts,
+  a handle was still minted, and the answer is the same on every run of a machine whose file is as it was (`Forget` makes the next ask look at the file again).
+  `AudioLedger::Warm(path)` pays for a first decode at a scene load and not in a tick; it cannot change an answer.
+- THE HASH. `StateHash::Compute` folds the ledger in a guarded block of its own, after the random service and before the registered contributors, only while
+  `Active()` (a command has been issued since the last reset, or a group volume is off its default). It is NOT a registered contributor: a contributor
+  moves every hash because the total and the count are mixed whenever the list is non-empty, so one registered at start-up would have moved tick zero of
+  every recording of every game. It folds the handle counter, every entry's whole logical state (summed per entry, so no order is state) and the group
+  volumes; everything in it was written by a tick, so a replay that issued a different `SetPitch`, `Seek` or fade differs before the sound ends. Never in
+  it: engine voice ids, mixer cursors, events, the device. A registry that never played through the ledger hashes exactly as before, which is why no
+  `kCanonical`, replay checkpoint or corpus line moved. **A new readable value on the ledger must also be folded**: `FoldInto` is where. A field added to `AudioLedger::Entry` breaks the build
+  (a `static_assert` on `sizeof(Entry)` beside `FoldInto`, on the 64-bit targets; it names what to do), and the two every-field cases in `test_audiotransport` fail for a field they were
+  given and the fold does not see.
+- RESETS (the counter back to 1, the entries dropped, the engine's voices stopped AT ONCE when an engine is attached to the registry and by the next
+  `AudioSystem::Update` for one that was only handed to it, a group gain the ledger set given back to the gain the game had): `PlayMode::Play`, a scene load (`SceneSerializer`, which `PlayMode::Stop` and the startup scene go through, beside `RandomService::ResetStreams`),
+  `RecordingSession::SetUp` and `TimeTravelDebugger::RestoreFrame` (a rewind undoes ticks, and the entries were made by them). A ledger that does not exist is
+  not made by a reset. A loop a script forgot to stop does not outlive the scene.
+- THE ENGINE'S HALF is presentation, queued by the commands and drained once per frame by `AudioSystem::Update` (after the component pass, before the
+  reap): each command becomes the engine call of the same name, mapping a handle to the voice it made (a `FadeVoice`, a `StopVoiceWithFade`, a seek, a pause
+  and so on), a positional voice's gain and pan are `ComputeSpatial` with the defaults of an `AudioSourceComponent` each frame (its volume changes are
+  ramped sets and its fade-in is not heard as a fade, so the distance can move it), and a voice the device finished is forgotten. A play the engine refuses
+  (no device, no file, the voice cap) is still a sound the ledger says is playing. The queue is bounded (8192 commands, the rest counted and dropped from the
+  engine's half only, with one warning per session), the length service says once when it holds more than 4096 names (it keeps one for every path asked,
+  and never lets a name go but by `Forget`), and 256 live entries is the ledger's cap (one warning; `Play` then returns 0 until some end).
+
+**THE TWO CLOCKS.** The ledger is the truth for the simulation and the mixer is the truth for the ear. They agree to within a device buffer plus a decoder's
+latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a
+device that stalls. By design: nothing may be lip-synced to the ledger, and nothing in a tick may be read from the mixer.
+
+**The script block (ABI 14.9, a provisional number).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:
+`play`, `playAt`, `stop`, `setVolume`, `setPitch`, `pause`, `seek`, `isPlaying`, `wasFinished` and `setGroupVolume`, with the block's `opaque` the registry. It adds to the ledger's own rules only the
+translation of plain types (`ScriptEngine.cpp`, "The audio block"): a string is copied on entry and refused when null, empty or over 4096 bytes, a group that is none of the sixteen plays in Sfx, a
+position that is not finite is refused, a block with no world behind it is inert, and the calls that name a handle (and both reads) use the ledger the registry has and never make one - only `play`,
+`playAt` and `setGroupVolume` do, so a game that never plays carries none. A script keeps its handle in its per-entity state (`data->setState`), which a replay hashes and a hot reload keeps;
+`plugins/sample_scripts` `AudioDemoScript` is the example, and `test_audiotransport` runs a script that restarts a sound on `wasFinished` with no engine, with a headless one and with odd blocks and
+holds the hash after every tick equal. There is no audio event kind in the event queue: the edge of `wasFinished` is the answer a tick can use. The block gives a script no way to hear: nothing
+reads the mixer, a voice id or a position, by design.
 ---
 
 ## Validation layers

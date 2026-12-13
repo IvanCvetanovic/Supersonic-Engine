@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..7ed977d 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -308,7 +308,6 @@ bool parseDecimal(const std::string& text, std::size_t from, uint64_t& value) {
+     std::size_t i = from;
+     std::size_t last = text.size();
+     while (i < last && text[i] == ' ') ++i;
+-    while (last > i && text[last - 1] == ' ') --last;
+     if (i == last) return false;
+     uint64_t v = 0;
+     for (; i < last; ++i) {

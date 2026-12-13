@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..344f8ed 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1014,7 +1014,7 @@ void AudioEngine::SetSimulationPaused(bool paused) {
+     if (m_simulationPaused == paused) return;
+     m_simulationPaused = paused;
+     for (uint8_t group = 0; group < AudioGroups::kSlots; ++group) {
+-        if (m_groupFollowsSimulation[group]) applyGroupPause(group, 0.02f);
++        if (!m_groupFollowsSimulation[group]) applyGroupPause(group, 0.02f);
+     }
+ }
+ 

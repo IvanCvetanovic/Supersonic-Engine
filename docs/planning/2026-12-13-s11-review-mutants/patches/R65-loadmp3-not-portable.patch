@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index 7c52d4d..8cba699 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -453,7 +453,8 @@ bool AudioClip::LoadMp3(const std::string& path, AudioClip& out, std::string& er
+ #if !defined(_WIN32)
+     // dr_mp3 wherever Media Foundation is not. Windows keeps Media Foundation, below: it ships with the system, and what it decodes is
+     // what Windows games have always been given.
+-    return LoadMp3Portable(path, out, error);
++    (void)path; (void)out; (void)error;
++    return false;
+ #else
+     using Microsoft::WRL::ComPtr;
+ 

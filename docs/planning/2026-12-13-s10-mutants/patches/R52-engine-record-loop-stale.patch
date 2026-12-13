@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..8368a1f 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -930,7 +930,6 @@ void AudioEngine::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t
+     const uint8_t newGroup = group < AudioGroups::kSlots ? group : record.group;
+     if (record.loop == loop && record.group == newGroup && record.priority == priority) return;
+     m_mixer->SetVoiceMode(voice, loop, newGroup, priority);
+-    record.loop = loop;
+     record.group = newGroup;
+     record.priority = priority;
+ }

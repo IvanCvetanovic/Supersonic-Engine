@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 53ac825..af9a42e 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -578,7 +578,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         out << indent << "\"AudioListener\": { \"IsPrimary\": "
+              << (listener->isPrimary ? "true" : "false");
+         // S10: written only when it is not the default, so a listener that hears in 3D is the line it always was.
+-        if (listener->space != ListenerSpace::Spatial3D) out << ", \"Space\": \"" << listenerSpaceWord(listener->space) << "\"";
++        if (false) out << ", \"Space\": \"" << listenerSpaceWord(listener->space) << "\"";
+         out << " },\n";
+     }
+ 
