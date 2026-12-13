@@ -53,7 +53,10 @@ public:
     //  - `rolloff` gives the attenuation: Inverse ref / (ref + factor * (d - ref)), Linear 1 - factor * (d - ref) /
     //    (max - ref), Logarithmic 1 - ln(1 + factor * (d - ref) / ref) / ln(max / ref), None 1; 1 inside the reference
     //    distance for all of them, and from fadeStart = max(ref, 0.9 * max) the gain is also multiplied by
-    //    (max - d) / (max - fadeStart), so it is exactly 0 at maxDistance and continuous everywhere;
+    //    (max - d) / (max - fadeStart), so it is exactly 0 at maxDistance and continuous everywhere. A maxDistance that is
+    //    above 0 and not above the reference distance is where the sound ends, so the reference is read as 0.9 of it (full
+    //    volume, then the fall, inside the range; a maximum of 0 or NaN is silence beyond the reference, as it always was),
+    //    and a curve that is not a number (an infinite factor over an infinite range) is silence, never a NaN;
     //  - `spatialBlend` (0 to 1) mixes the source's own volume with the attenuated one: gain = 1 - blend + blend * attenuation,
     //    and the pan is scaled by it, so 0 is a sound that is the same wherever it is and 1 is fully positional;
     //  - the pan is the direction to the source dotted with the listener's right axis, 0 when the source is on the listener;

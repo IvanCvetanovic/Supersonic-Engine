@@ -1038,6 +1038,74 @@ static void testAttenuationIsContinuousAtMaxDistance() {
     CHECK_MSG(finite, "no position or range makes a NaN or an infinite gain");
 }
 
+// A maximum distance at or below the reference distance, and numbers that are not numbers (S10 review). The Inspector lets
+// Reference Distance go to 100 and Max Distance down to 1 on their own, and a scene file can hold 1e999, which parses to an
+// infinity. The model promised a gain that is exactly 0 at maxDistance and continuous everywhere, and held neither: with the
+// reference past the maximum it was full volume out to the reference and then 0 (the click the tail band exists to remove),
+// and a linear or logarithmic model with an infinite factor and an infinite maximum divided infinity by infinity.
+static void testARangeThatEndsBeforeItsReferenceFallsInsideItsMaximumAndNothingIsNotANumber() {
+    const AudioListenerPose listener;
+    const AudioRolloff models[] = {AudioRolloff::Inverse, AudioRolloff::Linear, AudioRolloff::Logarithmic, AudioRolloff::None};
+    const char* const names[] = {"inverse", "linear", "logarithmic", "none"};
+    const auto gainAt = [&](AudioRolloff model, float d, float reference, float maximum, float factor = 1.0f, float blend = 1.0f) {
+        return AudioSystem::ComputeSpatial(listener, glm::vec3(d, 0.0f, 0.0f), blend, model, factor, reference, maximum).gain;
+    };
+
+    // (a) maxDistance is where the sound is silent: a reference at or past it is read as 0.9 of it, so the fall is inside the
+    // range the author gave, continuous, and exactly 0 at the maximum. (Reference 50 and 10 are what the sliders allow.)
+    for (int m = 0; m < 4; ++m) {
+        for (const float reference : {50.0f, 10.0f}) {
+            const std::string name = std::string(names[m]) + " with reference " + std::to_string(static_cast<int>(reference)) + " and maximum 10";
+            CHECK_MSG(gainAt(models[m], 0.0f, reference, 10.0f) == 1.0f && gainAt(models[m], 8.9f, reference, 10.0f) == 1.0f,
+                      name + ": full volume inside 0.9 of the maximum");
+            CHECK_MSG(gainAt(models[m], 10.0f, reference, 10.0f) == 0.0f && gainAt(models[m], 30.0f, reference, 10.0f) == 0.0f,
+                      name + ": exactly silent at the maximum and past it, not loud out to the reference");
+            float worst = 0.0f;
+            float previous = gainAt(models[m], 0.0f, reference, 10.0f);
+            bool nonIncreasing = true;
+            for (int step = 1; step <= 1500; ++step) {
+                const float g = gainAt(models[m], static_cast<float>(step) * 0.01f, reference, 10.0f);
+                worst = std::max(worst, std::abs(g - previous));
+                nonIncreasing = nonIncreasing && g <= previous + 1e-6f;
+                previous = g;
+            }
+            CHECK_MSG(worst < 0.05f && nonIncreasing, name + ": no step anywhere (largest " + std::to_string(worst) + ") and never louder farther away");
+        }
+    }
+    // The band halfway: the None model is 1 before it, so its half way is exactly one half of the way from 0.9 to 1 of the maximum.
+    CHECK_MSG(std::abs(gainAt(AudioRolloff::None, 9.5f, 50.0f, 10.0f) - 0.5f) < 1e-5f, "the last tenth is the straight line to 0 at the maximum");
+    // A maximum that is NOT above anything (0, as an unset one reads) is still silence beyond the reference distance: that case has
+    // no range to fall in.
+    CHECK_MSG(gainAt(AudioRolloff::Inverse, 1.0f, 1.5f, 0.0f) == 1.0f && gainAt(AudioRolloff::Inverse, 2.0f, 1.5f, 0.0f) == 0.0f,
+              "a maximum of 0 is silence beyond the reference distance, as before");
+    // And a source whose range is as it always was (the reference well inside the maximum) is exactly what it was.
+    CHECK_MSG(std::abs(gainAt(AudioRolloff::Inverse, 30.0f, 1.5f, 40.0f) - 0.05f) < 1e-6f, "an ordinary range is untouched: 1.5 / 30");
+
+    // (b) No combination of zero, one, infinity and NaN in the range, the factor, the distance or the blend gives a gain or a pan
+    // that is not a number between its bounds.
+    const float nan = std::nanf("");
+    const float inf = std::numeric_limits<float>::infinity();
+    const float odd[] = {0.0f, 1.0f, 7.0f, 1e30f, inf, -inf, nan, -3.0f};
+    bool allNumbers = true;
+    std::string firstBad;
+    for (int m = 0; m < 4; ++m) {
+        for (const float reference : odd) for (const float maximum : odd) for (const float factor : odd) for (const float d : odd) {
+            const AudioSpatialResult r = AudioSystem::ComputeSpatial(listener, glm::vec3(d, 0.0f, 0.0f), 0.5f, models[m], factor, reference, maximum);
+            const bool ok = std::isfinite(r.gain) && r.gain >= 0.0f && r.gain <= 1.0f && std::isfinite(r.pan) && std::abs(r.pan) <= 1.0f;
+            if (!ok && allNumbers) {
+                allNumbers = false;
+                firstBad = std::string(names[m]) + " ref " + std::to_string(reference) + " max " + std::to_string(maximum) + " factor " +
+                           std::to_string(factor) + " d " + std::to_string(d) + " -> gain " + std::to_string(r.gain);
+            }
+        }
+    }
+    CHECK_MSG(allNumbers, "every model, with every mix of zero, one, seven, 1e30, both infinities, NaN and a negative number for the range, the factor and the distance, "
+                          "gives a gain in [0, 1] and a pan in [-1, 1]; first bad: " + firstBad);
+    // An infinite factor is no distance at all: silent past the reference, and the blend still lets the source's own volume through.
+    CHECK_MSG(gainAt(AudioRolloff::Linear, 5.0f, 1.5f, inf, inf) == 0.0f && std::abs(gainAt(AudioRolloff::Logarithmic, 5.0f, 1.5f, inf, inf, 0.5f) - 0.5f) < 1e-6f,
+              "an infinite factor with an infinite maximum is silence past the reference (not a NaN), and at blend 0.5 the unattenuated half is left");
+}
+
 static void testPlanarListenerIgnoresDepth() {
     // A 2D game: the sprites are at z = 0 and the camera, with its listener, is 10 in front of them.
     auto planar = [](ListenerSpace space, glm::vec3 listenerAt, float yaw, glm::vec3 sourceAt) {
@@ -1380,6 +1448,7 @@ static void runTests() {
     testPosesFallBackToTheLocalTransformAndAreNormalised();
     testSpatialBlendZeroIsUnattenuatedAndCentred();
     testAttenuationIsContinuousAtMaxDistance();
+    testARangeThatEndsBeforeItsReferenceFallsInsideItsMaximumAndNothingIsNotANumber();
     testPlanarListenerIgnoresDepth();
     testAListenersPoseIsItsWorldPositionAndNormalisedAxes();
     testTheModelsEdgesAreDefinedNumbers();
@@ -1395,4 +1464,4 @@ static void runTests() {
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }
 
-TEST_MAIN("test_audiospatial", 242)
+TEST_MAIN("test_audiospatial", 271)

@@ -176,9 +176,15 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
     const float distance = glm::length(toSource);
     if (!std::isfinite(distance)) return silent;
 
-    const float reference = std::max(numberOr(referenceDistance, 0.0f), 1e-4f);
+    float reference = std::max(numberOr(referenceDistance, 0.0f), 1e-4f);
     const float maximum = numberOr(maxDistance, 0.0f);
     const float factor = std::max(numberOr(rolloffFactor, 1.0f), 0.0f);
+    // maxDistance is where the sound is silent. The Inspector lets the reference distance go past it (the two sliders are
+    // independent), which left full volume out to the reference and then a step to 0: the click the tail band is there to
+    // remove, and a source heard beyond its own maximum. A reference at or past a maximum that exists is read as 0.9 of it, so
+    // the fall happens inside the range the author gave. (A maximum of 0, or a NaN, has no range at all: silence beyond the
+    // reference distance, as it always was.)
+    if (maximum > 0.0f && reference >= maximum) reference = 0.9f * maximum;
 
     // What each model says at this distance, between the reference distance (full volume) and maxDistance (silent).
     float attenuation = 1.0f;
@@ -205,7 +211,9 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
             // later) every model also falls on a straight line to 0 at maxDistance.
             const float fadeStart = std::max(reference, 0.9f * maximum);
             if (distance > fadeStart) attenuation *= (maximum - distance) / (maximum - fadeStart);
-            attenuation = std::clamp(attenuation, 0.0f, 1.0f);
+            // An infinite factor and an infinite maximum divide infinity by infinity; the std::clamp of a NaN is a NaN. A
+            // curve that is not a number is a sound that has fallen away entirely, never a NaN handed to a voice.
+            attenuation = std::isfinite(attenuation) ? std::clamp(attenuation, 0.0f, 1.0f) : 0.0f;
         }
     }
 
