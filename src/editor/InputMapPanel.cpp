@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "core/AssetWatcher.hpp"
 #include "core/InputNames.hpp"
@@ -19,6 +21,16 @@ void InputMapPanel::reset() {
 }
 
 bool InputMapPanel::Open(const std::string& path, std::string& error) {
+    // Edits that were not saved are the person's, and neither a toggle of the window nor a click on another file may lose them: the
+    // file the copy is of is shown again as it is, and another file waits until the copy is saved or reverted.
+    if (m_dirty && !m_path.empty()) {
+        if (path == m_path) {
+            m_open = true;
+            return true;
+        }
+        error = m_path + " has unsaved edits: save or revert them before opening " + path + ".";
+        return false;
+    }
     InputMap loaded;
     if (!InputMap::Load(path, loaded, error)) return false;
     reset();
@@ -48,7 +60,7 @@ bool InputMapPanel::Save(std::string& error) {
 
 bool InputMapPanel::ApplyToRunning(std::string& error) {
     if (!Input::ApplyMap(m_working)) {
-        error = "the bindings cannot change while a replay is running";
+        error = "the bindings cannot change inside a replayed tick (a frame between ticks of a replay may apply them: a replayed tick reads the names its recording holds)";
         return false;
     }
     return true;
@@ -67,6 +79,7 @@ void InputMapPanel::OnFileChanged(const std::string& path) {
         m_changedOnDisk = true;
         return;
     }
+    CancelListen();
     m_working = reloaded;
     m_changedOnDisk = false;
 }
@@ -82,6 +95,14 @@ bool InputMapPanel::Reload(std::string& error) {
 }
 
 void InputMapPanel::Listen(bool isAxis, std::size_t bindingIndex, int sourceIndex, SourcePart part) {
+    // A binding or a source that is not there is nothing to listen for.
+    const std::vector<InputBinding>& list = isAxis ? m_working.axes : m_working.actions;
+    if (bindingIndex >= list.size() || sourceIndex < -1 || (sourceIndex >= 0 && static_cast<std::size_t>(sourceIndex) >= list[bindingIndex].sources.size())) {
+        CancelListen();
+        return;
+    }
+    m_listenName = list[bindingIndex].name;
+    m_listenWas = sourceIndex >= 0 ? list[bindingIndex].sources[static_cast<std::size_t>(sourceIndex)] : InputSource{};
     ListenFilter filter;
     // An action takes all four; an axis takes keys by the side, pad buttons by the side, and pad axes.
     filter.mouseButtons = !isAxis;
@@ -98,11 +119,62 @@ void InputMapPanel::CancelListen() {
     m_listening = false;
 }
 
-std::string InputMapPanel::Pump() {
+bool InputMapPanel::RemoveBinding(bool isAxis, std::size_t index) {
+    std::vector<InputBinding>& list = isAxis ? m_working.axes : m_working.actions;
+    if (index >= list.size()) return false;
+    CancelListen();
+    list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
+    m_dirty = true;
+    return true;
+}
+
+bool InputMapPanel::RemoveSource(bool isAxis, std::size_t bindingIndex, std::size_t sourceIndex) {
+    std::vector<InputBinding>& list = isAxis ? m_working.axes : m_working.actions;
+    if (bindingIndex >= list.size() || sourceIndex >= list[bindingIndex].sources.size()) return false;
+    CancelListen();
+    std::vector<InputSource>& sources = list[bindingIndex].sources;
+    sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(sourceIndex));
+    m_dirty = true;
+    return true;
+}
+
+bool InputMapPanel::AddBinding(bool isAxis, const std::string& name, std::string& why) {
+    std::vector<InputBinding>& list = isAxis ? m_working.axes : m_working.actions;
+    const bool taken = std::any_of(list.begin(), list.end(), [&](const InputBinding& b) { return b.name == name; });
+    if (name.empty()) why = "Name the new binding first.";
+    else if (taken) why = "There is already a binding called " + name + ".";
+    else if (name.size() > InputMap::kMaxNameLength) why = "A name can be at most " + std::to_string(InputMap::kMaxNameLength) + " characters.";
+    else if (list.size() >= InputMap::kMaxBindings) why = "A map can hold at most " + std::to_string(InputMap::kMaxBindings) + " bindings of a kind.";
+    else if (!InputMap::IsPlainName(name)) why = "A name cannot have a control character in it (a line break or the like).";
+    else {
+        CancelListen();
+        list.push_back(InputBinding{name, {}});
+        m_dirty = true;
+        return true;
+    }
+    return false;
+}
+
+std::string InputMapPanel::Pump(bool pointerOverPanel) {
     if (!m_listening) return {};
     InputSource heard;
     if (Input::PollListened(heard)) {
+        // A mouse button pressed with the pointer on this window is a click on one of its buttons (Cancel, Remove, Delete, another
+        // Rebind) and not the control that was wanted: the listen goes on, and a mouse button is pressed elsewhere (the viewport).
+        if (heard.kind == InputSource::Kind::MouseButton && pointerOverPanel) {
+            ListenFilter filter;
+            filter.mouseButtons = !m_listenAxis;
+            Input::BeginListening(filter);
+            return {};
+        }
         m_listening = false;
+        // The list the listen was armed on may have moved under it (an edit that did not go through this class): bind only to
+        // the binding and the source it was armed for.
+        const std::vector<InputBinding>& list = m_listenAxis ? m_working.axes : m_working.actions;
+        const bool same = m_listenBinding < list.size() && list[m_listenBinding].name == m_listenName &&
+                          (m_listenSource < 0 || (static_cast<std::size_t>(m_listenSource) < list[m_listenBinding].sources.size() &&
+                                                  list[m_listenBinding].sources[static_cast<std::size_t>(m_listenSource)] == m_listenWas));
+        if (!same) return "The list changed while listening for " + m_listenName + ", so nothing was bound.";
         std::string why;
         if (!AdoptListenedSource(m_working, m_listenAxis, m_listenBinding, m_listenSource, m_listenPart, heard, why)) return why;
         m_dirty = true;
@@ -219,7 +291,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
     };
 
     if (m_listening) {
-        const std::string why = Pump();
+        const std::string why = Pump(m_pointerOver);
         if (!why.empty()) fail(why);
     }
 
@@ -229,7 +301,10 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(std::max(0.0f, display.x - 600.0f), 190.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(560.0f, std::min(640.0f, std::max(240.0f, display.y - 220.0f))), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Input Map", &open)) {
+    const bool visible = ImGui::Begin("Input Map", &open);
+    // Whether the pointer is over this window (a collapsed one too: its title bar has buttons), for the next frame's Pump.
+    m_pointerOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (!visible) {
         ImGui::End();
         if (!open) Close();
         return status;
@@ -239,6 +314,11 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
     if (m_dirty) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "(unsaved)");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Revert")) {
+            std::string error;
+            if (!Reload(error)) fail(error);
+        }
     }
     if (m_changedOnDisk) {
         ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "The file changed on disk while this copy has unsaved edits.");
@@ -262,7 +342,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
     }
 
     if (m_listening) {
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "Press the control you want... (Esc cancels)");
+        ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "Press the control you want... (Esc cancels; a mouse button must be pressed outside this window)");
         ImGui::SameLine();
         if (ImGui::SmallButton("Cancel")) CancelListen();
     }
@@ -295,6 +375,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
         if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
         ImGui::PushID(pass);
         int removeBinding = -1;
+        std::pair<std::size_t, std::size_t> removeSourceAt{list.size(), 0};
         for (std::size_t b = 0; b < list.size(); ++b) {
             InputBinding& binding = list[b];
             ImGui::PushID(static_cast<int>(b));
@@ -330,10 +411,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
                     }
                     ImGui::PopID();
                 }
-                if (removeSource >= 0) {
-                    binding.sources.erase(binding.sources.begin() + removeSource);
-                    changed = true;
-                }
+                if (removeSource >= 0) removeSourceAt = {b, static_cast<std::size_t>(removeSource)};
                 // One button for both lists: what is heard decides the kind (on an axis a key or a pad button starts a pair with the
                 // positive side set, which Set - then completes; a pad axis is a stick or a trigger).
                 if (ImGui::SmallButton("Add source")) Listen(isAxis, b, -1, isAxis ? SourcePart::Positive : SourcePart::Whole);
@@ -341,25 +419,15 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
             }
             ImGui::PopID();
         }
-        if (removeBinding >= 0) {
-            list.erase(list.begin() + removeBinding);
-            changed = true;
-        }
+        if (removeSourceAt.first < list.size()) RemoveSource(isAxis, removeSourceAt.first, removeSourceAt.second);
+        if (removeBinding >= 0) RemoveBinding(isAxis, static_cast<std::size_t>(removeBinding));
         ImGui::SetNextItemWidth(160);
         ImGui::InputText(isAxis ? "##newaxis" : "##newaction", m_newName, sizeof m_newName);
         ImGui::SameLine();
         if (ImGui::SmallButton(isAxis ? "Add axis" : "Add action")) {
-            const std::string name = m_newName;
-            const bool taken = std::any_of(list.begin(), list.end(), [&](const InputBinding& b) { return b.name == name; });
-            if (name.empty()) fail("Name the new binding first.");
-            else if (taken) fail("There is already a binding called " + name + ".");
-            else if (name.size() > InputMap::kMaxNameLength) fail("A name can be at most " + std::to_string(InputMap::kMaxNameLength) + " characters.");
-            else if (list.size() >= InputMap::kMaxBindings) fail("A map can hold at most " + std::to_string(InputMap::kMaxBindings) + " bindings of a kind.");
-            else {
-                list.push_back(InputBinding{name, {}});
-                m_newName[0] = '\0';
-                changed = true;
-            }
+            std::string why;
+            if (AddBinding(isAxis, m_newName, why)) m_newName[0] = '\0';
+            else fail(why);
         }
         ImGui::PopID();
     }

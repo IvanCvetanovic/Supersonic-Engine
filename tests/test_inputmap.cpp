@@ -2005,8 +2005,8 @@ static void testThePanelKeepsItsOwnCopyUntilSaved() {
     CHECK(panel.ChangedOnDisk() && panel.Dirty());
     CHECK_MSG(panel.Save(error) && !panel.ChangedOnDisk() && !panel.Dirty(), "saving takes the note away");
 
-    // Close leaves nothing listening.
-    panel.Listen(false, 0, 0, SourcePart::Whole);
+    // Close leaves nothing listening. (Source -1 is "add one": the copy at this point may have no source to rebind, and a listen for one that is not there is not armed.)
+    panel.Listen(false, 0, -1, SourcePart::Whole);
     CHECK(panel.Listening() && Input::Listening());
     panel.Close();
     CHECK(!panel.IsOpen() && !panel.Listening() && !Input::Listening());
@@ -2089,15 +2089,20 @@ static void testOpeningAnotherFileLeavesNothingOfTheLastOne() {
     panel.MarkDirty();
     panel.Listen(false, 0, 0, SourcePart::Whole);
     CHECK(panel.Dirty() && panel.Listening() && Input::Listening());
+    // Unsaved edits are not replaced by another file (S12 review: Open used to discard them): it waits until they are saved, and nothing moves meanwhile.
+    CHECK_MSG(!panel.Open(second, error) && panel.Path() == first && panel.Dirty() && panel.Listening() && Input::Listening(), "a refused Open leaves the copy and its listen as they were");
+    CHECK_MSG(panel.Save(error), error);
     CHECK_MSG(panel.Open(second, error), error);
     CHECK_MSG(panel.Working() == two && panel.Path() == second, "the second file is what the panel holds");
-    CHECK_MSG(!panel.Dirty(), "the first file's unsaved edits are not the second file's");
+    CHECK_MSG(!panel.Dirty(), "the first file's edits were saved, and are not the second file's");
     CHECK_MSG(!panel.Listening() && !Input::Listening(), "and its listen is not armed over it");
-    // And a note that the first file changed on disk is not one about the second.
-    panel.Working().actions.push_back({"Mine", {}});
-    panel.MarkDirty();
+    // And a note that the file changed on disk is not one about the next file: a clean copy whose file was left half written keeps the copy and says so.
+    {
+        std::ofstream broken(second, std::ios::binary);
+        broken << "{ \"Version\": ";
+    }
     panel.OnFileChanged(second);
-    CHECK(panel.ChangedOnDisk());
+    CHECK(panel.ChangedOnDisk() && !panel.Dirty());
     CHECK(panel.Open(first, error));
     CHECK_MSG(!panel.ChangedOnDisk() && !panel.Dirty(), "a fresh session starts with no note");
     panel.Close();
@@ -2179,6 +2184,243 @@ static void testAListenFromThePanelRebindsTheSourceItWasAskedFor() {
     reset();
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
+}
+
+static InputSource mouseSource(int button) { return InputSource{InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f}; }
+
+static std::string panelFile(const char* folderName, InputMap& map) {
+    const std::filesystem::path folder = scratchFolder(folderName);
+    const std::string path = (folder / "pad.inputmap").string();
+    std::string error;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+    CHECK(InputMap::Save(map, path, error));
+    return path;
+}
+
+static void testAMouseClickOverThePanelIsNotTheControlThatWasWanted() {
+    InputMap map;
+    const std::string path = panelFile("panelclick", map);
+    std::string error;
+    InputMapPanel panel;
+    CHECK(panel.Open(path, error));
+
+    // An action listens for a mouse button, and the buttons that end a listen (Cancel, Remove, Delete) are clicked with one: a click on the
+    // panel's own window is the click on a button, and is not heard as the answer.
+    reset();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    RawInputState click{};
+    click.mouseButtons[MouseButton::Left] = true;
+    frame(click);
+    CHECK_MSG(panel.Pump(true).empty(), "a click over the panel says nothing");
+    CHECK_MSG(panel.Working() == map && !panel.Dirty(), "and binds nothing");
+    CHECK_MSG(panel.Listening() && Input::Listening(), "the listen is still waiting for the control");
+    frame(RawInputState{});
+    CHECK(panel.Pump(true).empty() && panel.Listening());
+    frame(click);
+    CHECK_MSG(panel.Pump(true).empty() && panel.Working() == map && panel.Listening(), "the second click over the panel is no answer either");
+
+    // A key is an answer wherever the pointer is.
+    frame(RawInputState{});
+    frame(withKey(Key::J));
+    CHECK(panel.Pump(true).empty());
+    CHECK_MSG(!panel.Listening() && panel.Dirty() && panel.Working().actions[0].sources[0] == keySource(Key::J), "a key is heard with the pointer over the panel");
+
+    // A mouse button pressed anywhere else (the viewport, over the panel's window not) is the answer.
+    reset();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    frame(click);
+    CHECK(panel.Pump(false).empty());
+    CHECK_MSG(!panel.Listening() && panel.Working().actions[0].sources[0] == mouseSource(MouseButton::Left), "a click away from the panel is bound");
+
+    // Cancel (the model's half of the button) is what a click on it does.
+    reset();
+    const InputMap before = panel.Working();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    panel.CancelListen();
+    CHECK(!panel.Listening() && !Input::Listening() && panel.Working() == before);
+
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::path(path).parent_path(), ec);
+}
+
+static void testAListThatChangedUnderAListenBindsNothing() {
+    InputMap map;
+    const std::string path = panelFile("panelmoved", map);
+    std::string error;
+    InputMapPanel panel;
+    CHECK(panel.Open(path, error));
+
+    // Add source on Back (the second action), then the first action is deleted: index 1 is now "Empty", which must not take the key.
+    reset();
+    panel.Listen(false, 1, -1, SourcePart::Whole);
+    CHECK(panel.RemoveBinding(false, 0));
+    CHECK_MSG(!panel.Listening() && !Input::Listening(), "an edit of the list ends the listen: its indices mean something else now");
+    frame(withKey(Key::Q));
+    CHECK(panel.Pump().empty());
+    bool q = false;
+    for (const InputBinding& binding : panel.Working().actions) {
+        for (const InputSource& source : binding.sources) q = q || source == keySource(Key::Q);
+    }
+    CHECK_MSG(!q, "nothing took the key");
+
+    // Even when something else moves the list without the panel's edit functions (a caller that edits Working() and calls MarkDirty, as the
+    // panel's contract allows), the listen is checked against the binding it was armed for and the source it was to replace.
+    reset();
+    panel.Working() = map;
+    panel.Listen(false, 1, -1, SourcePart::Whole);   // Back
+    CHECK(panel.Listening());
+    panel.Working().actions.erase(panel.Working().actions.begin());
+    panel.MarkDirty();
+    frame(withKey(Key::R));
+    const std::string why = panel.Pump();
+    CHECK_MSG(!why.empty() && contains(why, "changed"), "the list changed while listening, and the panel says so: " + why);
+    CHECK_MSG(!panel.Listening() && panel.Working().actions[1].name == "Empty" && panel.Working().actions[1].sources.empty(),
+              "the binding at the old index (Empty) is untouched");
+
+    reset();
+    panel.Working() = map;
+    panel.Listen(false, 0, 1, SourcePart::Whole);   // Jump's second source, a pad button
+    panel.Working().actions[0].sources.erase(panel.Working().actions[0].sources.begin());   // the first goes: index 1 is the third source now
+    frame(withKey(Key::T));
+    const InputMap shifted = panel.Working();
+    const std::string why2 = panel.Pump();
+    CHECK_MSG(!why2.empty() && panel.Working() == shifted, "a source that moved is not replaced by what was heard: " + why2);
+
+    // A listen for a binding or a source that is not there is not armed.
+    reset();
+    panel.Working() = map;
+    panel.Listen(false, 99, -1, SourcePart::Whole);
+    CHECK(!panel.Listening() && !Input::Listening());
+    panel.Listen(false, 0, 99, SourcePart::Whole);
+    CHECK(!panel.Listening() && !Input::Listening());
+
+    // The file reloading under a listen (a clean copy follows the file) ends it too.
+    reset();
+    CHECK(panel.Reload(error));   // clean again: the copy is the file's
+    CHECK(panel.Working() == map && !panel.Dirty());
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    InputMap edited = map;
+    edited.actions.push_back({"FromDisk", {}});
+    CHECK(InputMap::Save(edited, path, error));
+    panel.OnFileChanged(path);
+    CHECK_MSG(panel.Working() == edited && !panel.Listening() && !Input::Listening(), "a reload ends the listen");
+
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::path(path).parent_path(), ec);
+}
+
+static void testTheEditsOfTheListsRefuseWhatWouldNotReadBack() {
+    InputMap map;
+    const std::string path = panelFile("paneledits", map);
+    std::string error;
+    InputMapPanel panel;
+    CHECK(panel.Open(path, error));
+
+    std::string why;
+    CHECK(!panel.AddBinding(false, "", why) && contains(why, "Name"));
+    why.clear();
+    CHECK(!panel.AddBinding(false, "Jump", why) && contains(why, "already"));
+    why.clear();
+    CHECK(!panel.AddBinding(false, std::string(InputMap::kMaxNameLength + 1, 'x'), why) && contains(why, "at most"));
+    why.clear();
+    CHECK_MSG(!panel.AddBinding(false, "Bad\nName", why) && contains(why, "control"), "a name with a line break is refused here, as the file refuses it: " + why);
+    CHECK_MSG(panel.Working() == map && !panel.Dirty(), "a refusal changes nothing");
+    why.clear();
+    CHECK(panel.AddBinding(false, "Fresh", why) && panel.Dirty() && panel.Working().actions.back().name == "Fresh");
+    CHECK_MSG(panel.AddBinding(true, "Jump", why), "an axis may share a name with an action: they are two lists");
+    for (std::size_t i = panel.Working().axes.size(); i < InputMap::kMaxBindings; ++i) {
+        CHECK(panel.AddBinding(true, "A" + std::to_string(i), why));
+    }
+    why.clear();
+    CHECK(!panel.AddBinding(true, "OneMore", why) && contains(why, "at most"));
+
+    // Removing is by position, and only what is there.
+    CHECK(!panel.RemoveBinding(false, 9999) && !panel.RemoveSource(false, 9999, 0) && !panel.RemoveSource(false, 0, 9999));
+    const std::size_t sources = panel.Working().actions[0].sources.size();
+    CHECK(panel.RemoveSource(false, 0, 0) && panel.Working().actions[0].sources.size() == sources - 1);
+    const std::size_t actions = panel.Working().actions.size();
+    CHECK(panel.RemoveBinding(false, 0) && panel.Working().actions.size() == actions - 1 && panel.Working().actions[0].name == "Back");
+
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::path(path).parent_path(), ec);
+}
+
+static void testOpeningTheFileAgainKeepsTheEditsAndAnotherFileWaitsForThem() {
+    const std::filesystem::path folder = scratchFolder("panelreopen");
+    const std::string first = (folder / "first.inputmap").string();
+    const std::string second = (folder / "second.inputmap").string();
+    std::string error;
+    InputMap one;
+    CHECK(InputMap::Parse(kSampleMap, one, error));
+    InputMap two = one;
+    two.actions.push_back({"Second", {}});
+    CHECK(InputMap::Save(one, first, error));
+    CHECK(InputMap::Save(two, second, error));
+
+    InputMapPanel panel;
+    CHECK(panel.Open(first, error));
+    std::string why;
+    CHECK(panel.AddBinding(false, "Mine", why));
+    const InputMap edited = panel.Working();
+    panel.Close();
+    // Window > Input Map closes and opens the same file: the copy was the person's, and a toggle of the window is not a reason to lose it.
+    CHECK_MSG(panel.Open(first, error) && panel.IsOpen(), error);
+    CHECK_MSG(panel.Working() == edited && panel.Dirty(), "reopening the file the panel holds edits of keeps them");
+
+    // Another file does not replace unsaved edits: the refusal names both files.
+    error.clear();
+    CHECK_MSG(!panel.Open(second, error), "another file is refused while this copy has unsaved edits");
+    CHECK_MSG(contains(error, "first.inputmap") && contains(error, "second.inputmap") && contains(error, "unsaved"), "and says which: " + error);
+    CHECK_MSG(panel.Path() == first && panel.Working() == edited && panel.Dirty(), "the copy is as it was");
+
+    // Saved (or reverted), the other file opens.
+    CHECK(panel.Save(error));
+    CHECK_MSG(panel.Open(second, error) && panel.Path() == second && panel.Working() == two && !panel.Dirty(), error);
+    CHECK(panel.AddBinding(false, "Again", why));
+    CHECK_MSG(panel.Reload(error) && panel.Working() == two && !panel.Dirty(), "Revert (Reload) puts the file back");
+    CHECK(panel.Open(first, error));
+
+    // A file that cannot be read is an error and keeps what is open, as before.
+    CHECK(panel.AddBinding(false, "Kept", why));
+    const InputMap kept = panel.Working();
+    CHECK(!panel.Open((folder / "missing.inputmap").string(), error) && panel.Working() == kept);
+
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testApplyingFromThePanelIsRefusedOnlyInsideAReplayedTick() {
+    InputMap map;
+    const std::string path = panelFile("panelapply", map);
+    std::string error;
+    InputMapPanel panel;
+    CHECK(panel.Open(path, error));
+    reset();
+
+    // A frame-level call runs between ticks, and a replay's ticks read the names the recording holds, not these tables: applying a map
+    // between ticks of a replay changes nothing the replay answers from, and is allowed. Only a call inside a replayed tick is refused.
+    CHECK_MSG(panel.ApplyToRunning(error), error);
+    CHECK(Input::CurrentMap() == map);
+    Input::BeginReplayedTick(Input::TickInput{});
+    const InputMap during = Input::CurrentMap();
+    error.clear();
+    CHECK_MSG(!panel.ApplyToRunning(error) && contains(error, "replayed tick"), "inside a replayed tick, and the sentence says what it is: " + error);
+    CHECK(Input::CurrentMap() == during);
+    Input::EndReplayedTick();
+    CHECK_MSG(panel.ApplyToRunning(error), "and between ticks again, allowed");
+
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::path(path).parent_path(), ec);
 }
 
 namespace {
@@ -2331,6 +2573,38 @@ static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
     panel.OnImGuiRender(isError);
     ImGui::Render();
     CHECK(panel.Listening() && panel.Working() == before);
+
+    // The wiring of the pointer: with it over the panel's own window a mouse button that Input hears is a click on one of the panel's buttons (what
+    // the Cancel and Remove buttons are pressed with), so the listen goes on and binds nothing; with it elsewhere the same click is the answer.
+    {
+        const auto drawFrames = [&](int count) {
+            for (int i = 0; i < count; ++i) {
+                ImGui::NewFrame();
+                panel.OnImGuiRender(isError);
+                ImGui::Render();
+            }
+        };
+        ImGuiIO& io = ImGui::GetIO();
+        ImGui::SetWindowPos("Input Map", ImVec2(100.0f, 100.0f));
+        io.AddMousePosEvent(300.0f, 300.0f);
+        drawFrames(3);
+        reset();
+        panel.Listen(false, 0, 0, SourcePart::Whole);
+        RawInputState click{};
+        click.mouseButtons[MouseButton::Left] = true;
+        frame(click);
+        drawFrames(1);
+        CHECK_MSG(panel.PointerOver(), "the panel knows the pointer is over its window");
+        CHECK_MSG(panel.Listening() && panel.Working() == before, "a click with the pointer over the panel's window does not bind");
+        io.AddMousePosEvent(1100.0f, 50.0f);
+        drawFrames(3);
+        frame(RawInputState{});
+        drawFrames(1);   // the button let go is seen by the listen (what was held at arming is ignored until then)
+        CHECK_MSG(!panel.PointerOver() && panel.Listening(), "the pointer is away from the window now");
+        frame(click);
+        drawFrames(1);
+        CHECK_MSG(!panel.Listening() && panel.Working().actions[0].sources[0] == mouseSource(MouseButton::Left), "the same click away from it is the answer");
+    }
     panel.Close();
     ImGui::NewFrame();
     CHECK(panel.OnImGuiRender(isError).empty());
@@ -2380,6 +2654,11 @@ static void runTests() {
     testOpeningAnotherFileLeavesNothingOfTheLastOne();
     testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange();
     testAListenFromThePanelRebindsTheSourceItWasAskedFor();
+    testAMouseClickOverThePanelIsNotTheControlThatWasWanted();
+    testAListThatChangedUnderAListenBindsNothing();
+    testTheEditsOfTheListsRefuseWhatWouldNotReadBack();
+    testOpeningTheFileAgainKeepsTheEditsAndAnotherFileWaitsForThem();
+    testApplyingFromThePanelIsRefusedOnlyInsideAReplayedTick();
     testThePadMonitorReadsTheLiveSticksAndButtons();
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }

@@ -57,8 +57,16 @@ public:
     // sentence to show when what was heard did not suit.
     void Listen(bool isAxis, std::size_t bindingIndex, int sourceIndex, SourcePart part);
     bool Listening() const { return m_listening; }
-    std::string Pump();
+    // Whether the pointer was over the panel's window at its last frame (what a mouse button heard is judged by, one frame later).
+    bool PointerOver() const { return m_pointerOver; }
+    std::string Pump(bool pointerOverPanel = false);
     void CancelListen();
+
+    // The edits of the lists, which end a listen (its indices would point at something else) and mark the copy edited. False, with
+    // `why` for AddBinding, when nothing was done.
+    bool RemoveBinding(bool isAxis, std::size_t index);
+    bool RemoveSource(bool isAxis, std::size_t bindingIndex, std::size_t sourceIndex);
+    bool AddBinding(bool isAxis, const std::string& name, std::string& why);
 
     // The "Pads" section of the window (the live monitor) starts closed; a host that wants it in a picture, and a test, open it before the first frame
     // is drawn (ImGui keeps a header's state from then on).
@@ -83,6 +91,9 @@ private:
     std::size_t m_listenBinding{0};
     int m_listenSource{-1};
     SourcePart m_listenPart{SourcePart::Whole};
+    std::string m_listenName;      // the binding the listen was armed for, to notice a list that changed under it
+    InputSource m_listenWas;       // and the source it was asked to replace
+    bool m_pointerOver{false};     // the pointer was over this window at the last frame (from ImGui, for a mouse button heard)
 
     bool m_padsOpen{false};
 
