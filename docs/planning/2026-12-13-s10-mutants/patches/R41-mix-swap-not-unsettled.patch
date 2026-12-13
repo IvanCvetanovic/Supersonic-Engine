@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..0fb2ac8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -440,7 +440,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+     // zero: it is not sampled, but the cursor still moves as far as it would have, frame by frame.
+     const Ramp& master = m_groups[AudioGroups::Master];
+     const Ramp& own = m_groups[voice.group];
+-    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled();
++    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled());
+     const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
+     const bool silent = groupsSettled && voiceSettled &&
+                         (voice.cap.to == 0.0f || voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index e9c470c..ce6db6c 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -213,7 +213,7 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
+             if (distance > fadeStart) attenuation *= (maximum - distance) / (maximum - fadeStart);
+             // An infinite factor and an infinite maximum divide infinity by infinity; the std::clamp of a NaN is a NaN. A
+             // curve that is not a number is a sound that has fallen away entirely, never a NaN handed to a voice.
+-            attenuation = std::isfinite(attenuation) ? std::clamp(attenuation, 0.0f, 1.0f) : 0.0f;
++            attenuation = std::isfinite(attenuation) ? std::clamp(attenuation, 0.0f, 1.0f) : 1.0f;
+         }
+     }
+ 

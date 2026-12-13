@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..9c3cc00 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -960,7 +960,7 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayP
+     }
+     if (id != kInvalidVoice) {
+         // What the mixer made of the request: a group that is not one of the sixteen slots is Sfx (AudioMixer::Add).
+-        m_voicePaths.emplace(id, VoiceRecord{path, params.loop, params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx,
++        m_voicePaths.emplace(id, VoiceRecord{path, params.loop, AudioGroups::Sfx,
+                                              params.priority});
+     }
+     return id;

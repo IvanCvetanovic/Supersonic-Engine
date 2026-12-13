@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..57d7219 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1057,7 +1057,7 @@ const std::string& AudioEngine::PathOf(VoiceId voice) const {
+ std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string& path) {
+     std::vector<VoiceId> stopped;
+     for (const auto& [voice, record] : m_voicePaths) {
+-        if (record.path == path) stopped.push_back(voice);
++        if (record.path == path && false) stopped.push_back(voice);
+     }
+     // Collected first: Stop erases from the map being read.
+     for (const VoiceId voice : stopped) Stop(voice);

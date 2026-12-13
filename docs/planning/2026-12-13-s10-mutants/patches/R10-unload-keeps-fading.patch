@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 9453562..5d36115 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1075,7 +1075,6 @@ bool AudioEngine::UnloadClip(const std::string& path) {
+     if (clip == m_clips.end()) return false;
+     // The same, for a caller that unloads without stopping first (the contract says it must, and the fading voice is the
+     // one a caller cannot stop).
+-    if (m_mixer) m_mixer->DropFadingVoicesReading(clip->second);
+     m_clips.erase(clip);
+     return true;
+ }

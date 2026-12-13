@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..b0c4862 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -376,7 +376,7 @@ void AudioMixer::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t p
+     if (group < AudioGroups::kSlots && group != v->group) {
+         // A voice that has been heard crossfades; one that has not has nothing to be continuous with. A change inside a fade
+         // starts from the group the first change was going to.
+-        if (v->mixed) {
++        if (false) {
+             v->fromGroup = v->group;
+             v->swap = Ramp{0.0f, 1.0f, 0u};
+         }

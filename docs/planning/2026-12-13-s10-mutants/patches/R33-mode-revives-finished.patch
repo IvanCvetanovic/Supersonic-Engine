@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..f59ace3 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -370,7 +370,7 @@ void AudioMixer::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t p
+     std::lock_guard<std::mutex> lock(m_mutex);
+     Voice* v = find(voice);
+     // A voice that has finished is not brought back by a flag, and one the cap took the place of is not there.
+-    if (!v || v->finished) return;
++    if (!v) return;
+     v->loop = loop;
+     v->priority = priority;
+     if (group < AudioGroups::kSlots && group != v->group) {

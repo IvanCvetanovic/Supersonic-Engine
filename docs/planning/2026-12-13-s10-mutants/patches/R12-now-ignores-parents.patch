@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index e9c470c..c34a2ea 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -33,7 +33,7 @@ glm::vec3 unitAxis(const glm::vec3& column, const glm::vec3& fallback) {
+ glm::mat4 currentWorldMatrix(const entt::registry& registry, entt::entity entity) {
+     const auto* local = registry.try_get<TransformComponent>(entity);
+     if (!local) return TransformSystem::GetWorldMatrix(registry, entity);
+-    if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();
++    return local->getModelMatrix();
+ 
+     constexpr size_t kMaxChain = 256;
+     std::vector<entt::entity> chain{entity};

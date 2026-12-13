@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..9012d6f 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -329,7 +329,7 @@ size_t AudioMixer::DropFadingVoicesReading(const AudioClip& clip) {
+     const size_t count = static_cast<size_t>(m_voices.end() - removed);
+     // A voice that is fading holds no slot of the cap (it gave it up when it was taken from), so nothing is rebalanced.
+     m_voices.erase(removed, m_voices.end());
+-    return count;
++    return count + 1;
+ }
+ 
+ void AudioMixer::Remove(VoiceId voice) {

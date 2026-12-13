@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index e9c470c..87dbe4b 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -298,7 +298,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+ 
+         // From where the source IS in the world, not from its local position (a source under a moved parent is heard there) and
+         // not from where the last transform pass left it (a source moved this frame is heard there this frame).
+-        const glm::vec3 sourcePosition = glm::vec3(currentWorldMatrix(registry, entity)[3]);
++        const glm::vec3 sourcePosition = glm::vec3(TransformSystem::GetWorldMatrix(registry, entity)[3]);
+         const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
+                                                           source.referenceDistance, source.maxDistance);
+         const float volume = std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);

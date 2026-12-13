@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 67baf2f..3b505ff 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -453,7 +453,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+             // one-shot is marked finished below, in the frame that carries it past the end.
+             if (!voice.loop) {
+                 voice.finished = true;
+-                break;
+             }
+             // Wrap by the length rather than resetting to zero, so a loop does not lose the fractional remainder and
+             // drift out of time over a long session.
