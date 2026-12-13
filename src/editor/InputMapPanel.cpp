@@ -106,6 +106,7 @@ void InputMapPanel::Listen(bool isAxis, std::size_t bindingIndex, int sourceInde
     ListenFilter filter;
     // An action takes all four; an axis takes keys by the side, pad buttons by the side, and pad axes.
     filter.mouseButtons = !isAxis;
+    m_listenFilter = filter;
     Input::BeginListening(filter);
     m_listening = true;
     m_listenAxis = isAxis;
@@ -162,9 +163,7 @@ std::string InputMapPanel::Pump(bool pointerOverPanel) {
         // A mouse button pressed with the pointer on this window is a click on one of its buttons (Cancel, Remove, Delete, another
         // Rebind) and not the control that was wanted: the listen goes on, and a mouse button is pressed elsewhere (the viewport).
         if (heard.kind == InputSource::Kind::MouseButton && pointerOverPanel) {
-            ListenFilter filter;
-            filter.mouseButtons = !m_listenAxis;
-            Input::BeginListening(filter);
+            Input::BeginListening(m_listenFilter);   // the same listen again: what is held now (this click) is ignored until it is let go
             return {};
         }
         m_listening = false;

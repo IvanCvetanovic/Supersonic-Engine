@@ -21,6 +21,7 @@
 #include "core/InputMap.hpp"
 #include "core/InputNames.hpp"
 #include "core/Json.hpp"
+#include "core/Log.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "imgui.h"
 
@@ -514,7 +515,16 @@ static void testATextPastTheLimitIsRefusedWithoutBeingParsed() {
         file << big;
     }
     CHECK_MSG(!InputMap::Load(path, map, error) && contains(error, "too large"), "a file of that size is refused by Load before it is read: " + error);
+    CHECK_MSG(contains(error, path), "and the refusal is Load's own, which names the file (Parse's, after the whole file was read, cannot): " + error);
     std::remove(path.c_str());
+
+    // The limit is exact: a text of kMaxTextBytes reads and one byte more does not (the mutation pass: a `>=` for the `>` was noticed by nothing).
+    std::string atLimit = "{\"Version\": 1}";
+    atLimit.resize(InputMap::kMaxTextBytes, ' ');
+    InputMap fresh;
+    CHECK_MSG(InputMap::Parse(atLimit, fresh, error), "a text of exactly the limit reads: " + error);
+    std::string pastLimit = atLimit + " ";
+    CHECK_MSG(!InputMap::Parse(pastLimit, fresh, error) && contains(error, "too large"), "one byte more is refused: " + error);
 
     // The biggest map the limits allow is far under it, and saves and loads.
     InputMap most;
@@ -1608,6 +1618,32 @@ static std::size_t sourcesOf(const InputMap& map, bool axes, const std::string& 
     return 0;
 }
 
+static void testTheCodeBoundMapPutsEachSourceUnderTheNameItWasBoundTo() {
+    reset();
+    Input::BindActionKey("Jump", Key::F1);
+    Input::BindActionKey("DebugMenu", Key::F9);
+    Input::BindActionMouseButton("DebugMenu", MouseButton::Right);
+    Input::BindAxisKeys("MoveX", Key::Right, Key::Left);
+    Input::BindAxisPad("MoveY", Pad::LeftY, -1.0f);
+    const InputMap code = Input::CodeBoundMap();
+    CHECK_EQ(static_cast<int>(code.actions.size()), 2);
+    CHECK_EQ(static_cast<int>(code.axes.size()), 2);
+    CHECK_EQ(static_cast<int>(sourcesOf(code, false, "Jump")), 1);
+    CHECK_EQ(static_cast<int>(sourcesOf(code, false, "DebugMenu")), 2);
+    CHECK_EQ(static_cast<int>(sourcesOf(code, true, "MoveX")), 1);
+    CHECK_EQ(static_cast<int>(sourcesOf(code, true, "MoveY")), 1);
+    for (const InputBinding& binding : code.actions) {
+        if (binding.name == "Jump") CHECK_MSG(binding.sources[0] == keySource(Key::F1), "Jump has F1 and nothing of DebugMenu's");
+    }
+    // An action and an axis of one name are two lists: what was bound to the one is not in the other.
+    Input::BindActionKey("Same", Key::Z);
+    Input::BindAxisKeys("Same", Key::X, Key::C);
+    const InputMap both = Input::CodeBoundMap();
+    CHECK_EQ(static_cast<int>(sourcesOf(both, false, "Same")), 1);
+    CHECK_EQ(static_cast<int>(sourcesOf(both, true, "Same")), 1);
+    reset();
+}
+
 static void testABindCallThatIsMadeTwiceIsOneSource() {
     reset();
     // The sum of the key pairs of an axis is clamped, so a pair bound three times and another that points the other way
@@ -1858,8 +1894,83 @@ static void testAResetDoesNotDoubleASourceTheAuthoredMapAlreadyHas() {
     std::filesystem::remove_all(folder, ec);
 }
 
+// The mutation pass: a name the authored map has, that the player emptied (all but what the code added), is a change of the player's and is saved empty.
+static void testAnAuthoredNameThePlayerEmptiedIsSavedEmptyWhateverTheCodeAdded() {
+    const std::filesystem::path folder = scratchFolder("codebound-emptied");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    startTheGame(authoredPath, overridesPath);          // the code added F1 to Jump
+    InputMap player = Input::CurrentMap();
+    for (InputBinding& binding : player.actions) {
+        if (binding.name == "Jump") binding.sources = {keySource(Key::F1)};   // the player took off every authored source
+    }
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap onDisk;
+    CHECK_MSG(InputMap::Load(overridesPath, onDisk, error), error);
+    bool found = false;
+    for (const InputBinding& binding : onDisk.actions) {
+        if (binding.name == "Jump") {
+            found = true;
+            CHECK_MSG(binding.sources.empty(), "Jump is saved with no source of the player's: the authored ones are gone and F1 is the code's");
+        }
+    }
+    CHECK_MSG(found, "the emptied name is in the file, or the next start would give the player their Space back");
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 static bool sameStickValues(const StickProcessing& a, const StickProcessing& b) {
     return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
+}
+
+// A stick put back to the engine's default over an authored one cannot be written (the file records what differs from the default), and a save says so
+// once for that stick. The mutation pass: the words of the warning were held by nothing, so a stick that differs only in its curve, or a warning for every stick,
+// would have passed.
+static std::size_t warningsAbout(const char* stickName) {
+    std::size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "InputMap" && entry.message.find(std::string("The ") + stickName + " stick was put back") != std::string::npos) ++count;
+    }
+    return count;
+}
+
+static void testAStickPutBackToTheDefaultOverAnAuthoredOneIsSaidOutLoud() {
+    const std::filesystem::path folder = scratchFolder("codebound-warning");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+
+    // The authored left stick differs from the default only in its curve; the right one is the default.
+    InputMap authored;
+    authored.sticks[0].exponent = 2.0f;
+    CHECK(InputMap::Save(authored, authoredPath, error));
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    CHECK_EQ(Input::GetStickProcessing(Stick::Left).exponent, 2.0f);
+
+    Log::Clear();
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    CHECK_MSG(warningsAbout("left") == 0 && warningsAbout("right") == 0, "a save of the authored map as it is says nothing");
+
+    InputMap player = Input::CurrentMap();
+    player.sticks[0] = StickProcessing{};
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    CHECK_MSG(warningsAbout("left") == 1, "the left stick back at the default over a curved authored one cannot be written, and the save says so");
+    CHECK_MSG(warningsAbout("right") == 0, "and says nothing of the right stick, which is the default over a default");
+    CHECK_MSG(!std::filesystem::exists(overridesPath), "(the file cannot carry it: the authored curve returns at the next start)");
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
 }
 
 static void testASticksTheCodeSetIsNotSavedAsThePlayers() {
@@ -1907,6 +2018,27 @@ static void testASticksTheCodeSetIsNotSavedAsThePlayers() {
     InputMap onDisk2;
     CHECK_MSG(InputMap::Load(overridesPath, onDisk2, error), error);
     CHECK_MSG(onDisk2.sticks[1].deadzone == 0.5f, "now the right stick is the player's and is saved");
+
+    // A stick is the same stick only when all four of its numbers are (the mutation pass: a comparison that skipped the curve took a player's change of it for the
+    // code's own stick, and the next save dropped it).
+    for (int field = 0; field < 4; ++field) {
+        StickProcessing coded;
+        coded.deadzone = 0.3f;
+        coded.saturation = 0.9f;
+        coded.exponent = 2.0f;
+        Input::SetStickProcessing(Stick::Right, coded);
+        CHECK(Input::StickSetByCode(Stick::Right));
+        InputMap same = Input::CurrentMap();
+        CHECK(Input::ApplyMap(same));
+        CHECK_MSG(Input::StickSetByCode(Stick::Right), "the same four numbers are still the code's");
+        InputMap other = Input::CurrentMap();
+        if (field == 0) other.sticks[1].shape = StickProcessing::Shape::Radial;
+        if (field == 1) other.sticks[1].deadzone = 0.31f;
+        if (field == 2) other.sticks[1].saturation = 0.95f;
+        if (field == 3) other.sticks[1].exponent = 3.0f;
+        CHECK(Input::ApplyMap(other));
+        CHECK_MSG(!Input::StickSetByCode(Stick::Right), "a map that changes the " + std::string(field == 0 ? "shape" : field == 1 ? "dead zone" : field == 2 ? "saturation" : "curve") + " of the code's stick is the player's choice");
+    }
 
     // The registry is the code's alone: ClearBindings and LoadDefaultBindings forget it.
     Input::SetStickProcessing(Stick::Left, mine);
@@ -2483,6 +2615,63 @@ static void testTheEditsOfTheListsRefuseWhatWouldNotReadBack() {
     std::filesystem::remove_all(std::filesystem::path(path).parent_path(), ec);
 }
 
+// The mutation pass: each of the three edits ends a listen that was armed over the list it moves (the first version had that for one of them), marks the copy
+// changed, and a refusal does neither; and a listen is armed only for a binding and a source that are there, to the last one and not one past it.
+static void testEveryEditOfTheListsEndsAListenAndMarksTheCopyChanged() {
+    InputMap map;
+    const std::string path = panelFile("paneledits2", map);
+    std::string error;
+    std::string why;
+    InputMapPanel panel;
+    CHECK(panel.Open(path, error));
+    CHECK(!panel.Dirty());
+
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.Listening());
+    CHECK(panel.RemoveSource(false, 0, 1));
+    CHECK_MSG(!panel.Listening() && panel.Dirty(), "removing a source ends the listen and marks the copy");
+    CHECK(panel.Reload(error) && !panel.Dirty());
+
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.RemoveBinding(false, 1));
+    CHECK_MSG(!panel.Listening() && panel.Dirty(), "removing a binding ends the listen and marks the copy");
+    CHECK(panel.Reload(error) && !panel.Dirty());
+
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.AddBinding(false, "Fresh", why));
+    CHECK_MSG(!panel.Listening() && panel.Dirty(), "adding a binding ends the listen and marks the copy");
+    CHECK(panel.Reload(error) && !panel.Dirty());
+
+    // A refusal changes nothing, and the listen it did not touch goes on.
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(!panel.AddBinding(false, "", why) && !panel.RemoveBinding(false, panel.Working().actions.size()) && !panel.RemoveSource(false, 0, 9999));
+    CHECK_MSG(panel.Listening() && !panel.Dirty() && panel.Working() == map, "a refused edit leaves the copy, the mark and the listen as they were");
+    panel.CancelListen();
+
+    // A listen is for a binding and a source that are there.
+    const std::size_t sources = panel.Working().actions[0].sources.size();
+    const std::size_t actions = panel.Working().actions.size();
+    panel.Listen(false, 0, static_cast<int>(sources) - 1, SourcePart::Whole);
+    CHECK_MSG(panel.Listening(), "the last source is there");
+    panel.CancelListen();
+    panel.Listen(false, 0, static_cast<int>(sources), SourcePart::Whole);
+    CHECK_MSG(!panel.Listening(), "one past the last source is not");
+    panel.Listen(false, 0, -2, SourcePart::Whole);
+    CHECK_MSG(!panel.Listening(), "and -2 is not 'a new source' (that is -1)");
+    panel.Listen(false, 0, -1, SourcePart::Whole);
+    CHECK_MSG(panel.Listening(), "-1 adds one");
+    panel.CancelListen();
+    panel.Listen(false, actions, -1, SourcePart::Whole);
+    CHECK_MSG(!panel.Listening(), "a binding one past the last is not there");
+    panel.Listen(true, panel.Working().axes.size(), -1, SourcePart::Positive);
+    CHECK_MSG(!panel.Listening(), "nor on an axis");
+
+    panel.Close();
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::path(path).parent_path(), ec);
+}
+
 static void testOpeningTheFileAgainKeepsTheEditsAndAnotherFileWaitsForThem() {
     const std::filesystem::path folder = scratchFolder("panelreopen");
     const std::string first = (folder / "first.inputmap").string();
@@ -2737,6 +2926,40 @@ static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
         drawFrames(1);
         CHECK_MSG(!panel.Listening() && panel.Working().actions[0].sources[0] == mouseSource(MouseButton::Left), "the same click away from it is the answer");
     }
+
+    // While a mouse button is HELD on one of the panel's own widgets (here its close button, which a press activates and only a release over it uses), that widget is
+    // the active item, and the window still counts as under the pointer: a second button pressed then is a click on the panel as well. (The mutation pass: without
+    // ImGuiHoveredFlags_AllowWhenBlockedByActiveItem the pointer reads as away exactly then, and the second press was bound.)
+    {
+        const auto drawFrames = [&](int count) {
+            for (int i = 0; i < count; ++i) {
+                ImGui::NewFrame();
+                panel.OnImGuiRender(isError);
+                ImGui::Render();
+            }
+        };
+        ImGuiIO& io = ImGui::GetIO();
+        reset();
+        io.AddMousePosEvent(649.0f, 110.0f);                    // the close button of a 560 wide window at (100, 100)
+        drawFrames(2);
+        frame(RawInputState{});
+        const InputMap held = panel.Working();
+        panel.Listen(false, 0, 0, SourcePart::Whole);
+        io.AddMouseButtonEvent(0, true);
+        drawFrames(2);
+        CHECK_MSG(ImGui::IsAnyItemActive(), "the held press made a widget of the panel the active item (else this leg is vacuous)");
+        RawInputState second{};
+        second.mouseButtons[MouseButton::Right] = true;
+        frame(second);
+        drawFrames(1);
+        CHECK_MSG(panel.Listening() && panel.Working() == held, "a second mouse button pressed while one is held on the panel is the panel's click as well");
+        io.AddMousePosEvent(900.0f, 600.0f);                    // away from the button before it is let go, so that the release is not a click on it
+        drawFrames(2);
+        io.AddMouseButtonEvent(0, false);
+        drawFrames(2);
+        CHECK(!ImGui::IsAnyItemActive());
+        panel.CancelListen();
+    }
     panel.Close();
     ImGui::NewFrame();
     CHECK(panel.OnImGuiRender(isError).empty());
@@ -2780,8 +3003,11 @@ static void runTests() {
     testWhatTheCodeBindsIsNotSavedAsThePlayersAndDoesNotGrow();
     testThePlayerEditsABindingTheCodeAddedTo();
     testResetPutsTheMapBackAndKeepsWhatTheCodeBound();
+    testTheCodeBoundMapPutsEachSourceUnderTheNameItWasBoundTo();
     testAResetDoesNotDoubleASourceTheAuthoredMapAlreadyHas();
+    testAnAuthoredNameThePlayerEmptiedIsSavedEmptyWhateverTheCodeAdded();
     testASticksTheCodeSetIsNotSavedAsThePlayers();
+    testAStickPutBackToTheDefaultOverAnAuthoredOneIsSaidOutLoud();
     testDescribeReadsASourceTheWayAPersonWould();
     testAdoptingAHeardControlMakesTheKindTheListWants();
     testThePanelKeepsItsOwnCopyUntilSaved();
@@ -2791,6 +3017,7 @@ static void runTests() {
     testAMouseClickOverThePanelIsNotTheControlThatWasWanted();
     testAListThatChangedUnderAListenBindsNothing();
     testTheEditsOfTheListsRefuseWhatWouldNotReadBack();
+    testEveryEditOfTheListsEndsAListenAndMarksTheCopyChanged();
     testOpeningTheFileAgainKeepsTheEditsAndAnotherFileWaitsForThem();
     testApplyingFromThePanelIsRefusedOnlyInsideAReplayedTick();
     testThePadMonitorReadsTheLiveSticksAndButtons();

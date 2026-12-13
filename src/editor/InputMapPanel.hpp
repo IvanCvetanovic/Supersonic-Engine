@@ -93,6 +93,7 @@ private:
     SourcePart m_listenPart{SourcePart::Whole};
     std::string m_listenName;      // the binding the listen was armed for, to notice a list that changed under it
     InputSource m_listenWas;       // and the source it was asked to replace
+    ListenFilter m_listenFilter;   // what the listen hears, kept so that a click on the panel can arm the same listen again
     bool m_pointerOver{false};     // the pointer was over this window at the last frame (from ImGui, for a mouse button heard)
 
     bool m_padsOpen{false};

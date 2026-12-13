@@ -446,6 +446,26 @@ static void testADeviceThatChangesModelUnderTheSameIdIsANewDevice() {
     CHECK_EQ(rig.slotOfId(0), 0);
 }
 
+// The mutation pass of the review: an identity that depended on which OTHER models were plugged in (an ordinal counted against every model, not its own) or on the
+// joystick id (an ordinal that started at the id) gave a returning pad a different identity from the one PadSlots remembered, and the pad lost its slot.
+static void testAReturningPadKeepsItsSlotWhateverElseIsPluggedInAndWhateverIdItComesBackOn() {
+    IdentityRig rig;
+    rig.scan({{0, kXbox}});
+    rig.scan({{0, kXbox}, {1, kOther}});
+    CHECK_MSG(rig.slotOfId(0) == 0 && rig.slotOfId(1) == 1, "two models, two slots");
+    const int other = rig.identityOfId[1];
+    // Both go; the second returns ALONE and under another joystick id. It is the first of its own model whatever else was or is plugged in.
+    rig.scan({});
+    rig.scan({{5, kOther}});
+    CHECK_MSG(rig.identityOfId[5] == other, "the first pad of a model has the same identity whatever else is plugged in and whichever id it comes back on");
+    CHECK_MSG(rig.slotOfId(5) == 1, "so it takes its own slot back, and not the lowest free one");
+    // The same through a third model plugged in first, and a return under yet another id.
+    rig.scan({{5, kOther}, {2, kXbox}});
+    CHECK_EQ(rig.slotOfId(2), 0);
+    rig.scan({{11, kOther}});
+    CHECK_MSG(rig.identityOfId[11] == other && rig.slotOfId(11) == 1, "and again");
+}
+
 static void testIdentitiesArePositiveAndAbsentIdsAreMinusOne() {
     IdentityRig rig;
     rig.scan({{2, kXbox}, {9, kXbox}, {15, kOther}});
@@ -1263,6 +1283,7 @@ static void runTests() {
     testANewPadOfAModelAlreadyHereDoesNotRenumberTheOnesThatAreHere();
     testPadsOfOtherModelsNeverShareAnIdentityAndAReturningOneComesBackOnAnyJoystickId();
     testADeviceThatChangesModelUnderTheSameIdIsANewDevice();
+    testAReturningPadKeepsItsSlotWhateverElseIsPluggedInAndWhateverIdItComesBackOn();
     testIdentitiesArePositiveAndAbsentIdsAreMinusOne();
     testTheSameScansGiveTheSameIdentitiesEveryTime();
     testEveryBackendThatFillsAPadSaysWhetherItCanShake();
