@@ -1291,7 +1291,7 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
+is known to be able to fail. 14.9 (a provisional number, S11's) is the audio block, after the character block, below in section 11. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
 block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l); the minors that are planned after them, by owning card, are
@@ -5161,6 +5161,15 @@ on the first command and never at start-up, and answers from the tick clock and 
 **THE TWO CLOCKS.** The ledger is the truth for the simulation and the mixer is the truth for the ear. They agree to within a device buffer plus a decoder's
 latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a
 device that stalls. By design: nothing may be lip-synced to the ledger, and nothing in a tick may be read from the mixer.
+
+**The script block (ABI 14.9, a provisional number).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:
+`play`, `playAt`, `stop`, `setVolume`, `setPitch`, `pause`, `seek`, `isPlaying`, `wasFinished` and `setGroupVolume`, with the block's `opaque` the registry. It adds to the ledger's own rules only the
+translation of plain types (`ScriptEngine.cpp`, "The audio block"): a string is copied on entry and refused when null, empty or over 4096 bytes, a group that is none of the sixteen plays in Sfx, a
+position that is not finite is refused, a block with no world behind it is inert, and the calls that name a handle (and both reads) use the ledger the registry has and never make one - only `play`,
+`playAt` and `setGroupVolume` do, so a game that never plays carries none. A script keeps its handle in its per-entity state (`data->setState`), which a replay hashes and a hot reload keeps;
+`plugins/sample_scripts` `AudioDemoScript` is the example, and `test_audiotransport` runs a script that restarts a sound on `wasFinished` with no engine, with a headless one and with odd blocks and
+holds the hash after every tick equal. There is no audio event kind in the event queue: the edge of `wasFinished` is the answer a tick can use. The block gives a script no way to hear: nothing
+reads the mixer, a voice id or a position, by design.
 ---
 
 ## Validation layers

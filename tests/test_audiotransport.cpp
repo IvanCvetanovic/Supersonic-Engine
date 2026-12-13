@@ -18,6 +18,9 @@
 #include "core/Log.hpp"
 #include "core/PlayMode.hpp"
 #include "core/RecordingSession.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginApi.h"
+#include "core/ScriptRegistry.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
@@ -2570,6 +2573,458 @@ void testTheDriverTicksTheLedgerAfterTheLayersAndNotWhileTheWorldIsHeld() {
     CHECK(silent.hash != plain.hash);
 }
 
+
+// ---- The script audio block (S11 step 4; ABI 14.9, a provisional number) --------------------------------------------------
+
+// What a probe script does with the block it is handed, once per call, and what it saw. A native script is a plain function, so its plan is a global.
+struct AudioScriptPlan {
+    std::function<void(const SupersonicScriptAudio&, int call)> act;
+    int calls{0};
+    const SupersonicScriptAudio* seenBlock{nullptr};
+};
+AudioScriptPlan g_audioPlan;
+
+void audioProbeScript(SupersonicScriptContext* ctx) {
+    ++g_audioPlan.calls;
+    g_audioPlan.seenBlock = ctx->audio;
+    if (g_audioPlan.act && ctx->audio) g_audioPlan.act(*ctx->audio, g_audioPlan.calls);
+}
+
+// A registry with one scripted entity, and the tick the driver runs: the script pass, what the scripts queued, then the ledger's clock.
+struct ScriptedWorld {
+    entt::registry registry;
+    entt::entity entity{entt::null};
+    ScriptedWorld() {
+        g_audioPlan = AudioScriptPlan{};
+        ScriptRegistry::Get().Register("AudioProbe", &audioProbeScript, ScriptRegistry::Origin::Plugin);
+        entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<ScriptComponent>(entity).scriptName = "AudioProbe";
+    }
+    ~ScriptedWorld() {
+        ScriptRegistry::Get().UnregisterPluginScripts();
+        g_audioPlan = AudioScriptPlan{};
+    }
+    void tick() {
+        ScriptEngine::Update(registry, kTick);
+        ScriptEngine::ApplyPendingCommands(registry);
+        AudioLedger::Tick(registry, kTick);
+    }
+    AudioLedger* ledger() { return registry.ctx().find<AudioLedger>(); }
+};
+
+// The ledger's own state as the hash folds it, of any registry that holds one: what two worlds that differ in everything else are compared by.
+uint64_t ledgerFold(entt::registry& registry) {
+    StateHash::Mixer mixer(0x5ca1ab1eull);
+    if (const AudioLedger* ledger = registry.ctx().find<AudioLedger>()) ledger->FoldInto(mixer);
+    return mixer.Value();
+}
+
+// The same asks made two ways: through the ABI block a script is handed, and straight on the ledger. Every case that compares them uses this one set of
+// operations, so a slot wired to the wrong ledger call, with two arguments swapped or one dropped, is a different hash in the first tick it matters.
+struct AbiApi {
+    const SupersonicScriptAudio& a;
+    unsigned int play(const char* path, float volume, float pitch, bool loop, int group) { return a.play(a.opaque, path, volume, pitch, loop ? 1 : 0, group); }
+    unsigned int playAt(const char* path, const float (&at)[3], float volume, float pitch, int group) { return a.playAt(a.opaque, path, at, volume, pitch, group); }
+    void stop(unsigned int h, float fade) { a.stop(a.opaque, h, fade); }
+    void setVolume(unsigned int h, float volume, float fade) { a.setVolume(a.opaque, h, volume, fade); }
+    void setPitch(unsigned int h, float pitch) { a.setPitch(a.opaque, h, pitch); }
+    void pause(unsigned int h, bool paused) { a.pause(a.opaque, h, paused ? 1 : 0); }
+    void seek(unsigned int h, float seconds) { a.seek(a.opaque, h, seconds); }
+    bool isPlaying(unsigned int h) { return a.isPlaying(a.opaque, h) != 0; }
+    bool wasFinished(unsigned int h) { return a.wasFinished(a.opaque, h) != 0; }
+    void setGroupVolume(int group, float volume, float fade) { a.setGroupVolume(a.opaque, group, volume, fade); }
+};
+
+struct LedgerApi {
+    AudioLedger& l;
+    static uint8_t groupOf(int group) { return group >= 0 && group < static_cast<int>(AudioGroups::kSlots) ? static_cast<uint8_t>(group) : AudioGroups::Sfx; }
+    unsigned int play(const char* path, float volume, float pitch, bool loop, int group) {
+        AudioPlayParams params;
+        params.loop = loop;
+        params.volume = volume;
+        params.pitch = pitch;
+        params.group = groupOf(group);
+        return l.Play(path, params);
+    }
+    unsigned int playAt(const char* path, const float (&at)[3], float volume, float pitch, int group) {
+        AudioPlayParams params;
+        params.volume = volume;
+        params.pitch = pitch;
+        params.group = groupOf(group);
+        return l.PlayAt(path, glm::vec3(at[0], at[1], at[2]), params);
+    }
+    void stop(unsigned int h, float fade) { l.Stop(h, fade); }
+    void setVolume(unsigned int h, float volume, float fade) { l.SetVolume(h, volume, fade); }
+    void setPitch(unsigned int h, float pitch) { l.SetPitch(h, pitch); }
+    void pause(unsigned int h, bool paused) { l.Pause(h, paused); }
+    void seek(unsigned int h, float seconds) { l.Seek(h, seconds); }
+    bool isPlaying(unsigned int h) { return l.IsPlaying(h); }
+    bool wasFinished(unsigned int h) { return l.WasFinished(h); }
+    void setGroupVolume(int group, float volume, float fade) { l.SetGroupVolume(static_cast<uint8_t>(group), volume, fade); }
+};
+
+// One scene of asks, by call number (the Nth time the script runs; a tick of the ledger follows each), and the answers it reads back: the string is
+// one letter per handle, P playing, F the finished edge, '-' neither.
+template <typename Api>
+std::string theOps(Api& api, int call, unsigned int (&h)[4]) {
+    const float at[3] = {1.0f, -2.0f, 3.5f};
+    switch (call) {
+        case 1:
+            h[0] = api.play("generated:long", 0.75f, 1.5f, true, AudioGroups::Music);
+            h[1] = api.play("generated:short", 0.5f, 1.0f, false, AudioGroups::Ui);
+            break;
+        case 2: h[2] = api.playAt("generated:short", at, 0.25f, 0.75f, AudioGroups::Voice); break;
+        case 3: api.setVolume(h[0], 0.2f, 0.09375f); break;
+        case 4:
+            api.setPitch(h[0], 0.6f);
+            api.setPitch(h[1], 2.0f);
+            break;
+        case 5: api.pause(h[0], true); break;
+        case 6: api.seek(h[0], 0.01f); break;
+        case 7:
+            api.pause(h[0], false);
+            api.setGroupVolume(AudioGroups::Voice, 0.3f, 0.125f);
+            break;
+        case 9: api.stop(h[0], 0.046875f); break;
+        case 10: api.setVolume(h[0], 1.0f, 0.0f); break;   // on a sound that is stopping: nothing
+        case 11: api.setVolume(h[1], 0.9f, 0.0f); break;
+        case 12: api.stop(h[1], 0.0f); break;
+        case 14: h[3] = api.play("generated:long", 1.0f, 1.0f, false, 99); break;   // a group that is none: Sfx
+        case 15: api.setGroupVolume(AudioGroups::Sfx, 0.5f, 0.0f); break;
+        case 17: api.seek(h[3], 0.5f); break;
+        default: break;
+    }
+    std::string answer;
+    for (const unsigned int handle : h) answer.push_back(api.wasFinished(handle) ? 'F' : api.isPlaying(handle) ? 'P' : '-');
+    return answer;
+}
+
+void testTheAudioBlockIsHandedToEveryScriptAndPlaysThroughTheLedger() {
+    AudioClipInfo::Clear();
+    rememberClip("generated:s", 1500);   // 750 frames a tick: over at the end of the second
+    ScriptedWorld w;
+    unsigned int handle = 0;
+    std::string seen;
+    g_audioPlan.act = [&](const SupersonicScriptAudio& audio, int call) {
+        if (call == 1) handle = audio.play(audio.opaque, "generated:s", 0.5f, 1.0f, 0, SUPERSONIC_AUDIO_GROUP_SFX);
+        seen.push_back(audio.wasFinished(audio.opaque, handle) ? 'F' : audio.isPlaying(audio.opaque, handle) ? 'P' : '-');
+    };
+    CHECK(w.ledger() == nullptr);   // nothing has asked for audio, so there is nothing
+    for (int t = 0; t < 5; ++t) w.tick();
+    CHECK(g_audioPlan.seenBlock != nullptr);   // the context carries the block
+    CHECK_EQ(handle, 1u);   // a counter from one, not anything a device could say
+    CHECK(seen == "PPF--");   // playing in its first call, and in the second; the third sees the edge once; then it is gone
+    CHECK(w.ledger() != nullptr);
+    if (!w.ledger()) return;
+    CHECK_EQ(w.ledger()->EntryCount(), size_t{0});
+    CHECK_EQ(w.ledger()->NextHandle(), 2u);
+}
+
+void testEveryCallOfTheBlockDoesWhatTheSameCallOnTheLedgerDoes() {
+    AudioClipInfo::Clear();
+    rememberClip("generated:long", 30000);
+    rememberClip("generated:short", 4000);
+    constexpr int kTicks = 24;
+
+    // Straight on a ledger.
+    std::vector<std::string> directAnswers;
+    std::vector<uint64_t> directHashes;
+    unsigned int directHandles[4] = {0, 0, 0, 0};
+    {
+        LedgerWorld direct;
+        LedgerApi api{direct.ledger()};
+        for (int call = 1; call <= kTicks; ++call) {
+            directAnswers.push_back(theOps(api, call, directHandles));
+            direct.tick();
+            directHashes.push_back(ledgerFold(direct.registry));
+        }
+    }
+
+    // Through a script, which is handed the block.
+    std::vector<std::string> scriptAnswers;
+    std::vector<uint64_t> scriptHashes;
+    unsigned int scriptHandles[4] = {0, 0, 0, 0};
+    {
+        ScriptedWorld w;
+        g_audioPlan.act = [&](const SupersonicScriptAudio& audio, int call) {
+            AbiApi api{audio};
+            scriptAnswers.push_back(theOps(api, call, scriptHandles));
+        };
+        for (int t = 0; t < kTicks; ++t) {
+            w.tick();
+            scriptHashes.push_back(ledgerFold(w.registry));
+        }
+    }
+
+    CHECK((directHandles[0] == 1u && directHandles[1] == 2u && directHandles[2] == 3u && directHandles[3] == 4u));
+    CHECK((scriptHandles[0] == 1u && scriptHandles[1] == 2u && scriptHandles[2] == 3u && scriptHandles[3] == 4u));
+    CHECK(scriptAnswers == directAnswers);
+    // And the ledger is in the same state after every tick, in every field a tick writes (the fold is of all of them).
+    CHECK_EQ(scriptAnswers.size(), static_cast<size_t>(kTicks));
+    CHECK(scriptHashes == directHashes);
+    CHECK(directHashes.front() != directHashes.back());
+    // The answers were not all one letter: the scene made sounds, ended some and was heard to.
+    bool sawPlaying = false, sawFinished = false, sawNone = false;
+    for (const std::string& a : directAnswers) {
+        for (const char c : a) {
+            sawPlaying |= c == 'P';
+            sawFinished |= c == 'F';
+            sawNone |= c == '-';
+        }
+    }
+    CHECK(sawPlaying && sawFinished && sawNone);
+}
+
+
+void testTheBlockRefusesWhatItCannotNameAndIsInertOnAHandleThatIsNone() {
+    AudioClipInfo::Clear();
+    rememberClip("generated:x", 100000);
+    ScriptedWorld w;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+    const SupersonicScriptAudio& a = blocks.audio;
+    CHECK(a.opaque == &w.registry);
+
+    // Nothing is minted for a sound that cannot be started, so the first good one is handle 1.
+    const float good[3] = {1.0f, 2.0f, 3.0f};
+    const float nan3[3] = {0.0f, kNaN, 0.0f};
+    const float inf3[3] = {std::numeric_limits<float>::infinity(), 0.0f, 0.0f};
+    CHECK_EQ(a.play(a.opaque, nullptr, 1.0f, 1.0f, 0, 2), 0u);
+    CHECK_EQ(a.play(a.opaque, "", 1.0f, 1.0f, 0, 2), 0u);
+    CHECK_EQ(a.play(a.opaque, std::string(4097, 'a').c_str(), 1.0f, 1.0f, 0, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, nullptr, good, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, "", good, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, "generated:x", nullptr, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, "generated:x", nan3, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, "generated:x", inf3, 1.0f, 1.0f, 2), 0u);
+    CHECK(w.ledger() == nullptr);   // a refusal made no ledger either: a game that only ever refuses carries nothing
+    CHECK_EQ(a.play(nullptr, "generated:x", 1.0f, 1.0f, 0, 2), 0u);   // a block with no world behind it
+    CHECK_EQ(a.playAt(nullptr, "generated:x", good, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.isPlaying(nullptr, 1), 0);
+    CHECK_EQ(a.wasFinished(nullptr, 1), 0);
+    a.stop(nullptr, 1, 0.0f);   // none of these may do anything, or crash
+    a.setVolume(nullptr, 1, 0.5f, 0.0f);
+    a.setPitch(nullptr, 1, 2.0f);
+    a.pause(nullptr, 1, 1);
+    a.seek(nullptr, 1, 1.0f);
+    a.setGroupVolume(nullptr, 1, 0.5f, 0.0f);
+
+    // A path of exactly 4096 bytes is a name like any other: the file is not there, the handle is minted, and the sound is over in a tick.
+    const unsigned int longName = a.play(a.opaque, std::string(4096, 'a').c_str(), 1.0f, 1.0f, 0, 2);
+    CHECK_EQ(longName, 1u);
+    if (!w.ledger()) return;   // (a block that makes no ledger has nothing more to be asked)
+    CHECK_EQ(w.ledger()->NextHandle(), 2u);
+    const unsigned int first = a.play(a.opaque, "generated:x", 1.0f, 1.0f, 1, 2);
+    CHECK_EQ(first, 2u);
+    if (first == 0) return;
+
+    // A handle that is none (0, one never minted, one that has ended and been retired) is inert in every call, and answers 0.
+    w.tick();
+    w.tick();   // the long-named sound finished in the first and was retired in the second
+    const uint64_t before = ledgerFold(w.registry);
+    for (const unsigned int none : {0u, 3u, 999u, 0xFFFFFFFFu, longName}) {
+        a.stop(a.opaque, none, 0.0f);
+        a.stop(a.opaque, none, 1.0f);
+        a.setVolume(a.opaque, none, 0.1f, 0.0f);
+        a.setVolume(a.opaque, none, 0.1f, 1.0f);
+        a.setPitch(a.opaque, none, 2.0f);
+        a.pause(a.opaque, none, 1);
+        a.seek(a.opaque, none, 0.5f);
+        CHECK_EQ(a.isPlaying(a.opaque, none), 0);
+        CHECK_EQ(a.wasFinished(a.opaque, none), 0);
+    }
+    CHECK_EQ(ledgerFold(w.registry), before);
+    CHECK_EQ(a.isPlaying(a.opaque, first), 1);   // and the real one was left alone
+    CHECK_EQ(a.wasFinished(a.opaque, first), 0);
+
+    // A group that is not one of the sixteen plays in Sfx, whatever number it was given, and a volume that is not a number is silence.
+    const auto foldOfOne = [&](int group) {
+        LedgerWorld one;
+        ScriptEngine::Blocks b = ScriptEngine::MakeBlocks(one.registry);
+        b.audio.play(b.audio.opaque, "generated:x", 1.0f, 1.0f, 0, group);
+        return ledgerFold(one.registry);
+    };
+    CHECK_EQ(foldOfOne(-1), foldOfOne(SUPERSONIC_AUDIO_GROUP_SFX));
+    CHECK_EQ(foldOfOne(16), foldOfOne(SUPERSONIC_AUDIO_GROUP_SFX));
+    CHECK_EQ(foldOfOne(1 << 20), foldOfOne(SUPERSONIC_AUDIO_GROUP_SFX));
+    CHECK(foldOfOne(SUPERSONIC_AUDIO_GROUP_MUSIC) != foldOfOne(SUPERSONIC_AUDIO_GROUP_SFX));
+    CHECK(foldOfOne(15) != foldOfOne(SUPERSONIC_AUDIO_GROUP_SFX));   // the last of the sixteen is a group of its own
+    const uint64_t groups = ledgerFold(w.registry);
+    for (const int group : {-1, 16, 99, 1 << 20}) a.setGroupVolume(a.opaque, group, 0.5f, 0.0f);   // none of them is a group
+    a.setGroupVolume(a.opaque, SUPERSONIC_AUDIO_GROUP_MUSIC, kNaN, 0.0f);   // and a volume that is not a number changes nothing
+    CHECK_EQ(ledgerFold(w.registry), groups);
+    a.setGroupVolume(a.opaque, 15, 0.5f, 0.0f);
+    CHECK(ledgerFold(w.registry) != groups);   // the last group is one
+    a.setGroupVolume(a.opaque, SUPERSONIC_AUDIO_GROUP_MASTER, 0.5f, 0.0f);
+
+    // The cap: 256 live sounds, then 0, and one ended makes room.
+    LedgerWorld full;
+    ScriptEngine::Blocks fb = ScriptEngine::MakeBlocks(full.registry);
+    unsigned int last = 0;
+    for (int i = 0; i < 256; ++i) {
+        last = fb.audio.play(fb.audio.opaque, "generated:x", 1.0f, 1.0f, 1, 2);
+        if (last == 0) break;
+    }
+    CHECK_EQ(last, 256u);
+    CHECK_EQ(fb.audio.play(fb.audio.opaque, "generated:x", 1.0f, 1.0f, 1, 2), 0u);
+    CHECK_EQ(fb.audio.playAt(fb.audio.opaque, "generated:x", good, 1.0f, 1.0f, 2), 0u);
+    fb.audio.stop(fb.audio.opaque, 7, 0.0f);
+    full.tick();   // 7 finishes in this tick, and is retired in the next
+    full.tick();
+    CHECK_EQ(fb.audio.play(fb.audio.opaque, "generated:x", 1.0f, 1.0f, 1, 2), 257u);
+}
+
+void testTheCallsThatNameAHandleAndTheReadsMakeNoLedgerWhereThereIsNone() {
+    AudioClipInfo::Clear();
+    entt::registry registry;
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    SupersonicScriptAudio& a = blocks.audio;
+    a.stop(a.opaque, 1, 0.0f);
+    a.setVolume(a.opaque, 1, 0.5f, 0.0f);
+    a.setPitch(a.opaque, 1, 1.5f);
+    a.pause(a.opaque, 1, 1);
+    a.seek(a.opaque, 1, 0.5f);
+    CHECK_EQ(a.isPlaying(a.opaque, 1), 0);
+    CHECK_EQ(a.wasFinished(a.opaque, 1), 0);
+    CHECK(registry.ctx().find<AudioLedger>() == nullptr);   // no sound was ever asked for, so there is no ledger to be made by asking about one
+    CHECK_EQ(StateHash::Compute(registry), StateHash::Compute(entt::registry{}));
+    // A group's volume is a command, and is the first thing a ledger is made for.
+    a.setGroupVolume(a.opaque, SUPERSONIC_AUDIO_GROUP_MUSIC, 0.5f, 0.0f);
+    CHECK(registry.ctx().find<AudioLedger>() != nullptr);
+    if (registry.ctx().find<AudioLedger>()) CHECK(registry.ctx().find<AudioLedger>()->Active());
+}
+
+void testAStringTheScriptOwnsIsCopiedBeforeTheCallReturns() {
+    AudioClipInfo::Clear();
+    rememberClip("generated:first", 1000);
+    rememberClip("generated:second", 1000);
+    LedgerWorld w;
+    w.ledger().SetEngineAttached(true);   // so that the engine's half keeps what it was asked
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+    SupersonicScriptAudio& a = blocks.audio;
+    const float at[3] = {1.0f, 2.0f, 3.0f};
+    char buffer[32];
+    std::strcpy(buffer, "generated:first");
+    CHECK_EQ(a.play(a.opaque, buffer, 1.0f, 1.0f, 0, 2), 1u);
+    std::strcpy(buffer, "generated:second");   // the script reuses its buffer
+    CHECK_EQ(a.playAt(a.opaque, buffer, at, 1.0f, 1.0f, 2), 2u);
+    std::strcpy(buffer, "XXXXXXXXXXXXXXXXX");
+    const std::vector<AudioLedger::Command> commands = w.ledger().TakeCommands();
+    CHECK_EQ(commands.size(), size_t{2});
+    if (commands.size() == 2) {
+        CHECK(commands[0].path == "generated:first");
+        CHECK(!commands[0].positional);
+        CHECK(commands[1].path == "generated:second");
+        CHECK(commands[1].positional);
+        CHECK(commands[1].position == glm::vec3(1.0f, 2.0f, 3.0f));
+    }
+}
+
+// A script that plays a sound again when the one it started has ended: the thing the block is for, a branch on what the sound is doing. What it
+// saw, and the hash after every tick, must not depend on whether an engine is there or how it is fed.
+struct BranchingRun {
+    std::vector<std::string> seen;
+    std::vector<uint64_t> hashes;
+    std::vector<unsigned int> handles;
+    int restarts{0};
+    int edges{0};
+    size_t mostVoices{0};
+};
+
+BranchingRun runTheBranchingScript(int leg) {
+    AudioClipInfo::Clear();
+    BranchingRun run;
+    ScriptedWorld w;
+    std::unique_ptr<AudioEngine> engine;
+    if (leg == 0) {
+        rememberClip("generated:c", 1500);
+    } else {
+        engine = std::make_unique<AudioEngine>(headlessOptions());
+        engine->AddClip("generated:c", sawClip(1500));
+        AudioSystem::Attach(w.registry, *engine);
+    }
+    unsigned int handle = 0;
+    g_audioPlan.act = [&](const SupersonicScriptAudio& audio, int) {
+        const bool edge = audio.wasFinished(audio.opaque, handle) != 0;
+        if (edge) ++run.edges;
+        if (!audio.isPlaying(audio.opaque, handle)) {
+            handle = audio.play(audio.opaque, "generated:c", 1.0f, 1.0f, 0, SUPERSONIC_AUDIO_GROUP_SFX);
+            run.handles.push_back(handle);
+            ++run.restarts;
+        }
+        run.seen.push_back(std::string(edge ? "F" : "-") + (audio.isPlaying(audio.opaque, handle) ? "P" : "-"));
+    };
+    for (int t = 0; t < 40; ++t) {
+        w.tick();
+        if (engine) {
+            AudioSystem::Update(w.registry, *engine, kTick);
+            if (leg == 1) {
+                engine->PumpHeadless(750);
+            } else {
+                const size_t pieces[] = {61, 7, 1, 333};
+                size_t left = 750;
+                for (size_t k = 0; left > 0; ++k) {
+                    const size_t n = std::min(left, pieces[k % 4]);
+                    engine->PumpHeadless(n);
+                    left -= n;
+                }
+            }
+            run.mostVoices = std::max(run.mostVoices, AudioLedger::For(w.registry).EngineVoices().size());
+        }
+        run.hashes.push_back(StateHash::Compute(w.registry));
+    }
+    if (engine) AudioSystem::Detach(w.registry);
+    return run;
+}
+
+void testAScriptThatBranchesOnTheBlockPlaysTheSameWithNoEngineAndWithOne() {
+    const BranchingRun none = runTheBranchingScript(0);
+    const BranchingRun one = runTheBranchingScript(1);
+    const BranchingRun odd = runTheBranchingScript(2);
+    // Worked out by hand: it plays in its first call, the sound is over at the end of the second tick, the third call sees the edge and plays again.
+    CHECK_EQ(none.restarts, 20);
+    CHECK_EQ(none.edges, 19);
+    CHECK((none.handles.size() == 20 && none.handles.front() == 1u && none.handles.back() == 20u));
+    CHECK(none.seen.size() == 40 && none.seen[0] == "-P" && none.seen[1] == "-P" && none.seen[2] == "FP" && none.seen[3] == "-P");
+    CHECK(one.seen == none.seen);
+    CHECK(odd.seen == none.seen);
+    CHECK(one.handles == none.handles);
+    CHECK(odd.handles == none.handles);
+    CHECK(one.hashes == none.hashes);
+    CHECK(odd.hashes == none.hashes);
+    CHECK(one.mostVoices >= 1);   // the engine was playing them, so the equality is not between runs of silence
+    CHECK(odd.mostVoices >= 1);
+    CHECK(none.hashes.front() != none.hashes.back());
+}
+
+void testAScriptsPlayIsAdvancedByTheDriversLedgerTickInTheSameTick() {
+    AudioClipInfo::Clear();
+    rememberClip("generated:probe", 1500);   // 800 frames a tick at 1/60
+    const char* args[] = {"test_audiotransport", "--headless", "--scene", "assets/scenes/MainScene.scene", "--frames", "8"};
+    const LaunchOptions options = LaunchOptions::Parse(6, args);
+    CHECK(options.ok);
+    if (!options.ok) return;
+    ScriptedWorld unused;   // registers the probe script and clears the plan
+    SimulationHost host(options);
+    entt::registry& registry = host.Registry();
+    const entt::entity scripted = registry.create();
+    registry.emplace<TransformComponent>(scripted);
+    registry.emplace<ScriptComponent>(scripted).scriptName = "AudioProbe";
+    unsigned int handle = 0;
+    int finishedAt = 0;
+    std::vector<int> playingAt;
+    g_audioPlan.act = [&](const SupersonicScriptAudio& audio, int call) {
+        if (call == 1) handle = audio.play(audio.opaque, "generated:probe", 1.0f, 1.0f, 0, SUPERSONIC_AUDIO_GROUP_SFX);
+        if (audio.wasFinished(audio.opaque, handle) && finishedAt == 0) finishedAt = call;
+        if (audio.isPlaying(audio.opaque, handle)) playingAt.push_back(call);
+    };
+    host.RunFrames(8);
+    CHECK_EQ(handle, 1u);
+    CHECK_EQ(finishedAt, 3);   // the second tick's ledger clock ended it, and the third tick's script is the first to see the edge
+    CHECK((playingAt == std::vector<int>{1, 2}));
+    CHECK(registry.ctx().find<AudioLedger>() != nullptr);
+}
+
 } // namespace
 
 static void runTests() {
@@ -2640,6 +3095,14 @@ static void runTests() {
     testTheEnginesHalfDoesWhatTheLedgerAsked();
     testAPositionalOneShotIsHeardFromWhereItIsAndMakesNoEntity();
     testTheDriverTicksTheLedgerAfterTheLayersAndNotWhileTheWorldIsHeld();
+    // The script ABI's audio block (14.9, provisional)
+    testTheAudioBlockIsHandedToEveryScriptAndPlaysThroughTheLedger();
+    testEveryCallOfTheBlockDoesWhatTheSameCallOnTheLedgerDoes();
+    testTheBlockRefusesWhatItCannotNameAndIsInertOnAHandleThatIsNone();
+    testTheCallsThatNameAHandleAndTheReadsMakeNoLedgerWhereThereIsNone();
+    testAStringTheScriptOwnsIsCopiedBeforeTheCallReturns();
+    testAScriptThatBranchesOnTheBlockPlaysTheSameWithNoEngineAndWithOne();
+    testAScriptsPlayIsAdvancedByTheDriversLedgerTickInTheSameTick();
 }
 
-TEST_MAIN("test_audiotransport", 978)
+TEST_MAIN("test_audiotransport", 1065)

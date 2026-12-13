@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/EntityLookup.hpp"
@@ -1261,6 +1262,94 @@ int scriptCharacterTrySetHeight(void* opaque, SupersonicEntity token, float newH
     return changed ? 1 : 0;
 }
 
+// ---- The audio block, appended in 14.9 (provisional) --------------------------------------------------------------------------------
+//
+// Every call goes to the AUDIO LEDGER of the registry in `opaque` (core/AudioLedger.hpp) and never to an audio engine: a handle is a number the ledger mints, and isPlaying and
+// wasFinished are answered from the tick clock and the clip's length, so a script may branch on them and a replay still reproduces. What this file adds to the ledger's own rules is only
+// the translation of the ABI's plain types: a string is copied on entry (and refused when it is null, empty or longer than 4096 bytes), a group number that is not one of the sixteen is Sfx, a
+// position that is not finite is refused, and a block built with no world behind it is inert.
+//
+// The calls that name a handle (and the two reads) use the ledger the registry HAS: a registry that no sound was ever played in has nothing a handle could name, and asking must not make one, so a game
+// that never plays carries no ledger, as the ledger's own header requires. play, playAt and setGroupVolume are the commands that make it (a refused play does not).
+
+constexpr size_t kMaxAudioPathBytes = 4096;
+
+AudioLedger* audioLedgerOf(void* opaque) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    return registry ? registry->ctx().find<AudioLedger>() : nullptr;
+}
+
+// The path a script gave, copied; false for one that names nothing: null, empty, or not ended within the bound.
+bool audioPathOf(const char* path, std::string& out) {
+    if (path == nullptr || path[0] == '\0') return false;
+    const void* end = std::memchr(path, 0, kMaxAudioPathBytes + 1);
+    if (end == nullptr) return false;
+    out.assign(path, static_cast<const char*>(end));
+    return true;
+}
+
+// A group number from a script: one of the sixteen, or Sfx, as the ledger itself reads a group it was handed that is none.
+uint8_t audioGroupOf(int group) {
+    return group >= 0 && group < static_cast<int>(AudioGroups::kSlots) ? static_cast<uint8_t>(group) : AudioGroups::Sfx;
+}
+
+unsigned int scriptAudioPlay(void* opaque, const char* path, float volume, float pitch, int loop, int group) {
+    std::string name;
+    if (opaque == nullptr || !audioPathOf(path, name)) return 0;
+    AudioPlayParams params;
+    params.loop = loop != 0;
+    params.volume = volume;
+    params.pitch = pitch;
+    params.group = audioGroupOf(group);
+    return AudioLedger::For(*static_cast<entt::registry*>(opaque)).Play(name, params);
+}
+
+unsigned int scriptAudioPlayAt(void* opaque, const char* path, const float position[3], float volume, float pitch, int group) {
+    std::string name;
+    if (opaque == nullptr || position == nullptr || !audioPathOf(path, name)) return 0;
+    if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2])) return 0;
+    AudioPlayParams params;
+    params.volume = volume;
+    params.pitch = pitch;
+    params.group = audioGroupOf(group);
+    return AudioLedger::For(*static_cast<entt::registry*>(opaque)).PlayAt(name, glm::vec3(position[0], position[1], position[2]), params);
+}
+
+void scriptAudioStop(void* opaque, unsigned int handle, float fadeSeconds) {
+    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Stop(handle, fadeSeconds);
+}
+
+void scriptAudioSetVolume(void* opaque, unsigned int handle, float volume, float fadeSeconds) {
+    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->SetVolume(handle, volume, fadeSeconds);
+}
+
+void scriptAudioSetPitch(void* opaque, unsigned int handle, float pitch) {
+    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->SetPitch(handle, pitch);
+}
+
+void scriptAudioPause(void* opaque, unsigned int handle, int paused) {
+    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Pause(handle, paused != 0);
+}
+
+void scriptAudioSeek(void* opaque, unsigned int handle, float seconds) {
+    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Seek(handle, seconds);
+}
+
+int scriptAudioIsPlaying(void* opaque, unsigned int handle) {
+    const AudioLedger* ledger = audioLedgerOf(opaque);
+    return ledger && ledger->IsPlaying(handle) ? 1 : 0;
+}
+
+int scriptAudioWasFinished(void* opaque, unsigned int handle) {
+    const AudioLedger* ledger = audioLedgerOf(opaque);
+    return ledger && ledger->WasFinished(handle) ? 1 : 0;
+}
+
+void scriptAudioSetGroupVolume(void* opaque, int group, float volume, float fadeSeconds) {
+    if (opaque == nullptr || group < 0 || group >= static_cast<int>(AudioGroups::kSlots)) return;
+    AudioLedger::For(*static_cast<entt::registry*>(opaque)).SetGroupVolume(static_cast<uint8_t>(group), volume, fadeSeconds);
+}
+
 } // namespace
 
 extern "C" void builtinRotator(SupersonicScriptContext* ctx) {
@@ -1335,6 +1424,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         SupersonicScriptRandom{random, scriptRngUnit, scriptRngRange, scriptRngIntRange, scriptRngChance},
         SupersonicScriptCharacter{character, scriptCharacterMove, scriptCharacterMoveKinematic, scriptCharacterAddImpulse,
                                   scriptCharacterAddImpulseAtPoint, scriptCharacterTrySetHeight},
+        SupersonicScriptAudio{&registry, scriptAudioPlay, scriptAudioPlayAt, scriptAudioStop, scriptAudioSetVolume, scriptAudioSetPitch,
+                              scriptAudioPause, scriptAudioSeek, scriptAudioIsPlaying, scriptAudioWasFinished, scriptAudioSetGroupVolume},
     };
 }
 
@@ -1525,6 +1616,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.timeControl = &blocks.timeControl;
         ctx.rng = &blocks.rng;
         ctx.character = &blocks.character;
+        ctx.audio = &blocks.audio;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
