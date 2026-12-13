@@ -25,6 +25,8 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/HotReloadEngine.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/UICanvas.hpp"
+#include "core/UIInput.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -68,6 +70,28 @@ void sceneSwitcher(SupersonicScriptContext* ctx) {
     if (ctx->world && ctx->world->loadScene) {
         ctx->world->loadScene(ctx->world->opaque, path);
     }
+}
+
+// The widgets block and ui->setVisible through a REGISTERED script on the real pass (ScriptEngine::Update fills the context): each entity hides itself, a toggle checks itself and a
+// slider moves itself, and writes what it reads back into the plan.
+struct SelfHidePlan {
+    int checkedReadBack{0};      // calls that read the toggle's write back as checked
+    int valueReadBack{0};        // calls that read the slider's write back as 0.75
+    int changesReported{0};      // calls that were told of a change
+    int ranWithWidgets{0};       // calls that were handed the widgets block at all
+};
+SelfHidePlan g_selfHide;
+
+void selfHider(SupersonicScriptContext* ctx) {
+    ctx->ui->setVisible(ctx->ui->opaque, ctx->entityId, 0);
+    const SupersonicScriptWidgets* w = ctx->widgets;
+    if (!w) return;
+    ++g_selfHide.ranWithWidgets;
+    w->setChecked(w->opaque, ctx->entityId, 1);
+    w->setValue(w->opaque, ctx->entityId, 0.75f);
+    if (w->isChecked(w->opaque, ctx->entityId)) ++g_selfHide.checkedReadBack;
+    if (w->getValue(w->opaque, ctx->entityId) == 0.75f) ++g_selfHide.valueReadBack;
+    if (w->wasChanged(w->opaque, ctx->entityId)) ++g_selfHide.changesReported;
 }
 
 // What a script that paces time asks for, per the three calls the time block has. The values are the test's.
@@ -220,7 +244,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 8);   // 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 11);   // 14.11 (PROVISIONAL, S14's widgets block; 14.9 and 14.10 are the other lanes' of the wave and not on this branch), after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -241,6 +265,8 @@ static void testApiVersionIsPinned() {
     // history.
     CHECK_EQ(sizeof(SupersonicScriptInput), 8 * sizeof(void*));
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
+    // The widgets block (14.11, provisional): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
+    CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
     // total moves with padding on a different platform, while an offset that
@@ -416,6 +442,48 @@ static void testAScriptCanAskForAnotherScene() {
     CHECK_MSG(!result.ok, "a scene that is not on disk cannot load");
     CHECK_MSG(registry.valid(entity), "a failed load keeps the scene that was open");
     CHECK(scenes.CurrentPath() == SceneManager::kDefaultScene);
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// The card's defect: ui->setVisible reached a text, a panel and a button and ignored every other element. A registered script on each of the others, run through the real pass (which
+// also proves the pass hands a script the widgets block: ctx->widgets is not null), hides its own element, and its own write to a toggle or a slider is read back and is not
+// reported to it as a change.
+static void testARegisteredScriptHidesEveryKindOfElementAndReadsItsOwnWidgetWrite() {
+    ScriptRegistry::Get().Register("SelfHider", selfHider, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    const auto addScripted = [&](auto&& addElement) {
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        addElement(entity);
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = "SelfHider";
+        script.isEnabled = true;
+        return entity;
+    };
+    const auto field = addScripted([&](entt::entity e) { registry.emplace<UITextFieldComponent>(e); });
+    const auto image = addScripted([&](entt::entity e) { registry.emplace<UIImageComponent>(e); });
+    const auto shape = addScripted([&](entt::entity e) { registry.emplace<UIShapeComponent>(e); });
+    const auto stack = addScripted([&](entt::entity e) { registry.emplace<UIStackComponent>(e); });
+    const auto toggle = addScripted([&](entt::entity e) { registry.emplace<UIToggleComponent>(e); });
+    const auto slider = addScripted([&](entt::entity e) { registry.emplace<UISliderComponent>(e); });
+    g_selfHide = SelfHidePlan{};
+
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).visible, "a script hides a text field");
+    CHECK_MSG(!registry.get<UIImageComponent>(image).visible, "an image");
+    CHECK_MSG(!registry.get<UIShapeComponent>(shape).visible, "a shape");
+    CHECK_MSG(!registry.get<UIStackComponent>(stack).visible, "a stack");
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).visible && !registry.get<UISliderComponent>(slider).visible, "and a toggle and a slider");
+    CHECK_MSG(registry.get<UIToggleComponent>(toggle).checked, "the script's own write to the toggle stands");
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).changedThisTick && !registry.get<UIToggleComponent>(toggle).changedPending,
+              "and is not a change the player made: nothing is latched, so the script is never told about its own write");
+    CHECK_MSG(registry.get<UISliderComponent>(slider).value == 0.75f && !registry.get<UISliderComponent>(slider).changedThisTick && !registry.get<UISliderComponent>(slider).changedPending,
+              "likewise the slider's: written, not latched");
+    CHECK_EQ(g_selfHide.ranWithWidgets, 6);   // every one of the six scripts was handed the block by the real pass
+    CHECK_MSG(g_selfHide.checkedReadBack == 1 && g_selfHide.valueReadBack == 1, "each script read its own write back on the same call");
+    CHECK_MSG(g_selfHide.changesReported == 0, "and none was told of its own write as a change");
 
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
@@ -1631,6 +1699,99 @@ static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyO
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample SettingsMenuScript (S14), loaded for real: it finds three widgets by name, turns navigation on and focuses the volume slider on its first tick, and hears each edit on the
+// tick that has it, keeping what it heard in its own state. The edits are made the way the pointer's pass makes them (a latched write, then the tick's latch), and a tick
+// with no edit hears nothing. The widgets it enables and the scale it sets are the registry's, which this reads back.
+static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("SettingsMenuScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the settings menu script");
+        return;
+    }
+
+    entt::registry registry;
+    const auto menu = registry.create();
+    registry.emplace<TransformComponent>(menu);
+    registry.emplace<TagComponent>(menu, "Menu");
+    auto& script = registry.emplace<ScriptComponent>(menu);
+    script.scriptName = "SettingsMenuScript";
+    script.isEnabled = true;
+    const auto volume = registry.create();
+    registry.emplace<TagComponent>(volume, "MusicVolume");
+    {
+        auto& slider = registry.emplace<UISliderComponent>(volume);
+        slider.value = 0.5f;
+    }
+    const auto muted = registry.create();
+    registry.emplace<TagComponent>(muted, "Muted");
+    registry.emplace<UIToggleComponent>(muted);
+    const auto scale = registry.create();
+    registry.emplace<TagComponent>(scale, "MenuScale");
+    {
+        auto& slider = registry.emplace<UISliderComponent>(scale);
+        slider.minValue = 0.75f;
+        slider.maxValue = 1.5f;
+        slider.step = 0.25f;
+        slider.value = 1.0f;
+    }
+
+    const auto stateOf = [&](const char* name, float fallback) {
+        const auto& state = registry.get<ScriptComponent>(menu).state;
+        const auto found = std::find_if(state.begin(), state.end(), [&](const auto& entry) { return entry.first == name; });
+        return found == state.end() ? fallback : found->second;
+    };
+    const auto tick = [&] {
+        UIInput::BeginTickClicks(registry);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+    };
+
+    tick();
+    const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+    CHECK_MSG(navigation != nullptr && navigation->enabled, "the first tick turns focus navigation on");
+    const auto* focus = registry.ctx().find<UICanvas::UINavigationState>();
+    CHECK_MSG(focus != nullptr && focus->focused == volume && !focus->ringVisible, "and focuses the volume slider without showing the ring");
+    CHECK_MSG(stateOf("volume", -1.0f) == 0.5f && stateOf("muted", -1.0f) == 0.0f && stateOf("scale", -1.0f) == 1.0f, "and takes the values it starts with");
+    CHECK_MSG(stateOf("changes", 0.0f) == 0.0f, "no edit yet");
+
+    // A drag of the volume slider, as the pointer pass makes it: a latched write, then the tick's latch.
+    UIInput::SetSliderValue(registry, volume, 0.25f, true);
+    tick();
+    CHECK_MSG(stateOf("volume", -1.0f) == 0.25f && stateOf("changes", 0.0f) == 1.0f, "the tick with the edit hears it and keeps the value");
+    tick();
+    CHECK_MSG(stateOf("changes", 0.0f) == 1.0f, "the next tick, with none, hears nothing");
+
+    // Moving the slider with no latch (a write the game made, or a drag in progress this frame) is not an edit.
+    UIInput::SetSliderValue(registry, volume, 0.9f, false);
+    tick();
+    CHECK_MSG(stateOf("volume", -1.0f) == 0.25f && stateOf("changes", 0.0f) == 1.0f, "an unlatched write is not heard");
+    UIInput::SetSliderValue(registry, volume, 0.25f, false);
+
+    // The mute toggle greys the slider out, and un-muting gives it back.
+    UIInput::ActivateToggle(registry, muted);
+    tick();
+    CHECK_MSG(stateOf("muted", -1.0f) == 1.0f && stateOf("changes", 0.0f) == 2.0f, "checking Muted is heard");
+    CHECK_MSG(!registry.get<UISliderComponent>(volume).enabled, "and the volume slider is disabled by the script");
+    CHECK_MSG(!registry.get<UISliderComponent>(volume).changedThisTick && !registry.get<UISliderComponent>(volume).changedPending, "which is not a change of the slider's value");
+    UIInput::ActivateToggle(registry, muted);
+    tick();
+    CHECK_MSG(stateOf("muted", -1.0f) == 0.0f && registry.get<UISliderComponent>(volume).enabled, "unchecking it enables the slider again");
+
+    // The scale slider sets the player's interface scale.
+    CHECK_MSG(registry.ctx().find<UICanvas::UIScaleSettings>() == nullptr, "no scale settings before the player picks one");
+    UIInput::SetSliderValue(registry, scale, 1.5f, true);
+    tick();
+    const auto* settings = registry.ctx().find<UICanvas::UIScaleSettings>();
+    CHECK_MSG(stateOf("scale", -1.0f) == 1.5f && settings != nullptr && settings->userScale == 1.5f, "the scale slider sets UIScaleSettings::userScale");
+    CHECK_MSG(stateOf("changes", 0.0f) == 4.0f, "and every edit was counted once");
+
+    // Two edits on one tick are two changes, heard together.
+    UIInput::SetSliderValue(registry, volume, 0.75f, true);
+    UIInput::SetSliderValue(registry, scale, 1.0f, true);
+    tick();
+    CHECK_MSG(stateOf("volume", -1.0f) == 0.75f && stateOf("scale", -1.0f) == 1.0f && stateOf("changes", 0.0f) == 6.0f && settings->userScale == 1.0f, "two edits on one tick are both heard");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
@@ -1638,6 +1799,7 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
 static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
 static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {}
 static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
+static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {}
 #endif
 
 static void runTests() {
@@ -1649,6 +1811,7 @@ static void runTests() {
     testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
     testTheDefaultCutOfAReleasedJumpIsHalf();
+    testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1661,6 +1824,7 @@ static void runTests() {
     testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold();
     testAScriptDrawsThroughTheAbiAndTheHashSeesIt();
     testAScriptCanAskForAnotherScene();
+    testARegisteredScriptHidesEveryKindOfElementAndReadsItsOwnWidgetWrite();
     testAScriptCanAskForTheConfinedPointer();
     testAScriptReadsContactDetailAndFiltersRays();
     testIsGroundedExCountsTheWorldGroundPlaneUnderEveryMask();
@@ -1668,12 +1832,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (239 checks); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 205 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (268 checks at S14, the settings-menu case among them); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 217 checks (205 before S14): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 230)
+TEST_MAIN("test_scripts", 268)
 #else
-TEST_MAIN("test_scripts", 200)
+TEST_MAIN("test_scripts", 217)
 #endif

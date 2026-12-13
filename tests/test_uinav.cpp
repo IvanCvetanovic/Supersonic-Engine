@@ -11,6 +11,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/PlayMode.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIInput.hpp"
 
@@ -884,6 +885,84 @@ static void testTurningNavigationOffWhileAFieldHoldsTheKeyboardStillPutsTheFocus
     CHECK_MSG(focusedOf(registry) == entt::null && !ringOf(registry), "off clears the focus, a field or no field");
 }
 
+// S14: the settings menu a person walks with a pad on the laptops (tests/fixtures/ui/ui_widgets.scene, docs/planning/2026-12-13-s14-local-handoff.md) is walked here first, on the
+// reference 1920x1080 layout, so the handoff's expected order is a held fact and not a prediction, and the geometry of the fixture (the widths that keep a column of different widgets
+// one column to the sideways rule) cannot be edited into a menu a pad cannot walk. The pad's focus is where SettingsMenuScript leaves it after its first tick: on the volume slider, the ring hidden.
+static void testTheFixtureSettingsMenuIsWalkedInTheOrderTheHandoffExpects() {
+    entt::registry registry;
+    const auto loaded = SceneSerializer::Deserialize(registry, "tests/fixtures/ui/ui_widgets.scene");
+    CHECK_MSG(loaded.ok, "the fixture menu loads: " + loaded.message);
+    if (!loaded.ok) return;
+    const auto byTag = [&](const std::string& tag) {
+        for (auto [entity, tagged] : registry.view<TagComponent>().each()) {
+            if (tagged.tag == tag) return entity;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto tagOf = [&](entt::entity entity) -> std::string {
+        const auto* tagged = entity == entt::null ? nullptr : registry.try_get<TagComponent>(entity);
+        return tagged != nullptr ? tagged->tag : std::string("(nothing)");
+    };
+
+    turnNavigationOn(registry);
+    UINavigationState start;
+    start.focused = byTag("MusicVolume");
+    registry.ctx().insert_or_assign(start);
+    CHECK(start.focused != entt::null);
+
+    frame(registry, UINavInput{});
+    CHECK_MSG(tagOf(focusedOf(registry)) == "MusicVolume" && !ringOf(registry), "a focus the script gave shows no ring until somebody presses");
+    frame(registry, pressed(false, true));
+    CHECK_MSG(tagOf(focusedOf(registry)) == "MusicVolume" && ringOf(registry), "the first press shows the ring on it and moves nothing");
+
+    // Down, in the order a person reads the menu: the slider, the mute box, the scale slider, the three radios, the skinned button; and the disabled one under it is never reached.
+    const std::vector<std::string> down = {"Muted", "MenuScale", "Difficulty Easy", "Difficulty Normal", "Difficulty Hard", "Apply Button", "Apply Button"};
+    for (size_t i = 0; i < down.size(); ++i) {
+        frame(registry, pressed(false, true));
+        CHECK_MSG(tagOf(focusedOf(registry)) == down[i], "down, press " + std::to_string(i + 1) + ": expected " + down[i] + ", got " + tagOf(focusedOf(registry)));
+    }
+    frame(registry, pressed(false, false, false, true));
+    CHECK_MSG(tagOf(focusedOf(registry)) == "Back Button", "right from the skinned button is the colour-fill one beside it");
+    frame(registry, pressed(true));
+    CHECK_MSG(tagOf(focusedOf(registry)) == "Difficulty Hard", "and up from it is the last radio");
+    // Back up the column.
+    for (const char* expected : {"Difficulty Normal", "Difficulty Easy", "MenuScale", "Muted", "MusicVolume"}) {
+        frame(registry, pressed(true));
+        CHECK_MSG(tagOf(focusedOf(registry)) == expected, std::string("up: expected ") + expected + ", got " + tagOf(focusedOf(registry)));
+    }
+    // A horizontal slider steps with left and right and keeps the focus: 0.6 in steps of 0.05.
+    const auto volume = byTag("MusicVolume");
+    frame(registry, pressed(false, false, false, true));
+    CHECK_NEAR(registry.get<UISliderComponent>(volume).value, 0.65f);
+    frame(registry, pressed(false, false, true));
+    frame(registry, pressed(false, false, true));
+    CHECK_NEAR(registry.get<UISliderComponent>(volume).value, 0.55f);
+    CHECK_MSG(tagOf(focusedOf(registry)) == "MusicVolume", "stepping leaves the focus where it is");
+    // Accept flips the mute box, and chooses a radio (unchecking the one before).
+    frame(registry, pressed(false, true));
+    frame(registry, pressed(false, false, false, false, true));
+    CHECK_MSG(registry.get<UIToggleComponent>(byTag("Muted")).checked, "accept on the mute box checks it");
+    // Right from the mute box is the vertical fader, which steps with UP and DOWN (its axis), keeps the focus and is left again by a left press.
+    frame(registry, pressed(false, false, false, true));
+    CHECK_MSG(tagOf(focusedOf(registry)) == "Fader", "right from the mute box is the fader");
+    const auto fader = byTag("Fader");
+    frame(registry, pressed(false, true));
+    CHECK_NEAR(registry.get<UISliderComponent>(fader).value, 4.0f);
+    frame(registry, pressed(true));
+    frame(registry, pressed(true));
+    CHECK_NEAR(registry.get<UISliderComponent>(fader).value, 6.0f);
+    CHECK_MSG(tagOf(focusedOf(registry)) == "Fader", "up and down step a vertical slider and leave the focus on it");
+    frame(registry, pressed(false, false, true));
+    CHECK_MSG(tagOf(focusedOf(registry)) == "Muted", "left from the fader is back in the column");
+    // Choosing Hard leaves one member of the group checked.
+    for (int i = 0; i < 4; ++i) frame(registry, pressed(false, true));
+    CHECK_MSG(tagOf(focusedOf(registry)) == "Difficulty Hard", "four downs from the mute box reach Hard");
+    frame(registry, pressed(false, false, false, false, true));
+    CHECK_MSG(registry.get<UIToggleComponent>(byTag("Difficulty Hard")).checked && !registry.get<UIToggleComponent>(byTag("Difficulty Normal")).checked &&
+                  !registry.get<UIToggleComponent>(byTag("Difficulty Easy")).checked,
+              "accept on Hard chooses it and unchecks the one that was");
+}
+
 static void testAnElementsRectIsTheOneTheLayoutPassGaveIt() {
     entt::registry registry;
     // Both anchored at the same place: only the layout pass tells them apart, and puts the second ABOVE the first.
@@ -1311,6 +1390,7 @@ static void runTests()
     testAToggleAndASliderAreCandidatesByTheSameRulesAsAButton();
     testAToggleAndASliderOnARaisedLayerOwnNavigationToo();
     testEveryKindIsMeasuredAtTheScaleOfTheUI();
+    testTheFixtureSettingsMenuIsWalkedInTheOrderTheHandoffExpects();
     testAnElementsRectIsTheOneTheLayoutPassGaveIt();
     testAMenuOnARaisedLayerOwnsNavigationAndGivesItBack();
     testAFocusedElementThatHidesLosesItAndDoesNotGetItBack();
@@ -1330,4 +1410,4 @@ static void runTests()
 }
 
 // The floor is the count (GCC 13.3, Linux x64): raised in step with the cases, never lowered.
-TEST_MAIN("test_uinav", 316)
+TEST_MAIN("test_uinav", 345)

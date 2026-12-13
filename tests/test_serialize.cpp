@@ -4100,6 +4100,70 @@ static void testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip() 
     CHECK_EQ(sparseSeen, 1u);
 }
 
+// S14: the settings menu a person looks at on the laptops (docs/planning/2026-12-13-s14-local-handoff.md) is a scene file nothing else reads, so this is what keeps it from rotting:
+// it loads, it holds each widget by the NAME the sample plugin's SettingsMenuScript finds it by (a renamed Tag would leave the script finding nothing and the menu still drawing), a radio group
+// with exactly one member chosen, a skinned button with all five pictures and a disabled skinned one, and it is the same menu after a save and a load. Run from the repository root, as
+// every suite is.
+static void testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad() {
+    const std::string path = "tests/fixtures/ui/ui_widgets.scene";
+    entt::registry registry;
+    const auto result = SceneSerializer::Deserialize(registry, path);
+    CHECK_MSG(result.ok, "the fixture menu loads: " + path + " " + result.message);
+    if (!result.ok) return;
+
+    const auto named = [&](const std::string& tag) {
+        for (auto [entity, tagged] : registry.view<TagComponent>().each()) {
+            if (tagged.tag == tag) return entity;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto volume = named("MusicVolume");
+    const auto muted = named("Muted");
+    const auto scale = named("MenuScale");
+    CHECK_MSG(volume != entt::null && registry.all_of<UISliderComponent>(volume), "MusicVolume is a slider, by the name the script finds it by");
+    CHECK_MSG(muted != entt::null && registry.all_of<UIToggleComponent>(muted), "Muted is a toggle");
+    CHECK_MSG(scale != entt::null && registry.all_of<UISliderComponent>(scale), "MenuScale is a slider");
+    if (volume == entt::null || muted == entt::null || scale == entt::null) return;
+    CHECK_NEAR(registry.get<UISliderComponent>(volume).value, 0.6f);
+    CHECK_NEAR(registry.get<UISliderComponent>(scale).minValue, 0.75f);
+    CHECK_NEAR(registry.get<UISliderComponent>(scale).maxValue, 1.5f);
+    CHECK_MSG(!registry.get<UIToggleComponent>(muted).checked, "it starts unmuted");
+
+    int radios = 0;
+    int chosen = 0;
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        if (toggle.group > 0) {
+            ++radios;
+            if (toggle.checked) ++chosen;
+        }
+    }
+    CHECK_MSG(radios == 3 && chosen == 1, "three radio toggles, exactly one chosen");
+
+    int skinned = 0;
+    int disabled = 0;
+    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+        if (!button.skin.any()) continue;
+        ++skinned;
+        if (!button.enabled) ++disabled;
+        CHECK_MSG(!button.skin.normal.empty() && !button.skin.hover.empty() && !button.skin.pressed.empty() && !button.skin.disabled.empty() && !button.skin.focused.empty(),
+                  "a skinned button names all five pictures");
+        CHECK_MSG(button.skin.border.left == 8.0f && button.skin.textureSize.x == 32.0f, "and the nine-slice the pictures are cut for");
+    }
+    CHECK_MSG(skinned == 2 && disabled == 1, "two skinned buttons, one of them disabled");
+
+    bool scripted = false;
+    for (auto [entity, script] : registry.view<ScriptComponent>().each()) {
+        if (script.scriptName == "SettingsMenuScript" && script.isEnabled) scripted = true;
+    }
+    CHECK_MSG(scripted, "an enabled SettingsMenuScript is on an entity of the menu");
+
+    // A save and a load keep every widget: the text of the second save is the first's.
+    const std::string once = SceneSerializer::SerializeToString(registry);
+    entt::registry again;
+    CHECK(SceneSerializer::DeserializeFromString(again, once).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(again) == once, "the menu is the same after a save and a load");
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -4175,7 +4239,8 @@ static void runTests() {
     testAUiImageKeepsItsPathAndSlices();
     // S14.
     testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
+    testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1071)
+TEST_MAIN("test_serialize", 1088)

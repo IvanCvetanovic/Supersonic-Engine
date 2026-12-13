@@ -96,6 +96,20 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.11 (PROVISIONAL: the number is assigned when the card merges, and 14.9 and 14.10 belong to other cards of the wave) - the widgets block (S14): one
+ *       new BLOCK, SupersonicScriptWidgets, after the last pointer of the context (`widgets`), and the event kind SUPERSONIC_EVENT_UI_VALUE_CHANGED (3). The
+ *       value widgets are the toggle (a checkbox, or one of a radio group) and the slider; their VALUES are read and written here (isChecked, setChecked,
+ *       getValue, setValue), a CHANGE by the player or by a navigation key is heard for exactly one tick (wasChanged, and the event the tick after), setEnabled
+ *       and setFocus act on them and on a button, setNavigation turns the pad and keyboard navigation on and off, uiScale and setUiScale are the player's own
+ *       factor on the UI's size, and setImage changes the picture of an image element. All of it polled, as the world block's comment argues (a callback would be a
+ *       second entry point to re-resolve on every reload).
+ *       WHAT IS REPLAY-SAFE. A widget's value and its change are part of what a tick is handed: the recording keeps them (the `uiv` segment) and a replayed tick
+ *       installs them, so isChecked, getValue and wasChanged answer the same on a replay whatever the watcher did with the mouse. Hover, a field's text, a submit and
+ *       the focus are LIVE UI state that is not recorded: a script must not put them into simulation state, which is why there is no hasFocus.
+ *       ONE MEANING FIXED, not changed: ui->setVisible now also covers a text field, an image, a shape, a stack, a toggle and a slider, which it silently
+ *       ignored (a call that did nothing for them now does what its name says; no layout moved).
+ *       Appended as a block of its own and not to the ui block, so that the lanes of the wave that add to other blocks do not meet in one struct.
+ *       A plugin built against an earlier minor loads in an engine of 14.11 and has no widgets block; one built against 14.11 is refused by an older engine.
  *  14.8 - the character block (S2): one new BLOCK, SupersonicScriptCharacter, after the last pointer of the context (`character`, slot 12), and the
  *       record it fills, SupersonicCharacterState (72 bytes, the 64-bit token at offset 64, no padding on any ABI). move walks a kinematic character
  *       through the world by the controller of core/CharacterController.hpp (collide-and-slide on the shape casts, slopes, floor snap, step offset,
@@ -263,14 +277,16 @@
  *  14.11 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
- *                       UI_VALUE_CHANGED event kind.
+ *                       UI_VALUE_CHANGED event kind. S14's part is written (PROVISIONALLY under this
+ *                       number, in the history above) as one block of its own, the widgets block,
+ *                       with setImage and the event kind; S12's input appends are not filed here yet.
  *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 8
+#define SUPERSONIC_SCRIPT_API_MINOR 11   /* PROVISIONAL: S14's widgets block; 14.9 and 14.10 are the other lanes' of the wave */
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -588,6 +604,11 @@ typedef struct SupersonicScriptAnimation {
  *
  * setText copies the string immediately; the pointer is not retained, so a
  * script may pass a stack buffer it is about to overwrite.
+ *
+ * setVisible reaches EVERY kind of UI element since 14.11 (PROVISIONAL): it used to reach a
+ * text, a panel and a button and ignore a text field, an image, a shape, a stack, a toggle and
+ * a slider without a word. The value widgets, enabling, focus and the player's UI scale are the
+ * widgets block below, SupersonicScriptWidgets.
  *
  * Scope: tick for wasClicked and wasSubmitted. Scope: frame for the rest: setText,
  * setVisible and setFill change what is drawn and nothing the simulation reads, and
@@ -921,6 +942,9 @@ typedef struct SupersonicScriptLookup {
 #define SUPERSONIC_EVENT_USER 0              /* a script (or a native layer) emitted it */
 #define SUPERSONIC_EVENT_ENTITY_DESTROYED 1  /* source: the entity a SCRIPT destroyed, which no longer exists */
 #define SUPERSONIC_EVENT_SCENE_LOADED 2      /* the first tick after a scene was loaded or restored; no entity */
+#define SUPERSONIC_EVENT_UI_VALUE_CHANGED 3  /* (14.11, provisional) source: the toggle or slider whose value changed, as of the tick before; value[0] is the new
+                                                value (a toggle's 1 or 0, a slider's number), value[1] 0 for a toggle and 1 for a slider; no target. The tick AFTER the
+                                                change, like every event. The tick that took the change also reports it through widgets->wasChanged. */
 
 /* One delivered event, as a script reads it: 40 bytes on every ABI. `name` is the 32-bit FNV-1a of the
  * UTF-8 name (nameId), so a script compares numbers and not strings; for the engine's own kinds it is
@@ -1129,6 +1153,74 @@ typedef struct SupersonicScriptCharacter {
     int (*trySetHeight)(void* opaque, SupersonicEntity entity, float newHeight);
 } SupersonicScriptCharacter;
 
+/* The widgets block, appended in 14.11 (PROVISIONAL, see the history): the value widgets of the engine's UI, a few writes the player's own settings need, and the
+ * navigation switch. A toggle and a slider are entities with UIToggle and UISlider components, named by the same SupersonicEntity token as everything else, and
+ * every call that takes one answers 0 (or does nothing) for 0, for a token of an entity that is gone, and for an entity that is not what the call is about.
+ *
+ * WHAT A TICK MAY READ. isChecked, getValue and wasChanged are TICK scope and replay-safe: a widget's value and its change are part of what a tick is handed (the
+ * recording keeps them, a replayed tick installs them over whatever the live pointer did), so a script that puts them into its own state replays. wasChanged is true
+ * for exactly ONE tick for a change: the first tick that runs after it, and a frame that runs no tick keeps it for the next one. A change a script makes itself
+ * (setChecked, setValue) is NOT a change to that script: it knows it wrote, and a latch it did not ask for would tell it about its own write a tick later.
+ *
+ * WHAT A TICK MUST NOT READ INTO SIMULATION STATE. Hover (ui->isHovered), a text field's text (ui->getText), a submit (ui->wasSubmitted: tick-scoped since 14.0 but read
+ * from the live keyboard) and the focus are live UI state and are not recorded. There is deliberately no hasFocus or isFocused: focus is set by the live pad and
+ * pointer, a script that branched on it would not replay. setFocus and setNavigation are writes, which a script makes deterministically, and are fine.
+ *
+ * Scope: tick for isChecked, getValue and wasChanged; frame for the rest. The writes change the UI's own state at once, as setText does, and nothing the simulation
+ * reads directly (the UI components are in no state hash), so there is no order to depend on. A value a script writes (setChecked, setValue) is in the next tick's
+ * recorded values, so a replay of the same script writes it again and agrees.
+ *
+ * Which entities. A DISABLED widget keeps its value, is not focusable, and can still be written by a script (a game sets what a player cannot). A widget that is not
+ * visible still has its value. */
+typedef struct SupersonicScriptWidgets {
+    void* opaque;
+
+    /* A toggle's value: 1 checked, 0 unchecked, and 0 for anything that is not a toggle. Tick scope, replay-safe. */
+    int (*isChecked)(void* opaque, SupersonicEntity entity);
+
+    /* Sets a toggle's value. In a radio group (group > 0) checking one unchecks the others and unchecking one just unchecks it. Not a change that wasChanged
+     * reports to the caller. A no-op for anything that is not a toggle. Works on a disabled toggle. */
+    void (*setChecked)(void* opaque, SupersonicEntity entity, int checked);
+
+    /* A slider's value, in its own range (UISliderComponent::minValue to maxValue), and 0 for anything that is not a slider. Tick scope, replay-safe. */
+    float (*getValue)(void* opaque, SupersonicEntity entity);
+
+    /* Sets a slider's value, clamped to its range and snapped to its step as the player's drag would be (a NaN is the minimum). Not a change wasChanged reports to
+     * the caller. A no-op for anything that is not a slider. Works on a disabled slider. */
+    void (*setValue)(void* opaque, SupersonicEntity entity, float value);
+
+    /* 1 for exactly the tick that heard this toggle or slider change (by the pointer or by a navigation key, from live input or from a recording), else 0.
+     * Tick scope, replay-safe. A radio group's members are each told: the one that lost the check as well as the one that gained it. */
+    int (*wasChanged)(void* opaque, SupersonicEntity entity);
+
+    /* Enables or disables a button, a text field, a toggle or a slider: a disabled one is drawn dimmed, takes no pointer and cannot be focused. A no-op for the rest. */
+    void (*setEnabled)(void* opaque, SupersonicEntity entity, int enabled);
+
+    /* Puts the navigation's focus on a button, a toggle or a slider (the ring shows after the player's next navigation press, as it does for any focus), or takes it
+     * away for the token 0. A no-op for anything else, and it lasts only while navigation is on: a focus is forgotten when navigation is off, on a scene load, and
+     * on Play and Stop. Frame state: not recorded, and not readable (there is no getter). */
+    void (*setFocus)(void* opaque, SupersonicEntity entity);
+
+    /* Turns the pad and keyboard navigation on (nonzero) or off (0): UINavigationSettings::enabled. Off is the default. While on, the arrow keys and the D-pad move the
+     * focus between the buttons, toggles and sliders of the topmost layer and Enter and the pad's A act on it, and the game's own keys and pad buttons are held back while
+     * the ring is showing (UINavigationSettings::captureGameInput). A script that turns it on in the middle of a recording replays: the six navigation actions are named
+     * in the recording's header from the tick that used them. */
+    void (*setNavigation)(void* opaque, int enabled);
+
+    /* The player's own factor on the UI's size, the one the settings menu offers (UIScaleSettings::userScale): 1 when none was set. Every rectangle and every hit
+     * target moves with it together, because the layout pass and the pointer pass read the same number. Frame scope: it is presentation, in no recording and no hash. */
+    float (*uiScale)(void* opaque);
+
+    /* Sets it. A value that is not above zero is the default (1), as the engine's own reading of the setting; a NaN or an infinity is refused and changes nothing.
+     * Persisting it is the game's (the engine keeps no settings file for it yet). */
+    void (*setUiScale)(void* opaque, float scale);
+
+    /* Changes the picture of an image element (UIImageComponent) to the file at `path`, an asset path such as "assets/ui/crest.png", copied at once (the pointer is not
+     * retained). An empty path makes the element draw its runtime texture handle again, or nothing. A null path, and an entity that is not an image, change nothing. A
+     * file that cannot be read draws nothing and says so once in the log. Frame scope: presentation. */
+    void (*setImage)(void* opaque, SupersonicEntity entity, const char* path);
+} SupersonicScriptWidgets;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1169,6 +1261,7 @@ typedef struct SupersonicScriptContext {
     /* Named "rng" and not "random", which would shadow random() from <stdlib.h> in a plugin that includes it. */
     const SupersonicScriptRandom* rng;   /* appended in 14.3 */
     const SupersonicScriptCharacter* character;   /* appended in 14.8 */
+    const SupersonicScriptWidgets* widgets;   /* appended in 14.11 (provisional) */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1286,6 +1379,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRandom) == 5 * sizeof(void*),
     "SupersonicScriptRandom changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCharacter) == 6 * sizeof(void*),
     "SupersonicScriptCharacter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
+    "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1363,6 +1458,20 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicCharacterState, grounded) == 0 && offse
                       offsetof(SupersonicCharacterState, floorVelocity) == 40 && offsetof(SupersonicCharacterState, velocity) == 52 &&
                       offsetof(SupersonicCharacterState, floorEntity) == 64, "14.8 character state layout changed");
 
+/* 14.11 (provisional), frozen: the widgets block (S14), every slot, and the event kind it added. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, isChecked) == 1 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setChecked) == 2 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, getValue) == 3 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setValue) == 4 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, wasChanged) == 5 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setEnabled) == 6 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setFocus) == 7 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setNavigation) == 8 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, uiScale) == 9 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setUiScale) == 10 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setImage) == 11 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_EVENT_UI_VALUE_CHANGED == 3, "the UI_VALUE_CHANGED event kind is number 3");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -1385,11 +1494,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, events)    == 56 + 8 * s
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, timeControl) == 56 + 9 * sizeof(void*), "14.2 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * sizeof(void*), "14.3 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, character) == 56 + 11 * sizeof(void*), "14.8 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, widgets)   == 56 + 12 * sizeof(void*), "14.11 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 12 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 13 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

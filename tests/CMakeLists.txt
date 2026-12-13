@@ -381,6 +381,8 @@ set_tests_properties(
     test_random     # assets/scenes/RandomWalk.scene, the scene tools/check.sh replay records to show a script's draws replay
     test_packaging  # copies assets/, and now checks the .meta files come too
     test_uitext     # tests/fixtures/ui/fonts.json and the fixture fonts beside it
+    test_serialize  # tests/fixtures/ui/ui_widgets.scene, the settings menu the handoff of S14 has people look at (it must keep loading)
+    test_uinav      # the same menu, walked with the six actions
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and
                     # that its 2D sprite switches, light mask shift and

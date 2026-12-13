@@ -15,6 +15,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
@@ -1124,6 +1125,43 @@ static void testTheInputPassFollowsTheScaleSettings() {
     CHECK_MSG(!hoverAt(shrunk, second, inHeightOnly), "and no longer where the height rule put it");
 }
 
+// S14: a script's setUiScale (the widgets block) writes the settings' userScale, and the layout, the pointer pass and the pre-tick pass all read it through ScaleOf: ONE
+// write moves where the button is drawn and where a click lands, together. The button hangs 24 from the bottom-right of the portrait window, 237 x 71 under the height rule
+// (scale 1.185): x 454..692, y 1180..1252. Doubled by the player's factor it is 474 x 142 and it spans x 189..663 and y 1081..1223, so the
+// point (500, 1100) is inside the doubled rectangle only, and (600, 1200) (which both cover) stays inside.
+static void testAScriptsUiScaleMovesWhereTheButtonIsDrawnAndWhereAClickLandsTogether() {
+    const UIRect portrait{glm::vec2(0.0f), glm::vec2(720.0f, 1280.0f)};
+    const glm::vec2 onlyAfterTheScale(500.0f, 1100.0f);
+    const glm::vec2 inBoth(600.0f, 1200.0f);
+    entt::registry registry;
+    registry.ctx().emplace<ViewportInfo>(ViewportInfo{portrait, true});
+    const auto button = addButton(registry, "Go", UIAnchor::BottomRight, glm::vec2(24.0f, 24.0f));
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto hoverAt = [&](const glm::vec2& point) {
+        UIInput::Update(registry, portrait, pointerAt(point, false, false), noKeyboard(), kNoStacks);
+        return registry.get<UIButtonComponent>(button).hovered;
+    };
+    const auto ownerOf = [&](const glm::vec2& point) {
+        UIInput::ResolvePointerOwner(registry, portrait, pointerAt(point, false, false), kNoStacks);
+        return registry.ctx().find<ViewportInfo>() != nullptr && registry.ctx().find<ViewportInfo>()->pointerOverGame;
+    };
+
+    const float before = UICanvas::ScaleOf(registry, portrait);
+    CHECK_MSG(!hoverAt(onlyAfterTheScale) && hoverAt(inBoth), "before: the point above the button misses it, the one inside hits it");
+    CHECK_MSG(ownerOf(onlyAfterTheScale), "and the pre-tick pass gives the game the pointer above the button");
+
+    blocks.widgets.setUiScale(blocks.widgets.opaque, 2.0f);
+    CHECK_MSG(UICanvas::ScaleOf(registry, portrait) == before * 2.0f, "the scale of the window is the player's factor times the model's");
+    CHECK_MSG(hoverAt(onlyAfterTheScale) && hoverAt(inBoth), "after setUiScale(2) the input pass finds the button under the point the old rectangle did not cover");
+    CHECK_MSG(!ownerOf(onlyAfterTheScale), "and the pre-tick pass takes the pointer from the game there: the same rectangle");
+    const float scale = UICanvas::ScaleOf(registry, portrait);
+    const UIRect drawn = UICanvas::Place(registry.get<UIButtonComponent>(button).anchor, registry.get<UIButtonComponent>(button).offset * scale,
+                                         registry.get<UIButtonComponent>(button).size * scale, portrait);
+    CHECK_MSG(drawn.min.x < onlyAfterTheScale.x && drawn.max.x > inBoth.x && drawn.min.y < onlyAfterTheScale.y && drawn.max.y > inBoth.y, "the layout rectangle the draw pass would use is the one that point is inside");
+
+    blocks.widgets.setUiScale(blocks.widgets.opaque, 1.0f);
+    CHECK_MSG(!hoverAt(onlyAfterTheScale) && UICanvas::ScaleOf(registry, portrait) == before, "setUiScale(1) is where it started");
+}
 
 namespace {
 
@@ -2454,6 +2492,7 @@ static void runTests() {
 
     // S13.
     testTheInputPassFollowsTheScaleSettings();
+    testAScriptsUiScaleMovesWhereTheButtonIsDrawnAndWhereAClickLandsTogether();
 
     // S14, stage 1: who owns the pointer.
     testATapOnAButtonIsNotTheGamesOnTheTickOfThePress();
@@ -2505,4 +2544,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 421)
+TEST_MAIN("test_uiinput", 428)
