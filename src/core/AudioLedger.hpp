@@ -60,8 +60,9 @@ using AudioHandle = uint32_t;
 // ledger in a guarded block of its own, only while Active() (a command has been issued since the last reset). It folds the
 // counter, every entry's whole LOGICAL state (every field below that a tick writes, summed per entry so the order entries were made
 // in is not state) and the group volumes. Nothing from the engine's half goes in. IF A FIELD IS ADDED TO AN ENTRY, FoldInto
-// must fold it: a reader of the ledger that is not folded is a replay that diverges after the fact, and the test that sets each
-// field and expects a different hash (testLedgerHashSeesEveryTickWrittenField) will say so.
+// must fold it: a reader of the ledger that is not folded is a replay that diverges after the fact. A static_assert beside FoldInto
+// (the size of Entry, on the 64-bit targets) breaks the BUILD when a field is added, and testTheHashSeesEveryTickWrittenFieldAndNothingOfTheEngine
+// and testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem, which set each field they know and expect a different hash, say which one was not folded.
 //
 // RESETS (the handle counter back to 1, entries dropped, the engine's voices stopped by the next Update): PlayMode::Play, a scene
 // load (SceneSerializer, which Stop and the startup scene also go through), RecordingSession::SetUp (a recording or replay's

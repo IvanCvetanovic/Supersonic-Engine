@@ -5187,8 +5187,9 @@ on the first command and never at start-up, and answers from the tick clock and 
   every recording of every game. It folds the handle counter, every entry's whole logical state (summed per entry, so no order is state) and the group
   volumes; everything in it was written by a tick, so a replay that issued a different `SetPitch`, `Seek` or fade differs before the sound ends. Never in
   it: engine voice ids, mixer cursors, events, the device. A registry that never played through the ledger hashes exactly as before, which is why no
-  `kCanonical`, replay checkpoint or corpus line moved. **A new readable value on the ledger must also be folded**: `FoldInto` is where, and the
-  suite's every-field case fails for a field that is not.
+  `kCanonical`, replay checkpoint or corpus line moved. **A new readable value on the ledger must also be folded**: `FoldInto` is where. A field added to `AudioLedger::Entry` breaks the build
+  (a `static_assert` on `sizeof(Entry)` beside `FoldInto`, on the 64-bit targets; it names what to do), and the two every-field cases in `test_audiotransport` fail for a field they were
+  given and the fold does not see.
 - RESETS (the counter back to 1, the entries dropped, the engine's voices stopped AT ONCE when an engine is attached to the registry and by the next
   `AudioSystem::Update` for one that was only handed to it, a group gain the ledger set given back to the gain the game had): `PlayMode::Play`, a scene load (`SceneSerializer`, which `PlayMode::Stop` and the startup scene go through, beside `RandomService::ResetStreams`),
   `RecordingSession::SetUp` and `TimeTravelDebugger::RestoreFrame` (a rewind undoes ticks, and the entries were made by them). A ledger that does not exist is

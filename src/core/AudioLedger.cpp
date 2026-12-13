@@ -451,6 +451,18 @@ bool AudioLedger::Active() const {
     return false;
 }
 
+// A field added to Entry must be folded below, or a replay that differs in it is not seen by the hash. The tests that set each field
+// by hand (testTheHashSeesEveryTickWrittenFieldAndNothingOfTheEngine, testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem)
+// only know the fields somebody wrote into them, so this is the line that makes the NEW field fail the build: the layout is the same
+// on every 64-bit target this engine builds for (no long, no pointer, doubles and 64-bit integers aligned to eight), and 144 is the size
+// of the 26 fields as they are. Add the field to FoldInto and to both tests, then change the number. (A 32-bit target has other
+// padding and is not asserted; the field list is held by the tests there.)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+static_assert(sizeof(AudioLedger::Entry) == 144,
+              "AudioLedger::Entry changed: fold the new field in AudioLedger::FoldInto, add it to the two every-field tests in "
+              "tests/test_audiotransport.cpp, and only then change this number");
+#endif
+
 void AudioLedger::FoldInto(StateHash::Mixer& out) const {
     out.U64(static_cast<uint64_t>(m_next));
     out.U64(static_cast<uint64_t>(m_entries.size()));
