@@ -2974,6 +2974,56 @@ static void testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay() {
     CHECK_MSG(registry.ctx().get<UICanvas::UIScaleSettings>().userScale == 1.5f, "each Play takes its own copy: the one of the second session is 1.5, not the first's 1.25");
 }
 
+// ScriptPluginApi.h says getValue, isChecked and wasChanged are TICK scope and replay-safe: the recording keeps every widget's level on EVERY tick and a replayed tick installs
+// it over whatever the live pointer did. The sample script reads on the edge only, which is a matter of taste; a game that reads every tick must replay the same.
+static void testAScriptReadsTheRecordedLevelOnEveryReplayedTickWhateverTheLivePointerDid() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, false);
+    const entt::entity slider = addSliderWidget(registry, 0.2f, 0.0f, 1.0f, 0.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const SupersonicEntity sliderToken = ScriptEngine::TokenOf(registry, slider);
+
+    struct Recorded {
+        float slider;
+        bool checked;
+        bool edge;
+    };
+    // Six ticks: the player moves the slider on tick 2 and checks the box on tick 4; the ticks between carry the levels with no edge.
+    const Recorded session[] = {{0.2f, false, false}, {0.2f, false, false}, {0.9f, false, true}, {0.9f, false, false}, {0.9f, true, true}, {0.9f, true, false}};
+    const auto listOf = [&](const Recorded& tick) {
+        std::vector<Input::UiValue> values;
+        Input::UiValue boxValue;
+        boxValue.key = UIInput::ClickKeyOf(registry, box);
+        boxValue.bits = tick.checked ? 1u : 0u;
+        boxValue.changed = tick.edge && tick.checked;
+        values.push_back(boxValue);
+        Input::UiValue sliderValue;
+        sliderValue.key = UIInput::ClickKeyOf(registry, slider);
+        std::memcpy(&sliderValue.bits, &tick.slider, sizeof(sliderValue.bits));
+        sliderValue.slider = true;
+        sliderValue.changed = tick.edge && !tick.checked;
+        values.push_back(sliderValue);
+        return values;
+    };
+
+    // The watcher drags the slider about and clicks the box with the mouse on every tick of the replay (the frame between ticks sets the live state); each tick reads what the
+    // file says.
+    const float liveDrag[] = {0.55f, 0.01f, 0.99f, 0.33f, 0.5f, 0.77f};
+    int tick = 0;
+    for (const Recorded& recorded : session) {
+        UIInput::SetSliderValue(registry, slider, liveDrag[tick], true);
+        UIInput::ActivateToggle(registry, box);
+        UIInput::BeginReplayedTickValues(registry, listOf(recorded));
+        CHECK_MSG(w.getValue(w.opaque, sliderToken) == recorded.slider, "tick " + std::to_string(tick) + ": the slider reads the recorded level, edge or not");
+        CHECK_MSG(w.isChecked(w.opaque, boxToken) == (recorded.checked ? 1 : 0), "tick " + std::to_string(tick) + ": the box reads the recorded level, edge or not");
+        CHECK_MSG(w.wasChanged(w.opaque, sliderToken) == ((recorded.edge && !recorded.checked) ? 1 : 0) && w.wasChanged(w.opaque, boxToken) == ((recorded.edge && recorded.checked) ? 1 : 0),
+                  "tick " + std::to_string(tick) + ": the edge is the file's");
+        ++tick;
+    }
+}
+
 static void testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn() {
     entt::registry registry;
     const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
@@ -3380,6 +3430,7 @@ static void runTests() {
     testTheWidgetsBlockReadsAndWritesATogglesValue();
     testTheWidgetsBlocksChangeIsTheTicksAndNeverTheScriptsOwnWrite();
     testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn();
+    testAScriptReadsTheRecordedLevelOnEveryReplayedTickWhateverTheLivePointerDid();
     testStopGivesBackTheNavigationAndTheScaleAScriptSetDuringPlay();
     testTheUiScaleOfTheWidgetsBlockIsTheSettingsUserScale();
     testTheWidgetsBlockRefusesATokenThatNamesNothing();
@@ -3401,4 +3452,4 @@ static void runTests() {
     testShapeCastThroughTheScriptAbi();
 }
 
-TEST_MAIN("test_scriptabi", 938)
+TEST_MAIN("test_scriptabi", 956)

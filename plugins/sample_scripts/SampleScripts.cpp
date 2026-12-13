@@ -588,8 +588,10 @@ void platformLiftScript(SupersonicScriptContext* ctx) {
 // it offers; any of the three may be absent). What it shows, and what a game copies:
 //  - The change is the TICK's: widgets->wasChanged is true on the one tick that has the player's edit, and on exactly that tick in a replay, whatever the live pointer did
 //    (UIInput's latch; a value a replayed tick was handed is installed from the recording). The script writes the value into its OWN state (data->setState) then, so
-//    the menu's settings are in the state hash and a replay shows them; reading getValue on a tick without the edge would read the live pointer's drag, which is not
-//    simulation state. The header's note at the widgets block says which reads are which.
+//    the menu's settings are in the state hash and a replay shows them. That is the cheap pattern and not the only safe one: getValue, isChecked and wasChanged are all
+//    TICK scope, the recording keeps every widget's level on EVERY tick and a replayed tick installs it, so a script that reads a level on a tick without the edge reads the
+//    recorded one (test_scriptabi holds it). What must not go into a script's state is what is NOT recorded (hover, a field's text, a submit, the focus). The header's note
+//    at the widgets block says which reads are which.
 //  - Its own writes (setEnabled here) are not reported back to it as changes.
 //  - The first tick turns focus navigation on (setNavigation) and puts the focus on the volume slider (setFocus): the pad and the arrow keys then move between the widgets
 //    and the A button or Enter presses them, with the game's own input held while the ring shows. Navigation is OPT-IN: a game that never calls setNavigation, and sets no
