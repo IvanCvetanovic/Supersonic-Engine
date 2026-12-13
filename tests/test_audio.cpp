@@ -2732,6 +2732,81 @@ static void testTheFirstSmplChunkOfAWavIsTheOneRead() {
     CHECK_MSG(r.start == 100 && r.end == 300, "the first chunk's loop: " + std::to_string(r.start) + ", " + std::to_string(r.end));
 }
 
+// The frames of a FLAC file said again `copies` times after its metadata, with the total of samples in STREAMINFO set to "unknown" (zero): a stream
+// of as many pulls of the decoder as it is repeated, from the one small fixture there is. (The same frame numbers repeat; the decoder does not care.)
+Bytes flacRepeated(const Bytes& flac, int copies) {
+    size_t at = 4;   // "fLaC"
+    for (;;) {
+        const uint8_t header = flac[at];
+        const size_t length = (static_cast<size_t>(flac[at + 1]) << 16) | (static_cast<size_t>(flac[at + 2]) << 8) | flac[at + 3];
+        at += 4 + length;
+        if ((header & 0x80u) != 0) break;
+    }
+    Bytes out(flac.begin(), flac.begin() + static_cast<std::ptrdiff_t>(at));
+    out[21] = static_cast<uint8_t>(out[21] & 0xF0u);
+    for (size_t i = 22; i <= 25; ++i) out[i] = 0;
+    for (int i = 0; i < copies; ++i) out.insert(out.end(), flac.begin() + static_cast<std::ptrdiff_t>(at), flac.end());
+    return out;
+}
+
+static void testAStreamOfManyPullsIsHeldInRoomOfItsOwnSizeAndARefusalEmptiesWhatWasThere() {
+    // The sweep: `if (needed <= pcm.capacity()) return;` of reserveWithin (without it every pull asked for double the room, and a long file ended
+    // holding as much as the cap) and `out = FlacPcm{}` at the head of DecodeFlac (a refusal left the last answer in place).
+    const Bytes flac = flacRepeated(fixtureBytes(kMono16Flac), 50);
+    detail::FlacPcm out;
+    std::string reason;
+    const bool ok = detail::DecodeFlac(flac.data(), flac.size(), out, reason, size_t{64} * 1024 * 1024);
+    CHECK_MSG(ok, reason);
+    CHECK_EQ(out.pcm.size(), size_t{50 * 2000});   // fifty times the fixture's thousand frames, two bytes each
+    CHECK_MSG(out.pcm.capacity() <= 2 * out.pcm.size() + size_t{64} * 1024,
+              "capacity " + std::to_string(out.pcm.capacity()) + " for " + std::to_string(out.pcm.size()) + " bytes");
+
+    // Held to a cap that is exactly its size, the room it takes is the cap and no more, however many pulls it grew by (a vector's own doubling
+    // would end at 131072 here).
+    detail::FlacPcm capped;
+    const bool fits = detail::DecodeFlac(flac.data(), flac.size(), capped, reason, out.pcm.size());
+    CHECK_MSG(fits, reason);
+    CHECK_MSG(capped.pcm.capacity() <= out.pcm.size(), "capacity " + std::to_string(capped.pcm.capacity()) + " exceeds the cap " + std::to_string(out.pcm.size()));
+    CHECK(!detail::DecodeFlac(flac.data(), flac.size(), capped, reason, out.pcm.size() - 1));
+
+    CHECK(!detail::DecodeFlac(nullptr, 0, out, reason));
+    CHECK_MSG(out.pcm.empty() && out.channels == 0 && out.sampleRate == 0 && out.bitsPerSample == 0, "a refusal leaves nothing of the answer before it");
+}
+
+static void testALoopThatIsRefusedLeavesNoStartOrEndBehind() {
+    // The sweep: `start = 0; end = 0;` at the head of FromSmpl. A caller that hands in the numbers it has and reads them back whether or not it
+    // was told there is a loop is given zeros for the loop there is not.
+    uint64_t start = 7;
+    uint64_t end = 9;
+    CHECK(!AudioLoopPoints::FromSmpl(nullptr, 0, 1000, start, end));
+    CHECK_MSG(start == 0 && end == 0, "a chunk that is not there");
+    start = 7;
+    end = 9;
+    const std::string chunk = smplBody({{0, 0, 100, 5000, 0, 0}}, 1);   // ends past the clip
+    CHECK(!AudioLoopPoints::FromSmpl(reinterpret_cast<const uint8_t*>(chunk.data()), chunk.size(), 1000, start, end));
+    CHECK_MSG(start == 0 && end == 0, "a loop that does not fit the clip");
+}
+
+static void testAFileTooLargeToDecodeInOnePieceIsRefusedByName() {
+    // The sweep: the sentence of readWholeFile for a file past INT_MAX. A sparse file one byte past it says no without reading it.
+    if constexpr (sizeof(std::size_t) > 4) {
+        namespace fs = std::filesystem;
+        const std::string path = freshTempPath("test_audio_huge", ".flac");
+        { std::ofstream make(path, std::ios::binary); }
+        std::error_code failed;
+        fs::resize_file(path, static_cast<std::uintmax_t>(INT_MAX) + 1u, failed);
+        if (failed) {
+            ::test::notChecked("a file one byte past INT_MAX could not be made here (" + failed.message() + ")");
+        } else {
+            AudioClip clip;
+            std::string error;
+            CHECK(!AudioClip::LoadFlac(path, clip, error));
+            CHECK_MSG(error.find("too large") != std::string::npos && error.find(path) != std::string::npos, "the file is named and so is what is wrong with it: " + error);
+        }
+        std::remove(path.c_str());
+    }
+}
+
 static void testTheDecodedSizeIsCappedAndTheAllocationWithIt() {
     // The cap is exact: a stream that decodes to S bytes is refused at S - 1 and accepted at S, and the buffer it grows is held to
     // the cap as well (a vector's own growth would end 64 KiB past a 2000-byte cap).
@@ -2958,6 +3033,10 @@ static void testVorbisLoopTagsAreParsedStrictly() {
         {"digits with something after them", {"LOOPSTART=1000abc"}, 6000, false, 0, 0},
         {"digits with a space inside", {"LOOPSTART=1 000"}, 6000, false, 0, 0},
         {"an empty start", {"LOOPSTART="}, 6000, false, 0, 0},
+        {"an empty start beside a length", {"LOOPSTART=", "LOOPLENGTH=3000"}, 6000, false, 0, 0},
+        {"a start of spaces beside a length", {"LOOPSTART=   ", "LOOPLENGTH=3000"}, 6000, false, 0, 0},
+        {"a start's name with one letter wrong", {"LOOPSTARX=1000"}, 6000, false, 0, 0},
+        {"a length's name with one letter wrong is no length", {"LOOPSTART=1000", "LOOPLENGTX=500"}, 6000, true, 1000, 6000},
         {"a start of spaces", {"LOOPSTART=   "}, 6000, false, 0, 0},
         {"a start of non-ASCII digits", {"LOOPSTART=\xEF\xBC\x91\xEF\xBC\x90"}, 6000, false, 0, 0},
         {"a comment with no equals sign", {"LOOPSTART"}, 6000, false, 0, 0},
@@ -3231,6 +3310,9 @@ static void runFormatTests() {
     testAFlacBehindAnId3TagIsRead();
     testTheFlacDecodersReadingOfAnId3TagIsExactAboutWhereItEnds();
     testTheFirstSmplChunkOfAWavIsTheOneRead();
+    testAStreamOfManyPullsIsHeldInRoomOfItsOwnSizeAndARefusalEmptiesWhatWasThere();
+    testALoopThatIsRefusedLeavesNoStartOrEndBehind();
+    testAFileTooLargeToDecodeInOnePieceIsRefusedByName();
     testTheDecodedSizeIsCappedAndTheAllocationWithIt();
     testALengthTheHeaderClaimsIsNotBelieved();
     testDamagedFlacsNeverBreakTheDecoder();
@@ -3400,5 +3482,5 @@ int main(int argc, char** argv) {
     std::printf("  %d checks before the MP3 group, %d in it\n", before, afterMp3 - before);
     runFormatTests();
     std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
-    return ::test::summary("test_audio", 660);
+    return ::test::summary("test_audio", 682);
 }

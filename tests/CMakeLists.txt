@@ -280,6 +280,24 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: a listening pass for the voice transport of S11 (pause, resume, seek, two fades, loop points, a stop with a fade) on a real output device, with a
+# line printed for every action. A suite holds the numbers and cannot hear a click; `--headless` runs the same sequence on the engine's own mixer with no waiting, so
+# the cloud could run it (and heard nothing). Run by the person at the keyboard (docs/planning/2026-12-12-s11-local-handoff.md, step 6).
+add_executable(audio_listen_host audio_listen_host.cpp)
+target_link_libraries(audio_listen_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(audio_listen_host PRIVATE /W4)
+else()
+    target_compile_options(audio_listen_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(audio_listen_host PRIVATE /WX)
+    else()
+        target_compile_options(audio_listen_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: THE TRACE HOST of the simulation corpus (HU17, C0, FROZEN once it landed). The real SupersonicApp with
 # the observer tests/trace/TraceLayer.hpp and the corpus's extras (tests/trace/Extras.hpp) pushed, writing one text line per
 # tick and per frame to the file named by SUPERSONIC_TRACE, so that tools/verify-sim-corpus.sh can compare two builds of

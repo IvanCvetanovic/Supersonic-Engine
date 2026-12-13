@@ -3839,6 +3839,447 @@ void testTheAudioBlockReadsAGroupThatIsNegativeAsSfxAndRefusesAPositionThatIsNot
     CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{0});
 }
 
+// ===== What the statement sweep found (S11) =====
+// Each case below stands for a statement that could be deleted and every test still passed (docs/planning/2026-12-12-s11-mutants/sweep-results.tsv).
+
+void testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt() {
+    // The sweep: takeFrom's three lines for a voice whose fade was running. Without `setNow(currentVolume)` the way out starts from the
+    // volume the fade had been LEAVING (0.2, not the 0.6 it had reached); without `fade.active = false` the fade went on moving a dying
+    // voice, which then stayed where the fade was for its 128 frames and was cut at the end of them.
+    const AudioClip clip = levelClip(16384, 100000);
+    const AudioClip silent = levelClip(0, 100000);   // what takes its place makes no sound: only the stolen voice's way out is heard
+    const float full = levelOf(16384) * kCentre;
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(1);
+    AudioPlayParams low;   // a one-shot: it is the cap's take, where a loop is only held
+    low.priority = 10;
+    low.volume = 0.2f;
+    AudioPlayParams high;
+    high.priority = 200;
+    const AudioMixer::VoiceId first = mixer.Add(clip, low);
+    render(mixer, 300, {64});
+    mixer.FadeTo(first, 1.0f, 0.1f, FadeShape::Linear);   // 4800 frames from 0.2 to 1
+    render(mixer, 2400, {64});                            // half way: 0.6
+    mixer.Add(silent, high);
+    CHECK_EQ(mixer.Stats().stolen, 1u);
+    const std::vector<float> out = render(mixer, 400, {64});
+    CHECK_MSG(leftAt(out, 0) > 0.45f * full && leftAt(out, 0) < 0.75f * full, "it is heard to leave from where the fade had got it to, 0.6 of its level");
+    CHECK_MSG(leftAt(out, 100) < 0.3f * full && leftAt(out, 100) > 0.0f, "and is on its way down, not held where the fade was");
+    CHECK_MSG(silentBetween(out, 140, 400), "and gone after its 128 frames");
+}
+
+void testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce() {
+    // The sweep: FadeTo's step ended with `fade.active = false` and a `return`. Without the first, a fade that was running went on moving the
+    // voice after a call that set it; without the second, the step went on to make a fade of no length, which finished at the next block
+    // and said FadeDone a second time.
+    const AudioClip clip = levelClip(16384, 100000);
+    const float full = levelOf(16384) * kCentre;
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioMixer::VoiceId voice = mixer.Add(clip, loop);
+    render(mixer, 300, {64});
+    mixer.FadeTo(voice, 0.2f, 1.0f, FadeShape::Linear);
+    render(mixer, 2400, {64});
+    mixer.FadeTo(voice, 0.8f, 0.0f, FadeShape::Linear);
+    const std::vector<float> out = render(mixer, 1000, {64});
+    CHECK_MSG(closeTo(leftAt(out, 10), 0.8f * full, 2e-3f), "a step is where it says, whatever fade was moving the voice");
+    CHECK_MSG(closeTo(leftAt(out, 900), 0.8f * full, 2e-3f), "and stays there");
+    CHECK_EQ(countKind(takeEvents(mixer), AudioEventKind::FadeDone), 1u);
+}
+
+void testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock() {
+    // The sweep: the `rebalance()` that ends a step fade, and the one that ends a seek that finishes a one-shot. A held loop that is promoted
+    // only when the next block ends is a block of silence the sound had a right to; Stats() sees it at once.
+    const AudioClip clip = levelClip(16384, 100000);
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        AudioPlayParams loop;
+        loop.loop = true;
+        loop.priority = 10;
+        const AudioMixer::VoiceId first = mixer.Add(clip, loop);
+        mixer.Add(clip, loop);
+        CHECK_EQ(mixer.Stats().virtualised, 1u);
+        CHECK_EQ(mixer.Stats().virtualVoices, 1u);   // the second is held
+        mixer.FadeTo(first, 0.0f, 0.0f, FadeShape::Linear);   // the first is silent now, and no longer takes the slot
+        CHECK_MSG(mixer.Stats().virtualVoices == 1u, "the held loop has the slot as the call returns: the silent one is the one that is virtual");
+        const std::vector<float> out = render(mixer, 64, {64});
+        CHECK_MSG(std::fabs(leftAt(out, 63)) > 0.0f, "and is heard in the first block");
+    }
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        AudioPlayParams oneShot;
+        oneShot.priority = 10;
+        AudioPlayParams loop;
+        loop.loop = true;
+        loop.priority = 5;
+        const AudioMixer::VoiceId first = mixer.Add(clip, oneShot);
+        mixer.Add(clip, loop);
+        CHECK_EQ(mixer.Stats().virtualVoices, 1u);
+        CHECK(mixer.SeekSeconds(first, 100.0));
+        CHECK_EQ(mixer.PositionOf(first), 100000.0);   // the end of its clip, and no further
+        CHECK_MSG(mixer.Stats().virtualVoices == 0u, "a one-shot that was sought to its end gave its slot at the call");
+    }
+}
+
+void testAOneShotThatIsOverBeforeItBeginsHasAnIdOfItsOwn() {
+    // The sweep: `voice.id = m_nextId++` in the branch of a one-shot that starts at its clip's end. Without it the voice was added with the
+    // invalid id, the caller was handed it, and every such voice was the same one.
+    const AudioClip clip = sawClip(1000);
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams over;
+    over.startOffsetSeconds = 100.0f;
+    const AudioMixer::VoiceId a = mixer.Add(clip, over);
+    const AudioMixer::VoiceId b = mixer.Add(clip, over);
+    CHECK_MSG(a != AudioMixer::kInvalidVoice && b != AudioMixer::kInvalidVoice, "a voice that is over is still a voice the caller was given");
+    CHECK_MSG(a != b, "and each is its own");
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioMixer::VoiceId c = mixer.Add(clip, loop);
+    CHECK_MSG(c != a && c != b && c != AudioMixer::kInvalidVoice, "and the next voice does not repeat one of them");
+    CHECK(mixer.IsPlaying(c));
+}
+
+void testAnEntryPlayedAtAPlaceIsNotTheSameStateAsOneThatWasNot() {
+    // The sweep: `entry.positional = positional` in the ledger's add. The entry's own copy of the flag is read only by the fold, and a
+    // one-shot played at the origin is the same as a plain one in every other field.
+    rememberClip("generated:placed", 3000);
+    uint64_t folds[2] = {0, 0};
+    for (int placed = 0; placed < 2; ++placed) {
+        LedgerWorld w;
+        if (placed) w.ledger().PlayAt("generated:placed", glm::vec3(0.0f), AudioPlayParams{});
+        else w.ledger().Play("generated:placed", AudioPlayParams{});
+        folds[placed] = ledgerFold(w.registry);
+    }
+    CHECK_MSG(folds[0] != folds[1], "a sound that has a place is not the same state as one that has none");
+}
+
+void testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks() {
+    // The sweep: `m_commands.clear()` and `m_engineVoices.clear()` in SetEngineAttached(false). The voices went with the engine and so did
+    // what had been asked of it: a new engine that came would otherwise be handed a Play for a sound the world has long since forgotten.
+    rememberClip("generated:detach", 4000);
+    LedgerWorld w;
+    w.ledger().SetEngineAttached(true);
+    w.ledger().Play("generated:detach", AudioPlayParams{});
+    AudioLedger::EngineVoice fake;
+    fake.voice = 9;
+    w.ledger().EngineVoices()[3] = fake;
+    CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{1});
+    w.ledger().SetEngineAttached(false);
+    CHECK_MSG(w.ledger().QueuedCommandCount() == 0, "what was asked of an engine that is gone is dropped");
+    CHECK_MSG(w.ledger().EngineVoices().empty(), "and so are the voices it was sounding");
+    w.ledger().SetEngineAttached(true);
+    CHECK_MSG(w.ledger().TakeCommands().empty(), "a new engine is handed nothing of the old one's");
+}
+
+void testAPlayTheFullLedgerRefusedQueuesNothing() {
+    // The sweep: the `if (handle == 0) return 0` of Play and of PlayAt. A refused Play returns 0 and has asked the engine for nothing: without
+    // the line it queued a Play for the handle 0, which the engine would sound and nobody could stop.
+    AudioClipInfo::Clear();
+    rememberClip("generated:fullqueue", 1000000000);
+    LedgerWorld w;
+    AudioLedger& ledger = w.ledger();
+    ledger.SetEngineAttached(true);
+    AudioPlayParams loop;
+    loop.loop = true;
+    for (uint32_t i = 1; i <= AudioLedger::kMaxEntries; ++i) ledger.Play("generated:fullqueue", loop);
+    CHECK_EQ(ledger.QueuedCommandCount(), AudioLedger::kMaxEntries);
+    CHECK_EQ(ledger.Play("generated:fullqueue", loop), 0u);
+    CHECK_EQ(ledger.PlayAt("generated:fullqueue", glm::vec3(0.0f), AudioPlayParams{}), 0u);
+    CHECK_MSG(ledger.QueuedCommandCount() == AudioLedger::kMaxEntries, "neither asked the engine for anything");
+}
+
+void testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem() {
+    // The sweep: every `one.X(e.field)` of FoldInto that no other test moved on its own (the handle, the clip's length and rate, the loop points,
+    // the start delay, a fade's flag, its start and its place, a stop's flag and its place, whether the sound has a place and where, and
+    // whether it finished) and the `out.U64(m_next)` that begins it. An entry is changed one field at a time, which the public calls cannot
+    // do for most of them, and the hash must move each time and come back when the field does.
+    rememberClip("generated:fold", 100000);
+    {
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.loop = true;
+        params.volume = 0.5f;
+        w.ledger().Play("generated:fold", params);
+        CHECK_EQ(w.ledger().Entries().size(), size_t{1});
+        AudioLedger::Entry& e = w.ledger().Entries()[0];
+        const uint64_t base = ledgerFold(w.registry);
+        int moved = 0;
+        const auto sees = [&](const char* field, const std::function<void(AudioLedger::Entry&)>& change) {
+            const AudioLedger::Entry saved = e;
+            change(e);
+            const bool differs = ledgerFold(w.registry) != base;
+            e = saved;
+            CHECK_MSG(differs, std::string("the hash does not see the entry's ") + field);
+            CHECK_MSG(ledgerFold(w.registry) == base, std::string("and puts it back when the entry's ") + field + " is put back");
+            moved += differs ? 1 : 0;
+        };
+        sees("handle", [](AudioLedger::Entry& x) { x.handle += 1; });
+        sees("frames", [](AudioLedger::Entry& x) { x.frames += 1; });
+        sees("sampleRate", [](AudioLedger::Entry& x) { x.sampleRate += 1; });
+        sees("loop", [](AudioLedger::Entry& x) { x.loop = !x.loop; });
+        sees("loopStart", [](AudioLedger::Entry& x) { x.loopStart += 1.0; });
+        sees("loopEnd", [](AudioLedger::Entry& x) { x.loopEnd += 1.0; });
+        sees("pitch", [](AudioLedger::Entry& x) { x.pitch += 0.25f; });
+        sees("paused", [](AudioLedger::Entry& x) { x.paused = !x.paused; });
+        sees("elapsed", [](AudioLedger::Entry& x) { x.elapsed += 1.0; });
+        sees("delayLeft", [](AudioLedger::Entry& x) { x.delayLeft += 1.0; });
+        sees("volume", [](AudioLedger::Entry& x) { x.volume += 0.25f; });
+        sees("fadeActive", [](AudioLedger::Entry& x) { x.fadeActive = !x.fadeActive; });
+        sees("fadeFrom", [](AudioLedger::Entry& x) { x.fadeFrom += 0.25f; });
+        sees("fadeTo", [](AudioLedger::Entry& x) { x.fadeTo += 0.25f; });
+        sees("fadeLength", [](AudioLedger::Entry& x) { x.fadeLength += 1.0; });
+        sees("fadePos", [](AudioLedger::Entry& x) { x.fadePos += 1.0; });
+        sees("stopping", [](AudioLedger::Entry& x) { x.stopping = !x.stopping; });
+        sees("stopLength", [](AudioLedger::Entry& x) { x.stopLength += 1.0; });
+        sees("stopPos", [](AudioLedger::Entry& x) { x.stopPos += 1.0; });
+        sees("stopNow", [](AudioLedger::Entry& x) { x.stopNow = !x.stopNow; });
+        sees("group", [](AudioLedger::Entry& x) { x.group = AudioGroups::Music; });
+        sees("positional", [](AudioLedger::Entry& x) { x.positional = !x.positional; });
+        sees("position.x", [](AudioLedger::Entry& x) { x.position.x += 1.0f; });
+        sees("position.y", [](AudioLedger::Entry& x) { x.position.y += 1.0f; });
+        sees("position.z", [](AudioLedger::Entry& x) { x.position.z += 1.0f; });
+        sees("finished", [](AudioLedger::Entry& x) { x.finished = !x.finished; });
+        CHECK_EQ(moved, 26);   // every field of the entry that FoldInto is written for
+    }
+    {
+        // The counter, on its own: a ledger that has minted a handle and has none left is not a ledger that has never been used.
+        LedgerWorld used;
+        const AudioHandle h = used.ledger().Play("generated:fold", AudioPlayParams{});
+        used.ledger().Stop(h, 0.0f);
+        used.tick(2);
+        CHECK_EQ(used.ledger().EntryCount(), size_t{0});
+        LedgerWorld fresh;
+        fresh.ledger();
+        CHECK_MSG(ledgerFold(used.registry) != ledgerFold(fresh.registry), "a counter that has moved is state, with no entry left to say so");
+    }
+}
+
+void testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn() {
+    // The sweep: the two `continue`s of Advance that end an entry's tick as it is finished (a stop with no fade; a stop whose fade has run out).
+    // Without them the cursor of a sound that is over went on moving for one more tick, and the hash had it.
+    rememberClip("generated:stopped", 1000000);
+    for (int fade = 0; fade < 2; ++fade) {
+        LedgerWorld w;
+        AudioPlayParams loop;
+        loop.loop = true;
+        const AudioHandle h = w.ledger().Play("generated:stopped", loop);
+        w.tick(3);
+        const double before = w.ledger().ElapsedFrames(h);
+        CHECK(before > 0.0);
+        w.ledger().Stop(h, fade ? 0.001f : 0.0f);
+        w.tick();
+        CHECK_MSG(w.ledger().WasFinished(h), fade ? "a stop whose fade is shorter than a tick ends in that tick" : "a stop with no fade ends in the next tick");
+        CHECK_MSG(w.ledger().ElapsedFrames(h) == before, "and the cursor stands where it was the tick before");
+    }
+}
+
+void testAFadeThatHasRunIsNotActiveAndIsNotFedTimeAfterIt() {
+    // The sweep: `e.fadeActive = false` where a fade arrives. Without it the fade went on being fed every tick's time, its place growing for as
+    // long as the sound lived, and the hash saw each tick of it.
+    rememberClip("generated:faded", 1000000);
+    LedgerWorld w;
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioHandle h = w.ledger().Play("generated:faded", loop);
+    w.ledger().SetVolume(h, 0.5f, 0.05f);
+    w.tick(10);
+    CHECK_EQ(w.ledger().VolumeOf(h), 0.5f);
+    const AudioLedger::Entry arrived = w.ledger().Entries()[0];
+    CHECK_MSG(!arrived.fadeActive, "a fade that has arrived is over");
+    w.tick(5);
+    CHECK_MSG(w.ledger().Entries()[0].fadePos == arrived.fadePos, "and is given no more time");
+}
+
+void testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged() {
+    // The sweep: the `break`s of driveLedger's switch (a SetVolume fell into SetPitch and set the pitch to the volume; a SetPitch fell into Pause
+    // with its flag at false and resumed the voice; a Stop with a fade fell into SetVolume and wrote its volume as nothing) and the lines that
+    // record what a voice was started with (`made.pitch`, `made.pan`), which every later change to ONE of a voice's settings hands back whole.
+    AudioClipInfo::Clear();
+    const AudioClip clip = levelClip(16384, 20 * 48000);
+    {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        AudioPlayParams params;
+        params.pitch = 1.5f;
+        params.pan = 0.5f;
+        const AudioHandle h = ledger.Play("generated:tone", params);
+        ledger.SetVolume(h, 0.8f, 0.0f);   // a volume, and nothing else of the voice
+        AudioSystem::Update(registry, engine, kTick);
+        const AudioEngine::VoiceId voice = voiceOf(ledger, h);
+        CHECK(voice != AudioEngine::kInvalidVoice);
+        std::vector<float> out(4800 * 2, 0.0f);
+        engine.PumpHeadless(4800, out.data());
+        CHECK_MSG(closeTo(static_cast<float>(engine.VoicePositionSeconds(voice)), 0.15f, 0.005f), "a volume does not change the pitch it plays at: 0.1 s at 1.5 is 0.15 s into the clip");
+        CHECK_MSG(out[4000 * 2 + 1] > leftAt(out, 4000) * 1.05f, "nor the side it is heard on");
+        CHECK_EQ(ledger.EngineVoices()[h].pitch, 1.5f);
+        CHECK_EQ(ledger.EngineVoices()[h].volume, 0.8f);
+    }
+    {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        const AudioHandle h = ledger.Play("generated:tone", AudioPlayParams{});
+        ledger.Pause(h, true);
+        ledger.SetPitch(h, 1.2f);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(engine.IsVoicePaused(voiceOf(ledger, h)), "a pitch given to a paused sound does not resume it");
+        CHECK_EQ(ledger.EngineVoices()[h].pitch, 1.2f);
+    }
+    {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        AudioPlayParams params;
+        params.volume = 0.8f;
+        const AudioHandle h = ledger.Play("generated:tone", params);
+        ledger.Stop(h, 1.0f);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(ledger.EngineVoices()[h].stopping, "it is on its way out");
+        CHECK_EQ(ledger.EngineVoices()[h].volume, 0.8f);   // and a stop did not say it was at nothing
+    }
+    {
+        // A sound placed in the world is told its pitch every frame by the frame's own call, from what it was started with.
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        AudioPlayParams params;
+        params.pitch = 1.5f;
+        const AudioHandle h = ledger.PlayAt("generated:tone", glm::vec3(0.0f, 0.0f, 1.0f), params);
+        AudioSystem::Update(registry, engine, kTick);
+        const AudioEngine::VoiceId voice = voiceOf(ledger, h);
+        CHECK(voice != AudioEngine::kInvalidVoice);
+        engine.PumpHeadless(4800);
+        CHECK_MSG(closeTo(static_cast<float>(engine.VoicePositionSeconds(voice)), 0.15f, 0.005f), "a placed sound keeps the pitch it was played at");
+    }
+}
+
+void testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate() {
+    // The sweep: `ledger->SetEngineAttached(true)` of driveLedger (an Update was handed an engine nobody attached) and the same line of Attach (an
+    // engine attached to a registry whose ledger was made first). Until it is on, what a tick asks of audio is kept for nobody.
+    AudioClipInfo::Clear();
+    rememberClip("generated:queued", 4000);
+    {
+        AudioEngine engine(headlessOptions());
+        entt::registry registry;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        CHECK_MSG(!ledger.QueuesForEngine(), "no engine, nobody to queue for");
+        AudioSystem::Attach(registry, engine);
+        CHECK_MSG(ledger.QueuesForEngine(), "an engine attached to a registry that already had a ledger");
+        ledger.Play("generated:queued", AudioPlayParams{});
+        CHECK_EQ(ledger.QueuedCommandCount(), size_t{1});
+    }
+    {
+        AudioEngine engine(headlessOptions());
+        entt::registry registry;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        CHECK(!ledger.QueuesForEngine());
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(ledger.QueuesForEngine(), "an Update that was handed an engine nobody attached");
+    }
+}
+
+void testAnEngineWithNoDeviceTakesTheGroupAndLoopCallsAndAnImpossibleGroupIsNone() {
+    // The sweep: the `if (!m_available) return;` of SetVoiceLoop and the one that heads applyGroupPause (an engine with no device has no mixer, and
+    // the calls went to a null one), and the group guards of SetGroupPaused and SetGroupPausesWithSimulation (a group that is none was a write
+    // past the end of a table: only a sanitizer sees it, and this case is what hands it one).
+    AudioEngine none;
+    if (none.IsAvailable()) {
+        ::test::notChecked("this machine opened a real audio device, so the calls of an engine with none could not be made");
+    } else {
+        none.SetVoiceLoop(1, true);
+        none.SetGroupPaused(AudioGroups::Sfx, true, 0.0f);
+        none.SetSimulationPaused(true);
+        none.SetGroupPausesWithSimulation(AudioGroups::Sfx, true);
+        CHECK_MSG(!none.IsGroupPaused(AudioGroups::Sfx), "with no mixer nothing is paused");
+    }
+    AudioEngine headless(headlessOptions());
+    headless.SetGroupPaused(200, true, 0.0f);
+    headless.SetGroupPausesWithSimulation(200, true);
+    CHECK_MSG(!headless.GroupPausesWithSimulation(200), "a group that is none follows nothing");
+    CHECK_MSG(!headless.IsGroupPaused(200), "and is not paused");
+}
+
+void testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice() {
+    // The sweep: the `fadeInSeconds = 0` of a placed sound's Play (its fade-in was asked of the engine, which went on fading it in because the
+    // frame's own volume agreed with the fade's target), the `if (voice.positional || voice.stopping) break;` of SetVolume (a placed sound
+    // given a volume over a time was faded by the engine where the frame sets it) and the `voices.erase(found)` of a stop with no fade (the
+    // record of a voice that was stopped stayed until the engine said it had ended).
+    AudioClipInfo::Clear();
+    const AudioClip clip = levelClip(16384, 20 * 48000);
+    std::vector<float> outs[2];
+    for (int fadeIn = 0; fadeIn < 2; ++fadeIn) {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        AudioPlayParams params;
+        params.fadeInSeconds = fadeIn ? 0.5f : 0.0f;
+        ledger.PlayAt("generated:tone", glm::vec3(0.0f, 0.0f, 1.0f), params);
+        AudioSystem::Update(registry, engine, kTick);
+        outs[fadeIn].assign(960 * 2, 0.0f);
+        engine.PumpHeadless(960, outs[fadeIn].data());
+    }
+    CHECK_MSG(std::fabs(leftAt(outs[0], 900)) > 0.05f, "the control: a placed sound is heard");
+    CHECK_MSG(sameBits(outs[0], outs[1]), "a placed sound is heard at the level of the frame's distance from its first frame, whatever fade-in it was asked for");
+    {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        const AudioHandle h = ledger.PlayAt("generated:tone", glm::vec3(0.0f), AudioPlayParams{});   // at the listener: a distance of nothing
+        AudioSystem::Update(registry, engine, kTick);
+        engine.PumpHeadless(960);
+        ledger.SetVolume(h, 0.0f, 1.0f);
+        AudioSystem::Update(registry, engine, kTick);
+        std::vector<float> out(960 * 2, 0.0f);
+        engine.PumpHeadless(960, out.data());
+        CHECK_MSG(leftAt(out, 959) == 0.0f, "a placed sound's volume is what the listener hears from the next frame, not a fade the engine runs");
+    }
+    {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", clip);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        const AudioHandle h = ledger.Play("generated:tone", AudioPlayParams{});
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_EQ(ledger.EngineVoices().count(h), size_t{1});
+        ledger.Stop(h, 0.0f);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(ledger.EngineVoices().count(h) == 0, "a voice that was stopped with no fade is no longer one the ledger holds");
+    }
+}
+
+void testWarmingAClipLearnsItsLengthNowAndKeepsIt() {
+    // The sweep: `AudioClipInfo::Get(path, info)` of Warm. It cannot change an answer, only when the cost of the decode is paid, and the one
+    // thing that shows it was paid is that the answer is still there when the file is not.
+    AudioClipInfo::Clear();
+    namespace fs = std::filesystem;
+    const std::string path = (scratchDir() / "warmed.wav").string();
+    CHECK(writeWavFile(path, levelClip(1000, 3000)));
+    AudioClipInfo::Info before;
+    AudioLedger::Warm(path);
+    std::error_code ignored;
+    fs::remove(path, ignored);
+    CHECK_MSG(AudioClipInfo::Get(path, before), "the length of a clip that was warmed is known without the file");
+    CHECK_EQ(before.frames, uint64_t{3000});
+    AudioClipInfo::Clear();
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -3948,6 +4389,21 @@ static void runTests() {
     testAStopWithATimeFadesTheEngineVoiceFlatOrPlacedAndABentPitchDoesNotCancelIt();
     testAGroupVolumeOverATimeReachesTheEngineOverThatTime();
     testTheAudioBlockReadsAGroupThatIsNegativeAsSfxAndRefusesAPositionThatIsNotANumber();
+    testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt();
+    testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce();
+    testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock();
+    testAOneShotThatIsOverBeforeItBeginsHasAnIdOfItsOwn();
+    testAnEntryPlayedAtAPlaceIsNotTheSameStateAsOneThatWasNot();
+    testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks();
+    testAPlayTheFullLedgerRefusedQueuesNothing();
+    testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem();
+    testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn();
+    testAFadeThatHasRunIsNotActiveAndIsNotFedTimeAfterIt();
+    testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged();
+    testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate();
+    testAnEngineWithNoDeviceTakesTheGroupAndLoopCallsAndAnImpossibleGroupIsNone();
+    testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice();
+    testWarmingAClipLearnsItsLengthNowAndKeepsIt();
 }
 
-TEST_MAIN("test_audiotransport", 1229)
+TEST_MAIN("test_audiotransport", 1349)

@@ -123,6 +123,35 @@ public:
     double ElapsedFrames(AudioHandle handle) const;
     // The volume it is at now (a fade moves it a tick at a time), or -1 for a handle that is none.
     float VolumeOf(AudioHandle handle) const;
+    // One live sound's whole state, field by field, which is what FoldInto hashes: a test that must change one field and see the hash move reaches
+    // it here (Entries() is the same mutable door EngineVoices() is). Nothing in the engine reads it this way.
+    struct Entry {
+        AudioHandle handle{0};
+        uint64_t frames{0};          // the clip's length; 0 is a clip that could not be read
+        uint32_t sampleRate{0};
+        bool loop{false};
+        double loopStart{0.0};       // source frames: the loop is [loopStart, loopEnd)
+        double loopEnd{0.0};
+        float pitch{1.0f};
+        bool paused{false};
+        double elapsed{0.0};         // source frames played (the cursor)
+        double delayLeft{0.0};       // seconds of start delay still to wait
+        float volume{1.0f};          // the volume now (a fade moves it)
+        bool fadeActive{false};
+        float fadeFrom{0.0f};
+        float fadeTo{0.0f};
+        double fadeLength{0.0};      // seconds
+        double fadePos{0.0};
+        bool stopping{false};        // a stop with a fade is running
+        double stopLength{0.0};
+        double stopPos{0.0};
+        bool stopNow{false};         // a stop with no fade: finished at the next Tick, whatever else it was doing
+        uint8_t group{AudioGroups::Sfx};
+        bool positional{false};
+        glm::vec3 position{0.0f};
+        bool finished{false};        // finished in the last Tick: WasFinished, until the next Tick retires it
+    };
+    std::vector<Entry>& Entries() { return m_entries; }
 
     // ---- The engine's half (AudioSystem::Update; not hashed, not read by a tick) ----
     struct Command {
@@ -161,33 +190,6 @@ public:
     uint64_t DroppedCommands() const { return m_droppedCommands; }
 
 private:
-    struct Entry {
-        AudioHandle handle{0};
-        uint64_t frames{0};          // the clip's length; 0 is a clip that could not be read
-        uint32_t sampleRate{0};
-        bool loop{false};
-        double loopStart{0.0};       // source frames: the loop is [loopStart, loopEnd)
-        double loopEnd{0.0};
-        float pitch{1.0f};
-        bool paused{false};
-        double elapsed{0.0};         // source frames played (the cursor)
-        double delayLeft{0.0};       // seconds of start delay still to wait
-        float volume{1.0f};          // the volume now (a fade moves it)
-        bool fadeActive{false};
-        float fadeFrom{0.0f};
-        float fadeTo{0.0f};
-        double fadeLength{0.0};      // seconds
-        double fadePos{0.0};
-        bool stopping{false};        // a stop with a fade is running
-        double stopLength{0.0};
-        double stopPos{0.0};
-        bool stopNow{false};         // a stop with no fade: finished at the next Tick, whatever else it was doing
-        uint8_t group{AudioGroups::Sfx};
-        bool positional{false};
-        glm::vec3 position{0.0f};
-        bool finished{false};        // finished in the last Tick: WasFinished, until the next Tick retires it
-    };
-
     AudioHandle add(const std::string& path, const AudioPlayParams& params, bool positional, const glm::vec3& position);
     Entry* find(AudioHandle handle);
     const Entry* find(AudioHandle handle) const;
