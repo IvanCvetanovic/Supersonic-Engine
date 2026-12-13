@@ -1821,6 +1821,43 @@ static void testResetPutsTheMapBackAndKeepsWhatTheCodeBound() {
     std::filesystem::remove_all(folder, ec);
 }
 
+// The mutation pass: a source the authored map has, that the player took off and the game's code then bound again, is in the authored map a reset
+// applies. It is there once, and it is the code's once (a reset that listed it again would grow the registry by it at every reset).
+static void testAResetDoesNotDoubleASourceTheAuthoredMapAlreadyHas() {
+    const std::filesystem::path folder = scratchFolder("codebound-reset-twice");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    // The player's file took Space off Jump (it keeps one pad button on it).
+    InputMap overrides;
+    InputBinding jump;
+    jump.name = "Jump";
+    jump.sources.push_back(InputSource{InputSource::Kind::PadButton, Pad::A, -1, 0, 1.0f});
+    overrides.actions.push_back(jump);
+    CHECK_MSG(InputMap::Save(overrides, overridesPath, error), error);
+
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    CHECK_EQ(static_cast<int>(sourcesOf(Input::CurrentMap(), false, "Jump")), 1);
+    Input::BindActionKey("Jump", Key::Space);   // the game's code binds what the player took off
+    CHECK_EQ(static_cast<int>(sourcesOf(Input::CurrentMap(), false, "Jump")), 2);
+    CHECK_EQ(static_cast<int>(sourcesOf(Input::CodeBoundMap(), false, "Jump")), 1);
+
+    for (int round = 0; round < 3; ++round) {
+        CHECK_MSG(ResetControlOverrides(overridesPath, error), error);
+        CHECK_MSG(sourcesOf(Input::CurrentMap(), false, "Jump") == sourcesOf(authored, false, "Jump"), "Jump is the authored Jump, Space once (round " + std::to_string(round) + ")");
+        CHECK_MSG(sourcesOf(Input::CodeBoundMap(), false, "Jump") == 1, "and Space is the code's once, not once more at every reset (round " + std::to_string(round) + ")");
+    }
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 static bool sameStickValues(const StickProcessing& a, const StickProcessing& b) {
     return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
 }
@@ -2743,6 +2780,7 @@ static void runTests() {
     testWhatTheCodeBindsIsNotSavedAsThePlayersAndDoesNotGrow();
     testThePlayerEditsABindingTheCodeAddedTo();
     testResetPutsTheMapBackAndKeepsWhatTheCodeBound();
+    testAResetDoesNotDoubleASourceTheAuthoredMapAlreadyHas();
     testASticksTheCodeSetIsNotSavedAsThePlayers();
     testDescribeReadsASourceTheWayAPersonWould();
     testAdoptingAHeardControlMakesTheKindTheListWants();

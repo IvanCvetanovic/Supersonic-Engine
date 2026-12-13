@@ -772,7 +772,12 @@ bool Input::ApplyMapKeepingBinds(const InputMap& map) {
         auto& names = bound.forAxis ? g_axisNames : g_actionNames;
         SourceList& list = listFor(table, names, bound.name);
         if (std::find(list.begin(), list.end(), bound.source) == list.end()) list.push_back(bound.source);
-        g_codeBound.push_back(bound);
+        // Remembered once: ApplyMap kept the entries whose source the new map holds itself (a source the player took off, which the code then
+        // bound again, is in the authored map a reset applies), and listing those again would grow the registry at every reset.
+        const bool known = std::any_of(g_codeBound.begin(), g_codeBound.end(), [&](const CodeBound& entry) {
+            return entry.forAxis == bound.forAxis && entry.name == bound.name && entry.source == bound.source;
+        });
+        if (!known) g_codeBound.push_back(bound);
     }
     for (int i = 0; i < 2; ++i) {
         if (!byCode[i]) continue;
