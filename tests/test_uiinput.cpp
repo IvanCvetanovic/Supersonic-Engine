@@ -2582,6 +2582,36 @@ static void testAtTheQueuesCapTheEventsKeptAreTheLowestKeysAndNotTheOnesAddedFir
     EventQueue::EndTick(registry);
 }
 
+// The order is by KEY, and a key is the stable id, which is not the registry's index: a scene file names its entities' ids and a world that was built in one order and numbered in
+// another is the ordinary case (a prefab spawned later takes a lower index than a recycled slot, a load gives the ids the file wrote). Found by the review pass's mutation run: ordering
+// by the entity's INDEX passed the cap case, whose ids follow creation order.
+static void testTheEventsOfAKindAreOrderedByTheirKeysAndNotByTheirPlaceInTheRegistry() {
+    entt::registry registry;
+    std::vector<entt::entity> sliders, toggles;
+    for (int i = 0; i < 3; ++i) sliders.push_back(registry.create());
+    for (int i = 0; i < 3; ++i) toggles.push_back(registry.create());
+    // Numbered in the REVERSE of creation order within each kind: the last created slider has the lowest id.
+    for (int i = 2; i >= 0; --i) EntityIds::Assign(registry, sliders[static_cast<size_t>(i)]);
+    for (int i = 2; i >= 0; --i) EntityIds::Assign(registry, toggles[static_cast<size_t>(i)]);
+    for (const entt::entity entity : sliders) registry.emplace<UISliderComponent>(entity).changedThisTick = true;
+    for (const entt::entity entity : toggles) registry.emplace<UIToggleComponent>(entity).changedThisTick = true;
+
+    EventQueue::BeginTick(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    const std::vector<EventQueue::Event>& pending = EventQueue::Pending(registry);
+    CHECK(pending.size() == 6);
+    if (pending.size() == 6) {
+        // Toggles first, each kind by its keys, which run against the creation order here.
+        for (size_t i = 0; i < 3; ++i) {
+            CHECK_MSG(pending[i].value[1] == 0.0f && pending[i].source == EntityIds::Of(registry, toggles[2 - i]),
+                      "toggle " + std::to_string(i) + " is the one with the " + std::to_string(i + 1) + "th lowest key");
+            CHECK_MSG(pending[3 + i].value[1] == 1.0f && pending[3 + i].source == EntityIds::Of(registry, sliders[2 - i]),
+                      "slider " + std::to_string(i) + " is the one with the " + std::to_string(i + 1) + "th lowest key");
+        }
+    }
+    EventQueue::EndTick(registry);
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -2683,7 +2713,8 @@ static void runTests() {
     testAChangedValueEmitsOneEventNamingTheWidgetAndItsNewValue();
     testAReplayedChangeEmitsTheEventTheRecordingDid();
     testAtTheQueuesCapTheEventsKeptAreTheLowestKeysAndNotTheOnesAddedFirst();
+    testTheEventsOfAKindAreOrderedByTheirKeysAndNotByTheirPlaceInTheRegistry();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 446)
+TEST_MAIN("test_uiinput", 453)

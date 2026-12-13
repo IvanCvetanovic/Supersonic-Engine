@@ -41,6 +41,10 @@
 #include <string>
 #include <vector>
 
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
+
 using namespace Supersonic;
 
 namespace {
@@ -1976,35 +1980,51 @@ static void testAFileThatCarriesMoreWidgetLevelsThanTheBudgetIsRefusedBeforeItIs
     const std::string none = "SUPERSONICREPLAY 2\nstep 3c888889\nticks 4\nend 4\n";
     CHECK_MSG(InputRecording::Parse(none, "none.replay", 0).ok, "a recording that holds no widget is under any budget");
 
-    // The default budget, on the file that was a hundred gigabytes: two thousand widgets (60 kilobytes) over the 4M ticks the tick cap lets a file declare. Refused at once,
-    // and by a refusal and not by an exception.
-    const std::string hostile = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 4194304\nt 0 uiv " + widgetNames(2000) + "\nend 4194304\n";
+    // The shape that was a hundred gigabytes of a sixty-kilobyte file (two thousand widgets over the four million ticks the tick cap lets a file declare) is refused by the default
+    // budget by ARITHMETIC (the asserts below), and is not parsed here: a regression of the budget would build it and take the machine with it. The same shape at a size whose
+    // regression is a hundred and sixty megabytes, with a budget to match, is: refused at once, by a refusal and not by an exception.
+    const std::string hostile = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 5000\nt 0 uiv " + widgetNames(2000) + "\nend 5000\n";
     bool threw = false;
     bool ok = true;
     try {
-        ok = InputRecording::Parse(hostile, "hostile.replay").ok;
+        ok = InputRecording::Parse(hostile, "hostile.replay", uint64_t{1} << 20).ok;
     } catch (const std::exception&) {
         threw = true;
     }
-    CHECK_MSG(!threw && !ok, "two thousand widgets over four million ticks is refused by the default budget, not thrown");
+    CHECK_MSG(!threw && !ok, "two thousand widgets over five thousand ticks is refused by a budget of a million levels, not thrown");
+    static_assert(2000ull * 4194304ull > InputRecording::kMaxWidgetLevels, "the file that was a hundred gigabytes is over the default budget");
     // And a real menu is not: 300 widgets over an hour at 60 Hz are 65M levels, a session somebody could have played, inside the default budget (not parsed here: it is a gigabyte).
     static_assert(300ull * 216000ull <= InputRecording::kMaxWidgetLevels && 311ull * 216000ull > InputRecording::kMaxWidgetLevels, "the default budget's edge is a bit over 310 widgets for an hour");
 }
 
+// The peak resident size of this process so far, in megabytes: read from the kernel on Linux and zero elsewhere, where the check below then asserts nothing (the number of checks
+// is the same on every platform, which the suite's floor needs; the handoff says the memory check ran on Linux only).
+static long peakResidentMegabytes() {
+#if defined(__linux__)
+    struct rusage usage;
+    if (getrusage(RUSAGE_SELF, &usage) == 0) return usage.ru_maxrss / 1024;   // kilobytes on Linux
+#endif
+    return 0;
+}
+
 static void testTheLinesBeforeTheBudgetIsCheckedHoldNoMoreThanTheFileSaid() {
     // The reader used to give every tick LINE a copy of the whole map of carried levels, so a file of 700 kilobytes (2000 widgets, then twenty thousand lines of a button
-    // press) held 40 million map nodes, several gigabytes, before the budget could be looked at. A line holds what it wrote.
-    std::string text = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 4194304\naction Jump\nt 0 uiv " + widgetNames(2000) + "\n";
-    for (int tick = 1; tick <= 20000; ++tick) text += "t " + std::to_string(tick) + " press 0\n";
-    text += "end 4194304\n";
+    // press) held 40 million map nodes, several gigabytes, before the budget could be looked at. A line holds what it wrote. Here eight thousand lines under two thousand widgets
+    // (a gigabyte under the old reading) are refused by a budget of a million levels, and the process's peak size does not move by more than a fifth of that gigabyte.
+    std::string text = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 10000\naction Jump\nt 0 uiv " + widgetNames(2000) + "\n";
+    for (int tick = 1; tick <= 8000; ++tick) text += "t " + std::to_string(tick) + " press 0\n";
+    text += "end 10000\n";
+    const long before = peakResidentMegabytes();
     bool threw = false;
     bool ok = true;
     try {
-        ok = InputRecording::Parse(text, "many.replay").ok;
+        ok = InputRecording::Parse(text, "many.replay", uint64_t{1} << 20).ok;
     } catch (const std::exception&) {
         threw = true;
     }
-    CHECK_MSG(!threw && !ok, "twenty thousand lines under two thousand widgets is refused, not thrown");
+    const long grew = peakResidentMegabytes() - before;
+    CHECK_MSG(!threw && !ok, "eight thousand lines under two thousand widgets is refused, not thrown");
+    CHECK_MSG(grew < 200, "and the lines before the budget was looked at held no more than the file said: the peak grew by " + std::to_string(grew) + " MB");
     // The same lines with a budget it fits are read, and every tick still carries its two thousand levels.
     const std::string small = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 30\naction Jump\nt 0 uiv " + widgetNames(40) + "\nt 7 press 0\nt 9 uiv s3=40000000*,s41=3f800000\nend 30\n";
     const InputRecording read = InputRecording::Parse(small, "small.replay");
@@ -3054,4 +3074,4 @@ static void runTests() {
 }
 
 // The floor is the count (1594): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1654)
+TEST_MAIN("test_replay", 1655)
