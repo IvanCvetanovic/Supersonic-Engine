@@ -4539,6 +4539,7 @@ void testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn() {
             params.loop = true;
             params.volume = i == 0 ? 0.0f : -0.0f;
             const AudioHandle h = w.ledger().Play("generated:zero", params);
+            CHECK_MSG(!isNegativeZero(w.ledger().VolumeOf(h)), "a Play at a volume of -0.0 starts at +0, before anything sets it");
             w.ledger().SetVolume(h, i == 0 ? 0.0f : -0.0f, 0.0f);
             w.ledger().SetGroupVolume(AudioGroups::Music, i == 0 ? 0.0f : -0.0f, 0.0f);
             CHECK_MSG(!isNegativeZero(w.ledger().VolumeOf(h)), "a volume of -0.0 is stored as +0");
@@ -4686,6 +4687,44 @@ void testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne() {
         AudioSystem::Update(registry, engine, kTick);
         CHECK_MSG(engine.GetGroupGain(AudioGroups::Sfx) == 0.4f, "and the second session's setting is given back too");
     }
+    {
+        // An engine that is detached takes with it the gains the ledger had set on it: a hold that outlived it would be given back to the NEXT
+        // engine, whose gain for the group is that engine's own (here one that happens to be the value the old ledger once applied).
+        entt::registry registry;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        {
+            AudioEngine first(headlessOptions());
+            AudioSystem::Attach(registry, first);
+            first.SetGroupGain(AudioGroups::Sfx, 0.4f);
+            ledger.SetGroupVolume(AudioGroups::Sfx, 0.1f, 0.0f);
+            AudioSystem::Update(registry, first, kTick);
+            CHECK_EQ(first.GetGroupGain(AudioGroups::Sfx), 0.1f);
+            AudioSystem::Detach(registry);
+        }
+        AudioEngine second(headlessOptions());
+        AudioSystem::Attach(registry, second);
+        second.SetGroupGain(AudioGroups::Sfx, 0.1f);
+        AudioLedger::Reset(registry);
+        AudioSystem::Update(registry, second, kTick);
+        CHECK_MSG(second.GetGroupGain(AudioGroups::Sfx) == 0.1f, "a hold of a detached engine is not given back to the one attached after it");
+        AudioSystem::Detach(registry);
+    }
+    {
+        // The two calls take a group that is in the table; one that is not is nothing (no caller makes one: SetGroupVolume refuses it first, so what
+        // this holds is the guard on the public methods, and that an address sanitizer has a call to look at).
+        AudioEngine engine(headlessOptions());
+        entt::registry registry;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        engine.SetGroupGain(AudioGroups::Music, 0.3f);
+        ledger.HoldGroup(engine, 200, 0.5f);
+        ledger.HoldGroup(engine, static_cast<uint8_t>(AudioGroups::kSlots), 0.5f);
+        ledger.GiveBackGroup(engine, 200);
+        ledger.GiveBackGroup(engine, static_cast<uint8_t>(AudioGroups::kSlots));
+        CHECK_EQ(engine.GetGroupGain(AudioGroups::Music), 0.3f);
+        AudioLedger::Reset(registry);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_EQ(engine.GetGroupGain(AudioGroups::Music), 0.3f);
+    }
 }
 
 bool writeBytesFile(const fs::path& path, const uint8_t* bytes, size_t size) {
@@ -4805,9 +4844,18 @@ void testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce() {
     // The cache holds a name for every path asked: past 4096 it says so, once, and goes on answering.
     AudioClipInfo::Clear();
     Log::Clear();
-    for (int i = 0; i < 4200; ++i) AudioClipInfo::Remember("generated:n" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
+    for (int i = 0; i < 4096; ++i) AudioClipInfo::Remember("generated:n" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
+    CHECK_MSG(warningsWith("AudioClipInfo", "names") == 0u, "4096 names is the limit and not past it");
+    AudioClipInfo::Remember("generated:n4096", AudioClipInfo::Info{10, 48000, 1});
+    CHECK_MSG(warningsWith("AudioClipInfo", "names") == 1u, "the 4097th name is the one it says so at");
+    for (int i = 4097; i < 4200; ++i) AudioClipInfo::Remember("generated:n" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
     CHECK_EQ(warningsWith("AudioClipInfo", "names"), size_t{1});
     CHECK(AudioClipInfo::Get("generated:n4199", info) && info.frames == 10u);
+    // Once, until the cache is cleared: it is a new cache then, and says so again as it grows.
+    AudioClipInfo::Clear();
+    Log::Clear();
+    for (int i = 0; i < 4200; ++i) AudioClipInfo::Remember("generated:m" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
+    CHECK_MSG(warningsWith("AudioClipInfo", "names") == 1u, "a cleared cache says so again when it grows past the limit again");
     AudioClipInfo::Clear();
 
     // A full queue says so once per session (a reset starts it again), and drops what it said.
@@ -4964,4 +5012,4 @@ static void runTests() {
     testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
 }
 
-TEST_MAIN("test_audiotransport", 1546)
+TEST_MAIN("test_audiotransport", 1555)
