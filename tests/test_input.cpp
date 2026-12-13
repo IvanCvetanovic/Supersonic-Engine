@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <vector>
 #include <utility>
 #include <string>
@@ -1379,6 +1380,14 @@ static void testDefaultStickProcessingIsTodaysFloatsBitForBit() {
     const float dz = Input::kStickDeadzone;
     for (float v : {dz, -dz, std::nextafter(dz, 1.0f), -std::nextafter(dz, 1.0f), std::nextafter(dz, 0.0f),
                     -std::nextafter(dz, 0.0f), 0.0f, -0.0f, 1.0f, -1.0f}) values.push_back(v);
+    // What a device or a driver can hand over that no stick makes: not a number, infinity, past full deflection, the smallest numbers and the largest
+    // (S12 review: the sweep was only the range of a stick, and a rewrite that handled NaN or an overshoot differently would have passed it).
+    const float inf = std::numeric_limits<float>::infinity();
+    for (float v : {std::numeric_limits<float>::quiet_NaN(), -std::numeric_limits<float>::quiet_NaN(), inf, -inf, 1.5f, -1.5f, 3.0f, -3.0f, 16.0f,
+                    std::numeric_limits<float>::denorm_min(), -std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::min(),
+                    -std::numeric_limits<float>::min(), std::numeric_limits<float>::max(), std::numeric_limits<float>::lowest()}) {
+        values.push_back(v);
+    }
 
     struct Keys { bool d, a; float expected; };
     const Keys keyStates[] = {{false, false, 0.0f}, {true, false, 1.0f}, {false, true, -1.0f}, {true, true, 0.0f}};
