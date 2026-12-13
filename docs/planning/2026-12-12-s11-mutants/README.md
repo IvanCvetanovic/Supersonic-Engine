@@ -31,7 +31,7 @@ A mutant is KILLED by the first stage that fails: `test_audiotransport` first (t
 for the fold; `test_audio` and `test_audiotransport` for the formats). A mutant that does not compile is reported as that and is not a verdict. **`common.py` puts a mutated file back with `git checkout -- <file>`, so the scratch
 tree has to be at a commit that already holds the tests under judgement** (a tree behind the tests judges the old ones). `ctest --timeout` does not override a test's own `TIMEOUT` property (300 s), so the judge wraps ctest in
 `timeout` and kills the scratch tree's test binaries by path. The sweep's second tree is built WITHOUT `SUPERSONIC_WERROR`, because deleting the only use of a variable or a parameter is a compile error under it and says nothing about
-the tests (the named defects are written to compile under it, with `(void)` forms).
+the tests (a few named defects are written with `(void)` forms to compile under it, and the rest that cannot are judged in that tree: see below).
 
 ## The named defects (286)
 
@@ -40,7 +40,7 @@ tick, the fold) 66; **F** the formats (`AudioClip`, `FlacDecode`, `AudioClip.hpp
 **E** the engine's API (`AudioEngine`) 21; **Z** the script audio block (`ScriptEngine`) 20; **I** `AudioClipInfo` 8; **K** the wiring (the driver's hook, the four resets in `PlayMode`, `RecordingSession`, `SceneSerializer` and
 `TimeTravelDebugger`, the app's hand-over of the editor's Pause) 8; **H** the fold in `StateHash` 3. The numbers are not contiguous: a few were folded into others while the list was written.
 
-- **First complete run (286 defects, on the sources of the step each belonged to): 219 killed, 67 survived.** (13 did not compile as first written and were rewritten with `(void)` forms: they are in the 286.) **The 67 are the
+- **First complete run (286 defects, on the sources of the step each belonged to): 219 killed, 67 survived.** (Some deletions do not compile under `-Werror`, because they leave a parameter or a function unused: 13 of the first run's, E12 for one, and the whole of the D series, which was judged in the tree built without it, D23 for one. Those were judged in the second tree, so a rerun of `run_mutants.py` in a tree with `-DSUPERSONIC_WERROR=ON` reads "does not compile" for them and is no verdict: configure the tree with `-DSUPERSONIC_WERROR=OFF` and every one of the 286 compiles.) **The 67 are the
   point of the pass.** On the closing sources, with the cases the survivors asked for, **51 of the 67 are killed and 16 stay**:
   - **One was a real defect, T21 (see above).** The first run's "survivor" was the line that was in the code: the mutant that REMOVED it was equivalent to the fixed code, so it was redefined as the inverse (the line put back),
     which is killed by `testAPausedVoiceTheCapTakesFromStaysSilentWhileItFadesOut`. Both patches are kept: `T21-take-unpause-dropped.patch` is the first definition, `T21-take-unpauses-the-voice.patch` the second.
@@ -48,8 +48,7 @@ tick, the fold) 66; **F** the formats (`AudioClip`, `FlacDecode`, `AudioClip.hpp
   - **16 stay**, each with a reason below. 13 are EQUIVALENT (no input makes the mutant's behaviour differ from the code's), one is UNREACHABLE (L19, after 4,294,967,295 Plays), one is UNOBSERVABLE (H02, a property of the fold's seed),
     and one is held by a step that is not a suite's (K09, the one line of `SupersonicApp` that hands the editor's Pause to the audio engine; the local handoff's step 5).
 - **The 286 were run on the sources and tests of their own stage, the 67 survivors again on the closing tests, and the 19 that were still alive again on the final sources.** The full list was NOT run again on the very last
-  commit: the tests added after the closing run (the sweep's cases) were added and never changed, so a mutant the closing tests killed is killed by them still, but that is a reading and not a run. `run_mutants.py run` on the
-  final tree settles it.
+  commit: the tests added after the closing run (the sweep's cases) were added and never changed, so a mutant the closing tests killed is killed by them still, but that is a reading and not a run. **A spot check ran 25 of the 219 first-run kills (every ninth, D02 to Z18) on the very last sources and tests (`62701b7`; the commits after it change only documents): all 25 are killed** (23 in the `-Werror` tree, and E12 and D23 in the other: `/home/user/w2-evidence/S11/final-spot-check*.txt`). `run_mutants.py run` on the final tree settles the rest.
 
 ### The 16 that stay
 
@@ -79,7 +78,7 @@ Every statement S11 added or touched in the files below is deleted in turn (decl
 (the audio block), `StateHash.cpp`, `SimulationDriver.cpp`, `PlayMode.cpp`, `RecordingSession.cpp`, `SceneSerializer.cpp` and `TimeTravelDebugger.cpp` (271: the statements S11 added or changed) in tree B, built without it, the two run side by side.
 
 - **First pass (the closing sources, before the sweep's own cases): 492 statements, 389 caught, 100 survived, 3 do not compile.** The three that do not compile (`AudioMixer.cpp:700`, `AudioSystem.cpp:153` and `:161`) are the
-  sweep's artefacts: the first statement of an if/else, or a line of a statement of several lines; the behaviour each carries is a named defect's, all killed. 14 more did not compile under `-Werror` in tree A and were run in a third tree without it (they are counted by their real result).
+  sweep's artefacts: the first statement of an if/else, or a line of a statement of several lines; the behaviour each carries is a named defect's, all killed. 14 more did not compile under `-Werror` in tree A and were run in tree B instead (they are counted by their real result).
 - **Second pass (the 100 survivors, on the sources and tests of the sweep's two commits, 920f24f and 62701b7): 59 caught by the cases the survivors asked for, 41 stay.** 32 of the 41 were not run again (an equivalent or an
   unreachable line is no reason to build); 9 were run again and survive. All 41 have a reason below and in [sweep-results.tsv](sweep-results.tsv).
 - **The first answer to one survivor was wrong, and rerunning found it.** The case written for a loop that is held under the cap and takes a freed slot at the call that frees it (`AudioMixer.cpp:621` and six like it) passed the
