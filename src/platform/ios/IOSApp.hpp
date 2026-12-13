@@ -90,6 +90,9 @@ uint32_t GamepadSlotMask();
 // there is no such pad or it has no haptics. The phone's own vibrate is not wired.
 bool SetPadMotors(int slot, float low, float high);
 
+// Whether the pad in `slot` has haptics (iOS 14 and later, and the controller's `haptics` is not nil): what RawPadState::canRumble says for it.
+bool PadHasHaptics(int slot);
+
 // Monotonic seconds.
 double Now();
 

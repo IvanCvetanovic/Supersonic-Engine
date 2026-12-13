@@ -462,6 +462,7 @@ void FillRawInput(RawInputState& state) {
         RawPadState& out = state.pads[slot];
         out.connected = true;
         out.deviceId = slot;
+        out.canRumble = PadHasHaptics(slot);
         for (int button = 0; button < Pad::ButtonCount; ++button) out.buttons[button] = pad.buttons[button];
         for (int a = 0; a < Pad::AxisCount; ++a) out.axes[a] = pad.axes[a];
     }
@@ -523,6 +524,7 @@ bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info) {
         *info = Gamepads::GamepadInfo{};
         info->deviceId = slot;
         info->mapped = true;
+        info->rumble = PadHasHaptics(slot);
     }
     return true;
 }
@@ -554,6 +556,17 @@ void stopHaptics(PadHaptics& haptics) {
     }
 }
 } // namespace
+
+// Whether the pad in `slot` has haptics to drive (S12 review): the engine offers rumble only to a slot whose RawPadState::canRumble is set, and
+// nothing else sets it. iOS 14 and later; a controller whose haptics is nil, and any earlier system, cannot. NOT COMPILED by the cloud.
+bool PadHasHaptics(int slot) {
+    NSArray<GCController*>* pads = extendedGamepads();
+    if (slot < 0 || static_cast<NSUInteger>(slot) >= pads.count) return false;
+    if (@available(iOS 14.0, *)) {
+        return pads[static_cast<NSUInteger>(slot)].haptics != nil;
+    }
+    return false;
+}
 
 bool SetPadMotors(int slot, float low, float high) {
     NSArray<GCController*>* pads = extendedGamepads();

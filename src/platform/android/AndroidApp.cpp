@@ -76,6 +76,10 @@ struct PadSlot {
     // A press and release between two frames is otherwise no press at all.
     bool pressed[Pad::ButtonCount]{};
     bool latched[Pad::ButtonCount]{};
+    // Whether the pad's input device has a vibrator (S12 review): asked once, the first frame the pad is in the snapshot, because
+    // the engine offers rumble only to a slot whose RawPadState::canRumble is set, and nothing else sets it.
+    bool rumbleProbed{false};
+    bool canRumble{false};
 };
 
 struct State {
@@ -1069,8 +1073,17 @@ void FillRawInput(RawInputState& state) {
         GamepadState pad{};
         if (!GetGamepad(slot, pad)) continue;
         RawPadState& out = state.pads[slot];
+        PadSlot& entry = g.pads[static_cast<std::size_t>(slot)];
         out.connected = true;
-        out.deviceId = g.pads[static_cast<std::size_t>(slot)].deviceId;
+        out.deviceId = entry.deviceId;
+        if (!entry.rumbleProbed) {
+            // A zero-length vibrate cancels, and the activity answers true exactly when the device has a vibrator, so it asks without
+            // shaking anything (and nothing was commanded to a pad nobody has seen yet).
+            entry.rumbleProbed = true;
+            entry.canRumble = askActivityToVibrate(entry.deviceId, 0, 0.0f);
+            SUPERSONIC_LOG_INFO("Android") << "Gamepad slot " << slot << (entry.canRumble ? " can rumble." : " has no vibrator.");
+        }
+        out.canRumble = entry.canRumble;
         for (int button = 0; button < Pad::ButtonCount; ++button) out.buttons[button] = pad.buttons[button];
         for (int a = 0; a < Pad::AxisCount; ++a) out.axes[a] = pad.axes[a];
     }
@@ -1121,6 +1134,7 @@ bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info) {
         *info = Gamepads::GamepadInfo{};
         info->deviceId = g.pads[static_cast<std::size_t>(slot)].deviceId;
         info->mapped = true;
+        info->rumble = g.pads[static_cast<std::size_t>(slot)].canRumble;
     }
     return true;
 }

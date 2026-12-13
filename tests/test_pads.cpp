@@ -29,7 +29,9 @@
 #include <entt/entt.hpp>
 
 #include <cmath>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -464,6 +466,38 @@ static void testTheSameScansGiveTheSameIdentitiesEveryTime() {
         for (int id = 0; id < PadIdentities::kMaxDevices; ++id) CHECK_EQ(a.identityOfId[id], b.identityOfId[id]);
         CHECK_EQ(a.slots.Mask(), b.slots.Mask());
     }
+}
+
+// --- Every backend says whether a pad can shake (S12 review) -------------------------------------------------------------------
+
+static std::string readSource(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+static void testEveryBackendThatFillsAPadSaysWhetherItCanShake() {
+    // The desktop backend set RawPadState::canRumble; the Android and iOS backends were written without it, and since Input::PadCanRumble needs it, every request for
+    // a mobile pad was dropped without a word (Android::SetPadMotors and IOS::SetPadMotors could not be reached). The mobile code is not built here, so the guard is
+    // the one thing a suite can say about it: each backend's fill assigns the field, and says what a pad's own motor is.
+    struct Backend {
+        const char* path;
+        const char* assigns;
+    };
+    const Backend backends[] = {
+        {"src/platform/Gamepads.cpp", "out.canRumble = slotCanRumble(slot);"},
+        {"src/platform/android/AndroidApp.cpp", "out.canRumble = entry.canRumble;"},
+        {"src/platform/ios/IOSApp.mm", "out.canRumble = PadHasHaptics(slot);"},
+    };
+    for (const Backend& backend : backends) {
+        const std::string source = readSource(backend.path);
+        CHECK_MSG(!source.empty(), backend.path);
+        CHECK_MSG(source.find(backend.assigns) != std::string::npos, std::string(backend.path) + " never sets RawPadState::canRumble: no pad of it can shake");
+    }
+    // And the slot view the editor's panel reads says it too.
+    CHECK(readSource("src/platform/android/AndroidApp.cpp").find("info->rumble = ") != std::string::npos);
+    CHECK(readSource("src/platform/ios/IOSApp.mm").find("info->rumble = PadHasHaptics(slot);") != std::string::npos);
 }
 
 static void testTheSameSequenceGivesTheSameSlotsEveryTime() {
@@ -1136,6 +1170,7 @@ static void runTests() {
     testADeviceThatChangesModelUnderTheSameIdIsANewDevice();
     testIdentitiesArePositiveAndAbsentIdsAreMinusOne();
     testTheSameScansGiveTheSameIdentitiesEveryTime();
+    testEveryBackendThatFillsAPadSaysWhetherItCanShake();
     testAHiddenRunListsNoPadAtAnyDoor();
     testARequestLastsExactlyItsSecondsAndOnlyChangesAreReported();
     testTheCountdownStartsAtTheFirstAdvanceNotAtTheRequest();
