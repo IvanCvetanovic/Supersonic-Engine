@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -114,7 +114,7 @@
+         if (version != 0x00010000u && version != 0x00020000u) return "it is a collection of a version nothing reads";
+         const uint32_t count = be32(bytes, 8);
+         if (count == 0) return "it is a collection that holds no font";
+-        if (12 + 4ull * count > size) return "its list of fonts runs past the end of the file";
++        if (12 + 4u * count > size) return "its list of fonts runs past the end of the file";
+         start = be32(bytes, 12);
+         if (start + 12 > size) return "its first font starts past the end of the file";
+         if (!isSfntTag(be32(bytes, start))) return "its first font does not start like a font";

@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -308,7 +308,7 @@
+             io.ConfigErrorRecoveryEnableDebugLog = false;
+             ImFont* added = io.Fonts->AddFontFromMemoryTTF(memory, static_cast<int>(bytes.size()), 0.0f, &config);
+             io.ConfigErrorRecoveryEnableAssert = assertsWere;
+-            io.ConfigErrorRecoveryEnableDebugLog = logWas;
++            (void)logWas;
+             if (added == nullptr) {
+                 if (reported().insert(path).second) {
+                     SUPERSONIC_LOG_ERROR("UIFonts") << "Face '" << name << "': '" << path << "' is not a font ImGui can read." << std::endl;

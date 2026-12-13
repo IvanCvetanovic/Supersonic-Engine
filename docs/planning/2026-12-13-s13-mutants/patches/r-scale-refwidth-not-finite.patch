@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -30,7 +30,7 @@
+     // A reference that is not a finite number above zero (a hand-edited file, a NaN, an infinity that would make every scale zero) is the default one and not a
+     // division by zero.
+     const float referenceHeight = settings.referenceHeight > 0.0f && std::isfinite(settings.referenceHeight) ? settings.referenceHeight : kReferenceHeight;
+-    const float referenceWidth = settings.referenceWidth > 0.0f && std::isfinite(settings.referenceWidth) ? settings.referenceWidth : kReferenceWidth;
++    const float referenceWidth = settings.referenceWidth > 0.0f ? settings.referenceWidth : kReferenceWidth;
+ 
+     // `!(x > 0)` and not `x <= 0` in the three modes that are new: a NaN is not above zero either, and std::min would otherwise hand back whichever of two ratios
+     // it was given first. Height keeps the old test, because it IS the one-argument form to the bit, a NaN height included.

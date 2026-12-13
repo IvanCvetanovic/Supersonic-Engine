@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -154,7 +154,7 @@
+     }
+ 
+     if (head.length < 54) return "the 'head' table is too short";
+-    if (hhea.length < 36) return "the 'hhea' table is too short";
++    if (hhea.length < 37) return "the 'hhea' table is too short";
+     if (maxp.length < 6) return "the 'maxp' table is too short";
+     if (cmap.length < 4 || cmap.length < 4 + 8ull * be16(bytes, cmap.offset + 2)) return "the 'cmap' table is too short";
+     return std::string();

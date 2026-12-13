@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -51,7 +51,7 @@
+         if (t == 0.0f) {
+             scale = screenSize.x / referenceWidth;    // the ends ARE the two rules, to the bit: exp(log(a)) of a ratio is a few ulp from it
+         } else if (t == 1.0f) {
+-            scale = screenSize.y / referenceHeight;
++            scale = screenSize.x / referenceWidth;
+         } else {
+             const float logWidth = std::log(screenSize.x / referenceWidth);
+             const float logHeight = std::log(screenSize.y / referenceHeight);

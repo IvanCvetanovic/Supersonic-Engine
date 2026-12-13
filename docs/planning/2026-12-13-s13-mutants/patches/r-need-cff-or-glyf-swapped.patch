@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -147,7 +147,7 @@
+     if (!hhea.found) return "it has no 'hhea' table";
+     if (!hmtx.found) return "it has no 'hmtx' table";
+     if (!maxp.found) return "it has no 'maxp' table";   // stb_truetype would take 65535 glyphs for a font without one, and read a glyph's location past the table that holds it
+-    if (glyf.found) {
++    if (!glyf.found) {
+         if (!loca.found) return "it has no 'loca' table";
+     } else if (!cff.found) {
+         return "it has no 'CFF ' table";

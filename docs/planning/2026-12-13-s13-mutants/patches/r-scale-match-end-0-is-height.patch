@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -49,7 +49,7 @@
+         // `!(x > 0)` and not `x < 0` so that a NaN is the width end, like every other value this function does not take at its word.
+         const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
+         if (t == 0.0f) {
+-            scale = screenSize.x / referenceWidth;    // the ends ARE the two rules, to the bit: exp(log(a)) of a ratio is a few ulp from it
++            scale = screenSize.y / referenceHeight;    // the ends ARE the two rules, to the bit: exp(log(a)) of a ratio is a few ulp from it
+         } else if (t == 1.0f) {
+             scale = screenSize.y / referenceHeight;
+         } else {

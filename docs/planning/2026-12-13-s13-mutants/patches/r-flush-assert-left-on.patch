@@ -1,0 +1,10 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -304,7 +304,6 @@
+             // is asked, for this one call, neither to abort nor to say it a second time.
+             const bool assertsWere = io.ConfigErrorRecoveryEnableAssert;
+             const bool logWas = io.ConfigErrorRecoveryEnableDebugLog;
+-            io.ConfigErrorRecoveryEnableAssert = false;
+             io.ConfigErrorRecoveryEnableDebugLog = false;
+             ImFont* added = io.Fonts->AddFontFromMemoryTTF(memory, static_cast<int>(bytes.size()), 0.0f, &config);
+             io.ConfigErrorRecoveryEnableAssert = assertsWere;

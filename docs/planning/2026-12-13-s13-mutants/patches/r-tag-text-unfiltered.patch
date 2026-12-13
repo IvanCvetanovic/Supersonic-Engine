@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -82,7 +82,7 @@
+     std::string text;
+     for (uint64_t i = 0; i < 4; ++i) {
+         const char c = bytes[at + i];
+-        text += (c >= 0x20 && c < 0x7F) ? c : '?';
++        text += c;
+     }
+     return text;
+ }

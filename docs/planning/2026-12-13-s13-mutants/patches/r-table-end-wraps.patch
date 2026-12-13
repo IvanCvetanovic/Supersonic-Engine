@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -136,7 +136,7 @@
+         const std::string name = tagText(bytes, record);
+         const uint64_t offset = be32(bytes, record + 8);
+         const uint64_t length = be32(bytes, record + 12);
+-        if (offset + length > size) return "the '" + name + "' table runs past the end of the file";
++        if (uint32_t(offset + length) > size) return "the '" + name + "' table runs past the end of the file";
+         Table* wanted = name == "cmap" ? &cmap : name == "head" ? &head : name == "hhea" ? &hhea : name == "hmtx" ? &hmtx : name == "maxp" ? &maxp
+                         : name == "glyf" ? &glyf : name == "loca" ? &loca : name == "CFF " ? &cff : nullptr;
+         if (wanted != nullptr && !wanted->found) *wanted = Table{true, offset, length};   // the first of a name, as stb_truetype finds it

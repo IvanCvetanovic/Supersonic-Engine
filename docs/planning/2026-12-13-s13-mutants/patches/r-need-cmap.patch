@@ -1,0 +1,11 @@
+--- a/src/core/UIFonts.cpp
++++ b/src/core/UIFonts.cpp
+@@ -142,7 +142,7 @@
+         if (wanted != nullptr && !wanted->found) *wanted = Table{true, offset, length};   // the first of a name, as stb_truetype finds it
+     }
+ 
+-    if (!cmap.found) return "it has no 'cmap' table";
++    
+     if (!head.found) return "it has no 'head' table";
+     if (!hhea.found) return "it has no 'hhea' table";
+     if (!hmtx.found) return "it has no 'hmtx' table";

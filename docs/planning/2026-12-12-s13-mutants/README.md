@@ -7,7 +7,9 @@ run and is said so. The suites that need a device ran under `xvfb-run -a` with `
 [../2026-12-09-s13-mutants](../2026-12-09-s13-mutants/README.md).
 
 The harness is `tools/run_mutants.py` (the S2 harness with a `suites` list per mutant: a mutant of the renderer's store names `test_gpupass`), the mutants are in `tools/mutants.py` and
-`patches/` holds the mutation alone for every one of them. `tools/sweep.py` is the statement-deletion sweep: it deletes one single-line statement at a time from a range of lines, builds
+`patches/` holds the mutation alone for every one of them, each made against the file as that run began, **at the tip `94a76d5`** (every patch applies there with `git apply --check`; four of the
+stage-3 and stage-4 ones were stale when the review pass looked at them and were regenerated from the harness definitions, and seventeen of the stage-4 ones that mutate `UIFonts.cpp` (`Define`, the flush, the context hook and the magic-number check) no longer
+apply to the tip, because the review pass of 13 December rewrote those functions: they are history, as the mutants that name `looksLikeAFont` are, and [../2026-12-13-s13-mutants](../2026-12-13-s13-mutants/README.md) holds the mutants of the code that replaced them). `tools/sweep.py` is the statement-deletion sweep: it deletes one single-line statement at a time from a range of lines, builds
 only the suites asked for and runs them (a suite that runs past two minutes is a hang and counts as a kill).
 
 Logs are kept outside git, in `/home/user/w2-evidence/S13/` (`mutants3b/run.tsv` is the 75-mutant run, `mutants3c.tsv` its three re-runs, `sweeps3*/` the sweeps).
