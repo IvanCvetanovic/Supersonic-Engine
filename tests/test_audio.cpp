@@ -3086,7 +3086,9 @@ static void testTheLoopHelpersAgreeOnWhatIsUsable() {
 
 // ---- The manual mode's tool ---------------------------------------------------------------------------------------------
 
-static int runMp3Directory(const std::string& directory);
+// `out` is where the tool says what it found: stdout when it is run by hand, and a temporary file in the self-test below, which is made to fail on purpose
+// and must not print FAIL lines into a run that passes (a reader of the log took them for failures).
+static int runMp3Directory(const std::string& directory, std::FILE* out = stdout);
 
 static void testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould() {
     // `test_audio --mp3-dir <folder>` is the tool the local agent runs over a game's own files before the MP3 decoder on Windows is
@@ -3106,12 +3108,33 @@ static void testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould() {
     writeBinary((root / "bad" / "a.mp3").string(), stereoTagged());
     writeBinary((root / "bad" / "broken.mp3").string(), Bytes{'n', 'o', 't', ' ', 'a', 'n', ' ', 'm', 'p', '3'});
 
-    CHECK_MSG(runMp3Directory((root / "good").string()) == 0, "a folder of MP3s that decode passes");
-    CHECK_MSG(runMp3Directory((root / "bad").string()) == 1, "a folder with a file that does not decode fails");
-    CHECK_MSG(runMp3Directory((root / "empty").string()) == 1, "an empty folder fails");
-    CHECK_MSG(runMp3Directory((root / "notmp3").string()) == 1, "a folder with no .mp3 in it fails");
-    CHECK_MSG(runMp3Directory((root / "no_such_folder").string()) == 1, "a folder that is not there fails");
-    CHECK_MSG(runMp3Directory((root / "good" / "a.mp3").string()) == 1, "a file is not a folder");
+    // What the tool said, read back from a temporary file: the refusals below are the point of the case and are not printed into the run.
+    const auto run = [](const fs::path& folder, std::string& said) {
+        std::FILE* sink = std::tmpfile();
+        CHECK_MSG(sink != nullptr, "a temporary file to read the tool's words back from");
+        if (!sink) return -1;
+        const int result = runMp3Directory(folder.string(), sink);
+        std::rewind(sink);
+        said.clear();
+        char chunk[512];
+        for (size_t n = std::fread(chunk, 1, sizeof(chunk), sink); n > 0; n = std::fread(chunk, 1, sizeof(chunk), sink)) said.append(chunk, n);
+        std::fclose(sink);
+        return result;
+    };
+    std::string said;
+    CHECK_MSG(run(root / "good", said) == 0, "a folder of MP3s that decode passes");
+    CHECK_MSG(said.find("2 files: 2 decoded, 0 failed") != std::string::npos, "and says how many it decoded: " + said);
+    CHECK_MSG(run(root / "bad", said) == 1, "a folder with a file that does not decode fails");
+    CHECK_MSG(said.find("FAIL broken.mp3") != std::string::npos && said.find("2 files: 1 decoded, 1 failed") != std::string::npos,
+              "and names the file: " + said);
+    CHECK_MSG(run(root / "empty", said) == 1, "an empty folder fails");
+    CHECK_MSG(said.find("no .mp3 files in") != std::string::npos, "saying so: " + said);
+    CHECK_MSG(run(root / "notmp3", said) == 1, "a folder with no .mp3 in it fails");
+    CHECK_MSG(said.find("no .mp3 files in") != std::string::npos, "saying so: " + said);
+    CHECK_MSG(run(root / "no_such_folder", said) == 1, "a folder that is not there fails");
+    CHECK_MSG(said.find("is not a folder that can be read") != std::string::npos, "saying so: " + said);
+    CHECK_MSG(run(root / "good" / "a.mp3", said) == 1, "a file is not a folder");
+    CHECK_MSG(said.find("is not a folder that can be read") != std::string::npos, "saying so: " + said);
     fs::remove_all(root);
 }
 
@@ -3147,11 +3170,11 @@ std::string lowered(std::string s) {
 
 } // namespace
 
-static int runMp3Directory(const std::string& directory) {
+static int runMp3Directory(const std::string& directory, std::FILE* out) {
     namespace fs = std::filesystem;
     std::error_code ec;
     if (!fs::is_directory(pathOf(directory), ec)) {
-        std::printf("FAIL: %s is not a folder that can be read\n", directory.c_str());
+        std::fprintf(out, "FAIL: %s is not a folder that can be read\n", directory.c_str());
         return 1;
     }
     std::vector<fs::path> files;
@@ -3161,16 +3184,16 @@ static int runMp3Directory(const std::string& directory) {
         }
     }
     if (ec) {
-        std::printf("FAIL: cannot list %s: %s\n", directory.c_str(), ec.message().c_str());
+        std::fprintf(out, "FAIL: cannot list %s: %s\n", directory.c_str(), ec.message().c_str());
         return 1;
     }
     std::sort(files.begin(), files.end());
     if (files.empty()) {
-        std::printf("FAIL: no .mp3 files in %s\n", directory.c_str());
+        std::fprintf(out, "FAIL: no .mp3 files in %s\n", directory.c_str());
         return 1;
     }
 
-    std::printf("decoding %zu .mp3 files from %s with %s\n", files.size(), directory.c_str(),
+    std::fprintf(out, "decoding %zu .mp3 files from %s with %s\n", files.size(), directory.c_str(),
                 kDecodedByMediaFoundation ? "Media Foundation (AudioClip::Load), compared with dr_mp3" : "dr_mp3 (AudioClip::Load)");
     size_t failures = 0;
     size_t decoded = 0;
@@ -3191,20 +3214,20 @@ static int runMp3Directory(const std::string& directory) {
         // The engine's path is AudioClip::Load; compareLoadWithDecoder times
         // LoadMp3, which is what Load calls for this extension.
         if (!r.loadOk) {
-            std::printf("FAIL %-44s %s", name.c_str(), r.loadError.c_str());
+            std::fprintf(out, "FAIL %-44s %s", name.c_str(), r.loadError.c_str());
             if constexpr (kDecodedByMediaFoundation) {
                 // What the other platforms' decoder makes of it, since a file that
                 // Media Foundation refuses is exactly where the two need comparing.
                 if (r.decodeOk) {
                     ++refusedOnlyByMediaFoundation;
-                    std::printf("  | dr_mp3 DECODES it: %u Hz %u ch %zu frames", r.decoded.sampleRate,
+                    std::fprintf(out, "  | dr_mp3 DECODES it: %u Hz %u ch %zu frames", r.decoded.sampleRate,
                                 static_cast<unsigned>(r.decoded.channels),
                                 r.decoded.pcm.size() / (2u * std::max<unsigned>(r.decoded.channels, 1)));
                 } else {
-                    std::printf("  | dr_mp3 also fails: %s", r.decodeReason.c_str());
+                    std::fprintf(out, "  | dr_mp3 also fails: %s", r.decodeReason.c_str());
                 }
             }
-            std::printf("\n");
+            std::fprintf(out, "\n");
             ++failures;
             continue;
         }
@@ -3216,11 +3239,11 @@ static int runMp3Directory(const std::string& directory) {
             largestBytes = r.clip.pcm.size();
             largestName = name;
         }
-        std::printf("ok   %-44s %5u Hz %u ch %9zu frames %8.2f s %8.1f ms", name.c_str(), r.clip.sampleRate,
+        std::fprintf(out, "ok   %-44s %5u Hz %u ch %9zu frames %8.2f s %8.1f ms", name.c_str(), r.clip.sampleRate,
                     static_cast<unsigned>(r.clip.channels), frames, static_cast<double>(frames) / r.clip.sampleRate, r.loadMs);
         if constexpr (kDecodedByMediaFoundation) {
             if (!r.decodeOk) {
-                std::printf("  | dr_mp3 FAILED: %s\n", r.decodeReason.c_str());
+                std::fprintf(out, "  | dr_mp3 FAILED: %s\n", r.decodeReason.c_str());
                 ++failures;
                 continue;
             }
@@ -3230,7 +3253,7 @@ static int runMp3Directory(const std::string& directory) {
             const bool lengthFinding = diff > mpegFrameSamples(r.clip.sampleRate);
             const bool waveFinding = !formatSame || r.alignment.normalizedError() > kMaxNormalizedRmsError ||
                                      r.alignment.correlation < kMinCorrelation;
-            std::printf("  | dr_mp3 %u Hz %u ch %9zu frames %7.1f ms  d=%zu (%.2f ms) lag=%d err=%.4f corr=%.5f%s%s", r.decoded.sampleRate,
+            std::fprintf(out, "  | dr_mp3 %u Hz %u ch %9zu frames %7.1f ms  d=%zu (%.2f ms) lag=%d err=%.4f corr=%.5f%s%s", r.decoded.sampleRate,
                         static_cast<unsigned>(r.decoded.channels), other, r.decodeMs, diff,
                         1000.0 * static_cast<double>(diff) / std::max<unsigned>(r.clip.sampleRate, 1u), r.alignment.lag,
                         r.alignment.normalizedError(), r.alignment.correlation, lengthFinding ? "  FINDING:length" : "",
@@ -3240,14 +3263,14 @@ static int runMp3Directory(const std::string& directory) {
             worstError = std::max(worstError, r.alignment.normalizedError());
             worstCorrelation = std::min(worstCorrelation, r.alignment.correlation);
         }
-        std::printf("\n");
+        std::fprintf(out, "\n");
     }
 
-    std::printf("\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
+    std::fprintf(out, "\n%zu files: %zu decoded, %zu failed; %.1f s of audio in %.0f ms; largest %s decodes to %.2f MB\n",
                 files.size(), decoded, failures, totalSeconds, totalMs, largestName.c_str(),
                 static_cast<double>(largestBytes) / (1024.0 * 1024.0));
     if constexpr (kDecodedByMediaFoundation) {
-        std::printf("against dr_mp3: %zu with a finding; worst length difference %zu frames, worst normalised RMS error %.4f, "
+        std::fprintf(out, "against dr_mp3: %zu with a finding; worst length difference %zu frames, worst normalised RMS error %.4f, "
                     "lowest correlation %.5f; %zu refused by Media Foundation that dr_mp3 decodes\n",
                     findings, worstFrames, worstError, worstCorrelation, refusedOnlyByMediaFoundation);
     }
