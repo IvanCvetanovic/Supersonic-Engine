@@ -555,33 +555,44 @@ struct Atom {
     int pad;
 };
 
-void atomsOf(const InputSource& source, std::vector<Atom>& out) {
-    const auto add = [&](int type, int id, int pad) {
-        if (id >= 0) out.push_back({type, id, pad});
-    };
-    switch (source.kind) {
-        case InputSource::Kind::Key: add(0, source.a, Pad::kAnyPad); break;
-        case InputSource::Kind::MouseButton: add(1, source.a, Pad::kAnyPad); break;
-        case InputSource::Kind::PadButton: add(2, source.a, source.pad); break;
-        case InputSource::Kind::PadAxis: add(3, source.a, source.pad); break;
-        case InputSource::Kind::KeyPair: add(0, source.a, Pad::kAnyPad); add(0, source.b, Pad::kAnyPad); break;
-        case InputSource::Kind::PadButtonPair: add(2, source.a, source.pad); add(2, source.b, source.pad); break;
+// The inputs one source listens to: at most two (a pair), held in the object so that asking costs no allocation.
+struct Atoms {
+    Atom items[2]{};
+    int count{0};
+    void add(int type, int id, int pad) {
+        if (id >= 0) items[count++] = {type, id, pad};
     }
+};
+
+Atoms atomsOf(const InputSource& source) {
+    Atoms atoms;
+    switch (source.kind) {
+        case InputSource::Kind::Key: atoms.add(0, source.a, Pad::kAnyPad); break;
+        case InputSource::Kind::MouseButton: atoms.add(1, source.a, Pad::kAnyPad); break;
+        case InputSource::Kind::PadButton: atoms.add(2, source.a, source.pad); break;
+        case InputSource::Kind::PadAxis: atoms.add(3, source.a, source.pad); break;
+        case InputSource::Kind::KeyPair: atoms.add(0, source.a, Pad::kAnyPad); atoms.add(0, source.b, Pad::kAnyPad); break;
+        case InputSource::Kind::PadButtonPair: atoms.add(2, source.a, source.pad); atoms.add(2, source.b, source.pad); break;
+    }
+    return atoms;
 }
 
-bool sharesAnInput(const std::vector<Atom>& wanted, const InputSource& source) {
-    std::vector<Atom> mine;
-    atomsOf(source, mine);
-    for (const Atom& a : wanted) {
-        for (const Atom& b : mine) {
-            const bool samePad = a.pad == Pad::kAnyPad || b.pad == Pad::kAnyPad || a.pad == b.pad;
-            if (a.type == b.type && a.id == b.id && samePad) return true;
+bool samePadOrAny(int a, int b) { return a == Pad::kAnyPad || b == Pad::kAnyPad || a == b; }
+
+bool sharesAnInput(const Atoms& wanted, const InputSource& source) {
+    const Atoms mine = atomsOf(source);
+    for (int i = 0; i < wanted.count; ++i) {
+        for (int j = 0; j < mine.count; ++j) {
+            if (wanted.items[i].type == mine.items[j].type && wanted.items[i].id == mine.items[j].id &&
+                samePadOrAny(wanted.items[i].pad, mine.items[j].pad)) {
+                return true;
+            }
         }
     }
     return false;
 }
 
-void conflictsIn(const std::vector<InputBinding>& list, const std::vector<Atom>& wanted, const std::string& exceptName,
+void conflictsIn(const std::vector<InputBinding>& list, const Atoms& wanted, const std::string& exceptName,
                  std::vector<std::string>& out) {
     for (const InputBinding& binding : list) {
         if (binding.name == exceptName || std::find(out.begin(), out.end(), binding.name) != out.end()) continue;
@@ -594,15 +605,60 @@ void conflictsIn(const std::vector<InputBinding>& list, const std::vector<Atom>&
     }
 }
 
+std::uint64_t atomKey(const Atom& atom) {
+    return (static_cast<std::uint64_t>(atom.type) << 32) | static_cast<std::uint32_t>(atom.id);
+}
+
 } // namespace
 
 std::vector<std::string> InputMap::Conflicts(const InputSource& source, const std::string& exceptName) const {
-    std::vector<Atom> wanted;
-    atomsOf(source, wanted);
+    const Atoms wanted = atomsOf(source);
     std::vector<std::string> out;
-    if (wanted.empty()) return out;
+    if (wanted.count == 0) return out;
     conflictsIn(actions, wanted, exceptName, out);
     conflictsIn(axes, wanted, exceptName, out);
+    return out;
+}
+
+ConflictIndex::ConflictIndex(const InputMap& map) {
+    const auto add = [&](const std::vector<InputBinding>& list) {
+        for (const InputBinding& binding : list) {
+            const std::uint32_t order = static_cast<std::uint32_t>(m_names.size());
+            m_names.push_back(binding.name);
+            for (const InputSource& source : binding.sources) {
+                const Atoms atoms = atomsOf(source);
+                for (int i = 0; i < atoms.count; ++i) {
+                    std::vector<Entry>& bucket = m_byInput[atomKey(atoms.items[i])];
+                    // One entry per binding and slot is all a question needs: a binding that listens to an input twice is no more in conflict.
+                    bool have = false;
+                    for (auto it = bucket.rbegin(); it != bucket.rend() && it->order == order; ++it) have = have || it->pad == atoms.items[i].pad;
+                    if (!have) bucket.push_back({order, atoms.items[i].pad});
+                }
+            }
+        }
+    };
+    add(map.actions);
+    add(map.axes);
+}
+
+std::vector<std::string> ConflictIndex::Of(const InputSource& source, const std::string& exceptName) const {
+    const Atoms wanted = atomsOf(source);
+    std::vector<std::uint32_t> orders;
+    for (int i = 0; i < wanted.count; ++i) {
+        const auto bucket = m_byInput.find(atomKey(wanted.items[i]));
+        if (bucket == m_byInput.end()) continue;
+        for (const Entry& entry : bucket->second) {
+            if (samePadOrAny(wanted.items[i].pad, entry.pad)) orders.push_back(entry.order);
+        }
+    }
+    std::sort(orders.begin(), orders.end());
+    orders.erase(std::unique(orders.begin(), orders.end()), orders.end());
+    std::vector<std::string> out;
+    for (const std::uint32_t order : orders) {
+        const std::string& name = m_names[order];
+        if (name == exceptName || std::find(out.begin(), out.end(), name) != out.end()) continue;
+        out.push_back(name);
+    }
     return out;
 }
 

@@ -374,6 +374,8 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
         const std::string header = std::string(isAxis ? "Axes (" : "Actions (") + std::to_string(list.size()) + ")###" + (isAxis ? "axes" : "actions");
         if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
         ImGui::PushID(pass);
+        // One index of the copy for the whole list: asking the map about each source drew a frame in time quadratic in its size.
+        const ConflictIndex conflicts(m_working);
         int removeBinding = -1;
         std::pair<std::size_t, std::size_t> removeSourceAt{list.size(), 0};
         for (std::size_t b = 0; b < list.size(); ++b) {
@@ -403,7 +405,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
                         ImGui::SetNextItemWidth(70);
                         if (ImGui::DragFloat("##scale", &source.value, 0.05f, -16.0f, 16.0f, "x%.2f")) changed = true;
                     }
-                    const std::vector<std::string> clashes = m_working.Conflicts(source, binding.name);
+                    const std::vector<std::string> clashes = conflicts.Of(source, binding.name);
                     if (!clashes.empty()) {
                         std::string text = "Also used by:";
                         for (const std::string& name : clashes) text += " " + name;

@@ -109,6 +109,8 @@ std::string sampleWith(const std::string& from, const std::string& to) {
     return text;
 }
 
+InputSource keySource(int key) { return InputSource{InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f}; }
+
 } // namespace
 
 static void testTheNamesAreABijectionWithTheCodes() {
@@ -1261,6 +1263,100 @@ static void testConflictsNameEveryOtherUserOfAnInput() {
     reset();
 }
 
+// A deterministic pseudo-random sequence (the test's own: no <random>, whose engines differ between standard libraries).
+struct Lcg {
+    std::uint64_t state;
+    explicit Lcg(std::uint64_t seed) : state(seed) {}
+    std::uint32_t next() {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<std::uint32_t>(state >> 33);
+    }
+    int below(int n) { return static_cast<int>(next() % static_cast<std::uint32_t>(n)); }
+};
+
+static InputSource randomSource(Lcg& rng, bool forAxis) {
+    InputSource source;
+    const int pad = rng.below(6) - 1;              // -1 (any) and the four slots, and 4 once more for good measure
+    source.pad = pad > 3 ? 3 : pad;
+    const int choice = rng.below(forAxis ? 4 : 4);
+    if (forAxis) {
+        switch (choice) {
+            case 0: source.kind = InputSource::Kind::KeyPair; source.a = rng.below(4) + 65; source.b = rng.below(5) == 0 ? -1 : rng.below(4) + 65; source.pad = Pad::kAnyPad; break;
+            case 1: source.kind = InputSource::Kind::PadAxis; source.a = rng.below(Pad::AxisCount); source.value = 1.0f; break;
+            case 2: source.kind = InputSource::Kind::PadButtonPair; source.a = rng.below(3) + Pad::DpadUp; source.b = rng.below(4) == 0 ? -1 : rng.below(3) + Pad::DpadUp; break;
+            default: source.kind = InputSource::Kind::KeyPair; source.a = -1; source.b = rng.below(4) + 65; source.pad = Pad::kAnyPad; break;
+        }
+    } else {
+        switch (choice) {
+            case 0: source.kind = InputSource::Kind::Key; source.a = rng.below(4) + 65; source.pad = Pad::kAnyPad; break;
+            case 1: source.kind = InputSource::Kind::MouseButton; source.a = rng.below(MouseButton::Count); source.pad = Pad::kAnyPad; break;
+            case 2: source.kind = InputSource::Kind::PadButton; source.a = rng.below(5); break;
+            default: source.kind = InputSource::Kind::PadAxis; source.a = rng.below(Pad::AxisCount); source.value = 0.5f; break;
+        }
+    }
+    return source;
+}
+
+static void testTheConflictIndexAnswersLikeTheMapDoes() {
+    Lcg rng(0x5eed12ULL);
+    long questions = 0;
+    long nonEmpty = 0;
+    for (int round = 0; round < 80; ++round) {
+        InputMap map;
+        const int actions = rng.below(9);
+        const int axes = rng.below(7);
+        for (int i = 0; i < actions; ++i) {
+            InputBinding binding;
+            binding.name = "N" + std::to_string(rng.below(7));       // names collide inside a list on purpose, and across the two lists
+            const int count = rng.below(6);
+            for (int s = 0; s < count; ++s) binding.sources.push_back(randomSource(rng, false));
+            map.actions.push_back(std::move(binding));
+        }
+        for (int i = 0; i < axes; ++i) {
+            InputBinding binding;
+            binding.name = "N" + std::to_string(rng.below(7));
+            const int count = rng.below(6);
+            for (int s = 0; s < count; ++s) binding.sources.push_back(randomSource(rng, true));
+            map.axes.push_back(std::move(binding));
+        }
+        const ConflictIndex index(map);
+        std::vector<InputSource> asked;
+        for (const InputBinding& b : map.actions) asked.insert(asked.end(), b.sources.begin(), b.sources.end());
+        for (const InputBinding& b : map.axes) asked.insert(asked.end(), b.sources.begin(), b.sources.end());
+        for (int i = 0; i < 12; ++i) asked.push_back(randomSource(rng, rng.below(2) == 0));
+        for (const InputSource& source : asked) {
+            for (int except = 0; except < 3; ++except) {
+                const std::string name = except == 0 ? "" : except == 1 ? "N" + std::to_string(rng.below(7)) : "Nobody";
+                const std::vector<std::string> expected = map.Conflicts(source, name);
+                const std::vector<std::string> got = index.Of(source, name);
+                ++questions;
+                nonEmpty += expected.empty() ? 0 : 1;
+                if (got != expected) {
+                    CHECK_MSG(false, "round " + std::to_string(round) + ": the index and the map disagree on " + DescribeInputSource(source, false) + " except '" + name + "'");
+                    return;
+                }
+            }
+        }
+    }
+    CHECK_MSG(questions > 5000 && nonEmpty > 1000, "the differential asked enough questions, and enough of them had an answer: " + std::to_string(questions) + ", " + std::to_string(nonEmpty));
+
+    // By hand: the order is actions first and then axes, a name once, the asking name never, a slot overlaps itself and "any" and nothing else.
+    InputMap map;
+    map.actions.push_back({"A", {InputSource{InputSource::Kind::PadButton, Pad::A, -1, 0, 1.0f}}});
+    map.actions.push_back({"B", {InputSource{InputSource::Kind::PadButton, Pad::A, -1, 1, 1.0f}, keySource(Key::Space)}});
+    map.actions.push_back({"C", {InputSource{InputSource::Kind::PadButton, Pad::A, -1, Pad::kAnyPad, 1.0f}}});
+    map.axes.push_back({"X", {InputSource{InputSource::Kind::PadButtonPair, Pad::A, Pad::B, 0, 1.0f}}});
+    map.axes.push_back({"A", {InputSource{InputSource::Kind::KeyPair, Key::Space, -1, Pad::kAnyPad, 1.0f}}});
+    const ConflictIndex index(map);
+    const InputSource onZero{InputSource::Kind::PadButton, Pad::A, -1, 0, 1.0f};
+    CHECK_MSG((index.Of(onZero, "") == std::vector<std::string>{"A", "C", "X"}), "pad 0's A: A, the slotless C, and the d-pad pair X (A once though two lists have it), in map order");
+    CHECK_MSG((index.Of(onZero, "A") == std::vector<std::string>{"C", "X"}), "the asking name is left out of both lists");
+    CHECK_MSG((index.Of(InputSource{InputSource::Kind::PadButton, Pad::A, -1, 1, 1.0f}, "") == std::vector<std::string>{"B", "C"}), "pad 1's A: B and the slotless C");
+    CHECK_MSG((index.Of(keySource(Key::Space), "") == std::vector<std::string>{"B", "A"}), "Space: B, then the axis A");
+    CHECK_MSG(index.Of(InputSource{InputSource::Kind::KeyPair, -1, -1, Pad::kAnyPad, 1.0f}, "").empty(), "a source of no input conflicts with nothing");
+    CHECK_MSG(ConflictIndex(InputMap{}).Of(keySource(Key::A), "").empty(), "an empty map has no conflict");
+}
+
 static void testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas() {
     InputMap base;
     std::string error;
@@ -1510,8 +1606,6 @@ static std::size_t sourcesOf(const InputMap& map, bool axes, const std::string& 
     }
     return 0;
 }
-
-static InputSource keySource(int key) { return InputSource{InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f}; }
 
 static void testABindCallThatIsMadeTwiceIsOneSource() {
     reset();
@@ -2638,6 +2732,7 @@ static void runTests() {
     testAStickPastItsThresholdCountsAndADriftDoesNot();
     testEscapeAndCancelDisarmAndAReplayIsNeverListenedTo();
     testConflictsNameEveryOtherUserOfAnInput();
+    testTheConflictIndexAnswersLikeTheMapDoes();
     testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas();
     testEachFieldOfAStickIsSeenByDiffAgainstAndOverlay();
     testTheControlsFileHasNoPlaceWhenTheGameHasNoUsableName();

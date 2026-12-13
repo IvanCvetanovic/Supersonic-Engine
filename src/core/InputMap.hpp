@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "core/Input.hpp"
@@ -104,6 +106,27 @@ struct InputMap {
     // Save writes through AtomicFile, so a crash or a full disk leaves the old file whole, and makes the folder if it is not there.
     static bool Load(const std::string& path, InputMap& out, std::string& error);
     static bool Save(const InputMap& map, const std::string& path, std::string& error);
+};
+
+// All the conflicts of one map, answered from an index (S12 review). InputMap::Conflicts walks every source of the map for one
+// question, which is right for one and quadratic for a screen that asks about every source of a large map every frame (the panel
+// does: at the limits, 512 bindings of 32 sources a list, one frame of its conflict lines took 29 seconds). The index is built in time
+// linear in the map and answers a question from the few sources that share an input. It holds its own copy of the names, so it
+// stays safe to call after the map has been edited (and stale: build a new one after an edit that matters).
+class ConflictIndex {
+public:
+    explicit ConflictIndex(const InputMap& map);
+
+    // The same answer in the same order as `map.Conflicts(source, exceptName)` for the map it was built from.
+    std::vector<std::string> Of(const InputSource& source, const std::string& exceptName) const;
+
+private:
+    struct Entry {
+        std::uint32_t order;   // the binding's place in the map: its actions first, then its axes
+        int pad;
+    };
+    std::unordered_map<std::uint64_t, std::vector<Entry>> m_byInput;
+    std::vector<std::string> m_names;   // by order
 };
 
 // ---- What the editor's panel does with a map ------------------------------------------------------------------------
