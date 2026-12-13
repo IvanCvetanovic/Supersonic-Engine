@@ -7968,8 +7968,42 @@ void testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTh
     CHECK_MSG(publications == 2, "and from those two places only");
 }
 
+void testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk() {
+    // S14: an edited PNG of a skin, a toggle's two pictures or a slider's three reloads in the HUD like a mesh's texture does, because the app asks the asset watcher to watch it
+    // (SupersonicApp::Run, beside the HUD image loop). A statement of the six that went missing broke nothing a suite could see: the picture is still drawn, it just never
+    // reloads. The repoint itself (AssetRepointer) is held by test_assetdatabase; this holds that the watch is asked for, once each, in the HUD's order.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    const char* const statements[] = {
+        "if (!image.path.empty()) m_assetWatcher.Watch(image.path);",
+        "for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {",
+        "for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {",
+        "if (!path->empty()) m_assetWatcher.Watch(*path);",
+        "for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {",
+        "if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);",
+        "if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);",
+        "for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {",
+        "if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);",
+        "if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);",
+        "if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);",
+        "if (!hull.sourcePath.empty()) m_assetWatcher.Watch(hull.sourcePath);",
+    };
+    size_t previous = 0;
+    for (const char* statement : statements) {
+        const std::string needle = squeezed(statement);
+        const size_t at = run.find(needle, previous);
+        CHECK_MSG(at != std::string::npos, std::string("Run asks for it, after the one before it in the HUD's order: ") + statement);
+        CHECK_MSG(at == std::string::npos || run.find(needle, at + 1) == std::string::npos, std::string("and only once: ") + statement);
+        if (at != std::string::npos) previous = at;
+    }
+}
+
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 251;
+    constexpr int kSourceTextChecks = 277;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -8084,6 +8118,7 @@ static void runTests() {
     testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
     testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
     testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass();
+    testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
@@ -8097,4 +8132,5 @@ static void runTests() {
 // S14's stage 4 (a scene load forgets the navigation focus: one driver case of six checks, and the ApplyPendingSceneLoad marker's new statement): 1907 with no plugin beside the binary and 1921 where there is one (the stage's
 // commit wrote 1921, the count WITH the plugin, as the floor: a tree built without the plugin would have failed it; measured at its review, by copying the binary to a folder of its own).
 // And its source-text case of the app's hold and the editor's publication (ten checks): 1917 with no plugin beside the binary, 1931 where there is one, and the floor is the first.
-TEST_MAIN("test_simdriver", 1917)
+// And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1943 with no plugin and 1957 where there is one.
+TEST_MAIN("test_simdriver", 1943)
