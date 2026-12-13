@@ -46,7 +46,7 @@ machines (not pins):** the fixture menu, 180 headless frames, `1546a1860d7dad2b`
 
 ## What the cloud checked, and how far that goes
 
-GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb unless a line says otherwise, at the closing tree where a row says so, and otherwise at `bd44655` (the stage-5 commit), whose engine and plugin the closing commit does not change: it adds a comment to `UIInput.hpp`, six test files (the cases the statement sweeps asked for, and their floors), the documents and the mutants folder. Every log is in
+GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb unless a line says otherwise, at the closing tree where a row says so, and otherwise at `bd44655` (the stage-5 commit), whose engine and plugin the closing commit does not change: it adds a comment to `UIInput.hpp`, five test files (`test_scriptabi`, `test_scripts`, `test_uiinput`, `test_uilayer` and `test_uinav`: the cases the statement sweeps asked for, and their floors), the documents and the mutants folder. Every log is in
 `/home/user/w2-evidence/S14/` on the cloud box and is not in git.
 
 | Gate | What it showed |
@@ -117,7 +117,7 @@ ctest --test-dir build -C Release --output-on-failure
 Git Bash is the same. Expect zero warnings and 88 passing entries in each configuration. The suites S14 touches and the last line each should print (GCC and Clang agree on all of them; a different
 count on MSVC is a finding, a lower one means a block of cases fell out): `test_uiinput` 430, `test_uinav` 347 (new), `test_uilayer` 248, `test_uicanvas` 1475, `test_scriptabi` 924, `test_scripts` 269
 (217 if `GameScripts` was not built), `test_events` 249, `test_replay` 1641, `test_input` 286, `test_simdriver` 1931 (1917 with no plugin beside it), `test_serialize` 1088, `test_undo` 342,
-`test_assetdatabase` 167, `test_determinism` 388. **A Debug run matters here:** MSVC's CRT asserts and the checked STL are on, and the new code indexes vectors and walks maps; an abort is a finding.
+`test_assetdatabase` 167. **A Debug run matters here:** MSVC's CRT asserts and the checked STL are on, and the new code indexes vectors and walks maps; an abort is a finding.
 One new case there has a reason beyond the abort: the `uiv` reader refuses a piece with nothing after its `=` before it reads `back()` of that empty text, and only a checked standard library can show the difference if the guard is ever removed (`s3-r-empty-level-ok` in the mutants' README is that mutant, equivalent in a Release build); a Debug run of `test_replay` is its only check. `test_activation` ends Skipped where there is no audio device (that is the machine, not a pass). **`test_hotreload` ends Skipped for a privileged user** (the cloud runs as root, so it never ran here): run it as an ordinary user once
 (`ctest --test-dir build -C Release -R test_hotreload -V`); expect it to pass. `test_scripts` loads the sample plugin in place: expect `SettingsMenuScript` among its registered scripts and no `failed to load` line.
 

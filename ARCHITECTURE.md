@@ -4290,7 +4290,8 @@ and is written whenever the tick owns one, even when the level did not move (a v
 is written without one. Entries are in a canonical order (toggles by key, then sliders by key), so one state writes one file. The segment is a version 3 key, the writer emits it only for a
 recording that holds a widget (a session without one is the file it was, byte for byte), and a reader refuses it in a version 1 or 2 file, a second one on a tick, an entry with no `=`, an
 unknown kind, a key that is neither an id nor an index key, a level that is not hex or a toggle's other than 0 or 1, a widget named twice and a `-` that carries an edge or names a widget that
-never had a level. On a replay the value and the edge come from the file and never from comparing levels, and a widget the file does not name keeps its value and gets no change.
+never had a level. On a replay the value and the edge come from the file and never from comparing levels, and a widget the file does not name keeps its value and gets no change. A widget named once is carried through every later tick of the file, so a small file can describe a great many (widget, tick) levels: the reader
+counts them before it builds a tick and refuses a file over `InputRecording::kMaxWidgetLevels` (2^26: three hundred widgets for an hour at 60 ticks a second fit), as it refuses a file of more than `kMaxRecordedTicks` ticks.
 
 **The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
 (`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can
@@ -4898,8 +4899,8 @@ not at the conventional path, and fails the package, naming the file, for a tabl
 `UISystem::LayoutStacks` and every text measure (`ImFont::CalcTextSizeA`, the faces above) answer in FLOATS from a font atlas and a window size, and they differ with the
 window, the display scaling, the font files, the GPU's rasteriser and (for `Match`) the C library. **A game's C++ must not feed them into the tick**: not a rectangle a
 stack placed, not a measured width to decide whether a label fits, not a scale. The tick is the same on every machine and every window shape (replays, the state hash and
-the pinned checkpoints rest on it); the UI is a view of it. What a script may do is READ the UI's input events, which are recorded (`clickedThisTick`, the text field's
-submit), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
+the pinned checkpoints rest on it); the UI is a view of it. What a script may do is READ the UI's input events, which are recorded (`clickedThisTick`, a toggle's and a slider's value and its change edge; a text field's
+submit is NOT recorded, §10h), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
 The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call.
 
 #### 10e. World text in a bitmap font reads UTF-8 (S13)
@@ -4924,7 +4925,7 @@ is a button, a text field, a toggle, a slider or a panel whose `blocksGame` is t
 eat the taps meant for the world under it). A disabled button still blocks, since it is drawn and it covers; a hidden, clipped or inactive-pointer element never does; a label
 never does. At a press edge the answer is kept (`UIPointerOwnership::pressedOnUI`) while the button is down and on the release frame, so a drag that began on a slider stays
 the UI's after the pointer leaves it, and a drag that began on empty space and crosses a button stays the game's and presses nothing. A press the UI took that no tick has read
-yet (a tap shorter than the gap between two ticks) folds the FIRST tick after it as well (`BeginTickClicks`), and `DiscardPendingClicks` drops it when no tick is coming. A
+yet (a tap shorter than the gap between two ticks) folds the FIRST tick after it as well (`BeginTickClicks` spends the latch once), and the bit it lowered is the frame's one `ViewportInfo`, so the rest of that frame's ticks read "not the game's" too, until the next frame's pass decides it again; `DiscardPendingClicks` drops the latch when no tick is coming. A
 registry with no interactive element takes an early out: the struct is cleared, no layout is computed and the flag is not touched, which is why a scene with only labels is
 exactly as before (`PointerOwnerNeeded`). The answer is for frame-scope readers (`UIInput::PointerOwner`, in the registry context) and is NEVER recorded: a tick reads
 `pointerOverGame`, which the recording already carries in the view token, so a replay overwrites the fold with what the file says and the live pointer cannot change it. In
@@ -4944,20 +4945,24 @@ latched for the tick as a click is: the frame that moved it sets `changedPending
 `SetSliderValue(registry, entity, value, markChanged)`) are what the pointer, a navigation accept and a script all go through; a script's own write passes `markChanged` false,
 so the change is the PLAYER's and never an echo of the game's. A button can carry a `UIStateSkin` (five pictures: normal, hover, pressed, disabled, focused; a state with no
 picture of its own draws the normal one, a disabled one dimmed), and every picture goes through the one drawing routine an image uses, so the nearest-neighbour sampler switches
-and a nine-slice border are the same, and one that is empty, unread or unreadable leaves the colour fill so nothing is invisible while its art loads. `hovered`, `pressed`,
-`dragging`, the grab offset and the change latch are frame or tick state and are never saved; every picture path is repointed through a rename and watched on disk like an image's.
+and a nine-slice border are the same, and one that is empty, unread or unreadable leaves the colour fill so nothing is invisible while its art loads. A HELD drag takes the value from the pointer only when the pointer has moved since the drag last read it (`UISliderState::lastPointer`): a layout that something else moves under a still
+pointer (a script that sets the UI scale from this slider) is not a feedback loop, and a value somebody else wrote meanwhile (a key's step, a script) is not undone. What a file says is taken as
+given: a loaded slider's value outside its range, or a radio group with two checked, is kept as written and repaired by the first thing that moves the widget (the save, load, save round trip is byte stable
+because of it, `test_serialize`). `hovered`, `pressed`,
+`dragging`, the grab offset, the last pointer position and the change latch are frame or tick state and are never saved; every picture path is repointed through a rename and watched on disk like an image's.
 
 #### 10h. A widget's value is part of what a tick was handed (S14)
 
 A toggle or a slider moves in the UI pass, once per FRAME and after the ticks, so a script reading it inside a tick read the last frame's value and, in a replay, whatever the person
 watching did with the mouse. The tick is therefore HANDED the values as it is handed clicks (§8e): `Input::TickInput::uiValues` is one `Input::UiValue {key, bits, changed, slider}`
-for every toggle and slider the world has, every tick, filled by `RecordingSession::Step` through `UIInput::ValuesThisTick`; on a replay `UIInput::BeginReplayedTickValues`
+for every toggle and slider the world has, every tick, filled by `RecordingSession::Step` through `UIInput::ValuesThisTick` (16 bytes a widget a tick, held in the live recorder until it is saved, so a long session with many widgets costs
+widgets x ticks x 16 bytes; the reader refuses a file whose widgets carried through its ticks come to more than `InputRecording::kMaxWidgetLevels`, 2^26 levels, before it builds a tick); on a replay `UIInput::BeginReplayedTickValues`
 installs each listed widget's VALUE (a slider's exact bits, neither clamped nor snapped) and its EDGE from the file and never by comparing levels, so a mouse dragged over a slider
 while a recording plays changes neither the value a script reads nor the number of ticks on which it hears a change. Nothing here is in `StateHash` (no UI component is); a script's
 own state is, so a script that copies a slider's value into itself is hashed, and the replay agrees because it was handed the recorded value. Hover, a text field's text, a submit and
 the focus are NOT recorded: a script that puts them into its own state still diverges on replay (the card's risk, documented and not fixed). `UI_VALUE_CHANGED` (`EventQueue::kUiValueChanged`,
-kind 3, provisional) is emitted from the tick, inside the layers step and before the layers' `FixedUpdate`, for every widget whose change the tick owns (`UIInput::EmitValueChangedEvents`:
-source the stable id, `value[0]` the new value, `value[1]` 0 for a toggle and 1 for a slider), delivered the tick AFTER like every event, so it is in the pending state a checkpoint
+kind 3, provisional) is emitted from the tick, inside the layers step and before the layers' `FixedUpdate`, for every widget whose change the tick owns (`UIInput::EmitValueChangedEvents`, in the canonical order toggles by key then sliders by key and not the order the registry's pools happen to hold them,
+so that when a tick has more than `EventQueue::kMaxPerTick` of them the ones kept are a function of the state; source the stable id, `value[0]` the new value, `value[1]` 0 for a toggle and 1 for a slider), delivered the tick AFTER like every event, so it is in the pending state a checkpoint
 hashes; the edge comes from the file in a replay, so a replay emits what the recording did.
 
 #### 10i. Focus navigation with a pad and a keyboard, opt-in (S14)
@@ -4987,7 +4992,8 @@ context member is only ever appended and a block extended by whoever owns its mi
 `wasChanged` (the tick's edge, which a script's own write never makes), `setEnabled`, `setFocus` (a token that names nothing, or an element that cannot be focused, changes nothing; 0 clears it; it
 works whether or not navigation is on and does not show the ring: focus is live state that is not recorded, so there is no `hasFocus`), `setNavigation`, `uiScale` and `setUiScale` (the player's
 `UIScaleSettings::userScale`: a value at or below zero is stored as 1 and a non-finite one is refused), and `setImage`. `ui->setVisible` now reaches every kind of UI element (it used to
-ignore a text field, an image, a shape, a stack, a toggle and a slider without a word). `plugins/sample_scripts` holds `SettingsMenuScript`, a settings menu (a volume slider, a mute toggle and a UI-scale slider) written as one script.
+ignore a text field, an image, a shape, a stack, a toggle and a slider without a word). `UIScaleSettings` and `UINavigationSettings` live in the registry context, in no scene and no snapshot, so `PlayMode::Play` remembers what they were and `Stop` gives them back (what a script set during
+Play is not the editor's afterwards). `plugins/sample_scripts` holds `SettingsMenuScript`, a settings menu (a volume slider, a mute toggle and a UI-scale slider) written as one script.
 
 ### 11. Audio
 
