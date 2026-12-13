@@ -1291,10 +1291,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. 14.9 (a provisional number, S11's) is the audio block, after the character block, below in section 11. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
+is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l); the minors that are planned after them, by owning card, are
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (a provisional number, S11's, taken on wave 2's audio lane and renumbered by the integrator) is the audio block, after the character block, below in section 11; the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.

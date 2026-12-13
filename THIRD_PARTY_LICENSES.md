@@ -38,7 +38,7 @@ third_party/Vulkan-Headers-1.3.290/LICENSE.md
 third_party/Vulkan-Headers-1.3.290/LICENSES/          Apache-2.0.txt, MIT.txt
 ```
 
-Six carry their licence in a comment in the file rather than in a separate file:
+Seven carry their licence in a comment in the file rather than in a separate file:
 
 ```
 third_party/dr_libs/dr_flac.h          dual public-domain (Unlicense) / MIT-0, at the foot of the file
@@ -53,7 +53,9 @@ third_party/tinygltf/tiny_gltf.h       MIT, at the top of the file
 ## dr_mp3
 
 `third_party/dr_libs/dr_mp3.h` is the decoder behind `AudioClip::LoadMp3` on
-every platform but Windows (Windows decodes MP3 through Media Foundation). It
+every platform but Windows (Windows plays an MP3 through Media Foundation), and
+behind the length the audio ledger measures an MP3 as on every platform, Windows
+included (`AudioClip::LoadForLength`). It
 is kept byte for byte as it was taken, and `.gitattributes` marks it `-text` so
 no checkout rewrites its line endings.
 

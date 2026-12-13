@@ -270,13 +270,13 @@
  *                       14.5 on their own branch and became 14.7 when they were merged after S1's and S5's.
  *  14.8 [S2]  LANDED    the character block: move, moveKinematic, addImpulse, addImpulseAtPoint and trySetHeight, a new block after the last pointer of the
  *                       context (`character`), with the own-entity coherence rule (the 14.8 entry above). S2 took the number the table gave it.
- *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf. (The number went to S11's audio block, on the row above, in wave 2's lane A; this row
- *                       takes the next free one when it lands.)
  *  14.9 [S11] PROVISIONAL, LANDED ON ITS LANE   the audio block (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge). The table gave it 14.10 together with S10 and an
  *                       AUDIO_FINISHED event kind; S10 added no slot, and S11 did not add the event kind (the one-tick edge of
  *                       wasFinished is the answer a tick can use; an event would be a second, and a replay would have to hold both).
  *                       Wave 2's lanes each took a provisional number and the integrator renumbers them at the merge.
+ *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf. (The number went to S11's audio block, on the row above, in wave 2's lane A; this row
+ *                       takes the next free one when it lands.)
  *  14.11 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
