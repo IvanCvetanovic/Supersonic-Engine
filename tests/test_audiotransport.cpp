@@ -4710,6 +4710,20 @@ void testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne() {
         AudioSystem::Detach(registry);
     }
     {
+        // A group is given back once: a second give-back of it, when the game has since set the very number the ledger applied, is not a second undo.
+        AudioEngine engine(headlessOptions());
+        entt::registry registry;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        engine.SetGroupGain(AudioGroups::Sfx, 0.4f);
+        ledger.HoldGroup(engine, AudioGroups::Sfx, 0.1f);
+        engine.SetGroupGain(AudioGroups::Sfx, 0.1f);
+        ledger.GiveBackGroup(engine, AudioGroups::Sfx);
+        CHECK_EQ(engine.GetGroupGain(AudioGroups::Sfx), 0.4f);
+        engine.SetGroupGain(AudioGroups::Sfx, 0.1f);   // the game's own setting, which happens to be the number the ledger applied before
+        ledger.GiveBackGroup(engine, AudioGroups::Sfx);
+        CHECK_MSG(engine.GetGroupGain(AudioGroups::Sfx) == 0.1f, "a group that is not held is not given back: the game's 0.1 stays");
+    }
+    {
         // The two calls take a group that is in the table; one that is not is nothing (no caller makes one: SetGroupVolume refuses it first, so what
         // this holds is the guard on the public methods, and that an address sanitizer has a call to look at).
         AudioEngine engine(headlessOptions());
@@ -4851,6 +4865,33 @@ void testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce() {
     for (int i = 4097; i < 4200; ++i) AudioClipInfo::Remember("generated:n" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
     CHECK_EQ(warningsWith("AudioClipInfo", "names"), size_t{1});
     CHECK(AudioClipInfo::Get("generated:n4199", info) && info.frames == 10u);
+    // The names a decode adds count as the names a game tells do: the warning is about the cache's size, whoever grew it.
+    AudioClipInfo::Clear();
+    Log::Clear();
+    for (int i = 0; i < 4097; ++i) AudioClipInfo::RememberDecoded("generated:d" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
+    CHECK_MSG(warningsWith("AudioClipInfo", "names") == 1u, "4097 names a decode learnt are past the limit too");
+    {
+        AudioClipInfo::Clear();
+        Log::Clear();
+        // 4097 small files, so that Get adds a name each time and logs nothing else (a name it could not read would log a warning each).
+        const fs::path dir = scratchDir() / "growth";
+        std::error_code ignored;
+        fs::create_directories(dir, ignored);
+        const AudioClip tiny = levelClip(100, 8000);
+        bool written = true;
+        bool measured = true;
+        size_t warnedAt4096 = 0;
+        for (int i = 0; i < 4097; ++i) {
+            const fs::path file = dir / ("g" + std::to_string(i) + ".wav");
+            written = writeWavFile(file, tiny) && written;
+            measured = AudioClipInfo::Get(file.string(), info) && measured;
+            if (i == 4095) warnedAt4096 = warningsWith("AudioClipInfo", "names");
+        }
+        CHECK_MSG(written && measured, "4097 small files were written and measured");
+        CHECK_MSG(warnedAt4096 == 0u, "4096 names asked of the service are not past the limit");
+        CHECK_MSG(warningsWith("AudioClipInfo", "names") == 1u, "4097 names the service measured itself are past it");
+        fs::remove_all(dir, ignored);
+    }
     // Once, until the cache is cleared: it is a new cache then, and says so again as it grows.
     AudioClipInfo::Clear();
     Log::Clear();
@@ -5012,4 +5053,4 @@ static void runTests() {
     testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
 }
 
-TEST_MAIN("test_audiotransport", 1555)
+TEST_MAIN("test_audiotransport", 1561)
