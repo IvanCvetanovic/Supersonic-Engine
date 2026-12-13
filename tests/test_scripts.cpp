@@ -2040,12 +2040,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (PLUGINCOUNT checks, S11's audio script, S12's pad script and S14's settings-menu cases included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is at least 217 checks (the larger of the two lanes' floors; the merged suite holds every lane's cases, so it is more): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (308 checks, S11's audio script, S12's pad script and S14's settings-menu cases included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 228 checks (measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF; with the plugin it is 308): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
 TEST_MAIN("test_scripts", 308)
 #else
-TEST_MAIN("test_scripts", 217)
+TEST_MAIN("test_scripts", 228)
 #endif

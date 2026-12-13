@@ -645,7 +645,7 @@ public:
         // (S12). Here because a game reads WHETHER a second controller exists from inside the tick
         // (PadConnected, PadMask, IsGamepadConnected), and a replay on a machine with no pad has to
         // be told what the recorded run was. A level like `down`: written to the file when it
-        // changes. Last, and 0 by default, so a TickInput built by hand and assigned field by field
+        // changes. 0 by default (and `uiValues` after it is empty by default), so a TickInput built by hand and assigned field by field
         // still compiles and means no pad.
         uint32_t padMask{0};
         // A toggle's or a slider's VALUE as this tick was handed it, and whether it CHANGED on this tick (S14, stage 3). Plain integers for the reason `clicked` is: this file
@@ -844,7 +844,7 @@ public:
     //
     // Raised by the frame owner while the focus ring is visible and UINavigationSettings::captureGameInput is set, so that the arrow keys and D-pad that move
     // focus do not also move the player. While raised, the KEY sources and the PAD BUTTONS of every action but the six NavAction ones, and the keyboard part of every
-    // axis, contribute nothing. Not vetoed: the mouse buttons, the sticks (a pad axis), and the six navigation actions themselves. The tick reads what these answer,
+    // axis, contribute nothing (the D-pad half of an axis bound with BindAxisPadButtons included: it is the same buttons that move focus). Not vetoed: the mouse buttons, the sticks (a pad axis), and the six navigation actions themselves. The tick reads what these answer,
     // and the tick's input is what a recording keeps, so a replay is unaffected. It is a frame-level flag set once per frame like the text capture, never recorded.
     // The press that REVEALS the ring is read before the flag goes up, so the game also hears that one press.
     static void SetNavigationCaptureActive(bool active);

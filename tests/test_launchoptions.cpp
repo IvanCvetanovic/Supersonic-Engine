@@ -1426,6 +1426,6 @@ static void runTests() {
     testTheLineAndTheNoteAreTheSameInEveryLocale();
 }
 
-// The floor is the count (6534 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
+// The floor is the count (6539 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
 TEST_MAIN("test_launchoptions", 6539)

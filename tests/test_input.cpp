@@ -781,6 +781,36 @@ static void testNavigationCaptureHoldsBackTheKeyboardOfAnAxisAndNotTheStick() {
     reset();
 }
 
+// The D-pad that moves focus does not also steer: an axis made of two pad buttons is held back with the keys while the ring shows, and the stick that
+// shares the axis is not (S14's rule on S12's sources).
+static void testNavigationCaptureHoldsBackTheDpadHalfOfAnAxisToo() {
+    reset();
+    Input::EnsureNavigationBindings();
+    Input::BindAxisPadButtons("MoveX", Pad::DpadRight, Pad::DpadLeft);
+    Input::BindAxisPad("MoveX", Pad::LeftX, 1.0f);
+
+    RawInputState dpad{};
+    dpad.pads[0].connected = true;
+    dpad.pads[0].buttons[Pad::DpadRight] = true;
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+
+    Input::SetNavigationCaptureActive(true);
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 0.0f);
+    CHECK_MSG(Input::IsDown("UIRight"), "the button that is the axis is the navigation's right while the ring shows");
+
+    RawInputState stick = dpad;
+    stick.pads[0].axes[Pad::LeftX] = -1.0f;
+    frame(stick);
+    CHECK_NEAR(Input::GetAxis("MoveX"), -1.0f);   // the D-pad half stays held back, the stick is read as it is
+
+    Input::SetNavigationCaptureActive(false);
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    reset();
+}
+
 static void testNavigationCaptureAndTextCaptureAreIndependentAndBothHold() {
     reset();
     Input::EnsureNavigationBindings();
@@ -2307,6 +2337,7 @@ static void runTests() {
     testARebindingMadeBeforeNavigationIsKept();
     testNavigationCaptureHoldsBackTheKeysAndPadButtonsOfEveryOtherAction();
     testNavigationCaptureHoldsBackTheKeyboardOfAnAxisAndNotTheStick();
+    testNavigationCaptureHoldsBackTheDpadHalfOfAnAxisToo();
     testNavigationCaptureAndTextCaptureAreIndependentAndBothHold();
     testAReplayedTickIsNotChangedByTheNavigationCapture();
     testAFingerThatJustLandedBegins();
@@ -2345,4 +2376,4 @@ static void runTests() {
     testAWidgetValueIsPartOfWhatTwoTicksAreCompared();
 }
 
-TEST_MAIN("test_input", 445)
+TEST_MAIN("test_input", 450)

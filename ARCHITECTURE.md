@@ -5132,7 +5132,7 @@ The pointer moving or a mouse button held hides the ring and keeps the focus. A 
 hides, is disabled, is clipped away, is destroyed or stops being on the top layer, and is cleared by a scene load that worked, by Play and by Stop (the handle lives in the registry's
 context and survives `registry.clear()`). Focus is LIVE state and is not recorded: what navigation DOES (a click, a flip, a step) reaches the tick through the recorded clicks and
 values, and the six actions' keys are held back from the game only by a live-frame flag read at `Input::Update` (the same shape as the text capture), so what a tick is handed, and a replay,
-are unaffected. While the ring shows and `captureGameInput` is true the keys and pad buttons of every other action and the keyboard half of every axis read as not pressed (the mouse and the
+are unaffected. While the ring shows and `captureGameInput` is true the keys and pad buttons of every other action, and the keyboard and the D-pad halves of every axis, read as not pressed (the mouse and the
 sticks are not held back), and the press that first shows the ring also reaches the game. The ring is an outline stood off the focused element on ITS layer, after everything else on it and
 inside its clip, following a button's corner radius and square round the rest; a button with a `skin.focused` picture draws it while the ring is on it. Left-stick navigation is not built.
 

@@ -246,7 +246,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all thirteen blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all fourteen blocks, none of them null");
     forgetProbes();
 }
 

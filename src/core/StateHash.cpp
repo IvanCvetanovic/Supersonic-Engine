@@ -621,7 +621,7 @@ uint64_t Compute(const entt::registry& registry) {
     // pinned a seed), hashes byte for byte as it did before the service existed, so no kCanonical, recording or
     // golden moves. The terms are independent and guarded separately, so landing one without another changes
     // nothing for the other. The fold order, shared by every card that adds one: the entity walk, the id
-    // counter, PhysicsSettings, the world hold, the pending events, THIS, then the game's contributors. The
+    // counter, PhysicsSettings, the world hold, the pending events, THIS, the audio ledger (S11, below), then the game's contributors. The
     // claimed and pinned flags stay out on purpose (they say how the seed arrived, not what a tick will draw), and
     // so do the engine's particles, which are per-frame and cosmetic and draw from a stateless keyed hash that
     // never creates a service (core/ParticleSystem.hpp).

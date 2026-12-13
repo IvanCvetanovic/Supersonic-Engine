@@ -3145,11 +3145,67 @@ static void testACaptureCarriesThePadsAndAReplayedTickReadsThemBack() {
     CHECK_MSG(sameTick(captured, back.ticks.size() == 3 ? back.ticks[1] : Input::TickInput{}), "the tick is the tick that was captured");
 }
 
+// Wave 2's two segments on one tick: a pad mask (S12) and a widget's value (S14) with a seed line (S8), written and read as one file (the merge of the lanes
+// that added them had no test that held the three together).
+static void testATickCanCarryPadsAndWidgetValuesAndASeedAtOnce() {
+    InputRecording run = emptyRun(6);
+    run.hasSeed = true;
+    run.seed = 0x0123456789abcdefull;
+    // Levels, as the file keeps them: the mask and the values stand until a tick changes them, and an edge belongs to one tick.
+    run.ticks[0].padMask = 1;
+    run.ticks[0].uiValues = {toggleEntry(5, false), sliderEntry(5, 0.5f)};
+    run.ticks[1].padMask = 1;
+    run.ticks[1].uiValues = {toggleEntry(5, false), sliderEntry(5, 0.5f)};           // nothing moved
+    run.ticks[2].padMask = 3;
+    run.ticks[2].uiValues = {toggleEntry(5, true, true), sliderEntry(5, 0.5f)};      // a pad joined and the toggle moved
+    run.ticks[3].padMask = 3;
+    run.ticks[3].uiValues = {toggleEntry(5, true), sliderEntry(5, 0.5f)};            // the edge is gone, the levels stand
+    run.ticks[4].padMask = 0;
+    run.ticks[4].uiValues = {toggleEntry(5, true), sliderEntry(5, 0.75f, true)};     // both pads left and the slider moved
+    run.ticks[5].padMask = 0;
+    run.ticks[5].uiValues = {toggleEntry(5, true), sliderEntry(5, 0.75f)};
+
+    const std::string text = InputRecording::Write(run);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "any one of the three makes the file version 3");
+    CHECK_MSG(text.find("seed 0123456789abcdef\n") != std::string::npos, "the seed line is there");
+    for (size_t tick : {size_t{0}, size_t{2}, size_t{4}}) {
+        const std::string line = tickLine(text, tick);
+        CHECK_MSG(line.find(" pads ") != std::string::npos && line.find(" uiv ") != std::string::npos,
+                  "tick " + std::to_string(tick) + " carries both segments on one line: " + line);
+    }
+    CHECK_MSG(tickLine(text, 1).empty(), "and a tick that moved neither writes no line");
+
+    const InputRecording back = InputRecording::Parse(text, "both.replay");
+    CHECK_MSG(back.ok, "it reads back: " + back.error);
+    if (!back.ok || back.ticks.size() != run.ticks.size()) return;
+    CHECK_MSG(back.hasSeed && back.seed == run.seed, "the seed comes back to the bit");
+    for (size_t i = 0; i < run.ticks.size(); ++i) {
+        CHECK_MSG(sameTick(run.ticks[i], back.ticks[i]), "tick " + std::to_string(i) + " came back exactly as it went in");
+        CHECK_MSG(back.ticks[i].padMask == run.ticks[i].padMask, "its pad mask, tick " + std::to_string(i));
+    }
+    CHECK_MSG(InputRecording::Write(back) == text, "and writes the same file again, byte for byte");
+
+    // Two ticks that differ only in the pad mask, or only in a widget, are two ticks: the delta encoding must see each.
+    Input::TickInput a;
+    Input::TickInput b;
+    a.padMask = 1;
+    b.padMask = 1;
+    a.uiValues = {toggleEntry(5, true)};
+    b.uiValues = {toggleEntry(5, true)};
+    CHECK_MSG(a == b, "the same two fields are the same tick");
+    b.padMask = 3;
+    CHECK_MSG(a != b, "another pad mask is another tick");
+    b.padMask = 1;
+    b.uiValues = {toggleEntry(5, false)};
+    CHECK_MSG(a != b, "another widget level is another tick");
+}
+
 static void runTests() {
     testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
     testThePadMaskIsALevelAndComesBackExactly();
     testACorruptPadsSegmentIsRefusedWithItsLine();
     testACaptureCarriesThePadsAndAReplayedTickReadsThemBack();
+    testATickCanCarryPadsAndWidgetValuesAndASeedAtOnce();   // Wave 2 merge
     testARecordingSessionStepsAndStopsWhereTheAppDid();
     testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNeverDid();
     testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy();
@@ -3223,4 +3279,4 @@ static void runTests() {
 }
 
 // The floor is the count: it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1717)
+TEST_MAIN("test_replay", 1741)
