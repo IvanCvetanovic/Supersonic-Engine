@@ -102,6 +102,63 @@ struct ClipScope {
     ClipScope& operator=(const ClipScope&) = delete;
 };
 
+// A picture by asset path, drawn into `rect` through the resolver in the registry context (the store's, in a running app): the one routine a button's skin, a toggle's
+// two pictures and a slider's three go through (S14). The same rules as a UIImageComponent's, and none of its code: the image block below is left as S13 wrote it.
+//   - nothing is drawn, and false is returned, when the path is empty, no resolver is published, or the file cannot be read (or has not been read yet): the caller then
+//     draws what it drew before there were pictures, so a widget is never invisible while its art loads;
+//   - `border` (texture pixels) cuts the picture nine ways against `textureSize`, or the file's own size when that is zero on either axis, and falls through to one quad
+//     when the cut is declined (a zero border, an unknown size, a box too small for its corners);
+//   - a file whose .meta asks for Nearest is drawn between the backend's two sampler switches, where it published them;
+//   - `uvMin` and `uvMax` crop one quad (a slider's fill shows the filled part of its picture).
+bool drawPicture(entt::registry& registry, ImDrawList* draw, const std::string& path, const UIRect& rect, const UIImageComponent::Border& border,
+                 const glm::vec2& textureSize, float scale, const glm::vec4& tint, const glm::vec2& uvMin = glm::vec2(0.0f), const glm::vec2& uvMax = glm::vec2(1.0f)) {
+    if (path.empty()) return false;
+    const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+    if (resolver == nullptr || !*resolver) return false;
+    const UIImageInfo info = (*resolver)(path);
+    if (info.texture == 0) return false;
+
+    glm::vec2 size = textureSize;
+    if (!(size.x > 0.0f && size.y > 0.0f)) size = info.size;
+
+    const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    const bool crisp = info.nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
+    if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
+
+    UICanvas::UIPatch patches[9];
+    const int sliced = border.any() ? UICanvas::SliceNine(rect, size, border.left, border.top, border.right, border.bottom, scale, patches) : 0;
+    if (sliced > 0) {
+        for (int i = 0; i < sliced; ++i) {
+            draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(patches[i].rect.min), toVec(patches[i].rect.max), toVec(patches[i].uvMin), toVec(patches[i].uvMax),
+                           toColor(tint));
+        }
+    } else {
+        draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(rect.min), toVec(rect.max), toVec(uvMin), toVec(uvMax), toColor(tint));
+    }
+    if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
+    return true;
+}
+
+// The picture a skin shows for a state: its own, or the normal one when that state has none.
+const std::string& skinPathFor(const UIStateSkin& skin, UICanvas::SkinState state) {
+    const std::string* own = &skin.normal;
+    switch (state) {
+    case UICanvas::SkinState::Hover:    own = &skin.hover; break;
+    case UICanvas::SkinState::Pressed:  own = &skin.pressed; break;
+    case UICanvas::SkinState::Disabled: own = &skin.disabled; break;
+    case UICanvas::SkinState::Focused:  own = &skin.focused; break;
+    case UICanvas::SkinState::Normal:   break;
+    }
+    return own->empty() ? skin.normal : *own;
+}
+
+// A colour with its alpha scaled, which is how a disabled part is dimmed.
+glm::vec4 withAlpha(const glm::vec4& color, float factor) {
+    glm::vec4 out = color;
+    out.a *= factor;
+    return out;
+}
+
 // Fills `stacked.clips` from every panel that confines its descendants.
 //
 // AFTER the stacks, because a clipping panel inside a stack is placed by the
@@ -342,6 +399,17 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
         if (const auto* field = registry.try_get<UITextFieldComponent>(entity)) {
             if (!field->visible) return false;
             out = field->size;
+            return true;
+        }
+        // A toggle and a slider are their authored size, and a hidden one takes no row (S14).
+        if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
+            if (!toggle->visible) return false;
+            out = toggle->size;
+            return true;
+        }
+        if (const auto* slider = registry.try_get<UISliderComponent>(entity)) {
+            if (!slider->visible) return false;
+            out = slider->size;
             return true;
         }
         if (const auto* nested = registry.try_get<UIStackComponent>(entity)) {
@@ -750,8 +818,20 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         else if (button.pressed)  fill = button.pressColor;
         else if (button.hovered)  fill = button.hoverColor;
 
-        draw->AddRectFilled(toVec(rect.min), toVec(rect.max), toColor(fill),
-                            button.cornerRadius * scale);
+        // A SKIN (S14): the picture for the state replaces the colour fill, and the label is drawn over it either way. A picture that is not there to draw (empty, unread, an
+        // unreadable file) leaves the colour fill, so a button is never invisible while its art loads. A disabled button whose skin has no disabled picture draws the
+        // normal one dimmed. Focus is not asked here yet: the focused picture is the navigation's (UIStateSkin::focused).
+        bool pictured = false;
+        if (button.skin.any()) {
+            const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.hovered, false);
+            const bool dimmedNormal = state == UICanvas::SkinState::Disabled && button.skin.disabled.empty();
+            pictured = drawPicture(registry, draw, skinPathFor(button.skin, state), rect, button.skin.border, button.skin.textureSize, scale,
+                                   glm::vec4(1.0f, 1.0f, 1.0f, dimmedNormal ? 0.55f : 1.0f));
+        }
+        if (!pictured) {
+            draw->AddRectFilled(toVec(rect.min), toVec(rect.max), toColor(fill),
+                                button.cornerRadius * scale);
+        }
 
         if (!button.label.empty()) {
             const float size = button.fontSize * scale;
@@ -770,6 +850,95 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
                 draw->AddText(face, size, origin, toColor(textColor), button.label.c_str());
             }
+        }
+    }
+
+    // Toggles and sliders (S14), after the buttons and before the fields: the order UIInput ranks them in, so the one drawn on top is the one the pointer reaches.
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        if (layerOf(registry, entity) != layer) continue;
+        const ClipScope clip(draw, stacked, entity);
+
+        const UIRect rect = placedRect(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale);
+        const float dim = toggle.enabled ? 1.0f : 0.45f;
+
+        // The box is a square the rectangle's height (or its width, when that is less) at the left edge; the label sits to the right of it.
+        const float side = std::min(rect.size().x, rect.size().y);
+        const UIRect box{rect.min, rect.min + glm::vec2(side)};
+        const glm::vec2 centre = (box.min + box.max) * 0.5f;
+
+        if (side >= 1.0f) {
+            const bool pictured = drawPicture(registry, draw, toggle.checked ? toggle.onImage : toggle.offImage, box, UIImageComponent::Border{}, glm::vec2(0.0f), scale,
+                                              glm::vec4(1.0f, 1.0f, 1.0f, dim));
+            if (!pictured) {
+                // Pressed beats hovered, as a button's does.
+                glm::vec4 fill = toggle.boxColor;
+                if (toggle.pressed)      fill = toggle.pressColor;
+                else if (toggle.hovered) fill = toggle.hoverColor;
+                const ImU32 fillColor = toColor(withAlpha(fill, dim));
+                const ImU32 markColor = toColor(withAlpha(toggle.checkColor, dim));
+
+                if (toggle.group > 0) {
+                    // A radio: a disc, and a smaller one inside it when it is the chosen one.
+                    draw->AddCircleFilled(toVec(centre), side * 0.5f, fillColor, 32);
+                    if (toggle.checked) draw->AddCircleFilled(toVec(centre), side * 0.28f, markColor, 24);
+                } else {
+                    draw->AddRectFilled(toVec(box.min), toVec(box.max), fillColor, side * 0.2f);
+                    if (toggle.checked) {
+                        const ImVec2 mark[3] = {ImVec2(box.min.x + side * 0.22f, box.min.y + side * 0.52f), ImVec2(box.min.x + side * 0.43f, box.min.y + side * 0.72f),
+                                                ImVec2(box.min.x + side * 0.78f, box.min.y + side * 0.30f)};
+                        draw->AddPolyline(mark, 3, markColor, ImDrawFlags_None, std::max(1.0f, side * 0.12f));
+                    }
+                }
+            }
+        }
+
+        const float size = toggle.fontSize * scale;
+        if (!toggle.label.empty() && size >= 1.0f) {
+            ImFont* face = faceOr(toggle.font, font);
+            const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, toggle.label.c_str());
+            const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
+            draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str());
+        }
+    }
+
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        if (layerOf(registry, entity) != layer) continue;
+        const ClipScope clip(draw, stacked, entity);
+
+        const UIRect rect = placedRect(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale);
+        const UICanvas::UISliderRange range{slider.minValue, slider.maxValue, slider.step, slider.horizontal};
+        const UICanvas::UISliderGeometry parts = UICanvas::SliderGeometry(range, slider.value, rect);
+        const float dim = slider.enabled ? 1.0f : 0.45f;
+        const glm::vec4 white(1.0f, 1.0f, 1.0f, dim);
+
+        const float thickness = std::min(parts.track.size().x, parts.track.size().y);
+        const float rounding = thickness * 0.5f;
+
+        if (!drawPicture(registry, draw, slider.trackImage, parts.track, UIImageComponent::Border{}, glm::vec2(0.0f), scale, white)) {
+            draw->AddRectFilled(toVec(parts.track.min), toVec(parts.track.max), toColor(withAlpha(slider.trackColor, dim)), rounding);
+        }
+
+        // The fill, from the minimum end to the handle's centre. A picture is CROPPED to the filled part rather than squashed into it, so art on a fill is not
+        // stretched thinner as the value falls: the fraction of the track the fill covers is the fraction of the picture it shows (a vertical one from its bottom).
+        const float fillLength = slider.horizontal ? parts.fill.size().x : parts.fill.size().y;
+        if (fillLength >= 1.0f) {
+            const float trackLength = slider.horizontal ? parts.track.size().x : parts.track.size().y;
+            const float part = trackLength > 0.0f ? std::min(1.0f, fillLength / trackLength) : 0.0f;
+            glm::vec2 uvMin(0.0f);
+            glm::vec2 uvMax(1.0f);
+            if (slider.horizontal) uvMax.x = part; else uvMin.y = 1.0f - part;
+            if (!drawPicture(registry, draw, slider.fillImage, parts.fill, UIImageComponent::Border{}, glm::vec2(0.0f), scale, white, uvMin, uvMax)) {
+                draw->AddRectFilled(toVec(parts.fill.min), toVec(parts.fill.max), toColor(withAlpha(slider.fillColor, dim)), rounding);
+            }
+        }
+
+        const bool hot = slider.hovered || slider.dragging;
+        if (!drawPicture(registry, draw, slider.handleImage, parts.handle, UIImageComponent::Border{}, glm::vec2(0.0f), scale, white)) {
+            const float handleSide = std::min(parts.handle.size().x, parts.handle.size().y);
+            draw->AddRectFilled(toVec(parts.handle.min), toVec(parts.handle.max), toColor(withAlpha(hot ? slider.handleHoverColor : slider.handleColor, dim)),
+                                handleSide * 0.5f);
         }
     }
 
@@ -918,6 +1087,25 @@ void PrefetchImages(entt::registry& registry) {
     if (resolver == nullptr || !*resolver) return;
     for (const auto [entity, image] : registry.view<UIImageComponent>().each()) {
         if (!image.path.empty()) (*resolver)(image.path);   // the answer is the store's to keep; this is only the ask
+    }
+    // The pictures of a button's skin, a toggle and a slider (S14): the same ask, for the same reason.
+    const auto ask = [resolver](const std::string& path) { if (!path.empty()) (*resolver)(path); };
+    for (const auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+        const UIStateSkin& skin = button.skin;
+        ask(skin.normal);
+        ask(skin.hover);
+        ask(skin.pressed);
+        ask(skin.disabled);
+        ask(skin.focused);
+    }
+    for (const auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        ask(toggle.onImage);
+        ask(toggle.offImage);
+    }
+    for (const auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        ask(slider.trackImage);
+        ask(slider.fillImage);
+        ask(slider.handleImage);
     }
 }
 

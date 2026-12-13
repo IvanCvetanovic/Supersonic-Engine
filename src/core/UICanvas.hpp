@@ -324,6 +324,77 @@ UIButtonState UpdateButton(const UIButtonState& previous, const UIRect& rect,
                            const UIPointer& pointer);
 
 // ---------------------------------------------------------------------------
+// Skins, sliders and radio groups (S14)
+//
+// The state machines of the value widgets, pure like UpdateButton above: no registry, no ImGui, no device, so a table can pin every rule.
+// ---------------------------------------------------------------------------
+
+// Which of a button's pictures to show (UIStateSkin).
+enum class SkinState : uint8_t { Normal = 0, Hover, Pressed, Disabled, Focused };
+
+// Disabled beats pressed, pressed beats hovered, hovered beats focused, and focused beats normal. A held button reads as held although the pointer is still over it,
+// as its colour fill does; a focused button the pointer is also over shows the hover (the focus ring is drawn either way).
+SkinState ChooseSkinState(bool enabled, bool pressed, bool hovered, bool focused);
+
+// A slider's axis and what it may hold.
+struct UISliderRange {
+    float minValue{0.0f};
+    float maxValue{1.0f};
+    // The increment a value snaps to, counted from minValue; zero or less is continuous.
+    float step{0.0f};
+    // A horizontal slider's minimum is at its left; a vertical one's is at its BOTTOM (a fader).
+    bool horizontal{true};
+};
+
+// What a slider carries from one frame to the next.
+struct UISliderState {
+    bool hovered{false};
+    // Held, having been pressed on this slider; stays true while the pointer is dragged off it and ends when the pointer comes up.
+    bool dragging{false};
+    float value{0.0f};
+    // Where on the handle, along the axis in pixels, the press took it (zero for a press on the track).
+    float grabOffset{0.0f};
+    // The value moved on THIS call.
+    bool changed{false};
+};
+
+// Where a slider's parts are inside its rectangle: the handle is a square the rectangle's cross-axis size (or the whole length, when that is shorter), centred
+// on the value's fraction of the travel; the track is 40 percent of that thickness and spans the whole length; the fill is the track from the minimum end to the
+// handle's centre. `fraction` is the value as 0..1 (zero for a degenerate range).
+struct UISliderGeometry {
+    UIRect track;
+    UIRect fill;
+    UIRect handle;
+    float fraction{0.0f};
+};
+UISliderGeometry SliderGeometry(const UISliderRange& range, float value, const UIRect& rect);
+
+// `value` held to the range and snapped to the step. A degenerate range (maximum not above the minimum) or a non-finite one is the minimum, and a NaN value is the
+// minimum; the result is always inside the range.
+float SnapSliderValue(const UISliderRange& range, float value);
+
+// One keyboard or pad step: the step (a tenth of the range when it is zero) up for a positive direction, down for a negative, snapped. Direction zero only snaps.
+float StepSlider(const UISliderRange& range, float value, int direction);
+
+// Advances one slider. `previous` is its state last frame. A press that lands on the HANDLE keeps where it was grabbed; one on the track jumps the handle's centre to
+// the pointer; the drag then follows the pointer until it comes up, wherever it goes (the rectangle is not tested again, as a held button's is not); the value is
+// clamped and snapped like SnapSliderValue. A pointer that is not active resets the drag and leaves the value alone. `changed` says the value moved on this call, which a
+// press on the handle where it already is does not.
+UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& range, const UIRect& rect,
+                           const UIPointer& pointer);
+
+// One toggle as a radio group sees it.
+struct UIRadioEntry {
+    int group{0};
+    bool checked{false};
+};
+
+// The player chose entry `activated`. A group of zero or less is a CHECKBOX: it flips. A group above zero is a RADIO group: the chosen entry is checked and every other
+// entry of that group is unchecked; choosing the one already checked changes nothing unless another of its group was also checked (an authored scene may start so), in
+// which case it makes the group exclusive. Entries of other groups are never touched. Returns whether any entry changed; an index past the end changes nothing.
+bool ResolveRadio(std::vector<UIRadioEntry>& entries, size_t activated);
+
+// ---------------------------------------------------------------------------
 // Typing
 //
 // The other half of "the HUD could be drawn but not touched": it could be read

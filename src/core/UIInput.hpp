@@ -187,6 +187,25 @@ void ResolvePointerOwner(entt::registry& registry, const UIRect& gameRect,
                          const UICanvas::UIPointer& pointer,
                          const UICanvas::StackedLayout& stacked);
 
+// --- Toggles and sliders: the values the UI changes (S14) -------------------------------------------------------------------------------
+//
+// A toggle flips (or, in a radio group, is chosen) by a click on it, and a slider moves by a drag, both inside Update. These are the same changes made from the
+// registry's side, so that every way of changing a value - the pointer, a navigation key, a script - applies the same rules and leaves the same latch.
+
+// The player chose this toggle (a click on it, a navigation accept). A checkbox (group 0) flips; a radio toggle is checked and every other toggle of its group is
+// unchecked (UICanvas::ResolveRadio). Every toggle whose value changed has its change latch set (changedPending), siblings included: a script counting changes on a
+// radio group hears the one that lost the check as well. Returns whether any value changed. An entity that is not a toggle, and a DISABLED toggle, change nothing.
+bool ActivateToggle(entt::registry& registry, entt::entity entity);
+
+// Sets a toggle's value as a script or a game does, with the same radio rule (checking one unchecks its group; unchecking one just unchecks it). The change latch is
+// set on every toggle that changed only when `markChanged` is true: a script that writes a value knows it did, and a latch it did not ask for would tell the same
+// script about its own write one tick later. Works on a disabled toggle (a game may set what a player cannot). Returns whether any value changed.
+bool SetToggleChecked(entt::registry& registry, entt::entity entity, bool checked, bool markChanged);
+
+// Sets a slider's value, clamped to its range and snapped to its step (UICanvas::SnapSliderValue). Latched as SetToggleChecked's is, by `markChanged`. Returns whether the
+// value changed. An entity that is not a slider changes nothing.
+bool SetSliderValue(entt::registry& registry, entt::entity entity, float value, bool markChanged);
+
 // The ownership as of the start of this frame. A registry that never had one is not owned. FOR FRAME-SCOPE USERS (the editor's pick and tile brush); NOT FOR A
 // TICK: a tick reads ViewportInfo::pointerOverGame, which is what a recording keeps.
 const UIPointerOwnership& PointerOwner(const entt::registry& registry);

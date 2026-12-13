@@ -474,6 +474,65 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     nameBox.focused = true;
     nameBox.submitted = true;
 
+    // S14: a skin on the button, and a toggle and a slider, every authored field away from its default. The runtime state set beside them (hover, press, the change
+    // latch, the drag) must NOT come back.
+    menuButton.skin.normal = "assets/ui/btn_normal.png";
+    menuButton.skin.hover = "assets/ui/btn_hover.png";
+    menuButton.skin.pressed = "assets/ui/btn_pressed.png";
+    menuButton.skin.disabled = "assets/ui/btn_disabled.png";
+    menuButton.skin.focused = "assets/ui/btn_focused.png";
+    menuButton.skin.border = UIImageComponent::Border{6.0f, 7.0f, 8.0f, 9.0f};
+    menuButton.skin.textureSize = glm::vec2(48.0f, 40.0f);
+
+    auto& subtitles = registry.emplace<UIToggleComponent>(entity);
+    subtitles.label = "Subtitles";
+    subtitles.anchor = UIAnchor::TopRight;
+    subtitles.offset = glm::vec2(-12.0f, 34.0f);
+    subtitles.size = glm::vec2(280.0f, 44.0f);
+    subtitles.fontSize = 22.0f;
+    subtitles.font = "mono";
+    subtitles.checked = true;
+    subtitles.group = 3;
+    subtitles.boxColor = glm::vec4(0.1f, 0.2f, 0.3f, 0.4f);
+    subtitles.hoverColor = glm::vec4(0.5f, 0.6f, 0.7f, 0.8f);
+    subtitles.pressColor = glm::vec4(0.9f, 0.8f, 0.7f, 0.6f);
+    subtitles.checkColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+    subtitles.textColor = glm::vec4(0.3f, 0.2f, 0.1f, 0.9f);
+    subtitles.onImage = "assets/ui/box_on.png";
+    subtitles.offImage = "assets/ui/box_off.png";
+    subtitles.enabled = false;
+    subtitles.visible = false;
+    subtitles.blocksGame = false;
+    subtitles.hovered = true;
+    subtitles.pressed = true;
+    subtitles.changedPending = true;
+    subtitles.changedThisTick = true;
+
+    auto& volume = registry.emplace<UISliderComponent>(entity);
+    volume.value = 0.75f;
+    volume.minValue = -1.0f;
+    volume.maxValue = 3.0f;
+    volume.step = 0.25f;
+    volume.horizontal = false;
+    volume.anchor = UIAnchor::MiddleRight;
+    volume.offset = glm::vec2(-20.0f, 5.0f);
+    volume.size = glm::vec2(40.0f, 300.0f);
+    volume.trackColor = glm::vec4(0.1f, 0.1f, 0.2f, 0.3f);
+    volume.fillColor = glm::vec4(0.4f, 0.5f, 0.6f, 0.7f);
+    volume.handleColor = glm::vec4(0.8f, 0.9f, 1.0f, 0.5f);
+    volume.handleHoverColor = glm::vec4(0.6f, 0.4f, 0.2f, 1.0f);
+    volume.trackImage = "assets/ui/track.png";
+    volume.fillImage = "assets/ui/fill.png";
+    volume.handleImage = "assets/ui/handle.png";
+    volume.enabled = false;
+    volume.visible = false;
+    volume.blocksGame = false;
+    volume.hovered = true;
+    volume.dragging = true;
+    volume.grabOffset = 9.0f;
+    volume.changedPending = true;
+    volume.changedThisTick = true;
+
     auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
     emitter.maxParticles = 512u;
     emitter.emitRate = 33.0f;
@@ -1016,10 +1075,50 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_NEAR(menu->size.x, 220.0f);
             CHECK_MSG(!menu->enabled, "a disabled button must come back disabled");
             CHECK_MSG(!menu->blocksGame, "and one that lets the game's tap through (S14)");
+            CHECK_MSG(menu->skin.normal == "assets/ui/btn_normal.png" && menu->skin.hover == "assets/ui/btn_hover.png" && menu->skin.pressed == "assets/ui/btn_pressed.png" &&
+                          menu->skin.disabled == "assets/ui/btn_disabled.png" && menu->skin.focused == "assets/ui/btn_focused.png",
+                      "a skin's five pictures come back from a prefab (S14)");
+            CHECK_MSG(menu->skin.border.left == 6.0f && menu->skin.border.top == 7.0f && menu->skin.border.right == 8.0f && menu->skin.border.bottom == 9.0f &&
+                          menu->skin.textureSize == glm::vec2(48.0f, 40.0f),
+                      "and its border and its texture size");
             CHECK_MSG(menu->font == "title", "and in its face (S13): " + menu->font);
             // Interaction state is derived; a clone must not arrive pressed.
             CHECK_MSG(!menu->pressed && !menu->clicked,
                       "a clone must not inherit a press that was in flight");
+        }
+
+        const auto* subtitles = registry.try_get<UIToggleComponent>(clone);
+        CHECK_MSG(subtitles != nullptr, "prefab lost its UIToggleComponent (S14)");
+        if (subtitles) {
+            CHECK_MSG(subtitles->label == "Subtitles" && subtitles->anchor == UIAnchor::TopRight && subtitles->offset == glm::vec2(-12.0f, 34.0f) &&
+                          subtitles->size == glm::vec2(280.0f, 44.0f) && subtitles->fontSize == 22.0f && subtitles->font == "mono",
+                      "a toggle's label, place, size and face");
+            CHECK_MSG(subtitles->checked && subtitles->group == 3, "its value and its group");
+            CHECK_MSG(subtitles->boxColor == glm::vec4(0.1f, 0.2f, 0.3f, 0.4f) && subtitles->hoverColor == glm::vec4(0.5f, 0.6f, 0.7f, 0.8f) &&
+                          subtitles->pressColor == glm::vec4(0.9f, 0.8f, 0.7f, 0.6f) && subtitles->checkColor == glm::vec4(0.25f, 0.5f, 0.75f, 1.0f) &&
+                          subtitles->textColor == glm::vec4(0.3f, 0.2f, 0.1f, 0.9f),
+                      "its five colours");
+            CHECK_MSG(subtitles->onImage == "assets/ui/box_on.png" && subtitles->offImage == "assets/ui/box_off.png", "its two pictures");
+            CHECK_MSG(!subtitles->enabled && !subtitles->visible && !subtitles->blocksGame, "enabled, visible and blocksGame as authored");
+            CHECK_MSG(!subtitles->hovered && !subtitles->pressed && !subtitles->changedPending && !subtitles->changedThisTick,
+                      "but never the pointer's state or a change in flight");
+        }
+
+        const auto* volume = registry.try_get<UISliderComponent>(clone);
+        CHECK_MSG(volume != nullptr, "prefab lost its UISliderComponent (S14)");
+        if (volume) {
+            CHECK_MSG(volume->value == 0.75f && volume->minValue == -1.0f && volume->maxValue == 3.0f && volume->step == 0.25f && !volume->horizontal,
+                      "a slider's value, range, step and direction");
+            CHECK_MSG(volume->anchor == UIAnchor::MiddleRight && volume->offset == glm::vec2(-20.0f, 5.0f) && volume->size == glm::vec2(40.0f, 300.0f),
+                      "its place and size");
+            CHECK_MSG(volume->trackColor == glm::vec4(0.1f, 0.1f, 0.2f, 0.3f) && volume->fillColor == glm::vec4(0.4f, 0.5f, 0.6f, 0.7f) &&
+                          volume->handleColor == glm::vec4(0.8f, 0.9f, 1.0f, 0.5f) && volume->handleHoverColor == glm::vec4(0.6f, 0.4f, 0.2f, 1.0f),
+                      "its four colours");
+            CHECK_MSG(volume->trackImage == "assets/ui/track.png" && volume->fillImage == "assets/ui/fill.png" && volume->handleImage == "assets/ui/handle.png",
+                      "its three pictures");
+            CHECK_MSG(!volume->enabled && !volume->visible && !volume->blocksGame, "enabled, visible and blocksGame as authored");
+            CHECK_MSG(!volume->hovered && !volume->dragging && volume->grabOffset == 0.0f && !volume->changedPending && !volume->changedThisTick,
+                      "but never a drag in flight or a change not yet taken");
         }
 
         const auto* nameBox = registry.try_get<UITextFieldComponent>(clone);
@@ -2765,6 +2864,94 @@ static void testBlocksGameIsSavedOnlyWhenItIsNotTheDefault() {
     CHECK_MSG(!legacy.get<UIPanelComponent>(legacy.view<UIPanelComponent>().front()).blocksGame, "and its panel is decoration");
 }
 
+// S14: a button's skin, a toggle and a slider are saved by what is authored and by nothing else, and only what is not the default is written, so a scene that uses none of
+// them is written byte for byte as before.
+// The first component of a kind a registry holds, or null: a loader that dropped one reads as a failed check and not as a crash of the suite.
+template <typename T>
+static const T* firstOf(entt::registry& registry) {
+    auto view = registry.view<T>();
+    return view.begin() == view.end() ? nullptr : &registry.get<T>(*view.begin());
+}
+
+static void testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet() {
+    entt::registry plain;
+    const auto bare = plain.create();
+    plain.emplace<UIButtonComponent>(bare);
+    CHECK_MSG(SceneSerializer::SerializeToString(plain).find("Skin") == std::string::npos, "a button with no skin writes no Skin key");
+
+    // Something in the skin that is not a picture is still a skin: a border typed before the first picture was dropped must survive an undo step.
+    entt::registry borderOnly;
+    const auto sized = borderOnly.create();
+    borderOnly.emplace<UIButtonComponent>(sized).skin.border = UIImageComponent::Border{4.0f, 0.0f, 4.0f, 0.0f};
+    const std::string borderSaved = SceneSerializer::SerializeToString(borderOnly);
+    CHECK_MSG(borderSaved.find("\"Skin\"") != std::string::npos, "a skin with only a border is written: " + borderSaved);
+    CHECK_MSG(borderSaved.find("\"Hover\"") == std::string::npos && borderSaved.find("\"Normal\"") == std::string::npos, "with no picture keys for the pictures that are empty");
+    entt::registry borderLoaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(borderLoaded, borderSaved).ok, "and it loads");
+    const auto* borderButton = firstOf<UIButtonComponent>(borderLoaded);
+    CHECK_MSG(borderButton != nullptr, "the button is there");
+    if (borderButton != nullptr) {
+        CHECK_MSG(borderButton->skin.border.left == 4.0f && borderButton->skin.border.right == 4.0f && borderButton->skin.normal.empty(), "with its border and no picture");
+    }
+
+    // A toggle and a slider at their defaults write no optional key.
+    entt::registry defaults;
+    const auto entity = defaults.create();
+    defaults.emplace<UIToggleComponent>(entity);
+    defaults.emplace<UISliderComponent>(entity);
+    const std::string defaultsSaved = SceneSerializer::SerializeToString(defaults);
+    for (const char* key : {"\"Group\"", "\"Font\"", "\"BlocksGame\"", "\"OnImage\"", "\"OffImage\"", "\"TrackImage\"", "\"FillImage\"", "\"HandleImage\""}) {
+        CHECK_MSG(defaultsSaved.find(key) == std::string::npos, std::string("the defaults write no ") + key);
+    }
+    CHECK_MSG(defaultsSaved.find("\"UIToggle\"") != std::string::npos && defaultsSaved.find("\"UISlider\"") != std::string::npos, "but both components are written");
+    for (const char* runtime : {"hovered", "pressed", "changed", "dragging", "grab", "Hovered", "Pressed", "Changed", "Dragging", "Grab"}) {
+        CHECK_MSG(defaultsSaved.find(runtime) == std::string::npos, std::string("and nothing of the runtime state (") + runtime + ")");
+    }
+
+    // The loaded-and-saved-again text is the text, with every authored field away from its default.
+    entt::registry full;
+    makeFullyLoadedEntity(full);
+    const std::string fullSaved = SceneSerializer::SerializeToString(full);
+    entt::registry reloaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(reloaded, fullSaved).ok, "the fully loaded scene loads");
+    CHECK_MSG(SceneSerializer::SerializeToString(reloaded) == fullSaved, "and a second save is the first, byte for byte");
+    CHECK_MSG(fullSaved.find("\"Group\": 3") != std::string::npos && fullSaved.find("\"OnImage\"") != std::string::npos && fullSaved.find("\"HandleImage\"") != std::string::npos,
+              "the non-default optional keys are written");
+
+    // A scene from before any of it loads as the defaults: no skin, and a toggle and a slider that are what a new one is. Keys of the wrong type are no keys.
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIButton": {"Label": "Go"}, "UIToggle": {"Checked": "yes", "Group": "two"}, "UISlider": {"Value": true, "Horizontal": 1}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "an old scene with bare components loads");
+    const auto* oldButton = firstOf<UIButtonComponent>(legacy);
+    CHECK_MSG(oldButton != nullptr && !oldButton->skin.any(), "its button has no skin");
+    const auto* oldToggle = firstOf<UIToggleComponent>(legacy);
+    CHECK_MSG(oldToggle != nullptr, "its toggle is loaded");
+    if (oldToggle != nullptr) {
+        CHECK_MSG(!oldToggle->checked && oldToggle->group == 0 && oldToggle->enabled && oldToggle->blocksGame && oldToggle->visible && oldToggle->label == "Option" &&
+                      oldToggle->size == glm::vec2(320.0f, 48.0f),
+                  "and is a new toggle");
+    }
+    const auto* oldSlider = firstOf<UISliderComponent>(legacy);
+    CHECK_MSG(oldSlider != nullptr, "its slider is loaded");
+    if (oldSlider != nullptr) {
+        CHECK_MSG(oldSlider->value == 0.5f && oldSlider->minValue == 0.0f && oldSlider->maxValue == 1.0f && oldSlider->step == 0.0f && oldSlider->horizontal && oldSlider->blocksGame,
+                  "and is a new slider");
+    }
+
+    // A value outside its range is kept as written (the widget repairs it when something moves it), and a value that cannot be a JSON number is written as one that can.
+    entt::registry odd;
+    const auto oddEntity = odd.create();
+    auto& oddSlider = odd.emplace<UISliderComponent>(oddEntity);
+    oddSlider.value = 7.0f;
+    oddSlider.step = std::numeric_limits<float>::infinity();
+    const std::string oddSaved = SceneSerializer::SerializeToString(odd);
+    CHECK_MSG(oddSaved.find("inf") == std::string::npos && oddSaved.find("nan") == std::string::npos, "an infinite step is not written as text no reader takes");
+    entt::registry oddLoaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(oddLoaded, oddSaved).ok, "and the scene still loads");
+    const auto* oddBack = firstOf<UISliderComponent>(oddLoaded);
+    CHECK_MSG(oddBack != nullptr && oddBack->value == 7.0f, "with a value outside its range as it was");
+}
+
 // S13: a world-space label is still a world-space label after a save and a load. UITextComponent::worldSpace was neither written nor read, so every save, load,
 // undo step and Play/Stop turned a name plate into a screen-space label in the corner. A screen-space label writes no key, so a scene written before the fix is
 // written again byte for byte.
@@ -3986,7 +4173,9 @@ static void runTests() {
     testAFontNameIsSavedOnlyWhenNamed();
     testBlocksGameIsSavedOnlyWhenItIsNotTheDefault();
     testAUiImageKeepsItsPathAndSlices();
+    // S14.
+    testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1016)
+TEST_MAIN("test_serialize", 1071)

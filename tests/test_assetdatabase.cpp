@@ -792,6 +792,48 @@ static void testRepointAlsoMovesUiImagePaths() {
     CHECK_EQ(repointed.componentFields, size_t{3});
 }
 
+// S14: the pictures of a button's skin (five), a toggle's two and a slider's three are asset paths as well, and a rename that missed them would leave a menu's art
+// pointing at a file that is not there. Each is counted as a component field, like an image's.
+static void testRepointAlsoMovesWidgetImagePaths() {
+    entt::registry registry;
+    const auto button = registry.create();
+    auto& skin = registry.emplace<UIButtonComponent>(button).skin;
+    skin.normal = "assets/ui/a.png";
+    skin.hover = "assets/ui/a.png";
+    skin.pressed = "assets/ui/a.png";
+    skin.disabled = "assets/ui/a.png";
+    skin.focused = "assets/ui/a.png";
+    const auto plain = registry.create();
+    registry.emplace<UIButtonComponent>(plain);   // no skin: nothing to move, nothing to count
+    const auto toggle = registry.create();
+    auto& box = registry.emplace<UIToggleComponent>(toggle);
+    box.onImage = "assets/ui/a.png";
+    box.offImage = "assets/ui/other/a.png";
+    const auto slider = registry.create();
+    auto& bar = registry.emplace<UISliderComponent>(slider);
+    bar.trackImage = "assets/ui/a.png";
+    bar.fillImage = "assets/ui/a.png";
+    bar.handleImage = "assets/ui/b.png";
+
+    std::vector<AssetDatabase::Move> moves;
+    moves.push_back(AssetDatabase::Move{"abc", "assets/ui/a.png", "assets/ui/moved.png"});
+    const RepointResult repointed = RepointAssets(registry, nullptr, moves);
+
+    const UIStateSkin& moved = registry.get<UIButtonComponent>(button).skin;
+    CHECK_MSG(moved.normal == "assets/ui/moved.png", "a skin's normal picture follows the file");
+    CHECK_MSG(moved.hover == "assets/ui/moved.png", "its hover picture");
+    CHECK_MSG(moved.pressed == "assets/ui/moved.png", "its pressed picture");
+    CHECK_MSG(moved.disabled == "assets/ui/moved.png", "its disabled picture");
+    CHECK_MSG(moved.focused == "assets/ui/moved.png", "its focused picture");
+    CHECK_MSG(registry.get<UIButtonComponent>(plain).skin.normal.empty(), "a button with no skin is left with none");
+    CHECK_MSG(registry.get<UIToggleComponent>(toggle).onImage == "assets/ui/moved.png", "a toggle's on picture");
+    CHECK_MSG(registry.get<UIToggleComponent>(toggle).offImage == "assets/ui/other/a.png", "and a different file with the same name is left alone");
+    CHECK_MSG(registry.get<UISliderComponent>(slider).trackImage == "assets/ui/moved.png", "a slider's track picture");
+    CHECK_MSG(registry.get<UISliderComponent>(slider).fillImage == "assets/ui/moved.png", "its fill picture");
+    CHECK_MSG(registry.get<UISliderComponent>(slider).handleImage == "assets/ui/b.png", "its handle picture, which names another file, is left alone");
+    CHECK_EQ(repointed.componentFields, size_t{5 + 1 + 2});
+}
+
 namespace {
 
 // A tiny PNG on disk: `pixels` is width * height RGBA.
@@ -896,9 +938,12 @@ void runTests() {
     // S13.
     testRepointAlsoMovesUiImagePaths();
     testAUiImageFileIsLoadedAsItsMetaAsks();
+
+    // S14.
+    testRepointAlsoMovesWidgetImagePaths();
 }
 
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 153)
+TEST_MAIN("test_assetdatabase", 165)

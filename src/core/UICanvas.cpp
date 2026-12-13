@@ -253,6 +253,173 @@ UIButtonState UpdateButton(const UIButtonState& previous, const UIRect& rect,
     return state;
 }
 
+SkinState ChooseSkinState(bool enabled, bool pressed, bool hovered, bool focused) {
+    if (!enabled) return SkinState::Disabled;
+    if (pressed) return SkinState::Pressed;
+    if (hovered) return SkinState::Hover;
+    if (focused) return SkinState::Focused;
+    return SkinState::Normal;
+}
+
+namespace {
+
+// The numbers a slider's arithmetic needs from its range, once. A range that is not two finite numbers with the maximum above the minimum has no span: it is held
+// at its minimum (zero when that is not a number either) and has a fraction of zero, rather than a division by it.
+struct SliderSpan {
+    float minValue{0.0f};
+    float span{0.0f};   // maxValue - minValue, above zero, or zero for a range with none
+};
+
+SliderSpan spanOf(const UISliderRange& range) {
+    SliderSpan out;
+    if (!std::isfinite(range.minValue) || !std::isfinite(range.maxValue)) return out;
+    out.minValue = range.minValue;
+    if (range.maxValue > range.minValue) out.span = range.maxValue - range.minValue;
+    return out;
+}
+
+// The handle's length along the axis (its cross-axis size, or the whole length when that is shorter) and the travel it has.
+struct SliderAxis {
+    float length{0.0f};   // the rectangle's size along the slider's axis
+    float cross{0.0f};    // and across it
+    float handle{0.0f};   // the handle's length along the axis
+    float travel{0.0f};   // length - handle
+};
+
+SliderAxis axisOf(const UISliderRange& range, const UIRect& rect) {
+    SliderAxis out;
+    const glm::vec2 size = rect.size();
+    out.length = std::max(0.0f, range.horizontal ? size.x : size.y);
+    out.cross = std::max(0.0f, range.horizontal ? size.y : size.x);
+    out.handle = std::min(out.cross, out.length);
+    out.travel = out.length - out.handle;
+    return out;
+}
+
+float fractionOf(const SliderSpan& span, float value) {
+    if (!(span.span > 0.0f) || !std::isfinite(value)) return 0.0f;
+    return std::clamp((value - span.minValue) / span.span, 0.0f, 1.0f);
+}
+
+// A pointer coordinate as a distance along the axis from the minimum end: from the left, or from the BOTTOM.
+float alongOf(const UISliderRange& range, const UIRect& rect, const glm::vec2& position) {
+    return range.horizontal ? position.x - rect.min.x : rect.max.y - position.y;
+}
+
+} // namespace
+
+UISliderGeometry SliderGeometry(const UISliderRange& range, float value, const UIRect& rect) {
+    UISliderGeometry out;
+    const SliderAxis axis = axisOf(range, rect);
+    out.fraction = fractionOf(spanOf(range), value);
+
+    const float handleStart = out.fraction * axis.travel;        // from the minimum end, to the handle's near edge
+    const float handleCentre = handleStart + axis.handle * 0.5f;
+    const float thickness = axis.cross * 0.4f;
+    const float trackStart = (axis.cross - thickness) * 0.5f;     // across the axis, from the rectangle's edge
+
+    if (range.horizontal) {
+        out.handle = UIRect{glm::vec2(rect.min.x + handleStart, rect.min.y), glm::vec2(rect.min.x + handleStart + axis.handle, rect.min.y + axis.cross)};
+        out.track = UIRect{glm::vec2(rect.min.x, rect.min.y + trackStart), glm::vec2(rect.min.x + axis.length, rect.min.y + trackStart + thickness)};
+        out.fill = UIRect{out.track.min, glm::vec2(rect.min.x + handleCentre, out.track.max.y)};
+    } else {
+        // The minimum is at the bottom, so distances along the axis are measured up from rect.max.y.
+        out.handle = UIRect{glm::vec2(rect.min.x, rect.max.y - handleStart - axis.handle), glm::vec2(rect.min.x + axis.cross, rect.max.y - handleStart)};
+        out.track = UIRect{glm::vec2(rect.min.x + trackStart, rect.max.y - axis.length), glm::vec2(rect.min.x + trackStart + thickness, rect.max.y)};
+        out.fill = UIRect{glm::vec2(out.track.min.x, rect.max.y - handleCentre), out.track.max};
+    }
+    return out;
+}
+
+float SnapSliderValue(const UISliderRange& range, float value) {
+    const SliderSpan span = spanOf(range);
+    if (!(span.span > 0.0f) || !std::isfinite(span.minValue + span.span)) return span.minValue;
+    if (std::isnan(value)) return span.minValue;
+    const float maxValue = span.minValue + span.span;
+    const float clamped = std::clamp(value, span.minValue, maxValue);
+    if (!(range.step > 0.0f) || !std::isfinite(range.step)) return clamped;
+
+    const float steps = std::round((clamped - span.minValue) / range.step);
+    if (!std::isfinite(steps)) return clamped;   // a step too small to divide by: continuous
+    float snapped = std::min(span.minValue + steps * range.step, maxValue);
+    // The maximum is reachable even when it is not on the grid: the nearer of the grid point and the end.
+    if (maxValue - clamped < std::fabs(clamped - snapped)) snapped = maxValue;
+    return snapped;
+}
+
+float StepSlider(const UISliderRange& range, float value, int direction) {
+    const SliderSpan span = spanOf(range);
+    float amount = (range.step > 0.0f && std::isfinite(range.step)) ? range.step : span.span * 0.1f;
+    if (!(amount > 0.0f)) amount = 0.0f;
+    const float sign = direction > 0 ? 1.0f : (direction < 0 ? -1.0f : 0.0f);
+    // A NaN value is the minimum before the step is taken, not after: NaN plus a step is NaN, and a step from nowhere is a step from the start.
+    const float from = std::isnan(value) ? span.minValue : value;
+    return SnapSliderValue(range, from + sign * amount);
+}
+
+UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& range, const UIRect& rect, const UIPointer& pointer) {
+    UISliderState state;
+    state.value = previous.value;
+
+    // Something else owns the pointer: a drag in progress is dropped (a slider left held while a dialog is open would move the moment it closed), the value stays.
+    if (!pointer.active) return state;
+
+    state.hovered = Contains(rect, pointer.position);
+
+    const bool pressEdge = pointer.down && !pointer.wasDown;
+    const SliderAxis axis = axisOf(range, rect);
+    const SliderSpan span = spanOf(range);
+
+    // A press that takes the HANDLE moves nothing: it is taken where it is, however the pointer sits on it. Everything else that drags - a press on the track, a held
+    // drag - sets the value from where the pointer is.
+    bool tookTheHandle = false;
+    if (previous.dragging && pointer.down) {
+        // Still held. The rectangle is not tested again, as a held button's is not: the drag belongs to the slider until the pointer comes up.
+        state.dragging = true;
+        state.grabOffset = previous.grabOffset;
+    } else if (pressEdge && state.hovered) {
+        state.dragging = true;
+        // On the handle: keep where it was taken. On the track: the handle's centre goes to the pointer.
+        const UISliderGeometry geometry = SliderGeometry(range, previous.value, rect);
+        if (Contains(geometry.handle, pointer.position)) {
+            const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+            state.grabOffset = alongOf(range, rect, pointer.position) - centre;
+            tookTheHandle = true;
+        } else {
+            state.grabOffset = 0.0f;
+        }
+    }
+
+    // With no travel (a rectangle shorter than it is thick: the handle fills it) there is nowhere to move a value to, and a drag leaves it alone.
+    if (state.dragging && !tookTheHandle && axis.travel > 0.0f) {
+        const float fraction = std::clamp((alongOf(range, rect, pointer.position) - state.grabOffset - axis.handle * 0.5f) / axis.travel, 0.0f, 1.0f);
+        state.value = SnapSliderValue(range, span.minValue + fraction * span.span);
+        state.changed = state.value != previous.value;
+    }
+    return state;
+}
+
+bool ResolveRadio(std::vector<UIRadioEntry>& entries, size_t activated) {
+    if (activated >= entries.size()) return false;
+    UIRadioEntry& chosen = entries[activated];
+    if (chosen.group <= 0) {
+        chosen.checked = !chosen.checked;
+        return true;
+    }
+
+    bool changed = false;
+    if (!chosen.checked) {
+        chosen.checked = true;
+        changed = true;
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i == activated || entries[i].group != chosen.group || !entries[i].checked) continue;
+        entries[i].checked = false;
+        changed = true;
+    }
+    return changed;
+}
+
 namespace {
 
 // A byte that continues a character rather than starting one. Every edit here

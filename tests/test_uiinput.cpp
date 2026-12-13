@@ -18,6 +18,7 @@
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -1503,6 +1504,514 @@ static void testATickWithNoPressPendingLeavesTheViewportAlone() {
 }
 
 
+// --- Toggles and sliders (S14, stage 2) -------------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A toggle at a known place: (40,40) to (240,88) by default at TopLeft 40,40.
+entt::entity addToggle(entt::registry& registry, UIAnchor anchor, const glm::vec2& offset, int group = 0, bool checked = false,
+                       const glm::vec2& size = glm::vec2(200.0f, 48.0f)) {
+    const auto entity = registry.create();
+    auto& toggle = registry.emplace<UIToggleComponent>(entity);
+    toggle.anchor = anchor;
+    toggle.offset = offset;
+    toggle.size = size;
+    toggle.group = group;
+    toggle.checked = checked;
+    return entity;
+}
+
+// A slider at a known place: (40,40) to (400,76) by default, its handle 36 square travelling 324 pixels from x = 40.
+entt::entity addSlider(entt::registry& registry, UIAnchor anchor, const glm::vec2& offset, float value = 0.5f, const glm::vec2& size = glm::vec2(360.0f, 36.0f)) {
+    const auto entity = registry.create();
+    auto& slider = registry.emplace<UISliderComponent>(entity);
+    slider.anchor = anchor;
+    slider.offset = offset;
+    slider.size = size;
+    slider.value = value;
+    return entity;
+}
+
+void frameAt(entt::registry& registry, const glm::vec2& point, bool down, bool wasDown) {
+    UIInput::Update(registry, screen(), pointerAt(point, down, wasDown), noKeyboard(), kNoStacks);
+}
+
+const glm::vec2 kOnToggle(140.0f, 60.0f);
+
+} // namespace
+
+static void testAClickOnAToggleFlipsItAndHoldsTheChangeForOneTick() {
+    entt::registry registry;
+    const auto entity = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+    frameAt(registry, kOnToggle, false, false);
+    CHECK(registry.get<UIToggleComponent>(entity).hovered);
+    CHECK(!registry.get<UIToggleComponent>(entity).checked);
+    frameAt(registry, kOnToggle, true, false);
+    CHECK_MSG(registry.get<UIToggleComponent>(entity).pressed, "held on the toggle it reads as pressed");
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "and a press alone changes nothing: the click is the release");
+    frameAt(registry, kOnToggle, false, true);
+
+    const auto& toggle = registry.get<UIToggleComponent>(entity);
+    CHECK_MSG(toggle.checked, "a press and release on a checkbox flips it");
+    CHECK(!toggle.pressed);
+    CHECK(toggle.changedPending);
+    CHECK_MSG(!toggle.changedThisTick, "the change is the next tick's: nothing has taken it yet");
+
+    UIInput::BeginTickClicks(registry);
+    CHECK(registry.get<UIToggleComponent>(entity).changedThisTick);
+    CHECK(!registry.get<UIToggleComponent>(entity).changedPending);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).changedThisTick, "exactly one tick hears a change");
+
+    // Flipped back; a frame that runs no tick and is not going to drops the change, and leaves the tick in progress alone.
+    clickAt(registry, kOnToggle);
+    CHECK(!registry.get<UIToggleComponent>(entity).checked);
+    CHECK(registry.get<UIToggleComponent>(entity).changedPending);
+    UIInput::DiscardPendingClicks(registry);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).changedPending, "a change nothing is ticking for is dropped");
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "the value stays: only the news is dropped");
+    UIInput::BeginTickClicks(registry);
+    CHECK(!registry.get<UIToggleComponent>(entity).changedThisTick);
+    registry.get<UIToggleComponent>(entity).changedThisTick = true;   // a tick is being read
+    UIInput::DiscardPendingClicks(registry);
+    CHECK_MSG(registry.get<UIToggleComponent>(entity).changedThisTick, "the tick in progress is not the discard's");
+}
+
+static void testAToggleOnlyAnswersAClickThatBeganAndEndedOnIt() {
+    entt::registry registry;
+    const auto entity = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const glm::vec2 away(900.0f, 900.0f);
+
+    // Pressed on it, released away.
+    frameAt(registry, kOnToggle, true, false);
+    frameAt(registry, away, true, true);
+    frameAt(registry, away, false, true);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "a release away from the toggle does not flip it");
+
+    // Pressed away, dragged on, released on it.
+    frameAt(registry, away, true, false);
+    frameAt(registry, kOnToggle, true, true);
+    frameAt(registry, kOnToggle, false, true);
+    CHECK_MSG(!registry.get<UIToggleComponent>(entity).checked, "a drag that began elsewhere does not flip it");
+    CHECK(!registry.get<UIToggleComponent>(entity).changedPending);
+
+    // A disabled toggle is drawn and covers, and does not answer.
+    registry.get<UIToggleComponent>(entity).enabled = false;
+    clickAt(registry, kOnToggle);
+    CHECK(!registry.get<UIToggleComponent>(entity).checked);
+    registry.get<UIToggleComponent>(entity).enabled = true;
+
+    // An invisible one is not there.
+    registry.get<UIToggleComponent>(entity).visible = false;
+    clickAt(registry, kOnToggle);
+    CHECK(!registry.get<UIToggleComponent>(entity).checked);
+    CHECK(!registry.get<UIToggleComponent>(entity).hovered);
+    registry.get<UIToggleComponent>(entity).visible = true;
+
+    // An inactive pointer (an editor panel over the viewport) does nothing at all.
+    UIInput::Update(registry, screen(), pointerAt(kOnToggle, false, false, false), noKeyboard(), kNoStacks);
+    UIInput::Update(registry, screen(), pointerAt(kOnToggle, true, false, false), noKeyboard(), kNoStacks);
+    UIInput::Update(registry, screen(), pointerAt(kOnToggle, false, true, false), noKeyboard(), kNoStacks);
+    CHECK(!registry.get<UIToggleComponent>(entity).checked);
+
+    // And it still works afterwards.
+    clickAt(registry, kOnToggle);
+    CHECK(registry.get<UIToggleComponent>(entity).checked);
+}
+
+static void testARadioGroupKeepsOneCheckedAndTellsBothThatChanged() {
+    entt::registry registry;
+    const auto first = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 1, true);
+    const auto second = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 100.0f), 1, false);
+    const auto third = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 160.0f), 1, false);
+    const auto box = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 220.0f), 0, true);
+    const auto other = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 280.0f), 2, true);
+    const auto checked = [&](entt::entity entity) { return registry.get<UIToggleComponent>(entity).checked; };
+    const auto latched = [&](entt::entity entity) { return registry.get<UIToggleComponent>(entity).changedPending; };
+
+    clickAt(registry, glm::vec2(140.0f, 124.0f));   // the second
+    CHECK(!checked(first));
+    CHECK(checked(second));
+    CHECK(!checked(third));
+    CHECK_MSG(checked(box) && checked(other), "a checkbox and another group are not touched");
+    CHECK_MSG(latched(first) && latched(second), "the one that lost the check changed too, and a script counting changes hears both");
+    CHECK_MSG(!latched(third) && !latched(box) && !latched(other), "and nothing else does");
+
+    UIInput::BeginTickClicks(registry);
+    UIInput::BeginTickClicks(registry);
+
+    // Choosing the one that is already checked: nothing.
+    clickAt(registry, glm::vec2(140.0f, 124.0f));
+    CHECK(checked(second));
+    CHECK_MSG(!latched(second), "a click on the checked radio changes nothing and is not a change");
+
+    // And the third, the first: the check walks, one at a time.
+    clickAt(registry, glm::vec2(140.0f, 184.0f));
+    CHECK(!checked(second));
+    CHECK(checked(third));
+    clickAt(registry, glm::vec2(140.0f, 64.0f));
+    CHECK(checked(first));
+    CHECK(!checked(third));
+
+    // A checkbox beside them flips alone.
+    clickAt(registry, glm::vec2(140.0f, 244.0f));
+    CHECK(!checked(box));
+    CHECK(checked(first));
+}
+
+static void testASliderFollowsADragThatLeavesItAndEndsWhenThePointerComesUp() {
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto slider = [&]() -> const UISliderComponent& { return registry.get<UISliderComponent>(entity); };
+
+    frameAt(registry, glm::vec2(350.0f, 58.0f), false, false);
+    CHECK(slider().hovered);
+    CHECK_NEAR(slider().value, 0.5f);
+
+    // A press on the track jumps the handle to the pointer.
+    frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+    CHECK(slider().dragging);
+    CHECK_NEAR(slider().value, (350.0f - 40.0f - 18.0f) / 324.0f);
+    CHECK(slider().changedPending);
+    CHECK(!slider().changedThisTick);
+
+    // Dragged off the bar, far below it: the drag is still the slider's.
+    frameAt(registry, glm::vec2(150.0f, 900.0f), true, true);
+    CHECK(slider().dragging);
+    CHECK(!slider().hovered);
+    CHECK_NEAR(slider().value, (150.0f - 40.0f - 18.0f) / 324.0f);
+
+    // Released far away: the value stays and the drag ends.
+    frameAt(registry, glm::vec2(150.0f, 900.0f), false, true);
+    CHECK(!slider().dragging);
+    CHECK_NEAR(slider().value, (150.0f - 40.0f - 18.0f) / 324.0f);
+
+    // A tick hears the change once.
+    UIInput::BeginTickClicks(registry);
+    CHECK(slider().changedThisTick);
+    UIInput::BeginTickClicks(registry);
+    CHECK(!slider().changedThisTick);
+
+    // Moving the pointer over the bar with nothing held moves nothing and latches nothing.
+    frameAt(registry, glm::vec2(300.0f, 58.0f), false, false);
+    CHECK(!slider().changedPending);
+
+    // A pointer that arrives already held does not take the handle.
+    const float before = slider().value;
+    frameAt(registry, glm::vec2(380.0f, 58.0f), true, true);
+    CHECK(!slider().dragging);
+    CHECK_NEAR(slider().value, before);
+    frameAt(registry, glm::vec2(380.0f, 58.0f), false, true);
+
+    // A change nothing is ticking for is dropped, and the value stays.
+    frameAt(registry, glm::vec2(300.0f, 58.0f), true, false);
+    frameAt(registry, glm::vec2(300.0f, 58.0f), false, true);
+    CHECK(slider().changedPending);
+    const float moved = slider().value;
+    UIInput::DiscardPendingClicks(registry);
+    CHECK(!slider().changedPending);
+    CHECK_NEAR(slider().value, moved);
+}
+
+static void testASliderThatCannotBeUsedIsNotMoved() {
+    // Disabled, hidden, under a panel on a higher layer, and a pointer that is not the UI's.
+    {
+        entt::registry registry;
+        const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        registry.get<UISliderComponent>(entity).enabled = false;
+        frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+        CHECK(!registry.get<UISliderComponent>(entity).dragging);
+        CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.5f);
+    }
+    {
+        entt::registry registry;
+        const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        registry.get<UISliderComponent>(entity).visible = false;
+        frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+        CHECK(!registry.get<UISliderComponent>(entity).dragging);
+        CHECK(!registry.get<UISliderComponent>(entity).hovered);
+    }
+    {
+        entt::registry registry;
+        const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        addPanel(registry, false, 5);   // a lid on a higher layer
+        frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+        CHECK_MSG(!registry.get<UISliderComponent>(entity).dragging, "a slider under glass is not pressed");
+        CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.5f);
+    }
+    {
+        entt::registry registry;
+        const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        UIInput::Update(registry, screen(), pointerAt(glm::vec2(350.0f, 58.0f), true, false, false), noKeyboard(), kNoStacks);
+        CHECK(!registry.get<UISliderComponent>(entity).dragging);
+        // A drag in progress is dropped when the pointer stops being the UI's, and the value is kept.
+        frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+        CHECK(registry.get<UISliderComponent>(entity).dragging);
+        const float held = registry.get<UISliderComponent>(entity).value;
+        UIInput::Update(registry, screen(), pointerAt(glm::vec2(100.0f, 58.0f), true, true, false), noKeyboard(), kNoStacks);
+        CHECK(!registry.get<UISliderComponent>(entity).dragging);
+        CHECK_NEAR(registry.get<UISliderComponent>(entity).value, held);
+    }
+    {
+        // A disabled slider drops a drag that was in progress, too.
+        entt::registry registry;
+        const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        frameAt(registry, glm::vec2(350.0f, 58.0f), true, false);
+        CHECK(registry.get<UISliderComponent>(entity).dragging);
+        registry.get<UISliderComponent>(entity).enabled = false;
+        const float held = registry.get<UISliderComponent>(entity).value;
+        frameAt(registry, glm::vec2(100.0f, 58.0f), true, true);
+        CHECK(!registry.get<UISliderComponent>(entity).dragging);
+        CHECK_NEAR(registry.get<UISliderComponent>(entity).value, held);
+    }
+}
+
+static void testAStepAndAnAuthoredRangeAreHonouredByThePointer() {
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 20.0f);
+    auto& slider = registry.get<UISliderComponent>(entity);
+    slider.minValue = 0.0f;
+    slider.maxValue = 100.0f;
+    slider.step = 10.0f;
+    // The handle's centre at x = 40 + 18 + 0.37 * 324 = 177.88: 37 snaps to 40.
+    frameAt(registry, glm::vec2(177.88f, 58.0f), true, false);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 40.0f);
+    frameAt(registry, glm::vec2(5000.0f, 58.0f), true, true);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 100.0f);
+    frameAt(registry, glm::vec2(-5000.0f, 58.0f), true, true);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.0f);
+}
+
+static void testAButtonAToggleAndASliderThatOverlapHaveOneTopmost() {
+    // All three at the same rectangle, and each the FIRST of its own view, so the per-view index is 0 for every one: only the type rank can tell them apart.
+    entt::registry registry;
+    const auto button = addButton(registry, "B", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), glm::vec2(360.0f, 36.0f));
+    const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0, false, glm::vec2(360.0f, 36.0f));
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const glm::vec2 point(350.0f, 58.0f);
+
+    // The slider is drawn last of the three, so it is the one under the pointer.
+    frameAt(registry, point, false, false);
+    CHECK(registry.get<UISliderComponent>(slider).hovered);
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).hovered, "the toggle is under the slider");
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).hovered, "and the button under both");
+    frameAt(registry, point, true, false);
+    frameAt(registry, point, false, true);
+    CHECK(!registry.get<UIButtonComponent>(button).clicked);
+    CHECK(!registry.get<UIToggleComponent>(toggle).checked);
+    CHECK(registry.get<UISliderComponent>(slider).changedPending);
+
+    // With the slider gone, the toggle.
+    registry.get<UISliderComponent>(slider).visible = false;
+    frameAt(registry, point, false, false);
+    CHECK(registry.get<UIToggleComponent>(toggle).hovered);
+    CHECK(!registry.get<UIButtonComponent>(button).hovered);
+    frameAt(registry, point, true, false);
+    frameAt(registry, point, false, true);
+    CHECK(registry.get<UIToggleComponent>(toggle).checked);
+    CHECK(!registry.get<UIButtonComponent>(button).clicked);
+
+    // With the toggle gone, the button.
+    registry.get<UIToggleComponent>(toggle).visible = false;
+    frameAt(registry, point, false, false);
+    CHECK(registry.get<UIButtonComponent>(button).hovered);
+    frameAt(registry, point, true, false);
+    frameAt(registry, point, false, true);
+    CHECK(registry.get<UIButtonComponent>(button).clicked);
+
+    // And a text field is above all three.
+    registry.get<UIToggleComponent>(toggle).visible = true;
+    registry.get<UISliderComponent>(slider).visible = true;
+    const auto field = registry.create();
+    auto& box = registry.emplace<UITextFieldComponent>(field);
+    box.anchor = UIAnchor::TopLeft;
+    box.offset = glm::vec2(40.0f, 40.0f);
+    box.size = glm::vec2(360.0f, 36.0f);
+    frameAt(registry, point, false, false);
+    CHECK(registry.get<UITextFieldComponent>(field).hovered);
+    CHECK(!registry.get<UISliderComponent>(slider).hovered);
+    frameAt(registry, point, true, false);
+    CHECK_MSG(registry.get<UITextFieldComponent>(field).focused, "the field took the press");
+    CHECK(!registry.get<UISliderComponent>(slider).dragging);
+}
+
+static void testOfTwoToggleInOnePlaceTheOneDrawnLastAnswersAndOnlyThatOne() {
+    // The pool's iteration order is not creation order (EnTT walks a storage from its newest entry), and the draw pass walks the same view: the one the view yields LAST is
+    // drawn last, is on top, and is the one that answers. Asked of the view and not assumed.
+    entt::registry registry;
+    addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    entt::entity drawnLast = entt::null;
+    for (const entt::entity entity : registry.view<UIToggleComponent>()) drawnLast = entity;
+
+    clickAt(registry, kOnToggle);
+    int flipped = 0;
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        if (toggle.checked) ++flipped;
+    }
+    CHECK_MSG(flipped == 1, "of two toggles in one place exactly one answers a click");
+    CHECK_MSG(registry.get<UIToggleComponent>(drawnLast).checked, "and it is the one the draw pass reaches last");
+}
+
+static void testAPressOnAToggleOrASliderIsTheUisAndADragThatLeftTheSliderStaysSo() {
+    // Toggle: the tick of the press, the held frames and the release.
+    {
+        entt::registry registry = registryWithAViewport();
+        addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+        CHECK_MSG(!gameSees(registry, pointerAt(kOnToggle, true, false)), "the tick of a press on a toggle is the UI's");
+        CHECK(!gameSees(registry, pointerAt(kOnToggle, false, true)));
+        CHECK(UIInput::PointerOwner(registry).owned);
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+    }
+    // Slider: pressed, dragged far off it over empty space, released there.
+    {
+        entt::registry registry = registryWithAViewport();
+        addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+        CHECK(!gameSees(registry, pointerAt(glm::vec2(350.0f, 58.0f), true, false)));
+        CHECK_MSG(!gameSees(registry, pointerAt(kOnEmptySpace, true, true)), "a drag that began on a slider stays the UI's over empty space");
+        CHECK(!gameSees(registry, pointerAt(kOnEmptySpace, false, true)));
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, false, false)));
+    }
+    // A press that begins on empty space and crosses them presses nothing.
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 200.0f));
+        gameSees(registry, pointerAt(kOnEmptySpace, false, false));
+        CHECK(gameSees(registry, pointerAt(kOnEmptySpace, true, false)));
+        CHECK(gameSees(registry, pointerAt(kOnToggle, true, true)));
+        CHECK(gameSees(registry, pointerAt(glm::vec2(350.0f, 218.0f), true, true)));
+        CHECK(gameSees(registry, pointerAt(glm::vec2(350.0f, 218.0f), false, true)));
+        CHECK(!registry.get<UIToggleComponent>(toggle).checked);
+        CHECK(!registry.get<UISliderComponent>(slider).dragging);
+        CHECK_NEAR(registry.get<UISliderComponent>(slider).value, 0.5f);
+    }
+    // blocksGame false lets the tap through (and the widget still answers).
+    {
+        entt::registry registry = registryWithAViewport();
+        const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        registry.get<UIToggleComponent>(toggle).blocksGame = false;
+        const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 200.0f));
+        registry.get<UISliderComponent>(slider).blocksGame = false;
+        CHECK(gameSees(registry, pointerAt(kOnToggle, true, false)));
+        CHECK(gameSees(registry, pointerAt(kOnToggle, false, true)));
+        CHECK_MSG(registry.get<UIToggleComponent>(toggle).checked, "a click-through toggle still flips");
+        CHECK(gameSees(registry, pointerAt(glm::vec2(350.0f, 218.0f), true, false)));
+        CHECK(registry.get<UISliderComponent>(slider).dragging);
+        CHECK(gameSees(registry, pointerAt(glm::vec2(350.0f, 218.0f), false, true)));
+    }
+}
+
+static void testToggleAndSliderMakeARegistryNeedTheOwnerPass() {
+    entt::registry toggleOnly;
+    CHECK(!UIInput::PointerOwnerNeeded(toggleOnly));
+    toggleOnly.emplace<UIToggleComponent>(toggleOnly.create());
+    CHECK_MSG(UIInput::PointerOwnerNeeded(toggleOnly), "a scene of a toggle can own the pointer");
+    entt::registry sliderOnly;
+    sliderOnly.emplace<UISliderComponent>(sliderOnly.create());
+    CHECK_MSG(UIInput::PointerOwnerNeeded(sliderOnly), "and so can a scene of a slider");
+}
+
+static void testActivatingAToggleFromTheRegistrySideFollowsTheSameRules() {
+    entt::registry registry;
+    const auto a = addToggle(registry, UIAnchor::TopLeft, glm::vec2(0.0f), 1, true);
+    const auto b = addToggle(registry, UIAnchor::TopLeft, glm::vec2(0.0f), 1, false);
+    const auto box = addToggle(registry, UIAnchor::TopLeft, glm::vec2(0.0f), 0, false);
+    const auto checked = [&](entt::entity entity) { return registry.get<UIToggleComponent>(entity).checked; };
+    const auto latched = [&](entt::entity entity) { return registry.get<UIToggleComponent>(entity).changedPending; };
+    const auto clearLatches = [&] { UIInput::BeginTickClicks(registry); };
+
+    // ActivateToggle: a radio is chosen, the group follows, both are latched.
+    CHECK(UIInput::ActivateToggle(registry, b));
+    CHECK(!checked(a) && checked(b));
+    CHECK(latched(a) && latched(b));
+    clearLatches();
+    CHECK_MSG(!UIInput::ActivateToggle(registry, b), "the one already checked: nothing changed");
+    CHECK(!latched(a) && !latched(b));
+    CHECK(UIInput::ActivateToggle(registry, box));
+    CHECK(checked(box) && latched(box));
+    clearLatches();
+
+    // A disabled toggle is not activated by the player; a game may still set it.
+    registry.get<UIToggleComponent>(box).enabled = false;
+    CHECK(!UIInput::ActivateToggle(registry, box));
+    CHECK(checked(box));
+    CHECK(UIInput::SetToggleChecked(registry, box, false, true));
+    CHECK(!checked(box) && latched(box));
+    clearLatches();
+    registry.get<UIToggleComponent>(box).enabled = true;
+
+    // SetToggleChecked: the value is the caller's; the latch only when asked for.
+    CHECK(UIInput::SetToggleChecked(registry, a, true, false));
+    CHECK(checked(a) && !checked(b));
+    CHECK_MSG(!latched(a) && !latched(b), "a write that did not ask for the news does not get it");
+    CHECK(!UIInput::SetToggleChecked(registry, a, true, true));
+    CHECK_MSG(!latched(a), "a write that changes nothing latches nothing");
+    CHECK(UIInput::SetToggleChecked(registry, a, false, true));
+    CHECK_MSG(!checked(a) && !checked(b), "unchecking a radio is allowed to leave a group with none: the game said so");
+    CHECK(latched(a) && !latched(b));
+    clearLatches();
+    CHECK(UIInput::SetToggleChecked(registry, b, true, true));
+    CHECK(checked(b) && latched(b));
+
+    // Not toggles, and entities that are gone.
+    const auto plain = registry.create();
+    CHECK(!UIInput::ActivateToggle(registry, plain));
+    CHECK(!UIInput::SetToggleChecked(registry, plain, true, true));
+    CHECK(!UIInput::ActivateToggle(registry, entt::null));
+    const auto gone = registry.create();
+    registry.destroy(gone);
+    CHECK(!UIInput::SetToggleChecked(registry, gone, true, true));
+}
+
+static void testSettingASliderFromTheRegistrySideClampsSnapsAndLatches() {
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(0.0f), 0.5f);
+    auto& slider = registry.get<UISliderComponent>(entity);
+    slider.minValue = 0.0f;
+    slider.maxValue = 10.0f;
+    slider.step = 2.0f;
+    slider.value = 4.0f;
+
+    CHECK(UIInput::SetSliderValue(registry, entity, 7.1f, true));
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 8.0f);
+    CHECK(registry.get<UISliderComponent>(entity).changedPending);
+    UIInput::BeginTickClicks(registry);
+
+    CHECK_MSG(!UIInput::SetSliderValue(registry, entity, 8.4f, true), "a value that snaps to where it is is no change");
+    CHECK(!registry.get<UISliderComponent>(entity).changedPending);
+
+    CHECK(UIInput::SetSliderValue(registry, entity, 99.0f, false));
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 10.0f);
+    CHECK_MSG(!registry.get<UISliderComponent>(entity).changedPending, "no news for a write that did not ask for it");
+    CHECK(UIInput::SetSliderValue(registry, entity, -4.0f, false));
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.0f);
+    CHECK(UIInput::SetSliderValue(registry, entity, std::numeric_limits<float>::quiet_NaN(), false) == false);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 0.0f);
+
+    // Works on a disabled slider; not a slider is nothing.
+    registry.get<UISliderComponent>(entity).enabled = false;
+    CHECK(UIInput::SetSliderValue(registry, entity, 6.0f, true));
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 6.0f);
+    const auto plain = registry.create();
+    CHECK(!UIInput::SetSliderValue(registry, plain, 6.0f, true));
+    CHECK(!UIInput::SetSliderValue(registry, entt::null, 6.0f, true));
+}
+
+static void testAValueOutsideItsRangeIsHeldUntilSomethingMovesIt() {
+    // An authored value that is out of range is not silently rewritten by a frame that did nothing to it.
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 3.0f);
+    frameAt(registry, glm::vec2(350.0f, 58.0f), false, false);
+    frameAt(registry, glm::vec2(900.0f, 900.0f), true, false);
+    frameAt(registry, glm::vec2(900.0f, 900.0f), false, true);
+    CHECK_NEAR(registry.get<UISliderComponent>(entity).value, 3.0f);
+    CHECK(!registry.get<UISliderComponent>(entity).changedPending);
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -1567,7 +2076,22 @@ static void runTests() {
     testAPressThatEndsBeforeTheNextTickIsStillTheUis();
     testAPressTheUiTookWhileNoTickIsComingForIsDropped();
     testATickWithNoPressPendingLeavesTheViewportAlone();
+
+    // S14, stage 2: toggles and sliders.
+    testAClickOnAToggleFlipsItAndHoldsTheChangeForOneTick();
+    testAToggleOnlyAnswersAClickThatBeganAndEndedOnIt();
+    testARadioGroupKeepsOneCheckedAndTellsBothThatChanged();
+    testASliderFollowsADragThatLeavesItAndEndsWhenThePointerComesUp();
+    testASliderThatCannotBeUsedIsNotMoved();
+    testAStepAndAnAuthoredRangeAreHonouredByThePointer();
+    testAButtonAToggleAndASliderThatOverlapHaveOneTopmost();
+    testOfTwoToggleInOnePlaceTheOneDrawnLastAnswersAndOnlyThatOne();
+    testAPressOnAToggleOrASliderIsTheUisAndADragThatLeftTheSliderStaysSo();
+    testToggleAndSliderMakeARegistryNeedTheOwnerPass();
+    testActivatingAToggleFromTheRegistrySideFollowsTheSameRules();
+    testSettingASliderFromTheRegistrySideClampsSnapsAndLatches();
+    testAValueOutsideItsRangeIsHeldUntilSomethingMovesIt();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 182)
+TEST_MAIN("test_uiinput", 343)

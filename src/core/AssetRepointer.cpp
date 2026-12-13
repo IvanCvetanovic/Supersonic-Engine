@@ -70,6 +70,25 @@ RepointResult RepointAssets(entt::registry& registry, MaterialLibrary* materials
             }
         }
 
+        // The pictures of a button's skin, a toggle and a slider (S14): every one an asset path, so every one follows a rename.
+        for (auto entity : registry.view<UIButtonComponent>()) {
+            UIStateSkin& skin = registry.get<UIButtonComponent>(entity).skin;
+            for (std::string* path : {&skin.normal, &skin.hover, &skin.pressed, &skin.disabled, &skin.focused}) {
+                if (repoint(*path, move)) ++result.componentFields;
+            }
+        }
+        for (auto entity : registry.view<UIToggleComponent>()) {
+            auto& toggle = registry.get<UIToggleComponent>(entity);
+            if (repoint(toggle.onImage, move)) ++result.componentFields;
+            if (repoint(toggle.offImage, move)) ++result.componentFields;
+        }
+        for (auto entity : registry.view<UISliderComponent>()) {
+            auto& slider = registry.get<UISliderComponent>(entity);
+            if (repoint(slider.trackImage, move)) ++result.componentFields;
+            if (repoint(slider.fillImage, move)) ++result.componentFields;
+            if (repoint(slider.handleImage, move)) ++result.componentFields;
+        }
+
         // Not a component, so it is missed by any sweep over the registry's
         // views - and it is the one asset path whose staleness is visible over
         // the entire scene rather than on one object.

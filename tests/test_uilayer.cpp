@@ -1656,6 +1656,550 @@ static void testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhe
     ImGui::EndFrame();
 }
 
+// ---- S14, stage 2: toggles, sliders and skinned buttons are drawn -------------------------------------------------------------------------------------------
+
+namespace {
+
+// Colours no other test and nothing ImGui draws for itself uses: a vertex of one of them is a vertex of that part.
+constexpr ImU32 kBoxFill = IM_COL32(201, 11, 31, 255);
+constexpr ImU32 kBoxHover = IM_COL32(202, 12, 32, 255);
+constexpr ImU32 kBoxPress = IM_COL32(203, 13, 33, 255);
+constexpr ImU32 kMarkColour = IM_COL32(204, 14, 34, 255);
+constexpr ImU32 kLabelColour = IM_COL32(205, 15, 35, 255);
+constexpr ImU32 kTrackColour = IM_COL32(206, 16, 36, 255);
+constexpr ImU32 kFillColour = IM_COL32(207, 17, 37, 255);
+constexpr ImU32 kHandleColour = IM_COL32(208, 18, 38, 255);
+constexpr ImU32 kHandleHoverColour = IM_COL32(209, 19, 39, 255);
+constexpr ImU32 kFaceColour = IM_COL32(210, 20, 40, 255);
+
+// The colour a vertex gets when its alpha is scaled by 0.45, which is how a disabled part of a widget is dimmed.
+constexpr ImU32 dimmed(int r, int g, int b) { return IM_COL32(r, g, b, 115); }
+
+// One frame of the registry with the pointer where the test says; then the extent of every vertex of one colour.
+void renderWithPointer(entt::registry& registry, const UICanvas::UIPointer& pointer) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+}
+
+Extent extentOfColour(ImU32 colour) {
+    Extent out;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (const ImDrawCmd& cmd : commands->CmdBuffer) {
+            if (cmd.UserCallback != nullptr) continue;
+            for (unsigned int e = 0; e < cmd.ElemCount; ++e) {
+                const ImDrawIdx index = commands->IdxBuffer[static_cast<int>(cmd.IdxOffset + e)];
+                const ImDrawVert& vertex = commands->VtxBuffer[static_cast<int>(cmd.VtxOffset) + index];
+                if (vertex.col != colour) continue;
+                out.minX = std::min(out.minX, vertex.pos.x);
+                out.minY = std::min(out.minY, vertex.pos.y);
+                out.maxX = std::max(out.maxX, vertex.pos.x);
+                out.maxY = std::max(out.maxY, vertex.pos.y);
+                ++out.vertices;
+            }
+        }
+    }
+    return out;
+}
+
+UICanvas::UIPointer pointerAtPoint(float x, float y, bool down = false) {
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(x, y);
+    pointer.down = down;
+    return pointer;
+}
+
+const UICanvas::UIPointer kAway = pointerAtPoint(-4000.0f, -4000.0f);
+
+bool within(const Extent& extent, float minX, float minY, float maxX, float maxY, float tolerance = 1.5f) {
+    return extent.vertices > 0 && extent.minX >= minX - tolerance && extent.minY >= minY - tolerance && extent.maxX <= maxX + tolerance &&
+           extent.maxY <= maxY + tolerance;
+}
+
+bool is(const Extent& extent, float minX, float minY, float maxX, float maxY, float tolerance = 1.5f) {
+    return extent.vertices > 0 && std::fabs(extent.minX - minX) <= tolerance && std::fabs(extent.minY - minY) <= tolerance &&
+           std::fabs(extent.maxX - maxX) <= tolerance && std::fabs(extent.maxY - maxY) <= tolerance;
+}
+
+std::string show(const Extent& extent) {
+    return "(" + std::to_string(extent.minX) + "," + std::to_string(extent.minY) + ")-(" + std::to_string(extent.maxX) + "," + std::to_string(extent.maxY) +
+           ") of " + std::to_string(extent.vertices) + " vertices";
+}
+
+entt::entity makeToggle(entt::registry& registry, int group, bool checked) {
+    const auto entity = registry.create();
+    auto& toggle = registry.emplace<UIToggleComponent>(entity);
+    toggle.label = "Sound";
+    toggle.anchor = UIAnchor::TopLeft;
+    toggle.offset = glm::vec2(40.0f, 40.0f);
+    toggle.size = glm::vec2(300.0f, 48.0f);
+    toggle.fontSize = 24.0f;
+    toggle.group = group;
+    toggle.checked = checked;
+    toggle.boxColor = toVec4(kBoxFill);
+    toggle.hoverColor = toVec4(kBoxHover);
+    toggle.pressColor = toVec4(kBoxPress);
+    toggle.checkColor = toVec4(kMarkColour);
+    toggle.textColor = toVec4(kLabelColour);
+    return entity;
+}
+
+entt::entity makeSlider(entt::registry& registry, bool horizontal, float value) {
+    const auto entity = registry.create();
+    auto& slider = registry.emplace<UISliderComponent>(entity);
+    slider.anchor = UIAnchor::TopLeft;
+    slider.offset = glm::vec2(40.0f, 40.0f);
+    slider.size = horizontal ? glm::vec2(360.0f, 36.0f) : glm::vec2(36.0f, 360.0f);
+    slider.horizontal = horizontal;
+    slider.value = value;
+    slider.trackColor = toVec4(kTrackColour);
+    slider.fillColor = toVec4(kFillColour);
+    slider.handleColor = toVec4(kHandleColour);
+    slider.handleHoverColor = toVec4(kHandleHoverColour);
+    return entity;
+}
+
+entt::entity makeSkinnedButton(entt::registry& registry) {
+    const auto entity = registry.create();
+    auto& button = registry.emplace<UIButtonComponent>(entity);
+    button.label = "Go";
+    button.anchor = UIAnchor::TopLeft;
+    button.offset = glm::vec2(100.0f, 100.0f);
+    button.size = glm::vec2(200.0f, 60.0f);
+    button.cornerRadius = 0.0f;
+    button.color = toVec4(kFaceColour);
+    button.hoverColor = toVec4(kFaceColour);
+    button.pressColor = toVec4(kFaceColour);
+    button.disabledColor = toVec4(kFaceColour);
+    button.textColor = toVec4(kLabelColour);
+    button.skin.normal = "assets/ui/normal.png";
+    button.skin.hover = "assets/ui/hover.png";
+    button.skin.pressed = "assets/ui/pressed.png";
+    button.skin.disabled = "assets/ui/disabled.png";
+    return entity;
+}
+
+// A fake store: a handle per file name, and a size of 64 square.
+UIImageResolver skinResolver(std::vector<std::string>* asked = nullptr) {
+    return [asked](const std::string& path) {
+        if (asked != nullptr) asked->push_back(path);
+        if (path == "assets/ui/normal.png") return UIImageInfo{0xA1, glm::vec2(64.0f)};
+        if (path == "assets/ui/hover.png") return UIImageInfo{0xA2, glm::vec2(64.0f)};
+        if (path == "assets/ui/pressed.png") return UIImageInfo{0xA3, glm::vec2(64.0f)};
+        if (path == "assets/ui/disabled.png") return UIImageInfo{0xA4, glm::vec2(64.0f)};
+        if (path == "assets/ui/focused.png") return UIImageInfo{0xA5, glm::vec2(64.0f)};
+        if (path == "assets/ui/on.png") return UIImageInfo{0xB1, glm::vec2(32.0f)};
+        if (path == "assets/ui/off.png") return UIImageInfo{0xB2, glm::vec2(32.0f)};
+        if (path == "assets/ui/track.png") return UIImageInfo{0xC1, glm::vec2(64.0f, 16.0f)};
+        if (path == "assets/ui/fill.png") return UIImageInfo{0xC2, glm::vec2(64.0f, 16.0f)};
+        if (path == "assets/ui/handle.png") return UIImageInfo{0xC3, glm::vec2(32.0f)};
+        return UIImageInfo{};   // unreadable
+    };
+}
+
+int quadsOf(ImTextureID id) { return imageDrawnWith(id).quads; }
+
+} // namespace
+
+static void testAToggleDrawsItsBoxItsMarkAndItsLabel() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    makeToggle(registry, 0, false);
+
+    // Unchecked: the box is the square the rectangle's height makes at its left edge, and there is a label to its right, and no mark.
+    renderWithPointer(registry, kAway);
+    const Extent box = extentOfColour(kBoxFill);
+    CHECK_MSG(is(box, 40.0f, 40.0f, 88.0f, 88.0f), "the box is a 48 square at the rectangle's left edge: " + show(box));
+    CHECK_MSG(extentOfColour(kMarkColour).vertices == 0, "an unchecked toggle has no mark");
+    const Extent label = extentOfColour(kLabelColour);
+    CHECK_MSG(label.vertices > 0 && label.minX > 88.0f && label.maxX < 340.0f, "the label sits to the right of the box: " + show(label));
+    CHECK_MSG(label.minY >= 40.0f - 1.0f && label.maxY <= 88.0f + 1.0f, "and on the rectangle's height: " + show(label));
+
+    // Checked: the mark is inside the box.
+    registry.get<UIToggleComponent>(registry.view<UIToggleComponent>().front()).checked = true;
+    renderWithPointer(registry, kAway);
+    const Extent mark = extentOfColour(kMarkColour);
+    CHECK_MSG(within(mark, 40.0f, 40.0f, 88.0f, 88.0f), "the check mark is drawn inside the box: " + show(mark));
+}
+
+static void testAToggleTakesItsBoxColourFromItsState() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeToggle(registry, 0, false);
+    const glm::vec2 over(200.0f, 60.0f);
+
+    renderWithPointer(registry, pointerAtPoint(over.x, over.y));
+    CHECK_MSG(extentOfColour(kBoxHover).vertices > 0 && extentOfColour(kBoxFill).vertices == 0, "under the pointer the box is its hover colour");
+    renderWithPointer(registry, pointerAtPoint(over.x, over.y, true));
+    CHECK_MSG(extentOfColour(kBoxPress).vertices > 0 && extentOfColour(kBoxHover).vertices == 0, "held, its press colour, which beats the hover");
+
+    // Disabled: dimmed, and still drawn.
+    registry.get<UIToggleComponent>(entity).enabled = false;
+    registry.get<UIToggleComponent>(entity).checked = true;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kBoxFill).vertices == 0 && extentOfColour(dimmed(201, 11, 31)).vertices > 0, "a disabled toggle still draws its box, dimmed");
+    CHECK_MSG(extentOfColour(kMarkColour).vertices == 0 && extentOfColour(dimmed(204, 14, 34)).vertices > 0, "and its mark");
+    CHECK_MSG(extentOfColour(kLabelColour).vertices == 0 && extentOfColour(dimmed(205, 15, 35)).vertices > 0, "and its label");
+
+    // Hidden: nothing.
+    registry.get<UIToggleComponent>(entity).enabled = true;
+    registry.get<UIToggleComponent>(entity).visible = false;
+    renderWithPointer(registry, kAway);
+    CHECK(extentOfColour(kBoxFill).vertices == 0 && extentOfColour(kLabelColour).vertices == 0);
+}
+
+static void testARadioIsADiscWithADiscInsideIt() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeToggle(registry, 1, false);
+
+    renderWithPointer(registry, kAway);
+    const Extent disc = extentOfColour(kBoxFill);
+    CHECK_MSG(is(disc, 40.0f, 40.0f, 88.0f, 88.0f, 2.0f), "a radio's box is a circle that fills the same 48 square: " + show(disc));
+    CHECK(extentOfColour(kMarkColour).vertices == 0);
+
+    registry.get<UIToggleComponent>(entity).checked = true;
+    renderWithPointer(registry, kAway);
+    const Extent dot = extentOfColour(kMarkColour);
+    CHECK_MSG(dot.vertices > 0 && std::fabs((dot.minX + dot.maxX) * 0.5f - 64.0f) <= 1.5f && std::fabs((dot.minY + dot.maxY) * 0.5f - 64.0f) <= 1.5f,
+              "the chosen radio has a dot at the middle of its disc: " + show(dot));
+    CHECK_MSG(dot.width() < 36.0f && dot.width() > 12.0f, "smaller than the disc: " + show(dot));
+}
+
+static void testAToggleDrawsItsPictureForTheValueInPlaceOfTheBox() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeToggle(registry, 0, true);
+    auto& toggle = registry.get<UIToggleComponent>(entity);
+    toggle.onImage = "assets/ui/on.png";
+    toggle.offImage = "assets/ui/off.png";
+    registry.ctx().emplace<UIImageResolver>(skinResolver());
+
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xB1)) == 1 && quadsOf(static_cast<ImTextureID>(0xB2)) == 0, "a checked toggle draws its on picture");
+    CHECK_MSG(extentOfColour(kBoxFill).vertices == 0 && extentOfColour(kMarkColour).vertices == 0, "in place of the vector box and mark");
+    const ImageDraw on = imageDrawnWith(static_cast<ImTextureID>(0xB1));
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    for (const ImDrawVert& vertex : on.vertices) {
+        minX = std::min(minX, vertex.pos.x); maxX = std::max(maxX, vertex.pos.x);
+        minY = std::min(minY, vertex.pos.y); maxY = std::max(maxY, vertex.pos.y);
+    }
+    CHECK_MSG(std::fabs(minX - 40.0f) < 0.01f && std::fabs(maxX - 88.0f) < 0.01f && std::fabs(minY - 40.0f) < 0.01f && std::fabs(maxY - 88.0f) < 0.01f,
+              "over the 48 square box");
+    CHECK_MSG(extentOfColour(kLabelColour).vertices > 0, "the label is still drawn");
+
+    toggle.checked = false;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xB2)) == 1 && quadsOf(static_cast<ImTextureID>(0xB1)) == 0, "unchecked, the off picture");
+
+    // A picture that cannot be read draws the vector box (and mark), and an empty path never asks.
+    toggle.checked = true;
+    toggle.onImage = "assets/ui/missing.png";
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kBoxFill).vertices > 0 && extentOfColour(kMarkColour).vertices > 0, "a picture that cannot be read leaves the vector box");
+    toggle.onImage.clear();
+    std::vector<std::string> asked;
+    registry.ctx().insert_or_assign<UIImageResolver>(skinResolver(&asked));
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(asked.empty(), "no path, no ask");
+}
+
+static void testASliderDrawsItsTrackItsFillAndItsHandleWhereTheValueSays() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSlider(registry, true, 0.5f);
+
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(is(extentOfColour(kTrackColour), 40.0f, 50.8f, 400.0f, 65.2f), "the track runs the whole length at 40 percent of the thickness: " + show(extentOfColour(kTrackColour)));
+    CHECK_MSG(is(extentOfColour(kFillColour), 40.0f, 50.8f, 220.0f, 65.2f), "the fill runs to the handle's centre: " + show(extentOfColour(kFillColour)));
+    CHECK_MSG(is(extentOfColour(kHandleColour), 202.0f, 40.0f, 238.0f, 76.0f), "the handle is a 36 square at half the 324 of travel: " + show(extentOfColour(kHandleColour)));
+
+    // Hovered: the handle's hover colour; held and off the bar: still.
+    renderWithPointer(registry, pointerAtPoint(300.0f, 58.0f));
+    CHECK_MSG(extentOfColour(kHandleHoverColour).vertices > 0 && extentOfColour(kHandleColour).vertices == 0, "under the pointer the handle takes its hover colour");
+    renderWithPointer(registry, pointerAtPoint(300.0f, 58.0f, true));
+    renderWithPointer(registry, pointerAtPoint(300.0f, 900.0f, true));
+    CHECK_MSG(extentOfColour(kHandleHoverColour).vertices > 0, "and keeps it while it is dragged, wherever the pointer is");
+    CHECK_MSG(registry.get<UISliderComponent>(entity).dragging, "(it is being dragged)");
+
+    // At the ends of the range, and a value past them.
+    registry.get<UISliderComponent>(entity).dragging = false;
+    registry.get<UISliderComponent>(entity).value = 0.0f;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(is(extentOfColour(kHandleColour), 40.0f, 40.0f, 76.0f, 76.0f), "at the minimum the handle is at the start: " + show(extentOfColour(kHandleColour)));
+    registry.get<UISliderComponent>(entity).value = 1.0f;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(is(extentOfColour(kHandleColour), 364.0f, 40.0f, 400.0f, 76.0f), "at the maximum its far edge is the rectangle's: " + show(extentOfColour(kHandleColour)));
+    registry.get<UISliderComponent>(entity).value = 40.0f;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(is(extentOfColour(kHandleColour), 364.0f, 40.0f, 400.0f, 76.0f), "a value past the maximum draws at the maximum");
+
+    // Disabled: dimmed; hidden: gone.
+    registry.get<UISliderComponent>(entity).value = 0.5f;
+    registry.get<UISliderComponent>(entity).enabled = false;
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kHandleColour).vertices == 0 && extentOfColour(dimmed(208, 18, 38)).vertices > 0, "a disabled slider is drawn dimmed");
+    registry.get<UISliderComponent>(entity).enabled = true;
+    registry.get<UISliderComponent>(entity).visible = false;
+    renderWithPointer(registry, kAway);
+    CHECK(extentOfColour(kTrackColour).vertices == 0 && extentOfColour(kHandleColour).vertices == 0);
+}
+
+static void testAVerticalSliderFillsFromTheBottom() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    makeSlider(registry, false, 0.25f);
+
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(is(extentOfColour(kTrackColour), 50.8f, 40.0f, 65.2f, 400.0f), "the track stands in the middle of the width: " + show(extentOfColour(kTrackColour)));
+    CHECK_MSG(is(extentOfColour(kHandleColour), 40.0f, 283.0f, 76.0f, 319.0f), "a quarter up from the bottom: " + show(extentOfColour(kHandleColour)));
+    CHECK_MSG(is(extentOfColour(kFillColour), 50.8f, 301.0f, 65.2f, 400.0f), "and the fill is below the handle's centre: " + show(extentOfColour(kFillColour)));
+}
+
+static void testASliderDrawsItsPicturesAndCropsTheFill() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSlider(registry, true, 0.5f);
+    auto& slider = registry.get<UISliderComponent>(entity);
+    slider.trackImage = "assets/ui/track.png";
+    slider.fillImage = "assets/ui/fill.png";
+    slider.handleImage = "assets/ui/handle.png";
+    registry.ctx().emplace<UIImageResolver>(skinResolver());
+
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xC1)) == 1 && quadsOf(static_cast<ImTextureID>(0xC2)) == 1 && quadsOf(static_cast<ImTextureID>(0xC3)) == 1,
+              "one picture for each of the three parts");
+    CHECK_MSG(extentOfColour(kTrackColour).vertices == 0 && extentOfColour(kFillColour).vertices == 0 && extentOfColour(kHandleColour).vertices == 0,
+              "in place of the vector ones");
+
+    // The fill is CROPPED to the filled part, not squashed: half the picture's width for a half-full slider (the fill is 180 of the track's 360).
+    const ImageDraw fill = imageDrawnWith(static_cast<ImTextureID>(0xC2));
+    float maxU = 0.0f, minU = 1.0f, maxX = -1e9f;
+    for (const ImDrawVert& vertex : fill.vertices) {
+        maxU = std::max(maxU, vertex.uv.x);
+        minU = std::min(minU, vertex.uv.x);
+        maxX = std::max(maxX, vertex.pos.x);
+    }
+    CHECK_MSG(std::fabs(maxU - 0.5f) < 1e-4f && minU == 0.0f, "the fill shows the first half of its picture (got " + std::to_string(minU) + ".." + std::to_string(maxU) + ")");
+    CHECK_MSG(std::fabs(maxX - 220.0f) < 0.01f, "over the filled part of the track");
+
+    // The handle's picture is over the handle's square.
+    const ImageDraw handle = imageDrawnWith(static_cast<ImTextureID>(0xC3));
+    float handleMin = 1e9f, handleMax = -1e9f;
+    for (const ImDrawVert& vertex : handle.vertices) {
+        handleMin = std::min(handleMin, vertex.pos.x);
+        handleMax = std::max(handleMax, vertex.pos.x);
+    }
+    CHECK_MSG(std::fabs(handleMin - 202.0f) < 0.01f && std::fabs(handleMax - 238.0f) < 0.01f, "the handle's picture is over the handle's square");
+
+    // A vertical slider crops from the bottom.
+    registry.clear();
+    const auto upright = makeSlider(registry, false, 0.25f);
+    registry.get<UISliderComponent>(upright).fillImage = "assets/ui/fill.png";
+    renderWithPointer(registry, kAway);
+    const ImageDraw tall = imageDrawnWith(static_cast<ImTextureID>(0xC2));
+    float minV = 1.0f, maxV = 0.0f;
+    for (const ImDrawVert& vertex : tall.vertices) {
+        minV = std::min(minV, vertex.uv.y);
+        maxV = std::max(maxV, vertex.uv.y);
+    }
+    CHECK_MSG(maxV == 1.0f && minV > 0.0f && minV < 1.0f, "a vertical fill shows the BOTTOM of its picture, as much of it as is filled (got " + std::to_string(minV) + ".." + std::to_string(maxV) + ")");
+    CHECK_MSG(extentOfColour(kTrackColour).vertices > 0, "(the track, with no picture, stays the vector one)");
+
+    // A picture that cannot be read leaves the vector part.
+    registry.get<UISliderComponent>(upright).fillImage = "assets/ui/missing.png";
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kFillColour).vertices > 0, "an unreadable fill picture draws the vector fill");
+}
+
+static void testAButtonWithASkinDrawsThePictureForItsStateAndTheLabelOverIt() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSkinnedButton(registry);
+    registry.ctx().emplace<UIImageResolver>(skinResolver());
+    const auto drawnTexture = [&](const UICanvas::UIPointer& pointer) {
+        renderWithPointer(registry, pointer);
+        for (const ImTextureID id : {ImTextureID(0xA1), ImTextureID(0xA2), ImTextureID(0xA3), ImTextureID(0xA4), ImTextureID(0xA5)}) {
+            if (quadsOf(id) > 0) return static_cast<int>(id);
+        }
+        return 0;
+    };
+    const glm::vec2 over(200.0f, 130.0f);
+
+    CHECK_MSG(drawnTexture(kAway) == 0xA1, "idle, the normal picture");
+    CHECK_MSG(extentOfColour(kFaceColour).vertices == 0, "in place of the colour fill");
+    CHECK_MSG(extentOfColour(kLabelColour).vertices > 0, "and the label is drawn over it");
+    CHECK_MSG(drawnTexture(pointerAtPoint(over.x, over.y)) == 0xA2, "hovered, the hover picture");
+    CHECK_MSG(drawnTexture(pointerAtPoint(over.x, over.y, true)) == 0xA3, "held, the pressed picture, which beats the hover");
+    registry.get<UIButtonComponent>(entity).enabled = false;
+    CHECK_MSG(drawnTexture(kAway) == 0xA4, "disabled, the disabled picture");
+    CHECK_MSG(drawnTexture(pointerAtPoint(over.x, over.y, true)) == 0xA4, "which beats the pressed one");
+    registry.get<UIButtonComponent>(entity).enabled = true;
+
+    // A state with no picture of its own draws the normal one.
+    registry.get<UIButtonComponent>(entity).skin.hover.clear();
+    CHECK_MSG(drawnTexture(pointerAtPoint(over.x, over.y)) == 0xA1, "hovered with no hover picture: the normal one");
+    registry.get<UIButtonComponent>(entity).skin.disabled.clear();
+    registry.get<UIButtonComponent>(entity).enabled = false;
+    CHECK_MSG(drawnTexture(kAway) == 0xA1, "disabled with no disabled picture: the normal one");
+    const ImageDraw dimmedPicture = imageDrawnWith(static_cast<ImTextureID>(0xA1));
+    bool allDim = !dimmedPicture.vertices.empty();
+    for (const ImDrawVert& vertex : dimmedPicture.vertices) allDim = allDim && ((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) < 255;
+    CHECK_MSG(allDim, "and it is dimmed, so a disabled button still reads as one");
+    registry.get<UIButtonComponent>(entity).enabled = true;
+
+    // The picture is over the button's rectangle (100,100)-(300,160).
+    registry.get<UIButtonComponent>(entity).skin.hover = "assets/ui/hover.png";
+    renderWithPointer(registry, kAway);
+    const ImageDraw idle = imageDrawnWith(static_cast<ImTextureID>(0xA1));
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    for (const ImDrawVert& vertex : idle.vertices) {
+        minX = std::min(minX, vertex.pos.x); maxX = std::max(maxX, vertex.pos.x);
+        minY = std::min(minY, vertex.pos.y); maxY = std::max(maxY, vertex.pos.y);
+    }
+    CHECK_MSG(std::fabs(minX - 100.0f) < 0.01f && std::fabs(maxX - 300.0f) < 0.01f && std::fabs(minY - 100.0f) < 0.01f && std::fabs(maxY - 160.0f) < 0.01f, "over the button's rectangle");
+}
+
+static void testASkinIsNineSlicedWhenItHasABorderAndFallsBackToTheColourFill() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSkinnedButton(registry);
+    auto& skin = registry.get<UIButtonComponent>(entity).skin;
+    skin.border = UIImageComponent::Border{16.0f, 16.0f, 16.0f, 16.0f};
+    registry.ctx().emplace<UIImageResolver>(skinResolver());
+
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA1)) == 9, "a skin with a border is cut into nine from the FILE's size (got " + std::to_string(quadsOf(static_cast<ImTextureID>(0xA1))) + ")");
+    CHECK_MSG(hasUv(imageDrawnWith(static_cast<ImTextureID>(0xA1)), 0.25f, 0.25f), "at a quarter of a 64-pixel picture");
+
+    // An authored textureSize wins over the file's.
+    // (40, not 32: a border that took the whole texture, 16 + 16 of 32, is a typo SliceNine refuses and the skin would fall to one quad.)
+    skin.textureSize = glm::vec2(40.0f, 40.0f);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(hasUv(imageDrawnWith(static_cast<ImTextureID>(0xA1)), 0.4f, 0.4f), "an authored size is the override: 16 of 40 is two fifths, not the file's quarter");
+    CHECK_MSG(!hasUv(imageDrawnWith(static_cast<ImTextureID>(0xA1)), 0.25f, 0.25f), "and the file's own size is no longer used");
+
+    // A picture that cannot be read (or has not been read yet) leaves the colour fill, so a button is never invisible while its art loads.
+    skin.textureSize = glm::vec2(0.0f);
+    registry.ctx().insert_or_assign<UIImageResolver>(UIImageResolver([](const std::string&) { return UIImageInfo{}; }));
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(everyImageQuadDrawn() == 0, "nothing is drawn as a picture");
+    CHECK_MSG(extentOfColour(kFaceColour).vertices > 0, "and the colour fill is drawn instead");
+    CHECK_MSG(extentOfColour(kLabelColour).vertices > 0, "with the label");
+
+    // No resolver published at all: the colour fill.
+    registry.ctx().erase<UIImageResolver>();
+    renderWithPointer(registry, kAway);
+    CHECK(extentOfColour(kFaceColour).vertices > 0);
+
+    // No skin at all: the colour fill, as it always was, and the resolver is never asked.
+    std::vector<std::string> asked;
+    registry.ctx().emplace<UIImageResolver>(skinResolver(&asked));
+    registry.get<UIButtonComponent>(entity).skin = UIStateSkin{};
+    renderWithPointer(registry, kAway);
+    CHECK(extentOfColour(kFaceColour).vertices > 0);
+    CHECK_MSG(asked.empty(), "a button with no skin asks the store for nothing");
+}
+
+static void testASkinIsDrawnBetweenTheSamplerSwitchesWhenItsFileAsksForNearest() {
+    HeadlessImGui imgui;
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    platform.DrawCallback_SetSamplerNearest = switchedToNearest;
+    platform.DrawCallback_SetSamplerLinear = switchedToLinear;
+    entt::registry registry;
+    makeSkinnedButton(registry);
+    registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0xA1, glm::vec2(64.0f), true}; });
+    renderWithPointer(registry, kAway);
+    std::string sequence;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        for (const ImDrawCmd& command : data->CmdLists[list]->CmdBuffer) {
+            if (command.UserCallback == switchedToNearest) sequence += 'N';
+            else if (command.UserCallback == switchedToLinear) sequence += 'L';
+            else if (command.UserCallback == nullptr && command.TexRef._TexData == nullptr && command.TexRef._TexID == static_cast<ImTextureID>(0xA1) && command.ElemCount > 0) sequence += 'I';
+        }
+    }
+    CHECK_MSG(sequence == "NIL", "a Nearest skin is drawn between one switch to nearest and one back (got " + sequence + ")");
+    platform.DrawCallback_SetSamplerNearest = nullptr;
+    platform.DrawCallback_SetSamplerLinear = nullptr;
+}
+
+static void testWithinALayerTheWidgetsDrawInTheOrderTheInputRanksThem() {
+    // Panels, buttons, toggles, sliders, fields, text: the rank order of UIInput's hit test, so the one on top of the picture is the one the pointer reaches. Overlapped
+    // on purpose, one of each, and the first vertex of each colour read in draw order.
+    HeadlessImGui imgui;
+    entt::registry registry;
+    constexpr ImU32 kPanelC = IM_COL32(211, 21, 41, 255);
+    constexpr ImU32 kButtonC = IM_COL32(212, 22, 42, 255);
+    constexpr ImU32 kToggleC = IM_COL32(213, 23, 43, 255);
+    constexpr ImU32 kSliderC = IM_COL32(214, 24, 44, 255);
+    constexpr ImU32 kFieldC = IM_COL32(215, 25, 45, 255);
+
+    // Created in the REVERSE of the draw order, so that creation order cannot be what the test sees.
+    const auto field = registry.create();
+    auto& box = registry.emplace<UITextFieldComponent>(field);
+    box.anchor = UIAnchor::TopLeft; box.offset = glm::vec2(40.0f, 40.0f); box.size = glm::vec2(300.0f, 48.0f); box.color = toVec4(kFieldC); box.cornerRadius = 0.0f;
+    const auto slider = registry.create();
+    auto& bar = registry.emplace<UISliderComponent>(slider);
+    bar.anchor = UIAnchor::TopLeft; bar.offset = glm::vec2(40.0f, 40.0f); bar.size = glm::vec2(300.0f, 48.0f); bar.trackColor = toVec4(kSliderC); bar.fillColor = toVec4(kSliderC); bar.handleColor = toVec4(kSliderC);
+    const auto toggle = registry.create();
+    auto& flip = registry.emplace<UIToggleComponent>(toggle);
+    flip.anchor = UIAnchor::TopLeft; flip.offset = glm::vec2(40.0f, 40.0f); flip.size = glm::vec2(300.0f, 48.0f); flip.boxColor = toVec4(kToggleC);
+    const auto button = registry.create();
+    auto& press = registry.emplace<UIButtonComponent>(button);
+    press.label.clear(); press.anchor = UIAnchor::TopLeft; press.offset = glm::vec2(40.0f, 40.0f); press.size = glm::vec2(300.0f, 48.0f); press.color = toVec4(kButtonC); press.cornerRadius = 0.0f;
+    const auto panel = registry.create();
+    auto& plate = registry.emplace<UIPanelComponent>(panel);
+    plate.anchor = UIAnchor::TopLeft; plate.offset = glm::vec2(40.0f, 40.0f); plate.size = glm::vec2(300.0f, 48.0f); plate.color = toVec4(kPanelC); plate.cornerRadius = 0.0f;
+
+    renderWithPointer(registry, kAway);
+    std::vector<ImU32> order;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (int v = 0; v < commands->VtxBuffer.Size; ++v) {
+            const ImU32 colour = commands->VtxBuffer[v].col;
+            if ((colour == kPanelC || colour == kButtonC || colour == kToggleC || colour == kSliderC || colour == kFieldC) &&
+                std::find(order.begin(), order.end(), colour) == order.end()) {
+                order.push_back(colour);
+            }
+        }
+    }
+    const std::vector<ImU32> want{kPanelC, kButtonC, kToggleC, kSliderC, kFieldC};
+    CHECK_MSG(order == want, "the first vertex of each, in draw order, is panel, button, toggle, slider, field (got " + std::to_string(order.size()) + " kinds)");
+}
+
+static void testPrefetchAsksForEverySkinAndWidgetPicture() {
+    entt::registry registry;
+    const auto button = makeSkinnedButton(registry);
+    registry.get<UIButtonComponent>(button).skin.focused = "assets/ui/focused.png";
+    const auto toggle = registry.create();
+    registry.emplace<UIToggleComponent>(toggle).onImage = "assets/ui/on.png";
+    registry.get<UIToggleComponent>(toggle).offImage = "assets/ui/off.png";
+    const auto slider = registry.create();
+    auto& bar = registry.emplace<UISliderComponent>(slider);
+    bar.trackImage = "assets/ui/track.png";
+    bar.fillImage = "assets/ui/fill.png";
+    bar.handleImage = "assets/ui/handle.png";
+    registry.emplace<UIButtonComponent>(registry.create());   // no skin: not asked about
+    registry.emplace<UIToggleComponent>(registry.create());
+    registry.emplace<UISliderComponent>(registry.create());
+
+    std::vector<std::string> asked;
+    registry.ctx().emplace<UIImageResolver>(skinResolver(&asked));
+    UISystem::PrefetchImages(registry);
+    std::sort(asked.begin(), asked.end());
+    const std::vector<std::string> want{"assets/ui/disabled.png", "assets/ui/fill.png",     "assets/ui/focused.png", "assets/ui/handle.png", "assets/ui/hover.png",
+                                        "assets/ui/normal.png",   "assets/ui/off.png",      "assets/ui/on.png",      "assets/ui/pressed.png", "assets/ui/track.png"};
+    CHECK_MSG(asked == want, "one ask for each picture a button, a toggle or a slider names (got " + std::to_string(asked.size()) + ")");
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -1692,7 +2236,19 @@ static void runTests() {
 
     // S14.
     testThePreTickPassLaysOutOnlyWhenSomethingCanOwnThePointerAndHitsWhereTheStackPutIt();
+    testAToggleDrawsItsBoxItsMarkAndItsLabel();
+    testAToggleTakesItsBoxColourFromItsState();
+    testARadioIsADiscWithADiscInsideIt();
+    testAToggleDrawsItsPictureForTheValueInPlaceOfTheBox();
+    testASliderDrawsItsTrackItsFillAndItsHandleWhereTheValueSays();
+    testAVerticalSliderFillsFromTheBottom();
+    testASliderDrawsItsPicturesAndCropsTheFill();
+    testAButtonWithASkinDrawsThePictureForItsStateAndTheLabelOverIt();
+    testASkinIsNineSlicedWhenItHasABorderAndFallsBackToTheColourFill();
+    testASkinIsDrawnBetweenTheSamplerSwitchesWhenItsFileAsksForNearest();
+    testWithinALayerTheWidgetsDrawInTheOrderTheInputRanksThem();
+    testPrefetchAsksForEverySkinAndWidgetPicture();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 125)
+TEST_MAIN("test_uilayer", 193)

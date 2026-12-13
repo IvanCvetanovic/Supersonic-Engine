@@ -2021,6 +2021,22 @@ void SupersonicApp::Run() {
                 if (!image.path.empty()) m_assetWatcher.Watch(image.path);
             }
 
+            // And the pictures of a button's skin, a toggle and a slider (S14), watched for the same reason.
+            for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {
+                for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {
+                    if (!path->empty()) m_assetWatcher.Watch(*path);
+                }
+            }
+            for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {
+                if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);
+                if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);
+            }
+            for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {
+                if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);
+                if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);
+                if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);
+            }
+
             // A hull collider that names its own source. When it names none it is
             // built from the entity's own mesh, which the loop above already
             // watches - so only this case was outside everything.

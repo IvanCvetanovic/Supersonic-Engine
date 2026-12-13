@@ -903,6 +903,22 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         registry.get<UIButtonComponent>(plate).blocksGame = false;
         registry.get<UITextFieldComponent>(plate).blocksGame = false;
         registry.emplace<UIPanelComponent>(plate).blocksGame = true;
+        // S14: a button's skin, a toggle and a slider are authored state too.
+        registry.get<UIButtonComponent>(plate).skin.hover = "assets/ui/btn_hover.png";
+        registry.get<UIButtonComponent>(plate).skin.border = UIImageComponent::Border{3.0f, 3.0f, 3.0f, 3.0f};
+        auto& agree = registry.emplace<UIToggleComponent>(plate);
+        agree.label = "Agree";
+        agree.checked = true;
+        agree.group = 2;
+        agree.onImage = "assets/ui/on.png";
+        agree.blocksGame = false;
+        auto& level = registry.emplace<UISliderComponent>(plate);
+        level.value = 0.8f;
+        level.minValue = -2.0f;
+        level.maxValue = 4.0f;
+        level.step = 0.5f;
+        level.horizontal = false;
+        level.handleImage = "assets/ui/knob.png";
         // And a HUD image by path (the second half of the case: an image used to be written by no codec at all).
         auto& crest = registry.emplace<UIImageComponent>(plate);
         crest.path = "assets/ui/crest.png";
@@ -934,6 +950,21 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
                   when + ": and every face it names");
         CHECK_MSG(!registry.get<UIButtonComponent>(find("Plate")).blocksGame && !registry.get<UITextFieldComponent>(find("Plate")).blocksGame && registry.get<UIPanelComponent>(find("Plate")).blocksGame,
                   when + ": and whether a tap on each is the game's too (S14)");
+        const auto& skinned = registry.get<UIButtonComponent>(find("Plate")).skin;
+        CHECK_MSG(skinned.hover == "assets/ui/btn_hover.png" && skinned.border.left == 3.0f && skinned.normal.empty(), when + ": the button's skin (S14)");
+        const auto* agreed = registry.try_get<UIToggleComponent>(find("Plate"));
+        CHECK_MSG(agreed != nullptr, when + ": the toggle is there (S14)");
+        if (agreed != nullptr) {
+            CHECK_MSG(agreed->label == "Agree" && agreed->checked && agreed->group == 2 && agreed->onImage == "assets/ui/on.png" && !agreed->blocksGame,
+                      when + ": and its label, value, group, picture and blocksGame");
+        }
+        const auto* leveled = registry.try_get<UISliderComponent>(find("Plate"));
+        CHECK_MSG(leveled != nullptr, when + ": the slider is there (S14)");
+        if (leveled != nullptr) {
+            CHECK_MSG(leveled->value == 0.8f && leveled->minValue == -2.0f && leveled->maxValue == 4.0f && leveled->step == 0.5f && !leveled->horizontal &&
+                          leveled->handleImage == "assets/ui/knob.png",
+                      when + ": and its value, range, step, direction and picture");
+        }
         const auto* crest = registry.try_get<UIImageComponent>(find("Plate"));
         CHECK_MSG(crest != nullptr, when + ": the image is there");
         if (crest == nullptr) return;
@@ -1034,4 +1065,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_undo", 317)
+TEST_MAIN("test_undo", 342)
