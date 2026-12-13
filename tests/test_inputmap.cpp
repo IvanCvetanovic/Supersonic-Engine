@@ -2651,18 +2651,21 @@ static void testEveryEditOfTheListsEndsAListenAndMarksTheCopyChanged() {
     // A listen is for a binding and a source that are there.
     const std::size_t sources = panel.Working().actions[0].sources.size();
     const std::size_t actions = panel.Working().actions.size();
+    // (Each request for what is not there comes while an earlier listen is armed, which it ends: a listen for nothing is no listen, and the old one is not left running.)
     panel.Listen(false, 0, static_cast<int>(sources) - 1, SourcePart::Whole);
     CHECK_MSG(panel.Listening(), "the last source is there");
-    panel.CancelListen();
     panel.Listen(false, 0, static_cast<int>(sources), SourcePart::Whole);
     CHECK_MSG(!panel.Listening(), "one past the last source is not");
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.Listening());
     panel.Listen(false, 0, -2, SourcePart::Whole);
     CHECK_MSG(!panel.Listening(), "and -2 is not 'a new source' (that is -1)");
     panel.Listen(false, 0, -1, SourcePart::Whole);
     CHECK_MSG(panel.Listening(), "-1 adds one");
-    panel.CancelListen();
     panel.Listen(false, actions, -1, SourcePart::Whole);
     CHECK_MSG(!panel.Listening(), "a binding one past the last is not there");
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.Listening());
     panel.Listen(true, panel.Working().axes.size(), -1, SourcePart::Positive);
     CHECK_MSG(!panel.Listening(), "nor on an axis");
 

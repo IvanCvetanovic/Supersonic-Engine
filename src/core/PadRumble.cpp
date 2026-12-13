@@ -77,8 +77,7 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
             entry.active = false;
             entry.started = false;
             entry.sent = RumbleCommand{};
-            entry.before = RumbleCommand{};
-            entry.refusals = 0;
+            entry.refusals = 0;   // (`before` needs no reset: it is written whenever a command is reported, and only a reported command can be refused)
             continue;
         }
 
