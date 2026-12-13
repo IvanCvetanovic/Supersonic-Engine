@@ -264,7 +264,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
     /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
     /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0},   // NOT ON THIS BRANCH: another lane's of the wave (audio); a row that changes nothing, so the table has a row for every minor up to 11
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0},   // NOT ON THIS BRANCH: another lane's of the wave (S11's audio, filed by that lane as 14.9 or 14.10; the header's table gives 14.9 to S6's appends and 14.10 to audio, which the merge settles, handoff V12); a row that changes nothing, so the table has a row for every minor up to 11
     /* 14.10 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0},  // NOT ON THIS BRANCH: another lane's of the wave (input appends); the same
     /* 14.11 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 12}, // S14 (provisional): the widgets block, a new block after the character block: opaque and eleven calls
 };

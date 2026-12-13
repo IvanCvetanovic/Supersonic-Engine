@@ -280,6 +280,10 @@
  *                       UI_VALUE_CHANGED event kind. S14's part is written (PROVISIONALLY under this
  *                       number, in the history above) as one block of its own, the widgets block,
  *                       with setImage and the event kind; S12's input appends are not filed here yet.
+ *                       (WAVE 2 DOES NOT FILE BY THIS TABLE, and the rows above and below are the plan's allocation, not a record: the lanes of that wave each took a
+ *                       minor on their own branch without seeing the others, S11's audio block and S12's input appends as 14.9 and 14.10 and S14's widgets block as
+ *                       14.11, so the rows 14.9 and 14.10 of tests/test_scriptabi.cpp's table on THIS branch are placeholders that repeat 14.8's, and the merge renumbers the
+ *                       three; docs/planning/2026-12-13-s14-local-handoff.md, V12, lists every place a minor is written.)
  *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
