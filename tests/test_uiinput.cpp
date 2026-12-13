@@ -1518,6 +1518,30 @@ static void testAPressThatEndsBeforeTheNextTickIsStillTheUis() {
     CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
 }
 
+static void testTheFoldOfAPressLastsTheRestOfTheFramesTicksAndNotTheNextFrame() {
+    // The latch is spent by the first tick that reads it (testAPressThatEndsBeforeTheNextTickIsStillTheUis) but the bit it lowered is the frame's one ViewportInfo: a frame that
+    // runs three ticks hands all three of them "not the game's" for a press the UI took, and the release that ended it is not a tap on the world for the second or the third.
+    // The next frame publishes its own answer and its own pass decides it again.
+    entt::registry registry = registryWithAViewport();
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    gameSees(registry, pointerAt(kOnButton, true, false));   // no tick this frame
+    gameSees(registry, pointerAt(kOnEmptySpace, false, true));
+    CHECK_MSG(gameSees(registry, pointerAt(kOnEmptySpace, false, false)), "the frame the ticks run in is the game's by itself");
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);   // its pre-tick pass: folded
+
+    for (int tick = 1; tick <= 3; ++tick) {
+        UIInput::BeginTickClicks(registry);
+        CHECK_MSG(!registry.ctx().get<ViewportInfo>().pointerOverGame, "tick " + std::to_string(tick) + " of the frame reads the pointer as the UI's");
+    }
+    CHECK(!UIInput::PointerOwner(registry).pressPending);
+
+    // The next frame: BuildUI publishes the viewport again and the pass decides it from the pointer, which is nowhere near the button.
+    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen(), true});
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(registry.ctx().get<ViewportInfo>().pointerOverGame, "and the next frame's tick reads its own answer: the game's");
+}
+
 // The ownership pass tells a press by its OWN memory of the last call (UIPointerOwnership::lastDown), never by the `wasDown` of the pointer it is given: the app's
 // wrapper does not fill it in, and a replay, a pause and a frame that never called the pass would each make it wrong. These hand it a `wasDown` that lies in both
 // directions. (Found by the stage-1 mutation pass: a pass that read the caller's value passed every other case, which all give a consistent one.)
@@ -2573,6 +2597,7 @@ static void runTests() {
     testTheTopmostElementIsReportedAndFollowsTheFrame();
     testTheOwnershipPassFollowsTheScaleSettings();
     testAPressThatEndsBeforeTheNextTickIsStillTheUis();
+    testTheFoldOfAPressLastsTheRestOfTheFramesTicksAndNotTheNextFrame();
     testTheOwnerPassIgnoresTheCallersWasDown();
     testAPressOnTheUiIsForgottenOnceThePointerIsUpAndWasUp();
     testAPressTheUiTookWhileNoTickIsComingForIsDropped();
@@ -2612,4 +2637,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 436)
+TEST_MAIN("test_uiinput", 442)

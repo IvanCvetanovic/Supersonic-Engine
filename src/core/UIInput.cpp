@@ -664,8 +664,10 @@ void BeginTickClicks(entt::registry& registry) {
     }
 
     // A press the UI took (ResolvePointerOwner) that no tick has read yet is read by THIS one: the tick is told the pointer is not the game's, even if the press
-    // and its release both fit between two ticks and the frame's own answer is the game's by now. Once - the ticks after it read what the frame decided - and
-    // through ViewportInfo, which a recording keeps, so a replay's tick has the same bit from the file.
+    // and its release both fit between two ticks and the frame's own answer is the game's by now. The LATCH is spent once, but the bit it lowers is the frame's one
+    // ViewportInfo and nothing puts it back before the next frame's pass publishes its own answer: the rest of THIS frame's ticks read false as well, which is right (the
+    // release that ended the press is the UI's too, and a game must not be handed it as a tap on the world), and the tick after it, in the next frame, reads that frame's
+    // answer. Through ViewportInfo, which a recording keeps for every tick, so a replay's tick has the same bit from the file.
     if (auto* owner = registry.ctx().find<UIPointerOwnership>(); owner != nullptr && owner->pressPending) {
         owner->pressPending = false;
         if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
