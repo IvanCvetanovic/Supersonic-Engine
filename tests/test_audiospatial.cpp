@@ -930,6 +930,24 @@ static void testAnEditToALiveSourcesGroupLoopAndPriorityReachesItsVoice() {
         registry.get<AudioSourceComponent>(source).group = "NoSuchGroup";
         CHECK_MSG(hear(registry, engine, &pumped, 300).playing, "a name that is no group is Sfx, as for a voice that is started");
     }
+    // (a2) The name that is no group is the SAME Sfx for a live voice as for a new one, to the gain: with Sfx at half, the voice
+    // stays at half after every Update has re-read the name, where a fall to Master would bring it back to full.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        engine.SetGroupGain(AudioGroups::Sfx, 0.5f);
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity source = addSource(registry, "generated:saw", true, glm::vec3(1.0f, 0.0f, 0.0f));
+        registry.get<AudioSourceComponent>(source).volume = 0.9f;
+        registry.get<AudioSourceComponent>(source).group = "NoSuchGroup";
+        size_t pumped = 0;
+        const Heard started = hear(registry, engine, &pumped);
+        const Heard later = hear(registry, engine, &pumped, 300);
+        CHECK_MSG(std::abs(started.volume - 0.45f) < 1e-4f && std::abs(later.volume - 0.45f) < 1e-4f,
+                  "a name that is no group is Sfx at its half gain, as started and 300 frames and an Update later: " + std::to_string(started.volume) + " then " +
+                      std::to_string(later.volume));
+    }
     // (b) Priority: what the cap ranks the voice by. A one-shot raised to 220 is not taken by a newcomer of 150; the control,
     // not raised, is.
     {
@@ -980,6 +998,115 @@ static void testAnEditToALiveSourcesGroupLoopAndPriorityReachesItsVoice() {
         CHECK_MSG(registry.get<AudioSourceComponent>(source).voice == AudioEngine::kInvalidVoice &&
                       !registry.get<AudioSourceComponent>(source).finishedFile.empty(),
                   "and the source has played through: it does not start again by itself");
+    }
+}
+
+// The climb up a source's ancestors is bounded (the cost of a hierarchy no scene is built with, and what a cycle falls back on), and is
+// the same chain the transform pass composes: a deep chain is composed from the nearest 256 entities, a cycle stops where it closes.
+static void testTheClimbToASourcesAncestorsIsBounded() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    entt::registry registry;
+    addListener(registry, glm::vec3(0.0f));
+    // 300 entities in a line, each one unit along x from its parent: the source is the last.
+    entt::entity parent = entt::null;
+    entt::entity last = entt::null;
+    for (int i = 0; i < 300; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        registry.emplace<HierarchyComponent>(entity).parent = parent;
+        parent = entity;
+        last = entity;
+    }
+    auto& source = registry.emplace<AudioSourceComponent>(last);
+    source.soundFile = "generated:saw";
+    source.loop = true;
+    source.isPlaying = true;
+    source.spatialBlend = 0.0f;   // not heard by distance: the pose is read from the listener test below
+    // The pose AudioSystem reads for the source is not exposed; the listener's is, and goes through the same function.
+    auto& listener = registry.emplace<AudioListenerComponent>(last);
+    listener.isPrimary = true;
+    const AudioListenerPose pose = AudioSystem::FindListener(registry);
+    CHECK_MSG(pose.position.x == 256.0f, "composed from the nearest 256 entities of a 300-deep chain, not all 300 and not just one: x " + std::to_string(pose.position.x));
+
+    // A cycle (a is b's parent and b is a's) stops where it closes: two transforms, not 256 of them.
+    entt::registry loop;
+    const entt::entity a = loop.create();
+    const entt::entity b = loop.create();
+    loop.emplace<TransformComponent>(a).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    loop.emplace<TransformComponent>(b).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    loop.emplace<HierarchyComponent>(a).parent = b;
+    loop.emplace<HierarchyComponent>(b).parent = a;
+    loop.emplace<AudioListenerComponent>(a).isPrimary = true;
+    CHECK_MSG(AudioSystem::FindListener(loop).position.x == 11.0f, "a cycle is composed once round: x " + std::to_string(AudioSystem::FindListener(loop).position.x));
+}
+
+// A pose is composed the way the transform pass composes it, parent first, and an entity that holds only a resolved matrix keeps it.
+static void testAPoseIsComposedParentFirstAndAMatrixOnlyEntityKeepsItsMatrix() {
+    // A parent at (10, 0, 0) turned a quarter about +Y has its +x axis along -z: a child 3 along x of it is at (10, 0, -3). Composed
+    // the other way round it would be at (13, 0, 0), which is the turn applied to nothing.
+    entt::registry registry;
+    const entt::entity parent = registry.create();
+    registry.emplace<TransformComponent>(parent).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    registry.get<TransformComponent>(parent).rotation = glm::vec3(0.0f, 1.57079632679f, 0.0f);
+    const entt::entity child = registry.create();
+    registry.emplace<TransformComponent>(child).position = glm::vec3(3.0f, 0.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+    registry.emplace<AudioListenerComponent>(child).isPrimary = true;
+    const glm::vec3 position = AudioSystem::FindListener(registry).position;
+    CHECK_MSG(std::abs(position.x - 10.0f) < 1e-4f && std::abs(position.y) < 1e-4f && std::abs(position.z + 3.0f) < 1e-4f,
+              "the child of a turned parent is at (10, 0, -3): " + std::to_string(position.x) + ", " + std::to_string(position.y) + ", " + std::to_string(position.z));
+    // And it is where the transform pass puts it a moment later.
+    TransformSystem::UpdateWorldTransforms(registry);
+    const glm::vec3 resolved = glm::vec3(TransformSystem::GetWorldMatrix(registry, child)[3]);
+    CHECK_MSG(glm::length(resolved - position) < 1e-4f, "the pose is what the pass resolves: " + std::to_string(resolved.x) + ", " + std::to_string(resolved.z));
+
+    // An entity with a resolved matrix and no transform of its own (made by something that places entities by matrix) is where
+    // that matrix says, not at the origin.
+    entt::registry matrixOnly;
+    const entt::entity placed = matrixOnly.create();
+    matrixOnly.emplace<WorldTransformComponent>(placed).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f));
+    matrixOnly.emplace<AudioListenerComponent>(placed).isPrimary = true;
+    CHECK_MSG(AudioSystem::FindListener(matrixOnly).position.x == 5.0f, "an entity with only a resolved matrix is heard from it: x " + std::to_string(AudioSystem::FindListener(matrixOnly).position.x));
+}
+
+// The climb stops where the transform pass stops it: at a parent that is null, is not an entity any more or has no transform of its own.
+// What is above that parent is not composed (the pass does the same), and the pose is what the pass resolves a moment later.
+static void testAPoseStopsWhereTheTransformPassStops() {
+    const auto listenerAt = [](entt::registry& registry, entt::entity parent, glm::vec3 position) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = position;
+        registry.emplace<HierarchyComponent>(entity).parent = parent;
+        registry.emplace<AudioListenerComponent>(entity).isPrimary = true;
+        return entity;
+    };
+    const auto check = [](entt::registry& registry, entt::entity entity, float x, const char* what) {
+        const float now = AudioSystem::FindListener(registry).position.x;
+        TransformSystem::UpdateWorldTransforms(registry);
+        const float resolved = TransformSystem::GetWorldMatrix(registry, entity)[3][0];
+        CHECK_MSG(now == x && resolved == x, std::string(what) + ": heard at x " + std::to_string(now) + ", resolved at " + std::to_string(resolved) + ", wanted " + std::to_string(x));
+    };
+    {   // a hierarchy component whose parent is null: a root that carries the component
+        entt::registry registry;
+        const entt::entity entity = listenerAt(registry, entt::null, glm::vec3(4.0f, 0.0f, 0.0f));
+        check(registry, entity, 4.0f, "a null parent");
+    }
+    {   // a parent that has been destroyed: its handle is not valid
+        entt::registry registry;
+        const entt::entity gone = registry.create();
+        registry.emplace<TransformComponent>(gone).position = glm::vec3(100.0f, 0.0f, 0.0f);
+        const entt::entity entity = listenerAt(registry, gone, glm::vec3(4.0f, 0.0f, 0.0f));
+        registry.destroy(gone);
+        check(registry, entity, 4.0f, "a parent that is gone");
+    }
+    {   // a parent that only groups (no transform): the climb stops at it, and what is above it is not part of the pose
+        entt::registry registry;
+        const entt::entity top = registry.create();
+        registry.emplace<TransformComponent>(top).position = glm::vec3(100.0f, 0.0f, 0.0f);
+        const entt::entity group = registry.create();
+        registry.emplace<HierarchyComponent>(group).parent = top;
+        const entt::entity entity = listenerAt(registry, group, glm::vec3(4.0f, 0.0f, 0.0f));
+        check(registry, entity, 4.0f, "a parent with no transform");
     }
 }
 
@@ -1523,6 +1650,9 @@ static void runTests() {
     testParentedSourceUsesItsWorldPosition();
     testASourceMovedAfterTheTransformPassIsHeardWhereItIsNow();
     testAnEditToALiveSourcesGroupLoopAndPriorityReachesItsVoice();
+    testTheClimbToASourcesAncestorsIsBounded();
+    testAPoseIsComposedParentFirstAndAMatrixOnlyEntityKeepsItsMatrix();
+    testAPoseStopsWhereTheTransformPassStops();
     testPosesFallBackToTheLocalTransformAndAreNormalised();
     testSpatialBlendZeroIsUnattenuatedAndCentred();
     testAttenuationIsContinuousAtMaxDistance();
@@ -1542,4 +1672,4 @@ static void runTests() {
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }
 
-TEST_MAIN("test_audiospatial", 282)
+TEST_MAIN("test_audiospatial", 291)

@@ -731,6 +731,80 @@ static void testALiveVoiceTakesANewGroupLoopAndPriorityFromTheEngine() {
     }
 }
 
+// What the engine remembers a voice was started with is what it compares an edit against, so a first edit that names the value the
+// voice already has must not be taken for "unchanged" when the voice was started with another (found by the review pass's mutants:
+// a record that said a loop was a one-shot, a priority of 100 was 128, a group was Sfx, passed every case above).
+static void testAnEditIsComparedWithWhatTheVoiceWasStartedWith() {
+    {   // a loop, turned off by one call: it was started as a loop, and the engine must know
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        AudioPlayParams params;
+        params.loop = true;
+        const auto voice = engine.Play("generated:tone", params);
+        engine.PumpHeadless(250);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a loop has been round the clip");
+        engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 128);
+        engine.PumpHeadless(100);
+        CHECK_MSG(!engine.IsVoicePlaying(voice), "one call turning Looping off ends it at the end of the clip");
+    }
+    {   // a priority of 100 edited to 128 is a change, and the cap ranks by it: a newcomer of 120 must now be refused
+        const auto newcomerStarts = [](bool edit) {
+            AudioEngine engine(headlessEngine(8000));
+            engine.AddClip("generated:tone", toneClip(4000));
+            engine.SetMaxVoices(1);
+            AudioPlayParams low;
+            low.priority = 100;
+            const auto old = engine.Play("generated:tone", low);
+            engine.PumpHeadless(10);
+            if (edit) engine.SetVoiceMode(old, false, AudioGroups::Sfx, 128);
+            AudioPlayParams newcomer;
+            newcomer.priority = 120;
+            return engine.Play("generated:tone", newcomer) != AudioEngine::kInvalidVoice;
+        };
+        CHECK_MSG(newcomerStarts(false), "control: a priority-120 newcomer takes the place of a priority-100 voice");
+        CHECK_MSG(!newcomerStarts(true), "after the voice is edited to 128 (the engine's default, which it must not assume the voice has) it is refused");
+    }
+    {   // and a priority edited up and back down: the second edit is a change from the first
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(4000));
+        engine.SetMaxVoices(1);
+        AudioPlayParams low;
+        low.priority = 100;
+        const auto old = engine.Play("generated:tone", low);
+        engine.PumpHeadless(10);
+        engine.SetVoiceMode(old, false, AudioGroups::Sfx, 220);
+        engine.SetVoiceMode(old, false, AudioGroups::Sfx, 100);
+        AudioPlayParams newcomer;
+        newcomer.priority = 150;
+        CHECK_MSG(engine.Play("generated:tone", newcomer) != AudioEngine::kInvalidVoice, "raised to 220 and put back to 100, the voice is taken from by a newcomer of 150");
+    }
+    {   // a voice started in a muted group, moved to Sfx by one call: audible once the crossfade is over
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        engine.SetGroupGain(AudioGroups::Music, 0.0f);
+        AudioPlayParams params;
+        params.loop = true;
+        params.group = AudioGroups::Music;
+        const auto voice = engine.Play("generated:tone", params);
+        CHECK_MSG(heard(engine, 300) == 0.0, "a loop started in a muted group is silent");
+        engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 128);
+        heard(engine, 200);
+        CHECK_MSG(heard(engine, 100) > 0.0, "and is heard once one call moves it to Sfx: the engine knew it was in Music, not in the default");
+    }
+    {   // a group that is not one of the sixteen, at Play, is Sfx, and a call naming Sfx is then no change at all
+        AudioEngine engine(headlessEngine(8000));
+        engine.AddClip("generated:tone", toneClip(100));
+        engine.SetGroupGain(AudioGroups::Music, 0.0f);
+        AudioPlayParams params;
+        params.loop = true;
+        params.group = 99;
+        const auto voice = engine.Play("generated:tone", params);
+        CHECK_MSG(heard(engine, 300) > 0.0, "a group that does not exist at Play is heard (Sfx)");
+        engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 128);
+        CHECK_MSG(heard(engine, 300) > 0.0, "and naming Sfx changes nothing");
+    }
+}
+
 static void testAClipWithNoBitDepthIsRefusedRatherThanSilent() {
     // It used to be accepted, cached, and then silent: the backend computes its
     // block alignment as channels * (bitsPerSample / 8), gets zero, and
@@ -2330,6 +2404,7 @@ static void runTests() {
     testUnloadingAClipEndsTheFadeOfAVoiceTheCapTook();
     testAClipUnderAFadingVoiceIsNotReplaced();
     testALiveVoiceTakesANewGroupLoopAndPriorityFromTheEngine();
+    testAnEditIsComparedWithWhatTheVoiceWasStartedWith();
     testAVoiceIsFoundByWhatItPlaysNotByWhatItsSourceNamesNow();
     testALoopingSourceFollowsAChangedSoundFile();
 
@@ -2458,6 +2533,10 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
 // before the MP3 group and 207 in it. The 291 was the 269 plus the 22 of the clip-lifetime cases, and the suite printed
 // 318 then, so a case that stopped running would have been seen only past 27 checks.
 //
+// Raised from 355 to 367 with the case that holds an edit to what the voice was STARTED with (the engine's record of a voice:
+// a loop started by its parameters turned off by one edit, a priority raised and put back, a voice started in a muted group
+// moved out of it, a group that does not exist taken for Sfx): 12 checks, 160 before the MP3 group and 207 in it.
+//
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
 // runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
@@ -2484,5 +2563,5 @@ int main(int argc, char** argv) {
     const int before = ::test::g_checks;
     runMp3Tests();
     std::printf("  %d checks before the MP3 group, %d in it\n", before, ::test::g_checks - before);
-    return ::test::summary("test_audio", 355);
+    return ::test::summary("test_audio", 367);
 }
