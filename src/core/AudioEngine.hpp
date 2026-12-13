@@ -194,6 +194,47 @@ public:
     void SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority);
     bool IsVoicePlaying(VoiceId voice) const;
 
+    // THE TRANSPORT OF A VOICE (S11): what a game does to a sound after it has started. Each is AudioMixer's call of the same
+    // name (see "TRANSPORT" there for what every one means to the sample), and each is nothing for a voice the engine does not
+    // hold (stopped, reaped, finished, taken by the cap) and for an engine with no device.
+    void PauseVoice(VoiceId voice);
+    void ResumeVoice(VoiceId voice);
+    bool IsVoicePaused(VoiceId voice) const;
+    // Jumps to `seconds` of the CLIP. False for a NaN, a voice that has finished and a voice the engine does not hold.
+    bool SeekVoice(VoiceId voice, double seconds);
+    // The loop flag of a live voice (and what the engine believes the voice was last told, so that a component source's own
+    // SetVoiceMode, which AudioSystem makes every frame, is compared with it and wins on the next frame: a source's component is its
+    // authority, a voice a game started itself has none).
+    void SetVoiceLoop(VoiceId voice, bool loop);
+    void SetVoiceLoopPoints(VoiceId voice, double startSeconds, double endSeconds);
+    void FadeVoice(VoiceId voice, float volume, float seconds, FadeShape shape = FadeShape::Linear);
+    void StopVoiceWithFade(VoiceId voice, float seconds);
+    // Seconds of the clip, -1 for a voice the engine does not hold.
+    double VoicePositionSeconds(VoiceId voice) const;
+    double VoiceDurationSeconds(VoiceId voice) const;
+    // Moves the voices' events (Finished, Looped, FadeDone), oldest first, onto the end of `out`; returns how many. The queue
+    // is bounded (AudioVoiceLimits::kEventQueue) and counts what it dropped in GetStats().eventsDropped. A device's thread decides
+    // when a block is rendered, so WHEN an event is here is a fact about the machine: the simulation never reads this (the AudioLedger
+    // answers it deterministically).
+    size_t PollEvents(std::vector<AudioEvent>& out);
+
+    // GROUP PAUSE. A paused group's voices fade to silence over `fadeSeconds` (a NaN is 20 ms, zero or less is a step) and then FREEZE;
+    // Master's pause pauses everything. Resuming ramps back in from where each stopped.
+    void SetGroupPaused(uint8_t group, bool paused, float fadeSeconds = 0.02f);
+    // Whether the group is paused NOW, whether by SetGroupPaused or by following the simulation (below).
+    bool IsGroupPaused(uint8_t group) const;
+    // A group's gain over a time: SetGroupGain's ramp, `seconds` long instead of 128 frames (zero, negative and NaN are the usual 128).
+    void SetGroupGain(uint8_t group, float gain, float seconds);
+
+    // THE SIMULATION'S PAUSE. The app calls this every frame with whether the simulation is stopped (the editor's Pause or Edit; a packaged
+    // game is always playing). Every group that FOLLOWS the simulation is paused while it is, on top of whatever SetGroupPaused asked
+    // (a group is paused when either wants it). Music, Ui and Master do not follow by default (a pause menu has music and clicks);
+    // Sfx, Voice, Ambient and every group a game defines do. A repeated call with the same value does nothing.
+    void SetSimulationPaused(bool paused);
+    bool IsSimulationPaused() const { return m_simulationPaused; }
+    void SetGroupPausesWithSimulation(uint8_t group, bool follows);
+    bool GroupPausesWithSimulation(uint8_t group) const;
+
     // What a voice is actually reading, or empty for one that is not playing.
     //
     // Not the same question as "what does its source name", and the difference
@@ -257,6 +298,13 @@ private:
 
     // The names of slots 6 and up; slots 0 to 5 are AudioGroups' own.
     std::vector<std::string> m_userGroups;
+
+    // THE GROUP PAUSE, as the engine decided it: what SetGroupPaused asked, whether a group follows the simulation, and whether the
+    // simulation is stopped. The mixer is told the OR of them.
+    bool m_groupPaused[AudioGroups::kSlots] = {};
+    bool m_groupFollowsSimulation[AudioGroups::kSlots] = {false, false, true, false, true, true, true, true, true, true, true, true, true, true, true, true};
+    bool m_simulationPaused{false};
+    void applyGroupPause(uint8_t group, float fadeSeconds);
 
     // Builds the device-less mixer of a headless engine. Called first by every backend's constructor.
     void initHeadless(const AudioEngineOptions& options);

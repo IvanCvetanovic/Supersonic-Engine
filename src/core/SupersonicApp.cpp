@@ -1772,6 +1772,12 @@ void SupersonicApp::Run() {
         m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
                              timeControl.DiscardsQueuedInput());
 
+        // THE EDITOR'S PAUSE REACHES THE SOUND (S11): while the simulation is stopped (Edit, Pause) the groups that follow it
+        // (Sfx, Voice, Ambient and a game's own: AudioEngine::SetGroupPausesWithSimulation) are paused, and Music, Ui and Master are not.
+        // A packaged game is always playing, so this never pauses anything there. A frame that steps is paused too: a stepped frame
+        // advances the world, not the sound. Repeating the same value costs nothing.
+        m_audioEngine->SetSimulationPaused(!m_playMode.ShouldSimulate());
+
         if (m_playMode.ShouldSimulate() || stepping) {
         if (!TimeTravelDebugger::IsRewinding()) {
             // THE TICK, as one function (core/SimulationDriver.hpp): the clock and the values taken once a frame, the

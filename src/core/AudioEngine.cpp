@@ -940,6 +940,93 @@ bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
     return m_mixer->IsPlaying(voice);
 }
 
+// ---- THE TRANSPORT (S11) ----
+// The mixer ignores an id it does not hold (stopped, reaped, finished and reaped, taken by the cap), so these are straight calls.
+void AudioEngine::PauseVoice(VoiceId voice) {
+    if (m_available) m_mixer->Pause(voice);
+}
+
+void AudioEngine::ResumeVoice(VoiceId voice) {
+    if (m_available) m_mixer->Resume(voice);
+}
+
+bool AudioEngine::IsVoicePaused(VoiceId voice) const {
+    return m_available && m_mixer->IsPaused(voice);
+}
+
+bool AudioEngine::SeekVoice(VoiceId voice, double seconds) {
+    return m_available && m_mixer->SeekSeconds(voice, seconds);
+}
+
+void AudioEngine::SetVoiceLoop(VoiceId voice, bool loop) {
+    if (!m_available) return;
+    m_mixer->SetLoop(voice, loop);
+    // What the voice was last told, so that SetVoiceMode compares the component's flag with the mixer's.
+    const auto it = m_voicePaths.find(voice);
+    if (it != m_voicePaths.end()) it->second.loop = loop;
+}
+
+void AudioEngine::SetVoiceLoopPoints(VoiceId voice, double startSeconds, double endSeconds) {
+    if (m_available) m_mixer->SetLoopPointsSeconds(voice, startSeconds, endSeconds);
+}
+
+void AudioEngine::FadeVoice(VoiceId voice, float volume, float seconds, FadeShape shape) {
+    if (m_available) m_mixer->FadeTo(voice, volume, seconds, shape);
+}
+
+void AudioEngine::StopVoiceWithFade(VoiceId voice, float seconds) {
+    if (m_available) m_mixer->StopWithFade(voice, seconds);
+}
+
+double AudioEngine::VoicePositionSeconds(VoiceId voice) const {
+    return m_available ? m_mixer->PositionSecondsOf(voice) : -1.0;
+}
+
+double AudioEngine::VoiceDurationSeconds(VoiceId voice) const {
+    return m_available ? m_mixer->DurationSecondsOf(voice) : -1.0;
+}
+
+size_t AudioEngine::PollEvents(std::vector<AudioEvent>& out) {
+    return m_available ? m_mixer->TakeEvents(out) : 0;
+}
+
+void AudioEngine::applyGroupPause(uint8_t group, float fadeSeconds) {
+    if (!m_available || group >= AudioGroups::kSlots) return;
+    m_mixer->SetGroupPaused(group, m_groupPaused[group] || (m_simulationPaused && m_groupFollowsSimulation[group]), fadeSeconds);
+}
+
+void AudioEngine::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
+    if (group >= AudioGroups::kSlots) return;
+    m_groupPaused[group] = paused;
+    applyGroupPause(group, fadeSeconds);
+}
+
+bool AudioEngine::IsGroupPaused(uint8_t group) const {
+    return m_available && m_mixer->IsGroupPaused(group);
+}
+
+void AudioEngine::SetGroupGain(uint8_t group, float gain, float seconds) {
+    if (m_mixer) m_mixer->SetGroupGain(group, gain, seconds);
+}
+
+void AudioEngine::SetSimulationPaused(bool paused) {
+    if (m_simulationPaused == paused) return;
+    m_simulationPaused = paused;
+    for (uint8_t group = 0; group < AudioGroups::kSlots; ++group) {
+        if (m_groupFollowsSimulation[group]) applyGroupPause(group, 0.02f);
+    }
+}
+
+void AudioEngine::SetGroupPausesWithSimulation(uint8_t group, bool follows) {
+    if (group >= AudioGroups::kSlots || m_groupFollowsSimulation[group] == follows) return;
+    m_groupFollowsSimulation[group] = follows;
+    applyGroupPause(group, 0.02f);
+}
+
+bool AudioEngine::GroupPausesWithSimulation(uint8_t group) const {
+    return group < AudioGroups::kSlots && m_groupFollowsSimulation[group];
+}
+
 AudioEngine::VoiceId AudioEngine::Play(const std::string& path, bool loop, float volume, float pitch) {
     AudioPlayParams params;
     params.loop = loop;

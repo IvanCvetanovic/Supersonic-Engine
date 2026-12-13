@@ -7,7 +7,12 @@
 // is exactly as long as the test says and a run is the same on every machine.
 
 #include "TestHarness.hpp"
+#include "core/AudioEngine.hpp"
 #include "core/AudioMixer.hpp"
+#include "core/AudioSystem.hpp"
+#include "core/Components.hpp"
+
+#include <entt/entt.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -1139,6 +1144,213 @@ void testTheTransportCallsOfAnAbsentVoiceAndOfNaNAreNothing() {
     CHECK(closeTo(leftAt(render(mixer, 4, {4}), 0), 0.0f, 1e-9f));
 }
 
+// ---- The engine's calls, on a headless engine ---------------------------------------------------------------------
+
+AudioEngineOptions headlessOptions(uint32_t rate = 48000) {
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = rate;
+    options.autoPump = false;
+    return options;
+}
+
+void testTheEngineForwardsTheTransportOfAVoice() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:saw", sawClip(48000));
+    const AudioEngine::VoiceId voice = engine.Play("generated:saw", false, 1.0f, 1.0f);
+    CHECK(voice != AudioEngine::kInvalidVoice);
+    CHECK_EQ(engine.VoiceDurationSeconds(voice), 1.0);
+    engine.PumpHeadless(100);
+    CHECK_EQ(engine.VoicePositionSeconds(voice), 100.0 / 48000.0);
+
+    engine.PauseVoice(voice);
+    CHECK(engine.IsVoicePaused(voice));
+    engine.PumpHeadless(1000);
+    CHECK_EQ(engine.VoicePositionSeconds(voice), 228.0 / 48000.0);   // 128 frames of ramp, then frozen
+    engine.ResumeVoice(voice);
+    CHECK(!engine.IsVoicePaused(voice));
+
+    CHECK(engine.SeekVoice(voice, 0.5));
+    CHECK_EQ(engine.VoicePositionSeconds(voice), 0.5);
+    CHECK(!engine.SeekVoice(voice, std::numeric_limits<double>::quiet_NaN()));
+
+    // A fade and a stop with a fade, reported through PollEvents in order.
+    std::vector<AudioEvent> events;
+    engine.FadeVoice(voice, 0.5f, 0.001f);   // 48 frames
+    engine.PumpHeadless(100);
+    CHECK_EQ(engine.PollEvents(events), 1u);
+    CHECK(events.size() == 1 && events[0].kind == AudioEventKind::FadeDone && events[0].voice == voice);
+    events.clear();
+    engine.StopVoiceWithFade(voice, 0.001f);
+    engine.PumpHeadless(100);
+    CHECK_EQ(engine.PollEvents(events), 2u);
+    CHECK(events.size() == 2 && events[0].kind == AudioEventKind::FadeDone && events[1].kind == AudioEventKind::Finished);
+    CHECK(!engine.IsVoicePlaying(voice));
+
+    // A voice the engine does not hold is nothing, and says so.
+    engine.PauseVoice(777);
+    engine.ResumeVoice(777);
+    engine.FadeVoice(777, 0.5f, 1.0f);
+    engine.StopVoiceWithFade(777, 1.0f);
+    engine.SetVoiceLoop(777, true);
+    engine.SetVoiceLoopPoints(777, 0.0, 1.0);
+    CHECK(!engine.IsVoicePaused(777));
+    CHECK(!engine.SeekVoice(777, 0.1));
+    CHECK_EQ(engine.VoicePositionSeconds(777), -1.0);
+    CHECK_EQ(engine.VoiceDurationSeconds(777), -1.0);
+    CHECK_EQ(engine.PollEvents(events), 0u);
+}
+
+void testAPlayWithAScheduledStartAndAFadeInReachesTheMixer() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:level", levelClip(16384, 48000));
+    AudioPlayParams params;
+    params.loop = true;
+    params.volume = 0.5f;
+    params.startDelaySeconds = 0.01f;   // 480 frames
+    params.fadeInSeconds = 0.01f;
+    const AudioEngine::VoiceId voice = engine.Play("generated:level", params);
+    CHECK(voice != AudioEngine::kInvalidVoice);
+    std::vector<float> out(2 * 1200);
+    engine.PumpHeadless(1200, out.data());
+    CHECK(silentBetween(out, 0, 480));
+    CHECK(closeTo(leftAt(out, 480 + 240), levelOf(16384) * kCentre * 0.25f));   // half way up a fade to 0.5
+    CHECK(closeTo(leftAt(out, 480 + 480), levelOf(16384) * kCentre * 0.5f, 1e-7f));
+}
+
+void testAVoiceLoopSetThroughTheEngineIsWhatTheEngineBelievesAndAComponentStillWins() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:saw", sawClip(2000));
+    const AudioEngine::VoiceId voice = engine.Play("generated:saw", false, 1.0f, 1.0f);
+    engine.SetVoiceLoop(voice, true);
+    engine.PumpHeadless(5000);
+    CHECK(engine.IsVoicePlaying(voice));   // a loop: five thousand frames of a two thousand frame clip
+    // The engine's record was brought along, so a component that still says "not a loop" is a CHANGE for SetVoiceMode, and ends it.
+    // (Had the record stayed at false, the component's false would have looked like nothing to say and the loop would have lived.)
+    engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 128);
+    engine.PumpHeadless(5000);
+    CHECK(!engine.IsVoicePlaying(voice));
+}
+
+void testLoopPointsThroughTheEngineWrapInsideTheClip() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:saw", sawClip(6000));
+    const AudioEngine::VoiceId voice = engine.Play("generated:saw", true, 1.0f, 1.0f);
+    engine.SetVoiceLoopPoints(voice, 1500.0 / 48000.0, 3000.0 / 48000.0);
+    std::vector<float> out(2 * 4000);
+    engine.PumpHeadless(4000, out.data());
+    CHECK(closeTo(leftAt(out, 3000), sawAt(1500) * kCentre));
+    CHECK(closeTo(leftAt(out, 3999), sawAt(2499) * kCentre));
+}
+
+void testGroupPauseAndTheSimulationsPause() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:saw", sawClip(48000));
+    AudioPlayParams sfx;
+    sfx.loop = true;
+    sfx.group = AudioGroups::Sfx;
+    AudioPlayParams music = sfx;
+    music.group = AudioGroups::Music;
+    AudioPlayParams ui = sfx;
+    ui.group = AudioGroups::Ui;
+    const AudioEngine::VoiceId sfxVoice = engine.Play("generated:saw", sfx);
+    const AudioEngine::VoiceId musicVoice = engine.Play("generated:saw", music);
+    const AudioEngine::VoiceId uiVoice = engine.Play("generated:saw", ui);
+    engine.PumpHeadless(100);
+
+    // Who follows the simulation by default.
+    CHECK(!engine.GroupPausesWithSimulation(AudioGroups::Master));
+    CHECK(!engine.GroupPausesWithSimulation(AudioGroups::Music));
+    CHECK(engine.GroupPausesWithSimulation(AudioGroups::Sfx));
+    CHECK(!engine.GroupPausesWithSimulation(AudioGroups::Ui));
+    CHECK(engine.GroupPausesWithSimulation(AudioGroups::Voice));
+    CHECK(engine.GroupPausesWithSimulation(AudioGroups::Ambient));
+    const uint8_t custom = engine.DefineGroup("Footsteps");
+    CHECK(engine.GroupPausesWithSimulation(custom));
+    CHECK(!engine.GroupPausesWithSimulation(200));
+
+    CHECK(!engine.IsSimulationPaused());
+    engine.SetSimulationPaused(true);
+    CHECK(engine.IsSimulationPaused());
+    CHECK(engine.IsGroupPaused(AudioGroups::Sfx));
+    CHECK(!engine.IsGroupPaused(AudioGroups::Music));
+    CHECK(!engine.IsGroupPaused(AudioGroups::Ui));
+    engine.PumpHeadless(3000);
+    // The default 20 ms ramp is 960 frames; then Sfx stands still and Music and Ui go on.
+    CHECK_EQ(engine.VoicePositionSeconds(sfxVoice), (100.0 + 960.0) / 48000.0);
+    CHECK_EQ(engine.VoicePositionSeconds(musicVoice), 3100.0 / 48000.0);
+    CHECK_EQ(engine.VoicePositionSeconds(uiVoice), 3100.0 / 48000.0);
+
+    // A call that repeats itself is nothing, and an explicit pause outlasts the simulation's.
+    engine.SetSimulationPaused(true);
+    engine.SetGroupPaused(AudioGroups::Music, true, 0.001f);
+    CHECK(engine.IsGroupPaused(AudioGroups::Music));
+    engine.SetSimulationPaused(false);
+    CHECK(!engine.IsGroupPaused(AudioGroups::Sfx));
+    CHECK(engine.IsGroupPaused(AudioGroups::Music));
+    engine.PumpHeadless(3000);
+    CHECK(engine.VoicePositionSeconds(sfxVoice) > 4000.0 / 48000.0);   // it plays again
+    CHECK_EQ(engine.VoicePositionSeconds(musicVoice), (3100.0 + 48.0) / 48000.0);   // and the explicit pause held Music
+    engine.SetGroupPaused(AudioGroups::Music, false);
+    engine.SetSimulationPaused(true);
+    CHECK(!engine.IsGroupPaused(AudioGroups::Music));   // Music does not follow
+
+    // A group made to stop following, and one made to.
+    engine.SetGroupPausesWithSimulation(AudioGroups::Sfx, false);
+    CHECK(!engine.IsGroupPaused(AudioGroups::Sfx));
+    engine.SetGroupPausesWithSimulation(AudioGroups::Music, true);
+    CHECK(engine.IsGroupPaused(AudioGroups::Music));
+    engine.SetGroupPausesWithSimulation(200, true);   // no such slot
+    engine.SetGroupPaused(200, true);
+    CHECK(!engine.IsGroupPaused(200));
+    CHECK(!engine.GroupPausesWithSimulation(200));
+}
+
+void testAGroupsGainOverATimeThroughTheEngine() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:level", levelClip(16384, 48000));
+    engine.Play("generated:level", true, 1.0f, 1.0f);
+    engine.PumpHeadless(10);
+    engine.SetGroupGain(AudioGroups::Sfx, 0.5f, 0.01f);
+    CHECK_EQ(engine.GetGroupGain(AudioGroups::Sfx), 0.5f);
+    std::vector<float> out(2 * 600);
+    engine.PumpHeadless(600, out.data());
+    CHECK(closeTo(leftAt(out, 240), levelOf(16384) * kCentre * 0.75f));
+    CHECK(closeTo(leftAt(out, 480), levelOf(16384) * kCentre * 0.5f));
+}
+
+void testTheSimulationsPauseReachesTheVoicesOfSourcesAndALoopsPositionStandsStill() {
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:saw", sawClip(48000));
+    entt::registry registry;
+    const auto addSource = [&](const char* group) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        auto& source = registry.emplace<AudioSourceComponent>(entity);
+        source.soundFile = "generated:saw";
+        source.loop = true;
+        source.group = group;
+        source.spatialBlend = 0.0f;
+        return entity;
+    };
+    const entt::entity effect = addSource("Sfx");
+    const entt::entity music = addSource("Music");
+    AudioSystem::Update(registry, engine, 0.0f);
+    const uint32_t effectVoice = registry.get<AudioSourceComponent>(effect).voice;
+    const uint32_t musicVoice = registry.get<AudioSourceComponent>(music).voice;
+    CHECK(effectVoice != AudioEngine::kInvalidVoice && musicVoice != AudioEngine::kInvalidVoice);
+    engine.PumpHeadless(480);
+    engine.SetSimulationPaused(true);
+    engine.PumpHeadless(4000);
+    AudioSystem::Update(registry, engine, 0.0f);   // the system's own per-frame calls do not undo it
+    engine.PumpHeadless(4000);
+    CHECK_EQ(engine.VoicePositionSeconds(effectVoice), (480.0 + 960.0) / 48000.0);
+    CHECK_EQ(engine.VoicePositionSeconds(musicVoice), 8480.0 / 48000.0);
+    engine.SetSimulationPaused(false);
+    engine.PumpHeadless(2000);
+    CHECK(engine.VoicePositionSeconds(effectVoice) > 2000.0 / 48000.0 + 1440.0 / 48000.0 - 1e-9);
+}
+
 } // namespace
 
 static void runTests() {
@@ -1185,6 +1397,14 @@ static void runTests() {
     testAGroupThatIsPausedBeforeAnyFrameIsPausedAtOnceAndAGainWithNoTimeIsTheUsualRamp();
     testMastersPauseFreezesEveryVoiceAndAGroupsGainCanFadeOverATime();
     testTheTransportCallsOfAnAbsentVoiceAndOfNaNAreNothing();
+    // The engine's calls
+    testTheEngineForwardsTheTransportOfAVoice();
+    testAPlayWithAScheduledStartAndAFadeInReachesTheMixer();
+    testAVoiceLoopSetThroughTheEngineIsWhatTheEngineBelievesAndAComponentStillWins();
+    testLoopPointsThroughTheEngineWrapInsideTheClip();
+    testGroupPauseAndTheSimulationsPause();
+    testAGroupsGainOverATimeThroughTheEngine();
+    testTheSimulationsPauseReachesTheVoicesOfSourcesAndALoopsPositionStandsStill();
 }
 
-TEST_MAIN("test_audiotransport", 511)
+TEST_MAIN("test_audiotransport", 571)
