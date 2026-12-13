@@ -2248,7 +2248,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             char pathBuffer[512] = {};
             const size_t pathLength = std::min(image.path.size(), sizeof(pathBuffer) - 1);
             std::memcpy(pathBuffer, image.path.data(), pathLength);
-            if (ImGui::InputText("Path##image", pathBuffer, sizeof(pathBuffer))) {
+            // Applied when Enter is pressed or the box is left, and NOT at every key (the other path boxes here are, and cost nothing at that price): every prefix of a
+            // path is a path the HUD would be drawn with, so typing "tests/ui/pixel8.png" asked the store for nineteen files that are not there, logged an error for each,
+            // kept each failure for the rest of the session and had the asset watcher stat each of them every frame (the watcher never forgets a path). It is also one
+            // undo step and not one per letter. (A probe of this exact pattern, with the buffer rebuilt from the component every frame, is in the review pass's evidence.)
+            const bool pathEntered = ImGui::InputText("Path##image", pathBuffer, sizeof(pathBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+            if (pathEntered || ImGui::IsItemDeactivatedAfterEdit()) {
                 image.path = pathBuffer;
             }
             std::string droppedImage;
