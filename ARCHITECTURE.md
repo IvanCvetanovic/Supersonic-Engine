@@ -1702,14 +1702,22 @@ that rumbles and vibrates, live and replayed on a machine with no pad, to one `S
 and no device of its own: a request replaces the slot's earlier one, is clamped (strength 0 to 1, length at most 10 seconds), counts
 its seconds on the FRAME clock from the first frame after it was made and only while the window has focus, and `Advance` reports
 only the slots whose command CHANGED, so a stop reaches a pad only if this process had commanded it something (a hidden capture, a
-run that never rumbled and the shutdown can never cancel the vibration another program is giving a pad). `Input` drops a request
+run that never rumbled and the shutdown can never cancel the vibration another program is giving a pad). A command the device
+refuses (`SetMotors` returned false: the pad went between the scan and the call) is not lost: `PumpRumble` tells the policy
+(`PadRumble::Refused`), which puts what it "sent" back, so the next frame reports the same command again, up to `kMaxAttempts` (5)
+times and then lets it go (a pad that refuses everything costs a few calls, not one a frame; a lost stop is the dangerous one, a
+motor left running). Windows adds one thing: when the pad that could be driven can no longer be (a second XInput pad appeared) it is
+sent one zero command, because the policy forgets a slot that cannot rumble without a stop. `Input` drops a request
 for an empty slot or a pad with no motor (`RawPadState::canRumble`), for NaN, while a recorded tick is replayed and while live
 devices are ignored. The app calls `Input::PumpRumble` once a frame directly after `InputPolling::Poll` (and once at shutdown, after a
 `StopRumble(-1)`), which is the one place the policy and the motors are both in view; the polling layers carry no rumble code and
 each backend supplies only `SetMotors` and `Vibrate`. Stopping or pausing play in the editor stops every pad. Which backends have a
 motor: Windows through XInput only when exactly one GLFW joystick is an XInput pad and exactly one XInput user index answers (GLFW's
 joystick-to-index map is private, so with two XInput pads the engine cannot say which is which and rumbles neither), Android through
-the activity's vibrator and the input device's, iOS through `GCController` haptics; Linux and macOS desktop have none.
+the activity's vibrator and the input device's, iOS through `GCController` haptics; Linux and macOS desktop have none. Whether a pad
+can shake is `RawPadState::canRumble`, which EVERY backend that fills a pad must set (`test_pads` reads the three backends' sources
+for it): Android decides it on the first frame a pad is seen, by a zero-length vibrate on the pad's device, and iOS from
+`controller.haptics` (iOS 14+).
 Frame-level queries (`PadCanRumble`, `PadDevice`) are for menus and tools and are NOT on the script table.
 
 ### 7. Physics

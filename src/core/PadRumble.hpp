@@ -36,7 +36,8 @@ struct RumbleCommand {
 //   - while the window is not focused every commanded slot is told to stop, the request's remaining time stops running, and
 //     it resumes when the window has focus again;
 //   - a slot that is not in `allowedMask` (no pad there, or one that cannot rumble) loses its request: it is not carried to
-//     whatever pad is plugged in next, and nothing is sent to a device that is not there.
+//     whatever pad is plugged in next, and nothing is sent to a device that is not there;
+//   - a command the device refused (Refused) is reported again, a few times (kMaxAttempts) and no more.
 class PadRumble {
 public:
     // The longest a single request lasts. A request for more is held to it: a game that wants longer asks again.
@@ -55,6 +56,14 @@ public:
     // set when out[i] is to be sent to slot i. `out` is written only for those slots.
     uint32_t Advance(double now, bool focused, uint32_t allowedMask, RumbleCommand (&out)[Pad::kMaxPads]);
 
+    // The device did not take what Advance last reported for `slot` (a motor call that returned false: the pad went between the scan
+    // and the command). What was "sent" is put back to what the device last had, so the next Advance reports the same command
+    // again, which is how a lost start is made again and a lost stop is not left shaking a pad. A command is asked at most
+    // kMaxAttempts times in a row (the first and the retries) and then let go, so a pad that refuses everything costs a few calls
+    // and not one a frame; a different command, or a pad that went and came back, is asked afresh.
+    static constexpr int kMaxAttempts = 5;
+    void Refused(int slot);
+
     // Whether the slot has a request that has not run out (a pending one counts), for a test and a tool.
     bool Active(int slot) const;
 
@@ -68,6 +77,9 @@ private:
         RumbleCommand command;
         double remaining{0.0};   // seconds still to run, counted from the start (a double: a tenth of a second summed ten times is a second)
         RumbleCommand sent;
+        RumbleCommand before;    // what `sent` was before the last report, for Refused to put back
+        RumbleCommand refusedCommand;   // the command Refused last saw refused, and how many times in a row
+        int refusals{0};
     };
     Slot m_slots[Pad::kMaxPads];
 

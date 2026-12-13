@@ -1228,7 +1228,8 @@ void Input::PumpRumble(double nowSeconds, const RumbleSink& sink) {
     const uint32_t changed = AdvanceRumble(nowSeconds, commands);
     for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
         if ((changed & (1u << slot)) == 0 || !sink.setMotors) continue;
-        sink.setMotors(slot, commands[slot].low, commands[slot].high);
+        // A device that did not take it is asked again at the next pump (a few times: PadRumble::Refused).
+        if (!sink.setMotors(slot, commands[slot].low, commands[slot].high)) g_rumble.Refused(slot);
     }
 
     // Always drained, so a request made while the window was away is dropped and not remembered until it came back.

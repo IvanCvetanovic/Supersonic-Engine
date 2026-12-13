@@ -787,6 +787,79 @@ static void testVibrateKeepsTheNewestRequestAndHandsItOverOnce() {
     CHECK(!rumble.TakeVibrate(seconds, strength));
 }
 
+static void testARefusedCommandIsReportedAgainAFewTimesAndThenGivenUp() {
+    PadRumble rumble;
+    rumble.Request(0, 0.5f, 0.25f, 5.0f);
+    double now = 0.0;
+    int asked = 0;
+    for (int i = 0; i < 20; ++i, now += 0.25) {
+        const Step step = advance(rumble, now);
+        if (step.changed & 1u) {
+            CHECK(step.command[0] == (RumbleCommand{0.5f, 0.25f}));
+            ++asked;
+            rumble.Refused(0);
+            CHECK_MSG(i + 1 >= PadRumble::kMaxAttempts || rumble.LastSent(0).IsStop(), "a refused command is not what the device has: the next advance sends it again");
+        }
+    }
+    CHECK_EQ(asked, PadRumble::kMaxAttempts);                    // the first ask and the retries, and then it is let go
+
+    // A different command is a new thing to ask, with its own attempts.
+    rumble.Request(0, 1.0f, 0.0f, 5.0f);
+    int asked2 = 0;
+    for (int i = 0; i < 20; ++i, now += 0.25) {
+        const Step step = advance(rumble, now);
+        if (step.changed & 1u) {
+            ++asked2;
+            if (asked2 < 3) rumble.Refused(0);                    // refused twice, then taken
+        }
+    }
+    CHECK_EQ(asked2, 3);
+
+    // A refused STOP is sent again: the pad must not go on shaking because the one zero was lost.
+    PadRumble stopping;
+    stopping.Request(1, 1.0f, 1.0f, 5.0f);
+    CHECK_EQ(advance(stopping, 0.0).changed, 0b10u);
+    stopping.Stop(1);
+    Step stop = advance(stopping, 0.25);
+    CHECK_EQ(stop.changed, 0b10u);
+    CHECK(stop.command[1].IsStop());
+    stopping.Refused(1);
+    CHECK_MSG(stopping.LastSent(1) == (RumbleCommand{1.0f, 1.0f}), "the pad is still doing what it was told");
+    Step again = advance(stopping, 0.5);
+    CHECK_MSG(again.changed == 0b10u && again.command[1].IsStop(), "so the stop is asked again");
+    CHECK_EQ(advance(stopping, 0.75).changed, 0u);               // taken: said once
+
+    // Refused for a slot that was told nothing, or out of range, changes nothing.
+    PadRumble idle;
+    idle.Refused(-1);
+    idle.Refused(Pad::kMaxPads);
+    idle.Refused(2);
+    CHECK_EQ(advance(idle, 1.0).changed, 0u);
+    idle.Request(2, 0.5f, 0.5f, 1.0f);
+    CHECK_EQ(advance(idle, 1.25).changed, 0b100u);
+    idle.Refused(3);                                             // another slot's
+    CHECK_EQ(advance(idle, 1.5).changed, 0u);
+}
+
+static void testAPadThatGoesAndComesBackStartsItsAttemptsOver() {
+    PadRumble rumble;
+    rumble.Request(0, 0.5f, 0.5f, 60.0f);
+    double now = 0.0;
+    int asked = 0;
+    for (int i = 0; i < 8; ++i, now += 0.25) {
+        if (advance(rumble, now).changed & 1u) { ++asked; rumble.Refused(0); }
+    }
+    CHECK_EQ(asked, PadRumble::kMaxAttempts);
+    advance(rumble, now, true, 0b1110u);                          // the pad went
+    now += 0.25;
+    rumble.Request(0, 0.5f, 0.5f, 60.0f);                         // the same command for whatever is plugged in next
+    asked = 0;
+    for (int i = 0; i < 8; ++i, now += 0.25) {
+        if (advance(rumble, now).changed & 1u) { ++asked; rumble.Refused(0); }
+    }
+    CHECK_EQ(asked, PadRumble::kMaxAttempts);
+}
+
 static void testInputRumbleReachesOnlyAPadThatCanShake() {
     freshInput();
     Input::Update(padsSnapshot());
@@ -942,18 +1015,40 @@ static void testThePumpSendsOnlyChangedSlotsAndOnePendingVibrate() {
     CHECK_EQ(g_recorded.lastLow, 0.0f);
     CHECK_EQ(g_recorded.lastHigh, 0.0f);
 
-    // A device that did not take the command does not make the pump ask again or throw.
+    // A device that did not take the command is asked again at the next pump (S12 review: it used to be asked once, and a lost start or a
+    // lost stop stayed lost), and not when it has taken it.
     g_recorded.takes = false;
     Input::Rumble(0, 1.0f, 1.0f, 1.0f);
     Input::PumpRumble(8002.0, sink);
     CHECK_EQ(g_recorded.motorCalls, 3);
     Input::PumpRumble(8002.25, sink);
-    CHECK_EQ(g_recorded.motorCalls, 3);
+    CHECK_EQ(g_recorded.motorCalls, 4);
+    g_recorded.takes = true;
+    Input::PumpRumble(8002.5, sink);
+    CHECK_EQ(g_recorded.motorCalls, 5);
+    Input::PumpRumble(8002.75, sink);
+    CHECK_EQ(g_recorded.motorCalls, 5);
 
     // A sink with nothing in it is a pump that does nothing, not a crash.
     Input::Rumble(0, 1.0f, 1.0f, 1.0f);
     Input::Vibrate(1.0f, 1.0f);
     Input::PumpRumble(8003.0, Input::RumbleSink{});
+    freshInput();
+}
+
+static void testAPumpGivesUpOnADeviceThatNeverTakesACommand() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    g_recorded = Recorded{};
+    g_recorded.takes = false;
+    const Input::RumbleSink sink{&recordMotors, &recordVibrate};
+    Input::Rumble(0, 1.0f, 1.0f, 10.0f);
+    for (int i = 0; i < 30; ++i) Input::PumpRumble(11000.0 + 0.25 * i, sink);
+    CHECK_MSG(g_recorded.motorCalls == PadRumble::kMaxAttempts, "a refusing device is asked a few times, not at every frame: " + std::to_string(g_recorded.motorCalls));
+    g_recorded.takes = true;
+    Input::Rumble(0, 0.5f, 0.5f, 1.0f);                           // a new command is a new thing to ask
+    Input::PumpRumble(11010.0, sink);
+    CHECK_EQ(g_recorded.motorCalls, PadRumble::kMaxAttempts + 1);
     freshInput();
 }
 
@@ -1186,6 +1281,8 @@ static void runTests() {
     testASlotThatCannotShakeLosesItsRequestAndItIsNotCarriedToTheNextPad();
     testAClockThatStepsBackCostsNothing();
     testVibrateKeepsTheNewestRequestAndHandsItOverOnce();
+    testARefusedCommandIsReportedAgainAFewTimesAndThenGivenUp();
+    testAPadThatGoesAndComesBackStartsItsAttemptsOver();
     testInputRumbleReachesOnlyAPadThatCanShake();
     testInputRumbleCountsItsSecondsOnTheFrameClock();
     testInputDropsRumbleWhileATickIsReplayedAndWhileLiveDevicesAreIgnored();
@@ -1193,6 +1290,7 @@ static void runTests() {
     testInputLosingFocusStopsTheCommandedSlotsAndRefocusResumes();
     testInputStopForANeverCommandedSlotSendsNothing();
     testThePumpSendsOnlyChangedSlotsAndOnePendingVibrate();
+    testAPumpGivesUpOnADeviceThatNeverTakesACommand();
     testThePumpHoldsAVibrateWhileTheWindowIsNotFocused();
     testPausingOrStoppingPlayInTheEditorSilencesTheShakingPads();
     testRumbleAndVibrateReturnNothingSoNoTickCanLearnWhetherAMotorRan();

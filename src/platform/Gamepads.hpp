@@ -68,7 +68,7 @@ uint32_t SlotMask();
 //
 // SetMotors drives the pad in `slot` with `low` (the heavy motor) and `high` (the light one), each 0 to 1, and keeps doing
 // so until the next call; 0 and 0 stops it. False when it did not take the command (no such pad, or a pad whose backend
-// has no motor): the pump does not retry. Vibrate runs the DEVICE's own motor, the phone's, for `seconds` at `strength`
+// has no motor): the pump asks again at the next frame, a few times in all (PadRumble::kMaxAttempts), and then lets that command go. Vibrate runs the DEVICE's own motor, the phone's, for `seconds` at `strength`
 // 0 to 1. Desktop: SetMotors drives an XInput pad on Windows when it can be told which one is meant (see
 // platform/GamepadsWin32.cpp) and does nothing anywhere else; Vibrate does nothing. Android: the activity's vibrator for a
 // phone and the input device's for a pad. iOS: nothing yet. Main thread, inside the frame.

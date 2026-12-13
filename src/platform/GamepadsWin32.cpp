@@ -85,6 +85,7 @@ void Refresh(int xinputJoystickCount, int onlyJoystick) {
     g_probeAgain = false;
 
     const int previousJid = g_rumbleJid;
+    const int previousUser = g_userIndex;
     g_rumbleJid = -1;
     g_userIndex = -1;
 
@@ -107,6 +108,15 @@ void Refresh(int xinputJoystickCount, int onlyJoystick) {
 
     if (g_rumbleJid != previousJid && g_rumbleJid >= 0) {
         SUPERSONIC_LOG_INFO("Input") << "Rumble: joystick " << g_rumbleJid << " is XInput user " << g_userIndex << "." << std::endl;
+    }
+
+    // A pad that could be driven and now cannot (a second XInput pad appeared, so which user index is whose is unknown, or the probe no
+    // longer finds exactly one) may still be shaking: the rumble policy forgets a slot that cannot rumble WITHOUT a stop, since it sends
+    // nothing to a device that is not there, and a motor left running keeps running until the pad is told. Told once, here, best
+    // effort (the pad may be the one that went: the call then fails and nothing is lost).
+    if (previousJid >= 0 && g_rumbleJid != previousJid && previousUser >= 0 && g_setState != nullptr) {
+        XINPUT_VIBRATION none{};
+        g_setState(static_cast<DWORD>(previousUser), &none);
     }
 }
 

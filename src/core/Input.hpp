@@ -727,7 +727,7 @@ public:
     static bool TakeVibrate(float& seconds, float& strength);
 
     // What a backend can do for the pump. Either may be null. `setMotors` returns whether the device took the command (it
-    // may not, and the pump goes on: rumble is best effort); `vibrate` is the phone's own motor.
+    // may not, and the pump asks again at the next frame a few times (PadRumble::kMaxAttempts) and then goes on: rumble is best effort); `vibrate` is the phone's own motor.
     struct RumbleSink {
         bool (*setMotors)(int slot, float low, float high){nullptr};
         void (*vibrate)(float seconds, float strength){nullptr};

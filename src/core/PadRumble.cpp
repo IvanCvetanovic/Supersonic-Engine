@@ -77,6 +77,8 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
             entry.active = false;
             entry.started = false;
             entry.sent = RumbleCommand{};
+            entry.before = RumbleCommand{};
+            entry.refusals = 0;
             continue;
         }
 
@@ -97,12 +99,25 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
         }
 
         if (wanted != entry.sent) {
+            // Only a command asked again straight after it was refused is a retry; any other is a first attempt.
+            if (entry.refusals > 0 && wanted != entry.refusedCommand) entry.refusals = 0;
+            entry.before = entry.sent;
             entry.sent = wanted;
             out[slot] = wanted;
             changed |= 1u << slot;
         }
     }
     return changed;
+}
+
+void PadRumble::Refused(int slot) {
+    if (slot < 0 || slot >= Pad::kMaxPads) return;
+    Slot& entry = m_slots[slot];
+    entry.refusedCommand = entry.sent;
+    ++entry.refusals;
+    // Put back what the device had, so the same command is reported again; once it has been refused kMaxAttempts times it is let go
+    // (`sent` stays what was asked, as if the device had it) and only a different command is asked.
+    if (entry.refusals < kMaxAttempts) entry.sent = entry.before;
 }
 
 bool PadRumble::Active(int slot) const {
