@@ -30,16 +30,18 @@ dated snapshot: append your results to the Outcome at the foot, on a branch (`lo
 
 ## What the cloud checked, and how far that goes
 
-All of it GCC 13.3 and Clang 18.1.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a headless engine, and the ALSA backend that finds no device), lavapipe for the window.
+All of it GCC 13.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a headless engine, and the ALSA backend that finds no device), lavapipe for the window. **Clang 18.1.3** built the engine, the editor and the nine audio,
+codec and launch suites with `SUPERSONIC_WERROR` and no warning, and `test_mixer`, `test_audiospatial`, `test_audio` and `test_activation` were run by hand and printed the same counts as GCC (528, 235, 318 and 268 at the commit
+before the review pass); the Clang `ctest` log of the review pass is `/home/user/w2-evidence/S10/gates/clang-ctest.log`.
 
-- **Every suite passes**, among them `test_mixer` (528 checks), `test_audiospatial` (235, a new suite), `test_audio` (318), `test_activation` (268, no longer Skipped: its audio leg runs on a headless engine),
+- **Every suite passes**, among them `test_mixer` (580 checks), `test_audiospatial` (282, a new suite), `test_audio` (355), `test_activation` (268, no longer Skipped: its audio leg runs on a headless engine),
   `test_audiowake` (90), `test_audiostreamkeeper` (87), `test_launchoptions` (6532), `test_serialize` (1003) and `test_undo` (282); 87 ctest entries, `test_hotreload` Skipped only as root.
   Each new case failed first, on assertions, against stubs of the final signatures (`/home/user/w2-evidence/S10/red/`, kept outside git; the figures are in each UPGRADING entry's Verified line and in the card's As built).
 - **Mutants and a statement-deletion sweep** ([2026-12-12-s10-mutants](2026-12-12-s10-mutants/README.md)): each defect put into the new code one at a time, in a scratch worktree, and the suites run; the survivors were answered with
   cases; the three that cannot be seen from outside (a defensive `!voice.dying`, a faded-out voice kept in memory, a ramp that overruns after 2^32 frames) are written down with their reasons, and the one wiring line no suite
   can reach (`--no-audio` read by the app) is held by `tools/verify-no-audio.sh`, which fails on the mutant that deletes it.
 - **The headless engine renders what the mixer computes**: ramps, groups, stealing, virtual voices, the finish flag, the spatial model's numbers and the codec round trip are all numbers a suite compares, not sounds.
-- **The pinned values did not move**: the eleven replay pins and every control of `tools/check.sh replay`, the 29-line simulation corpus against `/home/user/corpus-base-w1` (70 files identical), `physics_bench`'s seven checksums (the four held ones and `exact`, `casts` and `tiles`), `tools/check.sh docs`, `tools/check.sh frames` (which now runs `tools/verify-no-audio.sh`), Clang 18.1.3 with `SUPERSONIC_WERROR` (no warning, the same check counts) and ThreadSanitizer over the four audio suites.
+- **The pinned values did not move**: the eleven replay pins and every control of `tools/check.sh replay`, the 29-line simulation corpus against `/home/user/corpus-base-w1` (70 files identical), `physics_bench`'s seven checksums (the four held ones and `exact`, `casts` and `tiles`), `tools/check.sh docs`, `tools/check.sh frames` (which now runs `tools/verify-no-audio.sh`), Clang 18.1.3 with `SUPERSONIC_WERROR` (no warning; see the Clang line above for what ran) and ThreadSanitizer over the four audio suites (at the commit before the review pass).
 - **The Windows branch's own lines compile** under `g++` and `clang++-18 -fsyntax-only -Wall -Wextra -Wpedantic -Werror -D_WIN32` against a stand-in `windows.h` and `xaudio2.h` I wrote from memory of the SDK
   (`/home/user/w2-evidence/S10/xa2stub/`, `win-syntax-check.sh`). It found a real defect: `std::min` after `windows.h` needs `NOMINMAX` on MSVC, now defined. It says nothing about the real headers.
 
@@ -90,8 +92,8 @@ cmake -B build-msvc -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
 cmake --build build-msvc --config Debug --parallel; cmake --build build-msvc --config Release --parallel
 ctest --test-dir build-msvc -C Debug --output-on-failure; ctest --test-dir build-msvc -C Release --output-on-failure
 ```
-**Expect:** no warning; `100% tests passed` of 87 entries in each configuration (`test_hotreload` Skipped only if the shell is elevated; `test_reporttext` Skipped without a JDK; `test_activation` and `test_audio`'s device
-leg may print `NOT CHECKED` lines on a machine with no output device, never a failure).
+**Expect:** no warning; `100% tests passed` of 87 entries in each configuration (`test_hotreload` Skipped only if the shell is elevated; `test_reporttext` Skipped without a JDK). No audio suite prints `NOT CHECKED` for a
+missing output device any more: their voice legs run on a headless engine (S10 steps 1 and 2) and are counted; the only audio program that says it is `test_audio --play`, exit 77, in step 4.
 **A failure means:** the first compile error or warning is the finding, and the likeliest ones are all in the `_WIN32` branch of `src/core/AudioEngine.cpp`, which no compiler has seen: (a) `IXAudio2VoiceCallback`'s methods
 (`OnVoiceProcessingPassStart(UINT32)`, `OnBufferEnd(void*)` and the six others: a wrong signature or a missing `STDMETHOD_` is a "pure virtual" error); (b) `IXAudio2SourceVoice::GetState`'s flag argument
 (`XAUDIO2_VOICE_NOSAMPLESPLAYED`, which older SDKs lack: the fallback is to call it with 0); (c) `XAUDIO2_BUFFER`'s fields and `Submit` (`pAudioData`, `AudioBytes`, `pContext`); (d) C4100 unreferenced parameters in
@@ -106,26 +108,35 @@ for t in test_mixer test_audiospatial test_audio test_activation test_serialize 
 ```powershell
 foreach ($t in "test_mixer","test_audiospatial","test_audio","test_activation","test_serialize","test_undo") { & "build-msvc\tests\Release\$t.exe" | Select-Object -Last 1 }
 ```
-**Expect** (the cloud's lines; GCC 13.3 and Clang 18.1.3 print the same): `test_mixer: 528 checks, 0 failures`, `test_audiospatial: 235 checks, 0 failures`, `test_audio: 318 checks, 0 failures`, `test_activation: 268 checks, 0 failures`,
+**Expect** (the cloud's lines at the review pass of 13 December; GCC 13.3 prints these, and Clang 18.1.3 printed the same counts at the commit before the review pass, see the Clang line above): `test_mixer: 580 checks, 0 failures`, `test_audiospatial: 282 checks, 0 failures`, `test_audio: 355 checks, 0 failures`, `test_activation: 268 checks, 0 failures`,
 `test_serialize: 1003 checks, 0 failures`, `test_undo: 282 checks, 0 failures`. Run from the repository root. **A failure means:** a count that differs and no failure line is a case that did not run on this machine (a
 guard, a skipped group; read its `NOT CHECKED` lines); a failure line is a finding with its file and line. `test_mixer`'s sums are compared to the tolerances the suite states: a failure there on MSVC is a floating-point finding (the cloud builds the mixer with `-ffp-contract=off`; MSVC's nearest setting is `/fp:precise`, which is a guess about the cause, not a measurement) and is not a number to loosen.
 
 ### 4. The Windows A/B: the old per-voice backend against the new output device (an agent with a loopback recorder, then ears)
 
-You need a copy of the code before step 5's commit with the same test file: `git worktree add ../s10-old 1aa0804` then `git -C ../s10-old checkout ecced48 -- tests/test_audio.cpp` (the file with `--play`, built
-against the old engine, whose API it uses unchanged), built Release. Use a **mono** 16-bit WAV (the repository's `assets/audio/ambient.wav`, 44.1 kHz) and a **stereo** 16-bit WAV (any music file from a game's assets).
+You need a tree whose Windows backend has been BUILT, which is `0c09aac` (the base of this branch) and nothing later: steps 1 to 4 of S10 edited the engine's `_WIN32` branch too, and no compiler has seen those edits, so a tree
+of `1aa0804` or any commit before step 5 is not a baseline. `0c09aac` has no `--play` mode and none of the API `test_audio --play` uses (`AudioPlayParams`, `AudioStats`, `IsHeadless`), so build
+[`2026-12-12-s10-old-play.cpp`](2026-12-12-s10-old-play.cpp), the same program written against the old API (`Play(path, loop, volume, pitch)` and, for a pan, `SetVoiceParameters`), in that tree:
+```bash
+git worktree add ../s10-old 0c09aac
+cp docs/planning/2026-12-12-s10-old-play.cpp ../s10-old/tests/old_play.cpp
+printf '\nadd_executable(old_play old_play.cpp)\ntarget_link_libraries(old_play PRIVATE SupersonicCore)\n' >> ../s10-old/tests/CMakeLists.txt
+cmake -B ../s10-old/build -S ../s10-old -G "Visual Studio 17 2022" -A x64 && cmake --build ../s10-old/build --config Release --target old_play --parallel
+```
+(In PowerShell write the two `add_executable` lines into `tests\CMakeLists.txt` with `Add-Content`; do not commit that edit in the old tree.) Its usage is `old_play <file> <seconds> [pan] [loop]`; **it was syntax-checked and its target
+configured against `0c09aac` on Linux, and never built or run there (it needs the Windows backend), so a compile error in it is a finding about the file, not about the A/B.** Use a **mono** 16-bit WAV (the repository's `assets/audio/ambient.wav`, 44.1 kHz) and a **stereo** 16-bit WAV (any music file from a game's assets).
 Record what the device plays with a loopback recorder (Audacity's Windows WASAPI loopback, or `ffmpeg -f dshow`), 5 seconds each, system volume and the device's enhancements fixed, the same device for both.
 
 ```bash
 # old backend, then new (in each worktree's own Release folder), mono then stereo, pan 0, unlooped:
-../s10-old/build/tests/Release/test_audio.exe --play assets/audio/ambient.wav 5
+../s10-old/build/tests/Release/old_play.exe assets/audio/ambient.wav 5
 build-msvc/tests/Release/test_audio.exe --play assets/audio/ambient.wav 5
 # the same with a stereo file, then pan -1 and pan 1 on the new one:
 build-msvc/tests/Release/test_audio.exe --play <stereo.wav> 5 -1
 build-msvc/tests/Release/test_audio.exe --play <stereo.wav> 5 1
 ```
 ```powershell
-..\s10-old\build\tests\Release\test_audio.exe --play assets\audio\ambient.wav 5
+..\s10-old\build\tests\Release\old_play.exe assets\audio\ambient.wav 5
 build-msvc\tests\Release\test_audio.exe --play assets\audio\ambient.wav 5
 build-msvc\tests\Release\test_audio.exe --play <stereo.wav> 5 -1
 build-msvc\tests\Release\test_audio.exe --play <stereo.wav> 5 1
@@ -175,12 +186,18 @@ Use the editor with a scene that has an `AudioSource` on a cube and an `AudioLis
 3. **The edge:** put a looping ambient on a source with `maxDistance` 20 and walk the camera from 5 to 25 away. **Expect:** it fades smoothly to nothing at 20 (the last tenth is a tail band), with no step at 18 or at 20.
 4. **Left and right:** a source to the listener's RIGHT is heard in the right ear (`spatialBlend` 1); at blend 0 it is centre whatever the position; with the listener `Space` XY (a 2D game) a source above the listener's plane
    at a different z is not quieter by the z distance.
-**A failure means:** which of the four, the scene, the numbers in the Inspector, and the device; a click on a change that ramps over 128 frames is a finding about the ramp or the device's own processing.
+5. **A live edit (added by the review pass of 13 December):** with a loop playing from a source in the Sfx group, change its **Group** in the Inspector to Music and back, with the Music group's gain at 0 and then at 1
+   (`SetGroupGain` from a layer or script; the editor has no group gain slider). **Expect:** the sound goes quiet over about 3 ms and returns, with no click; toggling **Looping** off on a playing loop lets it end at the end
+   of the clip, and **Priority** raised past a newcomer's keeps the voice when the cap (`SetMaxVoices(1)`) is full.
+6. **A source placed and switched on in one frame:** a pooled one-shot placed beside the listener and switched on in the same frame is heard at its own volume from its first frame, not silent for a frame. **Expect:** no
+   missing attack, and none at full volume from far away either.
+**A failure means:** which of the six, the scene, the numbers in the Inspector, and the device; a click on a change that ramps over 128 frames is a finding about the ramp or the device's own processing.
 
 ### 9. The editor's new sections (a person, on EACH laptop, five minutes)
 
 Select an entity with an `AudioSource`: the Inspector shows **Spatial Blend, Rolloff (Inverse, Linear, Logarithmic, None), Rolloff Factor, Group and Priority**; select an entity with an `AudioListener`: **Primary, Space
 (3D, XY, XZ)**; the Add Component menu lists Audio Listener; the hierarchy's Create menu has **Create Audio Listener** with the existing volume glyph (the icon font has no listener glyph; the glyph is reused, not new).
+Edit **Looping, Group and Priority while the sound plays** (the review pass of 13 December made them reach the playing voice; the Priority hint now says the cap is decided when a sound starts).
 Undo and redo each field (Ctrl+Z, Ctrl+Y), save and reload the scene, copy and paste the entity. **Expect:** every field round-trips and undoes; a scene saved with all defaults has none of the new keys in it (open the `.scene`
 in a text editor: `SpatialBlend`, `Rolloff`, `RolloffFactor`, `Group`, `Priority` and `Space` appear only for values that are not the default). **A failure means:** a field that does not undo (the Inspector's edit is not
 on the undo stack) or a key in a default scene is a finding with the entity's JSON; a glyph that draws as a box is the font subset (do not regenerate it in this step).

@@ -1284,8 +1284,8 @@ static void testAnAudioSourceOnAnInactiveEntityFallsSilent() {
 
 static void testUpdateStopsTheVoiceOfASourceThatShouldNotSoundOnAnyMachine() {
     // The wiring, with no device: AudioSystem::Update must send an inactive source down the branch that stops its voice and forgets it,
-    // and must NOT try to start another. The leg above watches a real voice stop and is NOT CHECKED on a machine with no audio device;
-    // this one needs none. A voice handle is made up (nothing on the engine reads it but Stop, which no backend minds an unknown one),
+    // and must NOT try to start another. The leg above watches a real voice stop, on a headless engine (it needs no device); this
+    // one needs no voice at all, and an engine with no device is all it uses. A voice handle is made up (nothing on the engine reads it but Stop, which no backend minds an unknown one),
     // and what tells the two branches apart is `failedToLoad`: the branch that stops and returns never reaches Play, and the branch
     // that does reach it fails on a file that is not there and remembers having failed. A mutation of the line that asks ShouldSound
     // (to the authored flag alone, say) leaves the made-up voice to be restarted, and this case fails.
