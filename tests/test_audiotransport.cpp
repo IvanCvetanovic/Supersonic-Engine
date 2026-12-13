@@ -4329,6 +4329,85 @@ void testWarmingAClipLearnsItsLengthNowAndKeepsIt() {
     AudioClipInfo::Clear();
 }
 
+// ---- The review of S11 (6cd87a8): what the fix pass found ------------------------------------------------------------
+
+bool isNegativeZero(double v) { return v == 0.0 && std::signbit(v); }
+
+void testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn() {
+    // Review findings 21 and 22. An infinity times the rate of a clip that could not be read (its rate is 0) is a NaN, and the NaN the CPU makes
+    // is the CPU's own (x86 makes the negative quiet one, ARM the positive), so a hash that folds its bits is a hash that differs between machines
+    // for one run. A seek to -0.0, or a negative seek of a clip with no rate (-1 * 0), left a negative zero in state where a seek to +0.0 left a
+    // positive one: the same command, two states.
+    AudioClipInfo::Clear();
+    const float inf = std::numeric_limits<float>::infinity();
+    {
+        LedgerWorld w;   // a file that is not there: zero frames and a rate of 0
+        const AudioHandle h = w.ledger().Play("generated:not-a-sound.txt", AudioPlayParams{});
+        CHECK(h != 0u);
+        for (const float seconds : {inf, -inf, -1.0f, -0.0f, 0.0f, 2.0f}) {
+            w.ledger().Seek(h, seconds);
+            const double at = w.ledger().ElapsedFrames(h);
+            CHECK_MSG(!std::isnan(at), "a seek of a clip with no length is not a number");
+            CHECK_MSG(at == 0.0 && !isNegativeZero(at), "a clip with no length is at its start, as +0");
+        }
+    }
+    {
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.startOffsetSeconds = inf;
+        const AudioHandle h = w.ledger().Play("generated:not-a-sound.txt", params);
+        CHECK_MSG(!std::isnan(w.ledger().ElapsedFrames(h)), "an offset of an infinity into a clip with no length is not a number");
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 0.0);
+    }
+    rememberClip("generated:zero", 48000);
+    {
+        // The same command is the same state: a seek to -0.0 is a seek to 0, in the hash too.
+        uint64_t fold[2] = {0, 0};
+        for (int i = 0; i < 2; ++i) {
+            LedgerWorld w;
+            AudioPlayParams params;
+            params.loop = true;
+            const AudioHandle h = w.ledger().Play("generated:zero", params);
+            w.tick(3);
+            w.ledger().Seek(h, i == 0 ? 0.0f : -0.0f);
+            const double at = w.ledger().ElapsedFrames(h);
+            CHECK_MSG(at == 0.0 && !isNegativeZero(at), "a seek to -0.0 lands on a positive zero");
+            fold[i] = ledgerFold(w.registry);
+        }
+        CHECK_MSG(fold[0] == fold[1], "a seek to -0.0 and a seek to 0.0 are the same state");
+    }
+    {
+        // And a volume that is a negative zero is a volume of zero.
+        uint64_t fold[2] = {0, 0};
+        for (int i = 0; i < 2; ++i) {
+            LedgerWorld w;
+            AudioPlayParams params;
+            params.loop = true;
+            params.volume = i == 0 ? 0.0f : -0.0f;
+            const AudioHandle h = w.ledger().Play("generated:zero", params);
+            w.ledger().SetVolume(h, i == 0 ? 0.0f : -0.0f, 0.0f);
+            w.ledger().SetGroupVolume(AudioGroups::Music, i == 0 ? 0.0f : -0.0f, 0.0f);
+            CHECK_MSG(!isNegativeZero(w.ledger().VolumeOf(h)), "a volume of -0.0 is stored as +0");
+            fold[i] = ledgerFold(w.registry);
+        }
+        CHECK_MSG(fold[0] == fold[1], "a volume or a group volume of -0.0 is the same state as one of 0.0");
+    }
+    {
+        // A tick that is an infinity, and a start delay that is one: the difference of the two is not a number, and the ledger is not handed one.
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.loop = true;
+        params.startDelaySeconds = inf;
+        const AudioHandle h = w.ledger().Play("generated:zero", params);
+        AudioLedger::Tick(w.registry, inf);
+        for (const AudioLedger::Entry& e : w.ledger().Entries()) {
+            CHECK_MSG(!std::isnan(e.delayLeft) && !std::isnan(e.elapsed) && !std::isnan(e.fadePos) && !std::isnan(e.stopPos),
+                      "an infinite tick over an infinite delay leaves no NaN in an entry");
+        }
+        CHECK(w.ledger().IsPlaying(h));
+    }
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -4454,6 +4533,8 @@ static void runTests() {
     testAnEngineWithNoDeviceTakesTheGroupAndLoopCallsAndAnImpossibleGroupIsNone();
     testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice();
     testWarmingAClipLearnsItsLengthNowAndKeepsIt();
+    // The review of S11
+    testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn();
 }
 
 TEST_MAIN("test_audiotransport", 1366)

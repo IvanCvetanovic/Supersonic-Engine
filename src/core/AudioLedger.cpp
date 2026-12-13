@@ -19,9 +19,19 @@ namespace {
 // number and not a function of the data.
 constexpr int kMaxWrapsPerTick = 65536;
 
+// The longest tick the ledger will be handed, in seconds (about thirty-one years). An infinity is a very long time for a delay or a fade
+// and stays one, but a TICK of one is a difference of two infinities the moment an entry waits an infinite delay (inf - inf is a NaN, and
+// the NaN a CPU makes is that CPU's own): the clock the entries are advanced by is finite.
+constexpr double kMaxTickSeconds = 1.0e9;
+
 double clampSeconds(float seconds) {
     // NaN and anything not above zero is "no time". An infinity is a very long time and stays one.
     return std::isnan(seconds) || !(seconds > 0.0f) ? 0.0 : static_cast<double>(seconds);
+}
+
+// A zero of either sign is the zero with no sign, so that the same command (a volume of 0.0 and one of -0.0) is the same state and the same hash.
+float positiveZero(float value) {
+    return value == 0.0f ? 0.0f : value;
 }
 
 } // namespace
@@ -160,13 +170,16 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
     entry.positional = positional;
     entry.position = position;
 
-    const float volume = std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f);
+    const float volume = positiveZero(std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f));
     entry.volume = volume;
     entry.delayLeft = clampSeconds(params.startDelaySeconds);
 
-    // Where in the clip it starts: the offset in the clip's own seconds, clamped into [0, the clip's length].
-    const double offset = clampSeconds(params.startOffsetSeconds) * static_cast<double>(info.sampleRate);
-    entry.elapsed = std::min(offset, static_cast<double>(info.frames));
+    // Where in the clip it starts: the offset in the clip's own seconds, clamped into [0, the clip's length]. A clip with no length starts where
+    // it ends, at 0, and the product is not formed for it: an infinite offset times a rate of 0 is a NaN.
+    if (info.frames > 0) {
+        const double offset = clampSeconds(params.startOffsetSeconds) * static_cast<double>(info.sampleRate);
+        entry.elapsed = std::min(offset, static_cast<double>(info.frames));
+    }
 
     // A fade in is a straight line from silence to the volume, counted from the first moment the sound is heard (after its delay).
     const double fadeIn = clampSeconds(params.fadeInSeconds);
@@ -233,7 +246,7 @@ void AudioLedger::SetVolume(AudioHandle handle, float volume, float fadeSeconds)
     Entry* entry = find(handle);
     // A sound that is stopping is on its way to silence and its volume is no longer anybody's to change.
     if (!entry || entry->finished || entry->stopping || entry->stopNow) return;
-    const float target = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
+    const float target = positiveZero(std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f));
     const double fade = clampSeconds(fadeSeconds);
     if (fade > 0.0) {
         // The same target while a fade to it is running is a call made again, which must not restart the fade.
@@ -285,9 +298,16 @@ void AudioLedger::Seek(AudioHandle handle, float seconds) {
     // In the clip's own seconds, clamped into the clip; the end of a one-shot is its end (Advance finishes it), and a loop's
     // wraps at its next tick. A loop sought to the end of its clip is at the end of its LOOP, as the mixer's voice is (the two
     // are the same frame for a loop that is the whole clip, and differ only where the clip has a tail past its loop).
+    //
+    // A clip with no length (one that could not be read: its rate is 0 too) is at its start, and the product is not formed for it: an
+    // infinite seek times a rate of 0 is a NaN, which is a CPU's own bits in the hash. A position of zero of either sign is +0.
     const double frames = static_cast<double>(entry->frames);
-    const double wanted = static_cast<double>(seconds) * static_cast<double>(entry->sampleRate);
-    entry->elapsed = std::clamp(wanted, 0.0, frames);
+    if (entry->frames == 0) {
+        entry->elapsed = 0.0;
+    } else {
+        const double wanted = static_cast<double>(seconds) * static_cast<double>(entry->sampleRate);
+        entry->elapsed = wanted > 0.0 ? std::min(wanted, frames) : 0.0;
+    }
     if (entry->loop && entry->elapsed >= frames) entry->elapsed = entry->loopEnd;
     Command command;
     command.kind = Command::Kind::Seek;
@@ -298,7 +318,7 @@ void AudioLedger::Seek(AudioHandle handle, float seconds) {
 
 void AudioLedger::SetGroupVolume(uint8_t group, float volume, float fadeSeconds) {
     if (group >= AudioGroups::kSlots || std::isnan(volume)) return;
-    const float target = std::clamp(volume, 0.0f, 1.0f);
+    const float target = positiveZero(std::clamp(volume, 0.0f, 1.0f));
     const float fade = static_cast<float>(clampSeconds(fadeSeconds));
     m_groupTarget[group] = target;
     m_groupFade[group] = fade;
@@ -334,7 +354,7 @@ void AudioLedger::Advance(float tickSeconds) {
     // The entries that finished in the last tick were visible for the whole of this one, and are gone now.
     m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(), [](const Entry& e) { return e.finished; }), m_entries.end());
 
-    const double dt = clampSeconds(tickSeconds);
+    const double dt = std::min(clampSeconds(tickSeconds), kMaxTickSeconds);
     for (Entry& e : m_entries) {
         if (e.stopNow || e.frames == 0) {
             e.finished = true;
