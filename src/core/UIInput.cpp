@@ -782,25 +782,38 @@ void BeginReplayedTickValues(entt::registry& registry, const std::vector<Input::
 }
 
 void EmitValueChangedEvents(entt::registry& registry) {
-    // Toggles, then sliders, each in EnTT's order: the queue sorts what it delivers by a total key, so the order of emission is nobody's to see.
+    // In the canonical order of ValuesThisTick: the toggles by key, then the sliders by key. The queue sorts what it DELIVERS by a total key, so below its cap the order of
+    // emission is nobody's to see; AT the cap (EventQueue::kMaxPerTick) the rest of a tick's events are dropped in emission order, and EnTT's order is how the world was built
+    // (the order components were added), which two runs holding the same state do not share. Sorted here, the events a full queue keeps are a function of the state.
+    struct Changed {
+        bool slider;
+        uint64_t key;
+        EventQueue::Event event;
+    };
+    std::vector<Changed> changed;
     for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
         if (!toggle.changedThisTick) continue;
-        EventQueue::Event event;
-        event.kind = EventQueue::kUiValueChanged;
-        event.source = EntityIds::Of(registry, entity);
-        event.value[0] = toggle.checked ? 1.0f : 0.0f;
-        event.value[1] = 0.0f;
-        EventQueue::Emit(registry, event);
+        Changed one{false, ClickKeyOf(registry, entity), {}};
+        one.event.kind = EventQueue::kUiValueChanged;
+        one.event.source = EntityIds::Of(registry, entity);
+        one.event.value[0] = toggle.checked ? 1.0f : 0.0f;
+        one.event.value[1] = 0.0f;
+        changed.push_back(one);
     }
     for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
         if (!slider.changedThisTick) continue;
-        EventQueue::Event event;
-        event.kind = EventQueue::kUiValueChanged;
-        event.source = EntityIds::Of(registry, entity);
-        event.value[0] = slider.value;
-        event.value[1] = 1.0f;
-        EventQueue::Emit(registry, event);
+        Changed one{true, ClickKeyOf(registry, entity), {}};
+        one.event.kind = EventQueue::kUiValueChanged;
+        one.event.source = EntityIds::Of(registry, entity);
+        one.event.value[0] = slider.value;
+        one.event.value[1] = 1.0f;
+        changed.push_back(one);
     }
+    std::sort(changed.begin(), changed.end(), [](const Changed& a, const Changed& b) {
+        if (a.slider != b.slider) return !a.slider;
+        return a.key < b.key;
+    });
+    for (const Changed& one : changed) EventQueue::Emit(registry, one.event);
 }
 
 void DiscardPendingClicks(entt::registry& registry) {

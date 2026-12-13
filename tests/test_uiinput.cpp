@@ -2450,6 +2450,66 @@ static void testAReplayedChangeEmitsTheEventTheRecordingDid() {
     EventQueue::EndTick(registry);
 }
 
+static void testAtTheQueuesCapTheEventsKeptAreTheLowestKeysAndNotTheOnesAddedFirst() {
+    // EventQueue::kMaxPerTick drops the rest of a tick's events NEWEST FIRST, so which ones are kept is the one place delivery is order-dependent (EventQueue.cpp). The widgets
+    // are emitted in the canonical order of ValuesThisTick (the toggles by key, then the sliders by key), not in the order EnTT happens to hold their components: that order is
+    // how a world was built, which two runs holding the same state do not share. Here the components are added in a stride-5 permutation of the entities (4104 is not a
+    // multiple of 5), so neither a forward nor a backward walk of the storage is by key; the sliders have the LOWEST ids and the toggles the rest, so a sort across both kinds
+    // by key would keep other events than "toggles first".
+    constexpr size_t kSliders = 104;
+    constexpr size_t kToggles = EventQueue::kMaxPerTick - kSliders + 100;   // 4092: the two kinds together are 100 more than the queue holds
+    constexpr size_t kTotal = kSliders + kToggles;
+    static_assert(kTotal == EventQueue::kMaxPerTick + 100 && kTotal % 5 != 0, "the permutation below needs a stride coprime to the count");
+    entt::registry registry;
+    std::vector<entt::entity> entities;
+    for (size_t i = 0; i < kTotal; ++i) entities.push_back(registry.create());
+    // Ids first: the sliders' entities are the first kSliders created, so they take the lowest ids.
+    for (const entt::entity entity : entities) EntityIds::Assign(registry, entity);
+    for (size_t step = 0; step < kTotal; ++step) {
+        const size_t index = (step * 5) % kTotal;
+        if (index < kSliders) {
+            registry.emplace<UISliderComponent>(entities[index]).changedThisTick = true;
+        } else {
+            registry.emplace<UIToggleComponent>(entities[index]).changedThisTick = true;
+        }
+    }
+
+    EventQueue::BeginTick(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    const std::vector<EventQueue::Event>& pending = EventQueue::Pending(registry);
+    CHECK_MSG(pending.size() == EventQueue::kMaxPerTick, "the queue is full");
+    CHECK_MSG(EventQueue::Dropped(registry) == kTotal - EventQueue::kMaxPerTick, "and the rest are counted as dropped");
+
+    // Emission order is the order of `pending` (the queue sorts only what it delivers, a tick later): the toggles by key, then the sliders by key, cut at the cap.
+    bool toggleFirstThenSlider = true;
+    bool ascendingWithinKind = true;
+    size_t toggles = 0, sliders = 0;
+    uint64_t previousKey = 0;
+    bool previousSlider = false;
+    for (const EventQueue::Event& event : pending) {
+        const bool slider = event.value[1] == 1.0f;
+        (slider ? sliders : toggles) += 1;
+        if (previousSlider && !slider) toggleFirstThenSlider = false;
+        if (slider == previousSlider && event.source <= previousKey) ascendingWithinKind = false;
+        previousKey = event.source;
+        previousSlider = slider;
+    }
+    CHECK_MSG(toggleFirstThenSlider, "the toggles are emitted before the sliders");
+    CHECK_MSG(ascendingWithinKind, "each kind in the order of its keys");
+    CHECK_MSG(toggles == kToggles && sliders == EventQueue::kMaxPerTick - kToggles,
+              "so the cap cuts the sliders: every toggle was kept and " + std::to_string(sliders) + " sliders");
+    // And the sliders it kept are the ones with the LOWEST keys, which are the first created (and numbered).
+    bool lowestSlidersKept = true;
+    size_t seen = 0;
+    for (const EventQueue::Event& event : pending) {
+        if (event.value[1] != 1.0f) continue;
+        if (seen >= kSliders || event.source != EntityIds::Of(registry, entities[seen])) lowestSlidersKept = false;
+        ++seen;
+    }
+    CHECK_MSG(lowestSlidersKept && seen == sliders, "the sliders kept are the lowest keys, whatever order the components were added in");
+    EventQueue::EndTick(registry);
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -2548,7 +2608,8 @@ static void runTests() {
     testAReplayedToggleLevelIsCheckedWhenItIsAnythingButZero();
     testAChangedValueEmitsOneEventNamingTheWidgetAndItsNewValue();
     testAReplayedChangeEmitsTheEventTheRecordingDid();
+    testAtTheQueuesCapTheEventsKeptAreTheLowestKeysAndNotTheOnesAddedFirst();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 430)
+TEST_MAIN("test_uiinput", 436)
