@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <limits>
 #include <memory>
@@ -1005,9 +1006,11 @@ static void testAFreshSingleVoiceIsBitIdenticalToTheOldMixer() {
 }
 
 static void testMixerSurvivesConcurrentParameterChanges() {
-    // The audio thread mixes in a loop while the game thread adds, removes, ramps and re-groups for 200 ms. Run under
+    // The audio thread mixes in a loop while the game thread adds, removes, ramps, pauses, seeks, fades, re-groups and asks for 200 ms. Run under
     // `tools/check.sh tsan` this is the check that the mutex covers every path; everywhere else it checks that nothing
-    // comes out that is not a number inside [-1, 1] and that nothing deadlocks.
+    // comes out that is not a number inside [-1, 1] and that nothing deadlocks. EVERY public call of the mixer that takes the lock is made here (the
+    // list below is that list: S11's transport calls were not in the first version of this case, and a lock_guard deleted from SeekSeconds passed it),
+    // and the case fails when one of them was never reached, so a call added to the list that is not made is not silent.
     AudioMixer mixer(48000, 2);
     const AudioClip clips[2] = {sawClip16(900, 2, 44100), sawClip16(512, 1, 48000)};
     std::atomic<bool> stop{false};
@@ -1030,44 +1033,85 @@ static void testMixerSurvivesConcurrentParameterChanges() {
     uint32_t seed = 12345u;
     const auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return (seed >> 8) & 0xFFFFu; };
     const auto unit = [&] { return static_cast<float>(next()) / 65535.0f; };
-    uint64_t operations = 0;
+    const auto anyLive = [&]() -> AudioMixer::VoiceId { return live.empty() ? AudioMixer::kInvalidVoice : live[next() % live.size()]; };
+    std::vector<AudioEvent> events;
+
+    struct Operation {
+        const char* name;
+        int weight;
+        std::function<void()> run;
+        uint64_t made = 0;
+    };
+    std::vector<Operation> operations = {
+        {"Add", 3, [&] {
+            AudioPlayParams params;
+            params.loop = (next() & 1u) != 0;
+            params.volume = unit();
+            params.pitch = 0.5f + 1.5f * unit();
+            params.pan = unit() * 2.0f - 1.0f;
+            params.group = static_cast<uint8_t>(next() % 8u);
+            params.startDelaySeconds = (next() % 4 == 0) ? 0.002f : 0.0f;
+            params.startOffsetSeconds = (next() % 4 == 0) ? 0.001f : 0.0f;
+            params.fadeInSeconds = (next() % 4 == 0) ? 0.003f : 0.0f;
+            const auto id = mixer.Add(clips[next() & 1u], params);
+            if (id != AudioMixer::kInvalidVoice) live.push_back(id);
+        }},
+        {"SetParameters", 1, [&] { mixer.SetParameters(anyLive(), (next() % 9 == 0) ? nan : unit(), 0.5f + 1.5f * unit(), unit() * 2.0f - 1.0f); }},
+        {"SetGroupGain(group, gain)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit()); }},
+        {"Remove", 2, [&] {
+            if (live.empty()) return;
+            const size_t at = next() % live.size();
+            mixer.Remove(live[at]);
+            live.erase(live.begin() + static_cast<std::ptrdiff_t>(at));
+        }},
+        {"IsPlaying, PositionOf", 1, [&] { (void)mixer.IsPlaying(anyLive()); (void)mixer.PositionOf(anyLive()); }},
+        {"VoiceCount, GroupGain", 1, [&] { (void)mixer.VoiceCount(); (void)mixer.GroupGain(static_cast<uint8_t>(next() % 8u)); }},
+        {"Pause, Resume, IsPaused", 1, [&] {
+            const AudioMixer::VoiceId id = anyLive();
+            if (next() & 1u) mixer.Pause(id); else mixer.Resume(id);
+            (void)mixer.IsPaused(id);
+        }},
+        {"SeekSeconds", 1, [&] { (void)mixer.SeekSeconds(anyLive(), (next() % 11 == 0) ? nan : static_cast<double>(unit()) * 0.02); }},
+        {"SetLoop, SetLoopPointsSeconds", 1, [&] {
+            const AudioMixer::VoiceId id = anyLive();
+            mixer.SetLoop(id, (next() & 1u) != 0);
+            mixer.SetLoopPointsSeconds(id, static_cast<double>(unit()) * 0.005, static_cast<double>(unit()) * 0.02);
+        }},
+        {"FadeTo", 1, [&] { mixer.FadeTo(anyLive(), unit(), unit() * 0.01f, (next() & 1u) ? FadeShape::Linear : FadeShape::EqualPower); }},
+        {"StopWithFade", 1, [&] { if (next() % 3 == 0) mixer.StopWithFade(anyLive(), unit() * 0.005f); }},
+        {"PositionSecondsOf, DurationSecondsOf", 1, [&] { (void)mixer.PositionSecondsOf(anyLive()); (void)mixer.DurationSecondsOf(anyLive()); }},
+        {"SetGroupPaused, IsGroupPaused", 1, [&] {
+            const uint8_t group = static_cast<uint8_t>(next() % 8u);
+            mixer.SetGroupPaused(group, (next() & 1u) != 0, unit() * 0.005f);
+            (void)mixer.IsGroupPaused(group);
+        }},
+        {"SetGroupGain(group, gain, seconds)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit(), unit() * 0.01f); }},
+        {"SetVoiceMode", 1, [&] { mixer.SetVoiceMode(anyLive(), (next() & 1u) != 0, static_cast<uint8_t>(next() % 8u), static_cast<uint8_t>(next() & 0xFFu)); }},
+        {"SetMaxVoices, MaxVoices", 1, [&] { mixer.SetMaxVoices(2u + next() % 40u); (void)mixer.MaxVoices(); }},
+        {"Stats, TakeStolen", 1, [&] { (void)mixer.Stats(); (void)mixer.TakeStolen(); }},
+        {"TakeEvents", 1, [&] { events.clear(); (void)mixer.TakeEvents(events); }},
+        {"IsReadingClip, DropFadingVoicesReading", 1, [&] {
+            const AudioClip& clip = clips[next() & 1u];
+            (void)mixer.IsReadingClip(clip);
+            if (next() % 8 == 0) (void)mixer.DropFadingVoicesReading(clip);
+        }},
+    };
+    int totalWeight = 0;
+    for (const Operation& op : operations) totalWeight += op.weight;
+    uint64_t performed = 0;
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
     while (std::chrono::steady_clock::now() < end) {
-        for (int i = 0; i < 20; ++i) {
-            switch (next() % 7) {
-            case 0: case 1: {
-                AudioPlayParams params;
-                params.loop = (next() & 1u) != 0;
-                params.volume = unit();
-                params.pitch = 0.5f + 1.5f * unit();
-                params.pan = unit() * 2.0f - 1.0f;
-                params.group = static_cast<uint8_t>(next() % 8u);
-                const auto id = mixer.Add(clips[next() & 1u], params);
-                if (id != AudioMixer::kInvalidVoice) live.push_back(id);
-                break;
-            }
-            case 2:
-                if (!live.empty()) mixer.SetParameters(live[next() % live.size()], (next() % 9 == 0) ? nan : unit(), 0.5f + 1.5f * unit(), unit() * 2.0f - 1.0f);
-                break;
-            case 3:
-                mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit());
-                break;
-            case 4:
-                if (!live.empty()) {
-                    const size_t at = next() % live.size();
-                    mixer.Remove(live[at]);
-                    live.erase(live.begin() + static_cast<std::ptrdiff_t>(at));
+        for (int i = 0; i < 40; ++i) {
+            int pick = static_cast<int>(next() % static_cast<uint32_t>(totalWeight));
+            for (Operation& op : operations) {
+                if (pick < op.weight) {
+                    op.run();
+                    ++op.made;
+                    break;
                 }
-                break;
-            case 5:
-                if (!live.empty()) { (void)mixer.IsPlaying(live[next() % live.size()]); (void)mixer.PositionOf(live[next() % live.size()]); }
-                break;
-            default:
-                (void)mixer.VoiceCount();
-                (void)mixer.GroupGain(static_cast<uint8_t>(next() % 8u));
-                break;
+                pick -= op.weight;
             }
-            ++operations;
+            ++performed;
         }
         std::this_thread::yield();
     }
@@ -1075,7 +1119,8 @@ static void testMixerSurvivesConcurrentParameterChanges() {
     audio.join();
 
     CHECK_MSG(!bad.load(), "every sample that came out was a number inside [-1, 1]");
-    CHECK_MSG(blocksMixed.load() > 0 && operations > 0, "both threads ran");
+    CHECK_MSG(blocksMixed.load() > 0 && performed > 0, "both threads ran");
+    for (const Operation& op : operations) CHECK_MSG(op.made > 0, std::string("the game thread made the call ") + op.name + " while the audio thread mixed");
 }
 
 // ---- S10: the voice cap -----------------------------------------------------------------------------------
@@ -2003,4 +2048,4 @@ static void runTests() {
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580: S10's mutation pass and the review's
 // clip-lifetime, live-mode and block-granular promotion cases included), so a case that stops running is seen.
-TEST_MAIN("test_mixer", 580)
+TEST_MAIN("test_mixer", 599)
