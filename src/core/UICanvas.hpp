@@ -492,6 +492,80 @@ struct UIPatch {
 int SliceNine(const UIRect& box, const glm::vec2& textureSize, float left, float top,
               float right, float bottom, float scale, UIPatch out[9]);
 
+// ---- Focus navigation (S14, stage 4) --------------------------------------
+//
+// Opt-in: a game that never creates a UINavigationSettings, or leaves `enabled` false, has none of this. Held in the registry's context (the registry is where the
+// frame owner and the layers meet), so UIInput::Update and UISystem::Render keep their signatures.
+struct UINavigationSettings {
+    bool enabled{false};
+    // Past the last element in a direction: false stays where it is, true goes to the far side.
+    bool wrap{false};
+    // While the ring is visible, the keys and pad buttons of every OTHER action are held back from the game (Input::SetNavigationCaptureActive): the arrow keys that
+    // move a player also move focus, and one press must not do both. Sticks are not held back.
+    bool captureGameInput{true};
+    glm::vec4 ringColor{1.0f, 0.82f, 0.25f, 1.0f};
+    float ringThickness{3.0f};   // in authored units, scaled with the UI
+    float ringPadding{4.0f};     // how far the ring stands off the element, in authored units
+};
+
+// What the navigation remembers between frames. FRAME-SCOPE state: never recorded and never hashed (a script cannot read it; there is no hasFocus), and cleared whenever the
+// scene changes under it (UIInput::ResetNavigation), because the handle can outlive the registry's contents.
+struct UINavigationState {
+    entt::entity focused{entt::null};
+    bool ringVisible{false};
+};
+
+// One frame of navigation input, assembled by the frame owner from the six named actions (UIInput::PublishNavigationInput) the way UIKeyboard is: edges of THIS frame.
+struct UINavInput {
+    bool up{false};
+    bool down{false};
+    bool left{false};
+    bool right{false};
+    bool accept{false};
+    bool cancel{false};   // not the UI's: it is an input the game reads (the action UICancel). Carried so a frame's assembly is whole.
+    bool pointerMoved{false};
+};
+
+enum class UINavDirection : uint8_t { Up, Down, Left, Right };
+enum class UINavKind : uint8_t { Button, Toggle, Slider };
+
+// An element focus can rest on: visible, enabled, not hidden by its container and not clipped away (the caller filters), with the rectangle the layout pass gave it.
+struct UINavCandidate {
+    entt::entity entity{entt::null};
+    UINavKind kind{UINavKind::Button};
+    UIRect rect;
+    int32_t layer{0};
+    bool horizontal{true};   // a slider's axis
+};
+
+// The element a direction moves focus to, from `from`: among the candidates (all of them, whatever their layer: the caller passes the active set), the one whose CENTRE lies
+// strictly in that half-plane of the focused centre, nearest first with the sideways offset counted double, so a column steps to the next row and a grid to the cell beside
+// it. A tie goes to the smaller sideways offset, then to the earlier candidate. With none in that direction: `wrap` goes to the candidate farthest back (the far side of
+// the row or column), otherwise `from` stays focused. `from` must be one of the candidates, or entt::null is returned.
+entt::entity NavigateFocus(const std::vector<UINavCandidate>& candidates, entt::entity from, UINavDirection direction, bool wrap);
+
+// What the first navigation input focuses: the topmost candidate, then the leftmost of those, then the earlier one.
+entt::entity FirstFocusable(const std::vector<UINavCandidate>& candidates);
+
+struct UINavResult {
+    UINavigationState state;
+    // Accept on a button or a toggle: the element to activate as a pointer release would.
+    entt::entity activated{entt::null};
+    // Left or right on a horizontal slider, up or down on a vertical one: the slider to step, and which way (+1 more, -1 less).
+    entt::entity stepped{entt::null};
+    int stepDirection{0};
+};
+
+// One frame of navigation. `candidates` are the focusable elements of EVERY layer; the active set is the highest layer that has any, so a pause menu on a raised layer owns
+// navigation and the HUD under it cannot be reached. Pure: no registry, no ImGui.
+//   - Disabled settings clear the state.
+//   - A focus that is not in the active set is lost (and the ring with it).
+//   - A navigation input (up, down, left, right, accept) with nothing focused focuses the first element and shows the ring; with a focus and the ring hidden it only shows
+//     the ring (the first press after the pointer took over does not also move or activate); otherwise a direction moves focus, or steps a focused slider along its axis,
+//     and accept activates a button or a toggle. A direction wins over accept in one frame, up over down over left over right.
+//   - The pointer moving hides the ring (focus is kept) unless an input arrived on the same frame.
+UINavResult UpdateNavigation(const UINavigationState& previous, const UINavigationSettings& settings, const UINavInput& input, const std::vector<UINavCandidate>& candidates);
+
 } // namespace UICanvas
 
 } // namespace Supersonic

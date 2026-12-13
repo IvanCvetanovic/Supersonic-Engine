@@ -233,6 +233,29 @@ bool SetSliderValue(entt::registry& registry, entt::entity entity, float value, 
 // TICK: a tick reads ViewportInfo::pointerOverGame, which is what a recording keeps.
 const UIPointerOwnership& PointerOwner(const entt::registry& registry);
 
+// --- Focus navigation (S14, stage 4) ---------------------------------------------------------------------------------------------------------
+//
+// Opt-in (UICanvas::UINavigationSettings::enabled, default off). The state machine is UICanvas::UpdateNavigation, a pure function; this is its registry half: the
+// candidates (visible, enabled, not hidden by a container and not clipped buttons, toggles and sliders, in the rectangles the layout pass gave them), the input
+// (UICanvas::UINavInput in the registry's context, consumed here), and applying the result with the rules a pointer uses - an accept on a button marks it clicked and
+// latches clickPending exactly as a release does, so ClicksThisTick, the recording and a script's wasClicked all see it; a toggle goes through ActivateToggle; a
+// slider steps through SetSliderValue (latched, so wasChanged and UI_VALUE_CHANGED hear it). All of it runs at the END of Update, so a click the pointer made and
+// the state this reads are the same frame's. Focus and the ring are FRAME-SCOPE state: never recorded, never hashed, never given to a script.
+
+// Assembles this frame's UINavInput from the six NavAction actions (Input::WasPressed) and the pointer (a mouse delta, or the left button down, with the cursor not
+// locked), and stores it in the registry's context for the next Update to consume, as the editor and the app assemble UIKeyboard. Does nothing and clears any input
+// left over when navigation is not enabled in the registry's UINavigationSettings, or when `active` is false (the editor's viewport does not have the keyboard, a
+// game that is not playing). When enabled it first calls Input::EnsureNavigationBindings, so the first frame it is on registers the six actions.
+void PublishNavigationInput(entt::registry& registry, bool active);
+
+// Forgets the focus and the ring, and any input waiting. For the moments the handle could name another entity or nothing at all: a scene load and Play and Stop (a
+// context object survives registry.clear(), and the slot may be recycled). Update validates the handle every frame as well; this is the belt to that brace.
+void ResetNavigation(entt::registry& registry);
+
+// Whether the game's own input is held back this frame: navigation enabled, captureGameInput set, the ring visible and the focus naming a live element. The frame
+// owner hands it to Input::SetNavigationCaptureActive, as it hands AnyTextFieldFocused to the text capture.
+bool NavigationCapturesGameInput(const entt::registry& registry);
+
 } // namespace UIInput
 
 } // namespace Supersonic

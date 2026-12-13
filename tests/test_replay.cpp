@@ -2126,6 +2126,94 @@ int loggedCount(Log::Level level, const std::string& category, const std::string
 
 } // namespace
 
+// S14, stage 4: the first frame navigation is on registers six actions, and a recording made across that moment must replay in a process that never turned navigation on.
+namespace {
+
+struct NavigationRun {
+    Recorded recorded;
+    std::string text;       // the file as written
+};
+
+// One tick of a "game" whose body is moved by what the tick was handed: the MoveX axis as SessionWorld's, and the navigation's own actions (a menu that reads them in a
+// tick, as a game with a pause menu does). `turnOnAt` is the tick at which the game turns navigation on: the frame owner publishes before the tick that follows it.
+bool navigationTick(SessionWorld& world, RecordingSession& session, bool drivingTheDevices, uint64_t turnOnAt) {
+    auto& clock = world.registry.ctx().get<SimulationClock>();
+    if (drivingTheDevices) {
+        if (clock.tick == turnOnAt) {
+            UICanvas::UINavigationSettings settings;
+            settings.enabled = true;
+            world.registry.ctx().insert_or_assign(settings);
+            UIInput::PublishNavigationInput(world.registry, true);   // registers the six actions, as the app's frame does
+        }
+        RawInputState state{};
+        state.keys[Key::D] = (clock.tick % 5) < 3;
+        state.keys[Key::Down] = clock.tick >= 6 && clock.tick < 9;
+        state.keys[Key::Enter] = clock.tick >= 9 && clock.tick < 11;
+        Input::Update(state);
+        Input::BeginTickInput();
+    }
+    if (!session.Step(world.registry, clock.tick)) return false;
+    float push = Input::GetAxis("MoveX") * 0.1f + 0.01f;
+    if (Input::IsDown("UIDown")) push += 0.5f;
+    if (Input::IsDown("UIAccept")) push += 0.25f;
+    world.registry.get<TransformComponent>(world.body).position.x += push;
+    ++clock.tick;
+    Input::EndReplayedTick();
+    return true;
+}
+
+NavigationRun recordNavigationRun(const std::string& name, uint64_t turnOnAt) {
+    NavigationRun out;
+    restDevices();
+    SessionWorld world;
+    RecordingSession session;
+    const fs::path file = sessionFile(name);
+    std::error_code ec;
+    fs::remove(file, ec);
+    CHECK_MSG(session.SetUp(world.registry, {"", file.string()}, kSessionScene), "a recording starts");
+    for (uint64_t i = 0; i < 14; ++i) {
+        const bool ran = navigationTick(world, session, true, turnOnAt);
+        CHECK_MSG(ran, "a recording never ends the run");
+        if (!ran) break;
+    }
+    std::ostringstream said;
+    CHECK_MSG(session.Finish(world.registry, file.string(), said), "the recording was written");
+    out.recorded.finalHash = StateHash::Compute(world.registry);
+    out.recorded.file = InputRecording::Load(file.string());
+    CHECK_MSG(out.recorded.file.ok, "what the session wrote reads back: " + out.recorded.file.error);
+    out.text = textOf(file);
+    restDevices();
+    return out;
+}
+
+} // namespace
+
+static void testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNeverDid() {
+    const NavigationRun withNavigation = recordNavigationRun("nav_midway", 5);
+    // The header lists the actions the ticks mention, and a tick mentions an action that is held in it: the two this run holds, registered at tick 5.
+    for (const char* name : {"UIDown", "UIAccept"}) {
+        CHECK_MSG(withNavigation.text.find(name) != std::string::npos, std::string("the recording's header lists ") + name + ", registered at tick 5");
+    }
+    CHECK_MSG(withNavigation.text.rfind("SUPERSONICREPLAY 2", 0) == 0, "and the file is still the version 2 file it always was: no widget, no seed");
+
+    // The control: the same devices with navigation never turned on land elsewhere, so what the tick read of the navigation actions is in the hash.
+    const NavigationRun without = recordNavigationRun("nav_never", 100);
+    CHECK_MSG(without.recorded.finalHash != withNavigation.recorded.finalHash, "without navigation the same key presses move the body less");
+    CHECK_MSG(without.text.find("UIDown") == std::string::npos, "and its file names none of the six");
+
+    // Replayed by a process that has not enabled navigation and has none of the six bound: the file alone drives the actions.
+    ReplayRig rig(withNavigation.recorded.file, "nav_midway_replay");
+    bool every = true;
+    for (uint64_t tick = 0; tick < 14 && every; ++tick) every = navigationTick(rig.world, rig.session, false, 5);
+    CHECK_MSG(every, "all fourteen recorded ticks run");
+    CHECK_MSG(!rig.session.Diverged(), "no checkpoint of the replay disagreed");
+    CHECK_MSG(StateHash::Compute(rig.world.registry) == withNavigation.recorded.finalHash, "and it lands on the hash the recording ended on");
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(verdict.str().rfind("Replay reproduced 14 of 14 recorded tick(s)", 0) == 0, "with the verdict the scripts grep: " + verdict.str());
+    CHECK_MSG(!Input::IsDown("UIDown"), "and the replaying process never had the actions bound");
+}
+
 static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
     // A session with neither path is the plain run: nothing recorded, nothing replayed, every tick accepted, nothing said.
     {
@@ -2818,6 +2906,7 @@ static void testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays() {
 
 static void runTests() {
     testARecordingSessionStepsAndStopsWhereTheAppDid();
+    testASessionThatTurnsNavigationOnMidRecordingReplaysInAProcessThatNeverDid();
     testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy();
     testAMidRunCheckpointIsComparedBeforeItsTick();
     testOnlyTheFirstDivergenceIsKept();
@@ -2887,4 +2976,4 @@ static void runTests() {
 }
 
 // The floor is the count (1594): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1594)
+TEST_MAIN("test_replay", 1641)

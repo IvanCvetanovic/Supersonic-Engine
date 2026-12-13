@@ -1523,6 +1523,9 @@ void SupersonicApp::Run() {
         // stays free of global state as well as free of a window, and the focus
         // rules can be tested without resetting anything.
         Input::SetTextCaptureActive(UIInput::AnyTextFieldFocused(m_registry));
+        // The same assignment every frame for the focus navigation (S14, stage 4): the game's keys and pad buttons are the navigation's while its ring shows. Read from the
+        // state the PREVIOUS frame's UI pass left, so the press that first shows the ring is also the game's (Input::SetNavigationCaptureActive).
+        Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));
         InputPolling::ApplyCursorMode(*m_window);
 
 #if SUPERSONIC_WINDOW_GLFW

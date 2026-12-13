@@ -110,6 +110,7 @@ add_engine_test(test_pointshadow)
 add_engine_test(test_cascades)
 add_engine_test(test_jobs)
 add_engine_test(test_uiinput)
+add_engine_test(test_uinav)
 add_engine_test(test_uicanvas)
 add_engine_test(test_worldshapes)
 # The physics debug view (core/DebugDraw.hpp): the pipelines that draw the shape lists, the outlines held to what the solver collides

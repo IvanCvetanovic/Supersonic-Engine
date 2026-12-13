@@ -4418,6 +4418,63 @@ void testApplyPendingSceneLoadClearsAndResetsInOrder() {
     restInput();
 }
 
+void testASceneLoadForgetsTheNavigationFocus() {
+    // S14, stage 4. UINavigationState is a handle in the registry's CONTEXT, which a scene load's registry.clear() does not touch, and a loader that makes entities with the handles
+    // it was given can put a different element under the very same handle. The load forgets it (UIInput::ResetNavigation) once the new scene is in; a load that failed leaves
+    // the old scene open and so leaves its focus; a registry that never navigated is not given a state by a load.
+    restInput();
+    {
+        LoadWorld world;
+        if (!world.started) {
+            CHECK_MSG(false, "the load world starts: " + world.w.error);
+            return;
+        }
+        DriverWorld& w = world.w;
+        UICanvas::UINavigationState state;
+        state.focused = w.registry.view<TransformComponent>().front();
+        state.ringVisible = true;
+        w.registry.ctx().insert_or_assign(state);
+        w.registry.ctx().insert_or_assign(UICanvas::UINavInput{});
+
+        w.driver->ApplyPendingSceneLoad();
+        CHECK_MSG(w.registry.ctx().get<UICanvas::UINavigationState>().focused != entt::null, "nothing pending: the focus is left alone");
+
+        w.sceneManager.RequestLoad("tests/smoke/there_is_no_such_scene.scene");
+        w.driver->ApplyPendingSceneLoad();
+        const auto& kept = w.registry.ctx().get<UICanvas::UINavigationState>();
+        CHECK_MSG(kept.focused != entt::null && kept.ringVisible, "a load that failed leaves the old scene open and its focus with it");
+
+        UICanvas::UINavInput waiting;
+        waiting.down = true;
+        w.registry.ctx().insert_or_assign(waiting);
+        w.sceneManager.RequestLoad(kParented);
+        w.driver->ApplyPendingSceneLoad();
+        const auto& after = w.registry.ctx().get<UICanvas::UINavigationState>();
+        CHECK_MSG(after.focused == entt::null && !after.ringVisible, "a load that worked forgets the focus and the ring");
+        CHECK_MSG(!w.registry.ctx().get<UICanvas::UINavInput>().down, "and an input that was waiting for the next frame, which was the old scene's");
+
+        state.focused = w.registry.view<TransformComponent>().front();
+        state.ringVisible = true;
+        w.registry.ctx().insert_or_assign(state);
+        w.sceneManager.RequestNew();
+        w.driver->ApplyPendingSceneLoad();
+        CHECK_MSG(w.registry.ctx().get<UICanvas::UINavigationState>().focused == entt::null, "and so does a new scene");
+    }
+    {
+        LoadWorld world;
+        if (!world.started) {
+            CHECK_MSG(false, "the load world starts: " + world.w.error);
+            return;
+        }
+        DriverWorld& w = world.w;
+        w.sceneManager.RequestLoad(kParented);
+        w.driver->ApplyPendingSceneLoad();
+        CHECK_MSG(w.registry.ctx().find<UICanvas::UINavigationState>() == nullptr && w.registry.ctx().find<UICanvas::UINavInput>() == nullptr,
+                  "a game that never navigated has no state made for it by a load");
+    }
+    restInput();
+}
+
 void testTheSceneLoadedHookIsReadWhenItIsCalled() {
     // The app's hook is a lambda that reads m_editorLayer AT CALL TIME: the editor layer is made later in the constructor than the
     // driver is built, and a lambda that had captured `m_editorLayer.get()` when the driver was built would hold a null, and the null
@@ -5868,10 +5925,10 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(!load.empty(), "SimulationDriver::ApplyPendingSceneLoad is found");
     has(load,
         "if (!m_p.sceneManager.HasPending()) return; SerializationResult result{}; if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return; "
-        "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); } else { "
+        "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); UIInput::ResetNavigation(m_p.registry); } else { "
         "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); }",
-        "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list, a failure only logs, the hook is "
-        "called once with the result either way, and the pacer is reset last (X46, M19)");
+        "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list and forgets the navigation focus "
+        "(S14, stage 4: a deliberate edit of this marker), a failure only logs, the hook is called once with the result either way, and the pacer is reset last (X46, M19)");
     const std::string close = functionText("void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {");
     has(close,
         "if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_p.registry); } "
@@ -7917,6 +7974,7 @@ static void runTests() {
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
     testApplyPendingSceneLoadClearsAndResetsInOrder();
+    testASceneLoadForgetsTheNavigationFocus();
     testTheSceneLoadedHookIsReadWhenItIsCalled();
     testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker();
     testAChangedWidgetIsAnEventTheTickAfterAndAReplayHearsTheRecordedOnes();
@@ -7998,4 +8056,4 @@ static void runTests() {
 // With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
 // S14's source-text case (the pre-tick ownership pass and the editor's guard): ten checks, so 1880 with no plugin beside the binary and 1894 where there is one.
 // S14's stage 3 (UI_VALUE_CHANGED from the tick: one driver case, eighteen checks, and the emission's place in the source text, three): 1901 with no plugin beside the binary and 1915 where there is one.
-TEST_MAIN("test_simdriver", 1901)
+TEST_MAIN("test_simdriver", 1921)

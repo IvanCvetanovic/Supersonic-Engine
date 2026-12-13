@@ -2358,6 +2358,220 @@ static void testPrefetchAsksForEverySkinAndWidgetPicture() {
     CHECK_MSG(asked == want, "one ask for each picture a button, a toggle or a slider names (got " + std::to_string(asked.size()) + ")");
 }
 
+// ---- Focus navigation drawn (S14, stage 4) ------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr ImU32 kRingColour = IM_COL32(211, 21, 41, 255);
+constexpr ImU32 kHigherPanel = IM_COL32(212, 22, 42, 255);
+
+// Navigation on, the ring in a colour nothing else draws, and `entity` focused with the ring showing (or not).
+void focusWithRing(entt::registry& registry, entt::entity entity, bool ringVisible = true, float thickness = 4.0f, float padding = 6.0f) {
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    settings.ringColor = toVec4(kRingColour);
+    settings.ringThickness = thickness;
+    settings.ringPadding = padding;
+    registry.ctx().insert_or_assign(settings);
+    UICanvas::UINavigationState state;
+    state.focused = entity;
+    state.ringVisible = ringVisible;
+    registry.ctx().insert_or_assign(state);
+}
+
+entt::entity makePlainButton(entt::registry& registry, const glm::vec2& offset, int32_t layer = 0) {
+    const auto entity = registry.create();
+    auto& button = registry.emplace<UIButtonComponent>(entity);
+    button.anchor = UIAnchor::TopLeft;
+    button.offset = offset;
+    button.size = glm::vec2(200.0f, 60.0f);
+    button.cornerRadius = 0.0f;
+    button.color = toVec4(kFaceColour);
+    button.hoverColor = toVec4(kFaceColour);
+    button.pressColor = toVec4(kFaceColour);
+    if (layer != 0) registry.emplace<UIOrderComponent>(entity).layer = layer;
+    return entity;
+}
+
+// Where in the order the lists were filled the first triangle corner of a colour was added: a smaller number was drawn earlier, so it is UNDER a larger one.
+long firstDrawnIndexOf(ImU32 colour) {
+    long counter = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (const ImDrawCmd& cmd : commands->CmdBuffer) {
+            if (cmd.UserCallback != nullptr) continue;
+            for (unsigned int e = 0; e < cmd.ElemCount; ++e, ++counter) {
+                const ImDrawIdx index = commands->IdxBuffer[static_cast<int>(cmd.IdxOffset + e)];
+                if (commands->VtxBuffer[static_cast<int>(cmd.VtxOffset) + index].col == colour) return counter;
+            }
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
+static void testAFocusedButtonShowsItsFocusedPictureOnlyWhileTheRingShows() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makeSkinnedButton(registry);
+    registry.get<UIButtonComponent>(entity).skin.focused = "assets/ui/focused.png";
+    registry.ctx().emplace<UIImageResolver>(skinResolver());
+
+    focusWithRing(registry, entity);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA5)) == 1 && quadsOf(static_cast<ImTextureID>(0xA1)) == 0, "focused with the ring showing: the focused picture, in place of the normal one");
+
+    focusWithRing(registry, entity, false);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA5)) == 0 && quadsOf(static_cast<ImTextureID>(0xA1)) == 1, "focused with the ring hidden (the pointer has the screen): the normal one");
+
+    focusWithRing(registry, entity);
+    renderWithPointer(registry, pointerAtPoint(200.0f, 130.0f));
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA2)) == 1 && quadsOf(static_cast<ImTextureID>(0xA5)) == 0, "hovered and focused: the hover picture, as the skin's order says");
+
+    const auto other = makePlainButton(registry, glm::vec2(500.0f, 500.0f));
+    focusWithRing(registry, other);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA5)) == 0 && quadsOf(static_cast<ImTextureID>(0xA1)) == 1, "another element focused: this one is idle");
+
+    // A focused button with no focused picture draws its normal one: the ring is what shows it has the focus.
+    registry.get<UIButtonComponent>(entity).skin.focused.clear();
+    focusWithRing(registry, entity);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(quadsOf(static_cast<ImTextureID>(0xA1)) == 1, "no focused picture: the normal one");
+}
+
+static void testTheFocusRingIsAnOutlineAroundTheFocusedElementAtItsPadding() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makePlainButton(registry, glm::vec2(100.0f, 100.0f));   // (100,100) to (300,160)
+    makePlainButton(registry, glm::vec2(100.0f, 300.0f));
+    focusWithRing(registry, entity, true, 4.0f, 6.0f);
+    renderWithPointer(registry, kAway);
+    const Extent ring = extentOfColour(kRingColour);
+    // The path is the rectangle stood off by 6 (94,94)-(306,166) and the stroke is 4 wide, 2 each side of the path: (92,92)-(308,168).
+    CHECK_MSG(is(ring, 92.0f, 92.0f, 308.0f, 168.0f, 2.0f), "the ring stands 6 off the button and is 4 thick: " + show(ring));
+    const float area = areaOfColour(kRingColour);
+    CHECK_MSG(area > 1500.0f && area < 3500.0f, "and it is an outline: its area is a band (" + std::to_string(area) + "), not the 216 x 76 filled");
+
+    // Ring hidden, navigation off, nothing focused, a focus that names nothing: no ring.
+    focusWithRing(registry, entity, false);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "no ring while the pointer has the screen");
+    focusWithRing(registry, entt::null, true);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "no ring with nothing focused");
+    focusWithRing(registry, entity, true);
+    registry.ctx().insert_or_assign(UICanvas::UINavigationSettings{});
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "no ring when navigation is off, whatever the state says");
+    focusWithRing(registry, entity, true, 0.0f, 6.0f);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "and none with a thickness of nothing");
+    registry.get<UIButtonComponent>(entity).visible = false;
+    focusWithRing(registry, entity, true);
+    renderWithPointer(registry, kAway);
+    CHECK_MSG(extentOfColour(kRingColour).vertices == 0, "and none around an element that is not drawn");
+}
+
+static void testTheRingAndItsPaddingScaleWithTheScreenAndTakeTheSettingsColour() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = makePlainButton(registry, glm::vec2(100.0f, 100.0f));   // at twice the reference height: (200,200) to (600,320)
+    focusWithRing(registry, entity, true, 4.0f, 6.0f);
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(3840.0f, 2160.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(3840.0f, 2160.0f)}, kAway, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+    const Extent ring = extentOfColour(kRingColour);
+    // Padding 12 and thickness 8: the path (188,188)-(612,332), the outer edge 4 beyond it.
+    CHECK_MSG(is(ring, 184.0f, 184.0f, 616.0f, 336.0f, 2.5f), "at twice the height the padding and the thickness are twice as many pixels: " + show(ring));
+}
+
+static void testAToggleAndASliderAreRingedToo() {
+    HeadlessImGui imgui;
+    {
+        entt::registry registry;
+        const auto toggle = makeToggle(registry, 0, false);   // (40,40) 300 x 48
+        focusWithRing(registry, toggle, true, 4.0f, 6.0f);
+        renderWithPointer(registry, kAway);
+        CHECK_MSG(is(extentOfColour(kRingColour), 32.0f, 32.0f, 348.0f, 96.0f, 2.0f), "a toggle's ring: " + show(extentOfColour(kRingColour)));
+    }
+    {
+        entt::registry registry;
+        const auto slider = makeSlider(registry, true, 0.5f);   // (40,40) 360 x 36
+        focusWithRing(registry, slider, true, 4.0f, 6.0f);
+        renderWithPointer(registry, kAway);
+        CHECK_MSG(is(extentOfColour(kRingColour), 32.0f, 32.0f, 408.0f, 84.0f, 2.0f), "a slider's ring: " + show(extentOfColour(kRingColour)));
+    }
+}
+
+static void testTheRingIsDrawnOnTheLayerOfItsElementOverWhatIsBelowAndUnderWhatIsAbove() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto hud = makePlainButton(registry, glm::vec2(100.0f, 100.0f));
+    const auto cover = registry.create();
+    auto& panel = registry.emplace<UIPanelComponent>(cover);
+    panel.anchor = UIAnchor::TopLeft;
+    panel.offset = glm::vec2(0.0f, 0.0f);
+    panel.size = glm::vec2(1920.0f, 1080.0f);
+    panel.color = toVec4(kHigherPanel);
+    panel.cornerRadius = 0.0f;
+    registry.emplace<UIOrderComponent>(cover).layer = 5;
+    focusWithRing(registry, hud);
+    // A focused element UNDER a cover is not on the highest layer with anything focusable... the cover is a panel and not focusable, so the HUD button keeps it.
+    renderWithPointer(registry, kAway);
+    const long face = firstDrawnIndexOf(kFaceColour);
+    const long ring = firstDrawnIndexOf(kRingColour);
+    const long over = firstDrawnIndexOf(kHigherPanel);
+    CHECK_MSG(face >= 0 && ring >= 0 && over >= 0, "the button, its ring and the cover are all drawn");
+    CHECK_MSG(face < ring, "the ring is drawn over the face of its own element");
+    CHECK_MSG(ring < over, "and under a higher layer: it is on its element's layer, not above the screen");
+}
+
+static void testTheRingIsConfinedToTheClipOfItsElement() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto viewport = registry.create();
+    auto& panel = registry.emplace<UIPanelComponent>(viewport);
+    panel.anchor = UIAnchor::TopLeft;
+    panel.offset = glm::vec2(100.0f, 100.0f);
+    panel.size = glm::vec2(400.0f, 200.0f);   // (100,100) to (500,300)
+    panel.color = toVec4(kOverlay);
+    panel.cornerRadius = 0.0f;
+    panel.clipsChildren = true;
+    const auto inside = makePlainButton(registry, glm::vec2(350.0f, 240.0f));   // (350,240) to (550,300): the right edge is outside the clip
+    registry.emplace<HierarchyComponent>(inside).parent = viewport;
+    focusWithRing(registry, inside, true, 4.0f, 6.0f);
+    renderWithPointer(registry, kAway);
+    const Extent ring = extentOfColour(kRingColour);
+    CHECK_MSG(ring.vertices > 0 && ring.maxX > 500.0f, "a partly visible element is ringed, and the ring itself reaches past the viewport's edge: " + show(ring));
+    // ImGui clips by the rectangle of the command and not by moving a vertex, so the clip is read off the commands that drew the colour.
+    bool every = true;
+    int commands = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* drawn = data->CmdLists[list];
+        for (const ImDrawCmd& cmd : drawn->CmdBuffer) {
+            if (cmd.UserCallback != nullptr) continue;
+            bool holdsTheRing = false;
+            for (unsigned int e = 0; e < cmd.ElemCount; ++e) {
+                const ImDrawIdx index = drawn->IdxBuffer[static_cast<int>(cmd.IdxOffset + e)];
+                holdsTheRing = holdsTheRing || drawn->VtxBuffer[static_cast<int>(cmd.VtxOffset) + index].col == kRingColour;
+            }
+            if (!holdsTheRing) continue;
+            ++commands;
+            every = every && cmd.ClipRect.z <= 500.5f && cmd.ClipRect.w <= 300.5f;
+        }
+    }
+    CHECK_MSG(commands > 0 && every, "but it is drawn under the clip its container gives it: the viewport's right and bottom edges, 500 and 300");
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -2413,7 +2627,15 @@ static void runTests() {
     testASkinIsDrawnBetweenTheSamplerSwitchesWhenItsFileAsksForNearest();
     testWithinALayerTheWidgetsDrawInTheOrderTheInputRanksThem();
     testPrefetchAsksForEverySkinAndWidgetPicture();
+
+    // S14, stage 4: the focus ring and the focused picture.
+    testAFocusedButtonShowsItsFocusedPictureOnlyWhileTheRingShows();
+    testTheFocusRingIsAnOutlineAroundTheFocusedElementAtItsPadding();
+    testTheRingAndItsPaddingScaleWithTheScreenAndTakeTheSettingsColour();
+    testAToggleAndASliderAreRingedToo();
+    testTheRingIsDrawnOnTheLayerOfItsElementOverWhatIsBelowAndUnderWhatIsAbove();
+    testTheRingIsConfinedToTheClipOfItsElement();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 214)
+TEST_MAIN("test_uilayer", 234)

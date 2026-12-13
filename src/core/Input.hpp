@@ -82,6 +82,17 @@ namespace Touch {
 constexpr int kMaxContacts = 8;
 } // namespace Touch
 
+// The six named actions focus navigation reads (S14, stage 4). Registered by Input::EnsureNavigationBindings the first time a game turns navigation on, so S12's rebinding
+// and deadzone apply to them like any other action, and exempt from the capture veto below.
+namespace NavAction {
+inline constexpr const char* Up = "UIUp";
+inline constexpr const char* Down = "UIDown";
+inline constexpr const char* Left = "UILeft";
+inline constexpr const char* Right = "UIRight";
+inline constexpr const char* Accept = "UIAccept";
+inline constexpr const char* Cancel = "UICancel";
+} // namespace NavAction
+
 // One finger, as the device reports it.
 //
 // No phase here, deliberately. This is a snapshot of what is touching the
@@ -586,6 +597,22 @@ public:
     // field itself has to read Backspace through something.
     static void SetTextCaptureActive(bool active);
     static bool TextCaptureActive();
+
+    // Focus navigation holds the game's input (S14, stage 4).
+    //
+    // Raised by the frame owner while the focus ring is visible and UINavigationSettings::captureGameInput is set, so that the arrow keys and D-pad that move
+    // focus do not also move the player. While raised, the KEY sources and the PAD BUTTONS of every action but the six NavAction ones, and the keyboard part of every
+    // axis, contribute nothing. Not vetoed: the mouse buttons, the sticks (a pad axis), and the six navigation actions themselves. The tick reads what these answer,
+    // and the tick's input is what a recording keeps, so a replay is unaffected. It is a frame-level flag set once per frame like the text capture, never recorded.
+    // The press that REVEALS the ring is read before the flag goes up, so the game also hears that one press.
+    static void SetNavigationCaptureActive(bool active);
+    static bool NavigationCaptureActive();
+    // Whether `action` is one of the six NavAction names.
+    static bool IsNavigationAction(const std::string& action);
+    // Binds the six navigation actions that are not bound yet and leaves any that are (a game that rebound UIAccept keeps its binding): UIUp Key::Up and Pad::DpadUp,
+    // UIDown Key::Down and Pad::DpadDown, UILeft Key::Left and Pad::DpadLeft, UIRight Key::Right and Pad::DpadRight, UIAccept Key::Enter and Pad::A, UICancel
+    // Key::Escape and Pad::B.
+    static void EnsureNavigationBindings();
 
     // ---- Contacts ---------------------------------------------------------
     //

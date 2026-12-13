@@ -443,6 +443,8 @@ void SimulationDriver::ApplyPendingSceneLoad() {
         m_p.contactTracker.Clear();
         // And the contacts the debug view holds: they name entities of the level just left.
         ClearDebugContacts();
+        // And the focus navigation holds: a handle in the registry's context survives the clear, and may now name another element (S14, stage 4).
+        UIInput::ResetNavigation(m_p.registry);
     } else {
         // A failed load leaves the previous scene open - Deserialize parses
         // before it touches the registry - so this is a report, not a crash.

@@ -102,6 +102,42 @@ struct ClipScope {
     ClipScope& operator=(const ClipScope&) = delete;
 };
 
+// The element the focus ring is on this frame, or none: navigation on, the ring showing, and the focus naming a live element. UIInput::Update has already validated it
+// (an element that hid, was disabled or was clipped away this frame is no longer focused), so this is a read of the answer and not a second opinion.
+entt::entity ringedEntity(const entt::registry& registry) {
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+    if (settings == nullptr || state == nullptr || !settings->enabled || !state->ringVisible) return entt::null;
+    if (state->focused == entt::null || !registry.valid(state->focused)) return entt::null;
+    return state->focused;
+}
+
+// Where the ring goes: the focused element's rectangle as it is drawn, and the corner radius to follow (a button's own; the box of a toggle and the bar of a slider are
+// square). False when the entity is not a button, toggle or slider, or is not drawn.
+bool ringTargetOf(const entt::registry& registry, const UICanvas::StackedLayout& stacked, entt::entity entity, const UIRect& gameRect, float scale, UIRect& rect,
+                  float& rounding) {
+    if (stacked.Hidden(entity) || stacked.Clipped(entity)) return false;
+    if (const auto* button = registry.try_get<UIButtonComponent>(entity)) {
+        if (!button->visible) return false;
+        rect = placedRect(stacked, entity, button->anchor, button->offset, button->size, gameRect, scale);
+        rounding = button->cornerRadius * scale;
+        return true;
+    }
+    if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
+        if (!toggle->visible) return false;
+        rect = placedRect(stacked, entity, toggle->anchor, toggle->offset, toggle->size, gameRect, scale);
+        rounding = 0.0f;
+        return true;
+    }
+    if (const auto* slider = registry.try_get<UISliderComponent>(entity)) {
+        if (!slider->visible) return false;
+        rect = placedRect(stacked, entity, slider->anchor, slider->offset, slider->size, gameRect, scale);
+        rounding = 0.0f;
+        return true;
+    }
+    return false;
+}
+
 // A picture by asset path, drawn into `rect` through the resolver in the registry context (the store's, in a running app): the one routine a button's skin, a toggle's
 // two pictures and a slider's three go through (S14). The same rules as a UIImageComponent's, and none of its code: the image block below is left as S13 wrote it.
 //   - nothing is drawn, and false is returned, when the path is empty, no resolver is published, or the file cannot be read (or has not been read yet): the caller then
@@ -622,6 +658,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // frame rather than lagging it by one.
     UIInput::Update(registry, gameRect, pointer, keyboard, stacked);
 
+    // The focus navigation ended Update with (S14): which element, if any, wears the ring and the button's focused picture this frame.
+    const entt::entity ringed = ringedEntity(registry);
+
     // Once per layer, low to high, so a pause menu covers the HUD it is drawn
     // over. Within a layer: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
@@ -820,10 +859,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         // A SKIN (S14): the picture for the state replaces the colour fill, and the label is drawn over it either way. A picture that is not there to draw (empty, unread, an
         // unreadable file) leaves the colour fill, so a button is never invisible while its art loads. A disabled button whose skin has no disabled picture draws the
-        // normal one dimmed. Focus is not asked here yet: the focused picture is the navigation's (UIStateSkin::focused).
+        // normal one dimmed. The focused picture is drawn while the navigation's ring is on this button (hover beats it, as ChooseSkinState says).
         bool pictured = false;
         if (button.skin.any()) {
-            const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.hovered, false);
+            const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.hovered, entity == ringed);
             const bool dimmedNormal = state == UICanvas::SkinState::Disabled && button.skin.disabled.empty();
             pictured = drawPicture(registry, draw, skinPathFor(button.skin, state), rect, button.skin.border, button.skin.textureSize, scale,
                                    glm::vec4(1.0f, 1.0f, 1.0f, dimmedNormal ? 0.55f : 1.0f));
@@ -1075,6 +1114,21 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // its own glyphs would read as two overlapping paragraphs.
         draw->AddText(face, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
                       nullptr, wrap);
+    }
+
+    // The focus ring (S14, stage 4): an outline stood off the focused element, on ITS layer and after everything else on it, so a menu's ring is over the menu and under
+    // whatever is raised above it, and confined to the clip its element has, so a row half scrolled out of a list has half a ring. Thickness and padding are authored
+    // units and scale with the UI like every other size here.
+    if (ringed != entt::null && layerOf(registry, ringed) == layer) {
+        const auto& ring = registry.ctx().get<UICanvas::UINavigationSettings>();
+        UIRect target;
+        float rounding = 0.0f;
+        if (ring.ringThickness > 0.0f && ringTargetOf(registry, stacked, ringed, gameRect, scale, target, rounding)) {
+            const ClipScope clip(draw, stacked, ringed);
+            const float padding = ring.ringPadding * scale;
+            draw->AddRect(toVec(target.min - glm::vec2(padding)), toVec(target.max + glm::vec2(padding)), toColor(ring.ringColor),
+                          rounding > 0.0f ? rounding + std::max(padding, 0.0f) : 0.0f, 0, ring.ringThickness * scale);
+        }
     }
 
     }  // layer

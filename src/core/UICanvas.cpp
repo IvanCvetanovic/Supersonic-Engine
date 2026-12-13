@@ -633,6 +633,154 @@ int SliceNine(const UIRect& box, const glm::vec2& textureSize, float left, float
     return count;
 }
 
+// ---- Focus navigation (S14, stage 4) --------------------------------------
+
+namespace {
+
+glm::vec2 centreOf(const UIRect& rect) { return (rect.min + rect.max) * 0.5f; }
+
+// How far along a direction, and how far to the side of it, a displacement is. Screen space: y grows downward, so Down is +y.
+struct Offset {
+    float along{0.0f};
+    float aside{0.0f};
+};
+
+Offset offsetIn(const glm::vec2& displacement, UINavDirection direction) {
+    switch (direction) {
+        case UINavDirection::Up:    return {-displacement.y, std::fabs(displacement.x)};
+        case UINavDirection::Down:  return {displacement.y, std::fabs(displacement.x)};
+        case UINavDirection::Left:  return {-displacement.x, std::fabs(displacement.y)};
+        case UINavDirection::Right: return {displacement.x, std::fabs(displacement.y)};
+    }
+    return {};
+}
+
+// Better means a lower cost, then a smaller sideways offset; the caller keeps the earlier of two that tie on both by only replacing on a strictly better one.
+struct Choice {
+    entt::entity entity{entt::null};
+    float cost{0.0f};
+    float aside{0.0f};
+
+    bool beats(float otherCost, float otherAside) const {
+        if (entity == entt::null) return true;
+        if (otherCost != cost) return otherCost < cost;
+        return otherAside < aside;
+    }
+};
+
+}  // namespace
+
+entt::entity NavigateFocus(const std::vector<UINavCandidate>& candidates, entt::entity from, UINavDirection direction, bool wrap) {
+    if (from == entt::null) return entt::null;
+    const UINavCandidate* origin = nullptr;
+    for (const UINavCandidate& candidate : candidates) {
+        if (candidate.entity == from) {
+            origin = &candidate;
+            break;
+        }
+    }
+    if (origin == nullptr) return entt::null;
+
+    const glm::vec2 here = centreOf(origin->rect);
+    Choice ahead;    // the nearest strictly in the half-plane the direction names
+    Choice behind;   // for a wrap: the farthest strictly the other way, a sideways offset counting against it as it does for the near one
+    for (const UINavCandidate& candidate : candidates) {
+        if (candidate.entity == from) continue;
+        const Offset offset = offsetIn(centreOf(candidate.rect) - here, direction);
+        if (offset.along > 0.0f) {
+            const float cost = offset.along + 2.0f * offset.aside;
+            if (ahead.beats(cost, offset.aside)) ahead = Choice{candidate.entity, cost, offset.aside};
+        } else if (offset.along < 0.0f) {
+            const float cost = -(-offset.along - 2.0f * offset.aside);   // the farther and the straighter, the lower
+            if (behind.beats(cost, offset.aside)) behind = Choice{candidate.entity, cost, offset.aside};
+        }
+    }
+    if (ahead.entity != entt::null) return ahead.entity;
+    if (wrap && behind.entity != entt::null) return behind.entity;
+    return from;
+}
+
+entt::entity FirstFocusable(const std::vector<UINavCandidate>& candidates) {
+    const UINavCandidate* best = nullptr;
+    for (const UINavCandidate& candidate : candidates) {
+        if (best == nullptr || candidate.rect.min.y < best->rect.min.y ||
+            (candidate.rect.min.y == best->rect.min.y && candidate.rect.min.x < best->rect.min.x)) {
+            best = &candidate;
+        }
+    }
+    return best != nullptr ? best->entity : entt::null;
+}
+
+UINavResult UpdateNavigation(const UINavigationState& previous, const UINavigationSettings& settings, const UINavInput& input, const std::vector<UINavCandidate>& candidates) {
+    UINavResult result;
+    if (!settings.enabled) return result;   // the state is the cleared one
+
+    // The active set: what the highest layer that has anything focusable holds.
+    std::vector<UINavCandidate> active;
+    int32_t top = 0;
+    bool any = false;
+    for (const UINavCandidate& candidate : candidates) {
+        if (!any || candidate.layer > top) top = candidate.layer;
+        any = true;
+    }
+    for (const UINavCandidate& candidate : candidates) {
+        if (candidate.layer == top) active.push_back(candidate);
+    }
+
+    const UINavCandidate* focused = nullptr;
+    if (previous.focused != entt::null) {
+        for (const UINavCandidate& candidate : active) {
+            if (candidate.entity == previous.focused) {
+                focused = &candidate;
+                break;
+            }
+        }
+    }
+
+    result.state = previous;
+    if (focused == nullptr) result.state = UINavigationState{};   // a focus that is not there to be focused: gone, and its ring with it
+
+    const bool pressedSomething = input.up || input.down || input.left || input.right || input.accept;
+    if (!pressedSomething) {
+        if (input.pointerMoved) result.state.ringVisible = false;
+        return result;
+    }
+    if (active.empty()) return result;
+
+    if (focused == nullptr) {
+        result.state.focused = FirstFocusable(active);
+        result.state.ringVisible = true;
+        return result;
+    }
+    if (!result.state.ringVisible) {
+        result.state.ringVisible = true;
+        return result;
+    }
+
+    // One direction a frame, in a fixed order; a direction beats an accept.
+    const bool horizontalSlider = focused->kind == UINavKind::Slider && focused->horizontal;
+    const bool verticalSlider = focused->kind == UINavKind::Slider && !focused->horizontal;
+    const auto move = [&](UINavDirection direction) {
+        result.state.focused = NavigateFocus(active, focused->entity, direction, settings.wrap);
+    };
+    const auto step = [&](int direction) {
+        result.stepped = focused->entity;
+        result.stepDirection = direction;
+    };
+    if (input.up) {
+        if (verticalSlider) step(1); else move(UINavDirection::Up);
+    } else if (input.down) {
+        if (verticalSlider) step(-1); else move(UINavDirection::Down);
+    } else if (input.left) {
+        if (horizontalSlider) step(-1); else move(UINavDirection::Left);
+    } else if (input.right) {
+        if (horizontalSlider) step(1); else move(UINavDirection::Right);
+    } else if (input.accept && focused->kind != UINavKind::Slider) {
+        result.activated = focused->entity;
+    }
+    return result;
+}
+
 } // namespace UICanvas
 
 } // namespace Supersonic

@@ -267,6 +267,81 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
     }
 }
 
+// ---- Focus navigation (S14, stage 4) ------------------------------------------------------------------------------------------------------
+//
+// The candidates are the elements a person can act on: visible, enabled, not hidden by a container and not clipped away, in the rectangle the layout pass gave them. A
+// disabled button is drawn and covers (the pointer rule), but focus does not rest on what cannot be pressed.
+void collectNavigationCandidates(const entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked,
+                                 std::vector<UICanvas::UINavCandidate>& out) {
+    using UICanvas::UINavCandidate;
+    using UICanvas::UINavKind;
+    for (auto [entity, button] : registry.view<const UIButtonComponent>().each()) {
+        if (!button.visible || !button.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        out.push_back(UINavCandidate{entity, UINavKind::Button, rectFor(stacked, entity, button.anchor, button.offset, button.size, gameRect, scale),
+                                     layerOf(registry, entity), true});
+    }
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        if (!toggle.visible || !toggle.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        out.push_back(UINavCandidate{entity, UINavKind::Toggle, rectFor(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale),
+                                     layerOf(registry, entity), true});
+    }
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        if (!slider.visible || !slider.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        out.push_back(UINavCandidate{entity, UINavKind::Slider, rectFor(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale),
+                                     layerOf(registry, entity), slider.horizontal});
+    }
+}
+
+// The last thing Update does: read the input the frame owner published (and spend it), run the pure state machine over the candidates, and apply what it decided with
+// the rules a pointer uses. A game that never put UINavigationSettings in the context pays for one lookup, and no state is made for it.
+void updateNavigation(entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked) {
+    UICanvas::UINavInput input;
+    if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) {
+        input = *waiting;
+        *waiting = UICanvas::UINavInput{};   // spent whether or not it is used: a press never waits for a later frame
+    }
+
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    if (settings == nullptr) return;
+    auto* held = registry.ctx().find<UICanvas::UINavigationState>();
+    if (!settings->enabled && held == nullptr) return;
+    const UICanvas::UINavigationState previous = held != nullptr ? *held : UICanvas::UINavigationState{};
+
+    UICanvas::UINavResult result;
+    if (settings->enabled && AnyTextFieldFocused(registry)) {
+        // A name is being typed: the keys are the field's, and a pad button that would activate something has to wait. The focus is kept, the ring put away.
+        result.state = previous;
+        result.state.ringVisible = false;
+    } else {
+        std::vector<UICanvas::UINavCandidate> candidates;
+        if (settings->enabled) collectNavigationCandidates(registry, gameRect, scale, stacked, candidates);
+        result = UICanvas::UpdateNavigation(previous, *settings, input, candidates);
+    }
+
+    if (held != nullptr) {
+        *held = result.state;
+    } else {
+        registry.ctx().emplace<UICanvas::UINavigationState>(result.state);
+    }
+
+    if (result.activated != entt::null) {
+        if (auto* button = registry.try_get<UIButtonComponent>(result.activated)) {
+            // Exactly what a pointer's release leaves: the frame's flag and the latch a tick reads (BeginTickClicks), so ClicksThisTick, a recording and a script's
+            // wasClicked all see an accept as they see a click.
+            button->clicked = true;
+            button->clickPending = true;
+        } else {
+            ActivateToggle(registry, result.activated);
+        }
+    }
+    if (result.stepped != entt::null) {
+        if (const auto* slider = registry.try_get<UISliderComponent>(result.stepped)) {
+            const UICanvas::UISliderRange range{slider->minValue, slider->maxValue, slider->step, slider->horizontal};
+            SetSliderValue(registry, result.stepped, UICanvas::StepSlider(range, slider->value, result.stepDirection), true);
+        }
+    }
+}
+
 } // namespace
 
 void Update(entt::registry& registry, const UIRect& gameRect,
@@ -377,6 +452,48 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         slider.value = state.value;
         if (state.changed) slider.changedPending = true;
     }
+
+    // Focus navigation last: it reads the state the pointer pass left and may add a click or a step to it, and it is the same frame's.
+    updateNavigation(registry, gameRect, scale, stacked);
+}
+
+void PublishNavigationInput(entt::registry& registry, bool active) {
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    if (settings == nullptr || !settings->enabled || !active) {
+        // Off, or the keyboard is not this game's right now: nothing, and nothing left over from a frame that was.
+        if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+        return;
+    }
+
+    // The first frame it is on registers the six actions. They are looked at from the NEXT Input::Update on (an action observed for the first time has no edge), so a key
+    // already held when navigation is turned on does not press anything.
+    Input::EnsureNavigationBindings();
+
+    UICanvas::UINavInput input;
+    input.up = Input::WasPressed(NavAction::Up);
+    input.down = Input::WasPressed(NavAction::Down);
+    input.left = Input::WasPressed(NavAction::Left);
+    input.right = Input::WasPressed(NavAction::Right);
+    input.accept = Input::WasPressed(NavAction::Accept);
+    input.cancel = Input::WasPressed(NavAction::Cancel);
+
+    // The pointer is in use when it moved or a button is down. A locked pointer reports a delta that is a camera and not a person pointing at a menu.
+    const glm::vec2 delta = Input::MouseDelta();
+    input.pointerMoved = Input::EffectiveCursorMode() != CursorMode::Locked &&
+                         (delta.x != 0.0f || delta.y != 0.0f || Input::IsMouseButtonDown(MouseButton::Left));
+    registry.ctx().insert_or_assign<UICanvas::UINavInput>(std::move(input));
+}
+
+void ResetNavigation(entt::registry& registry) {
+    if (auto* state = registry.ctx().find<UICanvas::UINavigationState>()) *state = UICanvas::UINavigationState{};
+    if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+}
+
+bool NavigationCapturesGameInput(const entt::registry& registry) {
+    const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+    const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+    return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible && state->focused != entt::null &&
+           registry.valid(state->focused);
 }
 
 bool PointerOwnerNeeded(const entt::registry& registry) {

@@ -162,6 +162,9 @@ CursorMode g_cursorAtLastUpdate = CursorMode::Normal;
 
 bool g_textCaptureActive = false;
 
+// Focus navigation holds the game's input (S14, stage 4): see Input::SetNavigationCaptureActive.
+bool g_navCaptureActive = false;
+
 
 bool keyInRange(int key) { return key >= 0 && key <= Key::Last; }
 
@@ -175,7 +178,7 @@ float applyDeadzone(float value) {
     return value < 0.0f ? -scaled : scaled;
 }
 
-bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& state) {
+bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& state, bool navigationHolds) {
     // Any source satisfies the action, which is what lets a keyboard and a
     // gamepad drive the same game without either knowing about the other.
     //
@@ -183,7 +186,10 @@ bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& s
     // accepting the name, and the same letters would otherwise walk the player
     // across the level while they spell it. The pad and the mouse below are not
     // gated, because nobody types with a thumbstick.
-    if (!g_textCaptureActive) {
+    //
+    // Focus navigation holds the keys AND the pad buttons of every action but its own while its ring shows (`navigationHolds`): the arrow keys and the D-pad that move
+    // focus must not also walk the player. The mouse buttons are the pointer's and are not held; a stick is an axis and is not an action.
+    if (!g_textCaptureActive && !navigationHolds) {
         for (const int key : binding.keys) {
             if (keyInRange(key) && state.keys[key]) return true;
         }
@@ -191,7 +197,7 @@ bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& s
     for (const int button : binding.mouseButtons) {
         if (button >= 0 && button < MouseButton::Count && state.mouseButtons[button]) return true;
     }
-    if (state.padConnected) {
+    if (state.padConnected && !navigationHolds) {
         for (const int button : binding.padButtons) {
             if (button >= 0 && button < Pad::ButtonCount && state.padButtons[button]) return true;
         }
@@ -286,6 +292,27 @@ int Input::TypedCharacterCount() { return g_current.textCharacterCount; }
 
 void Input::SetTextCaptureActive(bool active) { g_textCaptureActive = active; }
 bool Input::TextCaptureActive() { return g_textCaptureActive; }
+
+void Input::SetNavigationCaptureActive(bool active) { g_navCaptureActive = active; }
+bool Input::NavigationCaptureActive() { return g_navCaptureActive; }
+
+bool Input::IsNavigationAction(const std::string& action) {
+    return action == NavAction::Up || action == NavAction::Down || action == NavAction::Left || action == NavAction::Right || action == NavAction::Accept ||
+           action == NavAction::Cancel;
+}
+
+void Input::EnsureNavigationBindings() {
+    struct Default { const char* action; int key; int button; };
+    static constexpr Default defaults[] = {{NavAction::Up, Key::Up, Pad::DpadUp},       {NavAction::Down, Key::Down, Pad::DpadDown},
+                                           {NavAction::Left, Key::Left, Pad::DpadLeft}, {NavAction::Right, Key::Right, Pad::DpadRight},
+                                           {NavAction::Accept, Key::Enter, Pad::A},     {NavAction::Cancel, Key::Escape, Pad::B}};
+    for (const Default& d : defaults) {
+        // An action the game already bound (S12's rebinding, or its own) keeps exactly what it was given.
+        if (g_actions.find(d.action) != g_actions.end()) continue;
+        BindActionKey(d.action, d.key);
+        BindActionPadButton(d.action, d.button);
+    }
+}
 
 void Input::SetCursorMode(CursorMode mode) { g_requestedCursor = mode; }
 CursorMode Input::RequestedCursorMode() { return g_requestedCursor; }
@@ -417,7 +444,7 @@ void Input::Update(const RawInputState& devices) {
 
     g_actionPrevious = g_actionCurrent;
     for (const auto& [name, binding] : g_actions) {
-        const bool down = evaluateBinding(binding, g_current);
+        const bool down = evaluateBinding(binding, g_current, g_navCaptureActive && !IsNavigationAction(name));
         g_actionCurrent[name] = down;
 
         // An action observed for the very first time - the first frame of the
@@ -541,7 +568,7 @@ float Input::GetAxis(const std::string& axis) {
     // Gated for the same reason the action bindings are: while a name is being
     // typed, A and D are letters.
     float keyboard = 0.0f;
-    if (!g_textCaptureActive) {
+    if (!g_textCaptureActive && !g_navCaptureActive) {
         if (keyInRange(binding.positiveKey) && g_current.keys[binding.positiveKey]) keyboard += 1.0f;
         if (keyInRange(binding.negativeKey) && g_current.keys[binding.negativeKey]) keyboard -= 1.0f;
     }

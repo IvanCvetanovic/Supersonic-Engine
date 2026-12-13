@@ -2,6 +2,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
 #include "core/TimeTravelDebugger.hpp"
+#include "core/UIInput.hpp"
 
 #include <iostream>
 
@@ -36,6 +37,9 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     // replaced by the snapshot's, so it would restore nothing.
     TimeTravelDebugger::Clear();
 
+    // A play session starts with nothing focused (S14, stage 4).
+    UIInput::ResetNavigation(registry);
+
     m_state = State::Play;
     SUPERSONIC_LOG_INFO("PlayMode") << "Entering play mode (scene snapshotted)." << std::endl;
     return { true, "Playing. Stop restores the scene as it was." };
@@ -69,6 +73,9 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
 
     const auto result = SceneSerializer::DeserializeFromString(registry, m_snapshot);
     TimeTravelDebugger::Clear();
+
+    // The restore cleared the registry and rebuilt it: a focus handle kept in the context may name something else now (S14, stage 4).
+    UIInput::ResetNavigation(registry);
 
     if (!result.ok) {
         // Keep the snapshot: a failed restore should not also lose the only
