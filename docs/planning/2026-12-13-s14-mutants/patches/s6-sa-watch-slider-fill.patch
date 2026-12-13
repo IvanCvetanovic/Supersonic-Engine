@@ -1,0 +1,10 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2036,7 +2036,6 @@
+             }
+             for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {
+                 if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);
+-                if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);
+                 if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);
+             }
+ 

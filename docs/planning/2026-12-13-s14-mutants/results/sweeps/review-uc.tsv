@@ -1,0 +1,4 @@
+# uc src/core/UICanvas.cpp lines 0-0: 3 candidate statements; suites test_uicanvas,test_uiinput
+uc:376	NOT-A-MUTANT (does not build)	bool readsThePointer = true;
+uc:382	KILLED	test_uicanvas,test_uiinput	readsThePointer = pointer.position != previous.lastPointer; | a pointer that has not moved reads nothing again | 2s
+uc:397	KILLED	test_uicanvas,test_uiinput	state.lastPointer = pointer.position; | a pointer that has not moved reads nothing again | 2s

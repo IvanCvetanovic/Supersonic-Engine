@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2027,7 +2027,7 @@
+             // And the pictures of a button's skin, a toggle and a slider (S14), watched for the same reason.
+             for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {
+                 for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {
+-                    if (!path->empty()) m_assetWatcher.Watch(*path);
++                    (void)path;
+                 }
+             }
+             for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {

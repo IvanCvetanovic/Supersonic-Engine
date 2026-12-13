@@ -1,0 +1,63 @@
+s6-ev-no-sort	KILLED	test_uiinput	the events are emitted in the order EnTT holds the components: what a full queue keeps depends on how the world was built	test_uiinput: each kind in the order of its keys
+s6-ev-sliders-first	KILLED	test_uiinput	sliders before toggles	test_uiinput: the toggles are emitted before the sliders
+s6-ev-key-descending	KILLED	test_uiinput	the highest keys first, so a full queue keeps the highest	test_uiinput: each kind in the order of its keys
+s6-ev-kind-ignored	KILLED	test_uiinput	toggles and sliders interleaved by key	test_uiinput: the toggles are emitted before the sliders
+s6-ev-slider-flag-false	KILLED	test_uiinput	a slider sorts as a toggle	test_uiinput: the toggles are emitted before the sliders
+s6-ev-toggle-flag-true	KILLED	test_uiinput	a toggle sorts as a slider	test_uiinput: the toggles are emitted before the sliders
+s6-ev-emit-reversed	KILLED	test_uiinput	the order is reversed after the sort	test_uiinput: the toggles are emitted before the sliders
+s6-ev-slider-key-is-index	KILLED	test_uiinput	a slider is ordered by its registry index and not by its key	test_uiinput: slider 0 is the one with the 1th lowest key
+s6-ev-toggle-unchanged-emitted	KILLED	test_uiinput	every toggle is emitted, changed or not	test_uiinput: and each of the three is counted as refused
+s6-fold-restored-after-first-tick	KILLED	test_uiinput	the second tick of the frame reads the pointer as the game's again (the bit is put back by any tick that has nothing pending)	test_uiinput: tick 2 of the frame reads the pointer as the UI's
+s6-fold-latch-kept	KILLED	test_uiinput	the latch is not spent: every tick folds until something clears it	test_uiinput: FAIL /tmp/w2-mut-s14r/tests/test_uiinput.cpp:1519
+s6-rv-toggle-edge-only	KILLED	test_scriptabi,test_uiinput	a replayed toggle takes the file's level only on the tick that has an edge	test_scriptabi: tick 0: the box reads the recorded level, edge or not
+s6-rv-slider-edge-only	KILLED	test_scriptabi,test_uiinput	a replayed slider takes the file's level only on the tick that has an edge	test_scriptabi: tick 0: the slider reads the recorded level, edge or not
+s6-ir-budget-ge	KILLED	test_replay	a file of exactly the budget is refused	test_replay: twelve levels under a budget of twelve read: exact.replay:5: the widgets this file names are carried into 12 (
+s6-ir-budget-gt-plus	KILLED	test_replay	a file one level over the budget is read	test_replay: and under a budget of eleven the file is refused and builds nothing
+s6-ir-arg-ignored	KILLED	test_replay	the caller's budget is ignored	test_replay: and under a budget of eleven the file is refused and builds nothing
+s6-ir-sum-assigned	KILLED	test_replay	only the last line's levels are counted	test_replay: and one taken away at tick 3 is three
+s6-ir-span-one	KILLED	test_replay	a line's levels are counted for one tick and not the ticks it carries into	test_replay: and under a budget of eleven the file is refused and builds nothing
+s6-ir-span-from-zero	KILLED	test_replay	a line's levels are counted from tick 0 and not from the line	test_replay: a widget written at tick 2 of 5 is three levels
+s6-ir-last-line-one-tick	KILLED	test_replay	the last line is carried to one tick and not to the end of the file	test_replay: and under a budget of eleven the file is refused and builds nothing
+s6-ir-next-line-ignored	KILLED	test_replay	every line is counted to the end of the file, so a later line's widgets are counted twice	test_replay: and one taken away at tick 3 is three
+s6-ir-count-zero	KILLED	test_replay	a line carries no widget: the budget never trips	test_replay: and under a budget of eleven the file is refused and builds nothing
+s6-ir-count-written-only	KILLED	test_replay	a line counts what it wrote and not what stands after it	test_replay: and one taken away at tick 3 is three
+s6-ir-tombstone-not-kept	KILLED	test_replay	a widget taken away is carried on into the ticks after	test_replay: tick 6 came back exactly as it went in
+s6-ir-write-not-kept	KILLED	test_replay	a level written on a line is never installed	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s6-ir-write-bits-zero	KILLED	test_replay	a level is installed as zero	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s6-ir-gone-as-write	KILLED	test_replay	a tombstone writes a zero level and the widget stays	test_replay: tick 6 came back exactly as it went in
+s6-ir-write-as-gone	KILLED	test_replay	every write is a tombstone	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s6-ir-writes-not-applied	KILLED	test_replay	the writes of a line are never applied to the carried map	test_replay: the file holds the level and the edge each widget had on that tick (tick 0)
+s6-ih-budget-small	BUILD-ERROR		the default budget is sixty-four times smaller	test_replay.cpp:1997:38: error: static assertion failed: the default budget's edge is a bit over 310 widgets for an hour
+s6-ih-budget-huge	BUILD-ERROR		the default budget is sixteen thousand times larger	est_replay.cpp:1995:40: error: static assertion failed: the file that was a hundred gigabytes is over the default budget
+s6-pm-nav-not-saved	KILLED	test_scriptabi	Play forgets the navigation settings it found	test_scriptabi: Stop gives back the navigation settings the game had before Play
+s6-pm-scale-not-saved	KILLED	test_scriptabi	Play forgets the scale settings it found	test_scriptabi: exit 139
+s6-pm-nav-not-restored	KILLED	test_scriptabi	Stop leaves the navigation a script set	test_scriptabi: Stop leaves no navigation and no scale settings where the game had none
+s6-pm-scale-not-restored	KILLED	test_scriptabi	Stop leaves the scale a script set	test_scriptabi: Stop leaves no navigation and no scale settings where the game had none
+s6-pm-nav-absent-kept	KILLED	test_scriptabi	a game that had no navigation settings keeps the ones a script made	test_scriptabi: Stop leaves no navigation and no scale settings where the game had none
+s6-pm-scale-absent-kept	KILLED	test_scriptabi	a game that had no scale settings keeps the ones a script made	test_scriptabi: Stop leaves no navigation and no scale settings where the game had none
+s6-pm-nav-swapped-for-scale	KILLED	test_scriptabi	Stop gives back the defaults and not what the game had	test_scriptabi: Stop gives back the navigation settings the game had before Play
+s6-pm-scale-default-on-restore	KILLED	test_scriptabi	Stop gives back the default scale and not the game's reference height	test_scriptabi: and the scale settings, the game's own fields included
+s6-pm-nav-not-reset	SURVIVED		a later Stop would give back a stale copy (equivalent: Stop returns early when not playing)	
+s6-pm-scale-not-reset	SURVIVED		the same for the scale (equivalent for the same reason)	
+s6-pm-saved-after-reset-of-state	KILLED	test_scriptabi	the navigation settings are never found at Play	test_scriptabi: Stop gives back the navigation settings the game had before Play
+s6-uc-always-read	KILLED	test_uicanvas,test_uiinput	the old behaviour: a held drag reads the pointer every frame	test_uicanvas: a pointer that has not moved reads nothing again
+s6-uc-never-read	KILLED	test_uicanvas,test_uiinput	a held drag never reads the pointer again	test_uicanvas: FAIL /tmp/w2-mut-s14r/tests/test_uicanvas.cpp:2069
+s6-uc-x-only	KILLED	test_uicanvas	a pointer that moved across the other axis is not read	test_uicanvas: a pointer that moved on the cross axis was read
+s6-uc-y-only	KILLED	test_uicanvas,test_uiinput	a pointer that moved along the axis only is not read (a horizontal drag is dead)	test_uicanvas: FAIL /tmp/w2-mut-s14r/tests/test_uicanvas.cpp:2102
+s6-uc-last-not-stored	KILLED	test_uicanvas,test_uiinput	the state never remembers where the pointer was	test_uicanvas: a pointer that has not moved reads nothing again
+s6-uc-last-stored-on-read-only	SURVIVED		the position is remembered only by a read	
+s6-uc-press-guarded	KILLED	test_uicanvas	a press at the place the last drag ended reads nothing	test_uicanvas: a press is read at once, where the last drag stood
+s6-uc-compare-previous-value	KILLED	test_uicanvas	the pointer is compared along the axis in the CURRENT rectangle: a layout that moves under a still pointer reads it again... but a cross-axis move is lost	test_uicanvas: a pointer that moved on the cross axis was read
+s6-ui-last-not-carried-in	KILLED	test_uiinput	the component's pointer memory is not handed to the rule	test_uiinput: a still pointer kept moving the slider at x = 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 ...
+s6-ui-last-not-stored-back	KILLED	test_uiinput	the rule's pointer memory is not kept on the component	test_uiinput: a still pointer kept moving the slider at x = 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 ...
+s6-ui-last-not-reset-hidden	SURVIVED		a hidden slider keeps its pointer memory (equivalent: only a held drag reads it and a press writes it)	
+s6-sa-watch-skin	KILLED	test_simdriver	a button skin's five pictures are not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!path->empty()) m_assetWatcher.Watch(*path);
+s6-sa-watch-toggle-on	KILLED	test_simdriver	a toggle's checked picture is not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!toggle.onImage.empty()) m_assetWatcher.Watch
+s6-sa-watch-toggle-off	KILLED	test_simdriver	a toggle's unchecked picture is not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!toggle.offImage.empty()) m_assetWatcher.Watc
+s6-sa-watch-slider-track	KILLED	test_simdriver	a slider's track picture is not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!slider.trackImage.empty()) m_assetWatcher.Wa
+s6-sa-watch-slider-fill	KILLED	test_simdriver	a slider's fill picture is not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!slider.fillImage.empty()) m_assetWatcher.Wat
+s6-sa-watch-slider-handle	KILLED	test_simdriver	a slider's handle picture is not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!slider.handleImage.empty()) m_assetWatcher.W
+s6-sa-watch-skin-wrong-picture	KILLED	test_simdriver	the focused picture of a skin is not watched	test_simdriver: Run asks for it, after the one before it in the HUD's order: for (const std::string* path : {&button.skin.norm
+s6-sa-watch-toggle-wrong	KILLED	test_simdriver	the checked picture is watched twice and the unchecked one never	test_simdriver: Run asks for it, after the one before it in the HUD's order: if (!toggle.offImage.empty()) m_assetWatcher.Watc
+s6-ev-toggle-key-is-index	KILLED	test_uiinput	a toggle is ordered by its registry index and not by its key	test_uiinput: toggle 0 is the one with the 1th lowest key
+s6-ir-map-copy-per-line	KILLED	test_replay	every tick line keeps a copy of the whole map of carried levels (the reading before the review pass), so a hostile file holds a gigabyte before the budget is looked at	test_replay: and the lines before the budget was looked at held no more than the file said: the peak grew by 936 MB

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -797,7 +797,7 @@
+     std::vector<Changed> changed;
+     for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+         if (!toggle.changedThisTick) continue;
+-        Changed one{false, ClickKeyOf(registry, entity), {}};
++        Changed one{true, ClickKeyOf(registry, entity), {}};
+         one.event.kind = EventQueue::kUiValueChanged;
+         one.event.source = EntityIds::Of(registry, entity);
+         one.event.value[0] = toggle.checked ? 1.0f : 0.0f;

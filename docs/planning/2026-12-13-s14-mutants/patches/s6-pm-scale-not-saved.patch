@@ -1,0 +1,11 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -45,7 +45,7 @@
+     const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+     const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+     m_navigationBefore = navigation != nullptr ? std::optional<UICanvas::UINavigationSettings>(*navigation) : std::nullopt;
+-    m_scaleBefore = scale != nullptr ? std::optional<UICanvas::UIScaleSettings>(*scale) : std::nullopt;
++    (void)scale; m_scaleBefore = std::nullopt;
+ 
+     m_state = State::Play;
+     SUPERSONIC_LOG_INFO("PlayMode") << "Entering play mode (scene snapshotted)." << std::endl;

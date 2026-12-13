@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.hpp
++++ b/src/core/InputRecording.hpp
+@@ -140,7 +140,7 @@
+     // wrote it, so a file of a few kilobytes that names two thousand widgets and declares four million ticks was a hundred gigabytes. A file over it is refused with its
+     // numbers. The default holds a menu of 300 widgets for an hour at 60 Hz with room to spare (64M levels, 1 GiB, as the tick cap is about a gigabyte of ticks); a test
+     // passes a small one to put the boundary where it can be read.
+-    static constexpr uint64_t kMaxWidgetLevels = uint64_t{1} << 26;
++    static constexpr uint64_t kMaxWidgetLevels = uint64_t{1} << 40;
+     static InputRecording Parse(const std::string& text, const std::string& source, uint64_t maxWidgetLevels = kMaxWidgetLevels);
+     static std::string Write(const InputRecording& recording);
+ 

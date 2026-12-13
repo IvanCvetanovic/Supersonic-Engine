@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -379,7 +379,7 @@
+         state.dragging = true;
+         state.grabOffset = previous.grabOffset;
+         // A pointer that has not moved says nothing new: what the value is now (a key's step, a script's write, a layout that moved under it) stands until the hand moves.
+-        readsThePointer = pointer.position != previous.lastPointer;
++        readsThePointer = alongOf(range, rect, pointer.position) != alongOf(range, rect, previous.lastPointer);
+     } else if (pressEdge && state.hovered) {
+         state.dragging = true;
+         // On the handle: keep where it was taken. On the track: the handle's centre goes to the pointer.

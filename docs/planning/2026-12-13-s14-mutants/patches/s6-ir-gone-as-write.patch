@@ -1,0 +1,12 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1041,8 +1041,7 @@
+             viewportSize = line->viewportSize;
+             pointerOverGame = line->pointerOverGame;
+             for (const PendingTick::WidgetWrite& write : line->widgetWrites) {
+-                if (write.gone) widgets.erase(write.name);
+-                else widgets[write.name] = write.bits;
++                widgets[write.name] = write.bits;
+             }
+             ++next;
+         }

@@ -1,0 +1,11 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -87,8 +87,6 @@
+     // The settings a script wrote during Play go back to what Play found (see Play). Done before the failed-restore return: they have nothing to do with the scene.
+     if (m_navigationBefore) registry.ctx().insert_or_assign(*m_navigationBefore);
+     else registry.ctx().erase<UICanvas::UINavigationSettings>();
+-    if (m_scaleBefore) registry.ctx().insert_or_assign(*m_scaleBefore);
+-    else registry.ctx().erase<UICanvas::UIScaleSettings>();
+     m_navigationBefore.reset();
+     m_scaleBefore.reset();
+ 

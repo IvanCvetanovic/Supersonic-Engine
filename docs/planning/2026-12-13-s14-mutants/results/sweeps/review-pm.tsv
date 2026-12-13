@@ -1,0 +1,11 @@
+# pm src/core/PlayMode.cpp lines 0-0: 10 candidate statements; suites test_scriptabi,test_uinav,test_simdriver
+pm:45	NOT-A-MUTANT (does not build)	const auto* navigation = registry.ctx().find<UICanvas::UINavigationSettings>();
+pm:46	NOT-A-MUTANT (does not build)	const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+pm:47	NOT-A-MUTANT (does not build)	m_navigationBefore = navigation != nullptr ? std::optional<UICanvas::UINavigationSettings>(*navigati
+pm:48	NOT-A-MUTANT (does not build)	m_scaleBefore = scale != nullptr ? std::optional<UICanvas::UIScaleSettings>(*scale) : std::nullopt;
+pm:88	NOT-A-MUTANT (does not build)	if (m_navigationBefore) registry.ctx().insert_or_assign(*m_navigationBefore);
+pm:89	KILLED	test_scriptabi	else registry.ctx().erase<UICanvas::UINavigationSettings>(); | Stop leaves no navigation and no scale settings where the game had none | 5s
+pm:90	NOT-A-MUTANT (does not build)	if (m_scaleBefore) registry.ctx().insert_or_assign(*m_scaleBefore);
+pm:91	KILLED	test_scriptabi	else registry.ctx().erase<UICanvas::UIScaleSettings>(); | Stop leaves no navigation and no scale settings where the game had none | 5s
+pm:92	SURVIVED		m_navigationBefore.reset(); |  | 4s
+pm:93	SURVIVED		m_scaleBefore.reset(); |  | 4s

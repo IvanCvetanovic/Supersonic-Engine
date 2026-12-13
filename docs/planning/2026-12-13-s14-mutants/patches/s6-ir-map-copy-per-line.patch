@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -881,6 +881,7 @@
+             entry.viewportSize = currentViewportSize;
+             entry.pointerOverGame = currentPointerOverGame;
+             entry.widgetCount = currentWidgets.size();
++            { static std::vector<std::map<WidgetName, uint32_t>> hoard; hoard.push_back(currentWidgets); }
+             pending.push_back(std::move(entry));
+             continue;
+         }

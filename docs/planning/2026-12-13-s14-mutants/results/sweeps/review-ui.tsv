@@ -1,0 +1,23 @@
+# ui src/core/UIInput.cpp lines 0-0: 22 candidate statements; suites test_uiinput,test_uinav
+ui:438	SURVIVED		slider.lastPointer = glm::vec2(0.0f); |  | 40s
+ui:447	NOT-A-MUTANT (does not build)	const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOf
+ui:453	KILLED	test_uiinput	slider.lastPointer = state.lastPointer; | a still pointer kept moving the slider at x = 140 141 142 143 144 145 146 147 148 149 150 151 152 15 | 7s
+ui:793	NOT-A-MUTANT (does not build)	bool slider;
+ui:794	NOT-A-MUTANT (does not build)	uint64_t key;
+ui:795	NOT-A-MUTANT (does not build)	EventQueue::Event event;
+ui:797	NOT-A-MUTANT (does not build)	std::vector<Changed> changed;
+ui:800	NOT-A-MUTANT (does not build)	Changed one{false, ClickKeyOf(registry, entity), {}};
+ui:801	KILLED	test_uiinput	one.event.kind = EventQueue::kUiValueChanged; | the engine's own kind, no name, no target | 8s
+ui:802	KILLED	test_uiinput	one.event.source = EntityIds::Of(registry, entity); | a widget with no id has source 0 and says the same | 7s
+ui:803	KILLED	test_uiinput	one.event.value[0] = toggle.checked ? 1.0f : 0.0f; | a checked toggle says 1, and that it is a toggle | 8s
+ui:804	SURVIVED		one.event.value[1] = 0.0f; |  | 8s
+ui:805	NOT-A-MUTANT (does not build)	changed.push_back(one);
+ui:809	NOT-A-MUTANT (does not build)	Changed one{true, ClickKeyOf(registry, entity), {}};
+ui:810	KILLED	test_uiinput	one.event.kind = EventQueue::kUiValueChanged; | the engine's own kind, no name, no target | 8s
+ui:811	KILLED	test_uiinput	one.event.source = EntityIds::Of(registry, entity); | a widget with no id has source 0 and says the same | 8s
+ui:812	KILLED	test_uiinput	one.event.value[0] = slider.value; | a slider says its value, and that it is a slider | 9s
+ui:813	KILLED	test_uiinput	one.event.value[1] = 1.0f; | a slider says its value, and that it is a slider | 8s
+ui:814	NOT-A-MUTANT (does not build)	changed.push_back(one);
+ui:817	KILLED	test_uiinput	if (a.slider != b.slider) return !a.slider; | the toggles are emitted before the sliders | 8s
+ui:818	NOT-A-MUTANT (does not build)	return a.key < b.key;
+ui:820	KILLED	test_uiinput	for (const Changed& one : changed) EventQueue::Emit(registry, one.event); | and each of the three is counted as refused | 8s

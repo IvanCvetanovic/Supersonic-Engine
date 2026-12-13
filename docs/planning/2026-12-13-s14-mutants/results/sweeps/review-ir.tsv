@@ -1,0 +1,14 @@
+# ir src/core/InputRecording.cpp lines 0-0: 13 candidate statements; suites test_replay,test_uiinput
+ir:591	NOT-A-MUTANT (does not build)	WidgetName name;
+ir:592	NOT-A-MUTANT (does not build)	bool gone;
+ir:593	NOT-A-MUTANT (does not build)	uint32_t bits;
+ir:595	NOT-A-MUTANT (does not build)	std::vector<WidgetWrite> widgetWrites;
+ir:597	NOT-A-MUTANT (does not build)	uint64_t widgetCount{0};
+ir:847	KILLED	test_replay	entry.widgetWrites.push_back({name, true, 0u}); | tick 6 came back exactly as it went in | 7s
+ir:864	KILLED	test_replay	entry.widgetWrites.push_back({name, false, static_cast<uint32_t>(bits)}); | the file holds the level and the edge each widget had on that tick (tick 0) | 7s
+ir:883	KILLED	test_replay	entry.widgetCount = currentWidgets.size(); | and under a budget of eleven the file is refused and builds nothing | 7s
+ir:1008	NOT-A-MUTANT (does not build)	uint64_t widgetLevels = 0;
+ir:1010	NOT-A-MUTANT (does not build)	const uint64_t until = i + 1 < pending.size() ? pending[i + 1].index : declaredTicks;
+ir:1011	NOT-A-MUTANT (does not build)	widgetLevels += pending[i].widgetCount * (until - pending[i].index);
+ir:1044	NOT-A-MUTANT (does not build)	if (write.gone) widgets.erase(write.name);
+ir:1045	KILLED	test_replay	else widgets[write.name] = write.bits; | the file holds the level and the edge each widget had on that tick (tick 0) | 8s

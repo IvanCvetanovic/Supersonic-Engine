@@ -2,7 +2,7 @@
 
 One deliberate defect at a time in the code of the five stages of S14, built in a scratch worktree (`git worktree add /tmp/w2-mut-s14`, the engine and the suites, `SUPERSONIC_BUILD_EDITOR=OFF`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN=ON`, Release, GCC 13.3) and run against the suites that can see it. **A suite that exits non-zero killed the mutant**; a mutant that does not compile under the tree's flags is not run and is said so. The suites that need a device ran under `xvfb-run -a` with `SUPERSONIC_REQUIRE_DEVICE=1`, on lavapipe. No mutant touches a `.spv`.
 
-**559 mutants: 540 killed by a suite, 1 killed by the compiler (a `static_assert` of the header), 18 alive, every one of them EQUIVALENT with the reason given below, none unexplained.** The counts by stage are in the table at the head of the next section; the statement sweeps are further down.
+**559 mutants: 540 killed by a suite, 1 killed by the compiler (a `static_assert` of the header), 18 alive, every one of them EQUIVALENT with the reason given below, none unexplained.** The counts by stage are in the table at the head of the next section; the statement sweeps are further down. **The review pass of 13 December 2026 adds 63 mutants and 48 swept statements of its own, in the last section of this file** (`tools/mutants6.py`, `results/review.tsv`, `results/sweeps/review-*.tsv`): 57 killed by a suite, 2 by the compiler, 4 alive and argued equivalent.
 
 ## How it was run
 
@@ -778,3 +778,67 @@ After the mutants, every single-line statement the card ADDED to a source file w
 
 **A finding that is not S14's: a timing test of S4's fails under load.** `testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare` (`tests/test_scriptabi.cpp`, S4's `826db61`) compares two wall-clock times, a call at 8,000 deep and one at 32,000 deep, and fails when the second is nine times the first (about four is linear, sixteen quadratic). On this box, with two sweeps and another lane's build running (load average 7), it read 9.0 to 12.5 on runs in which nothing near it had changed, and seven statements of the first tier were counted as killed by nothing but that message (`se:528`, `se:607`, `se:640`, `us:119`, `us:127`, `us:138`, `us:186`). The sweep tool was changed to say a suite whose only failure is that case did not kill (`tools/sweep.py`), the seven were run again, and the table above is the result: `se:607` and `se:640` are killed for real (the first by a segmentation fault), the other five are equivalent and are argued. **None of the 559 mutants was affected** (no first failure of them is that message). The test itself was not changed: it is not S14's and its threshold is a tolerance, so that is the owner's to decide; a gate run on a busy machine can fail on it with nothing wrong, and the same run on a quiet one passes. A form that does not read a clock (counting the steps the walk takes, say) would not have this property.
 
+## The review pass (13 December 2026): 63 mutants and 48 swept statements
+
+The review of the card found, among others, six defects of the code and tests above; each was fixed with a failing case first, and this section is the same treatment of what the fixes added. `tools/mutants6.py` holds 63 mutants (run in `/tmp/w2-mut-s14r`, a scratch worktree at `8f7c7e9`, the engine and the suites, `SUPERSONIC_BUILD_EDITOR=OFF`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN=ON`, `SUPERSONIC_WERROR=ON`, Release, GCC 13.3, with the unmutated tree passing all eight suites first); `results/review.tsv` is the merged table (three runs: the first, one that re-ran six repaired or new mutants, and one that re-ran every `s6-ir-*` and `s6-ih-*` against the safer test_replay cases of `c53df36`; a later result supersedes an earlier one), `patches/s6-*.patch` holds the mutation alone for each. The logs are in `/home/user/w2-evidence/S14/review/` (`mutants6*.tsv`, `mutants6*/`, `sweeps/`).
+
+**63 mutants: 57 killed by a suite, 2 killed by the compiler, 4 alive, every one of them equivalent with the reason below.**
+
+| Group | Fix it holds | Mutants | Killed by a suite | By the compiler | Alive |
+|---|---|---|---|---|---|
+| `ev`: the order of `UI_VALUE_CHANGED` events | F1, `210821f` | 10 | 10 | 0 | 0 |
+| `fold`: the press fold of the first tick | F23, `0531de0` | 2 | 2 | 0 | 0 |
+| `rv`: a replayed tick reads the recorded level, edge or not | F24, `7dd96f4` | 2 | 2 | 0 | 0 |
+| `ir`: the widget-level budget of `InputRecording::Parse` | F5, `5baa258` and `c53df36` | 17 | 17 | 0 | 0 |
+| `ih`: the budget's default, in the header | F5 | 2 | 0 | 2 | 0 |
+| `pm`: `PlayMode` gives the navigation and scale settings back | F6, `1065a6f` | 11 | 9 | 0 | 2 |
+| `uc` and `ui`: a held slider drag reads the pointer only when it moved | F3, `8f7c7e9` | 11 | 9 | 0 | 2 |
+| `sa`: the six hot-reload watches (held by a source-text case) | F18, `6947e76` | 8 | 8 | 0 | 0 |
+| **All** | | **63** | **57** | **2** | **4** |
+
+What each group breaks, and what caught it:
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| `s6-ev-no-sort` | the events are emitted in the order EnTT holds the components, so what a full queue keeps depends on how the world was built | test_uiinput, `testTheEventsOfAKindAreOrderedByTheirKeysAndNotByTheirPlaceInTheRegistry` and the cap case |
+| `s6-ev-sliders-first`, `s6-ev-kind-ignored`, `s6-ev-slider-flag-false`, `s6-ev-toggle-flag-true` | sliders before toggles, kinds interleaved by key, a slider sorted as a toggle, a toggle sorted as a slider | test_uiinput (the ordering and cap cases) |
+| `s6-ev-key-descending`, `s6-ev-emit-reversed` | the highest keys first, so a full queue keeps the highest; the order reversed after the sort | test_uiinput |
+| `s6-ev-slider-key-is-index`, `s6-ev-toggle-key-is-index` | a widget ordered by its registry index and not by its key. The first SURVIVED while the cap case numbered ids in creation order (index and key then agree), which is why the case with ids assigned in REVERSE creation order was written | test_uiinput, the reverse-order case |
+| `s6-ev-toggle-unchanged-emitted` | a toggle that did not change is emitted | test_uiinput |
+| `s6-fold-restored-after-first-tick`, `s6-fold-latch-kept` | the press fold ends after the first tick of a frame; the fold is kept into the next frame | test_uiinput, `testTheFoldOfAPressLastsTheRestOfTheFramesTicksAndNotTheNextFrame` |
+| `s6-rv-toggle-edge-only`, `s6-rv-slider-edge-only` | a replayed tick hands a script the recorded level only on the tick of its edge | test_scriptabi, `testAScriptReadsTheRecordedLevelOnEveryReplayedTickWhateverTheLivePointerDid` |
+| `s6-ir-*` (17) | the budget compared with `>=` or with a one-higher limit, an argument ignored, the sum assigned and not added, a span of one tick or from zero, the last line given one tick, the next line ignored, a count of zero or of the written levels only, a tombstone or a write not kept, a write's bits zero, a tombstone read as a write and a write as a tombstone, writes not applied, and `s6-ir-map-copy-per-line` (a whole copy of the widget map made for every pending line, which is the F5 defect again) | test_replay and test_uiinput; the map copy by `testTheLinesBeforeTheBudgetIsCheckedHoldNoMoreThanTheFileSaid`'s peak-size check (growth under 200 MB over 8,000 lines under 2,000 widgets) |
+| `s6-ih-budget-small`, `s6-ih-budget-huge` | the default of `kMaxWidgetLevels` made smaller or huge | the COMPILER: test_replay `static_assert`s the budget's edge (`2000 * 4194304 > kMaxWidgetLevels`, and the 300 and 311 widget edge), so the mutant does not build. A test that cannot compile is the strongest kill and is recorded as `BUILD-ERROR` in the table |
+| `s6-pm-nav-not-saved`, `s6-pm-scale-not-saved`, `s6-pm-nav-not-restored`, `s6-pm-scale-not-restored`, `s6-pm-nav-absent-kept`, `s6-pm-scale-absent-kept`, `s6-pm-nav-swapped-for-scale`, `s6-pm-scale-default-on-restore`, `s6-pm-saved-after-reset-of-state` | `PlayMode::Play` does not save a setting, `Stop` does not give it back, a setting that was absent before Play is kept after Stop, the two are swapped, the default is restored for the saved scale, or the save is made after the state was reset | test_scriptabi, the Play/Stop cases of `1065a6f` ("Stop gives back the navigation settings the game had before Play", "Stop leaves no navigation and no scale settings where the game had none") |
+| `s6-uc-always-read`, `s6-uc-never-read`, `s6-uc-x-only`, `s6-uc-y-only`, `s6-uc-last-not-stored`, `s6-uc-press-guarded`, `s6-uc-compare-previous-value`, `s6-ui-last-not-carried-in`, `s6-ui-last-not-stored-back` | a held drag always or never reads the pointer, reads it on a change of x only or y only, forgets the last position, guards the press, compares the value and not the position, or loses `lastPointer` between `UIInput` and `UpdateSlider` | test_uicanvas, `testAHeldDragReadsThePointerOnlyWhenItMoved`, and test_uiinput, `testASliderThatSetsTheUiScaleDoesNotChaseAStillPointer` (the 143 of 559 stationary pixels of the reproduction) |
+| `s6-sa-watch-*` (8) | one of the six `m_assetWatcher.Watch` statements of a skin, a toggle and a slider removed, or pointed at another picture | test_simdriver, the source-text case (`kSourceTextChecks` 251 to 277) |
+
+### What stayed alive, and why each is equivalent
+
+| Mutant | Why no observable behaviour changes |
+|---|---|
+| `s6-pm-nav-not-reset`, `s6-pm-scale-not-reset` | `Stop` does not clear its saved copy of the setting after it gives it back. `Stop` sets `m_state = Edit` BEFORE it restores, so a second `Stop` returns at its first test and never reads the copy, and `Play` writes both optionals before any read, so a stale copy is never read either |
+| `s6-uc-last-stored-on-read-only` | `UpdateSlider` stores `lastPointer` only on the frames that read the pointer, not on every frame. A frame that did not read has `pointer.position == lastPointer` already (that is what "did not read" means), so the store writes what is there, and a press always reads |
+| `s6-ui-last-not-reset-hidden` | `UIInput` does not zero `lastPointer` when a slider is hidden or clipped. `lastPointer` is read only by a held drag, and a press (which starts every drag) always rewrites it, so a stale position from before the hiding is never read |
+
+**These four, and two of the sweep's, rest on one fact of `UISystem::Render`**: it calls `UIInput::Update` itself (`src/core/UISystem.cpp:659`) right before `ringedEntity`, so the per-frame state is fresh when the ring and the pictures are drawn. The `s4-ur-*` and `us:111` to `us:138` survivors above are equivalent for the same reason; an edit that removed that call would make them observable, and is not what any of these mutants does.
+
+### The statement sweep of the lines the pass added (base `168ce85`)
+
+`tools/sweep.py` with `SWEEP_BASE=168ce85` and no line range deletes each statement ADDED since the base, one at a time, in the file it is in, and runs the suites that can see it (`results/sweeps/review-ui.tsv`, `review-ir.tsv`, `review-pm.tsv` and `review-uc.tsv`).
+
+| File | Candidates | Killed | Alive | Not a mutant (does not build) | Suites |
+|---|---|---|---|---|---|
+| `src/core/UIInput.cpp` | 22 | 10 | 2 | 10 | test_uiinput, test_uinav |
+| `src/core/InputRecording.cpp` | 13 | 4 | 0 | 9 | test_replay, test_uiinput |
+| `src/core/PlayMode.cpp` | 10 | 2 | 2 | 6 | test_scriptabi, test_uinav, test_simdriver |
+| `src/core/UICanvas.cpp` | 3 | 2 | 0 | 1 | test_uicanvas, test_uiinput |
+| **All** | **48** | **18** | **4** | **26** | |
+
+| Statement | Why no observable behaviour changes |
+|---|---|
+| `ui:438` `slider.lastPointer = glm::vec2(0.0f);` | the hidden-or-clipped branch's reset: the same as `s6-ui-last-not-reset-hidden` above |
+| `ui:804` `one.event.value[1] = 0.0f;` | `Event::value[1]` is zero by default, so writing the 0 that means "a toggle" writes what is there (the slider's 1 is held; the same as the old `ui:792`) |
+| `pm:92` `m_navigationBefore.reset();`, `pm:93` `m_scaleBefore.reset();` | the same as `s6-pm-nav-not-reset` and `s6-pm-scale-not-reset` above |
+
+**A mutation run found a defect of the tests, and it is worth keeping on record.** The first run of the `s6-ir-*` mutants ended with the kernel's OOM kill (exit 137), not with a verdict: the hostile case of test_replay as `5baa258` wrote it parsed 2,000 widgets over four million ticks with the DEFAULT budget, and a mutant that let the budget through made the test itself allocate until the process died. The case was changed (`c53df36`) to take an explicit small budget (2,000 widgets over 5,000 ticks, budget `1 << 20`), with a `static_assert` that the default would have refused the hostile numbers, and the peak-size check was added for the map-copy mutant. The mutants were then run again against the safer cases and are all killed.
