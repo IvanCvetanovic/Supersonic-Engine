@@ -3889,23 +3889,41 @@ void testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce() {
 }
 
 void testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock() {
-    // The sweep: the `rebalance()` that ends a step fade, and the one that ends a seek that finishes a one-shot. A held loop that is promoted
-    // only when the next block ends is a block of silence the sound had a right to; Stats() sees it at once.
+    // The sweep: the `rebalance()` that ends each call which can free the cap's one slot (a step fade, a fade with a time, a stop with no time, a
+    // stop with a time, a group's gain, a seek that finishes a one-shot). A held loop promoted only when the next block ends is a block of
+    // silence the sound had a right to; Stats() sees the difference at once. The held one is the LOWER priority, which is not the case when
+    // the two are equal (a newcomer takes the slot on a tie, and it is the older that is held).
     const AudioClip clip = levelClip(16384, 100000);
-    {
+    enum Action { StepFade, TimedFade, StopNow, StopTimed, GroupGain, Count };
+    const char* const names[Count] = {"a fade with no time", "a fade with a time", "a stop with no time", "a stop with a time", "a group's gain"};
+    for (int action = 0; action < Count; ++action) {
         AudioMixer mixer(48000, 2);
         mixer.SetMaxVoices(1);
-        AudioPlayParams loop;
-        loop.loop = true;
-        loop.priority = 10;
-        const AudioMixer::VoiceId first = mixer.Add(clip, loop);
-        mixer.Add(clip, loop);
+        AudioPlayParams first;
+        first.loop = true;
+        first.priority = 10;
+        first.group = action == GroupGain ? AudioGroups::Music : AudioGroups::Sfx;
+        AudioPlayParams second;
+        second.loop = true;
+        second.priority = 5;
+        const AudioMixer::VoiceId a = mixer.Add(clip, first);
+        mixer.Add(clip, second);
         CHECK_EQ(mixer.Stats().virtualised, 1u);
-        CHECK_EQ(mixer.Stats().virtualVoices, 1u);   // the second is held
-        mixer.FadeTo(first, 0.0f, 0.0f, FadeShape::Linear);   // the first is silent now, and no longer takes the slot
-        CHECK_MSG(mixer.Stats().virtualVoices == 1u, "the held loop has the slot as the call returns: the silent one is the one that is virtual");
-        const std::vector<float> out = render(mixer, 64, {64});
-        CHECK_MSG(std::fabs(leftAt(out, 63)) > 0.0f, "and is heard in the first block");
+        CHECK_MSG(mixer.Stats().virtualVoices == 1u, std::string(names[action]) + ": the lower priority is the held one");
+        size_t expected = 1;   // the one that is silent now is virtual, and the held one has its slot
+        switch (action) {
+        case StepFade: mixer.FadeTo(a, 0.0f, 0.0f, FadeShape::Linear); break;
+        case TimedFade: mixer.FadeTo(a, 0.0f, 1.0f, FadeShape::Linear); break;
+        case StopNow: mixer.StopWithFade(a, 0.0f); expected = 0; break;   // a finished voice is none
+        case StopTimed: mixer.StopWithFade(a, 1.0f); break;
+        case GroupGain: mixer.SetGroupGain(AudioGroups::Music, 0.0f, 0.5f); break;
+        default: break;
+        }
+        CHECK_MSG(mixer.Stats().virtualVoices == expected, std::string(names[action]) + ": the held loop has the slot as the call returns, not at the next block");
+        if (action == StepFade) {
+            const std::vector<float> out = render(mixer, 64, {64});
+            CHECK_MSG(std::fabs(leftAt(out, 63)) > 0.0f, "and is heard in the first block");
+        }
     }
     {
         AudioMixer mixer(48000, 2);
@@ -3921,6 +3939,37 @@ void testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock() {
         CHECK(mixer.SeekSeconds(first, 100.0));
         CHECK_EQ(mixer.PositionOf(first), 100000.0);   // the end of its clip, and no further
         CHECK_MSG(mixer.Stats().virtualVoices == 0u, "a one-shot that was sought to its end gave its slot at the call");
+    }
+}
+
+void testAFadeThatStopsAVoiceEndsItsBlockAtTheFrameItEndsAndAGroupGainThatIsNotANumberIsNone() {
+    // The sweep: the `break` after finishVoice where a fade that stops the voice has run (without it the cursor of a voice that is over went on to the end of
+    // the block, and a loop went on wrapping and saying Looped after Finished) and the NaN guard of SetGroupGain (a gain of NaN was a ramp to NaN).
+    const AudioClip clip = sawClip(20000);
+    {
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams loop;
+        loop.loop = true;
+        const AudioMixer::VoiceId voice = mixer.Add(clip, loop);
+        render(mixer, 100, {64});
+        mixer.StopWithFade(voice, 0.001f);   // 48 frames
+        render(mixer, 20000, {20000});       // one block, a good deal longer than the clip
+        CHECK_MSG(!mixer.IsPlaying(voice), "it is over");
+        const std::vector<AudioEvent> events = takeEvents(mixer);
+        CHECK_EQ(countKind(events, AudioEventKind::Finished), 1u);
+        CHECK_MSG(countKind(events, AudioEventKind::Looped) == 0u, "and it did not go on to wrap after it was over");
+        CHECK_MSG(mixer.PositionOf(voice) < 400.0, "nor did its cursor go on to the end of the block");
+    }
+    {
+        const AudioClip level = levelClip(16384, 100000);
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams loop;
+        loop.loop = true;
+        mixer.Add(level, loop);
+        render(mixer, 300, {64});
+        mixer.SetGroupGain(AudioGroups::Sfx, std::numeric_limits<float>::quiet_NaN(), 0.1f);
+        const std::vector<float> out = render(mixer, 1000, {64});
+        CHECK_MSG(closeTo(leftAt(out, 999), levelOf(16384) * kCentre, 1e-6f), "a gain that is not a number changes nothing");
     }
 }
 
@@ -4213,9 +4262,9 @@ void testAnEngineWithNoDeviceTakesTheGroupAndLoopCallsAndAnImpossibleGroupIsNone
 
 void testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice() {
     // The sweep: the `fadeInSeconds = 0` of a placed sound's Play (its fade-in was asked of the engine, which went on fading it in because the
-    // frame's own volume agreed with the fade's target), the `if (voice.positional || voice.stopping) break;` of SetVolume (a placed sound
-    // given a volume over a time was faded by the engine where the frame sets it) and the `voices.erase(found)` of a stop with no fade (the
-    // record of a voice that was stopped stayed until the engine said it had ended).
+    // frame's own volume agreed with the fade's target) and the `if (voice.positional || voice.stopping) break;` of SetVolume (a placed sound
+    // given a volume over a time was faded by the engine where the frame sets it). The third block is the control for `voices.erase(found)` of a
+    // stop with no fade, which is EQUIVALENT: the frame's own loop that ends the call forgets a voice the engine no longer plays.
     AudioClipInfo::Clear();
     const AudioClip clip = levelClip(16384, 20 * 48000);
     std::vector<float> outs[2];
@@ -4392,6 +4441,7 @@ static void runTests() {
     testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt();
     testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce();
     testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock();
+    testAFadeThatStopsAVoiceEndsItsBlockAtTheFrameItEndsAndAGroupGainThatIsNotANumberIsNone();
     testAOneShotThatIsOverBeforeItBeginsHasAnIdOfItsOwn();
     testAnEntryPlayedAtAPlaceIsNotTheSameStateAsOneThatWasNot();
     testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks();
@@ -4406,4 +4456,4 @@ static void runTests() {
     testWarmingAClipLearnsItsLengthNowAndKeepsIt();
 }
 
-TEST_MAIN("test_audiotransport", 1349)
+TEST_MAIN("test_audiotransport", 1366)
