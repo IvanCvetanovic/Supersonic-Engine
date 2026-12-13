@@ -1607,12 +1607,15 @@ connected drives nothing whatever its buttons say (a backend leaves stale bytes 
 **A slot is the same pad for as long as that pad is there** (`core/PadSlots.hpp`, pure, one test per rule in `test_pads`). GLFW
 hands out the lowest free joystick id, so unplugging the first pad and plugging a third makes the third "joystick 1" and the
 second "joystick 2": the order of the list moved while nobody touched the second pad, and the player who picked up the second
-controller would have become player 1. The platform layer gives `PadSlots` an identity for each device (desktop: a hash of the GLFW
-GUID mixed with the ordinal among devices of the same GUID, since GLFW's ids are not stable and its XInput index is private), and
+controller would have become player 1. The platform layer gives `PadSlots` an identity for each device (desktop: `PadIdentities`, also in
+`core/PadSlots.hpp`: a hash of the GLFW GUID mixed with an ORDINAL that is given when the device appears, is the lowest one no present
+device of its model holds, and is kept while the device is present, since GLFW's ids are not stable and its XInput index is private), and
 `PadSlots` decides the slot: a device keeps its slot while present whatever order the list names it in; a slot frees the update its
 device is absent; a newcomer takes the slot it last had if that is free (a bounded memory of sixteen ids) and otherwise the lowest
-free one; a fifth device is ignored without moving anybody and looked at again next scan. Two pads of one model are told apart by
-their order only; that is as far as the platform's numbering goes and the card's risks say so.
+free one; a fifth device is ignored without moving anybody and looked at again next scan. Two pads of one model are told apart by the
+order they appeared in, which is as far as the platform's numbering goes (the card's risks say so): the ordinal is NOT the pad's
+position among those present, which renumbered the survivor when an earlier pad was unplugged and swapped two Xbox pads' slots (the
+S12 review's finding; the ordinal of a pad that returns is the lowest free one again, so it finds its remembered slot).
 
 **What an axis is.** `BindAxisKeys` and `BindAxisPad` ADD a source (before S12 a second `BindAxisKeys` replaced the first, so arrows
 and WASD could not share an axis). `GetAxis` resolves two groups. The DIGITAL group sums +1 for every pressed positive key and
@@ -1662,6 +1665,16 @@ out of range is skipped and the rest applies, an action's pad-axis threshold is 
 feeds the ticks it refuses and changes nothing. It does NOT wipe state the way `ClearBindings` does: a held key makes no phantom edge
 across the swap, and an action the new map lacks loses its held flag and pending edges.
 
+**What the game's own code added is not the player's** (`Input::CodeBoundMap`, `StickSetByCode`, `ApplyMapKeepingBinds`). Every `Bind*` call
+is idempotent (a source the name already has is not added again: on an axis two copies of a key pair add up before the clamp) and the ones
+that really added a source are remembered as the code's, as is a stick `SetStickProcessing` set; the defaults `LoadDefaultBindings` binds are the engine's
+and are not. `ApplyMap` keeps a remembered source only while the new tables still hold it and a stick's mark only while the map hands the same value
+back. `SaveControlOverrides` writes the live bindings minus those (`playersControls`), because a start adds them again and the file would bind them
+twice and grow by them every session until a binding passed 32 sources and every later save was refused; `ResetControlOverrides` applies the authored
+map through `ApplyMapKeepingBinds`, which binds the code's sources again afterwards. The file itself is read strictly: a key said twice in one object
+(`Json::ParseStrict`), a name with a control character (`InputMap::IsPlainName`: the recording writes `action <name>` as the rest of a line) and a
+text past `InputMap::kMaxTextBytes` (8 MiB) are refused.
+
 **What a map is not**: it is in no scene, no recording and no hash. A recording stores the RESOLVED action and axis values by name, so a
 replay survives a rebind of the controls, and a replay of an old recording under a map that renamed an action reads that action as
 never pressed (the recording's own names are what it asks for). The manifest's `InputMap` key (a path, empty for none) names the map a
@@ -1688,8 +1701,13 @@ browser) edits a WORKING COPY of one map file: the running bindings do not move 
 copy that would not read back is refused and the file is left whole). A listen button arms `Input::BeginListening` for one source and
 the panel puts what was heard into the copy in the form the list wants (`AdoptListenedSource`: an action takes a key, mouse button, pad
 button or pad axis as heard; an axis takes a key or a pad button as one SIDE of a pair, and a pad axis with a scale whose sign is the
-way the player pushed). Conflicts are drawn from `InputMap::Conflicts` over the copy. The file is watched (`AssetWatcher`): a clean copy
-follows an edit made in another program, an edited one is kept and the panel says the disk has moved on. Its "Pads" section is the input debugger: each
+way the player pushed). Conflicts are drawn through a `ConflictIndex` of the copy (built once per list per frame, linear in the map; `InputMap::Conflicts` answers
+the same question one source at a time, and a frame of the lines that asked it for every source of a map at its limits took 29 seconds). The file is watched (`AssetWatcher`): a clean copy
+follows an edit made in another program, an edited one is kept and the panel says the disk has moved on. Opening the file the copy is of
+shows it again as it is and never discards edits (another file is refused until the copy is saved or reverted: the Revert button is
+`Reload`). A listen ends when anything under it moves (`RemoveBinding`, `RemoveSource`, `AddBinding` and a reload cancel it; it remembers
+the binding's name and the source it was armed for and binds nothing if either is not where it was), and a mouse button heard while the
+pointer is over the panel's own window is a click on its Cancel, Remove or Rebind and re-arms the listen instead of binding. Its "Pads" section is the input debugger: each
 slot's two sticks drawn with the live dead zone's ring (a circle for Radial, a square for Axial), the raw dot beside the dot a binding reads, both trigger bars and the
 buttons held, all from the frame's snapshot (`ReadStick`, `DescribePadButtonsDown`, `Input::PadAxisValue`; frame level, so a replayed tick does not change them). The model is plain functions
 `test_inputmap` runs without a window, with one headless ImGui frame; whether it draws on the real window is `inputmap_panel_host`'s
