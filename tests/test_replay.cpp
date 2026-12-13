@@ -1757,6 +1757,248 @@ static void testACountTooBigForTheParserIsNotSilentlyWrapped() {
 // checkpoint, which only the end of the run compares). HU17 C1 moved them, verbatim, into RecordingSession, and these cases run
 // the app's own order around it: Step at the top of a tick, the world moves, the clock counts the tick, Finish at the end.
 
+
+// --- Widget values: the `uiv` segment (S14, stage 3) -----------------------------------------------------------------------------------------------------------------
+//
+// A toggle's or a slider's value moves in the UI pass, once per frame and after the ticks, so a tick is HANDED it like a click (UIInput::ValuesThisTick). The file keeps
+// it as a LEVEL, delta-encoded like an axis, and the change as an EDGE, which does not carry. Version 3 only when a recording holds one.
+
+namespace {
+
+Input::UiValue toggleEntry(uint64_t key, bool checked, bool changed = false) {
+    Input::UiValue value;
+    value.key = key;
+    value.bits = checked ? 1u : 0u;
+    value.changed = changed;
+    value.slider = false;
+    return value;
+}
+
+Input::UiValue sliderEntry(uint64_t key, float level, bool changed = false) {
+    Input::UiValue value;
+    value.key = key;
+    value.bits = bitsOf(level);
+    value.changed = changed;
+    value.slider = true;
+    return value;
+}
+
+// The text of tick `index`'s line, or empty when the tick wrote none.
+std::string tickLine(const std::string& text, size_t index) {
+    const std::string needle = "\nt " + std::to_string(index) + " ";
+    const size_t at = text.find(needle);
+    if (at == std::string::npos) return {};
+    const size_t end = text.find('\n', at + 1);
+    return text.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+}
+
+} // namespace
+
+static void testWidgetValuesAreLevelsWithEdgesAndTheFileIsVersionThree() {
+    InputRecording original = emptyRun(8);
+    original.ticks[0].uiValues = {toggleEntry(5, false), sliderEntry(5, 0.5f)};
+    original.ticks[1].uiValues = {toggleEntry(5, false), sliderEntry(5, 0.5f)};         // nothing moved: no line at all
+    original.ticks[2].uiValues = {toggleEntry(5, true, true), sliderEntry(5, 0.5f)};    // the toggle moved and was heard
+    original.ticks[3].uiValues = {toggleEntry(5, true), sliderEntry(5, 0.75f, true)};   // the slider moved; the toggle's edge is gone and its level stands
+    original.ticks[4].uiValues = {toggleEntry(5, true), sliderEntry(5, 0.75f, true)};   // an edge on a level that did not move: away and back between two ticks
+    original.ticks[5].uiValues = {toggleEntry(5, true), sliderEntry(5, 0.25f)};         // a level that moved with no edge: moved while nothing ticked
+    original.ticks[6].uiValues = {};                                                     // both widgets are gone (a scene was loaded)
+    original.ticks[7].uiValues = {toggleEntry(5, true)};                                 // one is back, and is written in full
+
+    const std::string text = InputRecording::Write(original);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a recording that holds a widget value is version 3");
+    CHECK_MSG(tickLine(text, 0) == "t 0 uiv t5=00000000,s5=3f000000", "the first tick writes every level: " + tickLine(text, 0));
+    CHECK_MSG(tickLine(text, 1).empty(), "a tick that moved nothing writes no line");
+    CHECK_MSG(tickLine(text, 2) == "t 2 uiv t5=00000001*", "a moved toggle writes its level and the edge: " + tickLine(text, 2));
+    CHECK_MSG(tickLine(text, 3) == "t 3 uiv s5=3f400000*", "only the widget that moved is written: " + tickLine(text, 3));
+    CHECK_MSG(tickLine(text, 4) == "t 4 uiv s5=3f400000*", "an edge is written even when the level did not move: " + tickLine(text, 4));
+    CHECK_MSG(tickLine(text, 5) == "t 5 uiv s5=3e800000", "a level that moved with no edge has none: " + tickLine(text, 5));
+    CHECK_MSG(tickLine(text, 6) == "t 6 uiv t5=-,s5=-", "a widget that is gone is written as gone: " + tickLine(text, 6));
+    CHECK_MSG(tickLine(text, 7) == "t 7 uiv t5=00000001", "and one that comes back is written in full: " + tickLine(text, 7));
+
+    const InputRecording parsed = InputRecording::Parse(text, "uiv.replay");
+    CHECK_MSG(parsed.ok, "what was written reads back: " + parsed.error);
+    if (!parsed.ok || parsed.ticks.size() != original.ticks.size()) return;
+    for (size_t i = 0; i < original.ticks.size(); ++i) {
+        CHECK_MSG(sameTick(original.ticks[i], parsed.ticks[i]), "tick " + std::to_string(i) + " came back exactly as it went in");
+    }
+
+    // The edges, counted: levels persist and edges do not.
+    size_t toggleEdges = 0;
+    size_t sliderEdges = 0;
+    for (const Input::TickInput& tick : parsed.ticks) {
+        for (const Input::UiValue& value : tick.uiValues) {
+            if (value.changed) (value.slider ? sliderEdges : toggleEdges) += 1;
+        }
+    }
+    CHECK_MSG(toggleEdges == 1 && sliderEdges == 2, "one toggle edge and two slider edges, none carried to a tick that wrote none");
+    CHECK_MSG(parsed.ticks[1].uiValues.size() == 2 && parsed.ticks[1].uiValues[1].bits == bitsOf(0.5f), "a tick with no line carries the levels");
+    CHECK_MSG(parsed.ticks[6].uiValues.empty(), "and a tick where they are gone carries none");
+
+    // Written again, the parsed recording is the same file.
+    CHECK_MSG(InputRecording::Write(parsed) == text, "a parsed recording writes the file it was read from");
+}
+
+static void testARecordingWithNoWidgetValueIsTheVersionTwoFileItAlwaysWas() {
+    InputRecording plain = emptyRun(6);
+    plain.ticks[2].down = {"Fire"};
+    plain.ticks[3].clicked = {kIndexFlag | 3u};
+    const std::string text = InputRecording::Write(plain);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 2\n", 0) == 0 && text.find("uiv") == std::string::npos,
+              "no widget, no uiv segment, and the version is the one it was before widgets");
+
+    // One widget value on one tick of a long run is enough for 3, and it costs that tick's line and nothing else.
+    InputRecording one = emptyRun(120);
+    one.ticks[100].uiValues = {sliderEntry(9, 1.0f)};
+    const std::string withOne = InputRecording::Write(one);
+    CHECK_MSG(withOne.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a single widget value makes the file version 3");
+    CHECK_MSG(tickLine(withOne, 100) == "t 100 uiv s9=3f800000", "written on the tick it appears: " + tickLine(withOne, 100));
+    CHECK_MSG(tickLine(withOne, 0).empty() && tickLine(withOne, 99).empty(), "and on no other");
+    CHECK_MSG(tickLine(withOne, 101) == "t 101 uiv s9=-", "and is written as gone the tick after, so its level does not outlive it: " + tickLine(withOne, 101));
+    const InputRecording back = InputRecording::Parse(withOne, "one.replay");
+    CHECK_MSG(back.ok && back.ticks.size() == 120 && sameTick(back.ticks[100], one.ticks[100]) && sameTick(back.ticks[119], one.ticks[119]) &&
+                  back.ticks[99].uiValues.empty() && back.ticks[101].uiValues.empty(),
+              "and reads back, on that tick only: " + back.error);
+
+    // A version 2 file, as every file before widgets was, still reads and holds none.
+    const InputRecording old = InputRecording::Parse(text, "old.replay");
+    CHECK_MSG(old.ok && old.ticks.size() == 6 && old.ticks[3].uiValues.empty(), "a version 2 file reads with no widget values");
+}
+
+static void testTheWriterDoesNotDependOnTheOrderTheListCameIn() {
+    InputRecording canonical = emptyRun(3);
+    canonical.ticks[0].uiValues = {toggleEntry(5, false), toggleEntry(9, true), sliderEntry(5, 0.5f)};
+    canonical.ticks[1].uiValues = canonical.ticks[0].uiValues;
+    canonical.ticks[2].uiValues = {toggleEntry(5, false), toggleEntry(9, true, true), sliderEntry(5, 0.5f)};
+    InputRecording shuffled = canonical;
+    shuffled.ticks[0].uiValues = {sliderEntry(5, 0.5f), toggleEntry(9, true), toggleEntry(5, false)};
+    shuffled.ticks[1].uiValues = {toggleEntry(9, true), sliderEntry(5, 0.5f), toggleEntry(5, false)};
+    shuffled.ticks[2].uiValues = {sliderEntry(5, 0.5f), toggleEntry(9, true, true), toggleEntry(5, false)};
+    const std::string text = InputRecording::Write(canonical);
+    CHECK_MSG(InputRecording::Write(shuffled) == text, "the same values in another order are the same file");
+    CHECK_MSG(tickLine(text, 0) == "t 0 uiv t5=00000000,t9=00000001,s5=3f000000", "toggles by key, then sliders by key: " + tickLine(text, 0));
+    const InputRecording parsed = InputRecording::Parse(InputRecording::Write(shuffled), "shuffled.replay");
+    CHECK_MSG(parsed.ok && parsed.ticks.size() == 3 && sameTick(parsed.ticks[0], canonical.ticks[0]) && sameTick(parsed.ticks[2], canonical.ticks[2]),
+              "and reads back in the canonical order: " + parsed.error);
+}
+
+static void testAWidgetKeyIsAnIdOrAFlaggedIndexAndKeepsAll64Bits() {
+    constexpr uint64_t kBiggestId = 9007199254740991ull;   // 2^53 - 1
+    InputRecording original = emptyRun(2);
+    original.ticks[0].uiValues = {toggleEntry(1, true), toggleEntry(kBiggestId, false), toggleEntry(kIndexFlag | 7u, true),
+                                  sliderEntry(kBiggestId, -0.0f), sliderEntry(kIndexFlag | 7u, 2.5f)};
+    original.ticks[1].uiValues = original.ticks[0].uiValues;
+    const std::string text = InputRecording::Write(original);
+    CHECK_MSG(tickLine(text, 0).find("t4611686018427387911=00000001") != std::string::npos && tickLine(text, 0).find("t9007199254740991=00000000") != std::string::npos,
+              "keys are decimal, like a click's, an index key with its flag: " + tickLine(text, 0));
+    const InputRecording parsed = InputRecording::Parse(text, "keys.replay");
+    CHECK_MSG(parsed.ok && parsed.ticks.size() == 2 && sameTick(parsed.ticks[0], original.ticks[0]) && sameTick(parsed.ticks[1], original.ticks[1]),
+              "every key and every bit comes back, a negative zero included: " + parsed.error);
+}
+
+static void testAHandWrittenWidgetFileParses() {
+    const std::string text =
+        "SUPERSONICREPLAY 3\n"
+        "step 3c888889\n"
+        "ticks 4\n"
+        "t 0 uiv t4=00000001,s4=3f800000\n"
+        "t 2 uiv s4=3f000000*\n"
+        "end 4\n";
+    const InputRecording parsed = InputRecording::Parse(text, "typed");
+    CHECK_MSG(parsed.ok, "a hand-written widget file parses: " + parsed.error);
+    if (!parsed.ok || parsed.ticks.size() != 4) return;
+    const std::vector<Input::UiValue> start = {toggleEntry(4, true), sliderEntry(4, 1.0f)};
+    CHECK_MSG(parsed.ticks[0].uiValues == start, "tick 0 holds both levels, no edge");
+    CHECK_MSG(parsed.ticks[1].uiValues == start, "tick 1 carries them");
+    const std::vector<Input::UiValue> moved = {toggleEntry(4, true), sliderEntry(4, 0.5f, true)};
+    CHECK_MSG(parsed.ticks[2].uiValues == moved, "tick 2 holds the new slider level and its edge, and the toggle's level");
+    const std::vector<Input::UiValue> after = {toggleEntry(4, true), sliderEntry(4, 0.5f)};
+    CHECK_MSG(parsed.ticks[3].uiValues == after, "tick 3 carries the levels and not the edge");
+    CHECK_MSG(parsed.hasSeed == false, "and nothing else came with it");
+
+    // The same key as a toggle and as a slider is two widgets, in one line.
+    const InputRecording both = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nstep 3c888889\nticks 1\nt 0 uiv t4=00000001,s4=3f800000\nend 1\n", "both");
+    CHECK_MSG(both.ok && both.ticks.size() == 1 && both.ticks[0].uiValues.size() == 2, "a toggle and a slider with one key are both read: " + both.error);
+
+    // Upper case hex is read, like every other hex field of the file, and the digits need not be padded.
+    const InputRecording upper = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nstep 3c888889\nticks 1\nt 0 uiv s4=3F800000,t5=1\nend 1\n", "upper");
+    CHECK_MSG(upper.ok && upper.ticks.size() == 1 && upper.ticks[0].uiValues.size() == 2 && upper.ticks[0].uiValues[0] == toggleEntry(5, true) &&
+                  upper.ticks[0].uiValues[1] == sliderEntry(4, 1.0f),
+              "upper case and short hex read: " + upper.error);
+}
+
+static void testAWidgetSegmentInAnOlderFileIsRefusedWithItsLine() {
+    for (const int version : {1, 2}) {
+        const InputRecording refused = InputRecording::Parse(
+            "SUPERSONICREPLAY " + std::to_string(version) + "\nstep 3c888889\nticks 1\nt 0 uiv t5=00000001\nend 1\n", "old.replay");
+        CHECK_MSG(!refused.ok && refused.error.find("old.replay:4:") != std::string::npos && refused.error.find("version 3") != std::string::npos &&
+                      refused.error.find("uiv") != std::string::npos,
+                  "a uiv segment in a version " + std::to_string(version) + " file is refused with its line and the version it belongs to: " + refused.error);
+    }
+    const InputRecording fine = InputRecording::Parse("SUPERSONICREPLAY 3\nstep 3c888889\nticks 1\nt 0 uiv t5=00000001\nend 1\n", "new.replay");
+    CHECK_MSG(fine.ok, "and the same line in a version 3 file is read: " + fine.error);
+}
+
+static void testACorruptWidgetSegmentIsRefusedRatherThanGuessedAt() {
+    struct Case {
+        const char* body;       // the tick lines, after "ticks 3"
+        int line;               // the line the error must name
+        const char* fragment;   // what the error must say
+        const char* what;
+    };
+    const Case cases[] = {
+        {"t 0 uiv\n", 4, "has no value", "a segment with no value"},
+        {"t 0 uiv t5\n", 4, "not a widget value", "an entry with no ="},
+        {"t 0 uiv t5=00000001,\n", 4, "not a widget value", "an empty entry after a comma"},
+        {"t 0 uiv ,t5=00000001\n", 4, "not a widget value", "an empty entry before one"},
+        {"t 0 uiv t5=\n", 4, "not a widget value", "an entry with no level"},
+        {"t 0 uiv t5=*\n", 4, "not a widget value", "an edge and no level"},
+        {"t 0 uiv t5=0000000g\n", 4, "not a widget value", "a level that is not hex"},
+        {"t 0 uiv t5=000000001\n", 4, "not a widget value", "a level of nine digits"},
+        {"t 0 uiv t5=00000001**\n", 4, "not a widget value", "two edges"},
+        {"t 0 uiv x5=00000001\n", 4, "toggle (t) or a slider (s)", "a kind that is not t or s"},
+        {"t 0 uiv 5=00000001\n", 4, "toggle (t) or a slider (s)", "no kind at all"},
+        {"t 0 uiv T5=00000001\n", 4, "toggle (t) or a slider (s)", "a capital kind"},
+        {"t 0 uiv t=00000001\n", 4, "neither an entity id", "no key"},
+        {"t 0 uiv t0=00000001\n", 4, "neither an entity id", "key zero"},
+        {"t 0 uiv t-5=00000001\n", 4, "neither an entity id", "a negative key"},
+        {"t 0 uiv t5x=00000001\n", 4, "neither an entity id", "a key that is not a number"},
+        {"t 0 uiv t9007199254740992=00000001\n", 4, "neither an entity id", "a key past the biggest id that is not an index key"},
+        {"t 0 uiv t18446744073709551616=00000001\n", 4, "neither an entity id", "a key that wraps a 64-bit integer"},
+        {"t 0 uiv t4611686018427387904000=00000001\n", 4, "neither an entity id", "a key far past 64 bits"},
+        {"t 0 uiv t5=00000002\n", 4, "is 0 or 1", "a toggle that is neither checked nor not"},
+        {"t 0 uiv t5=3f800000\n", 4, "is 0 or 1", "a toggle holding a float"},
+        {"t 0 uiv t5=00000001,t5=00000000\n", 4, "twice", "one toggle twice in a line"},
+        {"t 0 uiv s5=3f800000,s5=3f800000*\n", 4, "twice", "one slider twice in a line"},
+        {"t 0 uiv t5=00000001 uiv t6=00000001\n", 4, "second 'uiv'", "two uiv segments on one tick"},
+        {"t 0 uiv t5=-\n", 4, "never had", "a widget gone that never was"},
+        {"t 0 uiv t5=00000001\nt 1 uiv t5=-*\n", 5, "no edge", "an edge on a widget that is gone"},
+        {"t 0 uiv t5=00000001\nt 1 uiv t5=-\nt 2 uiv t5=-\n", 6, "never had", "a widget gone twice"},
+        {"t 0 uiv t5=00000001\nt 1 uiv s5=-\n", 5, "never had", "a slider gone that was a toggle"},
+    };
+    for (const Case& c : cases) {
+        const InputRecording refused = InputRecording::Parse(
+            std::string("SUPERSONICREPLAY 3\nstep 3c888889\nticks 3\n") + c.body + "end 3\n", "bad.replay");
+        CHECK_MSG(!refused.ok && refused.error.find("bad.replay:" + std::to_string(c.line) + ":") != std::string::npos &&
+                      refused.error.find(c.fragment) != std::string::npos,
+                  std::string(c.what) + " is refused with its line and its own words: " + refused.error);
+    }
+
+    // And the controls that a refusal means something: the case table's good neighbours read.
+    const char* good[] = {"t 0 uiv t5=00000001*\n", "t 0 uiv t5=00000001,s5=3f800000*\n", "t 0 uiv s4611686018427387911=3f800000\n",
+                          "t 0 uiv t5=00000001\nt 1 uiv t5=-\nt 2 uiv t5=00000000\n", "t 0 uiv t9007199254740991=00000001\n"};
+    for (const char* body : good) {
+        const InputRecording read = InputRecording::Parse(std::string("SUPERSONICREPLAY 3\nstep 3c888889\nticks 3\n") + body + "end 3\n", "good.replay");
+        CHECK_MSG(read.ok && read.ticks.size() == 3, std::string("the neighbour of the refusals reads: ") + body + read.error);
+    }
+
+    // A header keyword after the ticks is still refused, and a file cut in the middle of a widget line still is not a whole file.
+    const InputRecording cut = InputRecording::Parse("SUPERSONICREPLAY 3\nstep 3c888889\nticks 3\nt 0 uiv t5=0000", "cut.replay");
+    CHECK_MSG(!cut.ok, "a file cut off inside a widget entry is not readable");
+}
+
 namespace {
 
 constexpr const char* kSessionScene = "assets/scenes/SessionTest.scene";
@@ -2457,6 +2699,95 @@ static void testASessionCarriesTheClicksAndTheViewportOfATick() {
     resetDevices();
 }
 
+static void testASessionCarriesTheWidgetValuesOfATickAndAReplayIgnoresTheMouse() {
+    // The part of Step that reaches the registry: the recording's capture (UIInput::ValuesThisTick) and the replay's install (UIInput::BeginReplayedTickValues), through the
+    // class, as the app calls them. A toggle and a slider, the values and edges a tick is handed set directly (what BeginTickClicks leaves), recorded, written, read and played.
+    constexpr size_t kTicks = 6;
+    struct TickPlan {
+        bool checked;
+        bool toggleEdge;
+        float level;
+        bool sliderEdge;
+    };
+    const TickPlan plan[kTicks] = {
+        {false, false, 0.5f,  false},
+        {true,  true,  0.5f,  false},   // the toggle was clicked
+        {true,  false, 0.75f, true },   // the slider was dragged
+        {true,  false, 0.75f, true },   // and again, back to the level it had (an edge on a level that did not move)
+        {false, true,  0.1f,  false},   // the toggle again, and the slider moved while the game was paused: a level, no edge
+        {false, false, 0.1f,  false},
+    };
+    auto addWidgets = [](entt::registry& registry) {
+        const entt::entity toggle = registry.create();
+        registry.emplace<UIToggleComponent>(toggle);
+        const entt::entity slider = registry.create();
+        registry.emplace<UISliderComponent>(slider);
+        return std::pair<entt::entity, entt::entity>(toggle, slider);
+    };
+
+    restDevices();
+    const fs::path file = sessionFile("uiv");
+    std::error_code ec;
+    fs::remove(file, ec);
+    SessionWorld live;
+    const auto [liveToggle, liveSlider] = addWidgets(live.registry);
+    RecordingSession recorder;
+    CHECK(recorder.SetUp(live.registry, {"", file.string()}, kSessionScene));
+    for (size_t t = 0; t < kTicks; ++t) {
+        auto& toggle = live.registry.get<UIToggleComponent>(liveToggle);
+        auto& slider = live.registry.get<UISliderComponent>(liveSlider);
+        toggle.checked = plan[t].checked;
+        toggle.changedThisTick = plan[t].toggleEdge;
+        slider.value = plan[t].level;
+        slider.changedThisTick = plan[t].sliderEdge;
+        CHECK(live.tick(recorder, false));
+    }
+    std::ostringstream said;
+    CHECK(recorder.Finish(live.registry, file.string(), said));
+
+    const InputRecording back = InputRecording::Load(file.string());
+    CHECK_MSG(back.ok, "what the session wrote reads back: " + back.error);
+    if (back.ticks.size() != kTicks) { CHECK_MSG(false, "six ticks came back"); return; }
+    const std::string text = textOf(file);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0 && text.find(" uiv ") != std::string::npos, "the file is version 3 and says it in a uiv segment");
+    for (size_t t = 0; t < kTicks; ++t) {
+        const std::string at = " (tick " + std::to_string(t) + ")";
+        const std::vector<Input::UiValue> wanted = {toggleEntry(kIndexFlag | entt::to_entity(liveToggle), plan[t].checked, plan[t].toggleEdge),
+                                                               sliderEntry(kIndexFlag | entt::to_entity(liveSlider), plan[t].level, plan[t].sliderEdge)};
+        CHECK_MSG(back.ticks[t].uiValues == wanted, "the file holds the level and the edge each widget had on that tick" + at);
+    }
+
+    // REPLAYING, into a world whose widgets are somewhere else and whose live pointer is busy: between every two ticks a frame drags the slider and queues the change.
+    ReplayRig rig(back, "uiv");
+    entt::registry& registry = rig.world.registry;
+    const auto [toggleEntity, sliderEntity] = addWidgets(registry);
+    CHECK_MSG(toggleEntity == liveToggle && sliderEntity == liveSlider, "the replay's widgets are the recording's, entity for entity");
+    int toggleEdges = 0;
+    int sliderEdges = 0;
+    for (size_t t = 0; t < kTicks; ++t) {
+        auto& toggle = registry.get<UIToggleComponent>(toggleEntity);
+        auto& slider = registry.get<UISliderComponent>(sliderEntity);
+        slider.value = 0.99f;
+        slider.changedPending = true;
+        toggle.checked = !plan[t].checked;
+        toggle.changedPending = true;
+        CHECK_MSG(rig.world.tick(rig.session, false), "the replay accepts every recorded tick");
+        const std::string at = " (tick " + std::to_string(t) + ")";
+        CHECK_MSG(toggle.checked == plan[t].checked && bitsOf(slider.value) == bitsOf(plan[t].level),
+                  "each widget reads the level the recording has for it, and not what the mouse left" + at);
+        CHECK_MSG(toggle.changedThisTick == plan[t].toggleEdge && slider.changedThisTick == plan[t].sliderEdge, "and the edge the recording has, and no other" + at);
+        CHECK_MSG(!toggle.changedPending && !slider.changedPending, "and no live change is left queued for the tick after" + at);
+        toggleEdges += toggle.changedThisTick ? 1 : 0;
+        sliderEdges += slider.changedThisTick ? 1 : 0;
+    }
+    CHECK_MSG(toggleEdges == 2 && sliderEdges == 2, "the ticks that heard a change are the recording's, however the watcher used the mouse");
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(registry, "", verdict));
+    CHECK_MSG(!rig.session.Diverged() && verdict.str() == "Replay reproduced 6 of 6 recorded tick(s) across 2 checkpoint(s).\n",
+              "and the replay of it reproduces: " + verdict.str());
+    resetDevices();
+}
+
 static void testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays() {
     // The scene is a warning and not a refusal: the tick-zero hash is what knows the world, and a project that renamed a level
     // would otherwise fail here for no reason. The replay starts, and the log says so once.
@@ -2496,10 +2827,20 @@ static void runTests() {
     testAReplayWithNoTicksAndARecordingThatCannotBeSavedAreSaidAloud();
     testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine();
     testASessionCarriesTheClicksAndTheViewportOfATick();
+    testASessionCarriesTheWidgetValuesOfATickAndAReplayIgnoresTheMouse();
     testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays();
     testARecordedTickCarriesTheTicksOwnMouseDelta();
     testATickCountIsNotAnAllocationRequest();
     testACountTooBigForTheParserIsNotSilentlyWrapped();
+
+    // S14, stage 3: widget values in the file.
+    testWidgetValuesAreLevelsWithEdgesAndTheFileIsVersionThree();
+    testARecordingWithNoWidgetValueIsTheVersionTwoFileItAlwaysWas();
+    testTheWriterDoesNotDependOnTheOrderTheListCameIn();
+    testAWidgetKeyIsAnIdOrAFlaggedIndexAndKeepsAll64Bits();
+    testAHandWrittenWidgetFileParses();
+    testAWidgetSegmentInAnOlderFileIsRefusedWithItsLine();
+    testACorruptWidgetSegmentIsRefusedRatherThanGuessedAt();
     testTheWheelIsWrittenAsAnEdgeAndReadBackBitForBit();
     testAReplayedTickAnswersTheWheel();
     testACaptureCarriesTheWheel();
@@ -2545,5 +2886,5 @@ static void runTests() {
     testLoadingAFileThatIsNotThereSaysSo();
 }
 
-// The floor is the count (1469): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1469)
+// The floor is the count (1594): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_replay", 1594)

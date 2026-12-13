@@ -350,6 +350,25 @@ public:
     // empty it, and while nothing is ticking nothing is.
     static void DiscardPendingTickInput();
 
+    // One toggle or slider as a tick was handed it (S14, stage 3). Declared before TickInput, which holds a list of them.
+    struct UiValue {
+        // The widget's key, as a click's: its stable id, or UIInput::kIndexKeyFlag plus its index (UIInput::ClickKeyOf). A toggle and a slider on one entity share a key,
+        // and `slider` tells them apart.
+        uint64_t key{0};
+        // A toggle: 1 when checked, 0 when not. A slider: the float's bits, never a decimal and never snapped (a replay hands the exact value back).
+        uint32_t bits{0};
+        // The EDGE: the value changed since the tick before, on a frame that was heard by exactly this tick (UIToggleComponent::changedThisTick). It is NOT "bits differs from the
+        // last tick's": a value moved away and back between two ticks changed, and a value moved while nothing ticked did not change on any tick.
+        bool changed{false};
+        // True for a slider, false for a toggle.
+        bool slider{false};
+
+        bool operator==(const UiValue& other) const {
+            return key == other.key && bits == other.bits && changed == other.changed && slider == other.slider;
+        }
+        bool operator!=(const UiValue& other) const { return !(*this == other); }
+    };
+
     // --- One tick's input, as a value ---------------------------------------
     //
     // Everything above answers a question about global state that only exists
@@ -450,6 +469,13 @@ public:
         // reused: it named a different button in a process that had churned
         // before it loaded the scene. 64 bits because an id is.
         std::vector<uint64_t> clicked;
+
+        // A toggle's or a slider's VALUE as this tick was handed it, and whether it CHANGED on this tick (S14, stage 3). Plain integers for the reason `clicked` is: this file
+        // knows nothing of the registry. UIInput fills the list (ValuesThisTick) and reads it back (BeginReplayedTickValues).
+        //
+        // One entry per toggle and per slider the world has, every tick - a LEVEL, as `down` is - so a recording that holds none has none and the file is the one it always was.
+        // CANONICAL ORDER, which the file's reader produces and operator== relies on: toggles first, then sliders, each by ascending key.
+        std::vector<UiValue> uiValues;
 
         bool operator==(const TickInput& other) const;
         bool operator!=(const TickInput& other) const { return !(*this == other); }

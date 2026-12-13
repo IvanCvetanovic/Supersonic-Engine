@@ -1260,6 +1260,45 @@ static void testAHiddenRunIgnoresThePointerAndThePadItIsHanded() {
     reset();
 }
 
+// --- A widget's value is part of the tick (S14, stage 3) ---------------------
+
+static void testAWidgetValueIsPartOfWhatTwoTicksAreCompared() {
+    // The delta encoding asks "is this the same tick as the last one", and the answer must see the values: a tick that differs from another only in a slider's level, a
+    // toggle's edge or which widget it is would otherwise read as the same and be dropped from the file.
+    Input::UiValue base;
+    base.key = 7;
+    base.bits = 1;
+    base.changed = false;
+    base.slider = false;
+
+    Input::TickInput a;
+    Input::TickInput b;
+    CHECK_MSG(a == b && a.uiValues.empty(), "two ticks with no widgets are the same tick");
+    a.uiValues = {base};
+    CHECK_MSG(a != b && b != a, "a tick that carries a value is not one that carries none");
+    b.uiValues = {base};
+    CHECK_MSG(a == b, "the same value is the same tick");
+
+    Input::UiValue other = base;
+    other.key = 8;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "another widget is another tick");
+    other = base;
+    other.bits = 0x3f800000u;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "another level is another tick");
+    other = base;
+    other.changed = true;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "an edge is another tick");
+    other = base;
+    other.slider = true;
+    b.uiValues = {other};
+    CHECK_MSG(a != b, "a slider is not a toggle of the same key");
+    b.uiValues = {base, base};
+    CHECK_MSG(a != b, "and the count counts");
+}
+
 static void runTests() {
     testTheWheelIsHandedToOneTickLikeAPress();
     testAWheelTurnedWhileNothingTicksIsDropped();
@@ -1316,6 +1355,8 @@ static void runTests() {
     testTheHostOwningThePointerMeansNoContacts();
 
     testAHiddenRunIgnoresThePointerAndThePadItIsHanded();
+
+    testAWidgetValueIsPartOfWhatTwoTicksAreCompared();
 }
 
-TEST_MAIN("test_input", 156)
+TEST_MAIN("test_input", 223)

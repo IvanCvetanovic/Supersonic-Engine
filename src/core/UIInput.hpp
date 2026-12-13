@@ -5,6 +5,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/Input.hpp"
 #include "core/UICanvas.hpp"
 
 namespace Supersonic {
@@ -125,6 +126,28 @@ std::vector<uint64_t> ClicksThisTick(const entt::registry& registry);
 // leak into a run that is meant to be of something else. A script that waits for an Enter
 // does not hear one during a replay; making that replayable means recording what was typed.
 void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_t>& clicked);
+
+// --- Recording and replaying a tick's widget values (S14, stage 3) ---------
+//
+// The value half of Input::TickInput, as the clicks above are its click half. A toggle or a slider moves in the UI pass, once per FRAME and after the ticks, so a script reading
+// it inside a tick would read the last frame's value and a replay would read whatever the person watching it did with the mouse. So the tick is HANDED the values, like a click.
+
+// Every toggle's and slider's value and change edge as this tick has them, in canonical order (toggles by key, then sliders by key). Call after BeginTickClicks, which decides
+// the edge, and before anything reads a value.
+std::vector<Input::UiValue> ValuesThisTick(const entt::registry& registry);
+
+// Install a recorded tick's values in place of the live ones.
+//
+// For every widget the list names: the VALUE is the file's (a slider's exact bits, no snapping; a toggle is checked when its bits are not zero) and `changedThisTick` is the
+// file's edge flag, NEVER derived from comparing values (a script counting changes would then count what the watcher did). For every widget the list does not name: the value
+// is left alone and `changedThisTick` is false. Every widget's `changedPending` is emptied, as BeginReplayedTickClicks empties a click's. A key naming nothing, or naming a
+// widget of the other kind, is ignored (a scene the recording does not match, which the checkpoint hashes report).
+void BeginReplayedTickValues(entt::registry& registry, const std::vector<Input::UiValue>& values);
+
+// Emit UI_VALUE_CHANGED (EventQueue::kUiValueChanged) for every toggle and slider whose change this tick owns: source the widget's stable id (0 when it has none),
+// value[0] the new value (a toggle: 1 or 0), value[1] 0 for a toggle and 1 for a slider. Inside a tick only (EventQueue::Emit refuses anything else), after BeginTickClicks
+// or BeginReplayedTickValues has set the edges. What it emits comes from the edges alone, which a replay takes from the file, so a replay emits what the recording did.
+void EmitValueChangedEvents(entt::registry& registry);
 
 // Whether any field currently holds focus.
 //

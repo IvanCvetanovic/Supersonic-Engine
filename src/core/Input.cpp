@@ -599,7 +599,7 @@ bool Input::TickInput::operator==(const TickInput& other) const {
            mousePosition == other.mousePosition && contacts == other.contacts &&
            clicked == other.clicked && hasViewport == other.hasViewport &&
            viewportMin == other.viewportMin && viewportSize == other.viewportSize &&
-           pointerOverGame == other.pointerOverGame && scroll == other.scroll;
+           pointerOverGame == other.pointerOverGame && scroll == other.scroll && uiValues == other.uiValues;
 }
 
 Input::TickInput Input::CaptureTickInput() {

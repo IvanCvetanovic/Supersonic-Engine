@@ -283,6 +283,9 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // layer, so none of their hashes moves.
         {
             SUPERSONIC_PROFILE(GameLayers);
+            // A toggle or slider that changed value tells this tick (and, a tick later, every layer and script) with UI_VALUE_CHANGED: from the tick, from the edge the tick was
+            // handed (BeginTickClicks, or the recording's own in a replay), so the event is the same in both.
+            UIInput::EmitValueChangedEvents(m_p.registry);
             m_p.layers.FixedUpdate(m_p.registry, gameTick);
         }
 

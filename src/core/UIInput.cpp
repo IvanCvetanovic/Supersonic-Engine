@@ -1,9 +1,11 @@
 #include "core/UIInput.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/ViewportInfo.hpp"
 
 namespace Supersonic {
@@ -601,6 +603,86 @@ void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
         field.submittedThisTick = false;
         field.submitPending = false;
+    }
+}
+
+std::vector<Input::UiValue> ValuesThisTick(const entt::registry& registry) {
+    std::vector<Input::UiValue> toggles;
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        Input::UiValue value;
+        value.key = ClickKeyOf(registry, entity);
+        value.bits = toggle.checked ? 1u : 0u;
+        value.changed = toggle.changedThisTick;
+        value.slider = false;
+        toggles.push_back(value);
+    }
+    std::vector<Input::UiValue> sliders;
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        Input::UiValue value;
+        value.key = ClickKeyOf(registry, entity);
+        std::memcpy(&value.bits, &slider.value, sizeof(value.bits));
+        value.changed = slider.changedThisTick;
+        value.slider = true;
+        sliders.push_back(value);
+    }
+
+    // Canonical order, by KEY, for the reason ClicksThisTick sorts: EnTT iterates in the order components were added, which two runs holding the same state do not share, and a
+    // byte comparison of two recordings would call that a difference. Toggles first, then sliders.
+    const auto byKey = [](const Input::UiValue& a, const Input::UiValue& b) { return a.key < b.key; };
+    std::sort(toggles.begin(), toggles.end(), byKey);
+    std::sort(sliders.begin(), sliders.end(), byKey);
+    toggles.insert(toggles.end(), sliders.begin(), sliders.end());
+    return toggles;
+}
+
+void BeginReplayedTickValues(entt::registry& registry, const std::vector<Input::UiValue>& values) {
+    // Every widget assigned, not only the ones in the list, as BeginReplayedTickClicks does for buttons: a widget the file does not name hears no change, and nothing a live
+    // pointer queued reaches the tick after.
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        const uint64_t key = ClickKeyOf(registry, entity);
+        toggle.changedThisTick = false;
+        toggle.changedPending = false;
+        for (const Input::UiValue& value : values) {
+            if (value.slider || value.key != key) continue;
+            // The file's account of the group, as it is: not resolved again (UICanvas::ResolveRadio), which would let the live state of another toggle decide.
+            toggle.checked = value.bits != 0u;
+            toggle.changedThisTick = value.changed;
+            break;
+        }
+    }
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        const uint64_t key = ClickKeyOf(registry, entity);
+        slider.changedThisTick = false;
+        slider.changedPending = false;
+        for (const Input::UiValue& value : values) {
+            if (!value.slider || value.key != key) continue;
+            // The exact bits: not clamped to the range and not snapped to the step, which would make a replay of one machine's float another's.
+            std::memcpy(&slider.value, &value.bits, sizeof(slider.value));
+            slider.changedThisTick = value.changed;
+            break;
+        }
+    }
+}
+
+void EmitValueChangedEvents(entt::registry& registry) {
+    // Toggles, then sliders, each in EnTT's order: the queue sorts what it delivers by a total key, so the order of emission is nobody's to see.
+    for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+        if (!toggle.changedThisTick) continue;
+        EventQueue::Event event;
+        event.kind = EventQueue::kUiValueChanged;
+        event.source = EntityIds::Of(registry, entity);
+        event.value[0] = toggle.checked ? 1.0f : 0.0f;
+        event.value[1] = 0.0f;
+        EventQueue::Emit(registry, event);
+    }
+    for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+        if (!slider.changedThisTick) continue;
+        EventQueue::Event event;
+        event.kind = EventQueue::kUiValueChanged;
+        event.source = EntityIds::Of(registry, entity);
+        event.value[0] = slider.value;
+        event.value[1] = 1.0f;
+        EventQueue::Emit(registry, event);
     }
 }
 

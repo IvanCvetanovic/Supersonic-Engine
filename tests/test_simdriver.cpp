@@ -4524,6 +4524,141 @@ void testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker() 
     restInput();
 }
 
+// ---- A widget that changed is an event, the tick after, and a replay hears the recorded ones (S14, stage 3) -------------------------------
+
+struct ValueEventProbe final : EngineLayer {
+    std::vector<std::vector<EventQueue::Event>> delivered;   // [tick]: the events that tick was delivered
+    const char* Name() const override { return "ValueEventProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override { delivered.push_back(EventQueue::Current(registry)); }
+};
+
+// What a frame of the UI pass leaves when a person used the widgets: a toggle checked and a slider moved, each with the change held for the next tick.
+struct ValueWidgets {
+    entt::entity toggle{entt::null};
+    entt::entity slider{entt::null};
+};
+
+ValueWidgets addValueWidgets(entt::registry& registry) {
+    ValueWidgets widgets;
+    widgets.toggle = registry.create();
+    registry.emplace<UIToggleComponent>(widgets.toggle);
+    EntityIds::Assign(registry, widgets.toggle);
+    widgets.slider = registry.create();
+    registry.emplace<UISliderComponent>(widgets.slider);
+    EntityIds::Assign(registry, widgets.slider);
+    return widgets;
+}
+
+void testAChangedWidgetIsAnEventTheTickAfterAndAReplayHearsTheRecordedOnes() {
+    // The edges come from BeginTickClicks (live) or from the file (a replay), and EmitValueChangedEvents turns them into UI_VALUE_CHANGED inside the tick's layers step. So the
+    // event is the tick's, it is delivered a tick later (rule 1 of the queue), it is part of the pending state the checkpoint hashes, and a replay emits exactly what the
+    // recording did whatever the watcher's mouse does between ticks.
+    constexpr size_t kFrames = 7;
+    const fs::path file = scratchDirectory() / "widget_events.replay";
+    std::error_code ec;
+    fs::remove(file, ec);
+    legacy::FrameIn one;
+    one.deltaTime = 1.0f / 60.0f;
+
+    restInput();
+    std::vector<std::vector<EventQueue::Event>> recorded;
+    std::vector<uint64_t> ids;
+    {
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {"", file.string()})) {
+            CHECK_MSG(false, "the recording world starts: " + w.error);
+            return;
+        }
+        const ValueWidgets widgets = addValueWidgets(w.registry);
+        ids = {EntityIds::Of(w.registry, widgets.toggle), EntityIds::Of(w.registry, widgets.slider)};
+        auto probeOwner = std::make_unique<ValueEventProbe>();
+        ValueEventProbe* probe = probeOwner.get();
+        w.layers.Push(std::move(probeOwner), w.registry);
+        for (size_t frame = 0; frame < kFrames; ++frame) {
+            if (frame == 1) {   // the UI pass checked the toggle between frame 0's tick and frame 1's
+                auto& toggle = w.registry.get<UIToggleComponent>(widgets.toggle);
+                toggle.checked = true;
+                toggle.changedPending = true;
+            }
+            if (frame == 3) {
+                auto& slider = w.registry.get<UISliderComponent>(widgets.slider);
+                slider.value = 0.8f;
+                slider.changedPending = true;
+            }
+            appFrame(w, one);
+        }
+        std::ostringstream said;
+        CHECK_MSG(w.session->Finish(w.registry, file.string(), said), "the recording is written");
+        recorded = probe->delivered;
+        CHECK_MSG(recorded.size() == kFrames, "a tick a frame");
+        if (recorded.size() == kFrames) {
+            // The toggle was heard by tick 1 and is delivered to tick 2; the slider's by tick 3, delivered to tick 4; nothing else.
+            // (The first tick of a world is also delivered the SCENE_LOADED the queue makes up, which is not one of these.)
+            const auto valueEvents = [&](size_t tick) {
+                std::vector<EventQueue::Event> mine;
+                for (const EventQueue::Event& event : recorded[tick]) {
+                    if (event.kind == EventQueue::kUiValueChanged) mine.push_back(event);
+                }
+                return mine;
+            };
+            for (size_t tick = 0; tick < kFrames; ++tick) {
+                const size_t wanted = (tick == 2 || tick == 4) ? 1 : 0;
+                CHECK_MSG(valueEvents(tick).size() == wanted, "tick " + std::to_string(tick) + " is delivered " + std::to_string(wanted) + " value event(s), the tick after the tick that heard the change");
+            }
+            if (valueEvents(2).size() == 1 && valueEvents(4).size() == 1) {
+                const EventQueue::Event toggled = valueEvents(2)[0];
+                CHECK_MSG(toggled.kind == EventQueue::kUiValueChanged && toggled.name == 0 && toggled.source == ids[0] && toggled.target == 0 &&
+                              toggled.value[0] == 1.0f && toggled.value[1] == 0.0f,
+                          "the toggle's event names the toggle, says 1 (checked) and that it is a toggle");
+                const EventQueue::Event slid = valueEvents(4)[0];
+                CHECK_MSG(slid.kind == EventQueue::kUiValueChanged && slid.source == ids[1] && slid.value[0] == 0.8f && slid.value[1] == 1.0f,
+                          "the slider's event names the slider, says its value and that it is a slider");
+            }
+        }
+        CHECK_MSG(EventQueue::Pending(w.registry).empty(), "and nothing is left waiting at the end");
+    }
+    const InputRecording back = InputRecording::Load(file.string());
+    CHECK_MSG(back.ok && back.ticks.size() == kFrames, "the recording reads back: " + back.error);
+    const std::string text = readTextFile(file);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0 && text.find(" uiv ") != std::string::npos, "and it is a version 3 file with the widgets' values in it");
+
+    // The replay: the same widgets, and a live pointer that drags the slider and clicks the toggle between EVERY two ticks.
+    restInput();
+    {
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {file.string(), ""})) {
+            CHECK_MSG(false, "the replay world starts: " + w.error);
+            return;
+        }
+        const ValueWidgets widgets = addValueWidgets(w.registry);
+        CHECK_MSG(EntityIds::Of(w.registry, widgets.toggle) == ids[0] && EntityIds::Of(w.registry, widgets.slider) == ids[1], "the replay's widgets have the recording's ids");
+        auto probeOwner = std::make_unique<ValueEventProbe>();
+        ValueEventProbe* probe = probeOwner.get();
+        w.layers.Push(std::move(probeOwner), w.registry);
+        for (size_t frame = 0; frame < kFrames; ++frame) {
+            auto& toggle = w.registry.get<UIToggleComponent>(widgets.toggle);
+            auto& slider = w.registry.get<UISliderComponent>(widgets.slider);
+            toggle.checked = frame % 2 == 0;
+            toggle.changedPending = true;
+            slider.value = 0.99f;
+            slider.changedPending = true;
+            appFrame(w, one);
+        }
+        CHECK_MSG(probe->delivered.size() == kFrames, "the replay ran every recorded tick");
+        bool same = probe->delivered.size() == recorded.size();
+        for (size_t tick = 0; same && tick < recorded.size(); ++tick) {
+            same = probe->delivered[tick].size() == recorded[tick].size();
+            for (size_t i = 0; same && i < recorded[tick].size(); ++i) {
+                same = std::memcmp(&probe->delivered[tick][i], &recorded[tick][i], sizeof(EventQueue::Event)) == 0;
+            }
+        }
+        CHECK_MSG(same, "the replay is delivered the very events the recording was, on the very ticks, whatever the live mouse did");
+        std::ostringstream verdict;
+        CHECK_MSG(w.session->Finish(w.registry, "", verdict) && !w.session->Diverged(), "and the checkpoints agree: the pending events are in the hash and the replay's match the run's: " + verdict.str());
+    }
+    restInput();
+}
+
 // ---- UpdateLayers and ResolveWorldTransforms --------------------------------------------------------------------------------
 
 struct UpdateProbe final : EngineLayer {
@@ -5831,7 +5966,7 @@ const std::vector<Phase>& driverScopes() {
     static const std::vector<Phase> phases = {
         {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "scope: Physics around the solver"},
         {"SUPERSONIC_PROFILE(Sprites); SpriteAnimationSystem::Update(m_p.registry, gameTick);", "scope: Sprites around the flipbooks"},
-        {"SUPERSONIC_PROFILE(GameLayers); m_p.layers.FixedUpdate(m_p.registry, gameTick); }", "scope: GameLayers around the layers' tick"},
+        {"SUPERSONIC_PROFILE(GameLayers); UIInput::EmitValueChangedEvents(m_p.registry); m_p.layers.FixedUpdate(m_p.registry, gameTick); }", "scope: GameLayers around the layers' tick (and, since S14, the UI's own value events, emitted first)"},
         {"{ SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }", "scope: Scripts around the script pass"},
     };
     return phases;
@@ -7685,7 +7820,7 @@ namespace {
 // (1884 where there is one): both floors are that. (The first version of S35 wrote 1884 as the floor and called it the no-plugin count; a tests-on tree built with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF makes 1870 and
 // failed where it used to end Skipped. The review pass measured it, copying the binary to a folder of its own.)
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 904;
+    constexpr int kDriverOnlyChecks = 922;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7724,10 +7859,23 @@ void testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuar
               "and the tile brush is not handed a click that began on UI");
     CHECK_MSG(editor.find(squeezed("ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick")) != std::string::npos,
               "nor does the pick take one");
+
+    // Stage 3: the tick's own emission of UI_VALUE_CHANGED stands inside the layers step, before the layers' FixedUpdate, and in no other place. A suite drives the driver, so
+    // the BEHAVIOUR is held above; this is the order, which a layer that reads its delivered events cannot show (the events it reads were emitted a tick earlier).
+    const std::string driver = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    CHECK_MSG(!driver.empty(), "src/core/SimulationDriver.cpp is read");
+    const size_t emit = driver.find(squeezed("UIInput::EmitValueChangedEvents(m_p.registry);"));
+    const size_t layers = driver.find(squeezed("m_p.layers.FixedUpdate(m_p.registry, gameTick);"));
+    const size_t profile = driver.rfind(squeezed("SUPERSONIC_PROFILE(GameLayers);"), layers);
+    CHECK_MSG(emit != std::string::npos && layers != std::string::npos && profile != std::string::npos && profile < emit && emit < layers,
+              "UI_VALUE_CHANGED is emitted inside the GameLayers scope, before the layers' FixedUpdate");
+    size_t emits = 0;
+    for (size_t at = driver.find("UIInput::EmitValueChangedEvents("); at != std::string::npos; at = driver.find("UIInput::EmitValueChangedEvents(", at + 1)) ++emits;
+    CHECK_MSG(emits == 1, "from one place");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 238;
+    constexpr int kSourceTextChecks = 241;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7771,6 +7919,7 @@ static void runTests() {
     testApplyPendingSceneLoadClearsAndResetsInOrder();
     testTheSceneLoadedHookIsReadWhenItIsCalled();
     testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker();
+    testAChangedWidgetIsAnEventTheTickAfterAndAReplayHearsTheRecordedOnes();
     testUpdateLayersHandsTheLayersTheDeltaTheFrameWasFed();
     testEveryFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt();
     testTheFinalHashIsOfTheDrawnPose();
@@ -7848,4 +7997,5 @@ static void runTests() {
 // At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
 // With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
 // S14's source-text case (the pre-tick ownership pass and the editor's guard): ten checks, so 1880 with no plugin beside the binary and 1894 where there is one.
-TEST_MAIN("test_simdriver", 1880)
+// S14's stage 3 (UI_VALUE_CHANGED from the tick: one driver case, eighteen checks, and the emission's place in the source text, three): 1901 with no plugin beside the binary and 1915 where there is one.
+TEST_MAIN("test_simdriver", 1901)

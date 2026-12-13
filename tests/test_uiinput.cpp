@@ -14,10 +14,12 @@
 #include "TestHarness.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
 
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -1478,6 +1480,45 @@ static void testAPressThatEndsBeforeTheNextTickIsStillTheUis() {
     CHECK(registry.ctx().get<ViewportInfo>().pointerOverGame);
 }
 
+// The ownership pass tells a press by its OWN memory of the last call (UIPointerOwnership::lastDown), never by the `wasDown` of the pointer it is given: the app's
+// wrapper does not fill it in, and a replay, a pause and a frame that never called the pass would each make it wrong. These hand it a `wasDown` that lies in both
+// directions. (Found by the stage-1 mutation pass: a pass that read the caller's value passed every other case, which all give a consistent one.)
+static void testTheOwnerPassIgnoresTheCallersWasDown() {
+    // A press on a button, with a wasDown that claims the pointer was already down: it is still a press, and the UI's.
+    {
+        entt::registry registry = registryWithAViewport();
+        addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);
+        UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, true, true), kNoStacks);
+        CHECK_MSG(UIInput::PointerOwner(registry).pressedOnUI && UIInput::PointerOwner(registry).owned, "a press is a press whatever wasDown claims");
+    }
+    // A press that began on empty space, held across a button, with a wasDown that claims the pointer was UP on every frame: it is still the game's, and does not
+    // become a press on the button.
+    {
+        entt::registry registry = registryWithAViewport();
+        addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);
+        UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, true, false), kNoStacks);
+        UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, true, false), kNoStacks);
+        CHECK_MSG(!UIInput::PointerOwner(registry).owned && !UIInput::PointerOwner(registry).pressedOnUI,
+                  "a drag from empty space across a button stays the game's even when wasDown says the button was not held");
+        CHECK(UIInput::PointerOwner(registry).lastDown);
+    }
+}
+
+// pressedOnUI is a field a reader may read between frames (the struct is in the registry's context for frame-scope readers): once the press is over and the pointer
+// is up, it is not still "a press that began on the UI".
+static void testAPressOnTheUiIsForgottenOnceThePointerIsUpAndWasUp() {
+    entt::registry registry = registryWithAViewport();
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, true, false), kNoStacks);
+    CHECK(UIInput::PointerOwner(registry).pressedOnUI);
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnButton, false, true), kNoStacks);
+    CHECK_MSG(UIInput::PointerOwner(registry).pressedOnUI && UIInput::PointerOwner(registry).owned, "the release frame still belongs to the press");
+    UIInput::ResolvePointerOwner(registry, screen(), pointerAt(kOnEmptySpace, false, false), kNoStacks);
+    CHECK_MSG(!UIInput::PointerOwner(registry).pressedOnUI, "and the frame after it is no press's at all");
+}
+
 static void testAPressTheUiTookWhileNoTickIsComingForIsDropped() {
     entt::registry registry = registryWithAViewport();
     addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
@@ -2012,6 +2053,246 @@ static void testAValueOutsideItsRangeIsHeldUntilSomethingMovesIt() {
     CHECK(!registry.get<UISliderComponent>(entity).changedPending);
 }
 
+// --- What a tick is handed of the widgets, recorded and replayed (S14, stage 3) -------------------------------------------------------------------------------------
+
+namespace {
+
+uint32_t floatBits(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+Input::UiValue toggleValue(uint64_t key, bool checked, bool changed = false) {
+    Input::UiValue value;
+    value.key = key;
+    value.bits = checked ? 1u : 0u;
+    value.changed = changed;
+    value.slider = false;
+    return value;
+}
+
+Input::UiValue sliderValue(uint64_t key, float level, bool changed = false) {
+    Input::UiValue value;
+    value.key = key;
+    value.bits = floatBits(level);
+    value.changed = changed;
+    value.slider = true;
+    return value;
+}
+
+constexpr uint64_t kFlag = uint64_t{1} << 62;
+
+uint64_t indexKey(entt::entity entity) { return kFlag | static_cast<uint64_t>(entt::to_entity(entity)); }
+
+} // namespace
+
+static void testAWidgetsValueAndEdgeAreWhatTheTickIsHanded() {
+    // Two toggles, a slider, and one entity that is a toggle AND a slider, the ids made in an order that is not the order they sort in.
+    entt::registry registry;
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.25f);
+    const auto second = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, true);
+    const auto first = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 240.0f), 0, false);
+    const auto both = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 340.0f), 0, true);
+    registry.emplace<UISliderComponent>(both).value = 0.75f;
+    EntityIds::Assign(registry, slider);     // id 1
+    EntityIds::Assign(registry, first);      // id 2
+    EntityIds::Assign(registry, both);       // id 3
+    // `second` has no id: its key is its index with the flag, which sorts after every id.
+
+    CHECK_MSG(UIInput::ValuesThisTick(registry).size() == 5, "a toggle, a toggle, a toggle and two sliders make five entries, one per component");
+
+    registry.get<UIToggleComponent>(first).changedPending = true;
+    registry.get<UISliderComponent>(slider).changedPending = true;
+    UIInput::BeginTickClicks(registry);
+    const std::vector<Input::UiValue> values = UIInput::ValuesThisTick(registry);
+    if (values.size() != 5) { CHECK_MSG(false, "five entries"); return; }
+
+    // Canonical order: the toggles by key (2, 3, then the flagged one), then the sliders by key (1, 3).
+    const std::vector<Input::UiValue> wanted = {
+        toggleValue(EntityIds::Of(registry, first), false, true),
+        toggleValue(EntityIds::Of(registry, both), true, false),
+        toggleValue(indexKey(second), true, false),
+        sliderValue(EntityIds::Of(registry, slider), 0.25f, true),
+        sliderValue(EntityIds::Of(registry, both), 0.75f, false),
+    };
+    for (size_t i = 0; i < wanted.size(); ++i) {
+        CHECK_MSG(values[i] == wanted[i], "entry " + std::to_string(i) + " is the widget it should be, with its level and its edge");
+    }
+    CHECK_MSG(values[0].key < values[1].key && values[1].key < values[2].key, "the toggles are in ascending key order");
+    CHECK_MSG(values[3].key < values[4].key && !values[2].slider && values[3].slider, "then the sliders, ascending");
+
+    // The edge is the tick's, as a click's is: the tick after it hears nothing, and the level is still there.
+    UIInput::BeginTickClicks(registry);
+    const std::vector<Input::UiValue> next = UIInput::ValuesThisTick(registry);
+    CHECK_MSG(next.size() == 5 && !next[0].changed && !next[3].changed, "the next tick hears no change");
+    CHECK_MSG(next.size() == 5 && next[3].bits == floatBits(0.25f) && next[0].bits == 0u, "and the levels stand");
+
+    // A registry with no widget hands nothing, so a recording of it holds no value and is the file it always was.
+    entt::registry empty;
+    empty.emplace<UIButtonComponent>(empty.create());
+    CHECK_MSG(UIInput::ValuesThisTick(empty).empty(), "a button is not a value widget");
+}
+
+static void testAValueMovedByTheFrameIsTheTicksOnlyAfterATickTookIt() {
+    // The two halves of the latch the recording reads: a value the frame moved is the tick's level at once (a script reads the field), the edge only after BeginTickClicks.
+    entt::registry registry;
+    const auto entity = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.5f);
+    UIInput::BeginTickClicks(registry);
+    std::vector<Input::UiValue> values = UIInput::ValuesThisTick(registry);
+    CHECK_MSG(values.size() == 1 && !values[0].changed, "a slider nobody moved has no edge");
+    CHECK(UIInput::SetSliderValue(registry, entity, 0.9f, true));
+    values = UIInput::ValuesThisTick(registry);
+    CHECK_MSG(values.size() == 1 && values[0].bits == floatBits(0.9f) && !values[0].changed,
+              "a frame that moved the value changes its level and holds the edge for the next tick");
+    UIInput::BeginTickClicks(registry);
+    values = UIInput::ValuesThisTick(registry);
+    CHECK_MSG(values.size() == 1 && values[0].changed, "and the tick that takes it hears it");
+}
+
+static void testAReplayedTickInstallsTheFilesLevelsAndEdgesAndNoOthers() {
+    entt::registry registry;
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.5f);
+    const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, false);
+    const auto bystander = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 240.0f), 0, true);
+    registry.get<UISliderComponent>(slider).step = 0.25f;                       // a step the pointer would snap to and a replay must not
+    registry.get<UISliderComponent>(slider).changedPending = true;              // a live drag, between two ticks
+    registry.get<UIToggleComponent>(bystander).changedPending = true;           // a live click on a widget the recording knows nothing of
+    registry.get<UIToggleComponent>(bystander).changedThisTick = true;
+
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(slider), 0.3f, true), toggleValue(indexKey(toggle), true, true)});
+
+    CHECK_MSG(floatBits(registry.get<UISliderComponent>(slider).value) == floatBits(0.3f),
+              "a slider's level is the file's, to the bit, and not snapped to its step");
+    CHECK_MSG(registry.get<UIToggleComponent>(toggle).checked, "a toggle's level is the file's");
+    CHECK_MSG(registry.get<UISliderComponent>(slider).changedThisTick && registry.get<UIToggleComponent>(toggle).changedThisTick,
+              "and the edge is the file's edge");
+    CHECK_MSG(!registry.get<UISliderComponent>(slider).changedPending && !registry.get<UIToggleComponent>(bystander).changedPending,
+              "no live change is left queued for the tick after, on a widget the file names or on one it does not");
+    CHECK_MSG(registry.get<UIToggleComponent>(bystander).checked && !registry.get<UIToggleComponent>(bystander).changedThisTick,
+              "a widget the file does not name keeps its value and hears no change");
+
+    // The edge is the file's and is never worked out from the levels: the same level with the edge set, and a new level with none.
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(slider), 0.3f, true), toggleValue(indexKey(toggle), true, false)});
+    CHECK_MSG(registry.get<UISliderComponent>(slider).changedThisTick, "an edge on a level that did not move is heard (a value moved away and back between two ticks)");
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).changedThisTick, "and no edge is heard from a level that is the same");
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(slider), 0.9f, false), toggleValue(indexKey(toggle), false, false)});
+    CHECK_MSG(floatBits(registry.get<UISliderComponent>(slider).value) == floatBits(0.9f) && !registry.get<UIToggleComponent>(toggle).checked,
+              "the levels moved");
+    CHECK_MSG(!registry.get<UISliderComponent>(slider).changedThisTick && !registry.get<UIToggleComponent>(toggle).changedThisTick,
+              "and a level that moved with no edge is not a change: a value moved while nothing ticked changed on no tick");
+
+    // The file's value is exact even when the author's range would not hold it, and a radio group is not resolved again (the file is the one account of the group).
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(slider), 7.5f, false)});
+    CHECK_MSG(floatBits(registry.get<UISliderComponent>(slider).value) == floatBits(7.5f), "a level outside the range is installed as it is");
+    const auto a = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 340.0f), 4, false);
+    const auto b = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 440.0f), 4, false);
+    UIInput::BeginReplayedTickValues(registry, {toggleValue(indexKey(a), true, true), toggleValue(indexKey(b), true, true)});
+    CHECK_MSG(registry.get<UIToggleComponent>(a).checked && registry.get<UIToggleComponent>(b).checked, "two of one group checked in the file are checked in the replay");
+}
+
+static void testAReplayedValueNamesOnlyWhatItNames() {
+    entt::registry registry;
+    const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, false);
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.5f);
+    const auto plain = registry.create();
+    registry.emplace<UIButtonComponent>(plain);
+
+    // A key of the other kind, a key of nothing, and a key of a button: ignored, and none of them touches the widget that shares the number.
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(toggle), 0.125f, true), toggleValue(indexKey(slider), true, true),
+                                                toggleValue(indexKey(plain), true, true), toggleValue(kFlag | 9999u, true, true), sliderValue(12345u, 1.0f, true)});
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).checked && !registry.get<UIToggleComponent>(toggle).changedThisTick,
+              "a slider's entry does not touch a toggle that has its key");
+    CHECK_MSG(floatBits(registry.get<UISliderComponent>(slider).value) == floatBits(0.5f) && !registry.get<UISliderComponent>(slider).changedThisTick,
+              "nor a toggle's a slider");
+    CHECK_MSG(!registry.get<UIButtonComponent>(plain).clickedThisTick, "and a button is never a value widget");
+
+    // One entity with both components: each answers its own entry.
+    const auto both = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 540.0f), 0, false);
+    registry.emplace<UISliderComponent>(both).value = 0.1f;
+    UIInput::BeginReplayedTickValues(registry, {toggleValue(indexKey(both), true, false), sliderValue(indexKey(both), 0.6f, true)});
+    CHECK_MSG(registry.get<UIToggleComponent>(both).checked && !registry.get<UIToggleComponent>(both).changedThisTick &&
+                  floatBits(registry.get<UISliderComponent>(both).value) == floatBits(0.6f) && registry.get<UISliderComponent>(both).changedThisTick,
+              "an entity that is a toggle and a slider takes each entry for its own component");
+}
+
+static void testAChangedValueEmitsOneEventNamingTheWidgetAndItsNewValue() {
+    entt::registry registry;
+    const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, true);
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.8f);
+    const auto quiet = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 240.0f), 0, true);
+    const auto unnumbered = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 340.0f), 0.2f);
+    EntityIds::Assign(registry, toggle);
+    EntityIds::Assign(registry, slider);
+    EntityIds::Assign(registry, quiet);
+    registry.get<UIToggleComponent>(toggle).changedThisTick = true;
+    registry.get<UISliderComponent>(slider).changedThisTick = true;
+    registry.get<UISliderComponent>(unnumbered).changedThisTick = true;
+
+    // Outside a tick Emit refuses, so the loop emits nothing and counts the refusals (a source that forgot to latch).
+    UIInput::EmitValueChangedEvents(registry);
+    CHECK_MSG(EventQueue::Pending(registry).empty(), "outside a tick nothing is queued");
+    const uint64_t refused = EventQueue::Dropped(registry);
+    CHECK_MSG(refused == 3, "and each of the three is counted as refused");
+
+    EventQueue::BeginTick(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    const std::vector<EventQueue::Event>& pending = EventQueue::Pending(registry);
+    CHECK_MSG(EventQueue::Current(registry).empty(), "an event emitted in a tick is not delivered in it");
+    if (pending.size() != 3) { CHECK_MSG(false, "three widgets changed, three events"); EventQueue::EndTick(registry); return; }
+    int toggles = 0, sliders = 0, unnumberedSeen = 0;
+    for (const EventQueue::Event& event : pending) {
+        CHECK_MSG(event.kind == EventQueue::kUiValueChanged && event.name == 0 && event.target == 0, "the engine's own kind, no name, no target");
+        if (event.source == EntityIds::Of(registry, toggle)) {
+            ++toggles;
+            CHECK_MSG(event.value[0] == 1.0f && event.value[1] == 0.0f, "a checked toggle says 1, and that it is a toggle");
+        } else if (event.source == EntityIds::Of(registry, slider)) {
+            ++sliders;
+            CHECK_MSG(event.value[0] == 0.8f && event.value[1] == 1.0f, "a slider says its value, and that it is a slider");
+        } else if (event.source == 0) {
+            ++unnumberedSeen;
+            CHECK_MSG(event.value[0] == 0.2f && event.value[1] == 1.0f, "a widget with no id has source 0 and says the same");
+        }
+        CHECK_MSG(event.value[2] == 0.0f && event.value[3] == 0.0f, "the rest of the record is zero");
+    }
+    CHECK_MSG(toggles == 1 && sliders == 1 && unnumberedSeen == 1, "one event for each widget that changed, none for the one that did not");
+    EventQueue::EndTick(registry);
+
+    // The tick after delivers them, once.
+    EventQueue::BeginTick(registry);
+    CHECK_MSG(EventQueue::Current(registry).size() == 3 && EventQueue::Pending(registry).empty(), "the next tick is delivered all three");
+    // And with no edge set (the next tick's latch) nothing is emitted again.
+    UIInput::BeginTickClicks(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    CHECK_MSG(EventQueue::Pending(registry).empty(), "a change is one event and not one a tick");
+    EventQueue::EndTick(registry);
+}
+
+static void testAReplayedChangeEmitsTheEventTheRecordingDid() {
+    // The events come from the edges alone, and a replay's edges are the file's: a mouse dragged over a slider while a replay runs adds no event.
+    entt::registry registry;
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.5f);
+    EntityIds::Assign(registry, slider);
+    const uint64_t key = EntityIds::Of(registry, slider);
+
+    // A live drag between ticks, then the replayed tick that has no change in the file.
+    frameAt(registry, glm::vec2(200.0f, 58.0f), false, false);
+    frameAt(registry, glm::vec2(200.0f, 58.0f), true, false);
+    frameAt(registry, glm::vec2(300.0f, 58.0f), true, true);
+    CHECK_MSG(registry.get<UISliderComponent>(slider).changedPending, "the live pointer moved the slider");
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(key, 0.5f, false)});
+    EventQueue::BeginTick(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    CHECK_MSG(EventQueue::Pending(registry).empty(), "and the replayed tick, whose file has no change, emits nothing");
+    EventQueue::EndTick(registry);
+
+    UIInput::BeginReplayedTickValues(registry, {sliderValue(key, 0.5f, true)});
+    EventQueue::BeginTick(registry);
+    UIInput::EmitValueChangedEvents(registry);
+    CHECK_MSG(EventQueue::Pending(registry).size() == 1 && EventQueue::Pending(registry)[0].value[0] == 0.5f, "a change in the file emits the event, whatever the level was");
+    EventQueue::EndTick(registry);
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -2074,6 +2355,8 @@ static void runTests() {
     testTheTopmostElementIsReportedAndFollowsTheFrame();
     testTheOwnershipPassFollowsTheScaleSettings();
     testAPressThatEndsBeforeTheNextTickIsStillTheUis();
+    testTheOwnerPassIgnoresTheCallersWasDown();
+    testAPressOnTheUiIsForgottenOnceThePointerIsUpAndWasUp();
     testAPressTheUiTookWhileNoTickIsComingForIsDropped();
     testATickWithNoPressPendingLeavesTheViewportAlone();
 
@@ -2091,7 +2374,15 @@ static void runTests() {
     testActivatingAToggleFromTheRegistrySideFollowsTheSameRules();
     testSettingASliderFromTheRegistrySideClampsSnapsAndLatches();
     testAValueOutsideItsRangeIsHeldUntilSomethingMovesIt();
+
+    // S14, stage 3: what a tick is handed of the widgets.
+    testAWidgetsValueAndEdgeAreWhatTheTickIsHanded();
+    testAValueMovedByTheFrameIsTheTicksOnlyAfterATickTookIt();
+    testAReplayedTickInstallsTheFilesLevelsAndEdgesAndNoOthers();
+    testAReplayedValueNamesOnlyWhatItNames();
+    testAChangedValueEmitsOneEventNamingTheWidgetAndItsNewValue();
+    testAReplayedChangeEmitsTheEventTheRecordingDid();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 343)
+TEST_MAIN("test_uiinput", 397)
