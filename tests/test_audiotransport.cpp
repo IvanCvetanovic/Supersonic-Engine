@@ -4203,7 +4203,11 @@ void testTheLedgersFoldOfAFixedScriptIsPinnedAtTenPlaces() {
     LedgerWorld w;
     AudioLedger& l = w.ledger();
     std::vector<uint64_t> at;
-    const auto mark = [&] { at.push_back(ledgerFold(w.registry)); };
+    std::vector<uint64_t> whole;   // StateHash::Compute of the same world, at the places that matter most: the term the ledger adds to the whole hash
+    const auto mark = [&] {
+        at.push_back(ledgerFold(w.registry));
+        whole.push_back(StateHash::Compute(w.registry));
+    };
 
     mark();   // 0: a ledger nobody has asked anything of
     AudioPlayParams a;
@@ -4258,6 +4262,24 @@ void testTheLedgersFoldOfAFixedScriptIsPinnedAtTenPlaces() {
     }
     // The pin is over something: no two neighbouring places fold alike (a script that did nothing would pin ten equal numbers).
     for (size_t k = 1; k < at.size(); ++k) CHECK_MSG(at[k] != at[k - 1], "neighbouring places of the script fold to different numbers");
+
+    // And the whole hash, which is what a replay checkpoint holds: the ledger's term is guarded (place 0 is a ledger nobody used, which hashes as a registry
+    // with none), seeded with its own domain and mixed in after the random service's. Review finding 10 and the closing sweep's row for the domain: no
+    // pinned scene plays through the ledger, so nothing else held this number. A registry with nothing in it but the ledger, so that the pin moves only
+    // when the hash's own terms do (UPGRADING says so when one does).
+    CHECK_EQ(whole.size(), size_t{10});
+    entt::registry bare;
+    CHECK_MSG(whole[0] == StateHash::Compute(bare), "a ledger nobody has asked anything of is not in the hash");
+    struct WholePin {
+        size_t place;
+        uint64_t value;
+    };
+    static const WholePin kWholePinned[4] = {{1, 0xf63ee1275b36dd25ull}, {3, 0x4f2c4ec9a876e10full}, {8, 0x96b953a9b03a23f7ull}, {9, 0x36c9e9780bdb12a1ull}};
+    for (const WholePin& pin : kWholePinned) {
+        char note[96];
+        std::snprintf(note, sizeof(note), "place %zu of the script hashes to 0x%016llx as a whole", pin.place, static_cast<unsigned long long>(whole[pin.place]));
+        CHECK_MSG(whole[pin.place] == pin.value, note);
+    }
 }
 
 void testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn() {
@@ -5053,4 +5075,4 @@ static void runTests() {
     testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
 }
 
-TEST_MAIN("test_audiotransport", 1561)
+TEST_MAIN("test_audiotransport", 1567)
