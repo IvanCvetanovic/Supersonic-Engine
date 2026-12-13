@@ -3311,6 +3311,534 @@ void testTwoLedgersThatDifferOnlyInTheLoopOfTheirClipHashDifferently() {
     CHECK_MSG(folds[0] != folds[1], "the loop is part of what the ledger says happened");
 }
 
+// ---- What the closing mutation pass found (S11) --------------------------------------------------------------------------
+//
+// Each case below was written for a defect the pass made on purpose and no test noticed (docs/planning/2026-12-12-s11-mutants/README.md names
+// the mutant of each in the comment that opens it); the first of them is a defect of the code itself, which the pass found by making it.
+
+void testAPausedVoiceTheCapTakesFromStaysSilentWhileItFadesOut() {
+    // The mutant T21: the cap's take put the stolen voice's pause gain back to 1. A voice that was PAUSED, and heard before, is then audible
+    // at its own level for the 128 frames it takes to fade out under the voice that took its place: a blip of a sound the player had paused.
+    // The oracle is the same two calls with the paused voice removed, which is silence; a stolen voice that is silent adds nothing to it.
+    const AudioClip clip = levelClip(16384, 40000);
+    AudioPlayParams low;
+    low.priority = 10;
+    AudioPlayParams high;
+    high.priority = 200;
+    std::vector<float> outs[2];
+    for (int variant = 0; variant < 2; ++variant) {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        const AudioMixer::VoiceId first = mixer.Add(clip, low);
+        render(mixer, 300, {64});
+        mixer.Pause(first);
+        render(mixer, 500, {64});   // settled: it has been silent for a while
+        if (variant == 0) {
+            mixer.Add(clip, high);
+            CHECK_EQ(mixer.Stats().stolen, 1u);
+            CHECK_MSG(!mixer.IsPlaying(first), "the voice the cap took is gone for a caller");
+        } else {
+            mixer.Remove(first);
+            mixer.Add(clip, high);
+        }
+        outs[variant] = render(mixer, 600, {64});
+    }
+    CHECK_MSG(sameBits(outs[0], outs[1]), "a paused voice that the cap takes from fades out in silence");
+    // The control: the oracle is not silent, the voice that took the place is heard.
+    CHECK_MSG(std::fabs(leftAt(outs[1], 300)) > 0.1f, "and the voice that took its place is heard");
+}
+
+void testAHugeTimeIsALongRampAndNotAStep() {
+    // The mutant T04: a ramp's frame count was cut to 2^40 and not 2^30 before it went into a 32-bit length, which a time of a billion seconds
+    // wraps to zero: a group's gain or pause that was asked to take for ever happened at once.
+    const AudioClip clip = levelClip(16384, 30000);
+    const float full = levelOf(16384) * kCentre;
+    for (int which = 0; which < 2; ++which) {
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams loop;
+        loop.loop = true;
+        mixer.Add(clip, loop);
+        render(mixer, 300, {64});
+        if (which == 0) mixer.SetGroupGain(AudioGroups::Sfx, 0.0f, 1.0e9f);
+        else mixer.SetGroupPaused(AudioGroups::Sfx, true, 1.0e9f);
+        const std::vector<float> out = render(mixer, 2000, {64, 61});
+        CHECK_MSG(closeTo(leftAt(out, 1999), full, 1e-4f), which == 0 ? "a gain over a billion seconds has hardly moved" : "a pause over a billion seconds has hardly begun");
+    }
+}
+
+void testAnOffsetPastTheClipIsTheEndOfItAndAOneShotThereIsOverBeforeItIsHeard() {
+    // The mutants T13 (the offset not clamped: a loop that starts past its clip's end is put somewhere in the middle by the wrap) and T19 (a
+    // one-shot that starts at its end is a voice that plays: it is over only when the first block is asked for).
+    const AudioClip clip = sawClip(1000);
+    {
+        std::vector<float> outs[2];
+        double positions[2] = {0.0, 0.0};
+        for (int i = 0; i < 2; ++i) {
+            AudioMixer mixer(48000, 2);
+            AudioPlayParams params;
+            params.loop = true;
+            params.startOffsetSeconds = i == 0 ? 100.0123f : 0.0208334f;   // a hundred seconds in; and just past 1000 frames
+            const AudioMixer::VoiceId voice = mixer.Add(clip, params);
+            positions[i] = mixer.PositionOf(voice);
+            outs[i] = render(mixer, 3000, {64, 61});
+        }
+        CHECK_EQ(positions[0], 1000.0);
+        CHECK_EQ(positions[1], 1000.0);
+        CHECK_MSG(sameBits(outs[0], outs[1]), "an offset past a loop's end is the loop's end: it wraps at its first frame");
+    }
+    {
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams params;
+        params.startOffsetSeconds = 100.0f;
+        const AudioMixer::VoiceId voice = mixer.Add(clip, params);
+        CHECK_MSG(!mixer.IsPlaying(voice), "a one-shot that starts at its end is over before a block is asked for");
+        const std::vector<AudioEvent> events = takeEvents(mixer);
+        CHECK_EQ(events.size(), size_t{1});
+        CHECK(!events.empty() && events[0].kind == AudioEventKind::Finished && events[0].voice == voice);
+    }
+}
+
+void testTheEventQueueKeepsTheNewestOfAnyVoiceNotTheNewestOfTheLastOne() {
+    // The mutant T27: a full queue dropped its newest and kept the oldest, which a test of ONE voice's events cannot tell from the other
+    // (the oldest 256 of a loop's wraps are as good as the newest 256): the queue is the engine's, and the voice that spoke last is the one
+    // that is left in it.
+    const AudioClip clip = sawClip(2);
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioMixer::VoiceId first = mixer.Add(clip, loop);
+    render(mixer, 1000, {1000});   // 500 wraps: the queue is full of this voice's
+    mixer.Remove(first);
+    const AudioMixer::VoiceId second = mixer.Add(clip, loop);
+    render(mixer, 1000, {1000});
+    const std::vector<AudioEvent> events = takeEvents(mixer);
+    CHECK_EQ(events.size(), size_t{256});
+    CHECK_MSG(std::all_of(events.begin(), events.end(), [&](const AudioEvent& e) { return e.voice == second; }),
+              "what is left in a full queue is the newest, and the first voice's are gone");
+    CHECK(mixer.Stats().eventsDropped > 500);
+}
+
+void testAVoiceTheCapTookWhoseClipEndsInsideItsFadeSaysNothing() {
+    // The mutant T25: a voice the cap took the place of said it was Finished when its clip ran out under the fade, to an owner that had
+    // already forgotten the id (a voice that is not the owner's does not speak).
+    const AudioClip shortClip = levelClip(16384, 150);
+    const AudioClip longClip = levelClip(16384, 40000);
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(1);
+    AudioPlayParams low;
+    low.priority = 10;
+    const AudioMixer::VoiceId first = mixer.Add(shortClip, low);
+    render(mixer, 100, {64});
+    AudioPlayParams high;
+    high.priority = 200;
+    mixer.Add(longClip, high);
+    CHECK_EQ(mixer.Stats().stolen, 1u);
+    render(mixer, 400, {64});   // the clip ends 50 frames into the 128 of the fade
+    const std::vector<AudioEvent> events = takeEvents(mixer);
+    CHECK_MSG(std::none_of(events.begin(), events.end(), [&](const AudioEvent& e) { return e.voice == first; }),
+              "a voice that was taken sends no event, whatever happens to it under its fade");
+    CHECK_EQ(mixer.VoiceCount(), size_t{1});   // and it is gone
+}
+
+void testAFadeToALevelOutsideZeroAndOneIsClamped() {
+    // The mutant T54: the level of a fade went to the voice unclamped (a fade to 3 is louder than full; one to -1 is out of phase).
+    const AudioClip clip = levelClip(16384, 40000);
+    const float full = levelOf(16384) * kCentre;
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams params;
+    params.volume = 0.5f;
+    const AudioMixer::VoiceId voice = mixer.Add(clip, params);
+    render(mixer, 100, {64});
+    mixer.FadeTo(voice, 3.0f, 0.005f);
+    const std::vector<float> up = render(mixer, 600, {64});
+    CHECK(closeTo(leftAt(up, 599), full));
+    mixer.FadeTo(voice, -1.0f, 0.005f);
+    const std::vector<float> down = render(mixer, 600, {64});
+    CHECK_EQ(leftAt(down, 599), 0.0f);
+    CHECK(silentBetween(down, 300, 600));
+}
+
+void testAFadeToTheSameLevelInAnotherShapeIsANewFade() {
+    // The mutant T56: a repeated call is left running whatever its shape, so asking for an equal-power fade to the level a linear one was
+    // heading to changed nothing. (The same level and the same shape IS left running: testAFadeThatIsRepeatedEveryFrameArrives...)
+    const AudioClip clip = levelClip(16384, 90000);
+    const float level = levelOf(16384) * kCentre;
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams params;
+    params.volume = 0.2f;
+    const AudioMixer::VoiceId voice = mixer.Add(clip, params);
+    render(mixer, 100, {64});
+    mixer.FadeTo(voice, 0.6f, 1.0f, FadeShape::Linear);
+    render(mixer, 24000, {64});   // half way: 0.4
+    mixer.FadeTo(voice, 0.6f, 1.0f, FadeShape::EqualPower);
+    const std::vector<float> out = render(mixer, 24001, {64});
+    const double from = static_cast<double>(0.2f + (0.6f - 0.2f) * 0.5f);
+    const double expected = from + (static_cast<double>(0.6f) - from) * std::sqrt(0.5);
+    CHECK_MSG(closeTo(leftAt(out, 24000), static_cast<float>(expected) * level, 2e-5f), "half a second into the new fade it is on the square root's curve");
+    // The control: the linear fade, left running, would have arrived at 0.6 by then.
+    CHECK(std::fabs(leftAt(out, 24000) - 0.6f * level) > 1e-3f);
+}
+
+void testAOneShotThatPlaysOutAtAHighPitchEndsAtTheClipsEndAndNoFurther() {
+    // The mutant T66: the position of a finished voice was its cursor, which a step of 1.5 leaves half a frame past the end.
+    const AudioClip clip = sawClip(1000);
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams params;
+    params.pitch = 1.5f;
+    const AudioMixer::VoiceId voice = mixer.Add(clip, params);
+    render(mixer, 1000, {1000});
+    CHECK(!mixer.IsPlaying(voice));
+    CHECK(mixer.PositionOf(voice) > 1000.0);   // the cursor is past it...
+    CHECK_EQ(mixer.PositionSecondsOf(voice), mixer.DurationSecondsOf(voice));   // ...the position is not
+}
+
+void testAGroupsPauseThatIsRepeatedEveryFrameLands() {
+    // The mutant T69: SetGroupPaused of a group that is pausing restarted its ramp (a voice's Pause is held to this by an older case; a
+    // group's was not), so a game that sets it every frame never got it to silence.
+    const AudioClip clip = levelClip(16384, 30000);
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioMixer::VoiceId voice = mixer.Add(clip, loop);
+    render(mixer, 300, {64});
+    std::vector<float> all;
+    for (int i = 0; i < 600; ++i) {
+        mixer.SetGroupPaused(AudioGroups::Sfx, true, 0.005f);   // a ramp of 240 frames
+        const std::vector<float> one = render(mixer, 1, {1});
+        all.insert(all.end(), one.begin(), one.end());
+    }
+    CHECK_MSG(silentBetween(all, 400, 600), "a pause asked for every frame has landed after its 240 frames");
+    const double stopped = mixer.PositionOf(voice);
+    render(mixer, 500, {64});
+    CHECK_EQ(mixer.PositionOf(voice), stopped);
+}
+
+void testMastersPauseIsOneRampForAVoiceInMasterAndForAVoiceInAnotherGroup() {
+    // The mutants T77 (a voice in Master met its pause gain twice, as Master's own ramp and as its group's) and T78 (Master's pause never
+    // froze a voice, which went on moving behind the silence: when the pause was lifted the sound was somewhere else).
+    const AudioClip clip = levelClip(16384, 30000);
+    std::vector<float> outs[2];
+    for (int variant = 0; variant < 2; ++variant) {
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams loop;
+        loop.loop = true;
+        loop.group = variant == 0 ? AudioGroups::Master : AudioGroups::Sfx;
+        mixer.Add(clip, loop);
+        render(mixer, 300, {64});
+        mixer.SetGroupPaused(AudioGroups::Master, true, 0.01f);
+        outs[variant] = render(mixer, 1000, {64, 61});
+    }
+    CHECK_MSG(sameBits(outs[0], outs[1]), "a voice is paused by Master's ramp once, in Master or out of it");
+    CHECK(leftAt(outs[0], 100) > 0.0f && leftAt(outs[0], 100) < leftAt(outs[0], 0));   // and it is a ramp, not a step
+    CHECK(silentBetween(outs[0], 500, 1000));
+
+    const AudioClip saw = sawClip(5000);
+    for (const uint8_t group : {AudioGroups::Master, AudioGroups::Sfx}) {
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams loop;
+        loop.loop = true;
+        loop.group = group;
+        const AudioMixer::VoiceId voice = mixer.Add(saw, loop);
+        render(mixer, 300, {64});
+        mixer.SetGroupPaused(AudioGroups::Master, true, 0.01f);
+        render(mixer, 1000, {64});
+        const double stopped = mixer.PositionOf(voice);
+        CHECK(stopped > 300.0);
+        render(mixer, 2000, {64, 61});
+        CHECK_MSG(mixer.PositionOf(voice) == stopped, "Master's pause freezes a voice of any group");
+    }
+}
+
+void testAVoiceAtNothingThatIsFadedUpIsHeard() {
+    // The mutant T81: a voice whose volume is zero and settled took the silent path even with a fade running to a level, so a fade-up
+    // from nothing (the way a sound is brought in) was never heard.
+    const AudioClip clip = levelClip(16384, 40000);
+    const float full = levelOf(16384) * kCentre;
+    AudioMixer mixer(48000, 2);
+    AudioPlayParams params;
+    params.volume = 0.0f;
+    const AudioMixer::VoiceId voice = mixer.Add(clip, params);
+    render(mixer, 300, {64});
+    mixer.FadeTo(voice, 1.0f, 0.01f);   // 480 frames
+    const std::vector<float> out = render(mixer, 1000, {64});
+    CHECK(closeTo(leftAt(out, 240), full * 0.5f, 1e-5f));
+    CHECK(closeTo(leftAt(out, 900), full));
+}
+
+void testLoopPointsThatAreNoLongerALoopPutTheWholeClipBack() {
+    // The mutant T52: setting points that do not make a loop (an end not after the start) left the PREVIOUS points in place.
+    const AudioClip clip = sawClip(3000);
+    std::vector<float> outs[2];
+    for (int variant = 0; variant < 2; ++variant) {
+        AudioMixer mixer(48000, 2);
+        AudioPlayParams loop;
+        loop.loop = true;
+        const AudioMixer::VoiceId voice = mixer.Add(clip, loop);
+        if (variant == 0) {
+            mixer.SetLoopPointsSeconds(voice, 0.01, 0.04);   // frames 480..1920: a real loop
+            mixer.SetLoopPointsSeconds(voice, 0.03, 0.01);   // an end before the start: the whole clip again
+        }
+        outs[variant] = render(mixer, 9000, {64, 61, 7});
+    }
+    CHECK_MSG(sameBits(outs[0], outs[1]), "points that make no loop are the whole clip, as if none had ever been set");
+}
+
+void testAPausedOneShotThatIsSoughtToItsEndIsOverAndNotPaused() {
+    // The mutant T39: IsPaused of a voice that finished read its pause, which a paused one-shot sought to its end still has. (T38, a Pause
+    // of a finished voice, changes nothing anyone can read: it stays out of the table of findings as an equivalent.)
+    const AudioClip clip = sawClip(1000);
+    AudioMixer mixer(48000, 2);
+    const AudioMixer::VoiceId voice = mixer.Add(clip, false, 1.0f, 1.0f);
+    render(mixer, 100, {64});
+    mixer.Pause(voice);
+    CHECK(mixer.IsPaused(voice));
+    CHECK(mixer.SeekSeconds(voice, 10.0));
+    CHECK(!mixer.IsPlaying(voice));
+    CHECK_MSG(!mixer.IsPaused(voice), "a voice that is over is not paused, whatever it was when it ended");
+}
+
+void testTheEnginesFadeKeepsItsShapeAndAnEngineWithNoDeviceHasNoPosition() {
+    // The mutants E06 (FadeVoice was always linear whatever shape it was given) and E07, E08 (an engine with no output said a voice was at 0
+    // seconds of a clip of 0 seconds, where every other answer for a voice that is not there is -1).
+    {
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:level", levelClip(16384, 96000));
+        AudioPlayParams params;
+        params.volume = 0.2f;
+        const AudioEngine::VoiceId voice = engine.Play("generated:level", params);
+        engine.PumpHeadless(100);
+        engine.FadeVoice(voice, 1.0f, 1.0f, FadeShape::EqualPower);
+        std::vector<float> out(2 * 12001);
+        engine.PumpHeadless(12001, out.data());
+        // A quarter of the way in, the square root is a half and a straight line a quarter: 0.2 + 0.8 * 0.5 against 0.2 + 0.8 * 0.25.
+        CHECK(closeTo(leftAt(out, 12000), 0.6f * levelOf(16384) * kCentre, 2e-5f));
+    }
+    {
+        AudioEngine none;
+        if (none.IsAvailable()) {
+            ::test::notChecked("this machine opened a real audio device, so the answers of an engine with none could not be seen");
+        } else {
+            CHECK_EQ(none.VoicePositionSeconds(1), -1.0);
+            CHECK_EQ(none.VoiceDurationSeconds(1), -1.0);
+        }
+    }
+}
+
+// ---- The ledger: what a reset gives back, what it is handed, and what it does not repeat ------------------------------
+
+void testAResetDropsWhatWasAskedAndGivesBackOnlyTheGroupsTheLedgerSetAndAnOrphanGoesWithItsEngine() {
+    // The mutants L06 (a reset kept the commands queued before it, to reach an engine that has already been told the world began again),
+    // L09 (it gave back all sixteen groups, not the ones the ledger set) and L12 (a detached engine was still told to stop the voices it had
+    // lost with it).
+    AudioClipInfo::Clear();
+    rememberClip("generated:reset", 4000);
+    {
+        LedgerWorld w;
+        w.ledger().SetEngineAttached(true);
+        w.ledger().Play("generated:reset", AudioPlayParams{});
+        CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{1});
+        AudioLedger::Reset(w.registry);
+        CHECK_MSG(w.ledger().QueuedCommandCount() == 0, "the Play that was asked and not yet done is dropped, and no group was set: nothing to give back");
+
+        w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 0.25f);
+        w.ledger().Play("generated:reset", AudioPlayParams{});
+        AudioLedger::Reset(w.registry);
+        const std::vector<AudioLedger::Command> commands = w.ledger().TakeCommands();
+        CHECK_EQ(commands.size(), size_t{1});   // the one group the ledger had set
+        if (commands.size() == 1) {
+            CHECK(commands[0].kind == AudioLedger::Command::Kind::SetGroupVolume);
+            CHECK_EQ(static_cast<unsigned>(commands[0].group), static_cast<unsigned>(AudioGroups::Music));
+            CHECK_EQ(commands[0].value, 1.0f);
+            CHECK_EQ(commands[0].seconds, 0.0f);
+        }
+        AudioLedger::Reset(w.registry);
+        CHECK_MSG(w.ledger().QueuedCommandCount() == 0, "and it was given back once: the ledger no longer holds it");
+    }
+    for (int detach = 0; detach < 2; ++detach) {
+        LedgerWorld w;
+        w.ledger().SetEngineAttached(true);
+        AudioLedger::EngineVoice fake;
+        fake.voice = 77;
+        w.ledger().EngineVoices()[5] = fake;
+        AudioLedger::Reset(w.registry);
+        CHECK(w.ledger().EngineVoices().empty());
+        if (detach == 1) w.ledger().SetEngineAttached(false);
+        const std::vector<uint32_t> orphans = w.ledger().TakeOrphans();
+        if (detach == 0) {
+            CHECK_MSG(orphans.size() == 1 && orphans[0] == 77u, "the control: an engine that is there is handed the voice to stop");
+        } else {
+            CHECK_MSG(orphans.empty(), "an engine that went takes its voices with it: nobody is told to stop them");
+        }
+    }
+}
+
+void testWhatTheLedgerIsHandedIsClampedAsTheMixerWouldAndAGroupThatIsNoneIsSfx() {
+    // The mutants L25 (a group that is none landed in Master, which scales everything), L26 (a volume of 3 was kept), L45 (a pitch of 100
+    // was kept, and the entry moved 100 times as fast as any engine voice can) and L51 (a group volume of 3 was kept, and handed on).
+    AudioClipInfo::Clear();
+    rememberClip("generated:clamp", 100000);
+    {
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.loop = true;
+        params.volume = 3.0f;
+        const AudioHandle h = w.ledger().Play("generated:clamp", params);
+        CHECK_EQ(w.ledger().VolumeOf(h), 1.0f);
+        w.ledger().SetPitch(h, 100.0f);
+        w.tick();
+        CHECK_EQ(w.ledger().ElapsedFrames(h), 48000.0 * static_cast<double>(AudioMixer::kMaxPitch) * static_cast<double>(kTick));
+    }
+    uint64_t folds[3] = {0, 0, 0};
+    const uint8_t groups[3] = {AudioGroups::Sfx, 99, AudioGroups::Music};
+    for (int i = 0; i < 3; ++i) {
+        LedgerWorld w;
+        AudioPlayParams params;
+        params.loop = true;
+        params.group = groups[i];
+        w.ledger().Play("generated:clamp", params);
+        w.tick(3);
+        folds[i] = ledgerFold(w.registry);
+    }
+    CHECK_MSG(folds[0] == folds[1], "a group that is none is Sfx");
+    CHECK_MSG(folds[0] != folds[2], "(and the fold does see a group)");
+    {
+        LedgerWorld w;
+        w.ledger().SetEngineAttached(true);
+        w.ledger().SetGroupVolume(AudioGroups::Music, 3.0f, 0.0f);
+        const std::vector<AudioLedger::Command> commands = w.ledger().TakeCommands();
+        CHECK_EQ(commands.size(), size_t{1});
+        CHECK(commands.size() == 1 && commands[0].value == 1.0f);
+    }
+}
+
+void testACallThatRepeatsWhatIsSoAlreadyQueuesNothingForTheEngine() {
+    // The mutants L34 (a stop after a stop with no time queued another), L42 (a fade to the level a sound is at queued a fade that moves
+    // nothing) and L46 (a pause of a paused sound queued another): a script that says it every tick would otherwise fill the queue.
+    AudioClipInfo::Clear();
+    rememberClip("generated:repeat", 100000);
+    LedgerWorld w;
+    w.ledger().SetEngineAttached(true);
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioHandle h = w.ledger().Play("generated:repeat", loop);
+    w.ledger().TakeCommands();
+    w.ledger().SetVolume(h, 1.0f, 0.5f);   // it is at 1
+    CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{0});
+    w.ledger().Pause(h, true);
+    w.ledger().Pause(h, true);
+    CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{1});
+    w.ledger().TakeCommands();
+    w.ledger().Stop(h, 0.0f);
+    w.ledger().Stop(h, 0.0f);
+    CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{1});
+}
+
+void testAStepOfMoreWrapsThanTheCapLeavesALoopAtItsStart() {
+    // The mutants L65 (no cap: a tick of a million seconds spins for as long as the frames take) and L66 (the cap without the answer at its
+    // end: the entry is left past its loop). A loop of 700 frames in a step of 4.8e10 frames is 69 million wraps and the cap is 65536.
+    AudioClipInfo::Clear();
+    AudioClipInfo::Remember("generated:wraps", AudioClipInfo::Info{3000, 48000, 1, 1000, 1700});
+    LedgerWorld w;
+    AudioPlayParams loop;
+    loop.loop = true;
+    const AudioHandle h = w.ledger().Play("generated:wraps", loop);
+    AudioLedger::Tick(w.registry, 1.0e6f);
+    CHECK_EQ(w.ledger().ElapsedFrames(h), 1000.0);
+}
+
+void testAGroupFadeAtFullVolumeIsStateTheHashSees() {
+    // The mutant L69: a group volume that was asked at 1 over a time (a fade that begins and ends at full) was invisible to the hash, as if
+    // no command had been given.
+    LedgerWorld w;
+    w.ledger();   // made, and not yet used
+    const uint64_t before = StateHash::Compute(w.registry);
+    w.ledger().SetGroupVolume(AudioGroups::Music, 1.0f, 5.0f);
+    CHECK(StateHash::Compute(w.registry) != before);
+}
+
+// ---- The engine's half: a stop with a time is a fade, for a sound that is flat and one that is placed ------------------
+
+// An Update and a pump, `steps` times over: what a game's frames are. The last sample of the left channel of the last pump.
+float stepTheEngine(entt::registry& registry, AudioEngine& engine, int steps, size_t frames) {
+    std::vector<float> out(frames * 2, 0.0f);
+    for (int i = 0; i < steps; ++i) {
+        AudioSystem::Update(registry, engine, kTick);
+        engine.PumpHeadless(frames, out.data());
+    }
+    return leftAt(out, frames - 1);
+}
+
+void testAStopWithATimeFadesTheEngineVoiceFlatOrPlacedAndABentPitchDoesNotCancelIt() {
+    // The mutants D09 (the engine was asked for a cut), L38 (the ledger asked for a cut), D10 (a stopping voice was not marked, so a pitch
+    // change or the next frame's distance wrote its volume from under the fade) and D19 (the placed sound's distance was applied to a sound
+    // that is stopping).
+    AudioClipInfo::Clear();
+    for (int variant = 0; variant < 3; ++variant) {   // flat, flat with its pitch bent after the stop, placed
+        AudioEngine engine(headlessOptions());
+        engine.AddClip("generated:tone", levelClip(16384, 5 * 48000));
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        AudioLedger& ledger = AudioLedger::For(registry);
+        const AudioHandle h = variant == 2 ? ledger.PlayAt("generated:tone", glm::vec3(0.0f, 0.0f, 1.0f), AudioPlayParams{})
+                                           : ledger.Play("generated:tone", AudioPlayParams{});
+        const float heard = stepTheEngine(registry, engine, 1, 480);
+        CHECK_MSG(heard > 0.05f, "it is heard");
+        const AudioEngine::VoiceId voice = voiceOf(ledger, h);
+        ledger.Stop(h, 1.0f);
+        if (variant == 1) ledger.SetPitch(h, 1.25f);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(engine.IsVoicePlaying(voice), "a stop with a time does not cut the voice");
+        const float half = stepTheEngine(registry, engine, 10, 2400);   // 24000 frames in
+        CHECK_MSG(half > 0.3f * heard && half < 0.7f * heard, "half a second into a stop of a second it is about half as loud");
+        CHECK(engine.IsVoicePlaying(voice));
+        stepTheEngine(registry, engine, 10, 2800);   // another 28000 frames: past the second
+        CHECK_MSG(!engine.IsVoicePlaying(voice), "and it is over when the second is");
+        AudioSystem::Detach(registry);
+    }
+}
+
+void testAGroupVolumeOverATimeReachesTheEngineOverThatTime() {
+    // The mutant D03: the engine's half handed the group's gain over with no time, so a fade of the music was the usual short ramp.
+    AudioEngine engine(headlessOptions());
+    engine.AddClip("generated:tone", levelClip(16384, 5 * 48000));
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    AudioLedger& ledger = AudioLedger::For(registry);
+    AudioPlayParams music;
+    music.group = AudioGroups::Music;
+    music.loop = true;
+    ledger.Play("generated:tone", music);
+    const float heard = stepTheEngine(registry, engine, 1, 480);
+    ledger.SetGroupVolume(AudioGroups::Music, 0.0f, 1.0f);
+    const float half = stepTheEngine(registry, engine, 10, 2400);
+    CHECK_MSG(half > 0.3f * heard && half < 0.7f * heard, "half a second into a fade of the music's gain to nothing it is about half as loud");
+    AudioSystem::Detach(registry);
+}
+
+// ---- The script ABI ----------------------------------------------------------------------------------------------------
+
+void testTheAudioBlockReadsAGroupThatIsNegativeAsSfxAndRefusesAPositionThatIsNotANumber() {
+    // The mutants Z04 (a group of -255 wrapped to 1, Music) and Z09 (a position whose z is not finite was played from).
+    AudioClipInfo::Clear();
+    rememberClip("generated:abi", 1000);
+    LedgerWorld w;
+    w.ledger().SetEngineAttached(true);
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+    SupersonicScriptAudio& a = blocks.audio;
+    CHECK(a.play(a.opaque, "generated:abi", 1.0f, 1.0f, 0, -255) != 0u);
+    const std::vector<AudioLedger::Command> commands = w.ledger().TakeCommands();
+    CHECK_EQ(commands.size(), size_t{1});
+    CHECK(commands.size() == 1 && commands[0].params.group == AudioGroups::Sfx);
+    const float inf = std::numeric_limits<float>::infinity();
+    const float badY[3] = {0.0f, inf, 0.0f};
+    const float badZ[3] = {0.0f, 0.0f, kNaN};
+    const float badX[3] = {kNaN, 0.0f, 0.0f};
+    CHECK_EQ(a.playAt(a.opaque, "generated:abi", badX, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, "generated:abi", badY, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(a.playAt(a.opaque, "generated:abi", badZ, 1.0f, 1.0f, 2), 0u);
+    CHECK_EQ(w.ledger().QueuedCommandCount(), size_t{0});
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -3397,6 +3925,29 @@ static void runTests() {
     testTheEngineTeachesTheLoopOfWhatItHolds();
     testTheLedgerLoopsInsideTheLoopTheClipCarriesAsTheVoiceDoes();
     testTwoLedgersThatDifferOnlyInTheLoopOfTheirClipHashDifferently();
+    // The closing mutation pass: what a defect made on purpose showed no test held
+    testAPausedVoiceTheCapTakesFromStaysSilentWhileItFadesOut();
+    testAHugeTimeIsALongRampAndNotAStep();
+    testAnOffsetPastTheClipIsTheEndOfItAndAOneShotThereIsOverBeforeItIsHeard();
+    testTheEventQueueKeepsTheNewestOfAnyVoiceNotTheNewestOfTheLastOne();
+    testAVoiceTheCapTookWhoseClipEndsInsideItsFadeSaysNothing();
+    testAFadeToALevelOutsideZeroAndOneIsClamped();
+    testAFadeToTheSameLevelInAnotherShapeIsANewFade();
+    testAOneShotThatPlaysOutAtAHighPitchEndsAtTheClipsEndAndNoFurther();
+    testAGroupsPauseThatIsRepeatedEveryFrameLands();
+    testMastersPauseIsOneRampForAVoiceInMasterAndForAVoiceInAnotherGroup();
+    testAVoiceAtNothingThatIsFadedUpIsHeard();
+    testLoopPointsThatAreNoLongerALoopPutTheWholeClipBack();
+    testAPausedOneShotThatIsSoughtToItsEndIsOverAndNotPaused();
+    testTheEnginesFadeKeepsItsShapeAndAnEngineWithNoDeviceHasNoPosition();
+    testAResetDropsWhatWasAskedAndGivesBackOnlyTheGroupsTheLedgerSetAndAnOrphanGoesWithItsEngine();
+    testWhatTheLedgerIsHandedIsClampedAsTheMixerWouldAndAGroupThatIsNoneIsSfx();
+    testACallThatRepeatsWhatIsSoAlreadyQueuesNothingForTheEngine();
+    testAStepOfMoreWrapsThanTheCapLeavesALoopAtItsStart();
+    testAGroupFadeAtFullVolumeIsStateTheHashSees();
+    testAStopWithATimeFadesTheEngineVoiceFlatOrPlacedAndABentPitchDoesNotCancelIt();
+    testAGroupVolumeOverATimeReachesTheEngineOverThatTime();
+    testTheAudioBlockReadsAGroupThatIsNegativeAsSfxAndRefusesAPositionThatIsNotANumber();
 }
 
-TEST_MAIN("test_audiotransport", 1138)
+TEST_MAIN("test_audiotransport", 1229)

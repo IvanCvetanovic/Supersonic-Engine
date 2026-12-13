@@ -2670,6 +2670,68 @@ static void testAFlacBehindAnId3TagIsRead() {
     CHECK(ok && clip.pcm == littleEndian(fixtureSaw(1000, 1), 2));
 }
 
+// An ID3v2.3 tag in front of `rest`: `flags`, a body of `body` bytes of 'x', and the ten-byte footer when the flags say so.
+static Bytes id3Tagged(uint8_t flags, uint8_t sizeLowByte, size_t body, const Bytes& rest) {
+    Bytes out{'I', 'D', '3', 3, 0, flags, 0, 0, 0, sizeLowByte};
+    out.insert(out.end(), body, 'x');
+    if ((flags & 0x10u) != 0) out.insert(out.end(), {'3', 'D', 'I', 3, 0, flags, 0, 0, 0, sizeLowByte});
+    out.insert(out.end(), rest.begin(), rest.end());
+    return out;
+}
+
+static void testTheFlacDecodersReadingOfAnId3TagIsExactAboutWhereItEnds() {
+    // Written for the defects of the closing pass of S11 (docs/planning/2026-12-12-s11-mutants/README.md): F26 (a tag's footer was left
+    // in front of the stream), F27 (a size with bit 7 set was believed), F28 (a tag longer than the file was skipped into nothing), F29
+    // (a file that is only a tag was handed on empty), F39 (a size past INT_MAX was read) and F40 (a null buffer was read).
+    // Fails under: any of them.
+    const Bytes flac = fixtureBytes(kMono16Flac);
+    detail::FlacPcm out;
+    std::string reason;
+    // A tag of 20 bytes with the flag for a footer: the footer is 10 more bytes, in front of the stream as far as the size is concerned.
+    {
+        const Bytes tagged = id3Tagged(0x10, 20, 20, flac);
+        const bool ok = detail::DecodeFlac(tagged.data(), tagged.size(), out, reason);
+        CHECK_MSG(ok, reason);
+        CHECK(ok && out.pcm == littleEndian(fixtureSaw(1000, 1), 2));
+    }
+    // A size byte with bit 7 set is not a synchsafe size and the bytes are not a tag. Were it believed, the stream below would be where its
+    // 138 bytes end, and it would be read from there.
+    {
+        const Bytes bogus = id3Tagged(0, 0x80, 128, flac);
+        CHECK_MSG(!detail::DecodeFlac(bogus.data(), bogus.size(), out, reason), "a tag whose size is not a size is not skipped by that size");
+        CHECK_MSG(reason.find("no valid native FLAC stream") != std::string::npos, reason);
+    }
+    // A tag that says it is longer than the file.
+    {
+        const Bytes cut = id3Tagged(0, 0x7F, 5, Bytes{});
+        CHECK(!detail::DecodeFlac(cut.data(), cut.size(), out, reason));
+        CHECK_MSG(reason.find("runs past") != std::string::npos, reason);
+    }
+    // A file that is only a tag: nothing follows it.
+    {
+        const Bytes only = id3Tagged(0, 0, 0, Bytes{});
+        CHECK(!detail::DecodeFlac(only.data(), only.size(), out, reason));
+        CHECK_MSG(reason.find("nothing follows its ID3 tag") != std::string::npos, reason);
+    }
+    // A size past INT_MAX is refused before anything is read (the buffer is far smaller than the size it is said to have).
+    {
+        const Bytes small(64, 0);
+        CHECK(!detail::DecodeFlac(small.data(), static_cast<std::size_t>(INT_MAX) + 1u, out, reason));
+        CHECK_MSG(reason.find("too large") != std::string::npos, reason);
+    }
+    // No buffer at all.
+    CHECK(!detail::DecodeFlac(nullptr, 10, out, reason));
+    CHECK_MSG(reason.find("is empty") != std::string::npos, reason);
+}
+
+static void testTheFirstSmplChunkOfAWavIsTheOneRead() {
+    // The mutant F23: the last one won. A file with two (a sampler's own and an editor's) loops where the first says.
+    // Fails under: the last smpl chunk read in place of the first.
+    const LoopRead r = loopOfSmpl(smplChunk({{0, 0, 100, 299, 0, 0}}) + smplChunk({{0, 0, 500, 799, 0, 0}}));
+    CHECK(r.loaded && r.has);
+    CHECK_MSG(r.start == 100 && r.end == 300, "the first chunk's loop: " + std::to_string(r.start) + ", " + std::to_string(r.end));
+}
+
 static void testTheDecodedSizeIsCappedAndTheAllocationWithIt() {
     // The cap is exact: a stream that decodes to S bytes is refused at S - 1 and accepted at S, and the buffer it grows is held to
     // the cap as well (a vector's own growth would end 64 KiB past a 2000-byte cap).
@@ -2902,6 +2964,11 @@ static void testVorbisLoopTagsAreParsedStrictly() {
         {"a name that only contains the name", {"XLOOPSTART=1000", "LOOPSTARTS=1000"}, 6000, false, 0, 0},
         {"a space before the equals sign", {"LOOPSTART =1000"}, 6000, false, 0, 0},
         {"a start that overflows 64 bits", {"LOOPSTART=18446744073709551616"}, 6000, false, 0, 0},
+        {"a start that wraps round to 100", {"LOOPSTART=18446744073709551716"}, 6000, false, 0, 0},
+        {"a length that wraps round to 100", {"LOOPSTART=100", "LOOPLENGTH=18446744073709551716"}, 6000, false, 0, 0},
+        {"a colon, which follows the nine in ASCII", {"LOOPSTART=100:"}, 6000, false, 0, 0},
+        {"a slash, which comes before the zero in ASCII", {"LOOPSTART=1/"}, 6000, false, 0, 0},
+        {"a start that is not a number beside a length", {"LOOPSTART=abc", "LOOPLENGTH=500"}, 6000, false, 0, 0},
         {"a start of twenty digits", {"LOOPSTART=00000000000000001000"}, 6000, true, 1000, 6000},
         {"the largest start", {"LOOPSTART=18446744073709551615"}, 6000, false, 0, 0},
         {"a start at the end of the clip", {"LOOPSTART=6000"}, 6000, false, 0, 0},
@@ -3162,6 +3229,8 @@ static void runFormatTests() {
     testWhatIsNotAFlacIsRefusedWithAReason();
     testAFlacIsRecognisedWhateverTheCaseOfItsNameAndTheRefusalNamesIt();
     testAFlacBehindAnId3TagIsRead();
+    testTheFlacDecodersReadingOfAnId3TagIsExactAboutWhereItEnds();
+    testTheFirstSmplChunkOfAWavIsTheOneRead();
     testTheDecodedSizeIsCappedAndTheAllocationWithIt();
     testALengthTheHeaderClaimsIsNotBelieved();
     testDamagedFlacsNeverBreakTheDecoder();
@@ -3331,5 +3400,5 @@ int main(int argc, char** argv) {
     std::printf("  %d checks before the MP3 group, %d in it\n", before, afterMp3 - before);
     runFormatTests();
     std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
-    return ::test::summary("test_audio", 636);
+    return ::test::summary("test_audio", 660);
 }

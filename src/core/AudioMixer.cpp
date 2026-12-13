@@ -300,13 +300,13 @@ void AudioMixer::takeFrom(VoiceId id) {
     if (it->mixed) {
         // It was heard, so it is not cut: it fades out under whatever took its place, and is gone after kRampFrames.
         it->dying = true;
-        // It fades out from where it was heard, whether a ramp or a fade was moving it, and a pause no longer holds it.
+        // It fades out from where it was heard, whether a ramp or a fade was moving it. A pause no longer HOLDS it (mixVoice lets a dying
+        // voice run), and its pause gain is left as it is: a voice that was paused fades out in silence, as it had been heard.
         if (it->fade.active) {
             it->volume.setNow(currentVolume(*it));
             it->fade.active = false;
             it->fade.stopAtEnd = false;
         }
-        it->pause.setNow(1.0f);
         it->volume.retarget(0.0f);
     } else {
         m_voices.erase(it);
