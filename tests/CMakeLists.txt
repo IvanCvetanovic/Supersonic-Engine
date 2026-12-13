@@ -383,6 +383,7 @@ set_tests_properties(
     test_uitext     # tests/fixtures/ui/fonts.json and the fixture fonts beside it
     test_serialize  # tests/fixtures/ui/ui_widgets.scene, the settings menu the handoff of S14 has people look at (it must keep loading)
     test_uinav      # the same menu, walked with the six actions
+    test_uiinput    # the same menu again (S14 review): a slider that sets the UI scale, held under a still pointer
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and
                     # that its 2D sprite switches, light mask shift and
