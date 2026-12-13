@@ -8,6 +8,12 @@ the ledger is hashed), never what anyone hears.
 **One of them was a real defect in the code, not in a test** (T21, below): a paused voice a higher-priority newcomer took the slot of was audible for its 128-frame fade-out, because `AudioMixer::takeFrom` set the voice's pause
 ramp to "not paused". The case was written red against the code (`/home/user/w2-evidence/S11/red/closing-T21-red.txt`), the line was deleted (commit f4b2162), and the mutant that puts it back is killed.
 
+> **Correction (13 December 2026, the review pass of S11).** Two verdicts below were true only while no test pinned a hash the ledger is part of: the named defect H02 (`fold-no-domain`, "UNOBSERVABLE") and the sweep row
+> `AudioLedger.cpp:399` (`out.U64(m_entries.size())`, "EQUIVALENT: a different count with the same sum is a collision of the hash"). A count of entries that is not folded, and a ledger term of the whole hash without its
+> domain, are defects a pinned value sees; the review pass pinned the ledger's fold at ten places of a fixed script and `StateHash::Compute` at four, and both are KILLED now (R70 and R98 in
+> [../2026-12-13-s11-review-mutants/](../2026-12-13-s11-review-mutants/README.md)). So the 16 named defects that stay are 15 and the 41 statements that stay are 40, and "equivalent only because nothing pinned the hash"
+> is the reading to distrust in the other rows too. The tables below are left as they were run.
+
 ## What is here
 
 | What | Where |

@@ -1,0 +1,13 @@
+diff --git a/tests/test_audio.cpp b/tests/test_audio.cpp
+index 0463779..8e7da64 100644
+--- a/tests/test_audio.cpp
++++ b/tests/test_audio.cpp
+@@ -3264,7 +3264,7 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
+     }
+     std::sort(files.begin(), files.end());
+     if (files.empty()) {
+-        std::fprintf(out, "FAIL: no .mp3 files in %s\n", directory.c_str());
++        (void)out;
+         return 1;
+     }
+ 

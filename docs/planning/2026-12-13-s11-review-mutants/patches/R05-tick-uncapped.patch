@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..d3fa761 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -391,7 +391,7 @@ void AudioLedger::Advance(float tickSeconds) {
+     // The entries that finished in the last tick were visible for the whole of this one, and are gone now.
+     m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(), [](const Entry& e) { return e.finished; }), m_entries.end());
+ 
+-    const double dt = std::min(clampSeconds(tickSeconds), kMaxTickSeconds);
++    const double dt = clampSeconds(tickSeconds);
+     for (Entry& e : m_entries) {
+         if (e.stopNow || e.frames == 0) {
+             e.finished = true;

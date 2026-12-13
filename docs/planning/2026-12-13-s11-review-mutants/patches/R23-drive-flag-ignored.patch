@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 63b7772..f07ba7e 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -96,7 +96,7 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+     for (const AudioLedger::Command& command : ledger->TakeCommands()) {
+         using Kind = AudioLedger::Command::Kind;
+         if (command.kind == Kind::SetGroupVolume) {
+-            if (command.flag) {
++            if (false) {
+                 // A Reset's, for an engine it could not reach: the gain the game had comes back.
+                 ledger->GiveBackGroup(audio, command.group);
+             } else {

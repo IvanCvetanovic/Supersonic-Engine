@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..34a56fa 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -66,8 +66,7 @@ void AudioLedger::Reset(entt::registry& registry) {
+     if (auto* slot = registry.ctx().find<AudioEngine*>()) engine = *slot;
+     for (const auto& [handle, voice] : ledger->m_engineVoices) {
+         (void)handle;
+-        if (engine) engine->Stop(voice.voice);
+-        else ledger->m_orphans.push_back(voice.voice);
++        ledger->m_orphans.push_back(voice.voice);
+     }
+     ledger->m_engineVoices.clear();
+     ledger->m_commands.clear();

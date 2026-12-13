@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..6af9f31 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -31,7 +31,7 @@ double clampSeconds(float seconds) {
+ 
+ // A zero of either sign is the zero with no sign, so that the same command (a volume of 0.0 and one of -0.0) is the same state and the same hash.
+ float positiveZero(float value) {
+-    return value == 0.0f ? 0.0f : value;
++    return value;
+ }
+ 
+ } // namespace

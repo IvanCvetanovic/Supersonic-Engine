@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 54d89bd..4cfd2ce 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1240,7 +1240,7 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
+     // The length service is told what this decode measures only where it is what the ledger would measure (AudioClip::LoadForLength): an MP3 on
+     // Windows is decoded here by Media Foundation, whose clip is another length than dr_mp3's, and the ledger's must be the same on every machine.
+     // There the name is left to be measured the portable way on the first ask, and a stale answer for it (a cached failure) is dropped.
+-    if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, true);
++    if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, false);
+     else AudioClipInfo::ForgetDecoded(path);
+     return &it->second;
+ }

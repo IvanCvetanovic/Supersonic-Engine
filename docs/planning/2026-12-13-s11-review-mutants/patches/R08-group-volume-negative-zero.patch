@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..18bfc29 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -355,7 +355,7 @@ void AudioLedger::Seek(AudioHandle handle, float seconds) {
+ 
+ void AudioLedger::SetGroupVolume(uint8_t group, float volume, float fadeSeconds) {
+     if (group >= AudioGroups::kSlots || std::isnan(volume)) return;
+-    const float target = positiveZero(std::clamp(volume, 0.0f, 1.0f));
++    const float target = std::clamp(volume, 0.0f, 1.0f);
+     const float fade = static_cast<float>(clampSeconds(fadeSeconds));
+     m_groupTarget[group] = target;
+     m_groupFade[group] = fade;

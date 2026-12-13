@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..d986093 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -108,7 +108,7 @@ void Remember(const std::string& name, const Info& info) {
+ void RememberDecoded(const std::string& path, const Info& info) {
+     std::lock_guard<std::mutex> lock(mutex());
+     const auto found = cache().find(path);
+-    if (found != cache().end() && found->second.told) return;   // a name the game told is the game's word
++    (void)found;
+     cache()[path] = entryFrom(info);
+     noteGrowth();
+ }

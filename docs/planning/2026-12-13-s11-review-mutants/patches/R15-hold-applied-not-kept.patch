@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..8d4ffc4 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -103,7 +103,7 @@ void AudioLedger::HoldGroup(AudioEngine& engine, uint8_t group, float applied) {
+         hold.held = true;
+         hold.before = engine.GetGroupGain(group);
+     }
+-    hold.applied = applied;
++    (void)applied;
+ }
+ 
+ void AudioLedger::GiveBackGroup(AudioEngine& engine, uint8_t group) {

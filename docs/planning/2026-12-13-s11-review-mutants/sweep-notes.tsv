@@ -1,0 +1,14 @@
+# file:line<TAB>why a statement whose deletion no test fails is not a defect a test could see (or is not a statement to delete)
+src/core/AudioLedger.cpp:69	NOT A STATEMENT OF ITS OWN: it is the `if` of an if/else (`if (engine) engine->Stop(...); else orphans.push_back(...)`), and without it the `else` has no `if`: it does not compile in either tree. The deletion that means something is R10 (every voice left to the next Update), killed.
+src/core/AudioLedger.cpp:110	UNOBSERVABLE without an address sanitizer: the same guard as R20 (GiveBackGroup, a group past the table; no caller passes one). R21, the guard of HoldGroup, which writes, is killed.
+src/core/AudioLedger.cpp:343	EQUIVALENT: an entry with no frames is at 0 from its Play and finishes in its first tick, so its cursor is already 0 when Seek sets it to 0; the same reasoning as R02.
+src/core/AudioClip.cpp:72	WINDOWS ONLY: inside `#if defined(_WIN32)` (readWholeFile's UTF-8 path), so this tree does not compile it and a deletion changes nothing here. Written, not compiled, anywhere: step 3 of the local handoff compiles it.
+src/core/AudioClip.cpp:73	WINDOWS ONLY, as above.
+src/core/AudioClip.cpp:74	WINDOWS ONLY, as above.
+src/core/AudioClip.cpp:76	WINDOWS ONLY, as above (the ANSI-code-page fallback of the same function).
+src/core/AudioClip.cpp:439	EQUIVALENT off Windows: for an MP3, `LoadForLength` is LoadMp3Portable, and `Load` of an MP3 off Windows is LoadMp3Portable too. R61, the same line as a named mutant; the Windows half is step 3 of the local handoff.
+src/core/AudioClip.cpp:445	WINDOWS ONLY: the Windows branch of LoadMatchesLoadForLength; off Windows it is `return true`. Step 3 of the local handoff.
+src/core/AudioClip.cpp:447	NOT A BEHAVIOUR: `(void)path;` silences the unused parameter of the branch that is not Windows.
+src/core/AudioEngine.cpp:1243	NOT A STATEMENT OF ITS OWN: it is the `if` of an if/else (`if (matches) rememberLength(...); else ForgetDecoded(...)`): without it the `else` has no `if`. The deletion that means something here is R47 (the told flag), killed; the `else` branch runs only on Windows, for an MP3, where the condition is false (step 3 of the local handoff).
+third_party/stb/stb_vorbis.c:3655	EQUIVALENT in outcome for the engine's allocator, see R84.
+third_party/stb/stb_vorbis.c:3682	EQUIVALENT in outcome for the engine's allocator, see R85.

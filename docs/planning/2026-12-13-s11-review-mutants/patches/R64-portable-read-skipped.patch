@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index 7c52d4d..d3ba13b 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -419,7 +419,7 @@ bool AudioClip::LoadMp3Portable(const std::string& path, AudioClip& out, std::st
+     // is opened the way they open it and the same mistakes read the same: a missing file, an empty one, one too large for the decoder to
+     // count. The decoder's own refusals say what was wrong with the bytes.
+     std::vector<uint8_t> bytes;
+-    if (!readWholeFile(path, bytes, error)) return false;
++    readWholeFile(path, bytes, error);
+ 
+     detail::Mp3Pcm decoded;
+     std::string reason;

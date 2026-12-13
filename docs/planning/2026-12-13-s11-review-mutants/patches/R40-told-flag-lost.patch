@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..70ded4c 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -100,7 +100,7 @@ Entry entryFrom(const Info& info) {
+ void Remember(const std::string& name, const Info& info) {
+     std::lock_guard<std::mutex> lock(mutex());
+     Entry entry = entryFrom(info);
+-    entry.told = true;
++
+     cache()[name] = entry;
+     noteGrowth();
+ }

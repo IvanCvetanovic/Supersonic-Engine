@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..7a5d385 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -55,7 +55,7 @@ bool Get(const std::string& path, Info& info) {
+     Entry entry;
+     AudioClip clip;
+     std::string error;
+-    if (AudioClip::LoadForLength(path, clip, error) && clip.valid()) {
++    if (AudioClip::Load(path, clip, error) && clip.valid()) {
+         entry.info.frames = clip.frames();
+         entry.info.sampleRate = clip.sampleRate;
+         entry.info.channels = clip.channels;

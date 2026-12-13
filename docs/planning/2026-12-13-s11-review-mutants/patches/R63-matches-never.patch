@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index 7c52d4d..d33ffb4 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -445,7 +445,7 @@ bool AudioClip::LoadMatchesLoadForLength(const std::string& path) {
+     return extensionOf(path) != ".mp3";   // Media Foundation plays an MP3 there, and its length is not the portable one
+ #else
+     (void)path;
+-    return true;
++    return false;
+ #endif
+ }
+ 

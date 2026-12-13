@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index 7c52d4d..b298f77 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -436,8 +436,7 @@ bool AudioClip::LoadMp3Portable(const std::string& path, AudioClip& out, std::st
+ }
+ 
+ bool AudioClip::LoadForLength(const std::string& path, AudioClip& out, std::string& error) {
+-    if (extensionOf(path) == ".mp3") return LoadMp3Portable(path, out, error);
+-    return Load(path, out, error);
++    return LoadMp3Portable(path, out, error);
+ }
+ 
+ bool AudioClip::LoadMatchesLoadForLength(const std::string& path) {

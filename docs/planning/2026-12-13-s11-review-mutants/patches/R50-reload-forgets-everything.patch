@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 63b7772..5b474d7 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -215,7 +215,7 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
+     audio.UnloadClip(path);
+     // The length the simulation's ledger learnt from this FILE goes too, even when the engine never held the clip (a script's
+     // ledger voice can have asked for it first): the next ask looks at the file that changed. A length it was told (a clip a game made) stays.
+-    AudioClipInfo::ForgetDecoded(path);
++    AudioClipInfo::Forget(path);
+ 
+     size_t interrupted = 0;
+     for (auto entity : registry.view<AudioSourceComponent>()) {

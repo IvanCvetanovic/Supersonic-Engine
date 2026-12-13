@@ -1,0 +1,13 @@
+diff --git a/tests/test_mixer.cpp b/tests/test_mixer.cpp
+index ec1b959..27b5205 100644
+--- a/tests/test_mixer.cpp
++++ b/tests/test_mixer.cpp
+@@ -1091,7 +1091,7 @@ static void testMixerSurvivesConcurrentParameterChanges() {
+             {"StopWithFade", 1, [&] { mixer.StopWithFade(anyLive(), unit() * 0.005f); }},
+             {"PositionSecondsOf", 1, [&] { (void)mixer.PositionSecondsOf(anyLive()); }},
+             {"DurationSecondsOf", 1, [&] { (void)mixer.DurationSecondsOf(anyLive()); }},
+-            {"SetGroupPaused", 1, [&] { mixer.SetGroupPaused(static_cast<uint8_t>(next() % 8u), (next() & 1u) != 0, unit() * 0.005f); }},
++            {"SetGroupPaused", 0, [&] { mixer.SetGroupPaused(static_cast<uint8_t>(next() % 8u), (next() & 1u) != 0, unit() * 0.005f); }},
+             {"IsGroupPaused", 1, [&] { (void)mixer.IsGroupPaused(static_cast<uint8_t>(next() % 8u)); }},
+             {"SetGroupGain(group, gain, seconds)", 1, [&] { mixer.SetGroupGain(static_cast<uint8_t>(next() % 8u), unit(), unit() * 0.01f); }},
+             {"SetVoiceMode", 1, [&] { mixer.SetVoiceMode(anyLive(), (next() & 1u) != 0, static_cast<uint8_t>(next() % 8u), static_cast<uint8_t>(next() & 0xFFu)); }},

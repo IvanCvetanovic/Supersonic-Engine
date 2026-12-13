@@ -1,0 +1,13 @@
+diff --git a/tests/test_mixer.cpp b/tests/test_mixer.cpp
+index ec1b959..a9d3171 100644
+--- a/tests/test_mixer.cpp
++++ b/tests/test_mixer.cpp
+@@ -1087,7 +1087,7 @@ static void testMixerSurvivesConcurrentParameterChanges() {
+             {"SeekSeconds", 1, [&] { (void)mixer.SeekSeconds(anyLive(), (next() % 11 == 0) ? nan : static_cast<double>(unit()) * 0.02); }},
+             {"SetLoop", 1, [&] { mixer.SetLoop(anyLive(), (next() & 1u) != 0); }},
+             {"SetLoopPointsSeconds", 1, [&] { mixer.SetLoopPointsSeconds(anyLive(), static_cast<double>(unit()) * 0.005, static_cast<double>(unit()) * 0.02); }},
+-            {"FadeTo", 1, [&] { mixer.FadeTo(anyLive(), unit(), unit() * 0.01f, (next() & 1u) ? FadeShape::Linear : FadeShape::EqualPower); }},
++            {"FadeTo", 0, [&] { mixer.FadeTo(anyLive(), unit(), unit() * 0.01f, (next() & 1u) ? FadeShape::Linear : FadeShape::EqualPower); }},
+             {"StopWithFade", 1, [&] { mixer.StopWithFade(anyLive(), unit() * 0.005f); }},
+             {"PositionSecondsOf", 1, [&] { (void)mixer.PositionSecondsOf(anyLive()); }},
+             {"DurationSecondsOf", 1, [&] { (void)mixer.DurationSecondsOf(anyLive()); }},

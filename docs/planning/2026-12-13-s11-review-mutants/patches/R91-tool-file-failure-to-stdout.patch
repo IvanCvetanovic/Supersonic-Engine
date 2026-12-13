@@ -1,0 +1,13 @@
+diff --git a/tests/test_audio.cpp b/tests/test_audio.cpp
+index 0463779..85a499f 100644
+--- a/tests/test_audio.cpp
++++ b/tests/test_audio.cpp
+@@ -3289,7 +3289,7 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
+         // The engine's path is AudioClip::Load; compareLoadWithDecoder times
+         // LoadMp3, which is what Load calls for this extension.
+         if (!r.loadOk) {
+-            std::fprintf(out, "FAIL %-44s %s", name.c_str(), r.loadError.c_str());
++            std::printf("FAIL %-44s %s", name.c_str(), r.loadError.c_str());
+             if constexpr (kDecodedByMediaFoundation) {
+                 // What the other platforms' decoder makes of it, since a file that
+                 // Media Foundation refuses is exactly where the two need comparing.

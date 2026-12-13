@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..ee03a2a 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -33,7 +33,7 @@ bool g_warnedGrowth = false;
+ 
+ // Called with the lock held, after a name was added.
+ void noteGrowth() {
+-    if (g_warnedGrowth || cache().size() <= kWarnAtNames) return;
++    if (true) return;
+     g_warnedGrowth = true;
+     SUPERSONIC_LOG_WARN("AudioClipInfo") << "The clip length service now holds more than " << kWarnAtNames
+                                          << " names (a path asked of the ledger or a name told to it, each kept until Forget): a game that makes up a new name for every sound grows it without bound."

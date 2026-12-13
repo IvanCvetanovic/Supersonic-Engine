@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..8412d2c 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -283,7 +283,7 @@ void AudioLedger::SetVolume(AudioHandle handle, float volume, float fadeSeconds)
+     Entry* entry = find(handle);
+     // A sound that is stopping is on its way to silence and its volume is no longer anybody's to change.
+     if (!entry || entry->finished || entry->stopping || entry->stopNow) return;
+-    const float target = positiveZero(std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f));
++    const float target = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
+     const double fade = clampSeconds(fadeSeconds);
+     if (fade > 0.0) {
+         // The same target while a fade to it is running is a call made again, which must not restart the fade.

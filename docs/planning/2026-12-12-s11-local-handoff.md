@@ -15,6 +15,11 @@ entity; and formats: FLAC through `dr_flac`, 24-bit WAV, and the loop a WAV's `s
 measurement in step 4 below) and card step 9 (streaming and preload; nothing of it exists, and no `stream` field was added).** The commits are in the tracker row of [2026-11-27-plan-tracker.md](2026-11-27-plan-tracker.md).
 This is a dated snapshot: append your results to the Outcome at the foot, on a branch (`local-verification-s11`), and do not edit the sections above it.
 
+**Review pass, 13 December 2026.** An independent review of the first version of this document found 23 things; the real ones are fixed on the same branch and this document is corrected where it was wrong (the card's As built has the
+list). What it changes for you: **a Windows MP3's LENGTH is now measured with `dr_mp3` too** (`AudioClip::LoadMp3Portable`, `LoadForLength`; what PLAYS is still Media Foundation), so step 2 now includes the first MSVC compile of that code
+and of `readWholeFile`'s UTF-8 path; **`test_audio` and `test_audiotransport` print more** (steps 3 and 4); **step 5's labels were wrong** (they are the Inspector's real ones now); the ledger's own **hash is pinned** at ten places
+(step 11); and **steps 14 and 15 are new** (the audio thread, and a reset's effect on a real device). The pins, the corpus and `physics_bench` did not move.
+
 ## What S11 is, in the terms a game sees
 
 - **Nothing a game calls changed its signature.** Every new call is additive: on `AudioEngine`, `PauseVoice`, `ResumeVoice`, `IsVoicePaused`, `SeekVoice`, `SetVoiceLoop`, `SetVoiceLoopPoints`, `FadeVoice`,
@@ -32,16 +37,21 @@ This is a dated snapshot: append your results to the Outcome at the foot, on a b
   calls the block.
 - **A defect the closing mutation pass found in the card's own code, fixed:** a voice the player had PAUSED and that the voice cap then took the place of was let out of its pause by the take and heard at full level for
   the 128 frames of its fade-out. Held by `testAPausedVoiceTheCapTakesFromStaysSilentWhileItFadesOut`; unreleased code, so no game met it.
+- **What the review pass of 13 December changed a game could notice** (UPGRADING's "S11, review pass"): a reset (a scene load, Stop, a recording's start, a rewind) now STOPS the ledger's voices at once when an engine is attached
+  (it used to leave them for an `AudioSystem::Update` that the editor's Stop never runs) and gives a group's gain back to the gain the GAME had, not to 1; a clip a game made (`AddClip`) keeps its length in the ledger across an unload;
+  an MP3's length for the ledger is `dr_mp3`'s on every platform; the ledger makes no NaN or negative zero; and a damaged Ogg comment header is refused where it crashed (a patch in vendored `stb_vorbis`).
 
 ## What the cloud checked, and how far that goes
 
 All of it GCC 13.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a headless engine pumped by hand; the ALSA backend finds no device), lavapipe for the window. **Clang 18.1.3** built every target with
 `SUPERSONIC_WERROR` and ran the suites this card touches with the same counts (see the tracker row for the tip it was run at).
 
-- **Every suite passes**, among them `test_audiotransport` (new, 1366 checks), `test_audio` (685 from the repository root, 682 from the build folder: three checks depend on the working directory), `test_mixer` (580),
+- **Every suite passes**, among them `test_audiotransport` (new, 1567 checks after the review pass), `test_audio` (730 from the repository root, 727 from the build folder: three checks depend on the working directory), `test_mixer` (640),
   `test_audiospatial` (291), `test_activation` (268), `test_scriptabi` (821), `test_scripts` (262) and `test_simdriver` (1884); 88 ctest entries, `test_hotreload` Skipped as root, `test_device` and `test_gpupass`
   Skipped in a plain `ctest`. Each new case failed first, on assertions, against stubs with the final signatures (`/home/user/w2-evidence/S11/red/`, kept outside git; the figures are in each UPGRADING entry's Verified line
   and the card's As built). The cases of the closing pass were each shown to fail under the defect they were written for.
+- **The review pass's own mutants and sweep** ([2026-12-13-s11-review-mutants](2026-12-13-s11-review-mutants/README.md)): the fixes were broken on purpose again, one defect at a time, and the statements the pass added were deleted one at a time;
+  what survived is written there with its reason. The mixer's threading case was also run under ThreadSanitizer with a `lock_guard` deleted from each call it now makes (the same README), which a Release run cannot see.
 - **Mutants and a statement-deletion sweep** ([2026-12-12-s11-mutants](2026-12-12-s11-mutants/README.md)): 286 defects made on purpose in the new code, one at a time, in a scratch worktree, with the suites run in stages. The
   first complete run caught 219 and left 67 alive: one was a real defect in the code (above), 50 more got cases, and the other 16 are written down with the reason each is equivalent, unreachable or held by something else (one, K09, is step 5
   below: the one line of `SupersonicApp` no suite can construct). The statement-deletion sweep over the 492 statements S11 added or changed caught 389 on its first pass and 59 of the 100 survivors on its second (45 more cases); the other 41 are
@@ -59,7 +69,9 @@ All of it GCC 13.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a h
 - **Anything that makes a sound.** No machine here has a sound device. That a pause and a resume do not click, that a seek is the only audible cut, that the equal-power fade sounds even, that a FLAC and its WAV twin
   play at the same level, that a loop with an intro loops where the file says: ears (steps 5 to 7).
 - **MSVC, over the whole of S11.** The mixer, the ledger, the clip-length service, the FLAC decoder, the 24-bit and `smpl` readers, the script block and `DrFlacImplementation.cpp` are plain C++ that no MSVC has compiled
-  (step 2). **Windows MP3 is untouched** (Media Foundation, as before), so the only Windows path S11 changed is the mixer's own, which S10 had already moved there.
+  (step 2). **What PLAYS a Windows MP3 is untouched** (Media Foundation, as before), but since the review pass the ledger MEASURES one with `dr_mp3` on Windows too: `AudioClip::LoadMp3Portable`, `LoadForLength`, `LoadMatchesLoadForLength`
+  and the UTF-8 path `readWholeFile` opens on Windows (`MultiByteToWideChar` and a wide `std::filesystem::path`) were WRITTEN AND NEVER COMPILED on Windows, and `testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt`'s `_WIN32`
+  branch has never run (it prints Media Foundation's frame count for the stereo fixture: step 4). The other Windows path S11 changed is the mixer's own, which S10 had already moved there.
 - **Whether `dr_flac` is happy on MSVC and on Apple Clang with the flags the build gives it.** `-fwrapv` is added to that one unit on every compiler but MSVC; MSVC has no equivalent and no UBSan to ask. Step 2.
 - **The Windows `test_audio --mp3-dir` measurement** (Media Foundation against `dr_mp3` over each game's own MP3s): the number that decides whether card step 8 lands. Step 4.
 - **The editor's Pause with a scene that plays sound** (`SupersonicApp`'s one call of `SetSimulationPaused`): the one line of S11 that no suite can reach. Step 5.
@@ -68,7 +80,9 @@ All of it GCC 13.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a h
 - **Android and Apple builds** of the files S11 touched (no NDK, no Xcode here): `-fsyntax-only` passes in step 10. libc++, arm64 and a second CPU's numbers.
 - **Streaming and preload** (card step 9): not implemented, so nothing to verify, and the card's own list for it (a streamed voice bit-identical to the whole-decoded clip, an underrun that is silence and never a
   wait) remains open.
-- **An underrun, a device unplugged, and any timing of the audio thread**: nothing of S11 runs on it that S10 did not.
+- **An underrun, a device unplugged, and any timing of the audio thread.** (The first version of this line said "nothing of S11 runs on it that S10 did not", which is wrong: the transport, that is pause and resume ramps, seeks, fades, loop points,
+  the scheduled start and the voice events, all run INSIDE `AudioMixer::Mix`, on the audio thread, under the mixer's mutex.) The cloud held it with a threading case that makes every locked call while a second thread mixes, and with
+  ThreadSanitizer (README of the review mutants); it has no device, so no real callback thread, no underrun and no device that was unplugged have been seen. Step 14.
 
 ## What to run, in order
 
@@ -108,7 +122,7 @@ cmake -B build-msvc -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
 cmake --build build-msvc --config Debug --parallel; cmake --build build-msvc --config Release --parallel
 ctest --test-dir build-msvc -C Debug --output-on-failure; ctest --test-dir build-msvc -C Release --output-on-failure
 ```
-**Expect:** no warning; `100% tests passed` of 88 entries in each configuration (`test_hotreload` Skipped only if the shell is elevated; `test_reporttext` Skipped without a JDK; `test_device` and `test_gpupass` ran or Skipped
+**Expect:** no warning (the review pass's Windows-only code is in `AudioClip.cpp` (`readWholeFile`) and the `_WIN32` branch of `test_audiotransport`'s MP3 case, which prints a `Media Foundation decodes the stereo MP3 fixture to N frames` line: write N down, step 4); `100% tests passed` of 88 entries in each configuration (`test_hotreload` Skipped only if the shell is elevated; `test_reporttext` Skipped without a JDK; `test_device` and `test_gpupass` ran or Skipped
 by their own rule). **A failure means:** the first compile error or warning is the finding. The likeliest are (a) `src/core/DrFlacImplementation.cpp` and the vendored `third_party/dr_libs/dr_flac.h` under MSVC (the unit is
 compiled with warnings off like every vendored file; an error there is a macro the header wants, `DR_FLAC_NO_STDIO`/`DR_FLAC_NO_OGG` are set in the unit), (b) `FlacDecode.cpp` (`std::size_t`, `INT_MAX`, a `static_cast`
 the MSVC `/W4` wants), (c) `AudioLedger.cpp` (a `std::map` of structs with a `glm::vec3`; `kMaxQueuedCommands` and `kMaxWrapsPerTick` as constants), (d) `-fwrapv`: **it is not given to MSVC**, and a signed overflow in
@@ -123,8 +137,8 @@ for t in test_audiotransport test_audio test_mixer test_audiospatial test_activa
 ```powershell
 foreach ($t in "test_audiotransport","test_audio","test_mixer","test_audiospatial","test_activation","test_scriptabi","test_scripts","test_simdriver") { & "build-msvc\tests\Release\$t.exe" | Select-Object -Last 1 }
 ```
-**Expect** (the cloud's lines; Clang 18.1.3 printed the same counts): `test_audiotransport: 1366 checks, 0 failures`, `test_audio: 685 checks, 0 failures` (from the repository root; `682` from the build folder, because three
-checks read files relative to it), `test_mixer: 580`, `test_audiospatial: 291`, `test_activation: 268`, `test_scriptabi: 821`, `test_scripts: 262`, `test_simdriver: 1884`, each `0 failures`. Run from the repository root.
+**Expect** (the cloud's lines; Clang 18.1.3 printed the same counts): `test_audiotransport: 1567 checks, 0 failures`, `test_audio: 730 checks, 0 failures` (from the repository root; `727` from the build folder, because three
+checks read files relative to it), `test_mixer: 640`, `test_audiospatial: 291`, `test_activation: 268`, `test_scriptabi: 821`, `test_scripts: 262`, `test_simdriver: 1884`, each `0 failures`. Run from the repository root.
 **A failure means:** a failure line is a finding with its file and line; the ledger's cases hold the finish tick to a recurrence written out in doubles in the test, so a failure there on MSVC is a double-arithmetic
 finding (`/fp:precise` is the default and should agree; say what `/fp` the build used) and not a number to loosen.
 
@@ -141,16 +155,21 @@ build-msvc/tests/Release/test_audio.exe --mp3-dir "<Magic Portals sound folder>"
 & "build-msvc\tests\Release\test_audio.exe" --mp3-dir "<Penumbra soundfx folder>"
 & "build-msvc\tests\Release\test_audio.exe" --mp3-dir "<Magic Portals sound folder>"
 ```
+**The Media Foundation half of this tool has never run anywhere**: on the cloud (Linux) `kDecodedByMediaFoundation` is false, the tool decodes with `dr_mp3` alone, and every column that compares the two (the `dr_mp3` frame count, `d=`, `lag`, `err`, `corr`, the
+`FINDING:` words and the last summary line) is code that was written and compiled on Linux with that branch compiled out. The first Windows run is therefore also the first run of the comparison itself: read a row's numbers against the
+file before trusting the summary. (Its self-test, `testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould`, now reads the tool's words from a file and prints nothing into a passing run: a passing `test_audio` has no `FAIL` line.)
 It decodes every `.mp3` in the folder with Media Foundation (`AudioClip::Load`) and with `dr_mp3` on the same bytes, and prints, per file, both frame counts and `d=<frames> (<ms> ms)`, the difference; then the worst of
 them, any file one decoder refuses and the other does not, and a total. Save both outputs whole (`> mp3-penumbra.txt`). **Expect** (the card's own numbers): Magic Portals' 46 files differ by about 12 ms each (528 samples at
 44.1 kHz, the decoder delay `dr_mp3` trims and Media Foundation keeps for a headerless stream); Penumbra's 16 are unmeasured, so write them down. **What the numbers decide (the owner decides):** if a Penumbra file shows a
 difference past 100 ms, `test_pn_audio`'s 0.1 s duration check will move on Windows (widen it, or have Penumbra decode through the engine everywhere, which its `EngineDecodes` already does on Windows); a file that one
-decoder refuses and the other does not is a finding on its own. Nothing is committed from this step: the output goes in the Outcome, and card step 8 is a follow-up that starts from it.
+decoder refuses and the other does not is a finding on its own. Nothing is committed from this step: the output goes in the Outcome, and card step 8 is a follow-up that starts from it. **What this step now also decides, and the review pass moved:** the ledger measures an MP3 with `dr_mp3` on every platform
+(`AudioClip::LoadForLength`), so the d= column is not a risk to the replay of a ledger-playing game on Windows; it is the distance between what the ledger says is over and when the voice ends, on Windows, until step 8 lands.
 
 ### 5. The editor's Pause, with a scene that plays sound (a person, headphones; the one line no suite can reach)
 
-Open the editor on a machine with a sound device (`SupersonicEngine`, from the repository root). Make a scene with two entities, each with an **Audio Source** (Add Component): both `soundFile` a music-length file (any
-`.ogg` or `.wav` of a game's, a minute or more; `assets/audio/ambient.wav` is two seconds and too short to hear a resume), `loop` on, `spatialBlend` 0, the first `group` **Sfx**, the second **Music**. Press **Play**,
+Open the editor on a machine with a sound device (`SupersonicEngine`, from the repository root). Make a scene with two entities, each with an **Audio Source** (Add Component). In each one's Inspector panel: tick **Playing** and **Looping**, set **Spatial Blend** to 0, type `Sfx` (first entity) and `Music` (second) in the **Group** text box (it is a text box, not a menu),
+and set the clip by dragging a music-length file onto the component (there is no path field: the line under **Priority** reads `Clip: <none>   (drop a .wav here)` until a file is dropped, then `Clip: <the path>`); any `.ogg` or `.wav` of a game's, a minute or more, because
+`assets/audio/ambient.wav` is two seconds and too short to hear a resume. Press **Play**,
 then **Pause**, wait three seconds, then Pause again (resume), then **Stop**.
 
 **Expect:** after Pause the Sfx source falls silent within a fraction of a second with no click, and the Music source carries on; after the resume the Sfx source continues from the place it stopped (not from the
@@ -253,18 +272,46 @@ bash tools/check.sh bench
 # no PowerShell form of check.sh: use Git Bash, or run tools/verify-replay.ps1 -Config Release -ExpectCheckpoints <the pins of AGENTS.md> (written and not run on the cloud)
 ```
 **Expect:** the eleven pins reproduced exactly with every control caught, and `physics_bench`'s four held checksums. S11 adds the ledger to the tick and to the state hash, guarded so that a world that never plays a sound
-hashes as before; **a pin that moves on the second machine is the most important thing you can find**, and not a value to re-pin. The ledger's recurrence is in doubles; Clang 18.1.3 and GCC 13.3 agree on every figure.
+hashes as before; **a pin that moves on the second machine is the most important thing you can find**, and not a value to re-pin. The ledger's recurrence is in doubles, and **what is pinned is `testTheLedgersFoldOfAFixedScriptIsPinnedAtTenPlaces`** (review pass): ten folds of the ledger along one fixed script, written in `tests/test_audiotransport.cpp`
+(`0xae9ac3772f8ab9bf 0x20d11acb4ed1746a 0xd91a7b3f67472e22 0xd9e685b67bf60981 0xa27980bdf42afc53 0x9993cab774e6f327 0x48e7577d2f5400ce 0xd936121dc39e3d47 0xc4cc71749088ac01 0x241ee87ec16f85da`), which GCC 13.3 and Clang 18.1.3 print identically on x86-64
+and nothing else has run. Nothing else holds the VALUE of a ledger hash: the replay checkpoints, `kCanonical` and the corpus all run with no ledger. So on the second machine **`test_audiotransport` must pass whole**, and a failure of that one case
+(its message prints the number the machine made) is a double-arithmetic or `StateHash::Mixer` difference between CPUs or compilers, found: say which CPU and compiler, and do not re-pin it. The same holds on MSVC in step 2.
 
 ### 12. Two findings that are not S11's, for the owner
 
-- **A pre-existing defect in vendored `stb_vorbis`** (found while fuzzing the decoders; not changed): a damaged Ogg can make `setup_malloc` ask for about 4 GiB and, where that allocation fails, `vorbis_deinit` loads
-  a null pointer. No suite reaches it. Whether to harden it is the owner's: the engine decodes only files the game ships.
+- **A pre-existing defect in vendored `stb_vorbis`** (found while fuzzing the decoders), **FIXED by the review pass** as a marked `SUPERSONIC PATCH` (THIRD_PARTY_LICENSES.md, "Local changes to vendored code"): a damaged Ogg could make `setup_malloc`
+  fail and `vorbis_deinit` then walk a null list. `testADamagedOggCommentHeaderIsRefusedAndNeverCrashes` in `test_audio` holds it (against the unpatched library it ends the process with a segmentation fault). If you do not want the patch, revert the commit `third_party/stb/stb_vorbis.c`
+  carries and drop the case; nothing else depends on it. On MSVC the case needs no allocator switch (it is `mallopt` on glibc only): say if it passes there.
 - **`dr_flac` on MSVC has no `-fwrapv` equivalent.** If step 2 shows a difference in the damaged-FLAC cases, say so; the decoder itself rejects the streams that need the overflow (the unit's flag is for UBSan runs).
 
 ### 13. The list of Wave 0, Wave 1 and Wave 2 handoffs still open
 
 The queue file `docs/planning/2026-12-05-local-testing-queue.md` lists them; S11's rows below are renumbered into its Section 8 by whoever appends them. **At the integration of the three Wave 2 lanes the script ABI minor
 is renumbered** (this lane's 14.9 becomes whatever the integrator gives it); step 8 is run again at that tip.
+
+### 14. The audio thread: ThreadSanitizer on a machine with a sound card, and a soak (an agent on Linux if there is one, then a person on Windows)
+
+The review pass found that the first version of this document said nothing of S11 ran on the audio thread. The transport does (the pause and resume ramps, seeks, fades, loop points, the scheduled start, the events), inside `AudioMixer::Mix`
+under the mixer's mutex. The cloud's check is a case that makes every locked call of the mixer on each of two game threads while a third mixes (`testMixerSurvivesConcurrentParameterChanges`, 640 checks in `test_mixer`), run under ThreadSanitizer with the lock
+deleted from each of the thirty locked calls in turn to prove it can fail (the table is in the README of the review mutants). **What no machine here has is a real device callback thread.**
+
+```bash
+bash tools/check.sh tsan        # Linux only (TSan has no MSVC form); with a sound card, so that test_audio's device legs run rather than say NOT CHECKED
+```
+```powershell
+# Windows has no ThreadSanitizer. Run the editor with the step 5 scene for ten minutes, pressing Pause and Play and Stop in turn every few seconds, with a pad of music looping; watch the statistics panel's audio rows (underruns, dropped events)
+& "build-msvc\Release\SupersonicEngine.exe"
+```
+**Expect:** `tsan` ends `100% tests passed` for the suites it lists (the cloud ran only `test_mixer`, with `halt_on_error=1`, on lavapipe's box with no sound card); the ten-minute run has no click, no stuck voice, no growing underrun count and no
+`eventsDropped` that climbs without a reason. **A failure means:** a TSan report names the unlocked access (a finding in `AudioMixer.cpp`); a click at Pause that the cloud's ramp cases do not see is the device's; write down the device and the buffer size.
+
+### 15. A reset on a real device: the editor's Stop ends a ledger sound at once (a person, headphones)
+
+Add **AudioDemoScript** (the sample plugin's, step 8) to an entity with `interval` small (say 30) so that it keeps playing `assets/audio/ambient.wav`, which is two seconds long. Press **Play**, wait for the sound to start, then press **Stop**
+while it is sounding. **Expect:** it ends AT ONCE (the voice is stopped by the reset: `AudioLedger::Reset` finds the attached engine); before the review pass it played to its end, because the editor's Stop is followed by no `AudioSystem::Update`.
+**A failure means:** the sound outlives Stop: the engine was not found in the registry's context at the reset (`AudioSystem::Attach` is called by `SupersonicApp`), and a looping ledger sound would then sound for as long as the editor stayed in Edit mode.
+(The other half of the fix, a group's gain given back to the gain the GAME had and not to 1, needs a game that calls both `AudioEngine::SetGroupGain` from a volume slider and a script's `setGroupVolume`; neither game does, so only the suite
+holds it, with a real `AudioEngine` pumped headless. A game that adopts the block adds it to its own volume-slider test.)
 
 ## Rows for the queue
 
@@ -275,7 +322,7 @@ are S11's own and are renumbered there.
 |---|---|---|---|---|
 | S11.01 | Both games grepped for the new names, for `dr_flac`, and for loop markers and FLACs in their assets | both | agent | no clash; say which files carry a marker |
 | S11.02 | Build and run every suite, MSVC, Debug and Release (the first compile of the mixer's transport, the ledger and the FLAC decoder) | both | agent | 88 entries; zero warnings; the first error is a finding |
-| S11.03 | The numbers: `test_audiotransport` 1366, `test_audio` 685, `test_mixer` 580, `test_audiospatial` 291, `test_activation` 268, `test_scriptabi` 821, `test_scripts` 262, `test_simdriver` 1884 | both | agent | the cloud's lines in step 3 |
+| S11.03 | The numbers: `test_audiotransport` 1567, `test_audio` 730, `test_mixer` 640, `test_audiospatial` 291, `test_activation` 268, `test_scriptabi` 821, `test_scripts` 262, `test_simdriver` 1884 | both | agent | the cloud's lines in step 3 |
 | S11.04 | `test_audio --mp3-dir` over Penumbra's 16 and Magic Portals' 46 MP3s, Media Foundation against `dr_mp3`, BEFORE card step 8 | Windows | agent | about 12 ms for Magic Portals; Penumbra's to be written down |
 | S11.05 | The editor's Pause with a scene that plays sound (Sfx falls silent, Music carries on, the resume continues) | both | ears | step 5's Expect |
 | S11.06 | `audio_listen_host`: pause, resume, seek, two fades, loop points, a stop with a fade, by ear | one | ears, headphones | step 6's Expect |
@@ -285,6 +332,10 @@ are S11's own and are renumbered there.
 | S11.10 | NDK and Xcode builds of `SupersonicCore` (the files S11 touched) | one each | agent | no diagnostics |
 | S11.11 | A second CPU's `tools/check.sh replay` and `bench` | one | agent | the pins as recorded |
 | S11.12 | Re-run S11.08 at the integration tip, after the ABI minor is renumbered | one | agent | as step 8 |
+| S11.13 | `tools/check.sh tsan` on a Linux machine with a sound card, and a ten-minute Pause/Play/Stop soak of step 5's scene on Windows (review finding 11) | one each | agent, then ears | step 14's Expect |
+| S11.14 | The editor's Stop while an `AudioDemoScript` sound is sounding: it ends at once (review finding 4) | one | ears | step 15's Expect |
+| S11.15 | The ledger's ten pinned folds (`testTheLedgersFoldOfAFixedScriptIsPinnedAtTenPlaces`) on a second CPU and on MSVC (review finding 10) | one each | agent | `test_audiotransport` passes whole; a failure prints the number the machine made |
+| S11.16 | The Windows MP3 pieces written in the review pass compile and pass: `readWholeFile`'s UTF-8 path, `LoadMp3Portable`, `LoadForLength`, and the `_WIN32` branch that prints Media Foundation's frame count for the stereo fixture (findings 1, 5, 20) | Windows | agent | step 2 clean; the printed line names N |
 
 ## Outcome
 

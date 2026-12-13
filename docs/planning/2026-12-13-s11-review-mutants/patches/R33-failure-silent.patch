@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..e9445d2 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -66,7 +66,7 @@ bool Get(const std::string& path, Info& info) {
+         entry.known = entry.info.frames > 0;
+         if (!entry.known) entry.info = Info{};
+     }
+-    if (!entry.known) {
++    if (false) {
+         // Cached as zero frames, so that the answer is one thing for the run (a sound whose length changed from 0 to its own half way through a run
+         // would be a replay that stops reproducing): which is a sound that plays nothing, and the reason a person looking for it needs.
+         SUPERSONIC_LOG_WARN("AudioClipInfo") << "'" << path << "' could not be read for its length"

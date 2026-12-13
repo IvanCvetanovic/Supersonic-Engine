@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..27d85a8 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -102,7 +102,6 @@ void Remember(const std::string& name, const Info& info) {
+     Entry entry = entryFrom(info);
+     entry.told = true;
+     cache()[name] = entry;
+-    noteGrowth();
+ }
+ 
+ void RememberDecoded(const std::string& path, const Info& info) {

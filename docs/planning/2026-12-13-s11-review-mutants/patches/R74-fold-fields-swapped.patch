@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 91bab4f..0a4a9b4 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -472,8 +472,8 @@ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
+     for (const Entry& e : m_entries) {
+         StateHash::Mixer one(0xcbf29ce484222325ull);
+         one.U64(e.handle);
+-        one.U64(e.frames);
+         one.U64(e.sampleRate);
++        one.U64(e.frames);
+         one.Bool(e.loop);
+         one.F64(e.loopStart);
+         one.F64(e.loopEnd);

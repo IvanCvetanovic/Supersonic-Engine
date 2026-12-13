@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index d63fc09..c17eb5e 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -121,7 +121,7 @@ void Forget(const std::string& name) {
+ void ForgetDecoded(const std::string& name) {
+     std::lock_guard<std::mutex> lock(mutex());
+     const auto found = cache().find(name);
+-    if (found != cache().end() && !found->second.told) cache().erase(found);
++    if (found != cache().end()) cache().erase(found);
+ }
+ 
+ void Clear() {

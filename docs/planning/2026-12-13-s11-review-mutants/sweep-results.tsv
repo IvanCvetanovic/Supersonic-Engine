@@ -1,0 +1,60 @@
+file	lines	statement	first pass	final pass	note
+src/core/AudioClip.cpp	72-72	MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath.data(), wide);	SURVIVED	SURVIVED	WINDOWS ONLY: inside `#if defined(_WIN32)` (readWholeFile's UTF-8 path), so this tree does not compile it and a deletion changes nothing here. Written, not compiled, anywhere: step 3 of the local handoff compiles it.
+src/core/AudioClip.cpp	73-73	wpath.resize(static_cast<std::size_t>(wide - 1));	SURVIVED	SURVIVED	WINDOWS ONLY, as above.
+src/core/AudioClip.cpp	74-74	file.open(std::filesystem::path(wpath), std::ios::binary | std::ios::ate);	SURVIVED	SURVIVED	WINDOWS ONLY, as above.
+src/core/AudioClip.cpp	76-76	file.open(path, std::ios::binary | std::ios::ate);	SURVIVED	SURVIVED	WINDOWS ONLY, as above (the ANSI-code-page fallback of the same function).
+src/core/AudioClip.cpp	422-422	if (!readWholeFile(path, bytes, error)) return false;	killed test_audio,test_audiotransport	killed test_audio,test_audiotransport	
+src/core/AudioClip.cpp	439-439	if (extensionOf(path) == ) return LoadMp3Portable(path, out, error);	SURVIVED	SURVIVED	EQUIVALENT off Windows: for an MP3, `LoadForLength` is LoadMp3Portable, and `Load` of an MP3 off Windows is LoadMp3Portable too. R61, the same line as a named mutant; the Windows half is step 3 of the local handoff.
+src/core/AudioClip.cpp	445-445	return extensionOf(path) != ;	SURVIVED	SURVIVED	WINDOWS ONLY: the Windows branch of LoadMatchesLoadForLength; off Windows it is `return true`. Step 3 of the local handoff.
+src/core/AudioClip.cpp	447-447	(void)path;	does not compile	SURVIVED	NOT A BEHAVIOUR: `(void)path;` silences the unused parameter of the branch that is not Windows.
+src/core/AudioClip.cpp	448-448	return true;	does not compile	killed test_audio,test_audiotransport	
+src/core/AudioClip.cpp	456-456	return LoadMp3Portable(path, out, error);	does not compile	killed test_audio,test_audiotransport	
+src/core/AudioClipInfo.cpp	36-36	if (g_warnedGrowth || cache().size() <= kWarnAtNames) return;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	37-37	g_warnedGrowth = true;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	38-40	SUPERSONIC_LOG_WARN() <<  << kWarnAtNames << << std::endl;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	72-75	SUPERSONIC_LOG_WARN() <<  << path << << (error.empty() ? std::string() :  + error + ) << << std::endl;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	78-78	noteGrowth();	SURVIVED	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	89-89	entry.info = entry.known ? info : Info{};	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	103-103	entry.told = true;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	105-105	noteGrowth();	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	111-111	if (found != cache().end() && found->second.told) return;	does not compile	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	112-112	cache()[path] = entryFrom(info);	does not compile	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	113-113	noteGrowth();	SURVIVED	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	124-124	if (found != cache().end() && !found->second.told) cache().erase(found);	does not compile	killed test_audiotransport	
+src/core/AudioClipInfo.cpp	130-130	g_warnedGrowth = false;	SURVIVED	killed test_audiotransport	
+src/core/AudioEngine.cpp	1078-1078	if (decodedFromFile) AudioClipInfo::RememberDecoded(name, info);	does not compile	killed test_audiotransport	
+src/core/AudioEngine.cpp	1188-1188	AudioClipInfo::ForgetDecoded(path);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioEngine.cpp	1205-1205	rememberLength(name, existing->second, false);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioEngine.cpp	1210-1210	rememberLength(name, it->second, false);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioEngine.cpp	1243-1243	if (AudioClip::LoadMatchesLoadForLength(path)) rememberLength(path, it->second, true);	does not compile	does not compile	NOT A STATEMENT OF ITS OWN: it is the `if` of an if/else (`if (matches) rememberLength(...); else ForgetDecoded(...)`): without it the `else` has no `if`. The deletion that means something here is R47 (the told flag), killed; the `else` branch runs only on Windows, for an MP3, where the condition is false (step 3 of the local handoff).
+src/core/AudioLedger.cpp	66-66	if (auto* slot = registry.ctx().find<AudioEngine*>()) engine = *slot;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	69-69	if (engine) engine->Stop(voice.voice);	does not compile	does not compile	NOT A STATEMENT OF ITS OWN: it is the `if` of an if/else (`if (engine) engine->Stop(...); else orphans.push_back(...)`), and without it the `else` has no `if`: it does not compile in either tree. The deletion that means something is R10 (every voice left to the next Update), killed.
+src/core/AudioLedger.cpp	79-79	ledger->GiveBackGroup(*engine, g);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	83-83	restore.kind = Command::Kind::SetGroupVolume;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	84-84	restore.group = g;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	85-85	restore.flag = true;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	86-86	ledger->queue(std::move(restore));	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	96-96	ledger->m_warnedQueueFull = false;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	100-100	if (group >= AudioGroups::kSlots) return;	SURVIVED	killed test_audiotransport	
+src/core/AudioLedger.cpp	103-103	hold.held = true;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	104-104	hold.before = engine.GetGroupGain(group);	does not compile	killed test_audiotransport	
+src/core/AudioLedger.cpp	106-106	hold.applied = applied;	does not compile	killed test_audiotransport	
+src/core/AudioLedger.cpp	110-110	if (group >= AudioGroups::kSlots) return;	SURVIVED	SURVIVED	UNOBSERVABLE without an address sanitizer: the same guard as R20 (GiveBackGroup, a group past the table; no caller passes one). R21, the guard of HoldGroup, which writes, is killed.
+src/core/AudioLedger.cpp	112-112	if (!hold.held) return;	SURVIVED	killed test_audiotransport	
+src/core/AudioLedger.cpp	113-113	hold.held = false;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	115-115	if (engine.GetGroupGain(group) == hold.applied) engine.SetGroupGain(group, hold.before, 0.0f);	does not compile	killed test_audiotransport	
+src/core/AudioLedger.cpp	155-155	m_warnedQueueFull = true;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	156-158	SUPERSONIC_LOG_WARN() <<  << kMaxQueuedCommands << << std::endl;	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioLedger.cpp	218-218	entry.elapsed = std::min(offset, static_cast<double>(info.frames));	does not compile	killed test_audiotransport	
+src/core/AudioLedger.cpp	343-343	entry->elapsed = 0.0;	SURVIVED	SURVIVED	EQUIVALENT: an entry with no frames is at 0 from its Play and finishes in its first tick, so its cursor is already 0 when Seek sets it to 0; the same reasoning as R02.
+src/core/AudioLedger.cpp	346-346	entry->elapsed = wanted > 0.0 ? std::min(wanted, frames) : 0.0;	does not compile	killed test_audiotransport	
+src/core/AudioSystem.cpp	101-101	ledger->GiveBackGroup(audio, command.group);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioSystem.cpp	104-104	ledger->HoldGroup(audio, command.group, command.value);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioSystem.cpp	105-105	audio.SetGroupGain(command.group, command.value, command.seconds);	killed test_audiotransport	killed test_audiotransport	
+src/core/AudioSystem.cpp	218-218	AudioClipInfo::ForgetDecoded(path);	killed test_audiotransport	killed test_audiotransport	
+third_party/stb/stb_vorbis.c	3655-3655	if (len < 0 || len > 0x7ffffff0)                 return error(f, VORBIS_invalid_setup);	SURVIVED	SURVIVED	EQUIVALENT in outcome for the engine's allocator, see R84.
+third_party/stb/stb_vorbis.c	3672-3672	f->comment_list_length = 0;	killed test_audio	killed test_audio	
+third_party/stb/stb_vorbis.c	3673-3673	if (wanted > (1 << 20))                       return error(f, VORBIS_invalid_setup);	SURVIVED	killed test_audio	
+third_party/stb/stb_vorbis.c	3674-3674	f->comment_list = (char**) setup_malloc(f, (int) sizeof(char*) * wanted);	killed test_audio	killed test_audio	
+third_party/stb/stb_vorbis.c	3677-3677	f->comment_list_length = wanted;	killed test_audio	killed test_audio	
+third_party/stb/stb_vorbis.c	3682-3682	if (len < 0 || len > 0x7ffffff0)              return error(f, VORBIS_invalid_setup);	SURVIVED	SURVIVED	EQUIVALENT in outcome for the engine's allocator, see R85.

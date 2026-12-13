@@ -1,0 +1,12 @@
+diff --git a/third_party/stb/stb_vorbis.c b/third_party/stb/stb_vorbis.c
+index cb1a676..74a8cde 100644
+--- a/third_party/stb/stb_vorbis.c
++++ b/third_party/stb/stb_vorbis.c
+@@ -3652,7 +3652,6 @@ static int start_decoder(vorb *f)
+    len = get32_packet(f);
+    // SUPERSONIC PATCH (S11 review, finding 23): a length that is negative, or so large that len+1 and the allocator's rounding overflow an int, is the file's
+    // damage; with a caller-supplied buffer a negative size moved the allocator's offset backwards and the terminator below was written before the buffer.
+-   if (len < 0 || len > 0x7ffffff0)                 return error(f, VORBIS_invalid_setup);
+    f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
+    if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
+    for(i=0; i < len; ++i) {
