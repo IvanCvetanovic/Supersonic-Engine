@@ -1,7 +1,7 @@
 # The mutants of S13 stage 7 (BitmapFont decodes UTF-8): (id, file, old, new, what it breaks, and the suites that can see it).
 # Run: MUTANTS_MODULE=mutants7 python3 run_mutants.py WT OUT [id,id,...|all]
-# Not kept as mutants because they hang and the harness has no timeout for a hang: the decoder that does not move past the lead byte (`byteAt(index++)` as `byteAt(index)`); the statement
-# sweep (sweep.py, which counts a run over two minutes as a kill) covers that line instead.
+# Not run because it hangs and the harness has no timeout for a hang: the decoder that does not move past the lead byte (`byteAt(index++)` as `byteAt(index)`). It would hang the suite in its
+# first Measure (ctest's 300 s TIMEOUT fails it); the test's own decoding loop (DecodeAll) stops when the index does not advance.
 BF = 'src/core/BitmapFont.cpp'
 BH = 'src/core/BitmapFont.hpp'
 DEFAULT_SUITES = ['test_bitmapfont']

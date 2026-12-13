@@ -412,8 +412,9 @@ device. Logs in `/home/user/w2-evidence/S13/` (`mutants7.tsv`, `mutants7b` for t
 39 mutants, 36 killed, 2 that did not build (`s7-low-ignored` and `s7-high-ignored`: the variable they stop reading is then unused, which `-Werror` refuses; rewritten to keep the
 variable in use, and killed) and one survivor: `s7-buildtext-skips-replacement` (a `BuildText` that draws no glyph for U+FFFD). The suite had asked `Measure` what a malformed byte is
 worth and `BuildText` only about glyphs the font has; it now draws every case of the decoder's table with a font that has a glyph for U+FFFD and one that has not and counts the quads.
-The mutants that hang (a decoder that does not move past the lead byte) are not kept as mutants, since the harness has no timeout for a hang: the statement sweep, which counts a run
-over two minutes as a kill, deletes that `++` and kills it. **All 39 are killed.**
+A mutant that hangs (a decoder that does not move past the lead byte: `byteAt(index++)` as `byteAt(index)`) was not run, since the harness has no timeout for a hang and the statement
+sweep deletes whole statements, not a `++` inside one. Such a decoder would hang the suite in its first `Measure`, which ctest's 300-second `TIMEOUT` turns into a failure; the test's own
+decoding loop (`DecodeAll`) stops when the index does not advance, so the cases that call the decoder directly fail and do not hang. **All 39 are killed.**
 
 ## The 39 mutants
 
