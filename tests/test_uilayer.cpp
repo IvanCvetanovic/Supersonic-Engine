@@ -1248,7 +1248,9 @@ ImageDraw imageDrawnWith(ImTextureID id) {
     for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
         const ImDrawList* drawList = data->CmdLists[list];
         for (const ImDrawCmd& command : drawList->CmdBuffer) {
-            if (command.GetTexID() != id) continue;
+            // NOT command.GetTexID(): a command that draws the font atlas names its ImTextureData, which no backend uploaded here, and GetTexID asserts on that in
+            // a build with asserts on (a Debug tree). An image an app named carries its id and no ImTextureData, which is all this looks for.
+            if (command.TexRef._TexData != nullptr || command.TexRef._TexID != id) continue;
             out.quads += static_cast<int>(command.ElemCount / 6);
             for (unsigned int k = 0; k < command.ElemCount; ++k) {
                 out.vertices.push_back(drawList->VtxBuffer[command.VtxOffset + drawList->IdxBuffer[command.IdxOffset + k]]);
