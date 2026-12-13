@@ -1320,4 +1320,4 @@ static void runTests() {
     testPadAxisValueIsWhatABindingWouldRead();
 }
 
-TEST_MAIN("test_pads", 373)
+TEST_MAIN("test_pads", 564)

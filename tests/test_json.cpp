@@ -393,4 +393,4 @@ static void runTests() {
     testTheStrictParseRefusesARepeatedKeyAndNothingElse();
 }
 
-TEST_MAIN("test_json", 70)
+TEST_MAIN("test_json", 103)

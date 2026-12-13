@@ -3027,4 +3027,4 @@ static void runTests() {
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 940)
+TEST_MAIN("test_inputmap", 1891)
