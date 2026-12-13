@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..be845c3 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -376,7 +376,7 @@ void AudioLedger::Advance(float tickSeconds) {
+             const double span = e.loopEnd - e.loopStart;
+             int wraps = 0;
+             while (e.elapsed >= e.loopEnd && wraps < kMaxWrapsPerTick) {
+-                e.elapsed -= span;
++                e.elapsed = e.loopStart;
+                 ++wraps;
+             }
+             if (e.elapsed >= e.loopEnd) e.elapsed = e.loopStart;

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..907d75e 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -822,7 +822,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+                 voice.fade.stopAtEnd = false;
+                 pushEvent(voice, AudioEventKind::FadeDone);
+                 if (stops) {
+-                    finishVoice(voice);
+                     break;
+                 }
+             }

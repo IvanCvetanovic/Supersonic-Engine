@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..f0f0775 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -775,7 +775,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+             // Wrap by the length rather than resetting to the start, so a loop does not lose the fractional remainder and
+             // drift out of time over a long session.
+             voice.cursor = voice.loopStart + std::fmod(voice.cursor - voice.loopStart, voice.loopEnd - voice.loopStart);
+-            pushEvent(voice, AudioEventKind::Looped);
++
+         }
+ 
+         if (!silent) {

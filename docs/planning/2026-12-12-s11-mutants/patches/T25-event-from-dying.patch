@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..8981519 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -499,7 +499,6 @@ float AudioMixer::GroupGain(uint8_t group) const {
+ // ---- TRANSPORT (S11) ----
+ void AudioMixer::pushEvent(const Voice& voice, AudioEventKind kind) {
+     // A voice the cap took from is fading out behind its owner's back, and says nothing.
+-    if (voice.dying) return;
+     if (m_events.size() >= AudioVoiceLimits::kEventQueue) {
+         m_events.pop_front();
+         ++m_eventsDropped;

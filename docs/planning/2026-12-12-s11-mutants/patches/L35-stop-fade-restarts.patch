@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..f704be4 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -215,7 +215,6 @@ void AudioLedger::Stop(AudioHandle handle, float fadeSeconds) {
+     if (!entry || entry->finished || entry->stopNow) return;
+     const double fade = clampSeconds(fadeSeconds);
+     if (fade > 0.0) {
+-        if (entry->stopping) return;   // already on its way out: a second stop with a time changes nothing
+         entry->stopping = true;
+         entry->stopLength = fade;
+         entry->stopPos = 0.0;

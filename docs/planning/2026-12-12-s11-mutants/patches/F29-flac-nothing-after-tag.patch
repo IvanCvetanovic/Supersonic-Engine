@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..eec3cb6 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -75,7 +75,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+         }
+         skipped += tag;
+     }
+-    if (skipped == size) {
++    if (false) {
+         reason = "is not a FLAC this engine can decode (nothing follows its ID3 tag)";
+         return false;
+     }

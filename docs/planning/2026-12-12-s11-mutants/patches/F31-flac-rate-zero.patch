@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..fca6974 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -96,7 +96,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+         reason = "has unsupported channel count " + std::to_string(channels);
+         return false;
+     }
+-    if (rate == 0) {
++    if (false) {
+         reason = "has unsupported sample rate 0";
+         return false;
+     }

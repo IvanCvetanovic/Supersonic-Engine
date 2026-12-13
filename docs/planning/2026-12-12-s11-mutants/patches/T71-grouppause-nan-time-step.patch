@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..fbbaffd 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -674,7 +674,7 @@ double AudioMixer::DurationSecondsOf(VoiceId voice) const {
+ void AudioMixer::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
+     if (group >= AudioGroups::kSlots) return;
+     // A NaN is the default fade: a pause must not click, and a caller that computed a NaN did not ask for a click.
+-    const double seconds = std::isnan(fadeSeconds) ? 0.02 : static_cast<double>(fadeSeconds);
++    const double seconds = std::isnan(fadeSeconds) ? 0.0 : static_cast<double>(fadeSeconds);
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const float target = paused ? 0.0f : 1.0f;
+     if (m_groupPause[group].to == target) return;   // see Pause: a repeated call is not a restart

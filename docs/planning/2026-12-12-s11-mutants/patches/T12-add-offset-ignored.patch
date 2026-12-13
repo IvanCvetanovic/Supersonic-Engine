@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..c8dc706 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -177,7 +177,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     const auto sourceFrames = static_cast<double>(frameCount(clip));
+     voice.delayLeft = outputFramesOf(static_cast<double>(numberOr(params.startDelaySeconds, 0.0f)), m_outputSampleRate);
+     const double offsetSeconds = static_cast<double>(numberOr(params.startOffsetSeconds, 0.0f));
+-    voice.cursor = offsetSeconds > 0.0 ? std::min(offsetSeconds * static_cast<double>(clip.sampleRate), sourceFrames) : 0.0;
++    voice.cursor = 0.0;
+     voice.loopStart = 0.0;
+     voice.loopEnd = sourceFrames;
+     // The loop the clip's own file carried (a WAV's smpl chunk, an Ogg's LOOPSTART), if it fits the clip: it is what this voice

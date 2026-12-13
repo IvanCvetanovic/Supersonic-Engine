@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..ba7ff0b 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -561,7 +561,6 @@ bool AudioMixer::SeekSeconds(VoiceId voice, double seconds) {
+         if (!v->loop) {
+             // A one-shot sought to its end is over.
+             v->cursor = end;
+-            finishVoice(*v);
+             rebalance();
+             return true;
+         }

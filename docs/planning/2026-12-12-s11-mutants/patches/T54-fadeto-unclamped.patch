@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..45861a6 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -607,7 +607,7 @@ void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape sh
+     std::lock_guard<std::mutex> lock(m_mutex);
+     Voice* v = find(voice);
+     if (!v || v->finished) return;
+-    const float target = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
++    const float target = numberOr(volume, 0.0f);
+     const uint64_t frames = outputFramesOf(static_cast<double>(seconds), m_outputSampleRate);
+     // A fade that is already heading there, by the same shape, is left running: a call a script repeats every frame would
+     // otherwise restart it every frame and it would never arrive.

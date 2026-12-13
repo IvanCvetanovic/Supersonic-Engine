@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..b49386d 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -184,7 +184,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+     // wraps inside when it loops, and a one-shot plays past it. SetLoopPointsSeconds replaces it for this voice.
+     if (clip.hasLoopPoints()) {
+         voice.loopStart = static_cast<double>(clip.loopStartFrame);
+-        voice.loopEnd = static_cast<double>(clip.loopEndFrame);
++        voice.loopEnd = sourceFrames;
+     }
+     const uint64_t fadeIn = outputFramesOf(static_cast<double>(numberOr(params.fadeInSeconds, 0.0f)), m_outputSampleRate);
+     if (fadeIn > 0 && voice.volume.to > 0.0f) {

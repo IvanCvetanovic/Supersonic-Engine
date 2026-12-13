@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..e35c2cc 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -616,7 +616,6 @@ void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape sh
+         // A fade with no time is a step, and says it is done.
+         v->fade.active = false;
+         v->fade.stopAtEnd = false;
+-        v->volume.setNow(target);
+         pushEvent(*v, AudioEventKind::FadeDone);
+         rebalance();
+         return;

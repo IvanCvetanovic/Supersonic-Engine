@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..fa3560f 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1424,7 +1424,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
+         SupersonicScriptRandom{random, scriptRngUnit, scriptRngRange, scriptRngIntRange, scriptRngChance},
+         SupersonicScriptCharacter{character, scriptCharacterMove, scriptCharacterMoveKinematic, scriptCharacterAddImpulse,
+                                   scriptCharacterAddImpulseAtPoint, scriptCharacterTrySetHeight},
+-        SupersonicScriptAudio{&registry, scriptAudioPlay, scriptAudioPlayAt, scriptAudioStop, scriptAudioSetVolume, scriptAudioSetPitch,
++        SupersonicScriptAudio{nullptr, scriptAudioPlay, scriptAudioPlayAt, scriptAudioStop, scriptAudioSetVolume, scriptAudioSetPitch,
+                               scriptAudioPause, scriptAudioSeek, scriptAudioIsPlaying, scriptAudioWasFinished, scriptAudioSetGroupVolume},
+     };
+ }

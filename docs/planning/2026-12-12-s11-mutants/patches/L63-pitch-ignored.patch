@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..1b476d6 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -371,7 +371,7 @@ void AudioLedger::Advance(float tickSeconds) {
+         }
+ 
+         // The cursor, in the clip's own frames.
+-        e.elapsed += static_cast<double>(e.sampleRate) * static_cast<double>(e.pitch) * usable;
++        e.elapsed += static_cast<double>(e.sampleRate) * usable;
+         if (e.loop) {
+             const double span = e.loopEnd - e.loopStart;
+             int wraps = 0;

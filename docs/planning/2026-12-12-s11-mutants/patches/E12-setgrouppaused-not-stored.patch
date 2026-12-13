@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..b71de1d 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -998,7 +998,6 @@ void AudioEngine::applyGroupPause(uint8_t group, float fadeSeconds) {
+ 
+ void AudioEngine::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
+     if (group >= AudioGroups::kSlots) return;
+-    m_groupPaused[group] = paused;
+     applyGroupPause(group, fadeSeconds);
+ }
+ 

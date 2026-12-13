@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 5584f48..5a1031a 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -301,7 +301,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // a tick (layers, scripts) and before anything reads it (the next tick). It does nothing for a registry with no
+             // ledger, so a game that never plays through it pays one lookup. A HELD tick passes no world time - the layers
+             // tick under a hold and the scripts do not - and so does not advance it, as it does not advance the world's seconds.
+-            if (tickPlan.runScripts) AudioLedger::Tick(m_p.registry, gameTick);
++            if (tickPlan.runScripts) AudioLedger::Tick(m_p.registry, 0.0f);
+         }
+ 
+         // The tick's events end HERE, after the last thing that can emit: the commands just

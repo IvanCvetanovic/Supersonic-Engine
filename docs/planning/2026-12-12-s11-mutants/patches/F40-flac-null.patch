@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..5360571 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -46,7 +46,7 @@ void reserveWithin(std::vector<uint8_t>& pcm, std::size_t needed, std::size_t ca
+ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string& reason, std::size_t maxPcmBytes) {
+     out = FlacPcm{};
+ 
+-    if (data == nullptr || size == 0) {
++    if (size == 0) {
+         reason = "is empty";
+         return false;
+     }

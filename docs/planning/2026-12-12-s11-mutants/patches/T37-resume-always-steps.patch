@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..3914c54 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -541,7 +541,7 @@ void AudioMixer::Resume(VoiceId voice) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     Voice* v = find(voice);
+     if (!v || v->finished || v->pause.to == 1.0f) return;
+-    if (v->mixed) v->pause.retarget(1.0f); else v->pause.setNow(1.0f);
++    v->pause.setNow(1.0f);
+ }
+ 
+ bool AudioMixer::IsPaused(VoiceId voice) const {

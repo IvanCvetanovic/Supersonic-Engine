@@ -1,0 +1,287 @@
+id	name	file	breaks	first run	first run killed by	closing run	closing run killed by	note
+D01	drive-no-attach	src/core/AudioSystem.cpp	the ledger is not told an engine is there	SURVIVED		killed	test_audiotransport	killed by testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate (sweep round)
+D02	drive-no-orphans	src/core/AudioSystem.cpp	the voices of a reset ledger play on	killed	test_audiotransport	killed in the first run		
+D03	drive-groupgain-step	src/core/AudioSystem.cpp	a group fade is a step	SURVIVED		killed	test_audiotransport	
+D04	drive-positional-volume	src/core/AudioSystem.cpp	a positional one-shot ignores distance	SURVIVED		SURVIVED		EQUIVALENT: the same Update sets a placed sound's volume from the distance before any block is mixed
+D05	drive-positional-pan	src/core/AudioSystem.cpp	a positional one-shot starts centred	SURVIVED		SURVIVED		EQUIVALENT: as D04, for the side
+D06	drive-positional-fadein	src/core/AudioSystem.cpp	a positional one-shot fades in from silence (not heard from where it is)	SURVIVED		killed	test_audiotransport	killed by testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice (sweep round)
+D07	drive-play-not-recorded	src/core/AudioSystem.cpp	a handle is not tied to its engine voice, so nothing after Play reaches it	killed	test_audiotransport	killed in the first run		
+D08	drive-invalid-recorded	src/core/AudioSystem.cpp	a Play the engine refused is recorded as a voice	SURVIVED		SURVIVED		EQUIVALENT: a voice the engine refused is recorded, and the frame's own loop at the end of the same Update forgets it
+D09	drive-stop-fade-is-stop	src/core/AudioSystem.cpp	a stop with a time is a cut	SURVIVED		killed	test_audiotransport	
+D10	drive-stopping-flag	src/core/AudioSystem.cpp	a sound that is stopping can still be turned up or panned	SURVIVED		killed	test_audiotransport	
+D11	drive-stop-keeps-voice	src/core/AudioSystem.cpp	a stopped sound keeps its entry in the engine's table	SURVIVED		SURVIVED		EQUIVALENT: a stopped voice's record is forgotten by the frame's own loop at the end of the same Update
+D12	drive-volume-not-recorded	src/core/AudioSystem.cpp	the volume of a sound is not remembered for its next positional update	killed	test_audiotransport	killed in the first run		
+D13	drive-volume-positional	src/core/AudioSystem.cpp	a positional sound's volume is set flat, ignoring distance	SURVIVED		killed	test_audiotransport	killed by testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice (sweep round)
+D14	drive-volume-fade-step	src/core/AudioSystem.cpp	a volume fade is a step	killed	test_audiotransport	killed in the first run		
+D15	drive-pitch-positional	src/core/AudioSystem.cpp	a positional sound's pitch is set at its flat volume	SURVIVED		SURVIVED		EQUIVALENT: as D04, for the pitch
+D16	drive-pause-swapped	src/core/AudioSystem.cpp	pause and resume are swapped	killed	test_audiotransport	killed in the first run		
+D17	drive-seek-dropped	src/core/AudioSystem.cpp	a seek never reaches the engine	killed	test_audiotransport	killed in the first run		
+D18	drive-no-sweep	src/core/AudioSystem.cpp	the table of engine voices never shrinks	killed	test_audiotransport	killed in the first run		
+D19	drive-stopping-follows	src/core/AudioSystem.cpp	a positional sound that is stopping has its volume set from under its fade	SURVIVED		killed	test_audiotransport	
+D20	drive-positional-flat	src/core/AudioSystem.cpp	a positional sound's volume does not follow the listener	killed	test_audiotransport	killed in the first run		
+D22	detach-dropped	src/core/AudioSystem.cpp	a ledger is not told its engine went away	killed	test_audiotransport	killed in the first run		
+D23	drive-not-called	src/core/AudioSystem.cpp	AudioSystem::Update never answers the ledger	killed	test_audiotransport	killed in the first run		
+E01	pause-is-resume	src/core/AudioEngine.cpp	PauseVoice resumes	killed	test_audiotransport	killed in the first run		
+E02	resume-is-pause	src/core/AudioEngine.cpp	ResumeVoice pauses	killed	test_audiotransport	killed in the first run		
+E03	seek-always-true	src/core/AudioEngine.cpp	SeekVoice says yes to a seek the mixer refused	killed	test_audiotransport	killed in the first run		
+E04	setloop-path-record	src/core/AudioEngine.cpp	the engine forgets that a voice loops (a component's own flag undoes it next frame)	killed	test_audiotransport	killed in the first run		
+E05	looppoints-swapped	src/core/AudioEngine.cpp	loop points go to the mixer swapped	killed	test_audiotransport	killed in the first run		
+E06	fade-shape-lost	src/core/AudioEngine.cpp	FadeVoice is always linear	SURVIVED		killed	test_audiotransport	
+E07	position-unavailable-zero	src/core/AudioEngine.cpp	a position with no device reads 0, not "none"	SURVIVED		killed	test_audiotransport	
+E08	duration-unavailable-zero	src/core/AudioEngine.cpp	a duration with no device reads 0, not "none"	SURVIVED		killed	test_audiotransport	
+E09	pollevents-empty	src/core/AudioEngine.cpp	events are never delivered	killed	test_audiotransport	killed in the first run		
+E10	grouppause-and	src/core/AudioEngine.cpp	a group is paused only when both reasons hold	killed	test_audiotransport	killed in the first run		
+E11	grouppause-ignores-follow	src/core/AudioEngine.cpp	the simulation's pause stops Music and Ui	killed	test_audiotransport	killed in the first run		
+E12	setgrouppaused-not-stored	src/core/AudioEngine.cpp	an explicit pause is not remembered, so the simulation's resume undoes it	killed	test_audiotransport	killed in the first run		
+E14	groupgain-step	src/core/AudioEngine.cpp	SetGroupGain ignores its time	killed	test_audiotransport	killed in the first run		
+E16	simpause-wrong-groups	src/core/AudioEngine.cpp	the simulation's pause is applied to the groups that do not follow it	killed	test_audiotransport	killed in the first run		
+E17	follows-not-applied	src/core/AudioEngine.cpp	changing who follows the simulation does not take effect until it next changes	killed	test_audiotransport	killed in the first run		
+E19	remember-loop-dropped	src/core/AudioEngine.cpp	a clip the game adds does not tell the ledger its loop	killed	test_audiotransport	killed in the first run		
+E20	forget-dropped	src/core/AudioEngine.cpp	a clip that is reloaded keeps its old length in the ledger	killed	test_audiotransport	killed in the first run		
+E21	addclip-not-remembered	src/core/AudioEngine.cpp	a clip added by name is not known to the ledger	killed	test_audiotransport	killed in the first run		
+E22	loadclip-not-remembered	src/core/AudioEngine.cpp	a clip loaded by path is not known to the ledger	killed	test_audiotransport	killed in the first run		
+E23	replaceclip-not-remembered	src/core/AudioEngine.cpp	a clip that is replaced keeps the old length in the ledger	killed	test_audiotransport	killed in the first run		
+E24	remember-frames-zero	src/core/AudioEngine.cpp	every clip the engine remembers is unreadable to the ledger	killed	test_audiotransport	killed in the first run		
+F01	usable-empty	src/core/AudioClip.cpp	a loop of no length is usable	killed	test_audio	killed in the first run		
+F02	usable-past	src/core/AudioClip.cpp	a loop one frame past the clip is usable	killed	test_audio	killed in the first run		
+F03	usable-whole	src/core/AudioClip.cpp	a loop covering the whole clip is a loop	killed	test_audio	killed in the first run		
+F04	smpl-short	src/core/AudioClip.cpp	a chunk with no room for a loop is read past its end	killed	test_audio	killed in the first run		
+F05	smpl-no-loops	src/core/AudioClip.cpp	a chunk that says it has no loops has one	killed	test_audio	killed in the first run		
+F06	smpl-any-type	src/core/AudioClip.cpp	a ping-pong loop is played forward	killed	test_audio	killed in the first run		
+F07	smpl-end-exclusive	src/core/AudioClip.cpp	the stored end is read as exclusive	killed	test_audio	killed in the first run		
+F08	smpl-start-wrong	src/core/AudioClip.cpp	the loop starts at the cue id	killed	test_audio	killed in the first run		
+F09	tag-leading-space	src/core/AudioClip.cpp	a value with spaces before it is refused	killed	test_audio	killed in the first run		
+F10	tag-trailing-space	src/core/AudioClip.cpp	a value with spaces after it is refused	killed	test_audio	killed in the first run		
+F11	tag-nondigit	src/core/AudioClip.cpp	a colon is a digit	SURVIVED		killed	test_audio	
+F12	tag-overflow	src/core/AudioClip.cpp	a number that overflows wraps	SURVIVED		killed	test_audio	
+F13	tag-case	src/core/AudioClip.cpp	a tag name in lower case is not found	killed	test_audio	killed in the first run		
+F14	tag-prefix	src/core/AudioClip.cpp	LOOPSTARTX is LOOPSTART	killed	test_audio	killed in the first run		
+F15	tag-last-start-wins	src/core/AudioClip.cpp	the last LOOPSTART wins, not the first	killed	test_audio	killed in the first run		
+F16	tag-last-length-wins	src/core/AudioClip.cpp	the last LOOPLENGTH wins, not the first	killed	test_audio	killed in the first run		
+F17	tag-bad-start-zero	src/core/AudioClip.cpp	a LOOPSTART that is not a number is 0	SURVIVED		killed	test_audio	
+F18	tag-length-zero	src/core/AudioClip.cpp	a LOOPLENGTH of 0 is an empty loop, not none	SURVIVED		SURVIVED		EQUIVALENT: a length of 0 makes an end that is not past the start, which IsUsable refuses
+F19	tag-length-overflow	src/core/AudioClip.cpp	a start plus a length that overflows wraps into a valid loop	SURVIVED		SURVIVED		EQUIVALENT: a start and a length that wrap make an end that is not past the start, which IsUsable refuses
+F20	tag-length-absent	src/core/AudioClip.cpp	no LOOPLENGTH is an empty loop	killed	test_audio	killed in the first run		
+F21	ogg-tags-not-read	src/core/AudioClip.cpp	an Ogg's loop tags are never read	killed	test_audio	killed in the first run		
+F22	wav-smpl-not-read	src/core/AudioClip.cpp	a WAV's smpl chunk is never read	killed	test_audio	killed in the first run		
+F23	wav-smpl-last-wins	src/core/AudioClip.cpp	the last smpl chunk wins, not the first	SURVIVED		killed	test_audio	
+F24	wav-24-refused	src/core/AudioClip.cpp	a 24-bit WAV is refused	killed	test_audio	killed in the first run		
+F25	flac-id3-ignored	src/core/FlacDecode.cpp	a FLAC behind an ID3 tag does not open	killed	test_audio	killed in the first run		
+F26	flac-id3-footer	src/core/FlacDecode.cpp	an ID3 tag with a footer is skipped short	SURVIVED		killed	test_audio	
+F27	flac-id3-unsafe	src/core/FlacDecode.cpp	a tag with a size byte over 127 is skipped by a wrong size	SURVIVED		killed	test_audio	
+F28	flac-id3-past	src/core/FlacDecode.cpp	a tag past the end of the file is skipped into nothing	SURVIVED		killed	test_audio	
+F29	flac-nothing-after-tag	src/core/FlacDecode.cpp	a file that is only a tag is opened empty	SURVIVED		killed	test_audio	
+F30	flac-channels	src/core/FlacDecode.cpp	a FLAC of three channels is decoded as a stereo clip	killed	test_audio	killed in the first run		
+F31	flac-rate-zero	src/core/FlacDecode.cpp	a FLAC with no rate is a clip with no rate	killed	test_audio	killed in the first run		
+F32	flac-bits-16	src/core/FlacDecode.cpp	a 16-bit FLAC is decoded to 24 bits	killed	test_audio	killed in the first run		
+F33	flac-bits-24-always	src/core/FlacDecode.cpp	a 24-bit FLAC is cut to 16 bits	killed	test_audio	killed in the first run		
+F34	flac-cap-off-by-one	src/core/FlacDecode.cpp	a clip of exactly the cap is refused	killed	test_audio	killed in the first run		
+F35	flac-cap-dropped	src/core/FlacDecode.cpp	a FLAC is decoded past the cap	killed	test_audio	killed in the first run		
+F36	flac-empty-ok	src/core/FlacDecode.cpp	a FLAC with no whole frame is an empty clip	killed	test_audio	killed in the first run		
+F37	flac-16-byte-order	src/core/FlacDecode.cpp	the low byte of a 16-bit sample is the high one	killed	test_audio	killed in the first run		
+F38	flac-24-low-dropped	src/core/FlacDecode.cpp	the low byte of a 24-bit sample is lost	killed	test_audio	killed in the first run		
+F39	flac-size-limit	src/core/FlacDecode.cpp	a file past INT_MAX is handed to dr_flac	SURVIVED		killed	test_audio	
+F40	flac-null	src/core/FlacDecode.cpp	a null buffer is read	SURVIVED		killed	test_audio	
+F41	clip-loop-needs-end	src/core/AudioClip.hpp	a clip with zero loop points has a loop (of nothing)	killed	test_audio	killed in the first run		
+F42	clip-loop-past	src/core/AudioClip.hpp	a loop past the end of the clip is a loop	killed	test_audiotransport	killed in the first run		
+F43	clip-frames-mono	src/core/AudioClip.hpp	a stereo clip is twice as long	killed	test_audio	killed in the first run		
+H01	fold-always	src/core/StateHash.cpp	a registry with an unused ledger hashes differently from one with none	killed	test_audiotransport	killed in the first run		
+H02	fold-no-domain	src/core/StateHash.cpp	the ledger's fold is not domain-separated	SURVIVED		SURVIVED		UNOBSERVABLE: the fold's domain separation is a property of its seed; nothing compares two folds of different domains, and a value pinned to say so would be a recorded golden
+H03	fold-not-mixed-in	src/core/StateHash.cpp	the ledger is folded and never reaches the hash	killed	test_audiotransport	killed in the first run		
+I01	get-loop-dropped	src/core/AudioClipInfo.cpp	a clip read from a file has no loop for the ledger	killed	test_audiotransport	killed in the first run		
+I02	get-known-always	src/core/AudioClipInfo.cpp	a clip of no frames is known	SURVIVED		SURVIVED		EQUIVALENT: a clip that loads and is valid() has frames
+I04	get-cached-known	src/core/AudioClipInfo.cpp	a cached unreadable file reads as known	killed	test_audiotransport	killed in the first run		
+I05	remember-known-always	src/core/AudioClipInfo.cpp	a remembered clip of no frames is known	killed	test_audiotransport	killed in the first run		
+I06	remember-keeps-info	src/core/AudioClipInfo.cpp	a remembered clip of no frames keeps its other numbers	killed	test_audiotransport	killed in the first run		
+I07	remember-loop-unchecked	src/core/AudioClipInfo.cpp	a loop that does not fit the clip is remembered	killed	test_audiotransport	killed in the first run		
+I08	forget-dropped	src/core/AudioClipInfo.cpp	a forgotten clip is still known	killed	test_audiotransport	killed in the first run		
+I09	clear-dropped	src/core/AudioClipInfo.cpp	Clear forgets nothing	killed	test_audiotransport	killed in the first run		
+K01	hook-runs-held	src/core/SimulationDriver.cpp	the ledger advances through a held tick	killed	test_audiotransport	killed in the first run		
+K02	hook-removed	src/core/SimulationDriver.cpp	the driver never ticks the ledger	killed	test_audiotransport	killed in the first run		
+K04	hook-no-time	src/core/SimulationDriver.cpp	the driver ticks the ledger by nothing	killed	test_audiotransport	killed in the first run		
+K05	playmode-no-reset	src/core/PlayMode.cpp	Play keeps the sounds of edit mode	killed	test_audiotransport	killed in the first run		
+K06	recording-no-reset	src/core/RecordingSession.cpp	a recording starts from a used ledger	killed	test_audiotransport	killed in the first run		
+K07	sceneload-no-reset	src/core/SceneSerializer.cpp	a scene load keeps the last scene's sounds and counter	killed	test_audiotransport	killed in the first run		
+K08	rewind-no-reset	src/core/TimeTravelDebugger.cpp	a rewind keeps the sounds the undone ticks made	killed	test_audiotransport	killed in the first run		
+K09	app-sim-pause-dropped	src/core/SupersonicApp.cpp	the editor's Pause does not reach the sound	SURVIVED		SURVIVED		HELD BY A LOCAL STEP: the one line of SupersonicApp that hands the editor's Pause to the audio engine; no suite constructs the app (handoff step 5)
+L02	for-ignores-engine	src/core/AudioLedger.cpp	a ledger made after the engine does not queue commands for it	killed	test_audiotransport	killed in the first run		
+L03	reset-keeps-entries	src/core/AudioLedger.cpp	a reset leaves the sounds of the last scene	killed	test_audiotransport	killed in the first run		
+L04	reset-keeps-counter	src/core/AudioLedger.cpp	handles do not count from 1 again after a reset	killed	test_audiotransport	killed in the first run		
+L05	reset-no-orphans	src/core/AudioLedger.cpp	the engine voices of a reset ledger play on	killed	test_audiotransport	killed in the first run		
+L06	reset-keeps-commands	src/core/AudioLedger.cpp	commands queued before a reset reach the engine after it	SURVIVED		killed	test_audiotransport	
+L07	reset-keeps-group-target	src/core/AudioLedger.cpp	a reset leaves a group at the volume the last scene set	killed	test_audiotransport	killed in the first run		
+L08	reset-no-restore	src/core/AudioLedger.cpp	a reset does not take the engine's groups back to full	killed	test_audiotransport	killed in the first run		
+L09	reset-restore-always	src/core/AudioLedger.cpp	a reset queues a restore for all sixteen groups	SURVIVED		killed	test_audiotransport	
+L11	tick-does-nothing	src/core/AudioLedger.cpp	the ledger's clock never moves	killed	test_audiotransport	killed in the first run		
+L12	detach-keeps-orphans	src/core/AudioLedger.cpp	a detached engine is later told to stop voices it no longer has	SURVIVED		killed	test_audiotransport	
+L13	queue-off-by-one	src/core/AudioLedger.cpp	the command queue holds one more than its bound	killed	test_audiotransport	killed in the first run		
+L14	queue-drop-uncounted	src/core/AudioLedger.cpp	a dropped command is not counted	killed	test_audiotransport	killed in the first run		
+L15	queue-without-engine	src/core/AudioLedger.cpp	commands pile up in a ledger with no engine	killed	test_audiotransport	killed in the first run		
+L17	full-off-by-one	src/core/AudioLedger.cpp	the ledger holds one more than its bound	killed	test_audiotransport	killed in the first run		
+L18	full-warns-always	src/core/AudioLedger.cpp	a full ledger warns on every call	killed	test_audiotransport	killed in the first run		
+L19	counter-runout-mints	src/core/AudioLedger.cpp	a counter that has run out wraps	SURVIVED		SURVIVED		UNREACHABLE: the counter's run-out is 4,294,967,295 Plays
+L20	zero-rate-has-frames	src/core/AudioLedger.cpp	a clip with no rate has a length in frames and no unit	killed	test_audiotransport	killed in the first run		
+L21	positional-loops	src/core/AudioLedger.cpp	a positional one-shot loops in the ledger and is a one-shot in the engine	killed	test_audiotransport	killed in the first run		
+L22	clip-loop-ignored	src/core/AudioLedger.cpp	the ledger loops the whole clip where the voice loops the clip's loop	killed	test_audiotransport	killed in the first run		
+L23	clip-loop-start-zero	src/core/AudioLedger.cpp	the ledger wraps to the top of the clip, not to the loop start	killed	test_audiotransport	killed in the first run		
+L24	pitch-unclamped	src/core/AudioLedger.cpp	a pitch of 100 is not clamped as the mixer clamps it	killed	test_audiotransport	killed in the first run		
+L25	group-default-master	src/core/AudioLedger.cpp	a group that is none lands in Master	SURVIVED		killed	test_audiotransport	
+L26	volume-unclamped	src/core/AudioLedger.cpp	a volume of 3 is kept	SURVIVED		killed	test_audiotransport	
+L27	delay-ignored	src/core/AudioLedger.cpp	a scheduled start counts from the first tick	killed	test_audiotransport	killed in the first run		
+L28	offset-ignored	src/core/AudioLedger.cpp	a start offset is ignored	killed	test_audiotransport	killed in the first run		
+L29	offset-unclamped	src/core/AudioLedger.cpp	an offset past the clip is kept	killed	test_audiotransport	killed in the first run		
+L30	fadein-ignored	src/core/AudioLedger.cpp	a fade-in is not counted	killed	test_audiotransport	killed in the first run		
+L31	fadein-keeps-volume	src/core/AudioLedger.cpp	a fading-in sound reads as at full volume at once	killed	test_audiotransport	killed in the first run		
+L32	playat-loop-kept	src/core/AudioLedger.cpp	a positional one-shot is told to loop	killed	test_audiotransport	killed in the first run		
+L33	playat-not-positional	src/core/AudioLedger.cpp	the engine plays a positional one-shot as a flat one	killed	test_audiotransport	killed in the first run		
+L34	stop-after-stopnow	src/core/AudioLedger.cpp	a stop after a stop queues a second command	SURVIVED		killed	test_audiotransport	
+L35	stop-fade-restarts	src/core/AudioLedger.cpp	a second stop with a time restarts the fade	killed	test_audiotransport	killed in the first run		
+L36	stop-now-not-set	src/core/AudioLedger.cpp	a stop with no time leaves the sound going	killed	test_audiotransport	killed in the first run		
+L37	stop-length-lost	src/core/AudioLedger.cpp	a stop with a time ends at once	killed	test_audiotransport	killed in the first run		
+L38	stop-command-no-time	src/core/AudioLedger.cpp	the engine is told to stop at once what the ledger fades out	SURVIVED		killed	test_audiotransport	
+L39	setvolume-while-stopping	src/core/AudioLedger.cpp	a sound that is stopping can be turned back up	killed	test_audiotransport	killed in the first run		
+L40	setvolume-unclamped	src/core/AudioLedger.cpp	a volume of 3 is kept	killed	test_audiotransport	killed in the first run		
+L41	setvolume-repeat-restarts	src/core/AudioLedger.cpp	a fade to the same target repeated every tick never lands	killed	test_audiotransport	killed in the first run		
+L42	setvolume-same-queues	src/core/AudioLedger.cpp	a fade to the level it is at queues a command	SURVIVED		killed	test_audiotransport	
+L43	setvolume-from-zero	src/core/AudioLedger.cpp	a fade starts from silence	killed	test_audiotransport	killed in the first run		
+L44	setvolume-step-keeps-fade	src/core/AudioLedger.cpp	a volume set with no time does not cancel the fade running	killed	test_audiotransport	killed in the first run		
+L45	setpitch-unclamped	src/core/AudioLedger.cpp	a pitch of 100 is not clamped	SURVIVED		killed	test_audiotransport	
+L46	pause-repeat-queues	src/core/AudioLedger.cpp	a pause repeated every tick queues a command each time	SURVIVED		killed	test_audiotransport	
+L47	seek-nan	src/core/AudioLedger.cpp	a NaN seek is a seek	killed	test_audiotransport	killed in the first run		
+L48	seek-unclamped	src/core/AudioLedger.cpp	a seek past the end or before the start is kept	killed	test_audiotransport	killed in the first run		
+L49	seek-loop-end	src/core/AudioLedger.cpp	a seek to the end of a loop leaves the cursor at the clip's end (finishes a loop)	killed	test_audiotransport	killed in the first run		
+L50	groupvol-nan	src/core/AudioLedger.cpp	a NaN group volume is kept	killed	test_audiotransport	killed in the first run		
+L51	groupvol-unclamped	src/core/AudioLedger.cpp	a group volume of 3 is kept	SURVIVED		killed	test_audiotransport	
+L52	groupvol-not-stored	src/core/AudioLedger.cpp	the ledger does not remember a group volume (the hash and the reset cannot see it)	killed	test_audiotransport	killed in the first run		
+L53	isplaying-after-finish	src/core/AudioLedger.cpp	a sound that ended is still playing for a tick	killed	test_audiotransport	killed in the first run		
+L54	finished-stays	src/core/AudioLedger.cpp	a finished sound reads as finished for ever, not for one tick	killed	test_audiotransport	killed in the first run		
+L55	zero-length-never-ends	src/core/AudioLedger.cpp	a sound of no length never ends	killed	test_audiotransport	killed in the first run		
+L56	paused-advances	src/core/AudioLedger.cpp	a paused sound goes on ending	killed	test_audiotransport	killed in the first run		
+L57	delay-free	src/core/AudioLedger.cpp	a delay costs no time (the sound starts early by the delay)	killed	test_audiotransport	killed in the first run		
+L58	fade-ignores-pause	src/core/AudioLedger.cpp	a fade goes on while the sound is paused	killed	test_audiotransport	killed in the first run		
+L59	fade-end-late	src/core/AudioLedger.cpp	a fade lands a tick late on an exact boundary	SURVIVED		SURVIVED		EQUIVALENT: differs only in the tick an internal flag of an entry that is already over is cleared, which nothing reads
+L60	fade-interp-wrong	src/core/AudioLedger.cpp	a fade in progress reads as its position in seconds	killed	test_audiotransport	killed in the first run		
+L61	stop-ignores-pause	src/core/AudioLedger.cpp	a stop fade goes on while the sound is paused	killed	test_audiotransport	killed in the first run		
+L62	stop-end-late	src/core/AudioLedger.cpp	a stop lands a tick late on an exact boundary	killed	test_audiotransport	killed in the first run		
+L63	pitch-ignored	src/core/AudioLedger.cpp	pitch does not shorten a sound	killed	test_audiotransport	killed in the first run		
+L64	wrap-to-start-not-minus-span	src/core/AudioLedger.cpp	a wrap loses the part of a tick past the loop end	killed	test_audiotransport	killed in the first run		
+L65	wrap-uncapped	src/core/AudioLedger.cpp	a huge step spins for as long as it takes	SURVIVED		killed	test_audiotransport	
+L66	wrap-fallback-dropped	src/core/AudioLedger.cpp	a step of more wraps than the cap leaves the position past the loop	SURVIVED		killed	test_audiotransport	
+L67	oneshot-end-late	src/core/AudioLedger.cpp	a one-shot ends a tick late on an exact boundary	killed	test_audiotransport	killed in the first run		
+L68	active-ignores-counter	src/core/AudioLedger.cpp	a ledger that minted handles and holds none hashes as one never used	killed	test_audiotransport	killed in the first run		
+L69	active-ignores-fade	src/core/AudioLedger.cpp	a group fade at full volume is invisible to the hash	SURVIVED		killed	test_audiotransport	
+T01	seconds-nan-not-zero	src/core/AudioMixer.cpp	a NaN time is rounded and cast to an integer	killed	test_audiotransport	killed in the first run		
+T02	round-is-floor	src/core/AudioMixer.cpp	a time lands one frame early where rounding goes up	killed	test_audiotransport	killed in the first run		
+T03	frames-uncapped	src/core/AudioMixer.cpp	a time of a billion years is not capped	SURVIVED		SURVIVED		EQUIVALENT in effect: a double past 2^64 cast to an integer is undefined; the cap in front of it is what makes the result defined, and here the cast and the clamp after it give the same number. A test would have to rely on the undefined value
+T04	ramp-cap-wide	src/core/AudioMixer.cpp	a ramp of a huge time wraps its 32-bit length	SURVIVED		killed	test_audiotransport	
+T05	equal-power-up-linear	src/core/AudioMixer.cpp	an equal-power fade up is linear	killed	test_audiotransport	killed in the first run		
+T06	equal-power-down-linear	src/core/AudioMixer.cpp	an equal-power fade down is linear	killed	test_audiotransport	killed in the first run		
+T07	linear-fade-squared	src/core/AudioMixer.cpp	a linear fade is curved	killed	test_audiotransport	killed in the first run		
+T10	add-starts-paused	src/core/AudioMixer.cpp	a new voice is paused	killed	test_audiotransport	killed in the first run		
+T11	add-delay-ignored	src/core/AudioMixer.cpp	a scheduled start starts at once	killed	test_audiotransport	killed in the first run		
+T12	add-offset-ignored	src/core/AudioMixer.cpp	a start offset is ignored	killed	test_audiotransport	killed in the first run		
+T13	add-offset-unclamped	src/core/AudioMixer.cpp	an offset past the clip is left past the clip	SURVIVED		killed	test_audiotransport	
+T14	add-clip-loop-ignored	src/core/AudioMixer.cpp	the clip's own loop is never given to a voice	killed	test_audiotransport	killed in the first run		
+T15	add-clip-loop-start-zero	src/core/AudioMixer.cpp	a clip's loop starts at the top	killed	test_audiotransport	killed in the first run		
+T16	add-clip-loop-end-whole	src/core/AudioMixer.cpp	a clip's loop ends at the end of the clip	killed	test_audiotransport	killed in the first run		
+T17	add-fadein-skipped	src/core/AudioMixer.cpp	a fade-in is not made	killed	test_audiotransport	killed in the first run		
+T18	add-fadein-from-volume	src/core/AudioMixer.cpp	a fade-in starts at full volume	killed	test_audiotransport	killed in the first run		
+T19	add-offset-at-end-plays	src/core/AudioMixer.cpp	a one-shot started at its end plays a frame	SURVIVED		killed	test_audiotransport	
+T20	target-gain-ignores-fade	src/core/AudioMixer.cpp	a voice fading in from 0 counts as silent to the cap	killed	test_audiotransport	killed in the first run		
+T21	take-unpause-dropped	src/core/AudioMixer.cpp	a paused voice the cap takes from stays frozen under its fade	SURVIVED		killed	test_audiotransport	THE REAL DEFECT. In the first run the line the mutant removes (`it->pause.setNow(1.0f)` in takeFrom) was the code's: a paused voice the cap took was let out of its pause and heard for its 128-frame fade-out. The line is deleted in the code now (f4b2162), the case written red against it, and this entry is the inverse (the line put back), killed by testAPausedVoiceTheCapTakesFromStaysSilentWhileItFadesOut
+T22	params-fade-stays-dropped	src/core/AudioMixer.cpp	a repeated parameter write cancels the fade it repeats	killed	test_audiotransport	killed in the first run		
+T23	params-keep-fade	src/core/AudioMixer.cpp	a different volume does not cancel a running fade	killed	test_audiotransport	killed in the first run		
+T24	stats-events-dropped-zero	src/core/AudioMixer.cpp	the dropped-event count is never reported	killed	test_audiotransport	killed in the first run		
+T25	event-from-dying	src/core/AudioMixer.cpp	a voice the cap took says what happens to it	SURVIVED		killed	test_audiotransport	
+T26	event-queue-off-by-one	src/core/AudioMixer.cpp	the queue holds one more than its bound	killed	test_audiotransport	killed in the first run		
+T27	event-drop-newest	src/core/AudioMixer.cpp	a full queue keeps the oldest events and loses the newest	SURVIVED		killed	test_audiotransport	
+T28	event-drop-not-counted	src/core/AudioMixer.cpp	a dropped event is not counted	killed	test_audiotransport	killed in the first run		
+T29	finish-twice	src/core/AudioMixer.cpp	a voice that finishes again says so again	SURVIVED		SURVIVED		EQUIVALENT: no caller reaches finishVoice with a voice that has already finished (each guards on `finished`)
+T30	finish-silent	src/core/AudioMixer.cpp	a voice finishes without an event	killed	test_audiotransport	killed in the first run		
+T31	current-volume-ignores-fade	src/core/AudioMixer.cpp	a fade that starts from a fade starts from the old target	killed	test_audiotransport	killed in the first run		
+T32	take-events-keeps	src/core/AudioMixer.cpp	the events are delivered again	killed	timeout	killed in the first run		
+T33	take-events-empty	src/core/AudioMixer.cpp	the events are counted and not delivered	killed	test_audiotransport	killed in the first run		
+T34	pause-always-steps	src/core/AudioMixer.cpp	a pause is a step (a click)	killed	test_audiotransport	killed in the first run		
+T35	pause-repeat-restarts	src/core/AudioMixer.cpp	a pause called every frame restarts its ramp and never lands	killed	test_audiotransport	killed in the first run		
+T36	resume-repeat-restarts	src/core/AudioMixer.cpp	a resume called every frame restarts its ramp	killed	test_audiotransport	killed in the first run		
+T37	resume-always-steps	src/core/AudioMixer.cpp	a resume is a step (a click)	killed	test_audiotransport	killed in the first run		
+T38	pause-finished-voice	src/core/AudioMixer.cpp	a finished voice can be paused	SURVIVED		SURVIVED		EQUIVALENT: a finished voice cannot be heard to be paused (IsPaused reads false for it either way); T39, the form that can be seen, is killed
+T39	is-paused-finished	src/core/AudioMixer.cpp	a finished voice that was paused reads as paused	SURVIVED		killed	test_audiotransport	
+T40	seek-nan-accepted	src/core/AudioMixer.cpp	a NaN seek is a seek	killed	test_audiotransport	killed in the first run		
+T41	seek-negative	src/core/AudioMixer.cpp	a negative seek puts the cursor before the start	killed	test_audiotransport	killed in the first run		
+T42	seek-end-oneshot-unfinished	src/core/AudioMixer.cpp	a one-shot sought to its end plays on	killed	test_audiotransport	killed in the first run		
+T43	seek-loop-to-start	src/core/AudioMixer.cpp	a loop sought past its end lands at its start, not at the loop end the voice wraps at	killed	test_audiotransport	killed in the first run		
+T44	seek-not-applied	src/core/AudioMixer.cpp	a seek moves nothing	killed	test_audiotransport	killed in the first run		
+T45	seek-finished-voice	src/core/AudioMixer.cpp	a finished voice can be sought	killed	test_audiotransport	killed in the first run		
+T46	setloop-no-rebalance	src/core/AudioMixer.cpp	a voice turned into a loop does not take the slot it needs	SURVIVED		SURVIVED		EQUIVALENT: SetLoop's rebalance has nothing to do, because a loop flag does not change what counts as audible
+T47	setloop-ignored	src/core/AudioMixer.cpp	the loop flag does not change	killed	test_audiotransport	killed in the first run		
+T48	looppoints-nan	src/core/AudioMixer.cpp	a NaN loop point is stored	killed	test_audiotransport	killed in the first run		
+T49	looppoints-start-negative	src/core/AudioMixer.cpp	a negative loop start is kept	killed	test_audiotransport	killed in the first run		
+T50	looppoints-end-zero	src/core/AudioMixer.cpp	an end of zero is an empty loop, not the whole clip	killed	test_audiotransport	killed in the first run		
+T51	looppoints-end-past	src/core/AudioMixer.cpp	an end past the clip is kept	killed	test_audiotransport	killed in the first run		
+T52	looppoints-empty-keeps	src/core/AudioMixer.cpp	an empty loop leaves the old loop in place	SURVIVED		killed	test_audiotransport	
+T53	looppoints-empty-allowed	src/core/AudioMixer.cpp	a loop of no length is accepted (a division by zero at the wrap)	killed	test_audiotransport	killed in the first run		
+T54	fadeto-unclamped	src/core/AudioMixer.cpp	a fade to 3 is louder than full	SURVIVED		killed	test_audiotransport	
+T55	fadeto-repeat-restarts	src/core/AudioMixer.cpp	a fade repeated every frame never lands	killed	test_audiotransport	killed in the first run		
+T56	fadeto-repeat-ignores-shape	src/core/AudioMixer.cpp	a fade to the same level in another shape is swallowed	SURVIVED		killed	test_audiotransport	
+T57	fadeto-zero-silent	src/core/AudioMixer.cpp	a fade of no time says nothing	killed	test_audiotransport	killed in the first run		
+T58	fadeto-zero-no-set	src/core/AudioMixer.cpp	a fade of no time does not set the volume	killed	test_audiotransport	killed in the first run		
+T59	fadeto-from-target	src/core/AudioMixer.cpp	a fade starts where it ends	killed	test_audiotransport	killed in the first run		
+T60	fadeto-shape-lost	src/core/AudioMixer.cpp	every fade is linear	killed	test_audiotransport	killed in the first run		
+T61	fadeto-keeps-stopping	src/core/AudioMixer.cpp	a fade to a level after a stop-fade still stops the voice at its end	killed	test_audiotransport	killed in the first run		
+T62	stop-repeat-restarts	src/core/AudioMixer.cpp	a second stop with a time restarts the first	killed	test_audiotransport	killed in the first run		
+T63	stop-zero-no-finish	src/core/AudioMixer.cpp	a stop with no time leaves the voice playing	killed	test_audiotransport	killed in the first run		
+T64	stop-fade-no-stopatend	src/core/AudioMixer.cpp	a stop with a fade fades to silence and plays on	killed	test_audiotransport	killed in the first run		
+T65	stop-fade-to-half	src/core/AudioMixer.cpp	a stop fades to half, not to silence	killed	test_audiotransport	killed in the first run		
+T66	position-unclamped	src/core/AudioMixer.cpp	a position past the clip is reported	SURVIVED		killed	test_audiotransport	
+T67	duration-in-frames	src/core/AudioMixer.cpp	the duration is in frames	killed	test_audiotransport	killed in the first run		
+T69	grouppause-repeat-restarts	src/core/AudioMixer.cpp	a group pause repeated every frame never lands	SURVIVED		killed	test_audiotransport	
+T70	grouppause-first-ramps	src/core/AudioMixer.cpp	a pause before the first block ramps	killed	test_audiotransport	killed in the first run		
+T71	grouppause-nan-time-step	src/core/AudioMixer.cpp	a NaN pause time is a step, not the default ramp	killed	test_audiotransport	killed in the first run		
+T73	grouppaused-inverted	src/core/AudioMixer.cpp	IsGroupPaused answers the opposite	killed	test_audiotransport	killed in the first run		
+T74	groupgain-ramp-one-frame	src/core/AudioMixer.cpp	a group gain with no time is a step	killed	test_audiotransport	killed in the first run		
+T75	groupgain-nan-time	src/core/AudioMixer.cpp	a NaN group gain time is a one-frame ramp	killed	test_audiotransport	killed in the first run		
+T76	pausechain-no-master	src/core/AudioMixer.cpp	Master's pause does not reach a group's voices	killed	test_audiotransport	killed in the first run		
+T77	pausechain-master-squared	src/core/AudioMixer.cpp	a Master voice's pause ramp is applied twice	SURVIVED		killed	test_audiotransport	
+T78	frozen-master-never	src/core/AudioMixer.cpp	Master's pause never freezes a voice	SURVIVED		killed	test_audiotransport	
+T79	frozen-own-early	src/core/AudioMixer.cpp	a group freezes its voices as soon as it starts to pause	killed	test_audiotransport	killed in the first run		
+T80	pausesopen-ignores-voice	src/core/AudioMixer.cpp	a voice that is pausing takes the silent fast path	killed	test_audiotransport	killed in the first run		
+T81	silent-ignores-fade	src/core/AudioMixer.cpp	a fading voice takes the silent fast path	SURVIVED		killed	test_audiotransport	
+T82	freeze-ignores-voice-pause	src/core/AudioMixer.cpp	a paused voice goes on moving	killed	test_audiotransport	killed in the first run		
+T83	freeze-dying-too	src/core/AudioMixer.cpp	a voice the cap took stays frozen under its fade and is never swept	killed	test_audiotransport	killed in the first run		
+T84	delay-not-counted	src/core/AudioMixer.cpp	a scheduled start never arrives	killed	test_audiotransport	killed in the first run		
+T85	delay-reads-frame	src/core/AudioMixer.cpp	a delayed voice is heard from its first frame	killed	test_audiotransport	killed in the first run		
+T86	mixed-always	src/core/AudioMixer.cpp	a voice that has only waited counts as heard (its first parameters ramp)	killed	test_audiotransport	killed in the first run		
+T87	loop-end-ignored	src/core/AudioMixer.cpp	a loop with an end before the clip's end plays past it	killed	test_audiotransport	killed in the first run		
+T88	wrap-to-zero-based	src/core/AudioMixer.cpp	a loop wraps to the top of the clip and not to its start	killed	test_audiotransport	killed in the first run		
+T89	wrap-silent	src/core/AudioMixer.cpp	a loop wrap says nothing	killed	test_audiotransport	killed in the first run		
+T91	mix-fade-ignored	src/core/AudioMixer.cpp	a fade is not heard	killed	test_audiotransport	killed in the first run		
+T92	mix-pause-gain-dropped	src/core/AudioMixer.cpp	pause is not heard (a click-free freeze but the sound goes on until the cursor stops)	killed	test_audiotransport	killed in the first run		
+T93	mix-pause-gain-voice-only	src/core/AudioMixer.cpp	a group pause does not ramp	killed	test_audiotransport	killed in the first run		
+T94	mix-pause-not-advanced	src/core/AudioMixer.cpp	a voice pause ramp never moves	killed	test_audiotransport	killed in the first run		
+T95	mix-fade-off-by-one	src/core/AudioMixer.cpp	a fade lands a frame late	killed	test_audiotransport	killed in the first run		
+T96	mix-fade-end-no-set	src/core/AudioMixer.cpp	a finished fade leaves the volume where it was	killed	test_audiotransport	killed in the first run		
+T97	mix-fade-end-silent	src/core/AudioMixer.cpp	a finished fade says nothing	killed	test_audiotransport	killed in the first run		
+T98	mix-fade-stop-no-finish	src/core/AudioMixer.cpp	a stopped voice is silent and never finishes	killed	test_audiotransport	killed in the first run		
+T99	mix-grouppause-not-advanced	src/core/AudioMixer.cpp	a group pause ramp never moves	killed	test_audiotransport	killed in the first run		
+T100	groups-start-paused	src/core/AudioMixer.cpp	every group starts paused	killed	test_audiotransport	killed in the first run		
+Z01	path-limit-tight	src/core/ScriptEngine.cpp	a path of exactly 4096 bytes is refused	killed	test_audiotransport	killed in the first run		
+Z02	path-empty-ok	src/core/ScriptEngine.cpp	an empty path is played	killed	test_audiotransport	killed in the first run		
+Z03	group-default-master	src/core/ScriptEngine.cpp	a group that is none is Master	killed	test_audiotransport	killed in the first run		
+Z04	group-negative	src/core/ScriptEngine.cpp	a negative group wraps into a real one	SURVIVED		killed	test_audiotransport	
+Z05	play-always-loops	src/core/ScriptEngine.cpp	every script play loops	killed	test_audiotransport	killed in the first run		
+Z06	play-null-world	src/core/ScriptEngine.cpp	a block with no world dereferences it	killed	test_audiotransport	killed in the first run		
+Z07	playat-null-position	src/core/ScriptEngine.cpp	a null position is read	killed	test_audiotransport	killed in the first run		
+Z08	playat-nonfinite	src/core/ScriptEngine.cpp	a position at infinity is played	killed	test_audiotransport	killed in the first run		
+Z09	playat-z-unchecked	src/core/ScriptEngine.cpp	a position whose z is not finite is played	SURVIVED		killed	test_audiotransport	
+Z10	stop-no-fade	src/core/ScriptEngine.cpp	a script's stop ignores its time	killed	test_audiotransport	killed in the first run		
+Z11	pause-always	src/core/ScriptEngine.cpp	a script cannot resume	killed	test_audiotransport	killed in the first run		
+Z12	isplaying-null-ledger	src/core/ScriptEngine.cpp	a read with no ledger dereferences it	killed	test_audiotransport	killed in the first run		
+Z13	wasfinished-is-playing	src/core/ScriptEngine.cpp	wasFinished answers isPlaying	killed	test_audiotransport,test_scripts	killed in the first run		
+Z14	groupvol-range-open	src/core/ScriptEngine.cpp	a group past the sixteen reaches the ledger (which refuses it too)	killed	test_audiotransport	killed in the first run		
+Z15	setvolume-no-fade	src/core/ScriptEngine.cpp	a script's volume change ignores its time	killed	test_audiotransport	killed in the first run		
+Z16	seek-zero	src/core/ScriptEngine.cpp	a script's seek always rewinds	killed	test_audiotransport	killed in the first run		
+Z17	setpitch-one	src/core/ScriptEngine.cpp	a script's pitch change does nothing	killed	test_audiotransport	killed in the first run		
+Z18	block-slots-swapped	src/core/ScriptEngine.cpp	isPlaying and wasFinished are swapped in the block	killed	test_audiotransport,test_scripts	killed in the first run		
+Z19	context-no-audio	src/core/ScriptEngine.cpp	the context has no audio block	killed	test_audiotransport,test_scripts	killed in the first run		
+Z20	block-no-world	src/core/ScriptEngine.cpp	the block has no world	killed	test_audiotransport,test_scripts	killed in the first run		

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index bfb69a7..54ed5dc 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -43,7 +43,7 @@ bool Get(const std::string& path, Info& info) {
+         entry.info.frames = clip.frames();
+         entry.info.sampleRate = clip.sampleRate;
+         entry.info.channels = clip.channels;
+-        if (clip.hasLoopPoints()) {
++        if (false) {
+             entry.info.loopStart = clip.loopStartFrame;
+             entry.info.loopEnd = clip.loopEndFrame;
+         }

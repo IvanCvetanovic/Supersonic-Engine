@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..8ddb023 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -272,7 +272,7 @@ bool AudioClip::LoadOgg(const std::string& path, AudioClip& out, std::string& er
+     for (int i = 0; i < comments.comment_list_length; ++i) {
+         if (comments.comment_list != nullptr && comments.comment_list[i] != nullptr) tags.emplace_back(comments.comment_list[i]);
+     }
+-    AudioLoopPoints::FromVorbisTags(tags, out.frames(), out.loopStartFrame, out.loopEndFrame);
++
+     return true;
+ }
+ 

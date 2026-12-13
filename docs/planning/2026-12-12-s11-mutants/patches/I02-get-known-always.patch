@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index bfb69a7..b433669 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -47,7 +47,7 @@ bool Get(const std::string& path, Info& info) {
+             entry.info.loopStart = clip.loopStartFrame;
+             entry.info.loopEnd = clip.loopEndFrame;
+         }
+-        entry.known = entry.info.frames > 0;
++        entry.known = true;
+         if (!entry.known) entry.info = Info{};
+     }
+     cache()[path] = entry;

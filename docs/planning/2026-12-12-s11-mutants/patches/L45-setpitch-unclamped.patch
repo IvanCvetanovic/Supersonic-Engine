@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..ff33483 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -259,7 +259,7 @@ void AudioLedger::SetVolume(AudioHandle handle, float volume, float fadeSeconds)
+ void AudioLedger::SetPitch(AudioHandle handle, float pitch) {
+     Entry* entry = find(handle);
+     if (!entry || entry->finished) return;
+-    const float clamped = std::clamp(numberOr(pitch, 1.0f), AudioMixer::kMinPitch, AudioMixer::kMaxPitch);
++    const float clamped = numberOr(pitch, 1.0f);
+     entry->pitch = clamped;
+     Command command;
+     command.kind = Command::Kind::SetPitch;

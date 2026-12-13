@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..2ce0e62 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -666,7 +666,7 @@ bool AudioClip::LoadWav(const std::string& path, AudioClip& out, std::string& er
+         return refuse(path + " has unsupported channel count " + std::to_string(out.channels));
+     }
+     // 24-bit PCM is kept as three bytes a sample, which the mixer reads (S11); 32-bit is float or converted below.
+-    if (out.bitsPerSample != 8 && out.bitsPerSample != 16 && out.bitsPerSample != 24 && out.bitsPerSample != 32) {
++    if (out.bitsPerSample != 8 && out.bitsPerSample != 16 && out.bitsPerSample != 32) {
+         return refuse(path + " has unsupported bit depth " + std::to_string(out.bitsPerSample));
+     }
+     // The clip keeps the bit depth and not the format tag, and everything downstream

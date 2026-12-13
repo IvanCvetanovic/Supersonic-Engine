@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..de10e38 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -212,7 +212,7 @@ AudioHandle AudioLedger::PlayAt(const std::string& path, const glm::vec3& positi
+ 
+ void AudioLedger::Stop(AudioHandle handle, float fadeSeconds) {
+     Entry* entry = find(handle);
+-    if (!entry || entry->finished || entry->stopNow) return;
++    if (!entry || entry->finished) return;
+     const double fade = clampSeconds(fadeSeconds);
+     if (fade > 0.0) {
+         if (entry->stopping) return;   // already on its way out: a second stop with a time changes nothing

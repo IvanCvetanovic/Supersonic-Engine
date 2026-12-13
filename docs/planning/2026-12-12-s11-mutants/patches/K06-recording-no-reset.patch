@@ -1,0 +1,12 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 2e962be..37432ad 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -29,7 +29,6 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
+     // A recording or a replay starts from a ledger nobody has used: handles count from 1, as in the run that is recorded or replayed
+     // (core/AudioLedger.hpp), and the tick-zero hash it takes or checks has nothing of an earlier run in it. The scene load and Play
+     // that come before it in the app reset it too; a program that sets a session up on a world it did not just load is the one this is for.
+-    AudioLedger::Reset(registry);
+ 
+     if (!paths.replayPath.empty()) {
+         auto loaded = std::make_unique<InputRecording>(

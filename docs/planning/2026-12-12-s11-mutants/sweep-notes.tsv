@@ -1,0 +1,104 @@
+# file:first line <TAB> what became of the statement (one line). Read by tools/collate.py into sweep-results.tsv.
+src/core/AudioLedger.cpp:53	EQUIVALENT: `(void)handle;` only names the unused half of a structured binding
+src/core/AudioLedger.cpp:66	EQUIVALENT: a Command's `seconds` is 0 until something sets it
+src/core/AudioLedger.cpp:84	ANSWERED: testWarmingAClipLearnsItsLengthNowAndKeepsIt (the answer is still there when the file is not; it did not compile in the tree that has -Werror, and was run in the other)
+src/core/AudioLedger.cpp:91	ANSWERED: testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks
+src/core/AudioLedger.cpp:92	ANSWERED: testADetachedEngineLeavesNothingQueuedAndNoVoicesOnTheLedgersBooks
+src/core/AudioLedger.cpp:119	EQUIVALENT: handles start at 1, so the search for 0 finds no entry
+src/core/AudioLedger.cpp:140	UNREACHABLE: 4,294,967,295 Plays (the named defect L19)
+src/core/AudioLedger.cpp:152	EQUIVALENT: an Entry's loopStart is 0 until something sets it
+src/core/AudioLedger.cpp:160	ANSWERED: testAnEntryPlayedAtAPlaceIsNotTheSameStateAsOneThatWasNot
+src/core/AudioLedger.cpp:175	EQUIVALENT: an Entry's fadeFrom is 0 until something sets it
+src/core/AudioLedger.cpp:178	EQUIVALENT: an Entry's fadePos is 0 until something sets it
+src/core/AudioLedger.cpp:188	ANSWERED: testAPlayTheFullLedgerRefusedQueuesNothing
+src/core/AudioLedger.cpp:190	EQUIVALENT: Kind::Play is the default kind
+src/core/AudioLedger.cpp:200	ANSWERED: testAPlayTheFullLedgerRefusedQueuesNothing
+src/core/AudioLedger.cpp:202	EQUIVALENT: Kind::Play is the default kind
+src/core/AudioLedger.cpp:221	EQUIVALENT: a stop's place is 0 until the first tick moves it, and only an entry that is not yet stopping reaches the line
+src/core/AudioLedger.cpp:341	ANSWERED: testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn (for the stop with no fade; a clip of no frames has no rate to move its cursor by)
+src/core/AudioLedger.cpp:358	ANSWERED: testAFadeThatHasRunIsNotActiveAndIsNotFedTimeAfterIt
+src/core/AudioLedger.cpp:369	ANSWERED: testAnEntryAStopFinishesIsNotMovedInTheTickItIsFinishedIn (the stop with a fade)
+src/core/AudioLedger.cpp:398	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (the counter on its own)
+src/core/AudioLedger.cpp:399	EQUIVALENT: the number of entries is folded beside the sum of their hashes; a different count with the same sum is a collision of the hash
+src/core/AudioClipInfo.cpp:51	EQUIVALENT: a clip that loads and is valid() has frames (the named defect I02)
+src/core/AudioMixer.cpp:38	EQUIVALENT: a fade is completed by the block that reaches its length, so a position past it is never asked for, and at it the formula is exactly `to`
+src/core/AudioMixer.cpp:181	EQUIVALENT: a Voice's loopStart is 0 until something sets it
+src/core/AudioMixer.cpp:192	EQUIVALENT: a Fade's `from` is 0 until something sets it
+src/core/AudioMixer.cpp:201	ANSWERED: testAOneShotThatIsOverBeforeItBeginsHasAnIdOfItsOwn
+src/core/AudioMixer.cpp:306	ANSWERED: testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt
+src/core/AudioMixer.cpp:307	ANSWERED: testAVoiceWhoseFadeWasMovingFadesOutFromWhereItWasHeardWhenTheCapTakesIt
+src/core/AudioMixer.cpp:308	EQUIVALENT: `stopAtEnd` is read only where `fade.active` is, and every place that starts a fade sets it
+src/core/AudioMixer.cpp:422	EQUIVALENT: as :308
+src/core/AudioMixer.cpp:514	EQUIVALENT: no caller reaches finishVoice with a voice that has finished (the named defect T29)
+src/core/AudioMixer.cpp:563	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock (the position of a one-shot sought to its end)
+src/core/AudioMixer.cpp:565	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp:582	EQUIVALENT: a loop flag does not change what counts as audible, so SetLoop never frees a slot (the named defect T46)
+src/core/AudioMixer.cpp:617	ANSWERED: testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce
+src/core/AudioMixer.cpp:618	EQUIVALENT: as :308
+src/core/AudioMixer.cpp:621	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock (the first answer to it was vacuous, because at equal priority it is the older voice that is held; found by running the statement again)
+src/core/AudioMixer.cpp:622	ANSWERED: testAFadeWithNoTimeEndsTheFadeThatWasMovingTheVoiceAndSaysSoOnce
+src/core/AudioMixer.cpp:631	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp:641	EQUIVALENT: the voice is finished on the next line and a finished voice is out of every read
+src/core/AudioMixer.cpp:642	EQUIVALENT: as :641 and :308
+src/core/AudioMixer.cpp:645	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp:646	EQUIVALENT: the fall-through makes a fade on a finished voice, which nothing advances or reads
+src/core/AudioMixer.cpp:652	EQUIVALENT: a Fade's `to` is 0 until something sets it
+src/core/AudioMixer.cpp:655	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock
+src/core/AudioMixer.cpp:675	UNOBSERVABLE: the guard of an out-of-range group index; without it the write lands past a table inside the mixer and nothing reads there (no sanitizer sees an overflow inside one object)
+src/core/AudioMixer.cpp:693	ANSWERED: testAFadeThatStopsAVoiceEndsItsBlockAtTheFrameItEndsAndAGroupGainThatIsNotANumberIsNone (the NaN half; the index half is as :675)
+src/core/AudioMixer.cpp:700	NOT A CANDIDATE: removing the guarded statement leaves an `else` with nothing before it
+src/core/AudioMixer.cpp:702	ANSWERED: testAFreeSlotGoesToAHeldLoopAtTheCallThatFreedItNotAtTheNextBlock (the group's gain)
+src/core/AudioMixer.cpp:723	EQUIVALENT: for Master the lines below it read the same ramp as the line above
+src/core/AudioMixer.cpp:822	EQUIVALENT: as :308
+src/core/AudioMixer.cpp:826	ANSWERED: testAFadeThatStopsAVoiceEndsItsBlockAtTheFrameItEndsAndAGroupGainThatIsNotANumberIsNone
+src/core/AudioClip.cpp:72	UNREACHABLE: a stream that opens and cannot say how large it is
+src/core/AudioClip.cpp:80	ANSWERED: testAFileTooLargeToDecodeInOnePieceIsRefusedByName (a sparse file one byte past INT_MAX)
+src/core/AudioClip.cpp:87	UNREACHABLE: a read error after the size was read
+src/core/AudioClip.cpp:312	ANSWERED: two rows of testVorbisLoopTagsAreParsedStrictly (an empty start and a start of spaces, each beside a length: alone they were the whole clip, which is refused anyway)
+src/core/AudioClip.cpp:327	EQUIVALENT: a comment with no '=' has `equals` of npos, which is not the name's length
+src/core/AudioClip.cpp:334	ANSWERED: two rows of testVorbisLoopTagsAreParsedStrictly (a name of the right length and the wrong letters, for the start and for the length)
+src/core/AudioClip.cpp:347	ANSWERED: testALoopThatIsRefusedLeavesNoStartOrEndBehind
+src/core/AudioClip.cpp:348	ANSWERED: testALoopThatIsRefusedLeavesNoStartOrEndBehind
+src/core/AudioClip.cpp:388	EQUIVALENT: a length that is not a number, is zero or wraps makes an end that is not past the start, and IsUsable refuses that
+src/core/AudioEngine.cpp:963	ANSWERED: testAnEngineWithNoDeviceTakesTheGroupAndLoopCallsAndAnImpossibleGroupIsNone (an engine with no device has no mixer)
+src/core/AudioEngine.cpp:995	ANSWERED: as :963
+src/core/AudioEngine.cpp:1014	EQUIVALENT: a group's pause that is set again to the state it is in lands without a restart (the mixer says so in SetGroupPaused)
+src/core/AudioEngine.cpp:1022	UNOBSERVABLE: the guard of an out-of-range group index (as AudioMixer.cpp:675); the case that calls it with 200 is for a sanitizer that sees such a write
+src/core/AudioSystem.cpp:90	ANSWERED: testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate
+src/core/AudioSystem.cpp:100	EQUIVALENT: a SetGroupVolume command carries handle 0, which the table of voices never holds
+src/core/AudioSystem.cpp:107	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a placed sound's pitch)
+src/core/AudioSystem.cpp:108	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (the side a sound is heard on after a volume)
+src/core/AudioSystem.cpp:115	EQUIVALENT: the same Update sets the placed sound's volume from the distance before any block is mixed
+src/core/AudioSystem.cpp:116	EQUIVALENT: as :115, for the side
+src/core/AudioSystem.cpp:117	ANSWERED: testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice
+src/core/AudioSystem.cpp:118	EQUIVALENT: as :115, for the side
+src/core/AudioSystem.cpp:125	EQUIVALENT: it falls into `case Kind::Play: break;`
+src/core/AudioSystem.cpp:138	EQUIVALENT: the frame's own loop, at the end of the same Update, forgets a voice the engine no longer plays
+src/core/AudioSystem.cpp:140	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a stop with a time no longer writes the volume as nothing; the no-fade form fell into a freed entry)
+src/core/AudioSystem.cpp:144	ANSWERED: testAPlacedSoundIsHeardAtTheLevelTheFrameGivesItAndAStopWithNoFadeForgetsTheVoice
+src/core/AudioSystem.cpp:147	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a volume no longer sets the pitch)
+src/core/AudioSystem.cpp:151	ANSWERED: testTheEngineHalfKeepsEachSettingOfAVoiceWhenAnotherIsChanged (a pitch no longer resumes a pause)
+src/core/AudioSystem.cpp:153	NOT A CANDIDATE: removing the guarded statement leaves an `else` with nothing before it
+src/core/AudioSystem.cpp:158	EQUIVALENT: it falls into the case that breaks
+src/core/AudioSystem.cpp:161	NOT A CANDIDATE: the last label of the switch would be left with no statement
+src/core/AudioSystem.cpp:186	ANSWERED: testTheLedgerQueuesForAnEngineOnceOneIsAttachedOrHandedToUpdate (an engine attached to a registry whose ledger came first)
+src/core/FlacDecode.cpp:39	ANSWERED: testAStreamOfManyPullsIsHeldInRoomOfItsOwnSizeAndARefusalEmptiesWhatWasThere
+src/core/FlacDecode.cpp:41	ANSWERED: as :39 (under a cap that is the stream's size)
+src/core/FlacDecode.cpp:47	ANSWERED: as :39 (a refusal empties the answer)
+src/core/FlacDecode.cpp:126	ANSWERED: as :39 (under a cap that is the stream's size)
+src/core/FlacDecode.cpp:143	UNREACHABLE: an allocation failure while decoding
+src/core/AudioLedger.cpp:405	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:406	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:407	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:409	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:410	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:414	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:416	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:417	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:420	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:421	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:423	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:426	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:427	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:428	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)
+src/core/AudioLedger.cpp:430	ANSWERED: testTheLedgersFoldSeesEveryFieldOfAnEntryAndTheCounterBesideThem (one field of the entry)

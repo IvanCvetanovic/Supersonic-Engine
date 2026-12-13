@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..ff4ff2f 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1281,7 +1281,7 @@ AudioLedger* audioLedgerOf(void* opaque) {
+ 
+ // The path a script gave, copied; false for one that names nothing: null, empty, or not ended within the bound.
+ bool audioPathOf(const char* path, std::string& out) {
+-    if (path == nullptr || path[0] == '\0') return false;
++    if (path == nullptr) return false;
+     const void* end = std::memchr(path, 0, kMaxAudioPathBytes + 1);
+     if (end == nullptr) return false;
+     out.assign(path, static_cast<const char*>(end));

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..1dfa8e4 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -96,7 +96,7 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+     for (const AudioLedger::Command& command : ledger->TakeCommands()) {
+         using Kind = AudioLedger::Command::Kind;
+         if (command.kind == Kind::SetGroupVolume) {
+-            audio.SetGroupGain(command.group, command.value, command.seconds);
++            audio.SetGroupGain(command.group, command.value, 0.0f);
+             continue;
+         }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..677c378 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -64,7 +64,7 @@ void AudioLedger::Reset(entt::registry& registry) {
+             restore.group = g;
+             restore.value = 1.0f;
+             restore.seconds = 0.0f;
+-            ledger->queue(std::move(restore));
++
+         }
+         ledger->m_groupTarget[g] = 1.0f;
+         ledger->m_groupFade[g] = 0.0f;

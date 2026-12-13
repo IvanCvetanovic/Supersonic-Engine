@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..e24c684 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -129,7 +129,7 @@ const AudioLedger::Entry* AudioLedger::find(AudioHandle handle) const {
+ 
+ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& params, bool positional, const glm::vec3& position) {
+     if (m_entries.size() >= kMaxEntries) {
+-        if (!m_warnedFull) {
++        if (true) {
+             m_warnedFull = true;
+             SUPERSONIC_LOG_WARN("AudioLedger") << "More than " << kMaxEntries
+                                                << " sounds are live in the ledger; Play now returns 0 until some end. A looping sound that is never stopped stays for ever."

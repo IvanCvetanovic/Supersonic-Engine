@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..987efdd 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -358,7 +358,7 @@ void AudioLedger::Advance(float tickSeconds) {
+                 e.fadeActive = false;
+             } else {
+                 const double from = static_cast<double>(e.fadeFrom);
+-                e.volume = static_cast<float>(from + (static_cast<double>(e.fadeTo) - from) * (e.fadePos / e.fadeLength));
++                e.volume = static_cast<float>(from + (static_cast<double>(e.fadeTo) - from) * (e.fadePos));
+             }
+         }
+ 

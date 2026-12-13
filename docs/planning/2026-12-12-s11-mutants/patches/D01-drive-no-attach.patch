@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..62a3399 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -87,7 +87,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+     AudioLedger* ledger = registry.ctx().find<AudioLedger>();
+     if (!ledger) return;
+     // An Update was handed an engine, whether or not anybody attached it to the registry: commands from now on are for it.
+-    ledger->SetEngineAttached(true);
+ 
+     // Voices of entries a reset dropped.
+     for (const uint32_t voice : ledger->TakeOrphans()) audio.Stop(voice);

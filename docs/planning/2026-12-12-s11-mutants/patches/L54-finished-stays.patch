@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..ed46e32 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -332,7 +332,6 @@ float AudioLedger::VolumeOf(AudioHandle handle) const {
+ 
+ void AudioLedger::Advance(float tickSeconds) {
+     // The entries that finished in the last tick were visible for the whole of this one, and are gone now.
+-    m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(), [](const Entry& e) { return e.finished; }), m_entries.end());
+ 
+     const double dt = clampSeconds(tickSeconds);
+     for (Entry& e : m_entries) {

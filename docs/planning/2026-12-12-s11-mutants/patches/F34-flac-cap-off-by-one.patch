@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..a853309 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -116,7 +116,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+             const std::size_t count = static_cast<std::size_t>(frames) * channels;
+             const std::size_t bytes = count * bytesPerSample;
+             // Written to not overflow: pcm.size() never exceeds the cap.
+-            if (bytes > maxPcmBytes - pcm.size()) {
++            if (bytes >= maxPcmBytes - pcm.size()) {
+                 reason = "decodes to more than " + std::to_string(maxPcmBytes) +
+                          " bytes of audio, which is more than this engine will hold in one clip";
+                 return false;

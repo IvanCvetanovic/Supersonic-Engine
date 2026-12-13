@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..70545cd 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -108,7 +108,7 @@ std::vector<uint32_t> AudioLedger::TakeOrphans() {
+ 
+ void AudioLedger::queue(Command&& command) {
+     if (!m_queue) return;
+-    if (m_commands.size() >= kMaxQueuedCommands) {
++    if (m_commands.size() > kMaxQueuedCommands) {
+         ++m_droppedCommands;
+         return;
+     }

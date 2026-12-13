@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..51486f5 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -141,7 +141,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+ 
+     AudioClipInfo::Info info;
+     AudioClipInfo::Get(path, info);   // zeros when the file cannot be read
+-    if (info.sampleRate == 0) info.frames = 0;   // a clip with no rate has no duration: it reads as one that could not be read
++   // a clip with no rate has no duration: it reads as one that could not be read
+ 
+     Entry entry;
+     entry.handle = m_next++;

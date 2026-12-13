@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..ca29c76 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -993,7 +993,7 @@ size_t AudioEngine::PollEvents(std::vector<AudioEvent>& out) {
+ 
+ void AudioEngine::applyGroupPause(uint8_t group, float fadeSeconds) {
+     if (!m_available || group >= AudioGroups::kSlots) return;
+-    m_mixer->SetGroupPaused(group, m_groupPaused[group] || (m_simulationPaused && m_groupFollowsSimulation[group]), fadeSeconds);
++    m_mixer->SetGroupPaused(group, m_groupPaused[group] || m_simulationPaused, fadeSeconds);
+ }
+ 
+ void AudioEngine::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {

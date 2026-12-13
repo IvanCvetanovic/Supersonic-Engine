@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..bb632ce 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1342,7 +1342,7 @@ int scriptAudioIsPlaying(void* opaque, unsigned int handle) {
+ 
+ int scriptAudioWasFinished(void* opaque, unsigned int handle) {
+     const AudioLedger* ledger = audioLedgerOf(opaque);
+-    return ledger && ledger->WasFinished(handle) ? 1 : 0;
++    return ledger && ledger->IsPlaying(handle) ? 1 : 0;
+ }
+ 
+ void scriptAudioSetGroupVolume(void* opaque, int group, float volume, float fadeSeconds) {

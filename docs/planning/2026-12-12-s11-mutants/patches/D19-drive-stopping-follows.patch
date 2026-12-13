@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..a1f5926 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -169,7 +169,7 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+             it = voices.erase(it);
+             continue;
+         }
+-        if (voice.positional && !voice.stopping) {
++        if (voice.positional) {
+             const AudioSpatialResult spatial = positionalSpatial(listener, voice.position);
+             voice.pan = spatial.pan;
+             audio.SetVoiceParameters(voice.voice, std::clamp(voice.volume * spatial.gain, 0.0f, 1.0f), voice.pitch, voice.pan);

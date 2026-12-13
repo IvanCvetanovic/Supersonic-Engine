@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..8c83deb 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1316,7 +1316,7 @@ unsigned int scriptAudioPlayAt(void* opaque, const char* path, const float posit
+ }
+ 
+ void scriptAudioStop(void* opaque, unsigned int handle, float fadeSeconds) {
+-    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Stop(handle, fadeSeconds);
++    if (AudioLedger* ledger = audioLedgerOf(opaque)) ledger->Stop(handle, 0.0f);
+ }
+ 
+ void scriptAudioSetVolume(void* opaque, unsigned int handle, float volume, float fadeSeconds) {

@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..d8cd76e 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -51,7 +51,6 @@ void AudioLedger::Reset(entt::registry& registry) {
+     // done is dropped (a Play that was never started has nothing to stop).
+     for (const auto& [handle, voice] : ledger->m_engineVoices) {
+         (void)handle;
+-        ledger->m_orphans.push_back(voice.voice);
+     }
+     ledger->m_engineVoices.clear();
+     ledger->m_commands.clear();

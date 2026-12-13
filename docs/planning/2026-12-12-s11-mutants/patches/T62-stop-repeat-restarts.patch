@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..13e43a8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -636,7 +636,6 @@ void AudioMixer::StopWithFade(VoiceId voice, float seconds) {
+     Voice* v = find(voice);
+     if (!v || v->finished) return;
+     const uint64_t frames = outputFramesOf(static_cast<double>(seconds), m_outputSampleRate);
+-    if (frames > 0 && v->fade.active && v->fade.stopAtEnd) return;   // already stopping: the first time stands
+     if (frames == 0) {
+         v->fade.active = false;
+         v->fade.stopAtEnd = false;

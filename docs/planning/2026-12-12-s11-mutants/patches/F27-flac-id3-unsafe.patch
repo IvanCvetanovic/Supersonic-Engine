@@ -1,0 +1,13 @@
+diff --git a/src/core/FlacDecode.cpp b/src/core/FlacDecode.cpp
+index 548706e..0ac2f45 100644
+--- a/src/core/FlacDecode.cpp
++++ b/src/core/FlacDecode.cpp
+@@ -65,7 +65,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
+     std::size_t skipped = 0;
+     while (size - skipped >= 10 && std::memcmp(data + skipped, "ID3", 3) == 0) {
+         const uint8_t* header = data + skipped;
+-        if (((header[6] | header[7] | header[8] | header[9]) & 0x80u) != 0) break;
++        
+         const std::size_t tag = 10u + ((static_cast<std::size_t>(header[6]) << 21) | (static_cast<std::size_t>(header[7]) << 14) |
+                                        (static_cast<std::size_t>(header[8]) << 7) | static_cast<std::size_t>(header[9])) +
+                                 ((header[5] & 0x10u) != 0 ? 10u : 0u);

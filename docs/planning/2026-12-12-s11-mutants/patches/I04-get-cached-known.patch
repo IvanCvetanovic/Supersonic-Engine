@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClipInfo.cpp b/src/core/AudioClipInfo.cpp
+index bfb69a7..dae8b1a 100644
+--- a/src/core/AudioClipInfo.cpp
++++ b/src/core/AudioClipInfo.cpp
+@@ -33,7 +33,7 @@ bool Get(const std::string& path, Info& info) {
+     const auto found = cache().find(path);
+     if (found != cache().end()) {
+         info = found->second.info;
+-        return found->second.known;
++        return true;
+     }
+ 
+     Entry entry;

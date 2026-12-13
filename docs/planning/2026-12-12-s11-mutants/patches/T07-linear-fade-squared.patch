@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..f0378f7 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -43,7 +43,7 @@ float AudioMixer::Fade::valueAt(uint64_t p) const {
+         if (to >= from) return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * std::sqrt(t));
+         return static_cast<float>(static_cast<double>(to) + (static_cast<double>(from) - to) * std::sqrt(1.0 - t));
+     }
+-    return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * t);
++    return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * t * t);
+ }
+ 
+ AudioMixer::AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels)

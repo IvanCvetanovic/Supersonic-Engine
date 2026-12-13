@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..d0ef81b 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -668,7 +668,7 @@ double AudioMixer::DurationSecondsOf(VoiceId voice) const {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const Voice* v = find(voice);
+     if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;
+-    return static_cast<double>(frameCount(*v->clip)) / static_cast<double>(v->clip->sampleRate);
++    return static_cast<double>(frameCount(*v->clip));
+ }
+ 
+ void AudioMixer::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {

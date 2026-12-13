@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..4f4a484 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -281,7 +281,7 @@ void AudioLedger::Pause(AudioHandle handle, bool paused) {
+ 
+ void AudioLedger::Seek(AudioHandle handle, float seconds) {
+     Entry* entry = find(handle);
+-    if (!entry || entry->finished || std::isnan(seconds)) return;
++    if (!entry || entry->finished) return;
+     // In the clip's own seconds, clamped into the clip; the end of a one-shot is its end (Advance finishes it), and a loop's
+     // wraps at its next tick. A loop sought to the end of its clip is at the end of its LOOP, as the mixer's voice is (the two
+     // are the same frame for a loop that is the whole clip, and differ only where the clip has a tail past its loop).

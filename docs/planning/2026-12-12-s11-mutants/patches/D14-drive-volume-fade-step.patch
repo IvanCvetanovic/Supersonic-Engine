@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..3233a17 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -142,7 +142,7 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+             voice.volume = command.value;
+             // A positional voice's volume is set every frame below, from this and the distance.
+             if (voice.positional || voice.stopping) break;
+-            if (command.seconds > 0.0f) audio.FadeVoice(voice.voice, command.value, command.seconds);
++            if (false) audio.FadeVoice(voice.voice, command.value, command.seconds);
+             else audio.SetVoiceParameters(voice.voice, voice.volume, voice.pitch, voice.pan);
+             break;
+         case Kind::SetPitch:

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..8020795 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -363,7 +363,7 @@ void AudioLedger::Advance(float tickSeconds) {
+         }
+ 
+         if (e.stopping) {
+-            e.stopPos += usable;
++            e.stopPos += dt;
+             if (e.stopPos >= e.stopLength) {
+                 e.finished = true;   // a stop's last tick is the tick it finishes in
+                 continue;

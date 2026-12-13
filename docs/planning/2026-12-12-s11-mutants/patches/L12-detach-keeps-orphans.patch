@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..3022ee1 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -90,7 +90,6 @@ void AudioLedger::SetEngineAttached(bool attached) {
+         // The voices went with the engine, and there is nobody to give the queue to.
+         m_commands.clear();
+         m_engineVoices.clear();
+-        m_orphans.clear();
+     }
+ }
+ 

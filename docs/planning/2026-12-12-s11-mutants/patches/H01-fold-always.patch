@@ -1,0 +1,13 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 9b04e1d..18fe5e8 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -637,7 +637,7 @@ uint64_t Compute(const entt::registry& registry) {
+     // when it folds nothing (the contributor total and count below): a registry that never played through the ledger hashes exactly
+     // as it did before the ledger existed. The fold order stays: the random service, THIS, then the game's contributors. Nothing of
+     // the engine's half is in it (core/AudioLedger.hpp).
+-    if (const auto* ledger = registry.ctx().find<AudioLedger>(); ledger != nullptr && ledger->Active()) {
++    if (const auto* ledger = registry.ctx().find<AudioLedger>(); ledger != nullptr) {
+         Mixer folded(mix(kSeed, &kAudioLedgerDomain, sizeof(kAudioLedgerDomain)));
+         ledger->FoldInto(folded);
+         const uint64_t value = folded.Value();

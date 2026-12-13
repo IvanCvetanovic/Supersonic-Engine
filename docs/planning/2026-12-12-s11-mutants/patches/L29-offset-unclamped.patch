@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..2f9d150 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -166,7 +166,7 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+ 
+     // Where in the clip it starts: the offset in the clip's own seconds, clamped into [0, the clip's length].
+     const double offset = clampSeconds(params.startOffsetSeconds) * static_cast<double>(info.sampleRate);
+-    entry.elapsed = std::min(offset, static_cast<double>(info.frames));
++    entry.elapsed = offset;
+ 
+     // A fade in is a straight line from silence to the volume, counted from the first moment the sound is heard (after its delay).
+     const double fadeIn = clampSeconds(params.fadeInSeconds);

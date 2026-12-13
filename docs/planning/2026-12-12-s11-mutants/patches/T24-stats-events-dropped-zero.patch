@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..ec609dc 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -366,7 +366,7 @@ AudioStats AudioMixer::Stats() const {
+     stats.stolen = m_stolenCount;
+     stats.refused = m_refusedCount;
+     stats.virtualised = m_virtualisedCount;
+-    stats.eventsDropped = m_eventsDropped;
++
+     return stats;
+ }
+ 

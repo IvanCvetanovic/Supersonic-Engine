@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.cpp b/src/core/AudioClip.cpp
+index c0b2b83..3b69eae 100644
+--- a/src/core/AudioClip.cpp
++++ b/src/core/AudioClip.cpp
+@@ -340,7 +340,7 @@ bool isField(const std::string& comment, const char* wanted, std::size_t& valueA
+ } // namespace
+ 
+ bool IsUsable(uint64_t start, uint64_t end, uint64_t frames) {
+-    return end > start && end <= frames && !(start == 0 && end == frames);
++    return end >= start && end <= frames && !(start == 0 && end == frames);
+ }
+ 
+ bool FromSmpl(const uint8_t* body, std::size_t size, uint64_t frames, uint64_t& start, uint64_t& end) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..4ca3211 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -956,7 +956,7 @@ bool AudioEngine::IsVoicePaused(VoiceId voice) const {
+ }
+ 
+ bool AudioEngine::SeekVoice(VoiceId voice, double seconds) {
+-    return m_available && m_mixer->SeekSeconds(voice, seconds);
++    return m_available;
+ }
+ 
+ void AudioEngine::SetVoiceLoop(VoiceId voice, bool loop) {

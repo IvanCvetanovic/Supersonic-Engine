@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..fb9be7c 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -594,7 +594,7 @@ void AudioMixer::SetLoopPointsSeconds(VoiceId voice, double startSeconds, double
+     double end = endSeconds * rate;
+     if (!(end > 0.0) || end >= sourceEnd) end = sourceEnd;
+     // A loop that has no length (its start at or past its end) is the whole clip.
+-    if (end <= start) {
++    if (end < start) {
+         v->loopStart = 0.0;
+         v->loopEnd = sourceEnd;
+         return;

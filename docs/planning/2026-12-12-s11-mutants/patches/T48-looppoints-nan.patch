@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..c31af5d 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -583,7 +583,6 @@ void AudioMixer::SetLoop(VoiceId voice, bool loop) {
+ }
+ 
+ void AudioMixer::SetLoopPointsSeconds(VoiceId voice, double startSeconds, double endSeconds) {
+-    if (std::isnan(startSeconds) || std::isnan(endSeconds)) return;
+     std::lock_guard<std::mutex> lock(m_mutex);
+     Voice* v = find(voice);
+     if (!v || !v->clip) return;

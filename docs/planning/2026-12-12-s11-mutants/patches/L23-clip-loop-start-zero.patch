@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..46c28e0 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -152,7 +152,6 @@ AudioHandle AudioLedger::add(const std::string& path, const AudioPlayParams& par
+     entry.loopStart = 0.0;
+     entry.loopEnd = static_cast<double>(info.frames);
+     if (info.loopEnd > info.loopStart) {
+-        entry.loopStart = static_cast<double>(info.loopStart);
+         entry.loopEnd = static_cast<double>(info.loopEnd);
+     }
+     entry.pitch = std::clamp(numberOr(params.pitch, 1.0f), AudioMixer::kMinPitch, AudioMixer::kMaxPitch);

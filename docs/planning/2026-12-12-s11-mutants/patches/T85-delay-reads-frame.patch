@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..d3102e9 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -760,7 +760,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+ 
+         if (voice.delayLeft > 0) {
+             --voice.delayLeft;
+-            continue;
+         }
+         progressed = true;
+ 

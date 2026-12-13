@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..3047d59 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -39,7 +39,6 @@ AudioLedger& AudioLedger::For(entt::registry& registry) {
+     // Whether an engine hears this registry is read each time: one attached after the ledger was made is still given the commands
+     // that follow, and one detached stops being queued for.
+     auto* engine = registry.ctx().find<AudioEngine*>();
+-    if (engine && *engine) ledger->m_queue = true;
+     return *ledger;
+ }
+ 

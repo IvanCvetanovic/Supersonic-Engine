@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..39483e6 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -187,7 +187,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
+         voice.loopEnd = static_cast<double>(clip.loopEndFrame);
+     }
+     const uint64_t fadeIn = outputFramesOf(static_cast<double>(numberOr(params.fadeInSeconds, 0.0f)), m_outputSampleRate);
+-    if (fadeIn > 0 && voice.volume.to > 0.0f) {
++    if (false) {
+         voice.fade.active = true;
+         voice.fade.from = 0.0f;
+         voice.fade.to = voice.volume.to;

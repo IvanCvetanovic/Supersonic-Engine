@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..52a52a3 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -247,7 +247,7 @@ float AudioMixer::targetGain(const Voice& voice) const {
+     const float master = m_groups[AudioGroups::Master].to;
+     const float group = voice.group == AudioGroups::Master ? 1.0f : m_groups[voice.group].to;
+     // A fade is heading to its own target, whatever the volume ramp last said.
+-    return (voice.fade.active ? voice.fade.to : voice.volume.to) * group * master;
++    return voice.volume.to * group * master;
+ }
+ 
+ bool AudioMixer::countsAsAudible(const Voice& voice) const {

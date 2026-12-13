@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..d042311 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -948,7 +948,7 @@ void AudioEngine::PauseVoice(VoiceId voice) {
+ }
+ 
+ void AudioEngine::ResumeVoice(VoiceId voice) {
+-    if (m_available) m_mixer->Resume(voice);
++    if (m_available) m_mixer->Pause(voice);
+ }
+ 
+ bool AudioEngine::IsVoicePaused(VoiceId voice) const {

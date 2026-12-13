@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..35f6f41 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1337,7 +1337,7 @@ void scriptAudioSeek(void* opaque, unsigned int handle, float seconds) {
+ 
+ int scriptAudioIsPlaying(void* opaque, unsigned int handle) {
+     const AudioLedger* ledger = audioLedgerOf(opaque);
+-    return ledger && ledger->IsPlaying(handle) ? 1 : 0;
++    return ledger->IsPlaying(handle) ? 1 : 0;
+ }
+ 
+ int scriptAudioWasFinished(void* opaque, unsigned int handle) {

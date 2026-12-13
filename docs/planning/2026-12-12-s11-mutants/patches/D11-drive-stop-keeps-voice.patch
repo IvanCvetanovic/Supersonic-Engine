@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..be79df7 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -135,7 +135,6 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
+                 voice.stopping = true;
+             } else {
+                 audio.Stop(voice.voice);
+-                voices.erase(found);
+             }
+             break;
+         case Kind::SetVolume:

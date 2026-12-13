@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..51ebf84 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -465,7 +465,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+     }
+ 
+     // What the simulation asked of audio through the ledger, as engine calls (a no-op for a registry with no ledger).
+-    driveLedger(registry, audio, listener);
++
+ 
+     // AFTER the component pass, and this is the engine's only per-frame audio
+     // housekeeping, so it is the only place a fire-and-forget voice can be

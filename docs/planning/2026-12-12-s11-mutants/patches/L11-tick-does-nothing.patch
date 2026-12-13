@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioLedger.cpp b/src/core/AudioLedger.cpp
+index 12f6115..4e5f59e 100644
+--- a/src/core/AudioLedger.cpp
++++ b/src/core/AudioLedger.cpp
+@@ -76,7 +76,8 @@ void AudioLedger::Reset(entt::registry& registry) {
+ }
+ 
+ void AudioLedger::Tick(entt::registry& registry, float tickSeconds) {
+-    if (AudioLedger* ledger = registry.ctx().find<AudioLedger>()) ledger->Advance(tickSeconds);
++    (void)registry;
++    (void)tickSeconds;
+ }
+ 
+ void AudioLedger::Warm(const std::string& path) {

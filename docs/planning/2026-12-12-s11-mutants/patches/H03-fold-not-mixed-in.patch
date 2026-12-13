@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 9b04e1d..d0afa8e 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -641,7 +641,6 @@ uint64_t Compute(const entt::registry& registry) {
+         Mixer folded(mix(kSeed, &kAudioLedgerDomain, sizeof(kAudioLedgerDomain)));
+         ledger->FoldInto(folded);
+         const uint64_t value = folded.Value();
+-        hash = mix(hash, &value, sizeof(value));
+     }
+ 
+     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the

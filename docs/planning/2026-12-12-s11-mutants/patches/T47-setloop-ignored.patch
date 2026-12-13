@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..4e66699 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -577,7 +577,7 @@ void AudioMixer::SetLoop(VoiceId voice, bool loop) {
+     Voice* v = find(voice);
+     // A voice that has finished is not brought back by a flag.
+     if (!v || v->finished) return;
+-    v->loop = loop;
++    (void)loop;
+     // The ranking depends on what a voice is: a loop is demoted where a one-shot is taken from.
+     rebalance();
+ }

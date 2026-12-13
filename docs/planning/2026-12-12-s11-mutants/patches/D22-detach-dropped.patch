@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index 983ce68..e35a8f6 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -189,7 +189,7 @@ void AudioSystem::Attach(entt::registry& registry, AudioEngine& audio) {
+ void AudioSystem::Detach(entt::registry& registry) {
+     registry.on_destroy<AudioSourceComponent>().disconnect<&onAudioSourceDestroyed>();
+     // The ledger's voices went with the engine's, and its queue has nobody to go to.
+-    if (auto* ledger = registry.ctx().find<AudioLedger>()) ledger->SetEngineAttached(false);
++
+     registry.ctx().erase<AudioEngine*>();
+ }
+ 

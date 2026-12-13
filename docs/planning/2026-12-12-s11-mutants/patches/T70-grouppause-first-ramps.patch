@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..8f33e45 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -679,8 +679,7 @@ void AudioMixer::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
+     const float target = paused ? 0.0f : 1.0f;
+     if (m_groupPause[group].to == target) return;   // see Pause: a repeated call is not a restart
+     // Before the first frame has been rendered there is nothing to be continuous with.
+-    if (m_framesRendered == 0) m_groupPause[group].setNow(target);
+-    else m_groupPause[group].retarget(target, rampFramesOf(seconds, m_outputSampleRate));
++    m_groupPause[group].retarget(target, rampFramesOf(seconds, m_outputSampleRate));
+ }
+ 
+ bool AudioMixer::IsGroupPaused(uint8_t group) const {

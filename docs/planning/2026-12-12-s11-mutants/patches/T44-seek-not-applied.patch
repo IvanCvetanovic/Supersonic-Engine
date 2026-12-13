@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..121d2be 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -568,7 +568,6 @@ bool AudioMixer::SeekSeconds(VoiceId voice, double seconds) {
+         // A loop sought past the end of its clip is at the end of its loop, and wraps at its next frame.
+         target = v->loopEnd;
+     }
+-    v->cursor = target;
+     return true;
+ }
+ 

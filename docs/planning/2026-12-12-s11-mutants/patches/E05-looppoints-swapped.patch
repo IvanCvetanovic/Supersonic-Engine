@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioEngine.cpp b/src/core/AudioEngine.cpp
+index 41da96f..ecfbfc1 100644
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -968,7 +968,7 @@ void AudioEngine::SetVoiceLoop(VoiceId voice, bool loop) {
+ }
+ 
+ void AudioEngine::SetVoiceLoopPoints(VoiceId voice, double startSeconds, double endSeconds) {
+-    if (m_available) m_mixer->SetLoopPointsSeconds(voice, startSeconds, endSeconds);
++    if (m_available) m_mixer->SetLoopPointsSeconds(voice, endSeconds, startSeconds);
+ }
+ 
+ void AudioEngine::FadeVoice(VoiceId voice, float volume, float seconds, FadeShape shape) {

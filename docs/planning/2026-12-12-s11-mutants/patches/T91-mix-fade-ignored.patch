@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..3fa58fd 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -779,7 +779,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+         }
+ 
+         if (!silent) {
+-            const float volume = voice.fade.active ? voice.fade.valueAt(voice.fade.pos) : voice.volume.now();
++            const float volume = voice.volume.now();
+             const float left = voice.left.now();
+             const float right = voice.right.now();
+             // Times the cap's own ramp, which is exactly 1.0f for a voice the cap has never touched.

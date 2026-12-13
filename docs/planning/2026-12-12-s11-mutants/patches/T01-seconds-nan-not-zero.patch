@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index a8664ee..b1a96f6 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -22,7 +22,7 @@ float rightSideOf(float pan) { return std::sqrt(0.5f * (1.0f + pan)); }
+ // A time in seconds as a count of OUTPUT frames: round(seconds * rate). A NaN, a negative and a zero are no frames. A
+ // year of audio is the most it will hold, which keeps the arithmetic below it far from overflow.
+ uint64_t outputFramesOf(double seconds, uint32_t rate) {
+-    if (!(seconds > 0.0)) return 0;
++    if (seconds < 0.0) return 0;
+     const double frames = std::round(seconds * static_cast<double>(rate));
+     return frames > 1.5e12 ? static_cast<uint64_t>(1.5e12) : static_cast<uint64_t>(frames);
+ }

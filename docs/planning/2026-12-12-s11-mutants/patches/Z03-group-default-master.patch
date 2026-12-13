@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 68d45d6..1b0d85d 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1290,7 +1290,7 @@ bool audioPathOf(const char* path, std::string& out) {
+ 
+ // A group number from a script: one of the sixteen, or Sfx, as the ledger itself reads a group it was handed that is none.
+ uint8_t audioGroupOf(int group) {
+-    return group >= 0 && group < static_cast<int>(AudioGroups::kSlots) ? static_cast<uint8_t>(group) : AudioGroups::Sfx;
++    return group >= 0 && group < static_cast<int>(AudioGroups::kSlots) ? static_cast<uint8_t>(group) : AudioGroups::Master;
+ }
+ 
+ unsigned int scriptAudioPlay(void* opaque, const char* path, float volume, float pitch, int loop, int group) {

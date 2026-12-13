@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioClip.hpp b/src/core/AudioClip.hpp
+index 005ee1f..b507b4d 100644
+--- a/src/core/AudioClip.hpp
++++ b/src/core/AudioClip.hpp
+@@ -58,7 +58,7 @@ struct AudioClip {
+ 
+     // Whether loopStartFrame and loopEndFrame name a loop inside the clip: a start before the end and an end no later
+     // than the last frame.
+-    bool hasLoopPoints() const { return loopEndFrame > loopStartFrame && loopEndFrame <= frames(); }
++    bool hasLoopPoints() const { return loopEndFrame > loopStartFrame; }
+ 
+     float durationSeconds() const {
+         if (!valid() || bitsPerSample == 0) return 0.0f;
