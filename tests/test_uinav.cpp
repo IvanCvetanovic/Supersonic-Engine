@@ -1271,10 +1271,10 @@ static void testThePadsDpadAndFaceButtonsPublishToo() {
                           {Pad::DpadRight, &UINavInput::right, "right"}, {Pad::A, &UINavInput::accept, "accept"}, {Pad::B, &UINavInput::cancel, "cancel"}};
     for (const Case& c : cases) {
         RawInputState rest{};
-        rest.padConnected = true;
+        rest.pads[0].connected = true;
         Input::Update(rest);
         RawInputState state = rest;
-        state.padButtons[c.button] = true;
+        state.pads[0].buttons[c.button] = true;
         Input::Update(state);
         UIInput::PublishNavigationInput(registry, true);
         CHECK_MSG(published(registry).*(c.field), std::string("the pad's button publishes ") + c.what);

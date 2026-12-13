@@ -4276,6 +4276,7 @@ static void testRuntimeAudioStateIsNotSerialised() {
         CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad, "and a loaded source starts with none of it");
     }
     CHECK_EQ(seen, 1);
+}
 
 // S14: the settings menu a person looks at on the laptops (docs/planning/2026-12-13-s14-local-handoff.md) is a scene file nothing else reads, so this is what keeps it from rotting:
 // it loads, it holds each widget by the NAME the sample plugin's SettingsMenuScript finds it by (a renamed Tag would leave the script finding nothing and the menu still drawing), a radio group
@@ -4415,9 +4416,6 @@ static void runTests() {
     testOldSceneWithoutNewKeysLoadsWithDefaults();
     testAHandEditedAudioBlockLoadsClampedOrDefaulted();
     testRuntimeAudioStateIsNotSerialised();
-}
-
-TEST_MAIN("test_serialize", 1003)
     // S13.
     testAWorldSpaceLabelSurvivesASaveAndALoad();
     testAFontNameIsSavedOnlyWhenNamed();
@@ -4429,4 +4427,4 @@ TEST_MAIN("test_serialize", 1003)
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1088)
+TEST_MAIN("test_serialize", 1147)

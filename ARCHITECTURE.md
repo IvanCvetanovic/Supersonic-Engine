@@ -1294,7 +1294,7 @@ than the include guard; it is held against a dozen spellings of the mistake, so 
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (a provisional number, S11's, taken on wave 2's audio lane and renumbered by the integrator) is the audio block, after the character block, below in section 11; the minors that are planned after them, by owning card, are
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11; the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
@@ -5112,7 +5112,7 @@ installs each listed widget's VALUE (a slider's exact bits, neither clamped nor 
 while a recording plays changes neither the value a script reads nor the number of ticks on which it hears a change. Nothing here is in `StateHash` (no UI component is); a script's
 own state is, so a script that copies a slider's value into itself is hashed, and the replay agrees because it was handed the recorded value. Hover, a text field's text, a submit and
 the focus are NOT recorded: a script that puts them into its own state still diverges on replay (the card's risk, documented and not fixed). `UI_VALUE_CHANGED` (`EventQueue::kUiValueChanged`,
-kind 3, provisional) is emitted from the tick, inside the layers step and before the layers' `FixedUpdate`, for every widget whose change the tick owns (`UIInput::EmitValueChangedEvents`, in the canonical order toggles by key then sliders by key and not the order the registry's pools happen to hold them,
+kind 3) is emitted from the tick, inside the layers step and before the layers' `FixedUpdate`, for every widget whose change the tick owns (`UIInput::EmitValueChangedEvents`, in the canonical order toggles by key then sliders by key and not the order the registry's pools happen to hold them,
 so that when a tick has more than `EventQueue::kMaxPerTick` of them the ones kept are a function of the state; source the stable id, `value[0]` the new value, `value[1]` 0 for a toggle and 1 for a slider), delivered the tick AFTER like every event, so it is in the pending state a checkpoint
 hashes; the edge comes from the file in a replay, so a replay emits what the recording did.
 
@@ -5138,7 +5138,7 @@ inside its clip, following a button's corner radius and square round the rest; a
 
 #### 10j. Script access to all of it (S14)
 
-`ctx->widgets` (`SupersonicScriptWidgets`, ABI 14.11, PROVISIONAL: the final minor is the owner's at the merge) is a NEW pointer-only block appended to the context, not more slots in `ui`: a
+`ctx->widgets` (`SupersonicScriptWidgets`, ABI 14.11, the minor the Wave 2 merge kept for the UI lane) is a NEW pointer-only block appended to the context, not more slots in `ui`: a
 context member is only ever appended and a block extended by whoever owns its minor, and three lanes were appending in one wave. It has `isChecked` and `setChecked`, `getValue` and `setValue`,
 `wasChanged` (the tick's edge, which a script's own write never makes), `setEnabled`, `setFocus` (a token that names nothing, or an element that cannot be focused, changes nothing; 0 clears it; it
 works whether or not navigation is on and does not show the ring: focus is live state that is not recorded, so there is no `hasFocus`), `setNavigation`, `uiScale` and `setUiScale` (the player's
@@ -5516,7 +5516,7 @@ on the first command and never at start-up, and answers from the tick clock and 
 latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a
 device that stalls. By design: nothing may be lip-synced to the ledger, and nothing in a tick may be read from the mixer.
 
-**The script block (ABI 14.9, a provisional number).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:
+**The script block (ABI 14.9).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:
 `play`, `playAt`, `stop`, `setVolume`, `setPitch`, `pause`, `seek`, `isPlaying`, `wasFinished` and `setGroupVolume`, with the block's `opaque` the registry. It adds to the ledger's own rules only the
 translation of plain types (`ScriptEngine.cpp`, "The audio block"): a string is copied on entry and refused when null, empty or over 4096 bytes, a group that is none of the sixteen plays in Sfx, a
 position that is not finite is refused, a block with no world behind it is inert, and the calls that name a handle (and both reads) use the ledger the registry has and never make one - only `play`,

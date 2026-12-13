@@ -20,7 +20,7 @@ Each stage's list was run against that stage's tree, found survivors, and the su
 | Stage 2: toggle, slider, skin | 161 | 156 | 0 | 5 |
 | Stage 3: a widget's value in the tick, the recording and the event | 87 | 85 | 0 | 2 |
 | Stage 4: focus navigation | 193 | 183 | 0 | 10 |
-| Stage 5 and 6: the script widgets block (14.11, provisional) | 59 | 58 | 1 | 0 |
+| Stage 5 and 6: the script widgets block (14.11) | 59 | 58 | 1 | 0 |
 | **All** | **559** | **540** | **1** | **18** |
 
 ## The 18 that are alive, and why each is equivalent
@@ -578,7 +578,7 @@ The pure state machine of UICanvas (`NavigateFocus`, `FirstFocusable`, `UpdateNa
 | `s4-rs-stop-not-reset` | Stop leaves a focus that names something else | test_uinav |
 | `s4-rs-app-capture-false` | the application never holds the game's input for the navigation | test_simdriver |
 
-## Stage 5 and 6: the script widgets block (14.11, provisional) (59 mutants)
+## Stage 5 and 6: the script widgets block (14.11) (59 mutants)
 
 The eleven calls of `SupersonicScriptWidgets` in ScriptEngine.cpp, the six elements `ui->setVisible` learned to reach, the block's wiring in `MakeBlocks` and in the pass's context, the two constants of the header, and the sample plugin's `SettingsMenuScript`. Suites: test_scriptabi, test_scripts, test_uiinput, test_events.
 

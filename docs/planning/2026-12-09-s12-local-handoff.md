@@ -59,7 +59,7 @@ scan (`platform/Gamepads.cpp`) by reading alone until step 4.
   buttons held. `Input::PadAxisValue(slot, axis)` is the new frame-level query behind it (what a binding on that slot reads).
 * `tests/inputmap_panel_host.cpp` runs the editor with the panel open on a real window for `--screenshot-ui` (`SUPERSONIC_INPUTMAP_HOST_FILE`, `SUPERSONIC_INPUTMAP_HOST_LISTEN=1`).
 
-### Stage E: rumble, the phone's vibrate and script ABI 14.10 (the number is PROVISIONAL)
+### Stage E: rumble, the phone's vibrate and script ABI 14.10 (the number stood at the Wave 2 merge)
 
 * `Input::Rumble(slot, low, high, seconds)`, `StopRumble(slot = -1)` and `Vibrate(seconds, strength)` **return nothing** (a tick cannot learn whether a motor exists or ran); a request for an empty slot, a pad with no motor,
   NaN, no length or no strength is dropped, and so is every request made while a recorded tick is replayed or live devices are ignored (`--hidden`). A request is held to 0..1 and to ten seconds, its countdown runs only
@@ -67,7 +67,7 @@ scan (`platform/Gamepads.cpp`) by reading alone until step 4.
 * `Gamepads::SetMotors(slot, low, high)` and `Gamepads::Vibrate(seconds, strength)` are the two functions a backend defines. **Desktop Linux and macOS do nothing. Windows (`platform/GamepadsWin32.cpp`) rumbles through
   XInput the one pad it can tell apart: exactly one GLFW joystick whose GUID says XInput and exactly one XInput user index answering; two XInput pads get none (the card's default; GLFW does not say which index is which).
   Android: a pad's stronger motor through `SupersonicActivity.vibrateDevice`, and the phone's own vibrator; iOS: a pad's two motors through CoreHaptics (the phone's vibrate is a no-op there).** All three are WRITTEN AND NOT BUILT.
-* **Script ABI 14.10.** `SupersonicScriptInput` grows from 8 to 11 pointers (`padConnected`, `rumble`, `vibrate`), `SUPERSONIC_SCRIPT_API_MINOR` 8 to 10. **The number is provisional**: the plan's table gives the input
+* **Script ABI 14.10.** `SupersonicScriptInput` grows from 8 to 11 pointers (`padConnected`, `rumble`, `vibrate`), `SUPERSONIC_SCRIPT_API_MINOR` 8 to 10. **The number stood at the Wave 2 merge** (written provisional): the plan's table gives the input
   appends 14.11 beside S13 and S14, and 14.9 and 14.10 belong to S6 and S10/S11, which this branch does not have; the merge renumbers it (`test_scriptabi` has a placeholder 14.9 row that repeats 14.8). The sample plugin
   gains `PadPresenceScript` and so registers **18 scripts** (the load line reads `with 18 script(s)`, it read 17).
 * `AndroidManifest.xml` of the scaffolding gains `<uses-permission android:name="android.permission.VIBRATE" />`; a game's own manifest must carry it, and its activity must be (or extend) `SupersonicActivity`.

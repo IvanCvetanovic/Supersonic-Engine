@@ -267,7 +267,7 @@ static void testApiVersionIsPinned() {
     // history.
     CHECK_EQ(sizeof(SupersonicScriptInput), 11 * sizeof(void*));   // 8 through 14.9; 14.10 appended padConnected, rumble and vibrate
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
-    // The widgets block (14.11, provisional): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
+    // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
     CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
@@ -2045,7 +2045,7 @@ static void runTests() {
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 280)
+TEST_MAIN("test_scripts", 308)
 #else
 TEST_MAIN("test_scripts", 217)
 #endif

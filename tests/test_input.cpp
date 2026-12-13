@@ -635,8 +635,8 @@ static void testTakingTheKeyboardIsAnEdgeLikeAnyOther() {
 
 static RawInputState padWith(std::initializer_list<int> buttons) {
     RawInputState state{};
-    state.padConnected = true;
-    for (const int button : buttons) state.padButtons[button] = true;
+    state.pads[0].connected = true;
+    for (const int button : buttons) state.pads[0].buttons[button] = true;
     return state;
 }
 
@@ -764,8 +764,8 @@ static void testNavigationCaptureHoldsBackTheKeyboardOfAnAxisAndNotTheStick() {
     CHECK_MSG(Input::IsDown("UIUp"), "the arrow key that is the look axis is the navigation's up while the ring shows");
 
     RawInputState stick{};
-    stick.padConnected = true;
-    stick.padAxes[Pad::LeftX] = 1.0f;
+    stick.pads[0].connected = true;
+    stick.pads[0].axes[Pad::LeftX] = 1.0f;
     frame(stick);
     CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
 
@@ -2219,6 +2219,7 @@ static void testABindingNamesTheSlotItWasGivenAndNothingElse() {
     state.pads[1].connected = false;
     frame(state);
     CHECK_NEAR(Input::GetAxis("Steer"), 0.0f);
+}
 
 // --- A widget's value is part of the tick (S14, stage 3) ---------------------
 
@@ -2344,4 +2345,4 @@ static void runTests() {
     testAWidgetValueIsPartOfWhatTwoTicksAreCompared();
 }
 
-TEST_MAIN("test_input", 374)
+TEST_MAIN("test_input", 445)

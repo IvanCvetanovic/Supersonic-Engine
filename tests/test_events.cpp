@@ -270,7 +270,7 @@ static void testTheRecordIsRawIdsAndTheNameIdIsFnv1a() {
     CHECK_EQ(SUPERSONIC_EVENT_USER, 0);
     CHECK_EQ(SUPERSONIC_EVENT_ENTITY_DESTROYED, 1);
     CHECK_EQ(SUPERSONIC_EVENT_SCENE_LOADED, 2);
-    CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);   // S14 (script ABI 14.11, provisional): a toggle or a slider changed
+    CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);   // S14 (script ABI 14.11): a toggle or a slider changed
     CHECK_EQ(static_cast<uint32_t>(EventQueue::kUser), 0u);
     CHECK_EQ(static_cast<uint32_t>(EventQueue::kEntityDestroyed), 1u);
     CHECK_EQ(static_cast<uint32_t>(EventQueue::kSceneLoaded), 2u);

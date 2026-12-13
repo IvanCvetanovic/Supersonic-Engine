@@ -10,7 +10,7 @@ versions; report on a branch, not `main`.
 The work is [card S11](2026-11-27-plan/cards/S11.md) of the [detailed plan](2026-11-27-detailed-plan.md), Wave 2, lane A, on `wave2/a` (base `0c09aac`; S10 first, then S11 on its tip `7afa92a`): the voice transport in
 `AudioMixer` for every platform (pause, resume, seek, a live loop flag, loop points, sample-accurate fades, a scheduled start, position and duration, `Finished`/`Looped`/`FadeDone` events, group pause, a group's gain over a time);
 the engine's calls for them and `SetSimulationPaused`; the **audio ledger** (`AudioLedger`, `AudioClipInfo`): handles from a counter and `isPlaying`/`wasFinished` answered from the tick clock, never the device, folded into
-`StateHash::Compute` only once it is used; the **script audio block** (`SupersonicScriptAudio`, `ctx->audio`, ABI **14.9, a provisional number**) and the sample plugin's `AudioDemoScript`; the positional one-shot that makes no
+`StateHash::Compute` only once it is used; the **script audio block** (`SupersonicScriptAudio`, `ctx->audio`, ABI **14.9**) and the sample plugin's `AudioDemoScript`; the positional one-shot that makes no
 entity; and formats: FLAC through `dr_flac`, 24-bit WAV, and the loop a WAV's `smpl` chunk or an Ogg's `LOOPSTART`/`LOOPLENGTH` tags carry. **Not built, on purpose: card step 8 (Windows MP3 through `dr_mp3`; it waits for the
 measurement in step 4 below) and card step 9 (streaming and preload; nothing of it exists, and no `stream` field was added).** The commits are in the tracker row of [2026-11-27-plan-tracker.md](2026-11-27-plan-tracker.md).
 This is a dated snapshot: append your results to the Outcome at the foot, on a branch (`local-verification-s11`), and do not edit the sections above it.
@@ -32,7 +32,7 @@ and of `readWholeFile`'s UTF-8 path; **`test_audio` and `test_audiotransport` pr
 - **What the editor does differently:** with the simulation stopped (Edit, or Pause) the groups Sfx, Voice, Ambient and every group a game defines are PAUSED (fade to silence over 20 ms, freeze); Master, Music and Ui
   carry on. A packaged game is always in Play and is never paused by this. That call is made by `SupersonicApp` each frame and no suite can run it: step 5.
 - **What a script gets:** `ctx->audio`, eleven calls answered from the simulation's own tick clock, so a script may branch on `wasFinished` and a recording of it replays on a machine with no sound card. **The number
-  14.9 is provisional**: the other two Wave 2 lanes took 14.10 and 14.11 on their branches and the integrator renumbers. A plugin must be rebuilt against the header (the context is 160 bytes on a 64-bit build, was 152).
+  14.9 stands**: the other two Wave 2 lanes took 14.10 and 14.11 on their branches and the Wave 2 merge kept all three. A plugin must be rebuilt against the header (the context is 160 bytes on a 64-bit build, was 152).
 - **What changed in a hash:** nothing, until a script plays a sound (the ledger folds into the state hash only once a `play`, `playAt` or `setGroupVolume` has been made, and no pinned scene does). Neither live game
   calls the block.
 - **A defect the closing mutation pass found in the card's own code, fixed:** a voice the player had PAUSED and that the voice cap then took the place of was let out of its pause by the take and heard at full level for

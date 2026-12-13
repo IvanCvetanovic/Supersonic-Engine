@@ -3223,4 +3223,4 @@ static void runTests() {
 }
 
 // The floor is the count: it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1655)
+TEST_MAIN("test_replay", 1717)

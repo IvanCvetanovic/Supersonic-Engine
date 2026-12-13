@@ -971,7 +971,11 @@ static void testAnAppliedMapDrivesTheAxesLikeTheBindCallsDo() {
 static void testThePackagerCopiesTheInputFolder() {
     const std::string packager = readFile("src/editor/GamePackager.cpp");
     CHECK_MSG(!packager.empty(), "src/editor/GamePackager.cpp is read from the repository root");
-    CHECK_MSG(packager.find("\"branding\", \"input\" }") != std::string::npos,
+    // The list's tail is read as a whole, not as one fixed string: another card's folder (fonts, S13) is appended after this one's.
+    const size_t listStart = packager.find("\"prefabs\", \"branding\"");
+    const size_t listEnd = listStart == std::string::npos ? std::string::npos : packager.find('}', listStart);
+    CHECK_MSG(listStart != std::string::npos && listEnd != std::string::npos, "the packager's list of asset folders is found");
+    CHECK_MSG(listEnd != std::string::npos && packager.substr(listStart, listEnd - listStart).find("\"input\"") != std::string::npos,
               "the packager's list of asset folders names input, where a manifest's InputMap lives");
 }
 
@@ -3027,4 +3031,4 @@ static void runTests() {
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 1891)
+TEST_MAIN("test_inputmap", 1893)
