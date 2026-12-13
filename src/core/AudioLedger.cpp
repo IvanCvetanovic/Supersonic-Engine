@@ -66,7 +66,7 @@ void AudioLedger::Reset(entt::registry& registry) {
     if (auto* slot = registry.ctx().find<AudioEngine*>()) engine = *slot;
     for (const auto& [handle, voice] : ledger->m_engineVoices) {
         (void)handle;
-        if (engine) engine->Stop(voice.voice);
+        if (engine) static_cast<AudioVoiceControl*>(engine)->Stop(voice.voice);
         else ledger->m_orphans.push_back(voice.voice);
     }
     ledger->m_engineVoices.clear();
@@ -98,21 +98,23 @@ void AudioLedger::Reset(entt::registry& registry) {
 
 void AudioLedger::HoldGroup(AudioEngine& engine, uint8_t group, float applied) {
     if (group >= AudioGroups::kSlots) return;
+    AudioVoiceControl& control = engine;   // through the interface: no symbol of AudioEngine.cpp (see AudioVoiceControl)
     GroupHold& hold = m_groupHold[group];
     if (!hold.held) {
         hold.held = true;
-        hold.before = engine.GetGroupGain(group);
+        hold.before = control.GetGroupGain(group);
     }
     hold.applied = applied;
 }
 
 void AudioLedger::GiveBackGroup(AudioEngine& engine, uint8_t group) {
     if (group >= AudioGroups::kSlots) return;
+    AudioVoiceControl& control = engine;   // through the interface: no symbol of AudioEngine.cpp (see AudioVoiceControl)
     GroupHold& hold = m_groupHold[group];
     if (!hold.held) return;
     hold.held = false;
     // Only what the ledger itself set is the ledger's to give back: a game that moved the group since is not undone.
-    if (engine.GetGroupGain(group) == hold.applied) engine.SetGroupGain(group, hold.before, 0.0f);
+    if (control.GetGroupGain(group) == hold.applied) control.SetGroupGain(group, hold.before, 0.0f);
 }
 
 void AudioLedger::Tick(entt::registry& registry, float tickSeconds) {

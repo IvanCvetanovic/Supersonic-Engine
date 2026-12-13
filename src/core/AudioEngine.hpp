@@ -46,7 +46,20 @@ struct AudioEngineOptions {
 // to a documented no-op where there is none, so the rest of the engine does not
 // need platform branches. It owns the AudioMixer that sums the voices, and with
 // AudioEngineOptions::headless it is that mixer and nothing else.
-class AudioEngine {
+// The three calls AudioLedger makes on an engine, as an interface. They are virtual for the LINK and not for polymorphism: the ledger is
+// reached from the state hash, so it is linked into every program, SupersonicHeadless and the headless suites included, and a call that
+// named an AudioEngine member would pull AudioEngine.cpp's object into them with the device backend inside it (ALSA's snd_pcm_* on Linux).
+// Those programs must not need libasound (tools/verify-headless-link.sh holds it), and a call made through this class names no symbol of
+// that file. An engine that is attached to a registry is the only thing that ever sits behind one.
+class AudioVoiceControl {
+public:
+    virtual ~AudioVoiceControl() = default;
+    virtual void Stop(uint32_t voice) = 0;
+    virtual float GetGroupGain(uint8_t group) const = 0;
+    virtual void SetGroupGain(uint8_t group, float gain, float seconds) = 0;
+};
+
+class AudioEngine : public AudioVoiceControl {
 public:
     // Opaque handle to a playing voice.
     using VoiceId = uint32_t;
@@ -161,9 +174,9 @@ public:
     // Linear, clamped to [0, 1]. A NaN and a slot that does not exist change nothing.
     void SetGroupGain(uint8_t group, float gain);
     // The gain a group was set to (not the point a ramp has reached): 1.0 until set, 0 for a slot that does not exist.
-    float GetGroupGain(uint8_t group) const;
+    float GetGroupGain(uint8_t group) const override;
 
-    void Stop(VoiceId voice);
+    void Stop(VoiceId voice) override;
 
     // Frees every voice that has finished playing by itself. Returns how many.
     //
@@ -225,7 +238,7 @@ public:
     // Whether the group is paused NOW, whether by SetGroupPaused or by following the simulation (below).
     bool IsGroupPaused(uint8_t group) const;
     // A group's gain over a time: SetGroupGain's ramp, `seconds` long instead of 128 frames (zero, negative and NaN are the usual 128).
-    void SetGroupGain(uint8_t group, float gain, float seconds);
+    void SetGroupGain(uint8_t group, float gain, float seconds) override;
 
     // THE SIMULATION'S PAUSE. The app calls this every frame with whether the simulation is stopped (the editor's Pause or Edit; a packaged
     // game is always playing). Every group that FOLLOWS the simulation is paused while it is, on top of whatever SetGroupPaused asked
