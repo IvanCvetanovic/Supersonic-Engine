@@ -5178,7 +5178,7 @@ on the first command and never at start-up, and answers from the tick clock and 
   on Linux would diverge on Windows at the first checkpoint after the play. On Windows the voice of an MP3 therefore ends a decoder delay (or the length of an
   Info frame) away from the tick the ledger finishes it in: the two clocks, by design, until Windows also decodes with dr_mp3 (card step 8, not landed).
   `AudioEngine::LoadClip` tells the service the length it decoded only where it is what would be measured (`AudioClip::LoadMatchesLoadForLength`). A file that
-  cannot be decoded is defined as ZERO frames, and the failure is cached: the entry is finished in the tick it starts,
+  cannot be decoded is defined as ZERO frames, and the failure is cached (and said, once per name, in a warning that names the file and why): the entry is finished in the tick it starts,
   a handle was still minted, and the answer is the same on every run of a machine whose file is as it was (`Forget` makes the next ask look at the file again).
   `AudioLedger::Warm(path)` pays for a first decode at a scene load and not in a tick; it cannot change an answer.
 - THE HASH. `StateHash::Compute` folds the ledger in a guarded block of its own, after the random service and before the registered contributors, only while
@@ -5198,7 +5198,8 @@ on the first command and never at start-up, and answers from the tick clock and 
   and so on), a positional voice's gain and pan are `ComputeSpatial` with the defaults of an `AudioSourceComponent` each frame (its volume changes are
   ramped sets and its fade-in is not heard as a fade, so the distance can move it), and a voice the device finished is forgotten. A play the engine refuses
   (no device, no file, the voice cap) is still a sound the ledger says is playing. The queue is bounded (8192 commands, the rest counted and dropped from the
-  engine's half only), and 256 live entries is the ledger's cap (one warning; `Play` then returns 0 until some end).
+  engine's half only, with one warning per session), the length service says once when it holds more than 4096 names (it keeps one for every path asked,
+  and never lets a name go but by `Forget`), and 256 live entries is the ledger's cap (one warning; `Play` then returns 0 until some end).
 
 **THE TWO CLOCKS.** The ledger is the truth for the simulation and the mixer is the truth for the ear. They agree to within a device buffer plus a decoder's
 latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a

@@ -93,6 +93,7 @@ void AudioLedger::Reset(entt::registry& registry) {
     ledger->m_entries.clear();
     ledger->m_next = 1;
     ledger->m_warnedFull = false;
+    ledger->m_warnedQueueFull = false;
 }
 
 void AudioLedger::HoldGroup(AudioEngine& engine, uint8_t group, float applied) {
@@ -150,6 +151,12 @@ void AudioLedger::queue(Command&& command) {
     if (!m_queue) return;
     if (m_commands.size() >= kMaxQueuedCommands) {
         ++m_droppedCommands;
+        if (!m_warnedQueueFull) {
+            m_warnedQueueFull = true;
+            SUPERSONIC_LOG_WARN("AudioLedger") << "The queue of commands for the engine holds " << kMaxQueuedCommands
+                                               << " and is full (no AudioSystem::Update has drained it): further commands are dropped from the engine's half, so what is heard falls behind what the ledger says is playing. The ledger itself still has them."
+                                               << std::endl;
+        }
         return;
     }
     m_commands.push_back(std::move(command));

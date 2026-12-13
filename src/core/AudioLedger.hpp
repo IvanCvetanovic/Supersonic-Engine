@@ -215,6 +215,7 @@ private:
     float m_groupTarget[AudioGroups::kSlots];
     float m_groupFade[AudioGroups::kSlots];
     bool m_warnedFull{false};
+    bool m_warnedQueueFull{false};
 
     // The engine's half.
     bool m_queue{false};

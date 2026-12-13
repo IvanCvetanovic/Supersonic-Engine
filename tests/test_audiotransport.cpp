@@ -4695,6 +4695,63 @@ void testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt() {
     fs::remove(file, ignored);
 }
 
+size_t warningsWith(const char* category, const std::string& needle) {
+    size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == category && entry.message.find(needle) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+void testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce() {
+    // Review findings 3 and 7. A decode that failed is cached as zero frames (so that the answer is one thing for the run), a full command queue drops
+    // commands from the engine's half, and the length service keeps a name for every path a script ever plays: each was bounded and none said so, so a
+    // sound that "played nothing" was a mystery. Each now says so ONCE, and changes no answer.
+    AudioClipInfo::Clear();
+    Log::Clear();
+    AudioClipInfo::Info info;
+    CHECK(!AudioClipInfo::Get("generated:not-a-file.wav", info));
+    CHECK(!AudioClipInfo::Get("generated:not-a-file.wav", info));
+    CHECK_EQ(warningsWith("AudioClipInfo", "generated:not-a-file.wav"), size_t{1});   // once, though it was asked twice
+    CHECK(!AudioClipInfo::Get("generated:another.wav", info));
+    CHECK_EQ(warningsWith("AudioClipInfo", "generated:another.wav"), size_t{1});
+    AudioClipInfo::Forget("generated:not-a-file.wav");
+    CHECK(!AudioClipInfo::Get("generated:not-a-file.wav", info));
+    CHECK_MSG(warningsWith("AudioClipInfo", "generated:not-a-file.wav") == 2u, "a name that is forgotten and fails again is said again: it is a new failure");
+
+    // A name that is told is not a failure, and says nothing.
+    Log::Clear();
+    AudioClipInfo::Remember("generated:fine", AudioClipInfo::Info{10, 48000, 1});
+    CHECK(AudioClipInfo::Get("generated:fine", info));
+    CHECK_EQ(warningsWith("AudioClipInfo", "generated:fine"), size_t{0});
+
+    // The cache holds a name for every path asked: past 4096 it says so, once, and goes on answering.
+    AudioClipInfo::Clear();
+    Log::Clear();
+    for (int i = 0; i < 4200; ++i) AudioClipInfo::Remember("generated:n" + std::to_string(i), AudioClipInfo::Info{10, 48000, 1});
+    CHECK_EQ(warningsWith("AudioClipInfo", "names"), size_t{1});
+    CHECK(AudioClipInfo::Get("generated:n4199", info) && info.frames == 10u);
+    AudioClipInfo::Clear();
+
+    // A full queue says so once per session (a reset starts it again), and drops what it said.
+    {
+        rememberClip("generated:queue", 4000);
+        LedgerWorld w;
+        w.ledger().SetEngineAttached(true);
+        Log::Clear();
+        for (size_t i = 0; i < AudioLedger::kMaxQueuedCommands; ++i) w.ledger().SetGroupVolume(AudioGroups::Music, (i & 1) ? 0.25f : 0.5f, 0.0f);
+        CHECK_EQ(w.ledger().QueuedCommandCount(), AudioLedger::kMaxQueuedCommands);
+        CHECK_EQ(w.ledger().DroppedCommands(), uint64_t{0});
+        CHECK_EQ(warningsWith("AudioLedger", "queue"), size_t{0});
+        for (int i = 0; i < 5; ++i) w.ledger().SetGroupVolume(AudioGroups::Music, (i & 1) ? 0.75f : 0.125f, 0.0f);
+        CHECK_EQ(w.ledger().DroppedCommands(), uint64_t{5});
+        CHECK_MSG(warningsWith("AudioLedger", "queue") == 1u, "five commands were dropped and it said so once");
+        AudioLedger::Reset(w.registry);
+        for (size_t i = 0; i < AudioLedger::kMaxQueuedCommands + 1; ++i) w.ledger().SetGroupVolume(AudioGroups::Music, (i & 1) ? 0.25f : 0.5f, 0.0f);
+        CHECK_MSG(warningsWith("AudioLedger", "queue") == 2u, "and a new session that fills it says so again");
+    }
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -4826,6 +4883,7 @@ static void runTests() {
     testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne();
     testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt();
     testWhatAGameTellsTheLengthServiceIsNotForgottenByAnUnloadOrAReload();
+    testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
 }
 
 TEST_MAIN("test_audiotransport", 1366)

@@ -213,7 +213,8 @@ public:
     double VoicePositionSeconds(VoiceId voice) const;
     double VoiceDurationSeconds(VoiceId voice) const;
     // Moves the voices' events (Finished, Looped, FadeDone), oldest first, onto the end of `out`; returns how many. The queue
-    // is bounded (AudioVoiceLimits::kEventQueue) and counts what it dropped in GetStats().eventsDropped. A device's thread decides
+    // is bounded (AudioVoiceLimits::kEventQueue; a game that never polls keeps the newest and a count, which is by design: nothing in the engine
+    // needs the events, and the cost of a full queue is a number) and counts what it dropped in GetStats().eventsDropped. A device's thread decides
     // when a block is rendered, so WHEN an event is here is a fact about the machine: the simulation never reads this (the AudioLedger
     // answers it deterministically).
     size_t PollEvents(std::vector<AudioEvent>& out);
