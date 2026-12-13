@@ -597,6 +597,9 @@ void platformLiftScript(SupersonicScriptContext* ctx) {
 //    and the A button or Enter presses them, with the game's own input held while the ring shows. Navigation is OPT-IN: a game that never calls setNavigation, and sets no
 //    UINavigationSettings, keeps exactly the pointer-only menus it had.
 //  - Muting greys the volume slider out (setEnabled), and the scale slider sets the player's interface scale (setUiScale: a display setting, not simulation state).
+//    The scale is applied on EVERY change here, to show the edge; a real menu applies a scale when the drag ends or on an Apply button. A slider that sets the layout it is dragged
+//    over is a feedback loop while the pointer moves (each move reads the rectangle the last scale left, and the new scale moves the track again): the engine no longer re-reads a
+//    pointer that is standing still (UICanvas::UpdateSlider), which is the loop that does not need a hand, and the one a moving hand makes is a menu design to avoid.
 //
 // State: `volume`, `muted`, `scale` (the last values heard), `changes` (how many edits it has heard).
 void settingsMenuScript(SupersonicScriptContext* ctx) {

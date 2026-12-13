@@ -373,10 +373,13 @@ UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& r
     // A press that takes the HANDLE moves nothing: it is taken where it is, however the pointer sits on it. Everything else that drags - a press on the track, a held
     // drag - sets the value from where the pointer is.
     bool tookTheHandle = false;
+    bool readsThePointer = true;
     if (previous.dragging && pointer.down) {
         // Still held. The rectangle is not tested again, as a held button's is not: the drag belongs to the slider until the pointer comes up.
         state.dragging = true;
         state.grabOffset = previous.grabOffset;
+        // A pointer that has not moved says nothing new: what the value is now (a key's step, a script's write, a layout that moved under it) stands until the hand moves.
+        readsThePointer = pointer.position != previous.lastPointer;
     } else if (pressEdge && state.hovered) {
         state.dragging = true;
         // On the handle: keep where it was taken. On the track: the handle's centre goes to the pointer.
@@ -391,7 +394,8 @@ UISliderState UpdateSlider(const UISliderState& previous, const UISliderRange& r
     }
 
     // With no travel (a rectangle shorter than it is thick: the handle fills it) there is nowhere to move a value to, and a drag leaves it alone.
-    if (state.dragging && !tookTheHandle && axis.travel > 0.0f) {
+    state.lastPointer = pointer.position;
+    if (state.dragging && readsThePointer && !tookTheHandle && axis.travel > 0.0f) {
         const float fraction = std::clamp((alongOf(range, rect, pointer.position) - state.grabOffset - axis.handle * 0.5f) / axis.travel, 0.0f, 1.0f);
         state.value = SnapSliderValue(range, span.minValue + fraction * span.span);
         state.changed = state.value != previous.value;

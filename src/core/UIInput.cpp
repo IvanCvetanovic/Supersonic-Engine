@@ -435,6 +435,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
             slider.hovered = false;
             slider.dragging = false;
             slider.grabOffset = 0.0f;
+            slider.lastPointer = glm::vec2(0.0f);
             continue;
         }
 
@@ -443,12 +444,13 @@ void Update(entt::registry& registry, const UIRect& gameRect,
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
 
-        const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false };
+        const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false, slider.lastPointer };
         const UICanvas::UISliderState state = UICanvas::UpdateSlider(
             previous, UICanvas::UISliderRange{slider.minValue, slider.maxValue, slider.step, slider.horizontal}, rect, effective);
         slider.hovered = state.hovered;
         slider.dragging = state.dragging;
         slider.grabOffset = state.grabOffset;
+        slider.lastPointer = state.lastPointer;
         slider.value = state.value;
         if (state.changed) slider.changedPending = true;
     }

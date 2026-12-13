@@ -530,6 +530,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     volume.hovered = true;
     volume.dragging = true;
     volume.grabOffset = 9.0f;
+    volume.lastPointer = glm::vec2(4.0f, 5.0f);
     volume.changedPending = true;
     volume.changedThisTick = true;
 
@@ -1117,7 +1118,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_MSG(volume->trackImage == "assets/ui/track.png" && volume->fillImage == "assets/ui/fill.png" && volume->handleImage == "assets/ui/handle.png",
                       "its three pictures");
             CHECK_MSG(!volume->enabled && !volume->visible && !volume->blocksGame, "enabled, visible and blocksGame as authored");
-            CHECK_MSG(!volume->hovered && !volume->dragging && volume->grabOffset == 0.0f && !volume->changedPending && !volume->changedThisTick,
+            CHECK_MSG(!volume->hovered && !volume->dragging && volume->grabOffset == 0.0f && volume->lastPointer == glm::vec2(0.0f) && !volume->changedPending && !volume->changedThisTick,
                       "but never a drag in flight or a change not yet taken");
         }
 

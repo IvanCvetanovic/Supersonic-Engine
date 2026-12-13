@@ -2208,6 +2208,54 @@ static void testAStateThatIsNotDraggingKeepsNoOffsetAcrossAnInactivePointer() {
     CHECK_NEAR(refused.value, 0.4f);
 }
 
+// A held drag reads the pointer when the pointer MOVED (S14 review). Read every frame, a drag over a layout that something else moves is a feedback loop: a script that sets
+// the UI scale from the slider's value re-lays the track under a pointer that has not moved, the value is read again from the new rectangle, the script sets the scale again, and
+// it flips between two values for as long as the button is held (the fixture's MenuScale did it at a quarter of the places on its track, probed). A person's drag always moves
+// the pointer by a pixel or more, so nothing a hand does is lost; what is not re-read is a value somebody else wrote while the pointer was still.
+static void testAHeldDragReadsThePointerOnlyWhenItMoved() {
+    const UICanvas::UISliderRange range;   // the bar is at 100..460
+    UICanvas::UISliderState idle;
+    idle.value = 0.5f;
+    const UICanvas::UISliderState pressed = UICanvas::UpdateSlider(idle, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK(pressed.dragging && pressed.changed);
+
+    // The bar moved and shrank under the same pointer: the layout changed, the pointer did not, so the value does not.
+    const UIRect relaid{glm::vec2(60.0f, 100.0f), glm::vec2(300.0f, 136.0f)};
+    const UICanvas::UISliderState still = UICanvas::UpdateSlider(pressed, range, relaid, sliderPointer(400.0f, 110.0f, true, true));
+    CHECK(still.dragging);
+    CHECK_MSG(!still.changed, "a pointer that has not moved reads nothing again");
+    CHECK_NEAR(still.value, pressed.value);
+    // And it stays so for as long as the pointer does.
+    const UICanvas::UISliderState stillAgain = UICanvas::UpdateSlider(still, range, relaid, sliderPointer(400.0f, 110.0f, true, true));
+    CHECK(!stillAgain.changed && stillAgain.dragging);
+    CHECK_NEAR(stillAgain.value, pressed.value);
+
+    // One pixel of movement reads it against the rectangle as it is now (the bar ends at 300, so the pointer is past the end: the maximum).
+    const UICanvas::UISliderState moved = UICanvas::UpdateSlider(still, range, relaid, sliderPointer(401.0f, 110.0f, true, true));
+    CHECK(moved.changed);
+    CHECK_NEAR(moved.value, 1.0f);
+    // Movement across the other axis is movement too: the position is compared whole.
+    const UICanvas::UISliderState aside = UICanvas::UpdateSlider(still, range, relaid, sliderPointer(400.0f, 111.0f, true, true));
+    CHECK_MSG(aside.changed && aside.value == 1.0f, "a pointer that moved on the cross axis was read");
+
+    // A value written while the pointer is still (a keyboard step, a script) is not undone by the drag.
+    UICanvas::UISliderState written = pressed;
+    written.value = 0.2f;
+    const UICanvas::UISliderState kept = UICanvas::UpdateSlider(written, range, kBar, sliderPointer(400.0f, 110.0f, true, true));
+    CHECK(kept.dragging && !kept.changed);
+    CHECK_NEAR(kept.value, 0.2f);
+    // Until the pointer moves, which takes the value from where it is.
+    CHECK_NEAR(UICanvas::UpdateSlider(kept, range, kBar, sliderPointer(402.0f, 110.0f, true, true)).value, (402.0f - 100.0f - 18.0f) / 324.0f);   // the handle is 36 wide
+
+    // A new press reads the pointer whatever it was before: a drag that ended and began again at the very same place.
+    UICanvas::UISliderState released = UICanvas::UpdateSlider(pressed, range, kBar, sliderPointer(400.0f, 110.0f, false, true));
+    CHECK(!released.dragging);
+    released.value = 0.2f;
+    const UICanvas::UISliderState again = UICanvas::UpdateSlider(released, range, kBar, sliderPointer(400.0f, 110.0f, true, false));
+    CHECK_MSG(again.dragging && again.changed, "a press is read at once, where the last drag stood");
+    CHECK_NEAR(again.value, pressed.value);
+}
+
 static void testAVerticalSliderRunsFromTheBottom() {
     UICanvas::UISliderRange range;
     range.horizontal = false;
@@ -2515,6 +2563,7 @@ static void runTests() {
     testAPressOnTheHandleLeavesAValueOffTheGridWhereItWas();
     testAPressOnTheTrackAfterADragStartsFromTheCentreAgain();
     testAStateThatIsNotDraggingKeepsNoOffsetAcrossAnInactivePointer();
+    testAHeldDragReadsThePointerOnlyWhenItMoved();
     testAVerticalSliderRunsFromTheBottom();
     testASliderIgnoresWhatDidNotPressItAndWhatTheUiDoesNotOwn();
     testARadioGroupHasOneCheckedAndACheckboxFlips();
@@ -2523,4 +2572,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uicanvas", 1475)
+TEST_MAIN("test_uicanvas", 1490)

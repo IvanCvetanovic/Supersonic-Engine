@@ -356,6 +356,10 @@ struct UISliderState {
     float grabOffset{0.0f};
     // The value moved on THIS call.
     bool changed{false};
+    // Where the pointer was the last time this drag read it, in the pointer's own coordinates. A held drag takes the value from the pointer only when the pointer is
+    // somewhere else: a drag over a layout something else moves (a script that sets the UI scale from this very slider re-lays the track under a pointer that is not moving)
+    // would otherwise read the new rectangle each frame, set the scale again and flip between two values for as long as the button is held. Meaningful only while `dragging`.
+    glm::vec2 lastPointer{0.0f, 0.0f};
 };
 
 // Where a slider's parts are inside its rectangle: the handle is a square the rectangle's cross-axis size (or the whole length, when that is shorter), centred

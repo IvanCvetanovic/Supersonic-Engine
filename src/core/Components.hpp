@@ -2925,6 +2925,9 @@ struct UIToggleComponent {
 // The pointer rules are UICanvas::UpdateSlider's: a press on the handle keeps where it was grabbed, a press on the track jumps the handle to the pointer, the drag
 // belongs to the slider until the pointer comes up whatever it crosses, and a value that moved sets the changed latch (as UIToggleComponent's).
 struct UISliderComponent {
+    // What a scene file says is taken as given: a value outside [minValue, maxValue], or off the step grid, is KEPT as written until the first thing that moves the slider (a
+    // drag, a step, a script's write) repairs it, which is what makes a save, a load and a save byte stable (test_serialize). A radio group with two toggles checked is the same: kept,
+    // and mended by the next choice.
     float value{0.5f};
     float minValue{0.0f};
     float maxValue{1.0f};
@@ -2959,6 +2962,8 @@ struct UISliderComponent {
     bool dragging{false};
     // Where on the handle (along the slider's axis, in pixels) the press took it, so the handle does not jump to centre under the pointer.
     float grabOffset{0.0f};
+    // Where the pointer was when the drag last read it (UISliderState::lastPointer); a held drag reads the pointer only when it has moved from here.
+    glm::vec2 lastPointer{0.0f, 0.0f};
 
     // The change latch, as UIToggleComponent's. Neither is serialised.
     bool changedPending{false};

@@ -15,6 +15,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
@@ -1542,6 +1543,53 @@ static void testTheFoldOfAPressLastsTheRestOfTheFramesTicksAndNotTheNextFrame() 
     CHECK_MSG(registry.ctx().get<ViewportInfo>().pointerOverGame, "and the next frame's tick reads its own answer: the game's");
 }
 
+// S14 review: the interface-scale slider of the fixture menu, held under a pointer that does not move, with a script that sets the scale from the slider's value on every change
+// (what SettingsMenuScript does). The track is re-laid under the pointer by each scale, and a drag that read the pointer every frame flipped between two values for as long as
+// the button was down, at 143 of the 559 places probed along the track: the loop a person sees as a slider that will not stay put. After the fix the value of a still pointer is
+// read once (at the press) and the scale it set does not read it again.
+static void testASliderThatSetsTheUiScaleDoesNotChaseAStillPointer() {
+    entt::registry registry;
+    const auto loaded = SceneSerializer::Deserialize(registry, "tests/fixtures/ui/ui_widgets.scene");
+    CHECK_MSG(loaded.ok, "the fixture menu loads: " + loaded.message);
+    if (!loaded.ok) return;
+    entt::entity scale = entt::null;
+    for (auto [entity, tagged] : registry.view<TagComponent>().each()) {
+        if (tagged.tag == "MenuScale") scale = entity;
+    }
+    CHECK(scale != entt::null);
+    if (scale == entt::null) return;
+
+    std::string loops;
+    int positions = 0;
+    for (float x = 82.0f; x <= 640.0f; x += 1.0f) {
+        // The slider as the fixture authors it, the scale as a game starts it, the button not yet down.
+        auto& slider = registry.get<UISliderComponent>(scale);
+        slider.value = 1.0f;
+        slider.dragging = false;
+        slider.grabOffset = 0.0f;
+        slider.changedPending = false;
+        registry.ctx().insert_or_assign(UICanvas::UIScaleSettings{});
+
+        int changesAfterThePress = 0;
+        bool wasDown = false;
+        for (int frame = 0; frame < 24; ++frame) {
+            const UICanvas::UIPointer pointer = pointerAt(glm::vec2(x, 412.0f), frame >= 1, wasDown);
+            wasDown = pointer.down;
+            UIInput::Update(registry, screen(), pointer, noKeyboard(), kNoStacks);
+            if (!slider.changedPending) continue;
+            slider.changedPending = false;
+            if (frame >= 3) ++changesAfterThePress;
+            UICanvas::UIScaleSettings settings = registry.ctx().get<UICanvas::UIScaleSettings>();
+            settings.userScale = slider.value;   // SettingsMenuScript: setUiScale(getValue(MenuScale))
+            registry.ctx().insert_or_assign(settings);
+        }
+        ++positions;
+        if (changesAfterThePress > 0 && loops.size() < 60) loops += " " + std::to_string(static_cast<int>(x));
+    }
+    CHECK(positions == 559);
+    CHECK_MSG(loops.empty(), "a still pointer kept moving the slider at x =" + loops + " ...");
+}
+
 // The ownership pass tells a press by its OWN memory of the last call (UIPointerOwnership::lastDown), never by the `wasDown` of the pointer it is given: the app's
 // wrapper does not fill it in, and a replay, a pause and a frame that never called the pass would each make it wrong. These hand it a `wasDown` that lies in both
 // directions. (Found by the stage-1 mutation pass: a pass that read the caller's value passed every other case, which all give a consistent one.)
@@ -2598,6 +2646,7 @@ static void runTests() {
     testTheOwnershipPassFollowsTheScaleSettings();
     testAPressThatEndsBeforeTheNextTickIsStillTheUis();
     testTheFoldOfAPressLastsTheRestOfTheFramesTicksAndNotTheNextFrame();
+    testASliderThatSetsTheUiScaleDoesNotChaseAStillPointer();
     testTheOwnerPassIgnoresTheCallersWasDown();
     testAPressOnTheUiIsForgottenOnceThePointerIsUpAndWasUp();
     testAPressTheUiTookWhileNoTickIsComingForIsDropped();
@@ -2637,4 +2686,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 442)
+TEST_MAIN("test_uiinput", 446)
