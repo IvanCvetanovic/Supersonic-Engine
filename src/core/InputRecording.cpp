@@ -529,7 +529,7 @@ std::string InputRecording::Write(const InputRecording& recording) {
     return out.str();
 }
 
-InputRecording InputRecording::Parse(const std::string& text, const std::string& source) {
+InputRecording InputRecording::Parse(const std::string& text, const std::string& source, uint64_t maxWidgetLevels) {
     InputRecording recording;
 
     auto fail = [&recording, &source](size_t line, const std::string& what) {
@@ -584,9 +584,17 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         glm::vec2 viewportMin{0.0f};
         glm::vec2 viewportSize{0.0f};
         bool pointerOverGame{false};
-        // The widget levels as they stand AFTER this line, and the ones this line gave an edge to (edges do not carry).
-        std::map<WidgetName, uint32_t> widgets;
+        // What this line did to the carried widget levels, in the order it did it (a level written, or taken away), the ones it gave an edge to (edges do not carry), and how
+        // many levels stand AFTER it. NOT a copy of the whole map: a file that names two thousand widgets and then has twenty thousand lines of something else held forty
+        // million map nodes before the budget could be looked at. The materialising loop applies the writes to the one map it carries.
+        struct WidgetWrite {
+            WidgetName name;
+            bool gone;
+            uint32_t bits;
+        };
+        std::vector<WidgetWrite> widgetWrites;
         std::set<WidgetName> widgetEdges;
+        uint64_t widgetCount{0};
     };
     std::vector<PendingTick> pending;
     uint64_t previousTickIndex = 0;
@@ -836,6 +844,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                             if (currentWidgets.erase(name) == 0) {
                                 return fail(lineNumber, "'" + piece + "': that widget never had a value to take away");
                             }
+                            entry.widgetWrites.push_back({name, true, 0u});
                             continue;
                         }
 
@@ -852,6 +861,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                             return fail(lineNumber, "'" + piece + "': a toggle's level is 0 or 1");
                         }
                         currentWidgets[name] = static_cast<uint32_t>(bits);
+                        entry.widgetWrites.push_back({name, false, static_cast<uint32_t>(bits)});
                         if (edge) entry.widgetEdges.insert(name);
                     }
                 } else if (segment == "touch") {
@@ -870,7 +880,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             entry.viewportMin = currentViewportMin;
             entry.viewportSize = currentViewportSize;
             entry.pointerOverGame = currentPointerOverGame;
-            entry.widgets = currentWidgets;
+            entry.widgetCount = currentWidgets.size();
             pending.push_back(std::move(entry));
             continue;
         }
@@ -991,6 +1001,20 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         }
     }
 
+    // THE BUDGET OF WIDGET LEVELS, before anything is built. A level is carried into every tick after the line that wrote it, so the tick array below holds one UiValue per
+    // widget per tick and the file names the widgets and declares the ticks, each for a few bytes: two thousand widgets over the four million ticks the cap above allows were
+    // a hundred and thirty gigabytes of a sixty-kilobyte file. What a line carries lasts until the next line (or the end), and the sum cannot overflow: it is at most the
+    // widgets a file can name times the ticks it can declare.
+    uint64_t widgetLevels = 0;
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const uint64_t until = i + 1 < pending.size() ? pending[i + 1].index : declaredTicks;
+        widgetLevels += pending[i].widgetCount * (until - pending[i].index);
+    }
+    if (widgetLevels > maxWidgetLevels) {
+        return fail(lineNumber, "the widgets this file names are carried into " + std::to_string(widgetLevels) + " (widget, tick) levels, which is more than the " +
+                                    std::to_string(maxWidgetLevels) + " this reads - it asks for more memory than a session this long could have used");
+    }
+
     // Materialise. Levels carry forward across the ticks that wrote no line;
     // edges do not, which is what stops one keypress becoming a hundred.
     recording.ticks.assign(static_cast<size_t>(declaredTicks), Input::TickInput{});
@@ -1016,7 +1040,10 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             viewportMin = line->viewportMin;
             viewportSize = line->viewportSize;
             pointerOverGame = line->pointerOverGame;
-            widgets = line->widgets;
+            for (const PendingTick::WidgetWrite& write : line->widgetWrites) {
+                if (write.gone) widgets.erase(write.name);
+                else widgets[write.name] = write.bits;
+            }
             ++next;
         }
 

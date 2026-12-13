@@ -1941,6 +1941,82 @@ static void testAWidgetSegmentInAnOlderFileIsRefusedWithItsLine() {
     CHECK_MSG(fine.ok, "and the same line in a version 3 file is read: " + fine.error);
 }
 
+// A toggle's or a slider's level is carried into every tick after the line that wrote it, so the tick array the reader builds holds one UiValue (16 bytes) per
+// widget per tick, and the file names the widgets and declares the ticks, each for a few bytes: the same amplification the tick cap exists for (a 2000-widget, 4M-tick
+// file was 128 GB). The reader counts the (widget, tick) pairs before it builds anything and refuses a file over its budget.
+static std::string widgetNames(int count, const char* level = "3f800000") {
+    std::string out;
+    for (int i = 1; i <= count; ++i) {
+        if (i > 1) out += ",";
+        out += "s" + std::to_string(i) + "=" + level;
+    }
+    return out;
+}
+
+static void testAFileThatCarriesMoreWidgetLevelsThanTheBudgetIsRefusedBeforeItIsBuilt() {
+    // The boundary, with a small budget so that it can be read: three widgets over four ticks are twelve levels.
+    const std::string four = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 4\nt 0 uiv " + widgetNames(3) + "\nend 4\n";
+    const InputRecording exact = InputRecording::Parse(four, "exact.replay", 12);
+    CHECK_MSG(exact.ok && exact.ticks.size() == 4 && exact.ticks[3].uiValues.size() == 3, "twelve levels under a budget of twelve read: " + exact.error);
+    const InputRecording over = InputRecording::Parse(four, "over.replay", 11);
+    CHECK_MSG(!over.ok && over.ticks.empty(), "and under a budget of eleven the file is refused and builds nothing");
+    CHECK_MSG(over.error.find("over.replay:") != std::string::npos && over.error.find("12") != std::string::npos && over.error.find("11") != std::string::npos &&
+                  over.error.find("widget") != std::string::npos,
+              "with the file's name, its count and the budget in the words: " + over.error);
+
+    // A widget counts from the line that wrote it, to the last tick or the line that took it away: one widget from tick 2 of 5 is three levels, one gone at tick 3 is three.
+    const std::string late = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 5\nt 2 uiv s1=3f800000\nend 5\n";
+    CHECK_MSG(InputRecording::Parse(late, "late.replay", 3).ok && !InputRecording::Parse(late, "late.replay", 2).ok, "a widget written at tick 2 of 5 is three levels");
+    const std::string gone = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 5\nt 0 uiv s1=3f800000\nt 3 uiv s1=-\nend 5\n";
+    CHECK_MSG(InputRecording::Parse(gone, "gone.replay", 3).ok && !InputRecording::Parse(gone, "gone.replay", 2).ok, "and one taken away at tick 3 is three");
+    // Two widgets, one of them changed in a later line: its level is carried, not counted twice.
+    const std::string changed = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 4\nt 0 uiv s1=3f800000,s2=3f800000\nt 2 uiv s1=40000000\nend 4\n";
+    CHECK_MSG(InputRecording::Parse(changed, "changed.replay", 8).ok && !InputRecording::Parse(changed, "changed.replay", 7).ok, "a changed level is the same widget: two widgets over four ticks are eight");
+    // The budget is of what a file carries and not of what it writes: a file with no widget costs nothing under a budget of nothing.
+    const std::string none = "SUPERSONICREPLAY 2\nstep 3c888889\nticks 4\nend 4\n";
+    CHECK_MSG(InputRecording::Parse(none, "none.replay", 0).ok, "a recording that holds no widget is under any budget");
+
+    // The default budget, on the file that was a hundred gigabytes: two thousand widgets (60 kilobytes) over the 4M ticks the tick cap lets a file declare. Refused at once,
+    // and by a refusal and not by an exception.
+    const std::string hostile = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 4194304\nt 0 uiv " + widgetNames(2000) + "\nend 4194304\n";
+    bool threw = false;
+    bool ok = true;
+    try {
+        ok = InputRecording::Parse(hostile, "hostile.replay").ok;
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK_MSG(!threw && !ok, "two thousand widgets over four million ticks is refused by the default budget, not thrown");
+    // And a real menu is not: 300 widgets over an hour at 60 Hz are 65M levels, a session somebody could have played, inside the default budget (not parsed here: it is a gigabyte).
+    static_assert(300ull * 216000ull <= InputRecording::kMaxWidgetLevels && 311ull * 216000ull > InputRecording::kMaxWidgetLevels, "the default budget's edge is a bit over 310 widgets for an hour");
+}
+
+static void testTheLinesBeforeTheBudgetIsCheckedHoldNoMoreThanTheFileSaid() {
+    // The reader used to give every tick LINE a copy of the whole map of carried levels, so a file of 700 kilobytes (2000 widgets, then twenty thousand lines of a button
+    // press) held 40 million map nodes, several gigabytes, before the budget could be looked at. A line holds what it wrote.
+    std::string text = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 4194304\naction Jump\nt 0 uiv " + widgetNames(2000) + "\n";
+    for (int tick = 1; tick <= 20000; ++tick) text += "t " + std::to_string(tick) + " press 0\n";
+    text += "end 4194304\n";
+    bool threw = false;
+    bool ok = true;
+    try {
+        ok = InputRecording::Parse(text, "many.replay").ok;
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK_MSG(!threw && !ok, "twenty thousand lines under two thousand widgets is refused, not thrown");
+    // The same lines with a budget it fits are read, and every tick still carries its two thousand levels.
+    const std::string small = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 30\naction Jump\nt 0 uiv " + widgetNames(40) + "\nt 7 press 0\nt 9 uiv s3=40000000*,s41=3f800000\nend 30\n";
+    const InputRecording read = InputRecording::Parse(small, "small.replay");
+    CHECK_MSG(read.ok && read.ticks.size() == 30, "a small one reads: " + read.error);
+    if (read.ok && read.ticks.size() == 30) {
+        CHECK_MSG(read.ticks[6].uiValues.size() == 40 && read.ticks[7].uiValues.size() == 40 && read.ticks[8].uiValues.size() == 40, "the levels are carried over a line that wrote none");
+        CHECK_MSG(read.ticks[9].uiValues.size() == 41 && read.ticks[29].uiValues.size() == 41, "and a line that adds one is carried to the end");
+        CHECK_MSG(read.ticks[9].uiValues[2].bits == 0x40000000u && read.ticks[9].uiValues[2].changed && !read.ticks[10].uiValues[2].changed && read.ticks[10].uiValues[2].bits == 0x40000000u,
+                  "a level written at tick 9 is carried and its edge is not");
+    }
+}
+
 static void testACorruptWidgetSegmentIsRefusedRatherThanGuessedAt() {
     struct Case {
         const char* body;       // the tick lines, after "ticks 3"
@@ -2930,6 +3006,8 @@ static void runTests() {
     testAHandWrittenWidgetFileParses();
     testAWidgetSegmentInAnOlderFileIsRefusedWithItsLine();
     testACorruptWidgetSegmentIsRefusedRatherThanGuessedAt();
+    testAFileThatCarriesMoreWidgetLevelsThanTheBudgetIsRefusedBeforeItIsBuilt();
+    testTheLinesBeforeTheBudgetIsCheckedHoldNoMoreThanTheFileSaid();
     testTheWheelIsWrittenAsAnEdgeAndReadBackBitForBit();
     testAReplayedTickAnswersTheWheel();
     testACaptureCarriesTheWheel();
@@ -2976,4 +3054,4 @@ static void runTests() {
 }
 
 // The floor is the count (1594): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1641)
+TEST_MAIN("test_replay", 1654)
