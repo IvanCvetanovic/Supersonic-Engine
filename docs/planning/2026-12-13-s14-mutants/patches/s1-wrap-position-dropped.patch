@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -572,7 +572,7 @@
+     const auto* viewport = registry.ctx().find<ViewportInfo>();
+ 
+     UICanvas::UIPointer pointer;
+-    pointer.position = pointerPosition;
++    pointer.position = pointerPosition * 0.0f;
+     pointer.down = pointerDown;
+     // Active only while the window says the pointer is over the game, and the cursor is a cursor at all. The rectangle is the one the frame before published.
+     pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree;

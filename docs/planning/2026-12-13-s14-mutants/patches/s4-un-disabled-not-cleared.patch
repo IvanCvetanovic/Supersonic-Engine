@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -713,7 +713,6 @@
+ 
+ UINavResult UpdateNavigation(const UINavigationState& previous, const UINavigationSettings& settings, const UINavInput& input, const std::vector<UINavCandidate>& candidates) {
+     UINavResult result;
+-    if (!settings.enabled) return result;   // the state is the cleared one
+ 
+     // The active set: what the highest layer that has anything focusable holds.
+     std::vector<UINavCandidate> active;

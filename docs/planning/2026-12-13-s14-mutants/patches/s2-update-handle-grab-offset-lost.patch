@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -383,7 +383,7 @@
+         const UISliderGeometry geometry = SliderGeometry(range, previous.value, rect);
+         if (Contains(geometry.handle, pointer.position)) {
+             const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+-            state.grabOffset = alongOf(range, rect, pointer.position) - centre;
++            state.grabOffset = 0.0f;
+             tookTheHandle = true;
+         } else {
+             state.grabOffset = 0.0f;

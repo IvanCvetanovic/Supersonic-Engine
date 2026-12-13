@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -649,7 +649,7 @@
+     switch (direction) {
+         case UINavDirection::Up:    return {-displacement.y, std::fabs(displacement.x)};
+         case UINavDirection::Down:  return {displacement.y, std::fabs(displacement.x)};
+-        case UINavDirection::Left:  return {-displacement.x, std::fabs(displacement.y)};
++        case UINavDirection::Left:  return {displacement.x, std::fabs(displacement.y)};
+         case UINavDirection::Right: return {displacement.x, std::fabs(displacement.y)};
+     }
+     return {};

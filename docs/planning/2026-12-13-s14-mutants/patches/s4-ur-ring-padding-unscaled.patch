@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -1125,7 +1125,7 @@
+         float rounding = 0.0f;
+         if (ring.ringThickness > 0.0f && ringTargetOf(registry, stacked, ringed, gameRect, scale, target, rounding)) {
+             const ClipScope clip(draw, stacked, ringed);
+-            const float padding = ring.ringPadding * scale;
++            const float padding = ring.ringPadding;
+             draw->AddRect(toVec(target.min - glm::vec2(padding)), toVec(target.max + glm::vec2(padding)), toColor(ring.ringColor),
+                           rounding > 0.0f ? rounding + std::max(padding, 0.0f) : 0.0f, 0, ring.ringThickness * scale);
+         }

@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -298,7 +298,6 @@
+     UICanvas::UINavInput input;
+     if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) {
+         input = *waiting;
+-        *waiting = UICanvas::UINavInput{};   // spent whether or not it is used: a press never waits for a later frame
+     }
+ 
+     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();

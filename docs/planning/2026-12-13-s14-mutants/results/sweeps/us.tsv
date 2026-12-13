@@ -1,0 +1,127 @@
+# us src/core/UISystem.cpp lines 0-0: 126 candidate statements; suites test_uilayer,test_uiinput,test_uinav
+us:108	NOT-A-MUTANT (does not build)	const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+us:109	NOT-A-MUTANT (does not build)	const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+us:110	KILLED	test_uilayer	if (settings == nullptr || state == nullptr || !settings->enabled || !state->ringVisible) return ent | exit 139 | 9s
+us:111	SURVIVED		if (state->focused == entt::null || !registry.valid(state->focused)) return entt::null; |  | 11s
+us:112	KILLED	test_uilayer	return state->focused; | focused with the ring showing: the focused picture, in place of the normal one | 10s
+us:119	SURVIVED		if (stacked.Hidden(entity) || stacked.Clipped(entity)) return false; |  | 10s
+us:121	SURVIVED		if (!button->visible) return false; |  | 12s
+us:122	KILLED	test_uilayer	rect = placedRect(stacked, entity, button->anchor, button->offset, button->size, gameRect, scale); | the ring stands 6 off the button and is 4 thick: (-8.500412,-8.500412)-(8.500412,8.500412) of 24 ver | 10s
+us:123	KILLED	test_uilayer	rounding = button->cornerRadius * scale; | a button of radius 40 with a padding of 20 is ringed at a radius of 60: gap 0.000000 | 10s
+us:124	KILLED	test_uilayer	return true; | the ring stands 6 off the button and is 4 thick: (1000000000.000000,1000000000.000000)-(-1000000000. | 10s
+us:127	SURVIVED		if (!toggle->visible) return false; |  | 10s
+us:128	KILLED	test_uilayer	rect = placedRect(stacked, entity, toggle->anchor, toggle->offset, toggle->size, gameRect, scale); | a toggle's ring at twice the height: (-44.500420,-44.500420)-(44.500420,44.500420) of 24 vertices | 10s
+us:129	SURVIVED		rounding = 0.0f; |  | 10s
+us:130	KILLED	test_uilayer	return true; | a toggle's ring is square | 12s
+us:133	SURVIVED		if (!slider->visible) return false; |  | 9s
+us:134	KILLED	test_uilayer	rect = placedRect(stacked, entity, slider->anchor, slider->offset, slider->size, gameRect, scale); | a slider's ring at twice the height: (-44.500420,-44.500420)-(44.500420,44.500420) of 24 vertices | 10s
+us:135	SURVIVED		rounding = 0.0f; |  | 10s
+us:136	KILLED	test_uilayer	return true; | and so is a slider's | 10s
+us:138	SURVIVED		return false; |  | 10s
+us:151	KILLED	test_uilayer	if (path.empty()) return false; | no path, no ask | 9s
+us:152	NOT-A-MUTANT (does not build)	const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+us:153	KILLED	test_uilayer	if (resolver == nullptr || !*resolver) return false; | exit 139 | 9s
+us:154	NOT-A-MUTANT (does not build)	const UIImageInfo info = (*resolver)(path);
+us:155	KILLED	test_uilayer	if (info.texture == 0) return false; | a picture that cannot be read leaves the vector box | 9s
+us:157	NOT-A-MUTANT (does not build)	glm::vec2 size = textureSize;
+us:158	KILLED	test_uilayer	if (!(size.x > 0.0f && size.y > 0.0f)) size = info.size; | a skin with a border is cut into nine from the FILE's size (got 1) | 9s
+us:160	NOT-A-MUTANT (does not build)	const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+us:161	NOT-A-MUTANT (does not build)	const bool crisp = info.nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.Dr
+us:162	KILLED	test_uilayer	if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr); | a Nearest skin is drawn between one switch to nearest and one back (got IL) | 9s
+us:164	NOT-A-MUTANT (does not build)	UICanvas::UIPatch patches[9];
+us:165	NOT-A-MUTANT (does not build)	const int sliced = border.any() ? UICanvas::SliceNine(rect, size, border.left, border.top, border.ri
+us:172	KILLED	test_uilayer	draw->AddImage(static_cast<ImTextureID>(info.texture), toVec(rect.min), toVec(rect.max), toVec(uvMin | the normal one is | 10s
+us:174	KILLED	test_uilayer	if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr); | a Nearest skin is drawn between one switch to nearest and one back (got NI) | 9s
+us:175	KILLED	test_uilayer	return true; | exit 139 | 10s
+us:180	NOT-A-MUTANT (does not build)	const std::string* own = &skin.normal;
+us:182	KILLED	test_uilayer	case UICanvas::SkinState::Hover:    own = &skin.hover; break; | hovered, the hover picture | 10s
+us:183	KILLED	test_uilayer	case UICanvas::SkinState::Pressed:  own = &skin.pressed; break; | held, the pressed picture, which beats the hover | 10s
+us:184	KILLED	test_uilayer	case UICanvas::SkinState::Disabled: own = &skin.disabled; break; | disabled, the disabled picture | 10s
+us:185	KILLED	test_uilayer	case UICanvas::SkinState::Focused:  own = &skin.focused; break; | focused with the ring showing: the focused picture, in place of the normal one | 9s
+us:186	SURVIVED		case UICanvas::SkinState::Normal:   break; |  | 9s
+us:188	KILLED	test_uilayer	return own->empty() ? skin.normal : *own; | exit 139 | 10s
+us:193	NOT-A-MUTANT (does not build)	glm::vec4 out = color;
+us:194	KILLED	test_uilayer	out.a *= factor; | a disabled toggle still draws its box, dimmed | 9s
+us:195	KILLED	test_uilayer	return out; | exit 139 | 9s
+us:442	SURVIVED		if (!toggle->visible) return false; |  | 9s
+us:443	SURVIVED		out = toggle->size; |  | 9s
+us:444	SURVIVED		return true; |  | 10s
+us:447	SURVIVED		if (!slider->visible) return false; |  | 10s
+us:448	SURVIVED		out = slider->size; |  | 9s
+us:449	SURVIVED		return true; |  | 9s
+us:608	NOT-A-MUTANT (does not build)	const auto* viewport = registry.ctx().find<ViewportInfo>();
+us:610	NOT-A-MUTANT (does not build)	UICanvas::UIPointer pointer;
+us:611	KILLED	test_uilayer	pointer.position = pointerPosition; | a press on a row inside the viewport is the UI's | 10s
+us:612	KILLED	test_uilayer	pointer.down = pointerDown; | and stays the game's when it is dragged over a button while it is held | 9s
+us:614	KILLED	test_uilayer	pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree; | a locked cursor is not on the UI | 10s
+us:615	NOT-A-MUTANT (does not build)	const UIRect rect = viewport != nullptr ? viewport->rect : UIRect{};
+us:618	NOT-A-MUTANT (does not build)	UICanvas::StackedLayout stacked;
+us:619	NOT-A-MUTANT (does not build)	bool laidOut = false;
+us:620	NOT-A-MUTANT (does not build)	const glm::vec2 size = rect.size();
+us:622	KILLED	test_uilayer	stacked = layoutStacksImpl(registry, rect, font, UICanvas::ScaleOf(registry, rect)); | a press where a row was clipped out of sight is the game's | 9s
+us:623	KILLED	test_uilayer	laidOut = true; | FAIL /tmp/w2-mut-s14/tests/test_uilayer.cpp:1610 | 9s
+us:626	KILLED	test_uilayer	UIInput::ResolvePointerOwner(registry, rect, pointer, stacked); | a press on a row inside the viewport is the UI's | 9s
+us:627	KILLED	test_uilayer	return laidOut; | (over two minutes: a hang) | 129s
+us:662	NOT-A-MUTANT (does not build)	const entt::entity ringed = ringedEntity(registry);
+us:863	NOT-A-MUTANT (does not build)	bool pictured = false;
+us:865	NOT-A-MUTANT (does not build)	const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.h
+us:866	NOT-A-MUTANT (does not build)	const bool dimmedNormal = state == UICanvas::SkinState::Disabled && button.skin.disabled.empty();
+us:897	KILLED	test_uilayer	if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue; | test_uilayer: 244 checks, 1 failures | 15s
+us:898	KILLED	test_uilayer	if (layerOf(registry, entity) != layer) continue; | a toggle on layer 2 is drawn once, not once per layer | 16s
+us:899	SURVIVED		const ClipScope clip(draw, stacked, entity); |  | 14s
+us:901	NOT-A-MUTANT (does not build)	const UIRect rect = placedRect(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect,
+us:902	NOT-A-MUTANT (does not build)	const float dim = toggle.enabled ? 1.0f : 0.45f;
+us:905	NOT-A-MUTANT (does not build)	const float side = std::min(rect.size().x, rect.size().y);
+us:906	NOT-A-MUTANT (does not build)	const UIRect box{rect.min, rect.min + glm::vec2(side)};
+us:907	NOT-A-MUTANT (does not build)	const glm::vec2 centre = (box.min + box.max) * 0.5f;
+us:914	NOT-A-MUTANT (does not build)	glm::vec4 fill = toggle.boxColor;
+us:915	NOT-A-MUTANT (does not build)	if (toggle.pressed)      fill = toggle.pressColor;
+us:916	KILLED	test_uilayer	else if (toggle.hovered) fill = toggle.hoverColor; | under the pointer the box is its hover colour | 15s
+us:917	NOT-A-MUTANT (does not build)	const ImU32 fillColor = toColor(withAlpha(fill, dim));
+us:918	NOT-A-MUTANT (does not build)	const ImU32 markColor = toColor(withAlpha(toggle.checkColor, dim));
+us:922	KILLED	test_uilayer	draw->AddCircleFilled(toVec(centre), side * 0.5f, fillColor, 32); | a radio's box is a circle that fills the same 48 square: (1000000000.000000,1000000000.000000)-(-100 | 15s
+us:923	KILLED	test_uilayer	if (toggle.checked) draw->AddCircleFilled(toVec(centre), side * 0.28f, markColor, 24); | the chosen radio has a dot at the middle of its disc: (1000000000.000000,1000000000.000000)-(-100000 | 15s
+us:925	KILLED	test_uilayer	draw->AddRectFilled(toVec(box.min), toVec(box.max), fillColor, side * 0.2f); | the box is a 48 square at the rectangle's left edge: (1000000000.000000,1000000000.000000)-(-1000000 | 15s
+us:929	KILLED	test_uilayer	draw->AddPolyline(mark, 3, markColor, ImDrawFlags_None, std::max(1.0f, side * 0.12f)); | the check mark is drawn inside the box: (1000000000.000000,1000000000.000000)-(-1000000000.000000,-1 | 15s
+us:935	NOT-A-MUTANT (does not build)	const float size = toggle.fontSize * scale;
+us:937	NOT-A-MUTANT (does not build)	ImFont* face = faceOr(toggle.font, font);
+us:938	NOT-A-MUTANT (does not build)	const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, toggle.label.c_str());
+us:939	NOT-A-MUTANT (does not build)	const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f)
+us:940	KILLED	test_uilayer	draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str()); | the label sits to the right of the box: (1000000000.000000,1000000000.000000)-(-1000000000.000000,-1 | 13s
+us:945	KILLED	test_uilayer	if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue; | test_uilayer: 244 checks, 1 failures | 13s
+us:946	KILLED	test_uilayer	if (layerOf(registry, entity) != layer) continue; | and so is a slider | 14s
+us:947	SURVIVED		const ClipScope clip(draw, stacked, entity); |  | 14s
+us:949	NOT-A-MUTANT (does not build)	const UIRect rect = placedRect(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect,
+us:950	NOT-A-MUTANT (does not build)	const UICanvas::UISliderRange range{slider.minValue, slider.maxValue, slider.step, slider.horizontal
+us:951	NOT-A-MUTANT (does not build)	const UICanvas::UISliderGeometry parts = UICanvas::SliderGeometry(range, slider.value, rect);
+us:952	NOT-A-MUTANT (does not build)	const float dim = slider.enabled ? 1.0f : 0.45f;
+us:953	NOT-A-MUTANT (does not build)	const glm::vec4 white(1.0f, 1.0f, 1.0f, dim);
+us:955	NOT-A-MUTANT (does not build)	const float thickness = std::min(parts.track.size().x, parts.track.size().y);
+us:956	NOT-A-MUTANT (does not build)	const float rounding = thickness * 0.5f;
+us:959	KILLED	test_uilayer	draw->AddRectFilled(toVec(parts.track.min), toVec(parts.track.max), toColor(withAlpha(slider.trackCo | FAIL /tmp/w2-mut-s14/tests/test_uilayer.cpp:2016 | 14s
+us:964	NOT-A-MUTANT (does not build)	const float fillLength = slider.horizontal ? parts.fill.size().x : parts.fill.size().y;
+us:966	NOT-A-MUTANT (does not build)	const float trackLength = slider.horizontal ? parts.track.size().x : parts.track.size().y;
+us:967	NOT-A-MUTANT (does not build)	const float part = trackLength > 0.0f ? std::min(1.0f, fillLength / trackLength) : 0.0f;
+us:968	NOT-A-MUTANT (does not build)	glm::vec2 uvMin(0.0f);
+us:969	NOT-A-MUTANT (does not build)	glm::vec2 uvMax(1.0f);
+us:970	KILLED	test_uilayer	if (slider.horizontal) uvMax.x = part; else uvMin.y = 1.0f - part; | the fill shows the first half of its picture (got 0.000000..1.000000) | 13s
+us:972	KILLED	test_uilayer	draw->AddRectFilled(toVec(parts.fill.min), toVec(parts.fill.max), toColor(withAlpha(slider.fillColor | half way there is a fill | 13s
+us:976	NOT-A-MUTANT (does not build)	const bool hot = slider.hovered || slider.dragging;
+us:978	NOT-A-MUTANT (does not build)	const float handleSide = std::min(parts.handle.size().x, parts.handle.size().y);
+us:1123	NOT-A-MUTANT (does not build)	const auto& ring = registry.ctx().get<UICanvas::UINavigationSettings>();
+us:1124	NOT-A-MUTANT (does not build)	UIRect target;
+us:1125	NOT-A-MUTANT (does not build)	float rounding = 0.0f;
+us:1127	KILLED	test_uilayer	const ClipScope clip(draw, stacked, ringed); | but it is drawn under the clip its container gives it: the viewport's right and bottom edges, 500 an | 14s
+us:1128	NOT-A-MUTANT (does not build)	const float padding = ring.ringPadding * scale;
+us:1146	NOT-A-MUTANT (does not build)	const auto ask = [resolver](const std::string& path) { if (!path.empty()) (*resolver)(path); };
+us:1148	NOT-A-MUTANT (does not build)	const UIStateSkin& skin = button.skin;
+us:1149	KILLED	test_uilayer	ask(skin.normal); | one ask for each picture a button, a toggle or a slider names (got 9) | 12s
+us:1150	KILLED	test_uilayer	ask(skin.hover); | one ask for each picture a button, a toggle or a slider names (got 9) | 13s
+us:1151	KILLED	test_uilayer	ask(skin.pressed); | one ask for each picture a button, a toggle or a slider names (got 9) | 13s
+us:1152	KILLED	test_uilayer	ask(skin.disabled); | one ask for each picture a button, a toggle or a slider names (got 9) | 14s
+us:1153	KILLED	test_uilayer	ask(skin.focused); | one ask for each picture a button, a toggle or a slider names (got 9) | 15s
+us:1156	KILLED	test_uilayer	ask(toggle.onImage); | one ask for each picture a button, a toggle or a slider names (got 9) | 13s
+us:1157	KILLED	test_uilayer	ask(toggle.offImage); | one ask for each picture a button, a toggle or a slider names (got 9) | 13s
+us:1160	KILLED	test_uilayer	ask(slider.trackImage); | one ask for each picture a button, a toggle or a slider names (got 9) | 13s
+us:1161	KILLED	test_uilayer	ask(slider.fillImage); | one ask for each picture a button, a toggle or a slider names (got 9) | 13s
+us:1162	KILLED	test_uilayer	ask(slider.handleImage); | one ask for each picture a button, a toggle or a slider names (got 9) | 14s

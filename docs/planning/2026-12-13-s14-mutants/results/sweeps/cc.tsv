@@ -1,0 +1,101 @@
+# cc src/core/ComponentCodec.cpp lines 0-0: 100 candidate statements; suites test_serialize,test_uicanvas
+cc:631	NOT-A-MUTANT (does not build)	const UIStateSkin& skin = button->skin;
+cc:632	NOT-A-MUTANT (does not build)	const std::string inner = indent + "  ";
+cc:634	KILLED	test_serialize	if (!skin.normal.empty())   writeAssetRef(out, inner, "Normal", skin.normal, ",\n"); | a skin's five pictures come back from a prefab (S14) | 69s
+cc:635	KILLED	test_serialize	if (!skin.hover.empty())    writeAssetRef(out, inner, "Hover", skin.hover, ",\n"); | a skin's five pictures come back from a prefab (S14) | 49s
+cc:636	KILLED	test_serialize	if (!skin.pressed.empty())  writeAssetRef(out, inner, "Pressed", skin.pressed, ",\n"); | a skin's five pictures come back from a prefab (S14) | 70s
+cc:637	KILLED	test_serialize	if (!skin.disabled.empty()) writeAssetRef(out, inner, "Disabled", skin.disabled, ",\n"); | a skin's five pictures come back from a prefab (S14) | 78s
+cc:638	KILLED	test_serialize	if (!skin.focused.empty())  writeAssetRef(out, inner, "Focused", skin.focused, ",\n"); | a skin's five pictures come back from a prefab (S14) | 75s
+cc:640	NOT-A-MUTANT (does not build)	<< jsonSafe(skin.border.right, "UIButton.skin") << ", " << jsonSafe(skin.border.bottom, "UIButton.sk
+cc:641	KILLED	test_serialize	out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << j | expected string at offset 4186 | 70s
+cc:691	KILLED	test_serialize	out << indent << "  \"Label\": \"" << Json::Escape(toggle->label) << "\",\n"; | a toggle's label, place, size and face | 37s
+cc:692	KILLED	test_serialize	out << indent << "  \"Anchor\": " << static_cast<int>(toggle->anchor) << ",\n"; | a toggle's label, place, size and face | 30s
+cc:693	KILLED	test_serialize	out << indent << "  \"Offset\": [" << jsonSafe(toggle->offset.x, "UIToggle") << ", " << jsonSafe(tog | a toggle's label, place, size and face | 31s
+cc:694	KILLED	test_serialize	out << indent << "  \"Size\": [" << jsonSafe(toggle->size.x, "UIToggle") << ", " << jsonSafe(toggle- | a toggle's label, place, size and face | 31s
+cc:695	KILLED	test_serialize	out << indent << "  \"FontSize\": " << jsonSafe(toggle->fontSize, "UIToggle") << ",\n"; | a toggle's label, place, size and face | 45s
+cc:696	KILLED	test_serialize	if (!toggle->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(toggle->font) << "\",\n | a toggle's label, place, size and face | 42s
+cc:697	KILLED	test_serialize	out << indent << "  \"Checked\": " << (toggle->checked ? "true" : "false") << ",\n"; | its value and its group | 35s
+cc:698	KILLED	test_serialize	if (toggle->group != 0) out << indent << "  \"Group\": " << toggle->group << ",\n"; | its value and its group | 29s
+cc:699	KILLED	test_serialize	out << indent << "  \"BoxColor\": [" << jsonSafe(toggle->boxColor.x, "UIToggle") << ", " << jsonSafe | its five colours | 25s
+cc:700	KILLED	test_serialize	out << indent << "  \"HoverColor\": [" << jsonSafe(toggle->hoverColor.x, "UIToggle") << ", " << json | its five colours | 26s
+cc:701	KILLED	test_serialize	out << indent << "  \"PressColor\": [" << jsonSafe(toggle->pressColor.x, "UIToggle") << ", " << json | its five colours | 25s
+cc:702	KILLED	test_serialize	out << indent << "  \"CheckColor\": [" << jsonSafe(toggle->checkColor.x, "UIToggle") << ", " << json | its five colours | 28s
+cc:703	KILLED	test_serialize	out << indent << "  \"TextColor\": [" << jsonSafe(toggle->textColor.x, "UIToggle") << ", " << jsonSa | its five colours | 37s
+cc:704	KILLED	test_serialize	if (!toggle->onImage.empty())  writeAssetRef(out, indent, "OnImage", toggle->onImage, ",\n"); | its two pictures | 39s
+cc:705	KILLED	test_serialize	if (!toggle->offImage.empty()) writeAssetRef(out, indent, "OffImage", toggle->offImage, ",\n"); | its two pictures | 27s
+cc:706	KILLED	test_serialize	out << indent << "  \"Enabled\": " << (toggle->enabled ? "true" : "false") << ",\n"; | enabled, visible and blocksGame as authored | 44s
+cc:707	KILLED	test_serialize	if (!toggle->blocksGame) out << indent << "  \"BlocksGame\": false,\n"; | enabled, visible and blocksGame as authored | 63s
+cc:708	KILLED	test_serialize	out << indent << "  \"Visible\": " << (toggle->visible ? "true" : "false") << "\n"; | expected string at offset 5301 | 61s
+cc:714	KILLED	test_serialize	out << indent << "  \"Value\": " << jsonSafe(slider->value, "UISlider") << ",\n"; | a slider's value, range, step and direction | 58s
+cc:715	KILLED	test_serialize	out << indent << "  \"Min\": " << jsonSafe(slider->minValue, "UISlider") << ",\n"; | a slider's value, range, step and direction | 62s
+cc:716	KILLED	test_serialize	out << indent << "  \"Max\": " << jsonSafe(slider->maxValue, "UISlider") << ",\n"; | a slider's value, range, step and direction | 56s
+cc:717	KILLED	test_serialize	out << indent << "  \"Step\": " << jsonSafe(slider->step, "UISlider") << ",\n"; | a slider's value, range, step and direction | 54s
+cc:718	KILLED	test_serialize	out << indent << "  \"Horizontal\": " << (slider->horizontal ? "true" : "false") << ",\n"; | a slider's value, range, step and direction | 55s
+cc:719	KILLED	test_serialize	out << indent << "  \"Anchor\": " << static_cast<int>(slider->anchor) << ",\n"; | its place and size | 53s
+cc:720	KILLED	test_serialize	out << indent << "  \"Offset\": [" << jsonSafe(slider->offset.x, "UISlider") << ", " << jsonSafe(sli | its place and size | 52s
+cc:721	KILLED	test_serialize	out << indent << "  \"Size\": [" << jsonSafe(slider->size.x, "UISlider") << ", " << jsonSafe(slider- | its place and size | 34s
+cc:722	KILLED	test_serialize	out << indent << "  \"TrackColor\": [" << jsonSafe(slider->trackColor.x, "UISlider") << ", " << json | its four colours | 38s
+cc:723	KILLED	test_serialize	out << indent << "  \"FillColor\": [" << jsonSafe(slider->fillColor.x, "UISlider") << ", " << jsonSa | its four colours | 47s
+cc:724	KILLED	test_serialize	out << indent << "  \"HandleColor\": [" << jsonSafe(slider->handleColor.x, "UISlider") << ", " << js | its four colours | 52s
+cc:725	KILLED	test_serialize	out << indent << "  \"HandleHoverColor\": [" << jsonSafe(slider->handleHoverColor.x, "UISlider") <<  | its four colours | 55s
+cc:726	KILLED	test_serialize	if (!slider->trackImage.empty())  writeAssetRef(out, indent, "TrackImage", slider->trackImage, ",\n" | its three pictures | 55s
+cc:727	KILLED	test_serialize	if (!slider->fillImage.empty())   writeAssetRef(out, indent, "FillImage", slider->fillImage, ",\n"); | its three pictures | 53s
+cc:728	KILLED	test_serialize	if (!slider->handleImage.empty()) writeAssetRef(out, indent, "HandleImage", slider->handleImage, ",\ | its three pictures | 50s
+cc:729	KILLED	test_serialize	out << indent << "  \"Enabled\": " << (slider->enabled ? "true" : "false") << ",\n"; | enabled, visible and blocksGame as authored | 48s
+cc:730	KILLED	test_serialize	if (!slider->blocksGame) out << indent << "  \"BlocksGame\": false,\n"; | enabled, visible and blocksGame as authored | 47s
+cc:731	KILLED	test_serialize	out << indent << "  \"Visible\": " << (slider->visible ? "true" : "false") << "\n"; | expected string at offset 5830 | 47s
+cc:1438	KILLED	test_serialize	button.blocksGame = b["BlocksGame"].AsBool(true); | and one that lets the game's tap through (S14) | 49s
+cc:1440	NOT-A-MUTANT (does not build)	const auto& sk = b["Skin"];
+cc:1441	KILLED	test_serialize	button.skin.normal = readAssetRef(sk, "Normal"); | a skin's five pictures come back from a prefab (S14) | 45s
+cc:1442	KILLED	test_serialize	button.skin.hover = readAssetRef(sk, "Hover"); | a skin's five pictures come back from a prefab (S14) | 53s
+cc:1443	KILLED	test_serialize	button.skin.pressed = readAssetRef(sk, "Pressed"); | a skin's five pictures come back from a prefab (S14) | 50s
+cc:1444	KILLED	test_serialize	button.skin.disabled = readAssetRef(sk, "Disabled"); | a skin's five pictures come back from a prefab (S14) | 52s
+cc:1445	KILLED	test_serialize	button.skin.focused = readAssetRef(sk, "Focused"); | a skin's five pictures come back from a prefab (S14) | 36s
+cc:1446	NOT-A-MUTANT (does not build)	const auto& border = sk["Border"].AsArray();
+cc:1448	KILLED	test_serialize	button.skin.border.left = border[0].AsFloat(0.0f); | and its border and its texture size | 32s
+cc:1449	KILLED	test_serialize	button.skin.border.top = border[1].AsFloat(0.0f); | and its border and its texture size | 50s
+cc:1450	KILLED	test_serialize	button.skin.border.right = border[2].AsFloat(0.0f); | and its border and its texture size | 56s
+cc:1451	KILLED	test_serialize	button.skin.border.bottom = border[3].AsFloat(0.0f); | and its border and its texture size | 34s
+cc:1453	KILLED	test_serialize	button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f)); | and its border and its texture size | 32s
+cc:1477	KILLED	test_serialize	field.blocksGame = f["BlocksGame"].AsBool(true); | and one that lets the game's tap through (S14) | 36s
+cc:1488	NOT-A-MUTANT (does not build)	const auto& t = node["UIToggle"];
+cc:1489	NOT-A-MUTANT (does not build)	auto& toggle = registry.emplace_or_replace<UIToggleComponent>(entity);
+cc:1490	KILLED	test_serialize	toggle.label = t["Label"].AsString("Option"); | a toggle's label, place, size and face | 33s
+cc:1491	KILLED	test_serialize	toggle.anchor = readAnchor(t["Anchor"], toggle.anchor); | a toggle's label, place, size and face | 29s
+cc:1492	KILLED	test_serialize	toggle.offset = readVec2(t["Offset"], toggle.offset); | a toggle's label, place, size and face | 53s
+cc:1493	KILLED	test_serialize	toggle.size = readVec2(t["Size"], toggle.size); | a toggle's label, place, size and face | 56s
+cc:1494	KILLED	test_serialize	toggle.fontSize = t["FontSize"].AsFloat(26.0f); | a toggle's label, place, size and face | 61s
+cc:1495	KILLED	test_serialize	toggle.font = t["Font"].AsString(""); | a toggle's label, place, size and face | 59s
+cc:1496	KILLED	test_serialize	toggle.checked = t["Checked"].AsBool(false); | its value and its group | 57s
+cc:1497	KILLED	test_serialize	toggle.group = asI32(t["Group"].AsFloat(0.0f)); | its value and its group | 26s
+cc:1498	KILLED	test_serialize	toggle.boxColor = readVec4(t["BoxColor"], toggle.boxColor); | its five colours | 24s
+cc:1499	KILLED	test_serialize	toggle.hoverColor = readVec4(t["HoverColor"], toggle.hoverColor); | its five colours | 24s
+cc:1500	KILLED	test_serialize	toggle.pressColor = readVec4(t["PressColor"], toggle.pressColor); | its five colours | 24s
+cc:1501	KILLED	test_serialize	toggle.checkColor = readVec4(t["CheckColor"], toggle.checkColor); | its five colours | 23s
+cc:1502	KILLED	test_serialize	toggle.textColor = readVec4(t["TextColor"], toggle.textColor); | its five colours | 28s
+cc:1503	KILLED	test_serialize	toggle.onImage = readAssetRef(t, "OnImage"); | its two pictures | 24s
+cc:1504	KILLED	test_serialize	toggle.offImage = readAssetRef(t, "OffImage"); | its two pictures | 24s
+cc:1505	KILLED	test_serialize	toggle.enabled = t["Enabled"].AsBool(true); | enabled, visible and blocksGame as authored | 26s
+cc:1506	KILLED	test_serialize	toggle.blocksGame = t["BlocksGame"].AsBool(true); | enabled, visible and blocksGame as authored | 27s
+cc:1507	KILLED	test_serialize	toggle.visible = t["Visible"].AsBool(true); | enabled, visible and blocksGame as authored | 26s
+cc:1511	NOT-A-MUTANT (does not build)	const auto& sl = node["UISlider"];
+cc:1512	NOT-A-MUTANT (does not build)	auto& slider = registry.emplace_or_replace<UISliderComponent>(entity);
+cc:1513	KILLED	test_serialize	slider.value = sl["Value"].AsFloat(0.5f); | a slider's value, range, step and direction | 27s
+cc:1514	KILLED	test_serialize	slider.minValue = sl["Min"].AsFloat(0.0f); | a slider's value, range, step and direction | 25s
+cc:1515	KILLED	test_serialize	slider.maxValue = sl["Max"].AsFloat(1.0f); | a slider's value, range, step and direction | 26s
+cc:1516	KILLED	test_serialize	slider.step = sl["Step"].AsFloat(0.0f); | a slider's value, range, step and direction | 25s
+cc:1517	KILLED	test_serialize	slider.horizontal = sl["Horizontal"].AsBool(true); | a slider's value, range, step and direction | 24s
+cc:1518	KILLED	test_serialize	slider.anchor = readAnchor(sl["Anchor"], slider.anchor); | its place and size | 24s
+cc:1519	KILLED	test_serialize	slider.offset = readVec2(sl["Offset"], slider.offset); | its place and size | 26s
+cc:1520	KILLED	test_serialize	slider.size = readVec2(sl["Size"], slider.size); | its place and size | 23s
+cc:1521	KILLED	test_serialize	slider.trackColor = readVec4(sl["TrackColor"], slider.trackColor); | its four colours | 25s
+cc:1522	KILLED	test_serialize	slider.fillColor = readVec4(sl["FillColor"], slider.fillColor); | its four colours | 25s
+cc:1523	KILLED	test_serialize	slider.handleColor = readVec4(sl["HandleColor"], slider.handleColor); | its four colours | 26s
+cc:1524	KILLED	test_serialize	slider.handleHoverColor = readVec4(sl["HandleHoverColor"], slider.handleHoverColor); | its four colours | 26s
+cc:1525	KILLED	test_serialize	slider.trackImage = readAssetRef(sl, "TrackImage"); | its three pictures | 26s
+cc:1526	KILLED	test_serialize	slider.fillImage = readAssetRef(sl, "FillImage"); | its three pictures | 27s
+cc:1527	KILLED	test_serialize	slider.handleImage = readAssetRef(sl, "HandleImage"); | its three pictures | 24s
+cc:1528	KILLED	test_serialize	slider.enabled = sl["Enabled"].AsBool(true); | enabled, visible and blocksGame as authored | 30s
+cc:1529	KILLED	test_serialize	slider.blocksGame = sl["BlocksGame"].AsBool(true); | enabled, visible and blocksGame as authored | 26s
+cc:1530	KILLED	test_serialize	slider.visible = sl["Visible"].AsBool(true); | enabled, visible and blocksGame as authored | 23s
+cc:1551	KILLED	test_serialize	panel.blocksGame = p["BlocksGame"].AsBool(false); | a panel that asks to be a lid still does (S14) | 25s

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -314,7 +314,7 @@
+ 
+     // Our own memory of the last call, never the caller's `wasDown`: a replay, a pause and a frame that never called this would each make that one wrong.
+     const bool wasDown = owner.lastDown;
+-    owner.lastDown = pointer.down;
++    
+ 
+     owner.pointerOverUI = false;
+     owner.owned = false;

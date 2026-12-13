@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -624,7 +624,7 @@
+ 
+     // A value that is no number is refused (it would write nothing a reader could take as intended); one that is not above zero is the default, as the engine reads it.
+     // Only the player's factor is written: the reference size and the mode are the game's.
+-    if (!std::isfinite(scale)) return;
++    
+     auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+     if (!settings) settings = &registry->ctx().emplace<UICanvas::UIScaleSettings>();
+     settings->userScale = scale > 0.0f ? scale : 1.0f;

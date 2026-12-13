@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -604,7 +604,7 @@
+     // The opt-in the card names. The settings are made with their defaults when the game has none, and only `enabled` is written otherwise: wrap, the capture of the
+     // game's own input and the ring's look are the game's.
+     auto* settings = registry->ctx().find<UICanvas::UINavigationSettings>();
+-    if (!settings) settings = &registry->ctx().emplace<UICanvas::UINavigationSettings>();
++    if (!settings) return;
+     settings->enabled = enabled != 0;
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -149,7 +149,7 @@
+     case UICanvas::SkinState::Focused:  own = &skin.focused; break;
+     case UICanvas::SkinState::Normal:   break;
+     }
+-    return own->empty() ? skin.normal : *own;
++    return *own;
+ }
+ 
+ // A colour with its alpha scaled, which is how a disabled part is dimmed.

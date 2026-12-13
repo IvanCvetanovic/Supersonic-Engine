@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -547,7 +547,7 @@
+     if (entity == entt::null) return;
+ 
+     // Clamped to the range and snapped to the step by the same function a drag uses, and a NaN is the slider's minimum there; not latched, as setChecked.
+-    UIInput::SetSliderValue(*registry, entity, value, false);
++    UIInput::SetSliderValue(*registry, entity, value, true);
+ }
+ 
+ int scriptWidgetsWasChanged(void* opaque, SupersonicEntity entityId) {

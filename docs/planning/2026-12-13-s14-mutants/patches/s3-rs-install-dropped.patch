@@ -1,0 +1,10 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -131,7 +131,6 @@
+         Input::BeginReplayedTick(recorded);
+         UIInput::BeginReplayedTickClicks(registry, recorded.clicked);
+         // The toggles' and sliders' values and change edges, from the file and not from what the watcher did with the mouse since the last tick (S14).
+-        UIInput::BeginReplayedTickValues(registry, recorded.uiValues);
+ 
+         // The rectangle the recorded frame was drawn into, which every screen
+         // position in that tick is relative to. Without it a session replayed

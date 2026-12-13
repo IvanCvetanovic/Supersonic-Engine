@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -331,7 +331,7 @@
+     Topmost topmost;
+     const glm::vec2 screenSize = gameRect.size();
+     if (screenSize.x >= 1.0f && screenSize.y >= 1.0f) {
+-        topmost = topmostUnderPointer(registry, gameRect, UICanvas::ScaleOf(registry, gameRect), stacked, pointer);
++        topmost = topmostUnderPointer(registry, gameRect, 1.0f, stacked, pointer);
+     }
+ 
+     const bool blocks = topmost.any && topmost.blocksGame;

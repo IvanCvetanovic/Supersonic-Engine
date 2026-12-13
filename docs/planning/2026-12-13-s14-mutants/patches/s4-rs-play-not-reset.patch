@@ -1,0 +1,11 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -37,8 +37,6 @@
+     // replaced by the snapshot's, so it would restore nothing.
+     TimeTravelDebugger::Clear();
+ 
+-    // A play session starts with nothing focused (S14, stage 4).
+-    UIInput::ResetNavigation(registry);
+ 
+     m_state = State::Play;
+     SUPERSONIC_LOG_INFO("PlayMode") << "Entering play mode (scene snapshotted)." << std::endl;

@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -417,7 +417,6 @@
+                 line << " uiv ";
+                 bool firstEntry = true;
+                 for (const auto& [name, text] : entries) {
+-                    if (!firstEntry) line << ',';
+                     line << text;
+                     firstEntry = false;
+                 }

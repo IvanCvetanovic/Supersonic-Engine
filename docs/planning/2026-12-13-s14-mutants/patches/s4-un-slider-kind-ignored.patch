@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -758,7 +758,7 @@
+     }
+ 
+     // One direction a frame, in a fixed order; a direction beats an accept.
+-    const bool horizontalSlider = focused->kind == UINavKind::Slider && focused->horizontal;
++    const bool horizontalSlider = focused->horizontal;
+     const bool verticalSlider = focused->kind == UINavKind::Slider && !focused->horizontal;
+     const auto move = [&](UINavDirection direction) {
+         result.state.focused = NavigateFocus(active, focused->entity, direction, settings.wrap);

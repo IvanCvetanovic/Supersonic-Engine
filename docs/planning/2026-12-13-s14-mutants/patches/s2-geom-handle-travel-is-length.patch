@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -313,7 +313,7 @@
+     const SliderAxis axis = axisOf(range, rect);
+     out.fraction = fractionOf(spanOf(range), value);
+ 
+-    const float handleStart = out.fraction * axis.travel;        // from the minimum end, to the handle's near edge
++    const float handleStart = out.fraction * axis.length;        // from the minimum end, to the handle's near edge
+     const float handleCentre = handleStart + axis.handle * 0.5f;
+     const float thickness = axis.cross * 0.4f;
+     const float trackStart = (axis.cross - thickness) * 0.5f;     // across the axis, from the rectangle's edge

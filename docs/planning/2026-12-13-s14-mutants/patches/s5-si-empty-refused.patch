@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -633,7 +633,7 @@
+ void scriptWidgetsSetImage(void* opaque, SupersonicEntity entityId, const char* path) {
+     entt::registry* registry = nullptr;
+     const auto entity = uiEntity(opaque, entityId, registry);
+-    if (entity == entt::null || !path) return;
++    if (entity == entt::null || !path || path[0] == '\0') return;
+ 
+     // The file by asset path, copied. An empty path clears it (and the image falls back to its handle or its placeholder); the image store resolves a path at draw time,
+     // so a path that names nothing is a missing-file placeholder and not a failure here.

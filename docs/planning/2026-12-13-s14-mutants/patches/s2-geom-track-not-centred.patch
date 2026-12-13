@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -316,7 +316,7 @@
+     const float handleStart = out.fraction * axis.travel;        // from the minimum end, to the handle's near edge
+     const float handleCentre = handleStart + axis.handle * 0.5f;
+     const float thickness = axis.cross * 0.4f;
+-    const float trackStart = (axis.cross - thickness) * 0.5f;     // across the axis, from the rectangle's edge
++    const float trackStart = 0.0f;     // across the axis, from the rectangle's edge
+ 
+     if (range.horizontal) {
+         out.handle = UIRect{glm::vec2(rect.min.x + handleStart, rect.min.y), glm::vec2(rect.min.x + handleStart + axis.handle, rect.min.y + axis.cross)};

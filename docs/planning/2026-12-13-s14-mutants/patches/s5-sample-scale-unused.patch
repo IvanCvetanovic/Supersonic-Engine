@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -630,7 +630,7 @@
+     if (w->wasChanged(w->opaque, scale)) {
+         const float factor = w->getValue(w->opaque, scale);
+         data->setState(data->opaque, self, "scale", factor);
+-        w->setUiScale(w->opaque, factor);
++        
+         ++heard;
+     }
+     if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));

@@ -1,0 +1,10 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -799,7 +799,6 @@
+                         return fail(lineNumber, "a 'uiv' segment belongs to version 3 and this file says version " +
+                                                     std::to_string(fileVersion));
+                     }
+-                    if (sawWidgets) return fail(lineNumber, "a second 'uiv' segment on one tick line");
+                     sawWidgets = true;
+ 
+                     std::set<WidgetName> named;

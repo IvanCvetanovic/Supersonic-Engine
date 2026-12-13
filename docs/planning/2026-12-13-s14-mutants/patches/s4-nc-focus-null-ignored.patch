@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -492,7 +492,7 @@
+ bool NavigationCapturesGameInput(const entt::registry& registry) {
+     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+     const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
+-    return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible && state->focused != entt::null &&
++    return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible &&
+            registry.valid(state->focused);
+ }
+ 

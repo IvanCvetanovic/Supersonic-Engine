@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -612,7 +612,7 @@
+         Input::UiValue value;
+         value.key = ClickKeyOf(registry, entity);
+         value.bits = toggle.checked ? 1u : 0u;
+-        value.changed = toggle.changedThisTick;
++        value.changed = toggle.changedPending;
+         value.slider = false;
+         toggles.push_back(value);
+     }

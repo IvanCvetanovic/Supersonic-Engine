@@ -3086,6 +3086,32 @@ static void testTheWidgetsBlockRefusesATokenThatNamesNothing() {
     CHECK_MSG(state != nullptr && state->focused == button, "setFocus on a live button");
 }
 
+// A plugin that hands the block an `opaque` of null (it kept none, or cleared it) gets the answer of a token that names nothing and no crash: the guards the first
+// sweep of S14's statements found nothing holding (a deleted guard dereferenced the null). Every call, with the token 0 and with a token that was live.
+static void testTheWidgetsBlockToleratesAnOpaqueOfNull() {
+    entt::registry registry;
+    const entt::entity box = addToggleWidget(registry, 0, true);
+    const SupersonicEntity boxToken = ScriptEngine::TokenOf(registry, box);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptWidgets& w = blocks.widgets;
+    for (const SupersonicEntity token : {SupersonicEntity{0}, boxToken}) {
+        CHECK_EQ(w.isChecked(nullptr, token), 0);
+        CHECK_EQ(w.getValue(nullptr, token), 0.0f);
+        CHECK_EQ(w.wasChanged(nullptr, token), 0);
+        w.setChecked(nullptr, token, 0);
+        w.setValue(nullptr, token, 0.9f);
+        w.setEnabled(nullptr, token, 0);
+        w.setFocus(nullptr, token);
+        w.setImage(nullptr, token, "assets/ui/b.png");
+    }
+    w.setNavigation(nullptr, 1);
+    CHECK_EQ(w.uiScale(nullptr), 1.0f);
+    w.setUiScale(nullptr, 2.0f);
+    CHECK_MSG(registry.get<UIToggleComponent>(box).checked && registry.get<UIToggleComponent>(box).enabled, "a null opaque writes nothing to the registry it was never given");
+    CHECK_MSG(registry.ctx().find<UICanvas::UINavigationSettings>() == nullptr && registry.ctx().find<UICanvas::UIScaleSettings>() == nullptr && registry.ctx().find<UICanvas::UINavigationState>() == nullptr,
+              "and makes no settings in it");
+}
+
 // ui->setVisible reached a text, a panel and a button and silently ignored every other element (the card's defect): a text field, an image, a shape, a stack, a toggle and a slider.
 static void testSetVisibleReachesEveryKindOfUiElement() {
     entt::registry registry;
@@ -3294,6 +3320,7 @@ static void runTests() {
     testTheWidgetsBlockEnablesFocusesAndSwitchesNavigationOn();
     testTheUiScaleOfTheWidgetsBlockIsTheSettingsUserScale();
     testTheWidgetsBlockRefusesATokenThatNamesNothing();
+    testTheWidgetsBlockToleratesAnOpaqueOfNull();
     testSetVisibleReachesEveryKindOfUiElement();
     testAScriptHearsAWidgetsChangeOnOneTickAndTheEventTheTickAfter();
     testAReplayHandsAScriptTheRecordedValuesAndChangesWhateverTheLivePointerDid();
@@ -3311,4 +3338,4 @@ static void runTests() {
     testShapeCastThroughTheScriptAbi();
 }
 
-TEST_MAIN("test_scriptabi", 915)
+TEST_MAIN("test_scriptabi", 924)

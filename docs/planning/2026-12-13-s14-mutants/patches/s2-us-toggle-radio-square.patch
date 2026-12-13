@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -878,7 +878,7 @@
+                 const ImU32 fillColor = toColor(withAlpha(fill, dim));
+                 const ImU32 markColor = toColor(withAlpha(toggle.checkColor, dim));
+ 
+-                if (toggle.group > 0) {
++                if (toggle.group > 1000) {
+                     // A radio: a disc, and a smaller one inside it when it is the chosen one.
+                     draw->AddCircleFilled(toVec(centre), side * 0.5f, fillColor, 32);
+                     if (toggle.checked) draw->AddCircleFilled(toVec(centre), side * 0.28f, markColor, 24);

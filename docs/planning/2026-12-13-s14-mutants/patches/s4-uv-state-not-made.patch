@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -321,7 +321,7 @@
+     if (held != nullptr) {
+         *held = result.state;
+     } else {
+-        registry.ctx().emplace<UICanvas::UINavigationState>(result.state);
++        (void)result;
+     }
+ 
+     if (result.activated != entt::null) {

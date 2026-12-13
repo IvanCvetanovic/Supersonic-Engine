@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -334,7 +334,7 @@
+         topmost = topmostUnderPointer(registry, gameRect, UICanvas::ScaleOf(registry, gameRect), stacked, pointer);
+     }
+ 
+-    const bool blocks = topmost.any && topmost.blocksGame;
++    const bool blocks = false;
+     owner.pointerOverUI = blocks;
+     owner.topmost = topmost.any ? topmost.entity : entt::null;
+ 

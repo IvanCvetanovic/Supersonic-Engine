@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -635,7 +635,6 @@
+             if (!skin.hover.empty())    writeAssetRef(out, inner, "Hover", skin.hover, ",\n");
+             if (!skin.pressed.empty())  writeAssetRef(out, inner, "Pressed", skin.pressed, ",\n");
+             if (!skin.disabled.empty()) writeAssetRef(out, inner, "Disabled", skin.disabled, ",\n");
+-            if (!skin.focused.empty())  writeAssetRef(out, inner, "Focused", skin.focused, ",\n");
+             out << inner << "  \"Border\": [" << jsonSafe(skin.border.left, "UIButton.skin") << ", " << jsonSafe(skin.border.top, "UIButton.skin") << ", "
+                 << jsonSafe(skin.border.right, "UIButton.skin") << ", " << jsonSafe(skin.border.bottom, "UIButton.skin") << "],\n";
+             out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]\n";

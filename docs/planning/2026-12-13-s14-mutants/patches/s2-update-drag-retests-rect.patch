@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -373,7 +373,7 @@
+     // A press that takes the HANDLE moves nothing: it is taken where it is, however the pointer sits on it. Everything else that drags - a press on the track, a held
+     // drag - sets the value from where the pointer is.
+     bool tookTheHandle = false;
+-    if (previous.dragging && pointer.down) {
++    if (previous.dragging && pointer.down && state.hovered) {
+         // Still held. The rectangle is not tested again, as a held button's is not: the drag belongs to the slider until the pointer comes up.
+         state.dragging = true;
+         state.grabOffset = previous.grabOffset;

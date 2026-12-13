@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -373,7 +373,6 @@
+             previous, UICanvas::UISliderRange{slider.minValue, slider.maxValue, slider.step, slider.horizontal}, rect, effective);
+         slider.hovered = state.hovered;
+         slider.dragging = state.dragging;
+-        slider.grabOffset = state.grabOffset;
+         slider.value = state.value;
+         if (state.changed) slider.changedPending = true;
+     }

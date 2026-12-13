@@ -1,0 +1,11 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1102,7 +1102,7 @@
+         // it keeps painting.
+         const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
+         const bool brushOwnsClick =
+-            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, viewportPos, viewportPanelSize);
++            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered, viewportPos, viewportPanelSize);
+ 
+         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
+         // called): ViewportToolRules::ClickPicks says whether this click picks.

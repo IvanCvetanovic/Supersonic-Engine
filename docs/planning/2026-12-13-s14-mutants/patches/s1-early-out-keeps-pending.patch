@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -323,7 +323,6 @@
+     // Nothing here can own the pointer: clear what a scene that had something left behind, and stop. The caller has not computed a layout either.
+     if (!PointerOwnerNeeded(registry)) {
+         owner.pressedOnUI = false;
+-        owner.pressPending = false;
+         return;
+     }
+ 

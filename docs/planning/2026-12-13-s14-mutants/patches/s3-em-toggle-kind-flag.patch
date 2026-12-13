@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -672,7 +672,7 @@
+         event.kind = EventQueue::kUiValueChanged;
+         event.source = EntityIds::Of(registry, entity);
+         event.value[0] = toggle.checked ? 1.0f : 0.0f;
+-        event.value[1] = 0.0f;
++        event.value[1] = 1.0f;
+         EventQueue::Emit(registry, event);
+     }
+     for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {

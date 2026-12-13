@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -617,7 +617,7 @@
+     }
+ 
+     int heard = 0;
+-    if (w->wasChanged(w->opaque, volume)) {
++    if (w->isChecked(w->opaque, muted) || true) {
+         data->setState(data->opaque, self, "volume", w->getValue(w->opaque, volume));
+         ++heard;
+     }

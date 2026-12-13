@@ -1,0 +1,11 @@
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -2743,7 +2743,7 @@
+     // Whether a tap on this button is the UI's alone and the game under it does not see it (ViewportInfo::pointerOverGame is false for a tick that pointer owns:
+     // UIInput::ResolvePointerOwner, S14). True by default, which is what a player expects of a menu; false makes the button click-through for the GAME (the button
+     // itself still answers). A disabled button still blocks: it is drawn and it covers. Saved only when false.
+-    bool blocksGame{true};
++    bool blocksGame{false};
+ 
+     // Rebuilt from the pointer every frame and deliberately NOT serialised: a
+     // button saved mid-press would come back stuck, and a click restored from

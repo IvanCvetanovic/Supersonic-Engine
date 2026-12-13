@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -366,7 +366,7 @@
+ 
+     state.hovered = Contains(rect, pointer.position);
+ 
+-    const bool pressEdge = pointer.down && !pointer.wasDown;
++    const bool pressEdge = pointer.down;
+     const SliderAxis axis = axisOf(range, rect);
+     const SliderSpan span = spanOf(range);
+ 

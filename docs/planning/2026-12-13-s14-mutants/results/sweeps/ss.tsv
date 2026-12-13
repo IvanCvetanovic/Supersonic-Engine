@@ -1,0 +1,28 @@
+# ss plugins/sample_scripts/SampleScripts.cpp lines 0-0: 27 candidate statements; suites test_scripts
+ss:601	SURVIVED		if (!ctx->widgets || !ctx->lookup || !ctx->data) return; |  | 9s
+ss:602	NOT-A-MUTANT (does not build)	const SupersonicScriptWidgets* w = ctx->widgets;
+ss:603	NOT-A-MUTANT (does not build)	const SupersonicScriptLookup* lookup = ctx->lookup;
+ss:604	NOT-A-MUTANT (does not build)	const SupersonicScriptData* data = ctx->data;
+ss:605	NOT-A-MUTANT (does not build)	const SupersonicEntity self = ctx->entityId;
+ss:606	NOT-A-MUTANT (does not build)	const SupersonicEntity volume = lookup->findByName(lookup->opaque, "MusicVolume");
+ss:607	NOT-A-MUTANT (does not build)	const SupersonicEntity muted = lookup->findByName(lookup->opaque, "Muted");
+ss:608	NOT-A-MUTANT (does not build)	const SupersonicEntity scale = lookup->findByName(lookup->opaque, "MenuScale");
+ss:611	KILLED	test_scripts	data->setState(data->opaque, self, "started", 1.0f); | an unlatched write is not heard | 0s
+ss:612	KILLED	test_scripts	data->setState(data->opaque, self, "volume", w->getValue(w->opaque, volume)); | and takes the values it starts with | 0s
+ss:613	KILLED	test_scripts	data->setState(data->opaque, self, "muted", static_cast<float>(w->isChecked(w->opaque, muted))); | and takes the values it starts with | 0s
+ss:614	KILLED	test_scripts	data->setState(data->opaque, self, "scale", w->getValue(w->opaque, scale)); | and takes the values it starts with | 0s
+ss:615	KILLED	test_scripts	w->setNavigation(w->opaque, 1); | the first tick turns focus navigation on | 0s
+ss:616	KILLED	test_scripts	w->setFocus(w->opaque, volume); | and focuses the volume slider without showing the ring | 0s
+ss:619	NOT-A-MUTANT (does not build)	int heard = 0;
+ss:621	KILLED	test_scripts	data->setState(data->opaque, self, "volume", w->getValue(w->opaque, volume)); | the tick with the edit hears it and keeps the value | 0s
+ss:622	KILLED	test_scripts	++heard; | the tick with the edit hears it and keeps the value | 0s
+ss:625	NOT-A-MUTANT (does not build)	const int isMuted = w->isChecked(w->opaque, muted);
+ss:626	KILLED	test_scripts	data->setState(data->opaque, self, "muted", static_cast<float>(isMuted)); | checking Muted is heard | 0s
+ss:627	KILLED	test_scripts	w->setEnabled(w->opaque, volume, isMuted ? 0 : 1); | and the volume slider is disabled by the script | 0s
+ss:628	KILLED	test_scripts	++heard; | checking Muted is heard | 0s
+ss:631	NOT-A-MUTANT (does not build)	const float factor = w->getValue(w->opaque, scale);
+ss:632	KILLED	test_scripts	data->setState(data->opaque, self, "scale", factor); | the scale slider sets UIScaleSettings::userScale | 0s
+ss:633	KILLED	test_scripts	w->setUiScale(w->opaque, factor); | exit 139 | 0s
+ss:634	KILLED	test_scripts	++heard; | and every edit was counted once | 0s
+ss:636	KILLED	test_scripts	if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "cha | the tick with the edit hears it and keeps the value | 0s
+ss:668	KILLED	test_scripts	host->registerScript(host->opaque, "SettingsMenuScript", &settingsMenuScript); | the sample plugin loads with the settings menu script | 0s

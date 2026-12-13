@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -831,6 +831,8 @@
+         if (!pictured) {
+             draw->AddRectFilled(toVec(rect.min), toVec(rect.max), toColor(fill),
+                                 button.cornerRadius * scale);
++        } else {
++            continue;
+         }
+ 
+         if (!button.label.empty()) {

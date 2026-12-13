@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -385,8 +385,6 @@
+             const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+             state.grabOffset = alongOf(range, rect, pointer.position) - centre;
+             tookTheHandle = true;
+-        } else {
+-            state.grabOffset = 0.0f;
+         }
+     }
+ 

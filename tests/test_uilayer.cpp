@@ -948,6 +948,59 @@ static void testAClippedRowTakesNoClick() {
               "is about the clip rather than about the click machinery");
 }
 
+constexpr ImU32 kClippedToggleBox = IM_COL32(210, 30, 140, 255);
+constexpr ImU32 kClippedSliderTrack = IM_COL32(30, 140, 210, 255);
+
+// A toggle and a slider that each cross the bottom edge of a viewport (S14): the box starts inside it and ends 28 below, the track likewise. `clips` is the panel's switch.
+static void buildAToggleAndASliderAcrossTheViewportEdge(entt::registry& registry, bool clips) {
+    const auto viewport = registry.create();
+    auto& panel = registry.emplace<UIPanelComponent>(viewport);
+    panel.anchor = UIAnchor::TopLeft;
+    panel.offset = glm::vec2(100.0f, 100.0f);
+    panel.size = glm::vec2(400.0f, 200.0f);   // (100,100) to (500,300)
+    panel.color = toVec4(kOverlay);
+    panel.cornerRadius = 0.0f;
+    panel.clipsChildren = clips;
+
+    const auto toggle = registry.create();
+    auto& box = registry.emplace<UIToggleComponent>(toggle);
+    box.label.clear();
+    box.anchor = UIAnchor::TopLeft;
+    box.offset = glm::vec2(120.0f, 280.0f);
+    box.size = glm::vec2(320.0f, 48.0f);   // the box is 48 square: 280 to 328
+    box.boxColor = toVec4(kClippedToggleBox);
+    registry.emplace<HierarchyComponent>(toggle).parent = viewport;
+
+    const auto slider = registry.create();
+    auto& bar = registry.emplace<UISliderComponent>(slider);
+    bar.anchor = UIAnchor::TopLeft;
+    bar.offset = glm::vec2(200.0f, 200.0f);
+    bar.size = glm::vec2(40.0f, 140.0f);   // a vertical bar (200 to 340): the track reaches 40 past the edge
+    bar.horizontal = false;
+    bar.trackColor = toVec4(kClippedSliderTrack);
+    registry.emplace<HierarchyComponent>(slider).parent = viewport;
+}
+
+static void testAToggleAndASliderPartlyOutsideAClippingPanelAreCutAtItsEdge() {
+    HeadlessImGui imgui;
+    {
+        entt::registry registry;
+        buildAToggleAndASliderAcrossTheViewportEdge(registry, false);
+        const Extent box = measureDrawn(registry, kClippedToggleBox);
+        const Extent track = measureDrawn(registry, kClippedSliderTrack);
+        CHECK_MSG(box.vertices > 0 && box.maxY > 320.0f, "the control, no clip: the toggle's box reaches its own bottom, 328");
+        CHECK_MSG(track.vertices > 0 && track.maxY > 320.0f, "and the slider's track reaches past the viewport too");
+    }
+    {
+        entt::registry registry;
+        buildAToggleAndASliderAcrossTheViewportEdge(registry, true);
+        const Extent box = measureDrawn(registry, kClippedToggleBox);
+        const Extent track = measureDrawn(registry, kClippedSliderTrack);
+        CHECK_MSG(box.vertices > 0 && box.maxY <= 300.5f, "under the clip nothing of the toggle's box is counted below the viewport's bottom edge, 300");
+        CHECK_MSG(track.vertices > 0 && track.maxY <= 300.5f, "nor of the slider's track, which crosses the same edge");
+    }
+}
+
 static void testNestedClipsIntersectRatherThanReplace() {
     // An inner panel wider than its container must not let its rows escape:
     // the two clips compose, and the smaller wins on every edge.
@@ -2737,6 +2790,7 @@ static void runTests() {
     testAClipHidesTheRowBelowItsViewport();
     testAClippedRowTakesNoClick();
     testNestedClipsIntersectRatherThanReplace();
+    testAToggleAndASliderPartlyOutsideAClippingPanelAreCutAtItsEdge();
     testAClipUnderAPlainContainerStillClips();
 
     testTheWindowOverlayIsPlacedRightAfterThePictureAndThenTheReset();
@@ -2782,4 +2836,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 244)
+TEST_MAIN("test_uilayer", 248)

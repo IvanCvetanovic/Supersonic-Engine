@@ -1,0 +1,10 @@
+# ar src/core/AssetRepointer.cpp lines 0-0: 9 candidate statements; suites test_assetdatabase,test_undo
+ar:75	NOT-A-MUTANT (does not build)	UIStateSkin& skin = registry.get<UIButtonComponent>(entity).skin;
+ar:77	KILLED	test_assetdatabase	if (repoint(*path, move)) ++result.componentFields; | a skin's normal picture follows the file | 40s
+ar:81	NOT-A-MUTANT (does not build)	auto& toggle = registry.get<UIToggleComponent>(entity);
+ar:82	KILLED	test_assetdatabase	if (repoint(toggle.onImage, move)) ++result.componentFields; | a toggle's on picture | 8s
+ar:83	KILLED	test_assetdatabase	if (repoint(toggle.offImage, move)) ++result.componentFields; | a toggle's off picture follows the file too | 9s
+ar:86	NOT-A-MUTANT (does not build)	auto& slider = registry.get<UISliderComponent>(entity);
+ar:87	KILLED	test_assetdatabase	if (repoint(slider.trackImage, move)) ++result.componentFields; | a slider's track picture | 9s
+ar:88	KILLED	test_assetdatabase	if (repoint(slider.fillImage, move)) ++result.componentFields; | its fill picture | 8s
+ar:89	KILLED	test_assetdatabase	if (repoint(slider.handleImage, move)) ++result.componentFields; | and a slider's handle picture | 9s

@@ -1,0 +1,10 @@
+--- a/src/core/AssetRepointer.cpp
++++ b/src/core/AssetRepointer.cpp
+@@ -84,7 +84,6 @@
+         }
+         for (auto entity : registry.view<UISliderComponent>()) {
+             auto& slider = registry.get<UISliderComponent>(entity);
+-            if (repoint(slider.trackImage, move)) ++result.componentFields;
+             if (repoint(slider.fillImage, move)) ++result.componentFields;
+             if (repoint(slider.handleImage, move)) ++result.componentFields;
+         }

@@ -1,0 +1,10 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -584,6 +584,7 @@
+     const glm::vec2 size = rect.size();
+     if (viewport != nullptr && size.x >= 1.0f && size.y >= 1.0f && UIInput::PointerOwnerNeeded(registry)) {
+         stacked = layoutStacksImpl(registry, rect, font, UICanvas::ScaleOf(registry, rect));
++        stacked = UICanvas::StackedLayout{};
+         laidOut = true;
+     }
+ 

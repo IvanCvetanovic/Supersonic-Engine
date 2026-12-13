@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1523,7 +1523,6 @@
+         slider.handleColor = readVec4(sl["HandleColor"], slider.handleColor);
+         slider.handleHoverColor = readVec4(sl["HandleHoverColor"], slider.handleHoverColor);
+         slider.trackImage = readAssetRef(sl, "TrackImage");
+-        slider.fillImage = readAssetRef(sl, "FillImage");
+         slider.handleImage = readAssetRef(sl, "HandleImage");
+         slider.enabled = sl["Enabled"].AsBool(true);
+         slider.blocksGame = sl["BlocksGame"].AsBool(true);

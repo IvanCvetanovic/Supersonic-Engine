@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -507,7 +507,7 @@
+     pointer.position = pointerPosition;
+     pointer.down = pointerDown;
+     // Active only while the window says the pointer is over the game, and the cursor is a cursor at all. The rectangle is the one the frame before published.
+-    pointer.active = viewport != nullptr && viewport->pointerOverGame && cursorFree;
++    pointer.active = viewport != nullptr && cursorFree;
+     const UIRect rect = viewport != nullptr ? viewport->rect : UIRect{};
+ 
+     // The layout, only when something can own the pointer and there is a rectangle to lay it out in. An empty one is not read by UIInput in the other case.

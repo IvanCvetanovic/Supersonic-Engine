@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -581,7 +581,7 @@
+ 
+     // The token 0 takes the focus away. Nothing is made for it: a game that never navigated has no state to clear.
+     if (entityId == 0) {
+-        if (auto* state = registry->ctx().find<UICanvas::UINavigationState>()) state->focused = entt::null;
++        if (registry->ctx().find<UICanvas::UINavigationState>()) {}
+         return;
+     }
+ 

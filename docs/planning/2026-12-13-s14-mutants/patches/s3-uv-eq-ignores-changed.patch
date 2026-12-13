@@ -1,0 +1,11 @@
+--- a/src/core/Input.hpp
++++ b/src/core/Input.hpp
+@@ -364,7 +364,7 @@
+         bool slider{false};
+ 
+         bool operator==(const UiValue& other) const {
+-            return key == other.key && bits == other.bits && changed == other.changed && slider == other.slider;
++            return key == other.key && bits == other.bits && slider == other.slider;
+         }
+         bool operator!=(const UiValue& other) const { return !(*this == other); }
+     };

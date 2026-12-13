@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -276,7 +276,7 @@
+     using UICanvas::UINavCandidate;
+     using UICanvas::UINavKind;
+     for (auto [entity, button] : registry.view<const UIButtonComponent>().each()) {
+-        if (!button.visible || !button.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
++        if (!button.enabled || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+         out.push_back(UINavCandidate{entity, UINavKind::Button, rectFor(stacked, entity, button.anchor, button.offset, button.size, gameRect, scale),
+                                      layerOf(registry, entity), true});
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -334,7 +334,7 @@
+ float SnapSliderValue(const UISliderRange& range, float value) {
+     const SliderSpan span = spanOf(range);
+     if (!(span.span > 0.0f) || !std::isfinite(span.minValue + span.span)) return span.minValue;
+-    if (std::isnan(value)) return span.minValue;
++    if (std::isnan(value)) return 0.0f;
+     const float maxValue = span.minValue + span.span;
+     const float clamped = std::clamp(value, span.minValue, maxValue);
+     if (!(range.step > 0.0f) || !std::isfinite(range.step)) return clamped;

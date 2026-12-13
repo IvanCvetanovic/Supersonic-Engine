@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -679,7 +679,7 @@
+             break;
+         }
+     }
+-    if (origin == nullptr) return entt::null;
++    if (origin == nullptr) return from;
+ 
+     const glm::vec2 here = centreOf(origin->rect);
+     Choice ahead;    // the nearest strictly in the half-plane the direction names

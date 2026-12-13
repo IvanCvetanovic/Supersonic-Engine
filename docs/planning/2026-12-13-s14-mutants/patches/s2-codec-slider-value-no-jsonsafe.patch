@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -714,7 +714,7 @@
+         out << indent << "  \"Value\": " << jsonSafe(slider->value, "UISlider") << ",\n";
+         out << indent << "  \"Min\": " << jsonSafe(slider->minValue, "UISlider") << ",\n";
+         out << indent << "  \"Max\": " << jsonSafe(slider->maxValue, "UISlider") << ",\n";
+-        out << indent << "  \"Step\": " << jsonSafe(slider->step, "UISlider") << ",\n";
++        out << indent << "  \"Step\": " << slider->step << ",\n";
+         out << indent << "  \"Horizontal\": " << (slider->horizontal ? "true" : "false") << ",\n";
+         out << indent << "  \"Anchor\": " << static_cast<int>(slider->anchor) << ",\n";
+         out << indent << "  \"Offset\": [" << jsonSafe(slider->offset.x, "UISlider") << ", " << jsonSafe(slider->offset.y, "UISlider") << "],\n";

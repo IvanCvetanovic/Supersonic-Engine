@@ -1,0 +1,3 @@
+# rs src/core/RecordingSession.cpp lines 0-0: 2 candidate statements; suites test_replay,test_simdriver
+rs:134	KILLED	test_replay,test_simdriver	UIInput::BeginReplayedTickValues(registry, recorded.uiValues); | each widget reads the level the recording has for it, and not what the mouse left (tick 0) | 9s
+rs:164	KILLED	test_replay,test_simdriver	captured.uiValues = UIInput::ValuesThisTick(registry); | the file is version 3 and says it in a uiv segment | 5s

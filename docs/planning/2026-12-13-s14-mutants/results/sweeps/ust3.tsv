@@ -1,0 +1,7 @@
+# ust3 src/core/UISystem.cpp lines 0-0: 6 candidate statements; suites test_uilayer,test_uiinput,test_uinav,test_uicanvas,test_scriptabi,test_replay
+ust3:119	SURVIVED		if (stacked.Hidden(entity) || stacked.Clipped(entity)) return false; |  | 33s
+ust3:127	SURVIVED		if (!toggle->visible) return false; |  | 12s
+ust3:138	SURVIVED		return false; |  | 11s
+ust3:186	SURVIVED		case UICanvas::SkinState::Normal:   break; |  | 11s
+ust3:899	KILLED	test_uilayer	const ClipScope clip(draw, stacked, entity); | under the clip nothing of the toggle's box is counted below the viewport's bottom edge, 300 | 11s
+ust3:947	KILLED	test_uilayer	const ClipScope clip(draw, stacked, entity); | nor of the slider's track, which crosses the same edge | 12s

@@ -1,0 +1,13 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1479,8 +1479,8 @@
+         SupersonicScriptRandom{random, scriptRngUnit, scriptRngRange, scriptRngIntRange, scriptRngChance},
+         SupersonicScriptCharacter{character, scriptCharacterMove, scriptCharacterMoveKinematic, scriptCharacterAddImpulse,
+                                   scriptCharacterAddImpulseAtPoint, scriptCharacterTrySetHeight},
+-        SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetChecked, scriptWidgetsGetValue, scriptWidgetsSetValue,
+-                                scriptWidgetsWasChanged, scriptWidgetsSetEnabled, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
++        SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetEnabled, scriptWidgetsGetValue, scriptWidgetsSetValue,
++                                scriptWidgetsWasChanged, scriptWidgetsSetChecked, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
+                                 scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
+     };
+ }

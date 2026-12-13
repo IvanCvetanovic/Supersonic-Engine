@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -680,7 +680,7 @@
+         EventQueue::Event event;
+         event.kind = EventQueue::kUiValueChanged;
+         event.source = EntityIds::Of(registry, entity);
+-        event.value[0] = slider.value;
++        event.value[0] = 0.0f;
+         event.value[1] = 1.0f;
+         EventQueue::Emit(registry, event);
+     }

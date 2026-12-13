@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -461,8 +461,6 @@
+         members.push_back(entity);
+         entries.push_back(UICanvas::UIRadioEntry{toggle.group, toggle.checked});
+     }
+-    if (!found) return false;
+-
+     bool changed = false;
+     if (entries[index].group > 0 && !wantChecked) {
+         // Unchecking a radio is the caller's to ask and ResolveRadio's rule does not cover it (the player cannot): it just unchecks.

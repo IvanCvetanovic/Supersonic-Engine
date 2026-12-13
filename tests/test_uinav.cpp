@@ -569,6 +569,18 @@ static void testTheFirstInputFocusesTheTopmostButtonAndTheRestMoveByPosition() {
     CHECK_MSG(focusedOf(registry) == second && ringOf(registry), "a frame with no input keeps both");
 }
 
+// An entity that holds two widget components (a button and a slider, say) is a candidate twice; the walk is from its FIRST listing, and so is the kind an accept reads
+// (the first sweep of S14's statements found the `break` of each search held by nothing).
+static void testAnEntityListedTwiceIsTakenAtItsFirstListing() {
+    const std::vector<UINavCandidate> cells = {candidate(1, box(40, 40, 200, 60)), candidate(2, box(40, 140, 200, 60)), candidate(1, box(40, 540, 200, 60))};
+    CHECK_EQ(number(NavigateFocus(cells, id(1), UINavDirection::Down, false)), 2u);
+
+    const std::vector<UINavCandidate> kinds = {candidate(1, box(40, 40, 200, 60), UINavKind::Button), candidate(2, box(40, 140, 200, 60)),
+                                               candidate(1, box(40, 40, 200, 60), UINavKind::Slider)};
+    const UINavResult accept = UICanvas::UpdateNavigation(focusOn(1, true), enabledSettings(), pressed(false, false, false, false, true), kinds);
+    CHECK_MSG(accept.activated == id(1), "an accept reads the first listing's kind: a button, so it is pressed");
+}
+
 static void testWrapIsTheSettingsChoice() {
     entt::registry registry;
     const auto first = addButton(registry, glm::vec2(40.0f, 40.0f));
@@ -1359,6 +1371,7 @@ static void runTests()
     testATieGoesToTheSmallerSidewaysOffsetThenToTheEarlierCandidate();
     testWrapGoesToTheFarSideAndOnlyWhenAskedFor();
     testAnElementAloneStaysFocusedEvenWithWrap();
+    testAnEntityListedTwiceIsTakenAtItsFirstListing();
     testAFocusThatIsNotAmongTheCandidatesMovesNowhere();
     testTheFirstFocusIsTheTopmostThenTheLeftmost();
     testDisabledNavigationClearsWhatItHeldAndDoesNothing();
@@ -1410,4 +1423,4 @@ static void runTests()
 }
 
 // The floor is the count (GCC 13.3, Linux x64): raised in step with the cases, never lowered.
-TEST_MAIN("test_uinav", 345)
+TEST_MAIN("test_uinav", 347)

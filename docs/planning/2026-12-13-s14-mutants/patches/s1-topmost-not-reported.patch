@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -336,7 +336,7 @@
+ 
+     const bool blocks = topmost.any && topmost.blocksGame;
+     owner.pointerOverUI = blocks;
+-    owner.topmost = topmost.any ? topmost.entity : entt::null;
++    owner.topmost = entt::null;
+ 
+     const bool pressEdge = pointer.down && !wasDown;
+     if (pressEdge) {

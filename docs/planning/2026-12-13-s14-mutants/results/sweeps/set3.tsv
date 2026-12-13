@@ -1,0 +1,4 @@
+# set3 src/core/ScriptEngine.cpp lines 0-0: 3 candidate statements; suites test_scriptabi,test_scripts,test_uiinput,test_events,test_simdriver
+set3:528	SURVIVED		if (entity == entt::null) return; |  | 66s
+set3:607	KILLED	test_scriptabi,test_scripts	if (!settings) settings = &registry->ctx().emplace<UICanvas::UINavigationSettings>(); | exit 139 | 9s
+set3:640	KILLED	test_scriptabi	if (auto* image = registry->try_get<UIImageComponent>(entity)) image->path = path; | setImage copies the path | 10s

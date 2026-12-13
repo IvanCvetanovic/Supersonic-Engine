@@ -42,10 +42,13 @@ namespace UIInput {
 // exactly the case the guard existed for.
 //
 // The question a guard has to ask is who owned the pointer when it went DOWN.
-// `topmostUnderPointer` below already computes that, over panels and fields as
-// well as buttons, and throws it away. Whoever builds the guard should start
-// there; and anything the SIMULATION reads has to come off clickedThisTick
-// instead, because that is what a replay assigns and no frame count is recorded.
+// `topmostUnderPointer` below computes that, over panels, fields, buttons, toggles and
+// sliders, and the guard is built on it (S14): ResolvePointerOwner, once a frame before
+// the ticks, answers it into the registry's UIPointerOwnership, and the tick reads it as
+// ViewportInfo::pointerOverGame, which the recording already carries. Anything the
+// SIMULATION reads from the UI itself still has to come off what a tick was handed
+// (clickedThisTick, a widget's value and changedThisTick) and never off a frame's flag,
+// because that is what a replay assigns and no frame count is recorded.
 //
 // The keyboard is NOT defaulted, and that is on purpose. An inert default is
 // exactly the argument a caller forgets, and the symptom would be a field that

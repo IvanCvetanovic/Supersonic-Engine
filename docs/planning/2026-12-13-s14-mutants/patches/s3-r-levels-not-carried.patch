@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1034,7 +1034,7 @@
+ 
+         // The widget levels carry like the pointer's; the edge belongs to the tick that wrote it, as a click does.
+         tick.uiValues.reserve(widgets.size());
+-        for (const auto& [name, bits] : widgets) {
++        for (const auto& [name, bits] : (line != nullptr ? widgets : std::map<WidgetName, uint32_t>{})) {
+             Input::UiValue value;
+             value.key = name.second;
+             value.bits = bits;

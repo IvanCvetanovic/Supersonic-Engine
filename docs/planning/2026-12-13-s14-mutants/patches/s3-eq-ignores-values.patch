@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -599,7 +599,7 @@
+            mousePosition == other.mousePosition && contacts == other.contacts &&
+            clicked == other.clicked && hasViewport == other.hasViewport &&
+            viewportMin == other.viewportMin && viewportSize == other.viewportSize &&
+-           pointerOverGame == other.pointerOverGame && scroll == other.scroll && uiValues == other.uiValues;
++           pointerOverGame == other.pointerOverGame && scroll == other.scroll;
+ }
+ 
+ Input::TickInput Input::CaptureTickInput() {

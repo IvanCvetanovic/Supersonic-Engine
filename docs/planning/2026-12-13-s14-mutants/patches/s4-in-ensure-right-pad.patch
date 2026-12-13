@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -304,7 +304,7 @@
+ void Input::EnsureNavigationBindings() {
+     struct Default { const char* action; int key; int button; };
+     static constexpr Default defaults[] = {{NavAction::Up, Key::Up, Pad::DpadUp},       {NavAction::Down, Key::Down, Pad::DpadDown},
+-                                           {NavAction::Left, Key::Left, Pad::DpadLeft}, {NavAction::Right, Key::Right, Pad::DpadRight},
++                                           {NavAction::Left, Key::Left, Pad::DpadLeft}, {NavAction::Right, Key::Right, Pad::DpadLeft},
+                                            {NavAction::Accept, Key::Enter, Pad::A},     {NavAction::Cancel, Key::Escape, Pad::B}};
+     for (const Default& d : defaults) {
+         // An action the game already bound (S12's rebinding, or its own) keeps exactly what it was given.

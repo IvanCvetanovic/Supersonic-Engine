@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1521,7 +1521,7 @@
+         slider.trackColor = readVec4(sl["TrackColor"], slider.trackColor);
+         slider.fillColor = readVec4(sl["FillColor"], slider.fillColor);
+         slider.handleColor = readVec4(sl["HandleColor"], slider.handleColor);
+-        slider.handleHoverColor = readVec4(sl["HandleHoverColor"], slider.handleHoverColor);
++        slider.handleHoverColor = readVec4(sl["HandleColor"], slider.handleHoverColor);
+         slider.trackImage = readAssetRef(sl, "TrackImage");
+         slider.fillImage = readAssetRef(sl, "FillImage");
+         slider.handleImage = readAssetRef(sl, "HandleImage");

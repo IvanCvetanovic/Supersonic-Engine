@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -120,7 +120,7 @@
+     if (const auto* button = registry.try_get<UIButtonComponent>(entity)) {
+         if (!button->visible) return false;
+         rect = placedRect(stacked, entity, button->anchor, button->offset, button->size, gameRect, scale);
+-        rounding = button->cornerRadius * scale;
++        rounding = 0.0f;
+         return true;
+     }
+     if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {

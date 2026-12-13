@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -411,7 +411,7 @@
+                     continue;
+                 }
+                 entries[it->first] = widgetEntryPrefix(it->first) + "-";
+-                it = previousWidgets.erase(it);
++                ++it;
+             }
+             if (!entries.empty()) {
+                 line << " uiv ";

@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -860,7 +860,7 @@
+         const ClipScope clip(draw, stacked, entity);
+ 
+         const UIRect rect = placedRect(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale);
+-        const float dim = toggle.enabled ? 1.0f : 0.45f;
++        const float dim = 1.0f;
+ 
+         // The box is a square the rectangle's height (or its width, when that is less) at the left edge; the label sits to the right of it.
+         const float side = std::min(rect.size().x, rect.size().y);

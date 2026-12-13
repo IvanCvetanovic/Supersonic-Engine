@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -541,7 +541,6 @@
+     }
+     for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+         slider.changedThisTick = slider.changedPending;
+-        slider.changedPending = false;
+     }
+ 
+     // A press the UI took (ResolvePointerOwner) that no tick has read yet is read by THIS one: the tick is told the pointer is not the game's, even if the press

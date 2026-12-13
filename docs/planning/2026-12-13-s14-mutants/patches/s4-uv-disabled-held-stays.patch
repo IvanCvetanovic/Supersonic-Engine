@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -304,7 +304,7 @@
+     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+     if (settings == nullptr) return;
+     auto* held = registry.ctx().find<UICanvas::UINavigationState>();
+-    if (!settings->enabled && held == nullptr) return;
++    if (!settings->enabled) return;
+     const UICanvas::UINavigationState previous = held != nullptr ? *held : UICanvas::UINavigationState{};
+ 
+     UICanvas::UINavResult result;

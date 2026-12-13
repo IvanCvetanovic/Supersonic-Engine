@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -621,7 +621,7 @@
+         Input::UiValue value;
+         value.key = ClickKeyOf(registry, entity);
+         std::memcpy(&value.bits, &slider.value, sizeof(value.bits));
+-        value.changed = slider.changedThisTick;
++        value.changed = false;
+         value.slider = true;
+         sliders.push_back(value);
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -197,7 +197,7 @@
+     for (const int button : binding.mouseButtons) {
+         if (button >= 0 && button < MouseButton::Count && state.mouseButtons[button]) return true;
+     }
+-    if (state.padConnected && !navigationHolds) {
++    if (state.padConnected) {
+         for (const int button : binding.padButtons) {
+             if (button >= 0 && button < Pad::ButtonCount && state.padButtons[button]) return true;
+         }

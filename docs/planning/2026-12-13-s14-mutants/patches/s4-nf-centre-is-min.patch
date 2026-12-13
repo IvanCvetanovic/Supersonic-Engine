@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -681,7 +681,7 @@
+     }
+     if (origin == nullptr) return entt::null;
+ 
+-    const glm::vec2 here = centreOf(origin->rect);
++    const glm::vec2 here = origin->rect.min;
+     Choice ahead;    // the nearest strictly in the half-plane the direction names
+     Choice behind;   // for a wrap: the farthest strictly the other way, a sideways offset counting against it as it does for the near one
+     for (const UINavCandidate& candidate : candidates) {

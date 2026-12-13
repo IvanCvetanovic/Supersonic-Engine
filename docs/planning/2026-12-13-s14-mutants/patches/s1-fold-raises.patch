@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -351,7 +351,7 @@
+ 
+     // THE FOLD. What a tick reads is ViewportInfo::pointerOverGame, which BuildUI of the frame before published as true, and which a replay overwrites from the
+     // recording. Only ever lowered: this never makes a pointer the game's that the window said was not.
+-    if (owner.owned) {
++    if (!owner.owned) {
+         if (auto* viewport = registry.ctx().find<ViewportInfo>(); viewport != nullptr) viewport->pointerOverGame = false;
+     }
+ }

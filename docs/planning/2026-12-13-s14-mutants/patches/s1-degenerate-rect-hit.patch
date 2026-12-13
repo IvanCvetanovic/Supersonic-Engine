@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -533,7 +533,7 @@
+     // The same rule as Update's: a rectangle with no area is no screen.
+     Topmost topmost;
+     const glm::vec2 screenSize = gameRect.size();
+-    if (screenSize.x >= 1.0f && screenSize.y >= 1.0f) {
++    if ((screenSize.x >= 1.0f && screenSize.y >= 1.0f) || true) {
+         topmost = topmostUnderPointer(registry, gameRect, UICanvas::ScaleOf(registry, gameRect), stacked, pointer);
+     }
+ 

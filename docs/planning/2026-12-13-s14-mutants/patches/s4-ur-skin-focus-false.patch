@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -862,7 +862,7 @@
+         // normal one dimmed. The focused picture is drawn while the navigation's ring is on this button (hover beats it, as ChooseSkinState says).
+         bool pictured = false;
+         if (button.skin.any()) {
+-            const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.hovered, entity == ringed);
++            const UICanvas::SkinState state = UICanvas::ChooseSkinState(button.enabled, button.pressed, button.hovered, false);
+             const bool dimmedNormal = state == UICanvas::SkinState::Disabled && button.skin.disabled.empty();
+             pictured = drawPicture(registry, draw, skinPathFor(button.skin, state), rect, button.skin.border, button.skin.textureSize, scale,
+                                    glm::vec4(1.0f, 1.0f, 1.0f, dimmedNormal ? 0.55f : 1.0f));

@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -257,7 +257,6 @@
+     if (!enabled) return SkinState::Disabled;
+     if (pressed) return SkinState::Pressed;
+     if (hovered) return SkinState::Hover;
+-    if (focused) return SkinState::Focused;
+     return SkinState::Normal;
+ }
+ 

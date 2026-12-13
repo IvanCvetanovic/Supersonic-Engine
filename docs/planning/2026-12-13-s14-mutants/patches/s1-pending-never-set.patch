@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -342,7 +342,7 @@
+     if (pressEdge) {
+         owner.pressedOnUI = blocks;
+         // Held for the tick that reads this press (BeginTickClicks), whichever frame that is.
+-        if (blocks) owner.pressPending = true;
++
+     } else if (!pointer.down && !wasDown) {
+         owner.pressedOnUI = false;
+     }

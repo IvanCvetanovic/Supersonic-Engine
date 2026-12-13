@@ -1,0 +1,10 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -308,7 +308,6 @@
+                                            {NavAction::Accept, Key::Enter, Pad::A},     {NavAction::Cancel, Key::Escape, Pad::B}};
+     for (const Default& d : defaults) {
+         // An action the game already bound (S12's rebinding, or its own) keeps exactly what it was given.
+-        if (g_actions.find(d.action) != g_actions.end()) continue;
+         BindActionKey(d.action, d.key);
+         BindActionPadButton(d.action, d.button);
+     }

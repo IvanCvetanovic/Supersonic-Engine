@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1514,7 +1514,7 @@
+         slider.minValue = sl["Min"].AsFloat(0.0f);
+         slider.maxValue = sl["Max"].AsFloat(1.0f);
+         slider.step = sl["Step"].AsFloat(0.0f);
+-        slider.horizontal = sl["Horizontal"].AsBool(true);
++        slider.horizontal = sl["Horizontal"].AsBool(false);
+         slider.anchor = readAnchor(sl["Anchor"], slider.anchor);
+         slider.offset = readVec2(sl["Offset"], slider.offset);
+         slider.size = readVec2(sl["Size"], slider.size);

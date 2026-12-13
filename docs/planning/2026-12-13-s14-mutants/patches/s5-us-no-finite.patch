@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -615,7 +615,7 @@
+     // The player's factor as the engine would multiply it in (UICanvas::ScaleFor): a value that is not above zero, or is no number, is 1, and with no settings it is 1.
+     const auto* settings = registry->ctx().find<UICanvas::UIScaleSettings>();
+     if (!settings) return 1.0f;
+-    return (settings->userScale > 0.0f && std::isfinite(settings->userScale)) ? settings->userScale : 1.0f;
++    return (settings->userScale > 0.0f) ? settings->userScale : 1.0f;
+ }
+ 
+ void scriptWidgetsSetUiScale(void* opaque, float scale) {

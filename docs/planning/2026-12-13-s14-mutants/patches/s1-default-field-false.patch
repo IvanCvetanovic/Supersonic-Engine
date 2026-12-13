@@ -1,0 +1,11 @@
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -2812,7 +2812,7 @@
+     bool enabled{true};
+ 
+     // As UIButtonComponent::blocksGame: a tap on the field is the UI's and not the game's. True by default; saved only when false.
+-    bool blocksGame{true};
++    bool blocksGame{false};
+ 
+     // Runtime, and absent from the scene format for the same reason a button's
+     // press flags are: a field saved mid-edit would come back focused, with a

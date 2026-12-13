@@ -2117,6 +2117,7 @@ static void testActivatingAToggleFromTheRegistrySideFollowsTheSameRules() {
     CHECK_MSG(!checked(a) && !checked(b), "unchecking a radio is allowed to leave a group with none: the game said so");
     CHECK(latched(a) && !latched(b));
     clearLatches();
+    CHECK_MSG(!UIInput::SetToggleChecked(registry, a, false, true) && !latched(a), "unchecking a radio that is not checked changes nothing and says so");
     CHECK(UIInput::SetToggleChecked(registry, b, true, true));
     CHECK(checked(b) && latched(b));
 
@@ -2281,6 +2282,9 @@ static void testAReplayedTickInstallsTheFilesLevelsAndEdgesAndNoOthers() {
     registry.get<UISliderComponent>(slider).changedPending = true;              // a live drag, between two ticks
     registry.get<UIToggleComponent>(bystander).changedPending = true;           // a live click on a widget the recording knows nothing of
     registry.get<UIToggleComponent>(bystander).changedThisTick = true;
+    const auto sliderBystander = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 440.0f), 0.75f);
+    registry.get<UISliderComponent>(sliderBystander).changedPending = true;     // a live drag on a slider the recording knows nothing of
+    registry.get<UISliderComponent>(sliderBystander).changedThisTick = true;
 
     UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(slider), 0.3f, true), toggleValue(indexKey(toggle), true, true)});
 
@@ -2293,6 +2297,9 @@ static void testAReplayedTickInstallsTheFilesLevelsAndEdgesAndNoOthers() {
               "no live change is left queued for the tick after, on a widget the file names or on one it does not");
     CHECK_MSG(registry.get<UIToggleComponent>(bystander).checked && !registry.get<UIToggleComponent>(bystander).changedThisTick,
               "a widget the file does not name keeps its value and hears no change");
+    CHECK_MSG(registry.get<UISliderComponent>(sliderBystander).value == 0.75f && !registry.get<UISliderComponent>(sliderBystander).changedThisTick &&
+                  !registry.get<UISliderComponent>(sliderBystander).changedPending,
+              "and so does a slider the file does not name, whatever the live pointer queued or latched for it");
 
     // The edge is the file's and is never worked out from the levels: the same level with the edge set, and a new level with none.
     UIInput::BeginReplayedTickValues(registry, {sliderValue(indexKey(slider), 0.3f, true), toggleValue(indexKey(toggle), true, false)});
@@ -2544,4 +2551,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 428)
+TEST_MAIN("test_uiinput", 430)

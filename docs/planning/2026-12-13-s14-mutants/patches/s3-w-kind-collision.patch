@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -396,7 +396,7 @@
+         {
+             std::map<WidgetName, std::pair<uint32_t, bool>> now;
+             for (const Input::UiValue& value : tick.uiValues) {
+-                now[WidgetName{value.slider ? 1 : 0, value.key}] = {value.bits, value.changed};
++                now[WidgetName{0, value.key}] = {value.bits, value.changed};
+             }
+             std::map<WidgetName, std::string> entries;
+             for (const auto& [name, state] : now) {

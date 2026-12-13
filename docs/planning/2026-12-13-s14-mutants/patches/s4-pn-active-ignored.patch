@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -459,7 +459,7 @@
+ 
+ void PublishNavigationInput(entt::registry& registry, bool active) {
+     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
+-    if (settings == nullptr || !settings->enabled || !active) {
++    if (settings == nullptr || !settings->enabled) {
+         // Off, or the keyboard is not this game's right now: nothing, and nothing left over from a frame that was.
+         if (auto* waiting = registry.ctx().find<UICanvas::UINavInput>()) *waiting = UICanvas::UINavInput{};
+         return;

@@ -1,0 +1,2 @@
+# sst2 plugins/sample_scripts/SampleScripts.cpp lines 0-0: 1 candidate statements; suites test_scripts
+sst2:601	KILLED	test_scripts	if (!ctx->widgets || !ctx->lookup || !ctx->data) return; | exit 139 | 8s

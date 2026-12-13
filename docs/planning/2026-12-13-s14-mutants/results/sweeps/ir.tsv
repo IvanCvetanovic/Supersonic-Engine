@@ -1,0 +1,61 @@
+# ir src/core/InputRecording.cpp lines 0-0: 60 candidate statements; suites test_replay,test_uiinput
+ir:61	KILLED	test_replay	if (!tick.uiValues.empty()) needed = std::max(needed, 3); | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: a 'uiv' segment | 23s
+ir:275	KILLED	test_replay	return std::string(name.first == 0 ? "t" : "s") + std::to_string(name.second) + '='; | exit 139 | 6s
+ir:334	NOT-A-MUTANT (does not build)	std::map<WidgetName, uint32_t> previousWidgets;
+ir:397	NOT-A-MUTANT (does not build)	std::map<WidgetName, std::pair<uint32_t, bool>> now;
+ir:399	KILLED	test_replay	now[WidgetName{value.slider ? 1 : 0, value.key}] = {value.bits, value.changed}; | the file is version 3 and says it in a uiv segment | 6s
+ir:401	NOT-A-MUTANT (does not build)	std::map<WidgetName, std::string> entries;
+ir:403	NOT-A-MUTANT (does not build)	const auto seen = previousWidgets.find(name);
+ir:404	KILLED	test_replay	if (seen != previousWidgets.end() && seen->second == state.first && !state.second) continue; | a tick that moved nothing writes no line | 7s
+ir:405	KILLED	test_replay	entries[name] = widgetEntryPrefix(name) + hex(state.first, 8) + (state.second ? "*" : ""); | the file is version 3 and says it in a uiv segment | 7s
+ir:406	KILLED	test_replay	previousWidgets[name] = state.first; | a tick that moved nothing writes no line | 7s
+ir:410	KILLED	test_replay	++it; | (over two minutes: a hang) | 127s
+ir:411	KILLED	test_replay	continue; | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 's4611686018427 | 14s
+ir:413	KILLED	test_replay	entries[it->first] = widgetEntryPrefix(it->first) + "-"; | a widget that is gone is written as gone: | 13s
+ir:414	KILLED	test_replay	it = previousWidgets.erase(it); | (over two minutes: a hang) | 128s
+ir:417	KILLED	test_replay	line << " uiv "; | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: '0=00000000t461 | 11s
+ir:418	NOT-A-MUTANT (does not build)	bool firstEntry = true;
+ir:420	KILLED	test_replay	if (!firstEntry) line << ','; | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 't4611686018427 | 7s
+ir:421	KILLED	test_replay	line << text; | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: '' is not a wid | 16s
+ir:422	KILLED	test_replay	firstEntry = false; | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 't4611686018427 | 15s
+ir:570	NOT-A-MUTANT (does not build)	std::map<WidgetName, uint32_t> currentWidgets;
+ir:588	NOT-A-MUTANT (does not build)	std::map<WidgetName, uint32_t> widgets;
+ir:589	NOT-A-MUTANT (does not build)	std::set<WidgetName> widgetEdges;
+ir:649	NOT-A-MUTANT (does not build)	bool sawWidgets = false;
+ir:802	KILLED	test_replay	if (sawWidgets) return fail(lineNumber, "a second 'uiv' segment on one tick line"); | two uiv segments on one tick is refused with its line and its own words: | 9s
+ir:803	KILLED	test_replay	sawWidgets = true; | two uiv segments on one tick is refused with its line and its own words: | 9s
+ir:805	NOT-A-MUTANT (does not build)	std::set<WidgetName> named;
+ir:806	NOT-A-MUTANT (does not build)	size_t start = 0;
+ir:808	NOT-A-MUTANT (does not build)	const size_t comma = value.find(',', start);
+ir:811	KILLED	test_replay	start = comma == std::string::npos ? value.size() + 1 : comma + 1; | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:8: 't4611686018427 | 12s
+ir:813	NOT-A-MUTANT (does not build)	const size_t equals = piece.find('=');
+ir:815	KILLED	test_replay	return fail(lineNumber, "'" + piece + "' is not a widget value"); | an empty entry after a comma is refused with its line and its own words: bad.replay:4: '' does not n | 15s
+ir:817	NOT-A-MUTANT (does not build)	const std::string who = piece.substr(0, equals);
+ir:818	NOT-A-MUTANT (does not build)	std::string what = piece.substr(equals + 1);
+ir:821	KILLED	test_replay	return fail(lineNumber, "'" + piece + "' does not name a toggle (t) or a slider (s)"); | a kind that is not t or s is refused with its line and its own words: | 12s
+ir:823	NOT-A-MUTANT (does not build)	const int kind = who[0] == 's' ? 1 : 0;
+ir:824	NOT-A-MUTANT (does not build)	uint64_t key = 0;
+ir:827	KILLED	test_replay	return fail(lineNumber, "'" + who.substr(1) + "' is neither an entity id nor a button index key"); | no key is refused with its line and its own words: | 13s
+ir:829	NOT-A-MUTANT (does not build)	const WidgetName name{kind, key};
+ir:831	KILLED	test_replay	return fail(lineNumber, "'" + who + "' is named twice in one tick"); | one toggle twice in a line is refused with its line and its own words: | 5s
+ir:835	KILLED	test_replay	if (what == "-*") return fail(lineNumber, "'" + piece + "': a widget that is gone has no edge"); | an edge on a widget that is gone is refused with its line and its own words: | 6s
+ir:837	KILLED	test_replay	return fail(lineNumber, "'" + piece + "': that widget never had a value to take away"); | a widget gone that never was is refused with its line and its own words: | 6s
+ir:839	KILLED	test_replay	continue; | what was written reads back: uiv.replay:10: 't5=-' is not a widget value (nothing was replayed) | 9s
+ir:842	NOT-A-MUTANT (does not build)	bool edge = false;
+ir:844	KILLED	test_replay	edge = true; | the file holds the level and the edge each widget had on that tick (tick 1) | 12s
+ir:845	KILLED	test_replay	what.pop_back(); | what the session wrote reads back: /tmp/supersonic_replay_test/session_uiv.replay:9: 't4611686018427 | 10s
+ir:847	NOT-A-MUTANT (does not build)	uint64_t bits = 0;
+ir:849	KILLED	test_replay	return fail(lineNumber, "'" + piece + "' is not a widget value"); | an edge and no level is refused with its line and its own words: | 11s
+ir:852	KILLED	test_replay	return fail(lineNumber, "'" + piece + "': a toggle's level is 0 or 1"); | a toggle that is neither checked nor not is refused with its line and its own words: | 12s
+ir:854	KILLED	test_replay	currentWidgets[name] = static_cast<uint32_t>(bits); | the file holds the level and the edge each widget had on that tick (tick 0) | 9s
+ir:855	KILLED	test_replay	if (edge) entry.widgetEdges.insert(name); | the file holds the level and the edge each widget had on that tick (tick 1) | 7s
+ir:873	KILLED	test_replay	entry.widgets = currentWidgets; | the file holds the level and the edge each widget had on that tick (tick 0) | 10s
+ir:1005	NOT-A-MUTANT (does not build)	std::map<WidgetName, uint32_t> widgets;
+ir:1019	KILLED	test_replay	widgets = line->widgets; | the file holds the level and the edge each widget had on that tick (tick 0) | 12s
+ir:1036	SURVIVED		tick.uiValues.reserve(widgets.size()); |  | 12s
+ir:1038	NOT-A-MUTANT (does not build)	Input::UiValue value;
+ir:1039	KILLED	test_replay	value.key = name.second; | the file holds the level and the edge each widget had on that tick (tick 0) | 9s
+ir:1040	KILLED	test_replay	value.bits = bits; | the file holds the level and the edge each widget had on that tick (tick 0) | 9s
+ir:1041	KILLED	test_replay	value.slider = name.first == 1; | the file holds the level and the edge each widget had on that tick (tick 0) | 11s
+ir:1042	KILLED	test_replay	value.changed = line != nullptr && line->widgetEdges.count(name) != 0; | the file holds the level and the edge each widget had on that tick (tick 1) | 9s
+ir:1043	KILLED	test_replay	tick.uiValues.push_back(value); | the file holds the level and the edge each widget had on that tick (tick 0) | 6s

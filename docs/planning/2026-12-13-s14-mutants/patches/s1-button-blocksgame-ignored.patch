@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -129,7 +129,7 @@
+                                     button.size, gameRect, scale);
+         if (UICanvas::Contains(rect, pointer.position) &&
+             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
+-            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at}, entity, button.blocksGame);
++            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at}, entity, true);
+         }
+     }
+ 

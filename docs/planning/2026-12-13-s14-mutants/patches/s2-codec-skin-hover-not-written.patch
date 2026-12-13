@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -632,7 +632,6 @@
+             const std::string inner = indent + "  ";
+             out << indent << "  \"Skin\": {\n";
+             if (!skin.normal.empty())   writeAssetRef(out, inner, "Normal", skin.normal, ",\n");
+-            if (!skin.hover.empty())    writeAssetRef(out, inner, "Hover", skin.hover, ",\n");
+             if (!skin.pressed.empty())  writeAssetRef(out, inner, "Pressed", skin.pressed, ",\n");
+             if (!skin.disabled.empty()) writeAssetRef(out, inner, "Disabled", skin.disabled, ",\n");
+             if (!skin.focused.empty())  writeAssetRef(out, inner, "Focused", skin.focused, ",\n");

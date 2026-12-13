@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -413,7 +413,7 @@
+         changed = true;
+     }
+     for (size_t i = 0; i < entries.size(); ++i) {
+-        if (i == activated || entries[i].group != chosen.group || !entries[i].checked) continue;
++        if (true) continue;
+         entries[i].checked = false;
+         changed = true;
+     }

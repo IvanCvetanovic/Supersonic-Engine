@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -479,7 +479,7 @@
+ 
+     for (size_t i = 0; i < members.size(); ++i) {
+         auto& toggle = view.get<UIToggleComponent>(members[i]);
+-        if (toggle.checked == entries[i].checked) continue;
++        if (toggle.checked == entries[i].checked || members[i] != chosen) continue;
+         toggle.checked = entries[i].checked;
+         if (markChanged) toggle.changedPending = true;
+     }

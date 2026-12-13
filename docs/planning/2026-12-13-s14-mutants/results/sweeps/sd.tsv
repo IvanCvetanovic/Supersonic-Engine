@@ -1,0 +1,3 @@
+# sd src/core/SimulationDriver.cpp lines 0-0: 2 candidate statements; suites test_simdriver,test_uiinput
+sd:288	KILLED	test_simdriver	UIInput::EmitValueChangedEvents(m_p.registry); | tick 2 is delivered 1 value event(s), the tick after the tick that heard the change | 7s
+sd:447	KILLED	test_simdriver	UIInput::ResetNavigation(m_p.registry); | a load that worked forgets the focus and the ring | 8s

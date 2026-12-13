@@ -1,0 +1,11 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1106,7 +1106,7 @@
+ 
+         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
+         // called): ViewportToolRules::ClickPicks says whether this click picks.
+-        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick, m_tool, ImGuizmo::IsOver())) {
++        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left), m_tool, ImGuizmo::IsOver())) {
+             const ImVec2 mousePos = ImGui::GetMousePos();
+             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -336,7 +336,7 @@
+     }
+     if (result.stepped != entt::null) {
+         if (const auto* slider = registry.try_get<UISliderComponent>(result.stepped)) {
+-            const UICanvas::UISliderRange range{slider->minValue, slider->maxValue, slider->step, slider->horizontal};
++            const UICanvas::UISliderRange range{slider->minValue, slider->maxValue, 0.0f, slider->horizontal};
+             SetSliderValue(registry, result.stepped, UICanvas::StepSlider(range, slider->value, result.stepDirection), true);
+         }
+     }

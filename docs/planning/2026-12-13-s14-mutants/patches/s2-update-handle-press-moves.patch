@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -384,7 +384,6 @@
+         if (Contains(geometry.handle, pointer.position)) {
+             const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+             state.grabOffset = alongOf(range, rect, pointer.position) - centre;
+-            tookTheHandle = true;
+         } else {
+             state.grabOffset = 0.0f;
+         }

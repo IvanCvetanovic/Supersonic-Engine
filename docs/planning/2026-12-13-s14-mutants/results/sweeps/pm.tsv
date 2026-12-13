@@ -1,0 +1,3 @@
+# pm src/core/PlayMode.cpp lines 0-0: 2 candidate statements; suites test_simdriver,test_uiinput,test_uinav
+pm:41	KILLED	test_uinav	UIInput::ResetNavigation(registry); | entering Play starts without a focus | 7s
+pm:78	KILLED	test_uinav	UIInput::ResetNavigation(registry); | Stop restores the scene by clearing the registry and loading the snapshot: whatever the handle named | 3s

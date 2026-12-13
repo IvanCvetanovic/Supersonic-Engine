@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -619,7 +619,7 @@
+     std::vector<Input::UiValue> sliders;
+     for (auto [entity, slider] : registry.view<const UISliderComponent>().each()) {
+         Input::UiValue value;
+-        value.key = ClickKeyOf(registry, entity);
++        value.key = 1;
+         std::memcpy(&value.bits, &slider.value, sizeof(value.bits));
+         value.changed = slider.changedThisTick;
+         value.slider = true;

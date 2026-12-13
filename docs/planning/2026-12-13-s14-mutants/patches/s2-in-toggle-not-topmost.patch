@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -340,7 +340,7 @@
+         const UIRect rect = rectFor(stacked, entity, toggle.anchor, toggle.offset,
+                                     toggle.size, gameRect, scale);
+         UICanvas::UIPointer effective = pointer;
+-        effective.active = pointer.active && toggle.enabled && topmost.is(at);
++        effective.active = pointer.active && toggle.enabled;
+ 
+         const UICanvas::UIButtonState previous{ toggle.hovered, toggle.pressed, false };
+         const UICanvas::UIButtonState state = UICanvas::UpdateButton(previous, rect, effective);

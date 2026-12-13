@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -487,7 +487,7 @@
+     // The rest of the elements that have a `visible` (S14): this used to reach those three and ignore the others without a word, so a text field, an image, a shape, a stack,
+     // a toggle and a slider could not be hidden by a script at all.
+     if (auto* field = registry->try_get<UITextFieldComponent>(entity)) field->visible = show;
+-    if (auto* image = registry->try_get<UIImageComponent>(entity)) image->visible = show;
++    
+     if (auto* shape = registry->try_get<UIShapeComponent>(entity)) shape->visible = show;
+     if (auto* stack = registry->try_get<UIStackComponent>(entity)) stack->visible = show;
+     if (auto* toggle = registry->try_get<UIToggleComponent>(entity)) toggle->visible = show;

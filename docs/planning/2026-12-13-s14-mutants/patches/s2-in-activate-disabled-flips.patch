@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -491,7 +491,7 @@
+ bool ActivateToggle(entt::registry& registry, entt::entity entity) {
+     if (entity == entt::null || !registry.valid(entity)) return false;
+     const auto* toggle = registry.try_get<UIToggleComponent>(entity);
+-    if (toggle == nullptr || !toggle->enabled) return false;
++    if (toggle == nullptr) return false;
+     // A checkbox flips; a radio is chosen (which is checking it, and nothing when it is already the one).
+     const bool wantChecked = toggle->group > 0 ? true : !toggle->checked;
+     return applyToggleValue(registry, entity, wantChecked, true);

@@ -1,0 +1,15 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -828,10 +828,8 @@
+             pictured = drawPicture(registry, draw, skinPathFor(button.skin, state), rect, button.skin.border, button.skin.textureSize, scale,
+                                    glm::vec4(1.0f, 1.0f, 1.0f, dimmedNormal ? 0.55f : 1.0f));
+         }
+-        if (!pictured) {
+-            draw->AddRectFilled(toVec(rect.min), toVec(rect.max), toColor(fill),
+-                                button.cornerRadius * scale);
+-        }
++        draw->AddRectFilled(toVec(rect.min), toVec(rect.max), toColor(fill),
++                            button.cornerRadius * scale);
+ 
+         if (!button.label.empty()) {
+             const float size = button.fontSize * scale;

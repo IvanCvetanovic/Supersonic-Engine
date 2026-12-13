@@ -1792,6 +1792,21 @@ static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() 
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The same script handed a context an older engine would give it (no widgets block, no lookup, no data: ctx->widgets is null before 14.11): it returns and does nothing,
+// where the guard's absence is a null dereference. (The first sweep of S14's statements found nothing holding the guard.)
+static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("SettingsMenuScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the settings menu script");
+        return;
+    }
+    const auto* entry = ScriptRegistry::Get().Find("SettingsMenuScript");
+    SupersonicScriptContext ctx{};
+    entry->update(&ctx);
+    CHECK_MSG(ctx.widgets == nullptr && ctx.lookup == nullptr && ctx.data == nullptr, "a context with no widgets, no lookup and no data is returned from without a crash, and left as it was given");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
@@ -1800,6 +1815,7 @@ static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
 static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {}
 static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
 static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {}
+static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {}
 #endif
 
 static void runTests() {
@@ -1812,6 +1828,7 @@ static void runTests() {
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
     testTheDefaultCutOfAReleasedJumpIsHalf();
     testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit();
+    testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1832,12 +1849,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (268 checks at S14, the settings-menu case among them); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (269 checks at S14, the two settings-menu cases among them); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
 // game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 217 checks (205 before S14): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 268)
+TEST_MAIN("test_scripts", 269)
 #else
 TEST_MAIN("test_scripts", 217)
 #endif

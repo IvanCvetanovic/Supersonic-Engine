@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -795,7 +795,7 @@
+                 } else if (segment == "uiv") {
+                     // Widget values: "t12=00000001*,s12=3f000000,t9=-" - a kind letter, the widget's key in decimal, '=', the level in hex, an optional '*' for the tick's edge,
+                     // or '-' for a widget that is gone. Version 3 only, gated on what the FILE declared, as `seed` is.
+-                    if (fileVersion < 3) {
++                    if (false) {
+                         return fail(lineNumber, "a 'uiv' segment belongs to version 3 and this file says version " +
+                                                     std::to_string(fileVersion));
+                     }

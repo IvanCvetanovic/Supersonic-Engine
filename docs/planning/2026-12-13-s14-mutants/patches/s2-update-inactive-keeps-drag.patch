@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -362,7 +362,7 @@
+     state.value = previous.value;
+ 
+     // Something else owns the pointer: a drag in progress is dropped (a slider left held while a dialog is open would move the moment it closed), the value stays.
+-    if (!pointer.active) return state;
++    if (!pointer.active) { state.dragging = previous.dragging; state.grabOffset = previous.grabOffset; return state; }
+ 
+     state.hovered = Contains(rect, pointer.position);
+ 

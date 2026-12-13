@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -691,7 +691,7 @@
+             const float cost = offset.along + 2.0f * offset.aside;
+             if (ahead.beats(cost, offset.aside)) ahead = Choice{candidate.entity, cost, offset.aside};
+         } else if (offset.along < 0.0f) {
+-            const float cost = -(-offset.along - 2.0f * offset.aside);   // the farther and the straighter, the lower
++            const float cost = offset.along;
+             if (behind.beats(cost, offset.aside)) behind = Choice{candidate.entity, cost, offset.aside};
+         }
+     }

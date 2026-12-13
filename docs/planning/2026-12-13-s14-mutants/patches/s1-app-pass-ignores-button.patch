@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1771,7 +1771,7 @@
+         // overwritten by the next BuildUI publication and re-decided by the next frame's pass. The pointer is the ENGINE's snapshot (it is what a recording keeps),
+         // never ImGui's. A scene with nothing interactive lays nothing out.
+         UISystem::ResolvePointerOwner(m_registry, ImGui::GetFont(), Input::MousePosition(),
+-                                      Input::IsMouseButtonDown(MouseButton::Left),
++                                      Input::IsMouseButtonDown(MouseButton::Right),
+                                       Input::EffectiveCursorMode() != CursorMode::Locked);
+ 
+         const ImGuiIO& io = ImGui::GetIO();

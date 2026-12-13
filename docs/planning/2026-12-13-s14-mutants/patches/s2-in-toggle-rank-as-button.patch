@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -60,7 +60,7 @@
+ // own view share a per-view index and would otherwise both claim the pointer (S14).
+ constexpr int32_t kPanelType = 0;
+ constexpr int32_t kButtonType = 1;
+-constexpr int32_t kToggleType = 2;
++constexpr int32_t kToggleType = 1;
+ constexpr int32_t kSliderType = 3;
+ constexpr int32_t kFieldType = 4;
+ 

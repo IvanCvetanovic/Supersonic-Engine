@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -593,7 +593,7 @@
+     // The focus alone. The ring is the player's next navigation press (UIInput::updateNavigation shows it), so a game that moves the focus to its menu's first entry
+     // does not draw a ring around it for a player on a mouse; and while navigation is off the state is simply not read.
+     auto* state = registry->ctx().find<UICanvas::UINavigationState>();
+-    if (!state) state = &registry->ctx().emplace<UICanvas::UINavigationState>();
++    if (!state) return;
+     state->focused = entity;
+ }
+ 

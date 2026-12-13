@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1420,7 +1420,7 @@
+         // value that confines nothing - so no saved HUD loses an element to a
+         // clip it never asked for.
+         panel.clipsChildren = p["ClipsChildren"].AsBool(false);
+-        panel.blocksGame = p["BlocksGame"].AsBool(false);
++        panel.blocksGame = p["BlocksGame"].AsBool(true);
+         panel.visible = p["Visible"].AsBool(true);
+     }
+ 

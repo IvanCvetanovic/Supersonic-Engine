@@ -1,0 +1,10 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -1092,7 +1092,6 @@
+     const auto ask = [resolver](const std::string& path) { if (!path.empty()) (*resolver)(path); };
+     for (const auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+         const UIStateSkin& skin = button.skin;
+-        ask(skin.normal);
+         ask(skin.hover);
+         ask(skin.pressed);
+         ask(skin.disabled);

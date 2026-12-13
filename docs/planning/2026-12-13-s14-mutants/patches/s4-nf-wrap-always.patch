@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -696,7 +696,7 @@
+         }
+     }
+     if (ahead.entity != entt::null) return ahead.entity;
+-    if (wrap && behind.entity != entt::null) return behind.entity;
++    if (behind.entity != entt::null) return behind.entity;
+     return from;
+ }
+ 

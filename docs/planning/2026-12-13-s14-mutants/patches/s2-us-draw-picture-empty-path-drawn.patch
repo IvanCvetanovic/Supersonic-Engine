@@ -1,0 +1,10 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -112,7 +112,6 @@
+ //   - `uvMin` and `uvMax` crop one quad (a slider's fill shows the filled part of its picture).
+ bool drawPicture(entt::registry& registry, ImDrawList* draw, const std::string& path, const UIRect& rect, const UIImageComponent::Border& border,
+                  const glm::vec2& textureSize, float scale, const glm::vec4& tint, const glm::vec2& uvMin = glm::vec2(0.0f), const glm::vec2& uvMax = glm::vec2(1.0f)) {
+-    if (path.empty()) return false;
+     const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+     if (resolver == nullptr || !*resolver) return false;
+     const UIImageInfo info = (*resolver)(path);

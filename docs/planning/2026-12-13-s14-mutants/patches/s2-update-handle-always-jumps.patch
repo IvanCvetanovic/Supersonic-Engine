@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -381,7 +381,7 @@
+         state.dragging = true;
+         // On the handle: keep where it was taken. On the track: the handle's centre goes to the pointer.
+         const UISliderGeometry geometry = SliderGeometry(range, previous.value, rect);
+-        if (Contains(geometry.handle, pointer.position)) {
++        if (false && Contains(geometry.handle, pointer.position)) {
+             const float centre = fractionOf(span, previous.value) * axis.travel + axis.handle * 0.5f;
+             state.grabOffset = alongOf(range, rect, pointer.position) - centre;
+             tookTheHandle = true;

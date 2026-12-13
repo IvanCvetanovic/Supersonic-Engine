@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -444,7 +444,7 @@
+ 
+     g_actionPrevious = g_actionCurrent;
+     for (const auto& [name, binding] : g_actions) {
+-        const bool down = evaluateBinding(binding, g_current, g_navCaptureActive && !IsNavigationAction(name));
++        const bool down = evaluateBinding(binding, g_current, g_navCaptureActive);
+         g_actionCurrent[name] = down;
+ 
+         // An action observed for the very first time - the first frame of the

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -611,7 +611,7 @@
+     for (auto [entity, toggle] : registry.view<const UIToggleComponent>().each()) {
+         Input::UiValue value;
+         value.key = ClickKeyOf(registry, entity);
+-        value.bits = toggle.checked ? 1u : 0u;
++        value.bits = toggle.checked ? 0u : 1u;
+         value.changed = toggle.changedThisTick;
+         value.slider = false;
+         toggles.push_back(value);

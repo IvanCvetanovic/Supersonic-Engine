@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -401,7 +401,7 @@
+             std::map<WidgetName, std::string> entries;
+             for (const auto& [name, state] : now) {
+                 const auto seen = previousWidgets.find(name);
+-                if (seen != previousWidgets.end() && seen->second == state.first && !state.second) continue;
++                if (seen != previousWidgets.end() && false) continue;
+                 entries[name] = widgetEntryPrefix(name) + hex(state.first, 8) + (state.second ? "*" : "");
+                 previousWidgets[name] = state.first;
+             }

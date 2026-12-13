@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1498,7 +1498,7 @@
+         toggle.boxColor = readVec4(t["BoxColor"], toggle.boxColor);
+         toggle.hoverColor = readVec4(t["HoverColor"], toggle.hoverColor);
+         toggle.pressColor = readVec4(t["PressColor"], toggle.pressColor);
+-        toggle.checkColor = readVec4(t["CheckColor"], toggle.checkColor);
++        toggle.checkColor = readVec4(t["BoxColor"], toggle.checkColor);
+         toggle.textColor = readVec4(t["TextColor"], toggle.textColor);
+         toggle.onImage = readAssetRef(t, "OnImage");
+         toggle.offImage = readAssetRef(t, "OffImage");

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -332,8 +332,6 @@
+         const DrawPosition at{layerOf(registry, entity), kToggleType, index++};
+ 
+         if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) {
+-            toggle.hovered = false;
+-            toggle.pressed = false;
+             continue;
+         }
+ 

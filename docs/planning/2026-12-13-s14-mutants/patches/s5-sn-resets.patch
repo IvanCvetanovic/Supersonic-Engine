@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -605,6 +605,7 @@
+     // game's own input and the ring's look are the game's.
+     auto* settings = registry->ctx().find<UICanvas::UINavigationSettings>();
+     if (!settings) settings = &registry->ctx().emplace<UICanvas::UINavigationSettings>();
++    *settings = UICanvas::UINavigationSettings{};
+     settings->enabled = enabled != 0;
+ }
+ 

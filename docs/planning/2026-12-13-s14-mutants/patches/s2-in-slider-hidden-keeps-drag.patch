@@ -1,0 +1,12 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -357,9 +357,6 @@
+         const DrawPosition at{layerOf(registry, entity), kSliderType, index++};
+ 
+         if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) {
+-            slider.hovered = false;
+-            slider.dragging = false;
+-            slider.grabOffset = 0.0f;
+             continue;
+         }
+ 

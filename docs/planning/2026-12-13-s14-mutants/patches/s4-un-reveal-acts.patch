@@ -1,0 +1,14 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -752,10 +752,7 @@
+         result.state.ringVisible = true;
+         return result;
+     }
+-    if (!result.state.ringVisible) {
+-        result.state.ringVisible = true;
+-        return result;
+-    }
++    result.state.ringVisible = true;
+ 
+     // One direction a frame, in a fixed order; a direction beats an accept.
+     const bool horizontalSlider = focused->kind == UINavKind::Slider && focused->horizontal;

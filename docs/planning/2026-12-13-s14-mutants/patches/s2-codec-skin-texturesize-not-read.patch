@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1450,7 +1450,7 @@
+                 button.skin.border.right = border[2].AsFloat(0.0f);
+                 button.skin.border.bottom = border[3].AsFloat(0.0f);
+             }
+-            button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));
++            
+         }
+         button.visible = b["Visible"].AsBool(true);
+     }

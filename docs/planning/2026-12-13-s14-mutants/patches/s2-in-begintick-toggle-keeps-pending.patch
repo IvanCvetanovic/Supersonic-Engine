@@ -1,0 +1,10 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -537,7 +537,6 @@
+     // A toggle's and a slider's change are too (S14): the frame that moved the value holds the news until a tick takes it, and exactly one tick hears it.
+     for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+         toggle.changedThisTick = toggle.changedPending;
+-        toggle.changedPending = false;
+     }
+     for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+         slider.changedThisTick = slider.changedPending;

@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -298,7 +298,7 @@
+ 
+ float fractionOf(const SliderSpan& span, float value) {
+     if (!(span.span > 0.0f) || !std::isfinite(value)) return 0.0f;
+-    return std::clamp((value - span.minValue) / span.span, 0.0f, 1.0f);
++    return (value - span.minValue) / span.span;
+ }
+ 
+ // A pointer coordinate as a distance along the axis from the minimum end: from the left, or from the BOTTOM.

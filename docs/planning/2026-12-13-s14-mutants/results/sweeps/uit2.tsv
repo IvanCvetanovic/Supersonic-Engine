@@ -1,0 +1,15 @@
+# uit2 src/core/UIInput.cpp lines 0-0: 14 candidate statements; suites test_uiinput,test_uinav,test_uilayer,test_uicanvas,test_replay,test_scriptabi,test_scripts,test_simdriver,test_input,test_events,test_serialize
+uit2:412	SURVIVED		continue; |  | 71s
+uit2:437	SURVIVED		slider.grabOffset = 0.0f; |  | 8s
+uit2:438	SURVIVED		continue; |  | 8s
+uit2:530	SURVIVED		return; |  | 9s
+uit2:581	SURVIVED		if (!found) return false; |  | 9s
+uit2:586	SURVIVED		if (!entries[index].checked) return false; |  | 9s
+uit2:611	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return false; |  | 9s
+uit2:620	SURVIVED		if (entity == entt::null || !registry.valid(entity) || !registry.all_of<UIToggleComponent>(entity))  |  | 9s
+uit2:625	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return false; |  | 9s
+uit2:733	SURVIVED		value.slider = false; |  | 8s
+uit2:767	SURVIVED		break; |  | 8s
+uit2:772	SURVIVED		slider.changedThisTick = false; |  | 8s
+uit2:779	SURVIVED		break; |  | 8s
+uit2:792	SURVIVED		event.value[1] = 0.0f; |  | 10s

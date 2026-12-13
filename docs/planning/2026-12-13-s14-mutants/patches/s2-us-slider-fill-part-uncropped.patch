@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -925,7 +925,7 @@
+         const float fillLength = slider.horizontal ? parts.fill.size().x : parts.fill.size().y;
+         if (fillLength >= 1.0f) {
+             const float trackLength = slider.horizontal ? parts.track.size().x : parts.track.size().y;
+-            const float part = trackLength > 0.0f ? std::min(1.0f, fillLength / trackLength) : 0.0f;
++            const float part = 1.0f;
+             glm::vec2 uvMin(0.0f);
+             glm::vec2 uvMax(1.0f);
+             if (slider.horizontal) uvMax.x = part; else uvMin.y = 1.0f - part;

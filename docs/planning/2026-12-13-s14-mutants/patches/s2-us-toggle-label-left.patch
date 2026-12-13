@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -897,7 +897,7 @@
+         if (!toggle.label.empty() && size >= 1.0f) {
+             ImFont* face = faceOr(toggle.font, font);
+             const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, toggle.label.c_str());
+-            const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
++            const ImVec2 origin(box.max.x + 10.0f, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
+             draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str());
+         }
+     }

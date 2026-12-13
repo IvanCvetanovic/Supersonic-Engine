@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1494,7 +1494,7 @@
+         toggle.fontSize = t["FontSize"].AsFloat(26.0f);
+         toggle.font = t["Font"].AsString("");
+         toggle.checked = t["Checked"].AsBool(false);
+-        toggle.group = asI32(t["Group"].AsFloat(0.0f));
++
+         toggle.boxColor = readVec4(t["BoxColor"], toggle.boxColor);
+         toggle.hoverColor = readVec4(t["HoverColor"], toggle.hoverColor);
+         toggle.pressColor = readVec4(t["PressColor"], toggle.pressColor);

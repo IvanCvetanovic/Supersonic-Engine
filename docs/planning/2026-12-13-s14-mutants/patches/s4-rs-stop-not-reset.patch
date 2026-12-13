@@ -1,0 +1,11 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -74,8 +74,6 @@
+     const auto result = SceneSerializer::DeserializeFromString(registry, m_snapshot);
+     TimeTravelDebugger::Clear();
+ 
+-    // The restore cleared the registry and rebuilt it: a focus handle kept in the context may name something else now (S14, stage 4).
+-    UIInput::ResetNavigation(registry);
+ 
+     if (!result.ok) {
+         // Keep the snapshot: a failed restore should not also lose the only

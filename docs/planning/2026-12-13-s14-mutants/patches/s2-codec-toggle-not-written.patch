@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -686,7 +686,7 @@
+     // S14: a toggle and a slider. Written: everything authored. Never written: hovered, pressed and the change latch (changedPending, changedThisTick), for the reasons a
+     // button's press flags are not. A slider's `value` and a toggle's `checked` are the authored answer and are kept. Optional keys are written only when they are not the
+     // default (Group, Font, BlocksGame, the pictures), so a scene that uses none of them reads as short as it can.
+-    if (const auto* toggle = registry.try_get<UIToggleComponent>(entity)) {
++    if (const auto* toggle = registry.try_get<UIToggleComponent>(entity); toggle && false) {
+         out << indent << "\"UIToggle\": {\n";
+         out << indent << "  \"Label\": \"" << Json::Escape(toggle->label) << "\",\n";
+         out << indent << "  \"Anchor\": " << static_cast<int>(toggle->anchor) << ",\n";

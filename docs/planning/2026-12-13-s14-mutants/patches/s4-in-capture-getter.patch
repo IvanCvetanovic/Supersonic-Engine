@@ -1,0 +1,11 @@
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -294,7 +294,7 @@
+ bool Input::TextCaptureActive() { return g_textCaptureActive; }
+ 
+ void Input::SetNavigationCaptureActive(bool active) { g_navCaptureActive = active; }
+-bool Input::NavigationCaptureActive() { return g_navCaptureActive; }
++bool Input::NavigationCaptureActive() { return false; }
+ 
+ bool Input::IsNavigationAction(const std::string& action) {
+     return action == NavAction::Up || action == NavAction::Down || action == NavAction::Left || action == NavAction::Right || action == NavAction::Accept ||

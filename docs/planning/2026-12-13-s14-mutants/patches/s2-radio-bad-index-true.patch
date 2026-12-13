@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -400,7 +400,7 @@
+ }
+ 
+ bool ResolveRadio(std::vector<UIRadioEntry>& entries, size_t activated) {
+-    if (activated >= entries.size()) return false;
++    if (activated > entries.size()) return false;
+     UIRadioEntry& chosen = entries[activated];
+     if (chosen.group <= 0) {
+         chosen.checked = !chosen.checked;

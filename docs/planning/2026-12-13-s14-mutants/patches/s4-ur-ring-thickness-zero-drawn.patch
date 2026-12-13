@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -1123,7 +1123,7 @@
+         const auto& ring = registry.ctx().get<UICanvas::UINavigationSettings>();
+         UIRect target;
+         float rounding = 0.0f;
+-        if (ring.ringThickness > 0.0f && ringTargetOf(registry, stacked, ringed, gameRect, scale, target, rounding)) {
++        if (ringTargetOf(registry, stacked, ringed, gameRect, scale, target, rounding)) {
+             const ClipScope clip(draw, stacked, ringed);
+             const float padding = ring.ringPadding * scale;
+             draw->AddRect(toVec(target.min - glm::vec2(padding)), toVec(target.max + glm::vec2(padding)), toColor(ring.ringColor),

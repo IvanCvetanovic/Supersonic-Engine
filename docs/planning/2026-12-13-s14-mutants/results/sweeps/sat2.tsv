@@ -1,0 +1,7 @@
+# sat2 src/core/SupersonicApp.cpp lines 0-0: 6 candidate statements; suites test_simdriver,test_replay
+sat2:2030	SURVIVED		if (!path->empty()) m_assetWatcher.Watch(*path); |  | 92s
+sat2:2034	SURVIVED		if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage); |  | 44s
+sat2:2035	SURVIVED		if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage); |  | 38s
+sat2:2038	SURVIVED		if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage); |  | 24s
+sat2:2039	SURVIVED		if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage); |  | 22s
+sat2:2040	SURVIVED		if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage); |  | 21s

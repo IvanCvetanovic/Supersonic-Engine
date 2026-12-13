@@ -1,0 +1,11 @@
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -2707,7 +2707,7 @@
+     // panel that IS a lid, the dim behind a modal, sets it true and then takes the tap the way a button does. Either way a panel still covers what is beneath it
+     // on a LOWER layer for the UI's own pointer (UIInput::Update): this decides only what the GAME sees, through ViewportInfo::pointerOverGame
+     // (UIInput::ResolvePointerOwner, S14). Saved only when true, so a scene without the key keeps the default.
+-    bool blocksGame{false};
++    bool blocksGame{true};
+ };
+ 
+ // A button's pictures, one per state (S14). Each is an image FILE by asset path, drawn through the same loader and cache as UIImageComponent::path (S13), so the

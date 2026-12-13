@@ -1,0 +1,10 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -1096,7 +1096,6 @@
+         ask(skin.hover);
+         ask(skin.pressed);
+         ask(skin.disabled);
+-        ask(skin.focused);
+     }
+     for (const auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+         ask(toggle.onImage);

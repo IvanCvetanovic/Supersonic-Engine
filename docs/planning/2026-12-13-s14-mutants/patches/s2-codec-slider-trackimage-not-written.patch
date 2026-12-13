@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -723,7 +723,6 @@
+         out << indent << "  \"FillColor\": [" << jsonSafe(slider->fillColor.x, "UISlider") << ", " << jsonSafe(slider->fillColor.y, "UISlider") << ", " << jsonSafe(slider->fillColor.z, "UISlider") << ", " << jsonSafe(slider->fillColor.w, "UISlider") << "],\n";
+         out << indent << "  \"HandleColor\": [" << jsonSafe(slider->handleColor.x, "UISlider") << ", " << jsonSafe(slider->handleColor.y, "UISlider") << ", " << jsonSafe(slider->handleColor.z, "UISlider") << ", " << jsonSafe(slider->handleColor.w, "UISlider") << "],\n";
+         out << indent << "  \"HandleHoverColor\": [" << jsonSafe(slider->handleHoverColor.x, "UISlider") << ", " << jsonSafe(slider->handleHoverColor.y, "UISlider") << ", " << jsonSafe(slider->handleHoverColor.z, "UISlider") << ", " << jsonSafe(slider->handleHoverColor.w, "UISlider") << "],\n";
+-        if (!slider->trackImage.empty())  writeAssetRef(out, indent, "TrackImage", slider->trackImage, ",\n");
+         if (!slider->fillImage.empty())   writeAssetRef(out, indent, "FillImage", slider->fillImage, ",\n");
+         if (!slider->handleImage.empty()) writeAssetRef(out, indent, "HandleImage", slider->handleImage, ",\n");
+         out << indent << "  \"Enabled\": " << (slider->enabled ? "true" : "false") << ",\n";

@@ -1,0 +1,11 @@
+--- a/src/core/AssetRepointer.cpp
++++ b/src/core/AssetRepointer.cpp
+@@ -73,7 +73,7 @@
+         // The pictures of a button's skin, a toggle and a slider (S14): every one an asset path, so every one follows a rename.
+         for (auto entity : registry.view<UIButtonComponent>()) {
+             UIStateSkin& skin = registry.get<UIButtonComponent>(entity).skin;
+-            for (std::string* path : {&skin.normal, &skin.hover, &skin.pressed, &skin.disabled, &skin.focused}) {
++            for (std::string* path : {&skin.hover, &skin.pressed, &skin.disabled, &skin.focused}) {
+                 if (repoint(*path, move)) ++result.componentFields;
+             }
+         }

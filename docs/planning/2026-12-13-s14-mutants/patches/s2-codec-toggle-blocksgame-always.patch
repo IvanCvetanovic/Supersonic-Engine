@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -704,7 +704,7 @@
+         if (!toggle->onImage.empty())  writeAssetRef(out, indent, "OnImage", toggle->onImage, ",\n");
+         if (!toggle->offImage.empty()) writeAssetRef(out, indent, "OffImage", toggle->offImage, ",\n");
+         out << indent << "  \"Enabled\": " << (toggle->enabled ? "true" : "false") << ",\n";
+-        if (!toggle->blocksGame) out << indent << "  \"BlocksGame\": false,\n";
++        out << indent << "  \"BlocksGame\": " << (toggle->blocksGame ? "true" : "false") << ",\n";
+         out << indent << "  \"Visible\": " << (toggle->visible ? "true" : "false") << "\n";
+         out << indent << "},\n";
+     }

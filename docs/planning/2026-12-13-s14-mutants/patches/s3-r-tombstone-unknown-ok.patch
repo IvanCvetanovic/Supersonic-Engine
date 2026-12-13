@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -833,7 +833,7 @@
+ 
+                         if (what == "-" || what == "-*") {
+                             if (what == "-*") return fail(lineNumber, "'" + piece + "': a widget that is gone has no edge");
+-                            if (currentWidgets.erase(name) == 0) {
++                            if (currentWidgets.erase(name) == 0 && false) {
+                                 return fail(lineNumber, "'" + piece + "': that widget never had a value to take away");
+                             }
+                             continue;
