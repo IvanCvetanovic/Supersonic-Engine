@@ -3643,13 +3643,26 @@ void testAResetDropsWhatWasAskedAndGivesBackOnlyTheGroupsTheLedgerSetAndAnOrphan
         w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 0.25f);
         w.ledger().Play("generated:reset", AudioPlayParams{});
         AudioLedger::Reset(w.registry);
+        CHECK_MSG(w.ledger().QueuedCommandCount() == 0,
+                  "a group the ledger set and the engine was never told of is not the engine's to be given back (the review of S11: it is the game's gain that comes back, and the engine never lost it)");
+    }
+    {
+        // An engine that is handed to Update and never attached: what it was told is given back by a command it is handed with the next Update.
+        AudioEngine engine(headlessOptions());
+        LedgerWorld w;
+        w.ledger();                                       // the ledger exists (an Update of a registry with none does nothing)
+        AudioSystem::Update(w.registry, engine, kTick);   // turns the queue on
+        w.ledger().SetGroupVolume(AudioGroups::Music, 0.5f, 0.25f);
+        AudioSystem::Update(w.registry, engine, kTick);   // and the engine is told
+        w.ledger().Play("generated:reset", AudioPlayParams{});
+        AudioLedger::Reset(w.registry);
         const std::vector<AudioLedger::Command> commands = w.ledger().TakeCommands();
-        CHECK_EQ(commands.size(), size_t{1});   // the one group the ledger had set
+        CHECK_EQ(commands.size(), size_t{1});   // the one group the engine was told of, and no other of the sixteen
         if (commands.size() == 1) {
             CHECK(commands[0].kind == AudioLedger::Command::Kind::SetGroupVolume);
             CHECK_EQ(static_cast<unsigned>(commands[0].group), static_cast<unsigned>(AudioGroups::Music));
-            CHECK_EQ(commands[0].value, 1.0f);
-            CHECK_EQ(commands[0].seconds, 0.0f);
+            CHECK(commands[0].flag);   // to give back, not to set
+            w.ledger().GiveBackGroup(engine, commands[0].group);   // what the engine's half does with it
         }
         AudioLedger::Reset(w.registry);
         CHECK_MSG(w.ledger().QueuedCommandCount() == 0, "and it was given back once: the ledger no longer holds it");
@@ -4408,6 +4421,132 @@ void testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn() {
     }
 }
 
+void testAResetStopsTheLedgersVoicesAndGivesBackItsGroupsAtOnceNotAtTheNextFrame() {
+    // Review finding 4. The editor's Stop (and a scene load or a rewind with the world not simulating) is followed by no AudioSystem::Update, because
+    // the app runs one only in a frame that simulates; what a reset left for "the next Update" was left sounding. Looping music started through the
+    // ledger (a group that does not follow the simulation's pause) went on playing in Edit mode, and a looping effect stayed as a frozen voice that held
+    // a slot of the voice cap.
+    AudioClipInfo::Clear();
+    const auto checkAtOnce = [](const char* site, bool simulationPaused, const std::function<void(SoundingWorld&)>& reset) {
+        SoundingWorld s;
+        CHECK_MSG(s.engine.IsVoicePlaying(s.voice1) && s.engine.IsVoicePlaying(s.voice2), site);   // the control: they were sounding
+        s.engine.SetSimulationPaused(simulationPaused);                                             // Edit mode: the groups that follow the simulation are paused
+        reset(s);
+        s.engine.PumpHeadless(300);   // and the engine is pumped with no AudioSystem::Update in between, as Edit mode does
+        CHECK_MSG(!s.engine.IsVoicePlaying(s.voice1), site);
+        CHECK_MSG(!s.engine.IsVoicePlaying(s.voice2), site);
+        CHECK_MSG(s.engine.GetStats().voices == 0u, site);
+        CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Music) == 1.0f, site);   // the gain a script set is given back at once too
+        CHECK_MSG(AudioLedger::For(s.registry).EngineVoices().empty(), site);
+    };
+    for (const bool paused : {false, true}) {
+        checkAtOnce(paused ? "PlayMode::Stop, paused" : "PlayMode::Stop", paused, [](SoundingWorld& s) {
+            s.registry.emplace<TransformComponent>(s.registry.create());
+            PlayMode play;
+            CHECK(play.Play(s.registry).ok);
+            // Play reset the world once already; the sounds of the session that is being stopped are the ones a script asked for after it.
+            AudioLedger& ledger = AudioLedger::For(s.registry);
+            AudioPlayParams loop;
+            loop.loop = true;
+            const AudioHandle h = ledger.Play("generated:tone", loop);
+            ledger.SetGroupVolume(AudioGroups::Music, 0.5f, 0.0f);
+            AudioSystem::Update(s.registry, s.engine, kTick);
+            s.voice1 = voiceOf(ledger, h);
+            s.voice2 = s.voice1;
+            CHECK(s.engine.IsVoicePlaying(s.voice1));
+            CHECK(play.Stop(s.registry).ok);
+        });
+        checkAtOnce(paused ? "a scene load, paused" : "a scene load", paused, [](SoundingWorld& s) {
+            s.registry.emplace<TransformComponent>(s.registry.create());
+            CHECK(SceneSerializer::DeserializeFromString(s.registry, SceneSerializer::SerializeSnapshot(s.registry)).ok);
+        });
+        checkAtOnce(paused ? "RecordingSession::SetUp, paused" : "RecordingSession::SetUp", paused, [](SoundingWorld& s) {
+            RecordingSession session;
+            CHECK(session.SetUp(s.registry, RecordingSession::Paths{}, "scene"));
+        });
+        checkAtOnce(paused ? "a rewind, paused" : "a rewind", paused, [](SoundingWorld& s) {
+            s.registry.emplace<TransformComponent>(s.registry.create());
+            TimeTravelDebugger::Clear();
+            TimeTravelDebugger::RecordFrame(s.registry, 0.0f);
+            CHECK(TimeTravelDebugger::RestoreFrame(s.registry, 0) >= 1);
+            TimeTravelDebugger::Clear();
+        });
+    }
+}
+
+void testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne() {
+    // Review finding 6. A game's own volume setting for a group (a slider: AudioEngine::SetGroupGain) and a script's setGroupVolume are one knob,
+    // and a reset gave the group back as 1, so the first scene load after a script used the knob lost the player's setting. It is the gain the
+    // game had when the ledger first set the group that is given back, and only while the ledger's own value is still the one there: a slider the
+    // player moved since is not undone.
+    AudioClipInfo::Clear();
+    {
+        SoundingWorld s;   // its ledger set Music to 0.5, and the engine's Music was 1.0 before that
+        s.engine.SetGroupGain(AudioGroups::Sfx, 0.4f);   // the game's setting, which the ledger then takes over
+        AudioLedger& ledger = AudioLedger::For(s.registry);
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.1f, 0.0f);
+        AudioSystem::Update(s.registry, s.engine, kTick);
+        CHECK_EQ(s.engine.GetGroupGain(AudioGroups::Sfx), 0.1f);
+        AudioLedger::Reset(s.registry);
+        CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Sfx) == 0.4f, "the game's own 0.4 is given back, not 1");
+        CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Music) == 1.0f, "a group the game never set goes back to the 1 it had");
+    }
+    {
+        SoundingWorld s;
+        s.engine.SetGroupGain(AudioGroups::Sfx, 0.4f);
+        AudioLedger& ledger = AudioLedger::For(s.registry);
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.1f, 0.0f);
+        AudioSystem::Update(s.registry, s.engine, kTick);
+        s.engine.SetGroupGain(AudioGroups::Sfx, 0.7f);   // the player moves the slider while the ledger holds the group
+        AudioLedger::Reset(s.registry);
+        CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Sfx) == 0.7f, "a setting the game made after the ledger's is not undone by a reset");
+    }
+    {
+        SoundingWorld s;
+        s.engine.SetGroupGain(AudioGroups::Sfx, 0.4f);
+        AudioLedger& ledger = AudioLedger::For(s.registry);
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.1f, 0.0f);   // asked, and no Update has told the engine yet
+        AudioLedger::Reset(s.registry);
+        AudioSystem::Update(s.registry, s.engine, kTick);
+        CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Sfx) == 0.4f, "a gain the engine was never told is not the engine's to be given back");
+    }
+    {
+        // Set twice before it is given back: the first setting is the one the game had.
+        SoundingWorld s;
+        s.engine.SetGroupGain(AudioGroups::Sfx, 0.4f);
+        AudioLedger& ledger = AudioLedger::For(s.registry);
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.1f, 0.0f);
+        AudioSystem::Update(s.registry, s.engine, kTick);
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.9f, 0.0f);
+        AudioSystem::Update(s.registry, s.engine, kTick);
+        AudioLedger::Reset(s.registry);
+        CHECK_MSG(s.engine.GetGroupGain(AudioGroups::Sfx) == 0.4f, "the game's 0.4, not the ledger's first 0.1");
+    }
+    {
+        // An engine that is handed to Update and never attached to the registry is given the same back, by the queue.
+        AudioEngine engine(headlessOptions());
+        entt::registry registry;
+        AudioLedger& ledger = AudioLedger::For(registry);
+        AudioSystem::Update(registry, engine, kTick);   // an Update that is handed an engine is what turns the queue on
+        engine.SetGroupGain(AudioGroups::Sfx, 0.4f);
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.1f, 0.0f);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_EQ(engine.GetGroupGain(AudioGroups::Sfx), 0.1f);
+        AudioLedger::Reset(registry);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(engine.GetGroupGain(AudioGroups::Sfx) == 0.4f, "an engine that was handed to Update gets the game's gain back with the next one");
+        // And again, in the session after: a group given back can be held and given back once more (a stale "on its way back" would skip it).
+        ledger.SetGroupVolume(AudioGroups::Sfx, 0.2f, 0.0f);
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_EQ(engine.GetGroupGain(AudioGroups::Sfx), 0.2f);
+        AudioLedger::Reset(registry);
+        AudioLedger::Reset(registry);   // twice before the engine hears: one command is queued, not two
+        CHECK_EQ(ledger.QueuedCommandCount(), size_t{1});
+        AudioSystem::Update(registry, engine, kTick);
+        CHECK_MSG(engine.GetGroupGain(AudioGroups::Sfx) == 0.4f, "and the second session's setting is given back too");
+    }
+}
+
 static void runTests() {
     // Pause and resume
     testPauseFreezesTheCursorAndResumeContinues();
@@ -4535,6 +4674,8 @@ static void runTests() {
     testWarmingAClipLearnsItsLengthNowAndKeepsIt();
     // The review of S11
     testTheLedgerNeverMakesANaNOrANegativeZeroOfItsOwn();
+    testAResetStopsTheLedgersVoicesAndGivesBackItsGroupsAtOnceNotAtTheNextFrame();
+    testAResetGivesAGroupBackToTheGainTheGameHadAndNotToOne();
 }
 
 TEST_MAIN("test_audiotransport", 1366)

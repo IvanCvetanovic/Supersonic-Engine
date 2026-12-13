@@ -96,7 +96,14 @@ void driveLedger(entt::registry& registry, AudioEngine& audio, const AudioListen
     for (const AudioLedger::Command& command : ledger->TakeCommands()) {
         using Kind = AudioLedger::Command::Kind;
         if (command.kind == Kind::SetGroupVolume) {
-            audio.SetGroupGain(command.group, command.value, command.seconds);
+            if (command.flag) {
+                // A Reset's, for an engine it could not reach: the gain the game had comes back.
+                ledger->GiveBackGroup(audio, command.group);
+            } else {
+                // What the game had is noted before the ledger's value goes over it.
+                ledger->HoldGroup(audio, command.group, command.value);
+                audio.SetGroupGain(command.group, command.value, command.seconds);
+            }
             continue;
         }
 

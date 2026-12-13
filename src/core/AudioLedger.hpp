@@ -14,6 +14,8 @@
 
 namespace Supersonic {
 
+class AudioEngine;
+
 // A sound the SIMULATION asked for, by a number the ledger handed out. 0 is none.
 using AudioHandle = uint32_t;
 
@@ -44,7 +46,8 @@ using AudioHandle = uint32_t;
 // THE ENGINE'S HALF. A command from a tick is also queued for the engine (if an AudioEngine is attached to the registry,
 // AudioSystem::Attach), and AudioSystem::Update, once per frame, drains the queue into AudioEngine calls, mapping a handle to the
 // engine voice it made. That half is presentation: it is not hashed, it is not read by a tick, and a refused or device-less play
-// still counts as logically playing here. Reset hands the engine's voices to AudioSystem's next Update to stop.
+// still counts as logically playing here. A Reset stops the engine's voices and gives back the group gains the ledger set AT ONCE when an engine is attached to
+// the registry (the editor's Stop is followed by no AudioSystem::Update), and by the next Update for an engine that was only handed to it.
 //
 // WHERE IT LIVES AND WHEN IT STARTS. In the registry's context, created by For() on the FIRST command and never at start-up, so a
 // registry whose game never plays through it carries nothing and hashes as it always did.
@@ -98,8 +101,9 @@ public:
     void SetPitch(AudioHandle handle, float pitch);
     void Pause(AudioHandle handle, bool paused);
     void Seek(AudioHandle handle, float seconds);
-    // A group's gain, over a time (0 or less is the engine's usual short ramp). The ledger owns the gain of the groups it sets: a
-    // Reset puts them back to 1.
+    // A group's gain, over a time (0 or less is the engine's usual short ramp). The ledger owns the gain of the groups it sets until a Reset,
+    // which gives each back to the gain the game had before the ledger first set it (1 where the game never set one), unless the game has set
+    // it again since (HoldGroup).
     void SetGroupVolume(uint8_t group, float volume, float fadeSeconds);
 
     // ---- Reads (from a tick) ----
@@ -165,7 +169,7 @@ public:
         float value{0.0f};          // SetVolume/SetGroupVolume: the volume; SetPitch: the pitch; Seek: seconds; Stop: unused
         float seconds{0.0f};        // Stop, SetVolume, SetGroupVolume: the fade
         uint8_t group{0};           // SetGroupVolume
-        bool flag{false};           // Pause
+        bool flag{false};           // Pause; SetGroupVolume: a Reset's, to give the group back (HoldGroup / GiveBackGroup) and not to set it
     };
     // The voice a handle made, and what the engine's half last told it.
     struct EngineVoice {
@@ -184,8 +188,15 @@ public:
     void SetEngineAttached(bool attached);
     std::vector<Command> TakeCommands();
     std::map<AudioHandle, EngineVoice>& EngineVoices() { return m_engineVoices; }
-    // Voices made for entries that a Reset dropped: AudioSystem stops them on its next Update.
+    // Voices made for entries that a Reset dropped, for an engine that a Reset could not reach (one handed to AudioSystem::Update and never
+    // attached to the registry): AudioSystem stops them on its next Update. With an engine attached a Reset stops them itself, at once.
     std::vector<uint32_t> TakeOrphans();
+    // A group the ledger has set, as the engine's half knows it (not hashed, not read by a tick): the gain the GAME had when the ledger first set
+    // the group, and the gain the ledger set there. A Reset gives the group back to the first, and only while the engine's gain is still the second:
+    // a setting the game made since (a volume slider the player moved) is the game's and is not undone. AudioSystem::Update records one as it
+    // makes the engine call (HoldGroup) and a Reset, or the Update after one, undoes it (GiveBackGroup).
+    void HoldGroup(AudioEngine& engine, uint8_t group, float applied);
+    void GiveBackGroup(AudioEngine& engine, uint8_t group);
     size_t QueuedCommandCount() const { return m_commands.size(); }
     uint64_t DroppedCommands() const { return m_droppedCommands; }
 
@@ -206,6 +217,12 @@ private:
     std::vector<Command> m_commands;
     std::map<AudioHandle, EngineVoice> m_engineVoices;
     std::vector<uint32_t> m_orphans;
+    struct GroupHold {
+        bool held{false};
+        float before{1.0f};      // the engine's gain for the group before the ledger first set it
+        float applied{1.0f};     // the gain the engine was last told for it
+    };
+    GroupHold m_groupHold[AudioGroups::kSlots];
     uint64_t m_droppedCommands{0};
 };
 

@@ -57,24 +57,34 @@ void AudioLedger::Reset(entt::registry& registry) {
     AudioLedger* ledger = registry.ctx().find<AudioLedger>();
     if (!ledger) return;
 
-    // The engine's half: what the entries were sounding as is orphaned for the next Update to stop, and what was asked and not yet
-    // done is dropped (a Play that was never started has nothing to stop).
+    // The engine's half: what the entries were sounding as is stopped, and what was asked and not yet done is dropped (a Play that was never
+    // started has nothing to stop). An engine attached to the registry is told AT ONCE, as a component's voice is when its component goes
+    // (AudioSystem's onAudioSourceDestroyed): the app runs AudioSystem::Update only in a frame that simulates, and the editor's Stop, a scene
+    // load and a rewind happen where it does not, so what was left for "the next Update" was left sounding (and a frozen voice holds a slot of
+    // the voice cap). An engine that was only handed to Update is given them as orphans, for the next one.
+    AudioEngine* engine = nullptr;
+    if (auto* slot = registry.ctx().find<AudioEngine*>()) engine = *slot;
     for (const auto& [handle, voice] : ledger->m_engineVoices) {
         (void)handle;
-        ledger->m_orphans.push_back(voice.voice);
+        if (engine) engine->Stop(voice.voice);
+        else ledger->m_orphans.push_back(voice.voice);
     }
     ledger->m_engineVoices.clear();
     ledger->m_commands.clear();
 
-    // A group gain the ledger set is the ledger's to give back: the next Update puts it at 1 again.
+    // A group gain the ledger set is the ledger's to give back, to what the game had.
     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
-        if (ledger->m_groupTarget[g] != 1.0f || ledger->m_groupFade[g] != 0.0f) {
-            Command restore;
-            restore.kind = Command::Kind::SetGroupVolume;
-            restore.group = g;
-            restore.value = 1.0f;
-            restore.seconds = 0.0f;
-            ledger->queue(std::move(restore));
+        if (ledger->m_groupHold[g].held) {
+            if (engine) {
+                ledger->GiveBackGroup(*engine, g);
+            } else {
+                // One command for a group, however many resets come before the Update that makes it: the queue was cleared above.
+                Command restore;
+                restore.kind = Command::Kind::SetGroupVolume;
+                restore.group = g;
+                restore.flag = true;
+                ledger->queue(std::move(restore));
+            }
         }
         ledger->m_groupTarget[g] = 1.0f;
         ledger->m_groupFade[g] = 0.0f;
@@ -83,6 +93,25 @@ void AudioLedger::Reset(entt::registry& registry) {
     ledger->m_entries.clear();
     ledger->m_next = 1;
     ledger->m_warnedFull = false;
+}
+
+void AudioLedger::HoldGroup(AudioEngine& engine, uint8_t group, float applied) {
+    if (group >= AudioGroups::kSlots) return;
+    GroupHold& hold = m_groupHold[group];
+    if (!hold.held) {
+        hold.held = true;
+        hold.before = engine.GetGroupGain(group);
+    }
+    hold.applied = applied;
+}
+
+void AudioLedger::GiveBackGroup(AudioEngine& engine, uint8_t group) {
+    if (group >= AudioGroups::kSlots) return;
+    GroupHold& hold = m_groupHold[group];
+    if (!hold.held) return;
+    hold.held = false;
+    // Only what the ledger itself set is the ledger's to give back: a game that moved the group since is not undone.
+    if (engine.GetGroupGain(group) == hold.applied) engine.SetGroupGain(group, hold.before, 0.0f);
 }
 
 void AudioLedger::Tick(entt::registry& registry, float tickSeconds) {
@@ -101,6 +130,7 @@ void AudioLedger::SetEngineAttached(bool attached) {
         m_commands.clear();
         m_engineVoices.clear();
         m_orphans.clear();
+        for (GroupHold& hold : m_groupHold) hold = GroupHold{};   // and so did the gains it had set
     }
 }
 
