@@ -3033,8 +3033,9 @@ static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
     // hands setup_malloc) left the count in place and the list null, and vorbis_deinit then walked the count's worth of null entries: a segmentation
     // fault on a damaged file (found by the decoders' fuzzing, in vendored stb_vorbis, and not fixed until this review pass; a SUPERSONIC PATCH now).
     // The cases below are the file's own bytes with that field rewritten, so they need nothing but the fixture the loop-tag cases use. On the unpatched
-    // library the first four END THE PROCESS, and so do the last two on glibc (the allocator is told to fill what it hands out, so the entries behind a
-    // comment that could not be allocated are wild pointers on every run), where elsewhere they are unpredictable; here all are a clean refusal.
+    // library the counts END THE PROCESS (the 2^29 + 1 one measured alone: a list of eight bytes and 2^29 entries written into it, exit 139), and so do
+    // the last two on glibc (the allocator is told to fill what it hands out, so the entries behind a comment that could not be allocated are wild
+    // pointers on every run), where elsewhere they are unpredictable; here all are a clean refusal.
     const Bytes good = fixtureBytes(kLoopOgg);
     {
         AudioClip clip;
@@ -3051,6 +3052,7 @@ static void testADamagedOggCommentHeaderIsRefusedAndNeverCrashes() {
         {"a count whose list cannot be allocated (2^31 - 1 comments)", 0x7FFFFFFFu, false, 0},
         {"a count whose list size wraps a 32-bit size to zero (2^29 comments)", 0x20000000u, false, 0},
         {"a count of 2^30 comments", 0x40000000u, false, 0},
+        {"a count whose list size wraps a 32-bit size to eight bytes (2^29 + 1 comments)", 0x20000001u, false, 0},
         {"a count of 2^28 + 1 comments, a list of two gigabytes", 0x10000001u, false, 0},
         {"a count that is negative as a signed 32-bit number", 0xFFFFFFFFu, false, 0},
         {"three comments, the first longer than anything can be allocated", 3u, true, 0x7FFFFFFFu},
