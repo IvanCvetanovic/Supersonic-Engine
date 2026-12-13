@@ -30,11 +30,9 @@ dated snapshot: append your results to the Outcome at the foot, on a branch (`lo
 
 ## What the cloud checked, and how far that goes
 
-All of it GCC 13.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a headless engine, and the ALSA backend that finds no device), lavapipe for the window. **Clang 18.1.3** built the engine, the editor and the nine audio,
-codec and launch suites with `SUPERSONIC_WERROR` and no warning, and `test_mixer`, `test_audiospatial`, `test_audio` and `test_activation` were run by hand and printed the same counts as GCC (528, 235, 318 and 268 at the commit
-before the review pass); the Clang `ctest` log of the review pass is `/home/user/w2-evidence/S10/gates/clang-ctest.log`.
+All of it GCC 13.3 on Linux, Release, `SUPERSONIC_WERROR=ON`, no sound card (a headless engine, and the ALSA backend that finds no device), lavapipe for the window. **Clang 18.1.3** built every target with `SUPERSONIC_WERROR` and no warning at the review pass's tip, and all 87 ctest entries pass (`test_hotreload` Skipped as root), with `test_mixer` 580, `test_audiospatial` 291, `test_audio` 367 and `test_activation` 268, the same counts as GCC; the logs are `/home/user/w2-evidence/S10/gates/final-clang-build.log` and `/home/user/w2-evidence/S10/gates/clang-ctest.log`.
 
-- **Every suite passes**, among them `test_mixer` (580 checks), `test_audiospatial` (282, a new suite), `test_audio` (355), `test_activation` (268, no longer Skipped: its audio leg runs on a headless engine),
+- **Every suite passes**, among them `test_mixer` (580 checks), `test_audiospatial` (291, a new suite), `test_audio` (367), `test_activation` (268, no longer Skipped: its audio leg runs on a headless engine),
   `test_audiowake` (90), `test_audiostreamkeeper` (87), `test_launchoptions` (6532), `test_serialize` (1003) and `test_undo` (282); 87 ctest entries, `test_hotreload` Skipped only as root.
   Each new case failed first, on assertions, against stubs of the final signatures (`/home/user/w2-evidence/S10/red/`, kept outside git; the figures are in each UPGRADING entry's Verified line and in the card's As built).
 - **Mutants and a statement-deletion sweep** ([2026-12-12-s10-mutants](2026-12-12-s10-mutants/README.md)): each defect put into the new code one at a time, in a scratch worktree, and the suites run; the survivors were answered with
@@ -108,7 +106,7 @@ for t in test_mixer test_audiospatial test_audio test_activation test_serialize 
 ```powershell
 foreach ($t in "test_mixer","test_audiospatial","test_audio","test_activation","test_serialize","test_undo") { & "build-msvc\tests\Release\$t.exe" | Select-Object -Last 1 }
 ```
-**Expect** (the cloud's lines at the review pass of 13 December; GCC 13.3 prints these, and Clang 18.1.3 printed the same counts at the commit before the review pass, see the Clang line above): `test_mixer: 580 checks, 0 failures`, `test_audiospatial: 282 checks, 0 failures`, `test_audio: 355 checks, 0 failures`, `test_activation: 268 checks, 0 failures`,
+**Expect** (the cloud's lines at the review pass of 13 December; GCC 13.3 prints these, and Clang 18.1.3 printed the same counts at the review pass's tip, see the Clang line above): `test_mixer: 580 checks, 0 failures`, `test_audiospatial: 291 checks, 0 failures`, `test_audio: 367 checks, 0 failures`, `test_activation: 268 checks, 0 failures`,
 `test_serialize: 1003 checks, 0 failures`, `test_undo: 282 checks, 0 failures`. Run from the repository root. **A failure means:** a count that differs and no failure line is a case that did not run on this machine (a
 guard, a skipped group; read its `NOT CHECKED` lines); a failure line is a finding with its file and line. `test_mixer`'s sums are compared to the tolerances the suite states: a failure there on MSVC is a floating-point finding (the cloud builds the mixer with `-ffp-contract=off`; MSVC's nearest setting is `/fp:precise`, which is a guess about the cause, not a measurement) and is not a number to loosen.
 
@@ -259,7 +257,7 @@ are S10's own and are renumbered there.
 |---|---|---|---|---|
 | S10.01 | Both games grepped for the new names and for `--no-audio` | both | agent | nothing |
 | S10.02 | Build and run every suite, MSVC, Debug and Release (the first compile of the XAudio2 output device) | both | agent | 87 entries; zero warnings; the first error is a finding |
-| S10.03 | The numbers: `test_mixer` 528, `test_audiospatial` 235, `test_audio` 318, `test_activation` 268, `test_serialize` 1003, `test_undo` 282 | both | agent | the cloud's lines in step 3 |
+| S10.03 | The numbers: `test_mixer` 580, `test_audiospatial` 291, `test_audio` 367, `test_activation` 268, `test_serialize` 1003, `test_undo` 282 | both | agent | the cloud's lines in step 3 |
 | S10.04 | The Windows A/B at pan 0 (mono and stereo), pans -1 and 1, and the start latency, old backend against new | both | agent with a loopback recorder | 0 or 3 dB at the centre (the owner decides); pan puts the sound in one ear |
 | S10.05 | The 10-minute looping run, quiet and under load | both | agent | no `ran dry` line when quiet |
 | S10.06 | Each game's peak voice count | one | agent | well under 64, `stolen` and `refused` 0 |
