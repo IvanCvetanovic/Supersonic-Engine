@@ -184,6 +184,66 @@ static void testScaleOfReadsTheRegistryContext() {
     CHECK_MSG(bitsOf(UICanvas::ScaleOf(registry, moved)) == bitsOf(UICanvas::ScaleOf(registry, rect)), "the same size gives the same scale wherever it sits");
 }
 
+// S13 (review pass): the ends of Match ARE the two rules, to the bit (the header says "0 is Width, 1 is Height"), and a size or a reference that is not a finite
+// number above zero is never passed through into every rectangle of the HUD. The one deliberate exception is Height with a NaN height, which is the one-argument
+// form's own answer and is kept to the bit, as the default settings must be.
+static void testMatchEndsAreTheTwoRulesToTheBitAndNonFiniteInputsAreNotPassedThrough() {
+    using Mode = UICanvas::UIScaleSettings::Mode;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const auto with = [](Mode mode, float match = 0.0f) {
+        UICanvas::UIScaleSettings settings;
+        settings.mode = mode;
+        settings.match = match;
+        return settings;
+    };
+
+    // Over a grid of awkward sizes: Match at 0 is Width and at 1 is Height, in every bit (a value outside 0..1 is held to the ends, so it is too).
+    const float widths[] = {1.0f, 37.0f, 300.0f, 1280.0f, 1366.0f, 1920.0f, 2560.0f, 3440.0f, 5120.0f, 7.31e6f};
+    const float heights[] = {1.0f, 19.0f, 100.0f, 539.0f, 720.0f, 1080.0f, 1440.0f, 2160.0f, 8640.0f, 1.37e6f};
+    for (const float w : widths) {
+        for (const float h : heights) {
+            const glm::vec2 size(w, h);
+            const std::string at = " at " + std::to_string(w) + "x" + std::to_string(h);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, 0.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Width))), "Match at 0 is Width to the bit" + at);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, 1.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Height))), "Match at 1 is Height to the bit" + at);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, 5.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Height))), "Match past 1 is Height to the bit" + at);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, with(Mode::Match, -1.0f))) == bitsOf(UICanvas::ScaleFor(size, with(Mode::Width))), "Match below 0 is Width to the bit" + at);
+        }
+    }
+    // Between the ends it is the geometric blend, and not either end.
+    {
+        const glm::vec2 size(1280.0f, 800.0f);
+        const float half = UICanvas::ScaleFor(size, with(Mode::Match, 0.5f));
+        CHECK_MSG(half > UICanvas::ScaleFor(size, with(Mode::Width)) && half < UICanvas::ScaleFor(size, with(Mode::Height)), "Match at one half lies strictly between the two rules");
+    }
+
+    // A dimension the mode reads that is NaN answers 1 in the three new modes, like one that is zero: not NaN, and not whichever ratio std::min was handed first.
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(nan, 1080.0f), with(Mode::Width)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(nan, 1080.0f), with(Mode::Shrink)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Shrink)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(nan, 100.0f), with(Mode::Match, 0.5f)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Match, 0.5f)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Match, 1.0f)), 1.0f);
+    // Height is the old model, and its answer for a NaN is the old function's, bit for bit (nothing a window can supply, and nothing the new rule is allowed to move).
+    CHECK_MSG(bitsOf(UICanvas::ScaleFor(glm::vec2(100.0f, nan), with(Mode::Height))) == bitsOf(UICanvas::ScaleFor(glm::vec2(100.0f, nan))),
+              "Height with a NaN height is the one-argument form's answer, to the bit");
+
+    // A reference that is infinite would make every scale zero: it is the default reference, like one that is zero, a negative or a NaN.
+    {
+        UICanvas::UIScaleSettings settings;
+        settings.referenceHeight = inf;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 540.0f), settings), 0.5f);
+        settings.mode = Mode::Width;
+        settings.referenceWidth = inf;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(960.0f, 540.0f), settings), 0.5f);
+        settings.mode = Mode::Shrink;
+        settings.referenceWidth = nan;
+        settings.referenceHeight = -inf;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(960.0f, 540.0f), settings), 0.5f);
+    }
+}
+
 // S13: a HUD laid out at two window shapes under each scale model, against numbers worked out by hand (the oracle is arithmetic done outside the engine, not a
 // second call of it): a row of two panels (200 and 100 wide, 60 tall, 10 apart) hung 24 in from the bottom-right corner.
 static void testALayoutIsPinnedAtTwoWindowShapesUnderEachScaleModel() {
@@ -1794,6 +1854,7 @@ static void runTests() {
     // S13.
     testScaleModesAndTheDefaultIsTheOldScale();
     testScaleOfReadsTheRegistryContext();
+    testMatchEndsAreTheTwoRulesToTheBitAndNonFiniteInputsAreNotPassedThrough();
     testALayoutIsPinnedAtTwoWindowShapesUnderEachScaleModel();
     testTopLeftOffsetsInwardFromTheCorner();
     testBottomRightOffsetsInwardToo();

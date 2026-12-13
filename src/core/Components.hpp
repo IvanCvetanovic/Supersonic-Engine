@@ -2639,9 +2639,9 @@ struct UIImageComponent {
     // Zero disables slicing whatever the border says, because a border
     // measured against an unknown size is a division.
     //
-    // FOR AN IMAGE BY `path` the file's own size is used when this is zero, asked of the store at draw time and NEVER written back here: the scene
-    // would otherwise keep a derived number that goes stale when the art is re-exported at another size. A non-zero value is an authored override
-    // and wins, for either kind of image.
+    // FOR AN IMAGE BY `path` the file's own size is used when this is zero ON EITHER AXIS (a size of 0 by 50 is not a size), asked of the store at draw time and NEVER
+    // written back here: the scene would otherwise keep a derived number that goes stale when the art is re-exported at another size. A value that is above zero on both
+    // axes is an authored override and wins, for either kind of image. (For a generated image, which has no file to ask, a zero on either axis still means no slicing.)
     glm::vec2 textureSize{0.0f, 0.0f};
 
     bool visible{true};

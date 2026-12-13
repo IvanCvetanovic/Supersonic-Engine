@@ -27,27 +27,36 @@ float ScaleFor(const glm::vec2& screenSize) {
 }
 
 float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings) {
-    // A reference that is not above zero (a hand-edited file, a NaN) is the default one and not a division by zero.
-    const float referenceHeight = settings.referenceHeight > 0.0f ? settings.referenceHeight : kReferenceHeight;
-    const float referenceWidth = settings.referenceWidth > 0.0f ? settings.referenceWidth : kReferenceWidth;
+    // A reference that is not a finite number above zero (a hand-edited file, a NaN, an infinity that would make every scale zero) is the default one and not a
+    // division by zero.
+    const float referenceHeight = settings.referenceHeight > 0.0f && std::isfinite(settings.referenceHeight) ? settings.referenceHeight : kReferenceHeight;
+    const float referenceWidth = settings.referenceWidth > 0.0f && std::isfinite(settings.referenceWidth) ? settings.referenceWidth : kReferenceWidth;
 
+    // `!(x > 0)` and not `x <= 0` in the three modes that are new: a NaN is not above zero either, and std::min would otherwise hand back whichever of two ratios
+    // it was given first. Height keeps the old test, because it IS the one-argument form to the bit, a NaN height included.
     float scale = 1.0f;
     switch (settings.mode) {
     case UIScaleSettings::Mode::Width:
-        if (screenSize.x <= 0.0f) return 1.0f;
+        if (!(screenSize.x > 0.0f)) return 1.0f;
         scale = screenSize.x / referenceWidth;
         break;
     case UIScaleSettings::Mode::Shrink:
-        if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) return 1.0f;
+        if (!(screenSize.x > 0.0f) || !(screenSize.y > 0.0f)) return 1.0f;
         scale = std::min(screenSize.x / referenceWidth, screenSize.y / referenceHeight);
         break;
     case UIScaleSettings::Mode::Match: {
-        if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) return 1.0f;
+        if (!(screenSize.x > 0.0f) || !(screenSize.y > 0.0f)) return 1.0f;
         // `!(x > 0)` and not `x < 0` so that a NaN is the width end, like every other value this function does not take at its word.
         const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
-        const float logWidth = std::log(screenSize.x / referenceWidth);
-        const float logHeight = std::log(screenSize.y / referenceHeight);
-        scale = std::exp(logWidth + (logHeight - logWidth) * t);
+        if (t == 0.0f) {
+            scale = screenSize.x / referenceWidth;    // the ends ARE the two rules, to the bit: exp(log(a)) of a ratio is a few ulp from it
+        } else if (t == 1.0f) {
+            scale = screenSize.y / referenceHeight;
+        } else {
+            const float logWidth = std::log(screenSize.x / referenceWidth);
+            const float logHeight = std::log(screenSize.y / referenceHeight);
+            scale = std::exp(logWidth + (logHeight - logWidth) * t);
+        }
         break;
     }
     case UIScaleSettings::Mode::Height:

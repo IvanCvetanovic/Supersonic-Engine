@@ -78,8 +78,10 @@ struct UIScaleSettings {
     float maxScale{0.0f};
 };
 
-// ScaleFor under `settings`. A dimension the mode reads that is not above zero answers 1, like the one-argument form. Match uses std::exp and std::log:
-// that is the UI only (a rectangle may differ in the last bit between libms, clicks are recorded by entity, nothing in the simulation reads one).
+// ScaleFor under `settings`. A dimension the mode reads that is not above zero answers 1, like the one-argument form; a NaN is not above zero, in Width, Shrink and Match.
+// (Height IS the one-argument form to the bit, so a NaN height there is that function's answer, which is NaN: no window supplies one.) A reference that is not a finite number
+// above zero is the default reference. Between its ends Match uses std::exp and std::log: that is the UI only (a rectangle may differ in the last bit between libms, clicks
+// are recorded by entity, nothing in the simulation reads one); AT its ends, `match` 0 and 1 (and anything outside 0..1), it is exactly Width and Height, to the bit.
 float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings);
 
 // The scale of a game rectangle: ScaleFor under the registry context's UIScaleSettings, or the defaults (which are the one-argument ScaleFor exactly) when
@@ -184,6 +186,10 @@ struct StackedLayout {
 //
 // Pure: no registry, no ImGui, no device. It is the arithmetic, and it is the
 // part that is wrong in ways a screenshot does not show.
+//
+// THIS OVERLOAD SCALES BY THE DEFAULT MODEL, `ScaleFor(screen.size())` (the screen's height over 1080), because it has no registry to read a `UIScaleSettings` from. A game
+// that publishes settings lays a stack out through the overload below with `ScaleOf(registry, rect)`, as the engine's own passes do (`UISystem::LayoutStacks` takes that
+// scale); calling this one under settings would silently place the block at the old scale.
 std::vector<UIRect> LayoutStack(const std::vector<glm::vec2>& sizes, bool horizontal,
                                 float spacing, UIAnchor anchor, const glm::vec2& offset,
                                 const UIRect& screen);
