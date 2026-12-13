@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..d0ea487 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -97,7 +97,7 @@ bool InputMapPanel::Reload(std::string& error) {
+ void InputMapPanel::Listen(bool isAxis, std::size_t bindingIndex, int sourceIndex, SourcePart part) {
+     // A binding or a source that is not there is nothing to listen for.
+     const std::vector<InputBinding>& list = isAxis ? m_working.axes : m_working.actions;
+-    if (bindingIndex >= list.size() || sourceIndex < -1 || (sourceIndex >= 0 && static_cast<std::size_t>(sourceIndex) >= list[bindingIndex].sources.size())) {
++    if (bindingIndex >= list.size() || sourceIndex < -1 || (sourceIndex >= 0 && static_cast<std::size_t>(sourceIndex) > list[bindingIndex].sources.size())) {
+         CancelListen();
+         return;
+     }

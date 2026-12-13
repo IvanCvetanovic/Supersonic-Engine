@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..be3ed9b 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -623,7 +623,7 @@ std::vector<std::string> InputMap::Conflicts(const InputSource& source, const st
+ ConflictIndex::ConflictIndex(const InputMap& map) {
+     const auto add = [&](const std::vector<InputBinding>& list) {
+         for (const InputBinding& binding : list) {
+-            const std::uint32_t order = static_cast<std::uint32_t>(m_names.size());
++            const std::uint32_t order = 0;
+             m_names.push_back(binding.name);
+             for (const InputSource& source : binding.sources) {
+                 const Atoms atoms = atomsOf(source);

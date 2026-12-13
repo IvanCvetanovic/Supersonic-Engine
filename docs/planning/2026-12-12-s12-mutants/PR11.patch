@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..980283d 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -14,7 +14,7 @@ bool finite(float value) { return std::isfinite(value); }
+ void PadRumble::Request(int slot, float low, float high, float seconds) {
+     if (slot < 0 || slot >= Pad::kMaxPads) return;
+     if (!finite(low) || !finite(high) || !finite(seconds)) return;
+-    if (seconds <= 0.0f) return;
++    if (seconds < 0.0f) return;
+ 
+     low = std::clamp(low, 0.0f, 1.0f);
+     high = std::clamp(high, 0.0f, 1.0f);

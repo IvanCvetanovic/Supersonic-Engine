@@ -1,0 +1,13 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index 17faa87..8b5a4e7 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -18,7 +18,7 @@ void PadSlots::remember(int id, int slot) {
+     }
+     // A ring: the oldest entry goes first, so the table never grows.
+     m_memory[m_memoryNext] = Memory{id, slot};
+-    m_memoryNext = (m_memoryNext + 1) % kRemembered;
++    m_memoryNext = 0;
+ }
+ 
+ void PadSlots::Update(const int* presentIds, int count) {

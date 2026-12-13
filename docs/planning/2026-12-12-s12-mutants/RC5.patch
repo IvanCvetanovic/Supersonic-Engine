@@ -1,0 +1,13 @@
+diff --git a/src/core/InputRecording.cpp b/src/core/InputRecording.cpp
+index 32c3e06..76928d9 100644
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -468,7 +468,7 @@ std::string InputRecording::Write(const InputRecording& recording) {
+         // so a run with no pad writes nothing and is a version 2 file. A hex mask, bit i for slot i; a tick built
+         // with bits past the four slots writes them in full so that reading it back refuses it, with its line.
+         if (tick.padMask != previousPads) {
+-            line << " pads " << hex(tick.padMask, tick.padMask <= 0xFu ? 1 : 8);
++            line << " pads " << hex(tick.padMask, 8);
+             previousPads = tick.padMask;
+         }
+ 

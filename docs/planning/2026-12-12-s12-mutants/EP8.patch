@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..33948de 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -30,7 +30,6 @@ bool InputMapPanel::Open(const std::string& path, std::string& error) {
+ }
+ 
+ void InputMapPanel::Close() {
+-    CancelListen();
+     m_open = false;
+ }
+ 

@@ -103,7 +103,7 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
     // materials and no prefabs - every one of which a scene file names by
     // path and expects to find.
     for (const char* directory : { "shaders", "scenes", "textures", "models",
-                                   "materials", "audio", "prefabs", "branding" }) {
+                                   "materials", "audio", "prefabs", "branding", "input" }) {
         ok &= copyTreeIfPresent(fs::path("assets") / directory,
                                 out / "assets" / directory, note);
     }

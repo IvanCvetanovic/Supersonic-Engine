@@ -2,6 +2,7 @@ package com.ivancvetanovic.supersonic;
 
 import android.app.AlertDialog;
 import android.app.NativeActivity;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -10,9 +11,13 @@ import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.text.util.Linkify;
 import android.util.Log;
 import android.view.Display;
+import android.view.InputDevice;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.Window;
@@ -171,6 +176,47 @@ public class SupersonicActivity extends NativeActivity {
                 }
             }
         });
+    }
+
+    /**
+     * Rumble and the phone's own vibrate (S12, stage E), asked by the engine through JNI like requestRefreshRate: deviceId is an Android input device id
+     * for a pad's own vibrator and below 0 for the phone's; {@code strength} is 0 to 1; {@code millis} or {@code strength} of 0 cancels what was running.
+     * Returns whether a vibrator took it. A game that vibrates needs {@code android.permission.VIBRATE} in its manifest (a pad's own vibrator may not need it,
+     * the phone's does); a SecurityException is caught, logged once per call and answered false, as is any other failure: a motor is never worth a crash.
+     * One vibrator per device: a pad with two motors is driven as one (the engine sends the stronger of its two).
+     */
+    public boolean vibrateDevice(int deviceId, long millis, float strength) {
+        try {
+            Vibrator vibrator = null;
+            if (deviceId >= 0) {
+                InputDevice device = InputDevice.getDevice(deviceId);
+                if (device != null) {
+                    vibrator = Build.VERSION.SDK_INT >= 31 ? device.getVibratorManager().getDefaultVibrator() : device.getVibrator();
+                }
+            } else if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager manager = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (manager != null) vibrator = manager.getDefaultVibrator();
+            } else {
+                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return false;
+            if (millis <= 0L || !(strength > 0f)) {
+                vibrator.cancel();
+                return true;
+            }
+            int amplitude = VibrationEffect.DEFAULT_AMPLITUDE;
+            if (vibrator.hasAmplitudeControl()) {
+                amplitude = Math.max(1, Math.min(255, Math.round(strength * 255f)));
+            }
+            vibrator.vibrate(VibrationEffect.createOneShot(millis, amplitude));
+            return true;
+        } catch (SecurityException e) {
+            Log.w("Supersonic", "[Android] Vibration: not allowed (the manifest needs android.permission.VIBRATE): " + e);
+            return false;
+        } catch (RuntimeException e) {
+            Log.w("Supersonic", "[Android] Vibration: failed: " + e);
+            return false;
+        }
     }
 
     /**

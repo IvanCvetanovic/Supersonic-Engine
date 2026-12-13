@@ -1,0 +1,12 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..2af7633 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -76,7 +76,6 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
+             // to tell to stop, and a different pad in that slot starts from nothing.
+             entry.active = false;
+             entry.started = false;
+-            entry.sent = RumbleCommand{};
+             continue;
+         }
+ 

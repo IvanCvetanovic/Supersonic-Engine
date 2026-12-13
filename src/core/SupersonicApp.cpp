@@ -27,8 +27,10 @@
 #include "core/MaterialSystem.hpp"
 #include "core/CursorShape.hpp"
 #include "core/Input.hpp"
+#include "core/InputMap.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
+#include "platform/Gamepads.hpp"
 #include "platform/InputPolling.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/TimeTravelDebugger.hpp"
@@ -63,6 +65,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -76,6 +79,19 @@ namespace Supersonic {
 // kFixedPhysicsStep and kDefaultGameTick are in core/SimulationClock.hpp: the recording session needs the second.
 
 // The script plugin's path is core/ScriptPluginPath.hpp (HU17, C5: it was a function of this file's anonymous namespace, and the headless host needs it too).
+
+namespace {
+
+// Rumble (S12): the one place the policy (Input) and the motors (Gamepads) are both in view. Once a frame, directly after the
+// devices are read, and once more at shutdown. The clock is the steady one, in seconds from its own origin: the rumble
+// countdown is frame-level and in no hash, so wall time is the right thing to count it on.
+void PumpRumble() {
+    static const Input::RumbleSink sink{&Gamepads::SetMotors, &Gamepads::Vibrate};
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    Input::PumpRumble(now, sink);
+}
+
+} // namespace
 
 SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* manifest)
     : m_options(options) {
@@ -155,6 +171,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // Before any system can ask for input, and before the first frame.
     Input::LoadDefaultBindings();
+
+    // The map the manifest names, or the editor's own default map, over those defaults (core/InputMap.hpp). Before any
+    // layer attaches, so a game's own Bind* calls still add on top; a map that cannot be read leaves the defaults.
+    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame, m_manifest.title);
 
     // `--no-audio` builds the engine headless: the same voices, a mixer with no device, pumped by the frame's delta.
     AudioEngineOptions audioOptions;
@@ -458,6 +478,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     m_editorLayer->SetGameMode(m_manifest.isGame);
     m_editorLayer->SetSceneManager(&m_sceneManager);
+    m_editorLayer->SetAssetWatcher(&m_assetWatcher);
 
     // The same answer, given to the renderer. Without it the scene pass drew
     // the editor's ground grid into a shipped game.
@@ -499,6 +520,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Art hot reload. The plugin has been watched since hot reload shipped;
     // textures and meshes could not be, because nothing could un-cache them.
     m_assetWatcher.SetCallback([this](const std::string& path) {
+        // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
+        if (m_editorLayer) m_editorLayer->NotifyAssetChanged(path);
         bool reloaded = false;
         if (m_renderer) {
             reloaded |= m_renderer->GetTextureRegistry().Invalidate(path);
@@ -738,6 +761,10 @@ SupersonicApp::~SupersonicApp() {
     // handles can still use them in OnDetach, and one detached afterwards
     // could not.
     m_layers.Clear(&m_registry);
+
+    // A pad this process set shaking is told to stop, once; one it never commanded is left to whoever is (S12).
+    Input::StopRumble(-1);
+    PumpRumble();
 
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Shutting down Engine Subsystems in reverse order..." << std::endl;
 
@@ -1728,6 +1755,9 @@ void SupersonicApp::Run() {
         // Polling per-consumer would give two systems different answers within
         // the same frame, and edge detection would fire more than once.
         InputPolling::Poll(*m_window);
+
+        // What a tick asked of the motors last frame, sent now that this frame's pads are known (S12).
+        PumpRumble();
 
         const ImGuiIO& io = ImGui::GetIO();
 

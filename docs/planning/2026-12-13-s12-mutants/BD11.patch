@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..2b00d8f 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -780,7 +780,7 @@ bool Input::ApplyMapKeepingBinds(const InputMap& map) {
+         if (!known) g_codeBound.push_back(bound);
+     }
+     for (int i = 0; i < 2; ++i) {
+-        if (!byCode[i]) continue;
++        if (byCode[i]) continue;
+         g_sticks[i] = sticks[i];
+         g_stickByCode[i] = true;
+     }

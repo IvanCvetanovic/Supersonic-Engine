@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..ac13e94 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -762,7 +762,6 @@ InputMap Input::CodeBoundMap() {
+ bool Input::StickSetByCode(Stick stick) { return g_stickByCode[stick == Stick::Left ? 0 : 1]; }
+ 
+ bool Input::ApplyMapKeepingBinds(const InputMap& map) {
+-    if (g_replayingTick) return false;
+     const std::vector<CodeBound> code = g_codeBound;
+     StickProcessing sticks[2] = {g_sticks[0], g_sticks[1]};
+     const bool byCode[2] = {g_stickByCode[0], g_stickByCode[1]};

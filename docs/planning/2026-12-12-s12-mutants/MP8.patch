@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..e811ae5 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -171,7 +171,7 @@ bool readSource(const Json::Value& json, bool forAxis, const std::string& path,
+         } else {
+             if (!onlyKeys(json, {"Type", "Axis", "Threshold", "Pad"}, path, error)) return false;
+             source.value = 0.5f;
+-            if (!optionalFloat(json, "Threshold", path, -1.0f, 1.0f, source.value, error)) return false;
++            if (!optionalFloat(json, "Threshold", path, -2.0f, 2.0f, source.value, error)) return false;
+             if (source.value == 0.0f) {
+                 error = at(path + ".Threshold", "is 0, which no axis position is above or below; use 0.5 or -0.5");
+                 return false;

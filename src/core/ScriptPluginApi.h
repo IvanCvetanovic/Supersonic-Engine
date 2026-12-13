@@ -96,8 +96,20 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
- *  14.9 - PROVISIONAL NUMBER (S11, wave 2 lane A: the integrator assigns the final minor when the lanes merge, and renumbers this entry, the pins and the tests' constants
- *       together; nothing outside this header and its tests names the number): the audio block, one new BLOCK, SupersonicScriptAudio, after the last pointer of the context
+ *  14.10 (S12; the plan's table gave the input appends 14.11 and the audio block 14.10, and S6's remainder 14.9, none of which had landed: the Wave 2 merge numbered
+ *       the lanes' minors in the order of their blocks, audio 14.9, input 14.10, ui 14.11) - three calls appended to the INPUT block after cursorMode (slots 8, 9 and 10; the block goes from 8 pointers to 11):
+ *       padConnected(opaque, pad) -> int, rumble(opaque, pad, low, high, seconds) -> void and vibrate(opaque, seconds, strength) -> void.
+ *       padConnected is a TICK query: it answers whether the pad in slot `pad` (0 to 3, the slots RawInputState::pads names) was connected in the
+ *       tick's recorded input, from the recording on a replay and from the frame's snapshot live; 0 for any number outside 0 to 3. A script that wants
+ *       "player 2 is here" calls it, and what a game binds to a slot is named in the input map (a .inputmap file under assets/input), so per-player scripts read named
+ *       actions such as P2Jump and need no ABI field. rumble and vibrate are OUTPUTS and RETURN NOTHING, deliberately: a tick that could learn whether a
+ *       motor exists or ran would branch on the machine it runs on, and a replay is the same tick on another. A request is dropped, silently, for a
+ *       slot with no pad or a pad that cannot rumble, for NaN, for no length or no strength, while a recorded tick is replayed and in a hidden run;
+ *       `low` is the heavy motor and `high` the light one, 0 to 1, `seconds` is held to 10 and counted on the frame clock while the window has focus. vibrate is the device's own motor (a phone's), Android only, a
+ *       no-op elsewhere. Whether a pad CAN rumble is not on this table: it is a fact about the machine (Input::PadCanRumble, for menus). A plugin built
+ *       against 14.9 or earlier loads in an engine of 14.10 and has no pad calls; one built against 14.10 is refused by an older engine. No existing call
+ *       changed meaning.
+ *  14.9 (S11; see the 14.10 entry for how the Wave 2 merge numbered the lanes' minors): the audio block, one new BLOCK, SupersonicScriptAudio, after the last pointer of the context
  *       (`audio`, slot 13), of ELEVEN pointers: `opaque` and ten calls. A script plays a sound by path (play, or playAt a place in the world), stops it (with a fade), changes
  *       its volume (with a fade) and pitch, pauses it, seeks it, asks whether it is still playing and whether it finished, and sets a group's volume. Every call is made through
  *       the AUDIO LEDGER (core/AudioLedger.hpp), never through the audio engine: THE HANDLE IS A NUMBER THE LEDGER MINTS (a plain counter that starts at 1 and starts again at every
@@ -270,24 +282,22 @@
  *                       14.5 on their own branch and became 14.7 when they were merged after S1's and S5's.
  *  14.8 [S2]  LANDED    the character block: move, moveKinematic, addImpulse, addImpulseAtPoint and trySetHeight, a new block after the last pointer of the
  *                       context (`character`), with the own-entity coherence rule (the 14.8 entry above). S2 took the number the table gave it.
- *  14.9 [S11] PROVISIONAL, LANDED ON ITS LANE   the audio block (handles come from the AudioLedger, never a
+ *  14.9 [S11] LANDED    the audio block (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge). The table gave it 14.10 together with S10 and an
  *                       AUDIO_FINISHED event kind; S10 added no slot, and S11 did not add the event kind (the one-tick edge of
  *                       wasFinished is the answer a tick can use; an event would be a second, and a replay would have to hold both).
- *                       Wave 2's lanes each took a provisional number and the integrator renumbers them at the merge.
- *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf. (The number went to S11's audio block, on the row above, in wave 2's lane A; this row
- *                       takes the next free one when it lands.)
- *  14.11 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
- *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
- *                       isFocused, because focus is live state that is not recorded;
- *                       UI_VALUE_CHANGED event kind.
+ *  14.10 [S12] LANDED   input appends: padConnected, rumble and vibrate (outputs that return nothing), slots 8 to 10 of the input block. The table gave
+ *                       them 14.11 with S13 and S14; no hasFocus or isFocused, because focus is live state that is not recorded.
+ *  14.11 [S13, S14]     ui appends (value widgets, setImage); UI_VALUE_CHANGED event kind.
+ *  (S6's remainder, world append setParent (queued) and lookup appends parentOf and childrenOf, held 14.9 in this table until S11's audio block took the number;
+ *                       it takes the next free minor when it lands.)
  *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 9
+#define SUPERSONIC_SCRIPT_API_MINOR 10
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -404,6 +414,21 @@ typedef struct SupersonicScriptInput {
      * of the script, if what it does must reproduce. */
     void  (*setCursorMode)(void* opaque, int mode);
     int   (*cursorMode)(void* opaque);
+
+    /* --- appended in 14.10 (S12), after cursorMode ---------------------------------------- */
+
+    /* Whether the pad in slot `pad` (0 to 3) is connected, as the TICK saw it: live, the frame's snapshot of the devices; replayed, the recorded
+     * mask (so a replay is told what the recording saw, not what is plugged in on the machine that plays it back). 0 for a number outside 0 to 3.
+     * Scope: tick, like isDown. Which pad a SLOT is, is the engine's (a pad keeps its slot while it stays connected). */
+    int   (*padConnected)(void* opaque, int pad);
+
+    /* Ask the pad in slot `pad` to shake: `low` is its heavy motor, `high` its light one, each 0 to 1, for `seconds` (at most 10). A later request for
+     * the slot replaces the earlier; no strength at all is a stop. An OUTPUT: it returns nothing, and nothing a tick can read changes. A request for a
+     * slot with no pad, for a pad with no motor the engine can drive, with a NaN in it, during a replay or in a hidden run is dropped without a word. */
+    void  (*rumble)(void* opaque, int pad, float low, float high, float seconds);
+
+    /* The device's own motor (a phone's), `strength` 0 to 1 for `seconds` (at most 10). An output, as rumble is; Android only, a no-op elsewhere. */
+    void  (*vibrate)(void* opaque, float seconds, float strength);
 } SupersonicScriptInput;
 
 /* The query layer's constants and records (14.7, S3 and X1). */
@@ -1146,7 +1171,7 @@ typedef struct SupersonicScriptCharacter {
     int (*trySetHeight)(void* opaque, SupersonicEntity entity, float newHeight);
 } SupersonicScriptCharacter;
 
-/* The audio block (14.9 PROVISIONAL, S11): sounds, by a handle the engine's ledger hands out.
+/* The audio block (14.9, S11): sounds, by a handle the engine's ledger hands out.
  *
  * THE RULE: a script may read this block and branch on it, and a replay still reproduces. `play` and `playAt` return a handle from the AUDIO LEDGER (core/AudioLedger.hpp): a plain counter that starts
  * at 1 and starts again at every scene load, entry to Play, rewind and recording or replay start, never a device's voice id. `isPlaying` and `wasFinished` are answered by that ledger from the
@@ -1234,7 +1259,7 @@ typedef struct SupersonicScriptContext {
     /* Named "rng" and not "random", which would shadow random() from <stdlib.h> in a plugin that includes it. */
     const SupersonicScriptRandom* rng;   /* appended in 14.3 */
     const SupersonicScriptCharacter* character;   /* appended in 14.8 */
-    const SupersonicScriptAudio* audio;   /* appended in 14.9 (provisional) */
+    const SupersonicScriptAudio* audio;   /* appended in 14.9 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1328,7 +1353,7 @@ typedef void (*SupersonicScriptPluginRegisterFn)(SupersonicScriptHost* host);
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEntity) == 8, "SupersonicEntity is 64 bits");
 
 /* The blocks as of the current minor: their size, in pointers. */
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptInput) == 8 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptInput) == 11 * sizeof(void*),
     "SupersonicScriptInput changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 10 * sizeof(void*),
     "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -1431,7 +1456,7 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicCharacterState, grounded) == 0 && offse
                       offsetof(SupersonicCharacterState, floorVelocity) == 40 && offsetof(SupersonicCharacterState, velocity) == 52 &&
                       offsetof(SupersonicCharacterState, floorEntity) == 64, "14.8 character state layout changed");
 
-/* 14.9 (provisional), frozen: the audio block (S11), every slot, a block of its own after the character block. */
+/* 14.9, frozen: the audio block (S11), every slot, a block of its own after the character block. */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, play) == 1 * sizeof(void*), "14.9 audio layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, playAt) == 2 * sizeof(void*), "14.9 audio layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, stop) == 3 * sizeof(void*), "14.9 audio layout changed");
@@ -1442,6 +1467,10 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, seek) == 7 * sizeof(void*)
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, isPlaying) == 8 * sizeof(void*), "14.9 audio layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, wasFinished) == 9 * sizeof(void*), "14.9 audio layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAudio, setGroupVolume) == 10 * sizeof(void*), "14.9 audio layout changed");
+/* 14.10 (S12), frozen: the three members the minor added to the input block, slots 8, 9 and 10 after 14.0's cursorMode at 7. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptInput, padConnected) == 8 * sizeof(void*), "14.10 input layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptInput, rumble) == 9 * sizeof(void*), "14.10 input layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptInput, vibrate) == 10 * sizeof(void*), "14.10 input layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.

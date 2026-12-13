@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..720ae81 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -404,7 +404,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
+                         ImGui::SetNextItemWidth(70);
+                         if (ImGui::DragFloat("##scale", &source.value, 0.05f, -16.0f, 16.0f, "x%.2f")) changed = true;
+                     }
+-                    const std::vector<std::string> clashes = conflicts.Of(source, binding.name);
++                    const std::vector<std::string> clashes = conflicts.Of(source, std::string());
+                     if (!clashes.empty()) {
+                         std::string text = "Also used by:";
+                         for (const std::string& name : clashes) text += " " + name;

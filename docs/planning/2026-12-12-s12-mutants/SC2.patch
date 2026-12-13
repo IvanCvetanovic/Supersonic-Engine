@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 8ddd7fc..2f1395a 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -109,7 +109,7 @@ int scriptPadConnected(void*, int pad) {
+     return Input::PadConnected(pad) ? 1 : 0;
+ }
+ void scriptRumble(void*, int pad, float low, float high, float seconds) {
+-    Input::Rumble(pad, low, high, seconds);
++    Input::Rumble(pad, high, low, seconds);
+ }
+ void scriptVibrate(void*, float seconds, float strength) {
+     Input::Vibrate(seconds, strength);

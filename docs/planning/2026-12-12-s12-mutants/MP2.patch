@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..bf88d7b 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -514,7 +514,7 @@ void overlayList(std::vector<InputBinding>& list, const std::vector<InputBinding
+ void diffList(const std::vector<InputBinding>& mine, const std::vector<InputBinding>& base, std::vector<InputBinding>& out) {
+     for (const InputBinding& binding : mine) {
+         const InputBinding* was = find(base, binding.name);
+-        if (!was || was->sources != binding.sources) out.push_back(binding);
++        if (!was) out.push_back(binding);
+     }
+ }
+ 

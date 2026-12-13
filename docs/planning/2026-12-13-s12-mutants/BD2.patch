@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..bfb1aed 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -464,7 +464,7 @@ void addCodeSource(bool forAxis, const std::string& name, const InputSource& sou
+     SourceList& list = listFor(table, names, name);
+     if (std::find(list.begin(), list.end(), source) != list.end()) return;
+     list.push_back(source);
+-    if (g_recordCodeBinds) g_codeBound.push_back(CodeBound{forAxis, name, source});
++    g_codeBound.push_back(CodeBound{forAxis, name, source});
+ }
+ 
+ } // namespace

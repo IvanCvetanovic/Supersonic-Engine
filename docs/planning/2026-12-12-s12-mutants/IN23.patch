@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..eb0d119 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -1114,7 +1114,7 @@ void Input::Rumble(int slot, float low, float high, float seconds) {
+ void Input::StopRumble(int slot) { g_rumble.Stop(slot); }
+ 
+ void Input::Vibrate(float seconds, float strength) {
+-    if (g_replayingTick || g_liveDevicesIgnored) return;
++    if (g_liveDevicesIgnored) return;
+     g_rumble.RequestVibrate(seconds, strength);
+ }
+ 

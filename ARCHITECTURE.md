@@ -1597,6 +1597,147 @@ in `test_uiinput`, the round trip in `test_serialize`. What neither reaches is
 the character callback itself and the caret blinking, and those want a person
 and a keyboard.
 
+### 6d. Pads: four slots, bindings that name one, and what a tick may ask (S12)
+
+The snapshot (`RawInputState`) carries up to four pads, `pads[Pad::kMaxPads]`, in **slot** order, and a binding can name a
+slot: `BindActionPadButton("P2Jump", Pad::A, 1)` is down while the pad in slot 1 holds A and for nothing else, and a binding
+that names none (`Pad::kAnyPad`, what every call that predates S12 means) hears every connected pad. A slot that is not
+connected drives nothing whatever its buttons say (a backend leaves stale bytes there), and a slot out of range binds nothing.
+
+**A slot is the same pad for as long as that pad is there** (`core/PadSlots.hpp`, pure, one test per rule in `test_pads`). GLFW
+hands out the lowest free joystick id, so unplugging the first pad and plugging a third makes the third "joystick 1" and the
+second "joystick 2": the order of the list moved while nobody touched the second pad, and the player who picked up the second
+controller would have become player 1. The platform layer gives `PadSlots` an identity for each device (desktop: `PadIdentities`, also in
+`core/PadSlots.hpp`: a hash of the GLFW GUID mixed with an ORDINAL that is given when the device appears, is the lowest one no present
+device of its model holds, and is kept while the device is present, since GLFW's ids are not stable and its XInput index is private), and
+`PadSlots` decides the slot: a device keeps its slot while present whatever order the list names it in; a slot frees the update its
+device is absent; a newcomer takes the slot it last had if that is free (a bounded memory of sixteen ids) and otherwise the lowest
+free one; a fifth device is ignored without moving anybody and looked at again next scan. Two pads of one model are told apart by the
+order they appeared in, which is as far as the platform's numbering goes (the card's risks say so): the ordinal is NOT the pad's
+position among those present, which renumbered the survivor when an earlier pad was unplugged and swapped two Xbox pads' slots (the
+S12 review's finding; the ordinal of a pad that returns is the lowest free one again, so it finds its remembered slot).
+
+**What an axis is.** `BindAxisKeys` and `BindAxisPad` ADD a source (before S12 a second `BindAxisKeys` replaced the first, so arrows
+and WASD could not share an axis). `GetAxis` resolves two groups. The DIGITAL group sums +1 for every pressed positive key and
+-1 for every pressed negative one, across every key pair and every d-pad pair (`BindAxisPadButtons`), from +0.0f, and clamps:
+D against Left cancels, D with Right is 1 and not 2. The ANALOG group is every pad-axis source's processed value times its
+scale, and the one pushed strictly hardest wins, the earliest source and the lowest slot winning a tie and a -0.0f never
+displacing the +0.0f baseline (a resting stick at scale -1 is -0.0, and the old code read +0.0 there too). The axis is whichever group is pushed strictly
+harder, digital on a tie, clamped: a key held while a stick is half deflected is not 1.5. A trigger is converted to 0..1 on the way
+in, `(raw + 1) * 0.5`, which is +0.0f at rest (the device reports -1 at rest and a binding that read it raw read -1 on a pad nobody
+touched); as an action it is `BindActionPadAxis(action, axis, threshold)`, down at or above a positive threshold or at or below a
+negative one on the processed value, which is how a trigger or a stick direction becomes a button.
+
+**Stick processing** (`StickProcessing`, per stick, `SetStickProcessing`): `Axial` is each axis on its own (a cross-shaped dead
+area, what the engine always did) and `Radial` is the pair together (a circular dead area, the direction kept); `deadzone`
+(0.18), `saturation` (1.0: where full deflection is reached) and `exponent` (1.0: 2 is a gentler start) are brought into range on
+the way in, so a NaN is the default. **The defaults are today's arithmetic to the bit**, the sign of a zero included:
+`test_input` holds the default path against a copy of the old expression over 2,011 stick values at both scales (36,198 comparisons), because a recording writes floats as
+their bits and a flipped zero is an extra replay line. That equality needs the compiler not to contract the old
+`(a - b) / c` into something else, which `-ffp-contract=off` on `SupersonicCore` already gives every build. The exponent 1 is
+skipped, 2 is a multiply and anything else is `DetMath::pow`, so a curve is the same on every machine. `GetVector(x, y)` is two axes
+as one vector held to length 1.
+
+**What a tick may ask.** A recording stores resolved action and axis values by name, so a binding that names a slot needs no
+format change. What it does not store is whether a pad is there, and a game that reads that from inside a tick has to be handed the
+same answer on a machine with none: `PadConnected(slot)`, `PadMask()` and `IsGamepadConnected()` are TICK queries (live they read the
+frame's snapshot, replayed the recorded `TickInput::padMask`), and the replay file carries the mask as a `pads <hex>` level, written
+when it changes. The rule is the whole design: **a tick may call only queries that are recorded, and outputs that return
+nothing.** `PadDevice(slot)` (the buttons and sticks as the polling layer last read them), and every `Gamepads::` function, are
+FRAME-level, answered live even during a replayed tick, for a menu or a tool; none is on the script table, so a plugin cannot reach
+one. A game's own C++ layer can still call them from `OnFixedUpdate`, and the engine cannot stop that.
+
+### 6e. The input map: bindings as a file (S12)
+
+The ordered source lists the `Bind*` calls build (`InputSource`, `core/InputSource.hpp`) are also a **data format**: a `.inputmap`
+file is the same lists written down (`InputMap`, `core/InputMap.hpp`), JSON with a `Version`, the two `Sticks`' four numbers each, and
+`Actions` and `Axes` that each name an ordered list of sources. Names for keys, mouse buttons, pad buttons and pad axes are one table
+(`core/InputNames.hpp`, a bijection `test_inputmap` walks), and a key may also be a bare number. `Input::ApplyMap` makes a map the live
+bindings and `Input::CurrentMap` reads them back, in binding order, so `CurrentMap()` right after `LoadDefaultBindings()` is
+`assets/input/default.inputmap` byte for byte (the test holds the file to the code, so neither can drift).
+
+**The file is read as hostile input**: strict (a member nothing reads is an error, with its path: `Actions[2].Sources[0].Key: 'Spcae' is
+not a key name`, so a typo is a refused file and never a control that quietly does nothing), bounded (512 bindings, 32 sources each,
+64-character names, the JSON reader's depth and size limits), duplicate names refused, a newer `Version` refused with the engine's
+standard message, and a refused parse leaves the destination exactly as it was. `ApplyMap` trusts nothing either, since the editor's
+panel and a player's overrides hand it maps that never went through the parser: a source of the wrong kind for its list or with a number
+out of range is skipped and the rest applies, an action's pad-axis threshold is read as `BindActionPadAxis` reads it, and while a replay
+feeds the ticks it refuses and changes nothing. It does NOT wipe state the way `ClearBindings` does: a held key makes no phantom edge
+across the swap, and an action the new map lacks loses its held flag and pending edges.
+
+**What the game's own code added is not the player's** (`Input::CodeBoundMap`, `StickSetByCode`, `ApplyMapKeepingBinds`). Every `Bind*` call
+is idempotent (a source the name already has is not added again: on an axis two copies of a key pair add up before the clamp) and the ones
+that really added a source are remembered as the code's, as is a stick `SetStickProcessing` set; the defaults `LoadDefaultBindings` binds are the engine's
+and are not. `ApplyMap` keeps a remembered source only while the new tables still hold it and a stick's mark only while the map hands the same value
+back. `SaveControlOverrides` writes the live bindings minus those (`playersControls`), because a start adds them again and the file would bind them
+twice and grow by them every session until a binding passed 32 sources and every later save was refused; `ResetControlOverrides` applies the authored
+map through `ApplyMapKeepingBinds`, which binds the code's sources again afterwards. The file itself is read strictly: a key said twice in one object
+(`Json::ParseStrict`), a name with a control character (`InputMap::IsPlainName`: the recording writes `action <name>` as the rest of a line) and a
+text past `InputMap::kMaxTextBytes` (8 MiB) are refused.
+
+**What a map is not**: it is in no scene, no recording and no hash. A recording stores the RESOLVED action and axis values by name, so a
+replay survives a rebind of the controls, and a replay of an old recording under a map that renamed an action reads that action as
+never pressed (the recording's own names are what it asks for). The manifest's `InputMap` key (a path, empty for none) names the map a
+packaged game starts with: `ApplyStartupInputMap`, called right after `LoadDefaultBindings` in `SupersonicApp` and `SimulationHost` and
+before any layer attaches, so a game's own `Bind*` calls still add on top. A file that cannot be read leaves the defaults and logs why;
+a packaged game that names none gets none, and the editor and a headless run of a scene (not a packaged game) apply the shipped default
+map, which the test holds equal to the defaults. The packager copies `assets/input`.
+
+**Rebinding, and the player's file.** A controls screen listens for the control the player presses: `Input::BeginListening(filter)`
+arms, `PollListened(out)` returns the first key, mouse button, pad button or pad axis that goes down AFTER arming, once (whatever was
+held at arming is ignored until it is let go: the Enter that opened the screen is not the answer; a stick counts at half deflection on
+its PROCESSED value, so a resting drift does not and a pushed-left stick answers as an axis with a negative threshold; Escape disarms
+without an answer), and `Conflicts(source, exceptName)` lists the actions and axes already using a physical input (a pure function of
+a map: `InputMap::Conflicts`). These read the LIVE devices, so like the pad queries of 6d they are frame-level, not on the script
+table, and return false while a tick is replayed. The player's changes are a diff: `InputMap::DiffAgainst(base)` is the names whose
+sources changed (whole, never patched source by source) and `Overlay(overrides)` puts them back, in
+`UserDataDirectory(title) + controls.inputmap`, written with AtomicFile and read after the authored map ONLY by a packaged game whose
+manifest names a map (opt-in, so a game that names none reads no file whatever is on the disk). A file that does not read is logged and
+ignored whole; the authored map stays. One thing the format cannot say: a stick put back to the engine's default over an authored map
+that moved it (no "unset"); a game that needs that writes the value it wants. S20's settings service is where this file moves when it exists.
+
+**The editor's panel** (`src/editor/InputMapPanel.*`, Window > Input Map, or a double click on a `.inputmap` tile in the content
+browser) edits a WORKING COPY of one map file: the running bindings do not move until Apply, and Save goes through `InputMap::Save` (a
+copy that would not read back is refused and the file is left whole). A listen button arms `Input::BeginListening` for one source and
+the panel puts what was heard into the copy in the form the list wants (`AdoptListenedSource`: an action takes a key, mouse button, pad
+button or pad axis as heard; an axis takes a key or a pad button as one SIDE of a pair, and a pad axis with a scale whose sign is the
+way the player pushed). Conflicts are drawn through a `ConflictIndex` of the copy (built once per list per frame, linear in the map; `InputMap::Conflicts` answers
+the same question one source at a time, and a frame of the lines that asked it for every source of a map at its limits took 29 seconds). The file is watched (`AssetWatcher`): a clean copy
+follows an edit made in another program, an edited one is kept and the panel says the disk has moved on. Opening the file the copy is of
+shows it again as it is and never discards edits (another file is refused until the copy is saved or reverted: the Revert button is
+`Reload`). A listen ends when anything under it moves (`RemoveBinding`, `RemoveSource`, `AddBinding` and a reload cancel it; it remembers
+the binding's name and the source it was armed for and binds nothing if either is not where it was), and a mouse button heard while the
+pointer is over the panel's own window is a click on its Cancel, Remove or Rebind and re-arms the listen instead of binding. Its "Pads" section is the input debugger: each
+slot's two sticks drawn with the live dead zone's ring (a circle for Radial, a square for Axial), the raw dot beside the dot a binding reads, both trigger bars and the
+buttons held, all from the frame's snapshot (`ReadStick`, `DescribePadButtonsDown`, `Input::PadAxisValue`; frame level, so a replayed tick does not change them). The model is plain functions
+`test_inputmap` runs without a window, with one headless ImGui frame; whether it draws on the real window is `inputmap_panel_host`'s
+(`tests/inputmap_panel_host.cpp`, built with the suites and not one).
+
+**Rumble** (`core/PadRumble.*`, `Input::Rumble`, `StopRumble`, `Vibrate`, `PadCanRumble`, `PumpRumble`; `Gamepads::SetMotors` and
+`Vibrate`) is an OUTPUT, and that is the whole determinism argument: the calls return nothing, so no tick can learn whether a motor
+exists or ran, and a replayed tick that made the same request on a machine with no pad is the same tick (`test_pads` runs a script
+that rumbles and vibrates, live and replayed on a machine with no pad, to one `StateHash`). The policy is `PadRumble`, with no clock
+and no device of its own: a request replaces the slot's earlier one, is clamped (strength 0 to 1, length at most 10 seconds), counts
+its seconds on the FRAME clock from the first frame after it was made and only while the window has focus, and `Advance` reports
+only the slots whose command CHANGED, so a stop reaches a pad only if this process had commanded it something (a hidden capture, a
+run that never rumbled and the shutdown can never cancel the vibration another program is giving a pad). A command the device
+refuses (`SetMotors` returned false: the pad went between the scan and the call) is not lost: `PumpRumble` tells the policy
+(`PadRumble::Refused`), which puts what it "sent" back, so the next frame reports the same command again, up to `kMaxAttempts` (5)
+times and then lets it go (a pad that refuses everything costs a few calls, not one a frame; a lost stop is the dangerous one, a
+motor left running). Windows adds one thing: when the pad that could be driven can no longer be (a second XInput pad appeared) it is
+sent one zero command, because the policy forgets a slot that cannot rumble without a stop. `Input` drops a request
+for an empty slot or a pad with no motor (`RawPadState::canRumble`), for NaN, while a recorded tick is replayed and while live
+devices are ignored. The app calls `Input::PumpRumble` once a frame directly after `InputPolling::Poll` (and once at shutdown, after a
+`StopRumble(-1)`), which is the one place the policy and the motors are both in view; the polling layers carry no rumble code and
+each backend supplies only `SetMotors` and `Vibrate`. Stopping or pausing play in the editor stops every pad. Which backends have a
+motor: Windows through XInput only when exactly one GLFW joystick is an XInput pad and exactly one XInput user index answers (GLFW's
+joystick-to-index map is private, so with two XInput pads the engine cannot say which is which and rumbles neither), Android through
+the activity's vibrator and the input device's, iOS through `GCController` haptics; Linux and macOS desktop have none. Whether a pad
+can shake is `RawPadState::canRumble`, which EVERY backend that fills a pad must set (`test_pads` reads the three backends' sources
+for it): Android decides it on the first frame a pad is seen, by a zero-length vibrate on the pad's device, and iOS from
+`controller.haptics` (iOS 14+).
+Frame-level queries (`PadCanRumble`, `PadDevice`) are for menus and tools and are NOT on the script table.
+
 ### 7. Physics
 
 `PhysicsSystem` is stateless — static functions over the registry, like every
@@ -4284,6 +4425,13 @@ the reader reads as the index keys they were. A key that is neither an id nor a
 flagged index is a corrupt file and refused, as is a version above 3. The same
 grammar is where every later key of the format lands, and the number is the
 newest the reader knows.
+
+**Which pads were connected travels with each tick (S12).** A tick carries `padMask` (bit i for slot i, 0 by default), written as a
+`pads <hex>` level like `down`: absent means unchanged and both sides start at none, so a run in which no pad was ever connected writes
+no such segment and is the version 2 file it always was, byte for byte (the corpus compare and the headless pins hold those bytes). A
+`pads` segment is a version 3 key: the writer says version 3 when some tick has a mask, `Parse` refuses a `pads` segment in a version 1
+or 2 file with its line number, and a mask with a bit past the four slots is a parse error that names the line. The card drafted "always
+write version 3"; the format was already at 3 (the seed line), and always writing it would have moved every recording's first line.
 
 **The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
 (`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can

@@ -1,0 +1,98 @@
+id	file	verdict	held by	defect
+PS1	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:240	a returning pad takes its remembered slot even when another pad holds it
+PS2	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:228	the memory ring never advances: the same entry is overwritten, so only the last pad is remembered
+PS3	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:228	the passes swap: list order, not a remembered slot, decides who gets which slot
+PS4	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:185	a pad is freed while it is still there
+PS5	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:166	the connected mask is mirrored
+PS6	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:261	SlotOf(-1) finds the first empty slot
+PS7	src/core/PadSlots.cpp	caught	test_pads FAIL tests/test_pads.cpp:314	remember() does not stop at the entry it found: the ring fills with copies of one pad
+PR1	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:507	the high motor is not held to 1
+PR2	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:499	a request is not capped at ten seconds
+PR3	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:571	the countdown runs while the window is unfocused
+PR4	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:599	what was sent to a slot is kept when its pad goes: the next pad there starts from the old command
+PR5	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:405	a request ends one Advance late
+PR6	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:612	a clock that steps back gives the countdowns time
+PR7	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:390	every slot is reported changed on every Advance
+PR8	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:637	a vibrate is not capped at ten seconds
+PR9	src/core/PadRumble.cpp	caught	test_pads (timeout)	a vibrate is delivered again and again
+PR10	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:642	a vibrate of zero strength does not take the earlier one away
+PR11	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:465	a request of zero seconds is a request
+PR12	src/core/PadRumble.cpp	caught	test_pads FAIL tests/test_pads.cpp:418	the first Advance after a request also spends the time since the last one
+IN1	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1316	a trigger is read raw (-1 at rest) and not 0 to 1
+IN2	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1860	the axial clamp is applied at the default saturation too
+IN3	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1848	a radial stick exactly at its dead zone (or at rest with a zero dead zone) divides by zero
+IN4	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1699	the radial stick returns the other component
+IN5	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1824	a saturation equal to the dead zone is accepted (divides by zero)
+IN6	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1812	a dead zone of 1 is accepted
+IN7	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1896	the exponent 2 shortcut goes through the engine pow
+IN8	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1581	an axis action needs to pass its threshold, not reach it
+IN9	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:139	a pad that is gone is still read
+IN10	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1557	the last pad wins an axis and not the one pushed hardest
+IN11	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1421	a key and a stick add up
+IN12	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1367	a replayed tick reads the machine's own pads
+IN13	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:921	a slot that does not exist hears the pad buttons of every pad
+IN14	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1019	an Escape that was held when the listen started cancels it
+IN15	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:896	listening on any pad binds the slot it heard and not any pad
+IN16	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:961	a heard pad axis loses its direction
+IN17	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:658	ApplyMap swaps the tables under a replay
+IN18	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:568	the right stick takes the left stick's settings
+IN19	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1224	a removed action keeps its release latch for the tick
+IN20	src/core/Input.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:615	a threshold of zero or NaN is adopted from a map
+IN21	src/core/Input.cpp	survived		an action's axis threshold of zero is bindable
+IN22	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:701	a rumble asked in a replayed tick is played
+IN23	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:703	a vibrate asked in a replayed tick is played
+IN24	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:649	a pad with no motor takes a rumble request
+IN25	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:742	rumble goes on while the window has lost focus
+IN26	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:825	a vibrate asked while the window was away is kept and played when it comes back
+IN27	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:822	a vibrate is played while the window is unfocused
+IN28	src/core/Input.cpp	caught	test_input FAIL tests/test_input.cpp:1614	BindActionPadAxis accepts a zero threshold
+MP1	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1126	an override of a named binding is not applied
+MP2	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1122	DiffAgainst leaves out a changed binding and keeps only new ones
+MP3	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1173	DiffAgainst does not see a changed stick exponent
+MP4	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1175	Overlay does not apply a changed stick exponent
+MP5	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1088	a source for any pad and a source for one pad are not a conflict
+MP6	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1081	a pad axis conflicts with the pad button of the same index
+MP7	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1075	the binding being changed conflicts with itself
+MP8	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:328	a threshold outside -1 to 1 is read
+MP9	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:328	a pad slot 4 is read
+MP10	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:328	a key pair that names no key is read
+MP11	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:328	an action's axis source accepts an axis's Scale key
+MP12	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:328	a key code with a fraction is read
+MP13	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1356	the text of a pad button leaves its slot out
+MP14	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1356	the text names a pad by its slot number and not the player's number
+MP15	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1389	a heard key goes to the other side of the pair
+MP15b	src/core/InputMap.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1408	a heard pad button goes to the other side of the pair
+MP16	src/core/InputMap.cpp	caught	test_inputmap	a source index one past the end is taken
+NM1	src/core/InputNames.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:153	a key spelled with a sign or a space is read as a number
+NM2	src/core/InputNames.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:142	a number below the first key is a key
+NM3	src/core/InputNames.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:177	two pad buttons share a name
+NM4	src/core/InputNames.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:171	two mouse buttons share a name
+RC1	src/core/InputRecording.cpp	caught	test_replay FAIL tests/test_replay.cpp:2524	the pad mask is written on every tick a pad is there and not when it changes
+RC2	src/core/InputRecording.cpp	caught	test_replay FAIL tests/test_replay.cpp:2522	a recording with a pad is written as a version 2 file
+RC3	src/core/InputRecording.cpp	caught	test_replay FAIL tests/test_replay.cpp:2568	a pad mask with the bit of a fifth slot is read
+RC4	src/core/InputRecording.cpp	caught	test_replay FAIL tests/test_replay.cpp:2583	a version 2 file may carry a pads segment
+RC5	src/core/InputRecording.cpp	caught	test_replay FAIL tests/test_replay.cpp:2524	a pad mask is always written with eight digits
+RC6	src/core/InputRecording.cpp	caught	test_replay FAIL tests/test_replay.cpp:2524	the writer forgets the mask it wrote
+SC1	src/core/ScriptEngine.cpp	caught	test_pads FAIL tests/test_pads.cpp:883	padConnected answers for any pad
+SC2	src/core/ScriptEngine.cpp	caught	test_pads FAIL tests/test_pads.cpp:889	rumble swaps the two motors
+SC3	src/core/ScriptEngine.cpp	caught	test_scripts FAIL tests/test_scripts.cpp:1758	vibrate swaps its two arguments
+PL1	src/core/PlayMode.cpp	caught	test_pads FAIL tests/test_pads.cpp:852	pausing play in the editor leaves the pad shaking
+PL2	src/core/PlayMode.cpp	caught	test_pads FAIL tests/test_pads.cpp:852	stopping play in the editor leaves the pad shaking
+IN29	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:966	PadAxisValue reads the stale axes of a pad that is gone
+IN30	src/core/Input.cpp	caught	test_pads FAIL tests/test_pads.cpp:952	PadAxisValue reads one axis past the last
+PM1	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1738	the monitor draws the raw stick with its axes swapped
+PM2	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1738	the monitor shows the right stick under the left one's name
+PM3	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1759	a stick pushed along one axis only reads as inside its dead zone
+PM4	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1744	the ring is drawn in the wrong shape
+PM5	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1785	the held buttons run together without a separator
+PM6	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1782	an empty slot is described as having no button held
+PM7	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1772	the ring is always the default size
+EP1	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1493	a change to another file reloads this one
+EP2	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1502	a file changed on disk replaces the player's unsaved edits
+EP3	src/editor/InputMapPanel.cpp	bad-match	0 matches	Save does not move the on-disk copy
+EP4	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1639	an adopted source does not mark the map changed
+EP5	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1691	a listen that Escape ended is still shown as listening
+EP6	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1550	the opened file is not watched
+EP7	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1682	an axis listens to the mouse buttons
+EP8	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1526	closing the panel leaves the listen armed
+EP9	src/editor/InputMapPanel.cpp	caught	test_inputmap FAIL tests/test_inputmap.cpp:1574	a reload leaves a listen armed over the replaced map

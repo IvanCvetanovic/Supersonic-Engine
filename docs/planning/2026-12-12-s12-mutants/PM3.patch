@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..6b6f9fa 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -124,7 +124,7 @@ StickReading ReadStick(int slot, Stick stick) {
+     reading.processed = glm::vec2(Input::PadAxisValue(slot, x), Input::PadAxisValue(slot, x + 1));
+     reading.deadzone = settings.deadzone;
+     reading.radial = settings.shape == StickProcessing::Shape::Radial;
+-    reading.inDeadzone = reading.processed.x == 0.0f && reading.processed.y == 0.0f;
++    reading.inDeadzone = reading.processed.x == 0.0f || reading.processed.y == 0.0f;
+     return reading;
+ }
+ 

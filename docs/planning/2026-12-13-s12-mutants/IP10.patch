@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..5a88e23 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -62,7 +62,7 @@ bool optionalFloat(const Json::Value& object, const char* key, const std::string
+     // Judged as the float it will be: 0.95 as a double is above the float 0.95f widened, so the top of a range that is not a binary
+     // fraction (the dead zone's) was refused, and so was the file Save wrote for it. (Clamped first: a double out of float's range
+     // has no defined conversion.)
+-    const float narrowed = static_cast<float>(std::clamp(value, -1.0e30, 1.0e30));
++    const float narrowed = static_cast<float>(value);
+     if (narrowed < lo || narrowed > hi) {
+         std::ostringstream message;
+         message << "is " << value << ", outside " << lo << ".." << hi;

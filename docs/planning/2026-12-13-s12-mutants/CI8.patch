@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..53f79ec 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -606,7 +606,7 @@ void conflictsIn(const std::vector<InputBinding>& list, const Atoms& wanted, con
+ }
+ 
+ std::uint64_t atomKey(const Atom& atom) {
+-    return (static_cast<std::uint64_t>(atom.type) << 32) | static_cast<std::uint32_t>(atom.id);
++    return static_cast<std::uint32_t>(atom.id);
+ }
+ 
+ } // namespace

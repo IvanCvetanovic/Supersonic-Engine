@@ -1,0 +1,13 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index f68d560..55e7a9b 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -30,7 +30,7 @@ void PadIdentities::Update(const char* const (&guids)[kMaxDevices], int (&identi
+     // A newcomer, in id order, takes the lowest ordinal no present device of its model holds.
+     for (int i = 0; i < kMaxDevices; ++i) {
+         if (guids[i] == nullptr || kept[i]) continue;
+-        int ordinal = 0;
++        int ordinal = i;
+         for (bool taken = true; taken;) {
+             taken = false;
+             for (int other = 0; other < kMaxDevices; ++other) {

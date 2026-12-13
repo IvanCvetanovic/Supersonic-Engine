@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..61d37b4 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -611,7 +611,7 @@ bool Input::PollListened(InputSource& out) {
+         }
+     }
+ 
+-    if (g_listen.filter.keys && now.keys[Key::Escape] && !g_listen.held.keys[Key::Escape]) {
++    if (g_listen.filter.keys && now.keys[Key::Escape]) {
+         g_listen = ListenState{};
+         return false;
+     }

@@ -8,6 +8,9 @@
 
 #include <glm/glm.hpp>
 
+#include "core/InputSource.hpp"
+#include "core/PadRumble.hpp"
+
 namespace Supersonic {
 
 // Named input actions and axes.
@@ -44,6 +47,23 @@ constexpr int Backspace = 259;
 constexpr int Right = 262, Left = 263, Down = 264, Up = 265;
 constexpr int LeftShift = 340, LeftControl = 341, LeftAlt = 342;
 constexpr int RightShift = 344, RightControl = 345, RightAlt = 346;
+
+// The rest of GLFW's key table, which the polling layer has always read and which a game could only name by a bare
+// number until S12's input map had to say them in a file (core/InputNames.hpp). Each mirrors GLFW's value, as the
+// ones above do, and nothing that exists moves.
+constexpr int Semicolon = 59, Equal = 61;
+constexpr int LeftBracket = 91, Backslash = 92, RightBracket = 93, GraveAccent = 96;
+constexpr int Insert = 260, Delete = 261;
+constexpr int PageUp = 266, PageDown = 267, Home = 268, End = 269;
+constexpr int CapsLock = 280, ScrollLock = 281, NumLock = 282, PrintScreen = 283, Pause = 284;
+constexpr int F1 = 290, F2 = 291, F3 = 292, F4 = 293, F5 = 294, F6 = 295, F7 = 296, F8 = 297, F9 = 298;
+constexpr int F10 = 299, F11 = 300, F12 = 301, F13 = 302, F14 = 303, F15 = 304, F16 = 305, F17 = 306;
+constexpr int F18 = 307, F19 = 308, F20 = 309, F21 = 310, F22 = 311, F23 = 312, F24 = 313, F25 = 314;
+constexpr int Keypad0 = 320, Keypad1 = 321, Keypad2 = 322, Keypad3 = 323, Keypad4 = 324;
+constexpr int Keypad5 = 325, Keypad6 = 326, Keypad7 = 327, Keypad8 = 328, Keypad9 = 329;
+constexpr int KeypadDecimal = 330, KeypadDivide = 331, KeypadMultiply = 332, KeypadSubtract = 333;
+constexpr int KeypadAdd = 334, KeypadEnter = 335, KeypadEqual = 336;
+constexpr int LeftSuper = 343, RightSuper = 347, Menu = 348;
 constexpr int Last = 348;
 } // namespace Key
 
@@ -61,7 +81,8 @@ constexpr int LeftThumb = 9, RightThumb = 10;
 constexpr int DpadUp = 11, DpadRight = 12, DpadDown = 13, DpadLeft = 14;
 constexpr int ButtonCount = 15;
 
-// Axes. Triggers rest at -1 and travel to +1.
+// Axes. Triggers rest at -1 and travel to +1 AT THE DEVICE; a binding reads them as 0..1 (see
+// Input::BindAxisPad). Pad::kMaxPads and Pad::kAnyPad are in core/InputSource.hpp.
 constexpr int LeftX = 0, LeftY = 1, RightX = 2, RightY = 3;
 constexpr int LeftTrigger = 4, RightTrigger = 5;
 constexpr int AxisCount = 6;
@@ -109,6 +130,22 @@ namespace Text {
 constexpr int kMaxCharacters = 32;
 } // namespace Text
 
+// One pad, as the device reports it.
+//
+// A SLOT of RawInputState::pads. `connected` is the one flag a reader must look at first: a
+// disconnected slot's buttons and axes are whatever the backend left there and drive nothing.
+// `deviceId` is the platform's own number for the device (a GLFW joystick id, an Android input
+// device id), for a tool that wants to say which pad it means; a binding never uses it, it
+// names the SLOT. `canRumble` is whether the backend can move this pad's motors, a fact about
+// the machine that belongs to the frame and not to a tick (Input::PadCanRumble).
+struct RawPadState {
+    bool connected{false};
+    bool canRumble{false};
+    int deviceId{-1};
+    bool buttons[Pad::ButtonCount]{};
+    float axes[Pad::AxisCount]{};
+};
+
 // One frame of raw device state, filled by the polling layer.
 //
 // A plain snapshot rather than a set of callbacks: edge detection needs the
@@ -121,9 +158,10 @@ struct RawInputState {
     glm::vec2 mousePosition{0.0f};
     float scroll{0.0f};
 
-    bool padConnected{false};
-    bool padButtons[Pad::ButtonCount]{};
-    float padAxes[Pad::AxisCount]{};
+    // Up to four pads, in SLOT order: slot 0 is the first pad that was plugged in and keeps being
+    // the same pad until it is unplugged (core/PadSlots.hpp). These replace the single padConnected,
+    // padButtons and padAxes of before S12, which were slot 0.
+    RawPadState pads[Pad::kMaxPads]{};
 
     // What was TYPED this frame, as Unicode codepoints in the order they
     // arrived. Almost always empty.
@@ -226,6 +264,41 @@ enum class CursorMode {
     Confined,
 };
 
+// Which stick of a pad.
+enum class Stick { Left, Right };
+
+// How a stick's raw position becomes the number a binding reads (S12).
+//
+// The defaults are what the engine always did, bit for bit: Axial, a dead zone of 0.18 per axis
+// (so the dead area is a cross), rescaled so a stick leaving the dead zone starts at zero, no
+// saturation and no curve. A game that wants a circular dead zone, a stick that reaches full
+// deflection short of the rim, or a gentler response near the centre sets its own through
+// Input::SetStickProcessing, and the .inputmap asset carries the same four numbers.
+struct StickProcessing {
+    enum class Shape {
+        Axial,    // each axis on its own: a cross-shaped dead area
+        Radial,   // the pair together: a circular dead area, and the direction kept
+    };
+
+    Shape shape{Shape::Axial};
+    float deadzone{0.18f};     // 0..0.95: how far from the centre counts as rest
+    float saturation{1.0f};    // above the dead zone, up to 1: where full deflection is reached
+    float exponent{1.0f};      // 0.25..8: 1 is linear, 2 is a gentler start (x squared)
+};
+
+struct InputMap;   // core/InputMap.hpp: the bindings as data, which includes this header
+
+// What a rebinding screen is listening for (Input::BeginListening). All four on is "anything", which is what a
+// "press the control you want" prompt wants; a prompt for a pad button only turns the rest off. `pad` limits a
+// listen to one slot (and the source it returns names that slot); Pad::kAnyPad hears every connected pad and names none.
+struct ListenFilter {
+    bool keys{true};
+    bool mouseButtons{true};
+    bool padButtons{true};
+    bool padAxes{true};
+    int pad{Pad::kAnyPad};
+};
+
 class Input {
 public:
     // Installs a default set of bindings: WASD/arrows and the left stick for
@@ -246,13 +319,100 @@ public:
     // Binds an additional source to an action. Any bound source being down
     // satisfies the action, so keyboard and gamepad coexist without either
     // knowing about the other.
+    //
+    // A pad source names a SLOT (0 to Pad::kMaxPads - 1) or, left at Pad::kAnyPad, hears every
+    // connected pad. A slot that is not connected drives nothing, whatever its stale buttons say;
+    // a slot out of range binds nothing. So P1Jump on slot 0 and P2Jump on slot 1 are two actions
+    // two players drive, and a slotless Jump is satisfied by either.
     static void BindActionKey(const std::string& action, int key);
     static void BindActionMouseButton(const std::string& action, int button);
-    static void BindActionPadButton(const std::string& action, int button);
+    static void BindActionPadButton(const std::string& action, int button, int pad = Pad::kAnyPad);
 
-    // An axis reads from a positive/negative key pair, a gamepad axis, or both.
+    // A pad axis as an action: down while it is pushed past `threshold`, which carries the
+    // direction (0.5 is down at or above half, -0.5 at or below minus half - a stick pushed left)
+    // and is read on the PROCESSED value, so a trigger is 0..1 and a stick has its dead zone. A
+    // threshold of 0 or NaN is 0.5, and one beyond 1 is 1. This is how a trigger is a button.
+    static void BindActionPadAxis(const std::string& action, int padAxis, float threshold = 0.5f,
+                                  int pad = Pad::kAnyPad);
+
+    // An axis reads from positive/negative key pairs, gamepad axes, d-pad buttons, or any of them,
+    // and every call ADDS a source (before S12 a second BindAxisKeys replaced the first, which made
+    // arrows and WASD on one axis impossible). They resolve in two groups:
+    //   - DIGITAL: every key pair and every d-pad pair adds +1 for its positive input and -1 for its
+    //     negative one, and the sum is clamped to -1..1 - so D with Left cancels, and D with Right
+    //     reads +1 and not 2;
+    //   - ANALOG: every pad axis source, on its slot or on each connected slot, gives its processed
+    //     value times its scale, and the one pushed STRICTLY hardest wins (the earliest source and
+    //     the lowest slot win a tie, and a -0.0 never beats the +0.0 baseline).
+    // and the axis reads whichever group is pushed strictly harder, digital on a tie: holding a key
+    // while a stick is half deflected does not make 1.5.
+    //
+    // A trigger bound as an axis reads 0..1, +0.0 at rest. The device reports -1..1 and the binding
+    // converts, which is what a trigger always meant and what the old reading (-1 at rest) was not.
     static void BindAxisKeys(const std::string& axis, int positiveKey, int negativeKey);
-    static void BindAxisPad(const std::string& axis, int padAxis, float scale = 1.0f);
+    static void BindAxisPad(const std::string& axis, int padAxis, float scale = 1.0f, int pad = Pad::kAnyPad);
+    static void BindAxisPadButtons(const std::string& axis, int positiveButton, int negativeButton,
+                                   int pad = Pad::kAnyPad);
+
+    // How the sticks turn raw positions into numbers. Global, like the bindings: not in a scene, not in
+    // a hash, not restored by Play/Stop. Values are sanitised (NaN or out of range is the default), and
+    // ClearBindings puts both sticks back to the defaults.
+    static void SetStickProcessing(Stick stick, const StickProcessing& processing);
+    static StickProcessing GetStickProcessing(Stick stick);
+
+    // The bindings as DATA (core/InputMap.hpp): ApplyMap makes a map the live bindings and the live sticks, and
+    // CurrentMap reads them back, in binding order, so CurrentMap() after LoadDefaultBindings is the default map
+    // (assets/input/default.inputmap, which test_inputmap holds equal). ApplyMap is the one place a hand-edited or
+    // player-edited file becomes controls, so it trusts nothing: a source of the wrong kind for its list, a key or
+    // button out of range or a threshold that is not a number is skipped (the rest of the map applies), an empty
+    // name is skipped and two entries of one name merge. It returns false and changes NOTHING while a replay is
+    // feeding the ticks (ReplayingTick): the recording's actions would be answered from other controls. An action
+    // that the new map no longer has loses its held flag and pending edges. Neither call is in a scene, a recording or
+    // a hash.
+    static bool ApplyMap(const InputMap& map);
+    static InputMap CurrentMap();
+
+    // What the game's OWN CODE added, as opposed to what a map says (S12 review). A source the Bind* calls really added (one already
+    // there is not added twice, so a call is idempotent) is remembered as the code's until ClearBindings, or until an ApplyMap leaves
+    // it out; SetStickProcessing likewise marks a stick. SaveControlOverrides leaves these out of the player's file, so a game that
+    // binds an extra key in OnAttach does not see it written down as the player's choice and bound a second time at every start,
+    // and ResetControlOverrides puts them back through ApplyMapKeepingBinds. LoadDefaultBindings records nothing: the defaults are
+    // not a game's code. CodeBoundMap is in binding order, a name with nothing from code left out, the sticks at the default.
+    // StickSetByCode is true until an ApplyMap gives that stick a value other than the one it has.
+    static InputMap CodeBoundMap();
+    static bool StickSetByCode(Stick stick);
+
+    // ApplyMap, and then every source CodeBoundMap held before the call that the map lacks is added again, and a stick the code set
+    // keeps the code's value. For "put the controls back": the map's own bindings, with what the game's code adds on top as at
+    // startup. False, and nothing changed, while a replay is feeding the ticks, as ApplyMap.
+    static bool ApplyMapKeepingBinds(const InputMap& map);
+
+    // --- Rebinding: FRAME level, never for a tick ----------------------------
+    //
+    // "Press the control you want", for a controls screen in OnUpdate. They read the LIVE devices (the frame's
+    // snapshot), so, like the pad queries below, they are NOT for a tick and NOT on the script table, and both
+    // answer false while ReplayingTick(): a replay never reads the devices of the machine it plays on.
+    //
+    // BeginListening arms. What is held at that moment is IGNORED until it is let go (the Enter that opened the
+    // screen is not the answer), so PollListened returns the first key, mouse button, pad button or pad axis that
+    // crosses into pressed after arming, ONCE, and disarms. A key is pressed when down, a button likewise, and a pad
+    // axis when its PROCESSED value (the stick's dead zone, a trigger as 0..1) is at or past 0.5 either way (a resting
+    // drift is not): the source it returns carries the direction in `value` (+0.5 or -0.5, an action's threshold; an
+    // axis binding wants a scale, which the caller chooses from the sign) and names the filter's slot. Escape disarms
+    // without an answer (PollListened false, Listening false): a prompt that can be cancelled needs no other key for
+    // it, and if keys are filtered out Escape is not special. CancelListening disarms by hand. All four are live-device
+    // state in no scene, recording or hash.
+    static void BeginListening(const ListenFilter& filter = ListenFilter{});
+    static bool PollListened(InputSource& out);
+    static void CancelListening();
+    static bool Listening();
+
+    // Every action and axis other than `exceptName` that already listens to the physical input `source` names: the
+    // same key (alone or as a side of a key pair), the same mouse button, the same pad button (alone or in a d-pad
+    // pair) on an overlapping slot, the same pad axis on an overlapping slot (a pad axis is the same input in either
+    // direction). Binding order, actions first, each name once. A pure function of the binding tables, so a screen can
+    // warn before it applies a rebind.
+    static std::vector<std::string> Conflicts(const InputSource& source, const std::string& exceptName);
 
     static void ClearBindings();
 
@@ -451,6 +611,14 @@ public:
         // before it loaded the scene. 64 bits because an id is.
         std::vector<uint64_t> clicked;
 
+        // Which pad slots were connected when this tick was handed its input, bit i for slot i
+        // (S12). Here because a game reads WHETHER a second controller exists from inside the tick
+        // (PadConnected, PadMask, IsGamepadConnected), and a replay on a machine with no pad has to
+        // be told what the recorded run was. A level like `down`: written to the file when it
+        // changes. Last, and 0 by default, so a TickInput built by hand and assigned field by field
+        // still compiles and means no pad.
+        uint32_t padMask{0};
+
         bool operator==(const TickInput& other) const;
         bool operator!=(const TickInput& other) const { return !(*this == other); }
     };
@@ -488,10 +656,85 @@ public:
     // name rather than failing, so a typo is a dead control rather than a crash.
     static float GetAxis(const std::string& axis);
 
+    // An axis pair as one vector, for a movement or a look: GetAxis of each, with the length held to
+    // at most 1 (a diagonal of two full keys is 0.7, not 1.4). Recorded, so safe in a tick.
+    static glm::vec2 GetVector(const std::string& xAxis, const std::string& yAxis);
+
     static glm::vec2 MousePosition();
     static glm::vec2 MouseDelta();
     static float Scroll();
+
+    // --- Pads: what a tick may ask ------------------------------------------
+    //
+    // Whether a slot has a pad, from the tick's recorded input: a replay is told what the recording
+    // saw, not what is plugged in on the machine that plays it back. PadMask is bit i for slot i.
+    // IsGamepadConnected is any slot. All three are TICK queries: live they read the frame's snapshot,
+    // replayed the recorded padMask.
+    static bool PadConnected(int slot);
+    static uint32_t PadMask();
     static bool IsGamepadConnected();
+
+    // --- Pads: FRAME level, never for a tick --------------------------------
+    //
+    // The device itself, live: the buttons and sticks of a slot as the polling layer last read them,
+    // and whether it can rumble. For a menu, a tool or the editor's input monitor. NOT recorded and
+    // answered the same during a replayed tick, so nothing that decides what the simulation does may
+    // call them (a replay would read the pad of the machine it plays on). Not on the script table.
+    // An out-of-range slot answers an empty, disconnected pad.
+    static const RawPadState& PadDevice(int slot);
+
+    // What a binding reads from one pad's axis right now: a stick through its dead zone, saturation and curve, a trigger as 0 to 1
+    // (the number GetAxis would see from a source on that slot with a scale of 1). FRAME level like PadDevice: the live snapshot,
+    // not a recorded tick, for the editor's pad monitor and a controls screen; not on the script table. 0 for a slot with no pad
+    // and for a slot or an axis out of range.
+    static float PadAxisValue(int slot, int padAxis);
+
+    // --- Pads: rumble and the phone's motor, OUTPUTS ------------------------
+    //
+    // A request to a motor, and nothing comes back. That is the whole determinism argument: Rumble, StopRumble and Vibrate
+    // return void, so no tick can branch on whether a motor exists or ran, and a replayed tick that made the same request on
+    // a machine with no motor is the same tick (tests/test_pads.cpp holds it with a script that rumbles, live and replayed,
+    // to one hash). Nothing here is recorded; nothing here reaches StateHash.
+    //
+    // Rumble asks the pad in `slot` to shake: `low` is its heavy motor and `high` its light one, 0 to 1 each, for `seconds`
+    // (held to PadRumble::kMaxSeconds; a game that wants longer asks again). A later request for the slot replaces the
+    // earlier. A request is DROPPED, silently, for a slot with no pad or a pad that cannot rumble, for NaN, for no length or
+    // no strength (no strength is a stop), while a recorded tick is being replayed (a replay is not a player's hand: nothing
+    // shakes while somebody watches one) and while live devices are ignored (a hidden run has no player).
+    // The seconds are counted on the FRAME clock, from the first frame after the request, and run only while the window has
+    // focus (core/PadRumble.hpp). A tick, a script or a layer may call it; so may a menu.
+    static void Rumble(int slot, float low, float high, float seconds);
+
+    // Stops one slot, or every slot for -1. A stop reaches a motor only if this process had commanded it something.
+    static void StopRumble(int slot = -1);
+
+    // The phone's own motor (Android; a no-op elsewhere), for `strength` 0 to 1 over `seconds`. The same rules as Rumble,
+    // with no slot to be empty. One pending request, the newest.
+    static void Vibrate(float seconds, float strength);
+
+    // Whether the pad in `slot` has a motor the backend can drive. FRAME level, for a menu that shows or hides a "vibration"
+    // option and for tools: read from the device snapshot, so it is not recorded, and a tick that asked would learn the
+    // machine it runs on. Not on the script table. False for an empty slot, an out-of-range one and a hidden run.
+    static bool PadCanRumble(int slot);
+
+    // The frame pump's two halves, called by the app once a frame directly after the devices were read (PumpRumble does both).
+    // AdvanceRumble moves the rumble clock to `nowSeconds` (a steady clock, any origin) and reports the slots whose command
+    // changed: bit i of the result is set when out[i] is to be sent to slot i. It does not reach a device itself. A slot
+    // that is not connected and able to rumble loses its request, nothing is commanded in a hidden run, and while the window
+    // is not focused every commanded slot is told to stop.
+    static uint32_t AdvanceRumble(double nowSeconds, RumbleCommand (&out)[Pad::kMaxPads]);
+    // The pending phone vibrate, once. False when there is none.
+    static bool TakeVibrate(float& seconds, float& strength);
+
+    // What a backend can do for the pump. Either may be null. `setMotors` returns whether the device took the command (it
+    // may not, and the pump asks again at the next frame a few times (PadRumble::kMaxAttempts) and then goes on: rumble is best effort); `vibrate` is the phone's own motor.
+    struct RumbleSink {
+        bool (*setMotors)(int slot, float low, float high){nullptr};
+        void (*vibrate)(float seconds, float strength){nullptr};
+    };
+    // AdvanceRumble, then each changed slot to `sink.setMotors`, then a pending vibrate to `sink.vibrate` if the window has
+    // focus (a phone in a pocket that lost focus is not shaken by what the game it left asked for).
+    static void PumpRumble(double nowSeconds, const RumbleSink& sink);
 
     // ---- The pointer ------------------------------------------------------
     //

@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..c1b00ef 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -125,7 +125,6 @@ bool InputMapPanel::RemoveBinding(bool isAxis, std::size_t index) {
+     if (index >= list.size()) return false;
+     CancelListen();
+     list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
+-    m_dirty = true;
+     return true;
+ }
+ 

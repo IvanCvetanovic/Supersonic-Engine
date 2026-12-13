@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..c8b52dc 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -494,7 +494,7 @@ bool sourceIsBindable(const InputSource& source, bool forAxis) {
+         case InputSource::Kind::PadButton: return !forAxis && source.a >= 0 && source.a < Pad::ButtonCount;
+         case InputSource::Kind::PadAxis:
+             if (source.a < 0 || source.a >= Pad::AxisCount || !finite) return false;
+-            return forAxis ? std::fabs(source.value) <= 16.0f : (source.value != 0.0f && std::fabs(source.value) <= 1.0f);
++            return forAxis ? std::fabs(source.value) <= 16.0f : (std::fabs(source.value) <= 1.0f);
+         case InputSource::Kind::KeyPair:
+             return forAxis && (source.a < 0 || keyInRange(source.a)) && (source.b < 0 || keyInRange(source.b)) &&
+                    (source.a >= 0 || source.b >= 0);

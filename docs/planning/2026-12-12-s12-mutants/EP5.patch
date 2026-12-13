@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..dbeb7c3 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -109,7 +109,7 @@ std::string InputMapPanel::Pump() {
+         return {};
+     }
+     // Escape (or anything that disarmed it from outside) ended the listen without an answer.
+-    if (!Input::Listening()) m_listening = false;
++
+     return {};
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..44017f2 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -537,7 +537,7 @@ void atomsOf(const InputSource& source, std::vector<Atom>& out) {
+         case InputSource::Kind::Key: add(0, source.a, Pad::kAnyPad); break;
+         case InputSource::Kind::MouseButton: add(1, source.a, Pad::kAnyPad); break;
+         case InputSource::Kind::PadButton: add(2, source.a, source.pad); break;
+-        case InputSource::Kind::PadAxis: add(3, source.a, source.pad); break;
++        case InputSource::Kind::PadAxis: add(2, source.a, source.pad); break;
+         case InputSource::Kind::KeyPair: add(0, source.a, Pad::kAnyPad); add(0, source.b, Pad::kAnyPad); break;
+         case InputSource::Kind::PadButtonPair: add(2, source.a, source.pad); add(2, source.b, source.pad); break;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..de52afb 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -416,7 +416,7 @@ bool InputMap::Parse(const std::string& text, InputMap& out, std::string& error)
+     }
+     Json::Value root;
+     std::string jsonError;
+-    if (!Json::ParseStrict(text, root, jsonError)) {
++    if (!Json::Parse(text, root, jsonError)) {
+         error = "not valid JSON: " + jsonError;
+         return false;
+     }

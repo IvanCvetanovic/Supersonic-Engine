@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..a3ff2b3 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -632,7 +632,7 @@ ConflictIndex::ConflictIndex(const InputMap& map) {
+                     // One entry per binding and slot is all a question needs: a binding that listens to an input twice is no more in conflict.
+                     bool have = false;
+                     for (auto it = bucket.rbegin(); it != bucket.rend() && it->order == order; ++it) have = have || it->pad == atoms.items[i].pad;
+-                    if (!have) bucket.push_back({order, atoms.items[i].pad});
++                    bucket.push_back({order, atoms.items[i].pad});
+                 }
+             }
+         }

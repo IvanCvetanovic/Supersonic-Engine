@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..5d7665c 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -472,7 +472,7 @@ bool InputMap::Load(const std::string& path, InputMap& out, std::string& error)
+     }
+     std::error_code sizeError;
+     const std::uintmax_t size = std::filesystem::file_size(path, sizeError);
+-    if (!sizeError && size > kMaxTextBytes) {
++    if (false) {
+         error = path + " is " + std::to_string(size) + " bytes, too large for an input map (at most " + std::to_string(kMaxTextBytes) + ")";
+         return false;
+     }

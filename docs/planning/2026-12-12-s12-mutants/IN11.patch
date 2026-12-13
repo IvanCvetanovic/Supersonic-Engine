@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..a39ead7 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -934,7 +934,7 @@ float Input::GetAxis(const std::string& axis) {
+ 
+     // Whichever is being pushed harder wins, rather than summing: holding a key
+     // while a stick is half deflected should not produce 1.5.
+-    const float result = std::fabs(analog) > std::fabs(digital) ? analog : digital;
++    const float result = analog + digital;
+     return std::clamp(result, -1.0f, 1.0f);
+ }
+ 

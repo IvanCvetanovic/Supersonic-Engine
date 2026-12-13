@@ -1,0 +1,55 @@
+{
+  "Version": 1,
+  "Sticks": {
+    "Left": { "Shape": "Axial", "Deadzone": 0.18, "Saturation": 1, "Exponent": 1 },
+    "Right": { "Shape": "Axial", "Deadzone": 0.18, "Saturation": 1, "Exponent": 1 }
+  },
+  "Actions": [
+    { "Name": "Jump", "Sources": [
+      { "Type": "Key", "Key": "Space" },
+      { "Type": "PadButton", "Button": "A" }
+    ] },
+    { "Name": "Fire", "Sources": [
+      { "Type": "MouseButton", "Button": "Left" },
+      { "Type": "PadButton", "Button": "RightBumper" }
+    ] },
+    { "Name": "AltFire", "Sources": [
+      { "Type": "MouseButton", "Button": "Right" },
+      { "Type": "PadButton", "Button": "LeftBumper" }
+    ] },
+    { "Name": "Sprint", "Sources": [
+      { "Type": "Key", "Key": "LeftShift" },
+      { "Type": "PadButton", "Button": "LeftThumb" }
+    ] },
+    { "Name": "Interact", "Sources": [
+      { "Type": "Key", "Key": "E" },
+      { "Type": "PadButton", "Button": "X" }
+    ] },
+    { "Name": "Crouch", "Sources": [
+      { "Type": "Key", "Key": "LeftControl" },
+      { "Type": "PadButton", "Button": "B" }
+    ] },
+    { "Name": "Pause", "Sources": [
+      { "Type": "Key", "Key": "Escape" },
+      { "Type": "PadButton", "Button": "Start" }
+    ] }
+  ],
+  "Axes": [
+    { "Name": "MoveX", "Sources": [
+      { "Type": "KeyPair", "Positive": "D", "Negative": "A" },
+      { "Type": "PadAxis", "Axis": "LeftX", "Scale": 1 }
+    ] },
+    { "Name": "MoveY", "Sources": [
+      { "Type": "KeyPair", "Positive": "W", "Negative": "S" },
+      { "Type": "PadAxis", "Axis": "LeftY", "Scale": -1 }
+    ] },
+    { "Name": "LookX", "Sources": [
+      { "Type": "KeyPair", "Positive": "Right", "Negative": "Left" },
+      { "Type": "PadAxis", "Axis": "RightX", "Scale": 1 }
+    ] },
+    { "Name": "LookY", "Sources": [
+      { "Type": "KeyPair", "Positive": "Up", "Negative": "Down" },
+      { "Type": "PadAxis", "Axis": "RightY", "Scale": -1 }
+    ] }
+  ]
+}

@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..14c3347 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -692,7 +692,7 @@ bool AdoptListenedSource(InputMap& map, bool isAxis, std::size_t bindingIndex, i
+                     why = "that source is not a pair of keys";
+                     return false;
+                 }
+-                (part == SourcePart::Positive ? pair.a : pair.b) = heard.a;
++                (part == SourcePart::Positive ? pair.b : pair.a) = heard.a;
+                 made = pair;
+                 break;
+             }

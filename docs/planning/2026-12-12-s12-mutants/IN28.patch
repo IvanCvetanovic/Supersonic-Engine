@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..06cad87 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -429,7 +429,7 @@ InputSource makeSource(InputSource::Kind kind, int a, int b, int pad, float valu
+ 
+ // A threshold a binding can use: 0 and NaN are the default, and past one is one (a trigger never reaches more).
+ float sanitisedThreshold(float threshold) {
+-    if (!(threshold == threshold) || threshold == 0.0f) return 0.5f;
++    if (!(threshold == threshold)) return 0.5f;
+     return std::clamp(threshold, -1.0f, 1.0f);
+ }
+ 

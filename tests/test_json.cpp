@@ -346,6 +346,32 @@ static void testANumberIsReadWhateverTheLocalesDecimalPointIs() {
     std::setlocale(LC_NUMERIC, saved.c_str());
 }
 
+static void testTheStrictParseRefusesARepeatedKeyAndNothingElse() {
+    // Parse keeps the last value of a repeated key (the case above); a format with no use for that asks ParseStrict, which says which key and where.
+    Json::Value root;
+    std::string error;
+    CHECK(!Json::ParseStrict(R"({"a": 1, "a": 2})", root, error));
+    CHECK_MSG(error.find("\"a\"") != std::string::npos && error.find("twice") != std::string::npos && error.find("offset") != std::string::npos, error);
+    error.clear();
+    CHECK(!Json::ParseStrict(R"({"x": {"k": 1, "j": 2, "k": 3}})", root, error));
+    CHECK_MSG(error.find("\"k\"") != std::string::npos, "a repeat inside a nested object: " + error);
+    CHECK(!Json::ParseStrict(R"([{"a": 1}, {"a": 1, "a": 1}])", root, error));
+    CHECK(!Json::ParseStrict(R"({"a": 1, "a": 1})", root, error));
+    // The same key in different objects is not a repeat, and a document with none reads exactly as Parse reads it.
+    const std::string text = R"({"a": [{"k": 1}, {"k": 2}], "b": {"k": 3}, "c": "d", "e": [true, null, 2.5]})";
+    Json::Value strict;
+    Json::Value loose;
+    CHECK_MSG(Json::ParseStrict(text, strict, error), error);
+    CHECK(Json::Parse(text, loose, error));
+    CHECK(strict.OrderedKeys() == loose.OrderedKeys());
+    CHECK(strict["a"].AsArray()[1]["k"].AsNumber() == 2.0 && strict["b"]["k"].AsNumber() == 3.0 && strict["c"].AsString() == "d");
+    // Everything else Parse refuses is refused too, with Parse's own words.
+    CHECK(!Json::ParseStrict("{", root, error));
+    CHECK(!Json::ParseStrict(R"({"a": 1} x)", root, error));
+    // And the plain parse still takes the last value.
+    CHECK(Json::Parse(R"({"a": 1, "a": 2})", loose, error) && loose["a"].AsNumber() == 2.0);
+}
+
 static void runTests() {
     testParsesTheShapesTheEngineWrites();
     testDeepNestingIsRefusedRatherThanRecursedInto();
@@ -364,6 +390,7 @@ static void runTests() {
     testAnythingButAnObjectHasNoKeys();
     testAByteOrderMarkIsNotPartOfTheDocument();
     testANumberIsReadWhateverTheLocalesDecimalPointIs();
+    testTheStrictParseRefusesARepeatedKeyAndNothingElse();
 }
 
-TEST_MAIN("test_json", 70)
+TEST_MAIN("test_json", 103)

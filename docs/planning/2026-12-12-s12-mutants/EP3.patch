@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index ded3624..5f5e837 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -42,7 +42,6 @@ bool InputMapPanel::Save(std::string& error) {
+         return false;
+     }
+     if (!InputMap::Save(m_working, m_path, error)) return false;
+-    m_onDisk = m_working;
+     m_dirty = false;
+     m_changedOnDisk = false;
+     if (m_watcher) m_watcher->Acknowledge(m_path);

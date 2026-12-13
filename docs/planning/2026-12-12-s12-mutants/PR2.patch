@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..403eb8b 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -28,7 +28,7 @@ void PadRumble::Request(int slot, float low, float high, float seconds) {
+     entry.active = true;
+     entry.started = false;
+     entry.command = RumbleCommand{low, high};
+-    entry.remaining = static_cast<double>(std::min(seconds, kMaxSeconds));
++    entry.remaining = static_cast<double>(seconds);
+ }
+ 
+ void PadRumble::Stop(int slot) {

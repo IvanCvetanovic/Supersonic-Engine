@@ -34,6 +34,9 @@ public:
     // business, not a file browser's.
     std::string ConsumeSceneClick();
 
+    // And for a double-clicked .inputmap, which the editor opens in its Input Map panel.
+    std::string ConsumeInputMapClick();
+
     // Returns a non-empty status message when something went wrong, so the
     // editor can show it rather than throwing out of the render loop.
     std::string OnImGuiRender();
@@ -53,6 +56,7 @@ private:
     std::string m_clickedMaterial;
     std::string m_clickedPrefab;
     std::string m_clickedScene;
+    std::string m_clickedInputMap;
 };
 
 } // namespace Supersonic

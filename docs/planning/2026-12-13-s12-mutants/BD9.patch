@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..dbef1da 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -771,7 +771,7 @@ bool Input::ApplyMapKeepingBinds(const InputMap& map) {
+         auto& table = bound.forAxis ? g_axes : g_actions;
+         auto& names = bound.forAxis ? g_axisNames : g_actionNames;
+         SourceList& list = listFor(table, names, bound.name);
+-        if (std::find(list.begin(), list.end(), bound.source) == list.end()) list.push_back(bound.source);
++        list.push_back(bound.source);
+         // Remembered once: ApplyMap kept the entries whose source the new map holds itself (a source the player took off, which the code then
+         // bound again, is in the authored map a reset applies), and listing those again would grow the registry at every reset.
+         const bool known = std::any_of(g_codeBound.begin(), g_codeBound.end(), [&](const CodeBound& entry) {

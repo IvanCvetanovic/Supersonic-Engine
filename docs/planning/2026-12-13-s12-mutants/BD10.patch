@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..d44eb3e 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -777,7 +777,6 @@ bool Input::ApplyMapKeepingBinds(const InputMap& map) {
+         const bool known = std::any_of(g_codeBound.begin(), g_codeBound.end(), [&](const CodeBound& entry) {
+             return entry.forAxis == bound.forAxis && entry.name == bound.name && entry.source == bound.source;
+         });
+-        if (!known) g_codeBound.push_back(bound);
+     }
+     for (int i = 0; i < 2; ++i) {
+         if (!byCode[i]) continue;

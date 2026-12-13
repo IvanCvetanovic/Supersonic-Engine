@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..833d37c 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -74,7 +74,7 @@ bool slotOf(const Json::Value& object, const std::string& path, int& out, std::s
+     if (!object.Has("Pad")) return true;
+     double value = 0.0;
+     if (!number(object["Pad"], path + ".Pad", value, error)) return false;
+-    if (value != std::floor(value) || value < 0.0 || value >= Pad::kMaxPads) {
++    if (value != std::floor(value) || value < 0.0 || value > Pad::kMaxPads) {
+         std::ostringstream message;
+         message << "is " << value << ", not a pad slot (0 to " << Pad::kMaxPads - 1 << ")";
+         error = at(path + ".Pad", message.str());

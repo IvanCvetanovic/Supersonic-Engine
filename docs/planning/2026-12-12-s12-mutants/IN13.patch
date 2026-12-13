@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..46fa369 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -582,7 +582,6 @@ void Input::BeginListening(const ListenFilter& filter) {
+     g_listen.filter = filter;
+     if (!(filter.pad == Pad::kAnyPad || (filter.pad >= 0 && filter.pad < Pad::kMaxPads))) {
+         // A slot that does not exist hears nothing, rather than every pad.
+-        g_listen.filter.padButtons = false;
+         g_listen.filter.padAxes = false;
+         g_listen.filter.pad = Pad::kAnyPad;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..dd4146f 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -290,7 +290,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
+     };
+ 
+     if (m_listening) {
+-        const std::string why = Pump(m_pointerOver);
++        const std::string why = Pump();
+         if (!why.empty()) fail(why);
+     }
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..4bb9942 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -130,7 +130,6 @@ StickReading ReadStick(int slot, Stick stick) {
+ 
+ std::string DescribePadButtonsDown(int slot) {
+     const RawPadState& pad = Input::PadDevice(slot);
+-    if (!pad.connected) return "no pad";
+     std::string text;
+     for (int button = 0; button < Pad::ButtonCount; ++button) {
+         if (!pad.buttons[button]) continue;

@@ -1,0 +1,12 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 78afb07..56fe88d 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -100,7 +100,6 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
+         if (wanted != entry.sent) {
+             // Only a command asked again straight after it was refused is a retry; any other is a first attempt.
+             if (entry.refusals > 0 && wanted != entry.refusedCommand) entry.refusals = 0;
+-            entry.before = entry.sent;
+             entry.sent = wanted;
+             out[slot] = wanted;
+             changed |= 1u << slot;

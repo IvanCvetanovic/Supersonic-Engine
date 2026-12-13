@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..e96a299 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -470,7 +470,7 @@ void addCodeSource(bool forAxis, const std::string& name, const InputSource& sou
+ } // namespace
+ 
+ void Input::BindActionKey(const std::string& action, int key) {
+-    if (!InputMap::IsPlainName(action) || !keyInRange(key)) return;
++    if (!keyInRange(key)) return;
+     addCodeSource(false, action, makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f));
+ }
+ 

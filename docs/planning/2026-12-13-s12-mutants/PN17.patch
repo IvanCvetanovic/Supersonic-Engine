@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..6d7d53e 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -150,7 +150,6 @@ bool InputMapPanel::AddBinding(bool isAxis, const std::string& name, std::string
+     else {
+         CancelListen();
+         list.push_back(InputBinding{name, {}});
+-        m_dirty = true;
+         return true;
+     }
+     return false;

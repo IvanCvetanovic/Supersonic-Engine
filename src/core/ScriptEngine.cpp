@@ -103,6 +103,19 @@ int scriptCursorMode(void*) {
     return SUPERSONIC_CURSOR_NORMAL;
 }
 
+// 14.10 (S12). padConnected is a TICK query: Input::PadConnected answers from the tick's recorded mask on a replay and
+// from the frame's snapshot live, and is false for a slot outside 0 to 3. rumble and vibrate are OUTPUTS and return nothing, so a tick cannot
+// learn whether a motor exists or ran (the rules, and the drops, are Input::Rumble's).
+int scriptPadConnected(void*, int pad) {
+    return Input::PadConnected(pad) ? 1 : 0;
+}
+void scriptRumble(void*, int pad, float low, float high, float seconds) {
+    Input::Rumble(pad, low, high, seconds);
+}
+void scriptVibrate(void*, float seconds, float strength) {
+    Input::Vibrate(seconds, strength);
+}
+
 
 // The engine side of SupersonicScriptPhysics. `opaque` is the registry the
 // current update is running over, so a script queries the world it lives in
@@ -1262,7 +1275,7 @@ int scriptCharacterTrySetHeight(void* opaque, SupersonicEntity token, float newH
     return changed ? 1 : 0;
 }
 
-// ---- The audio block, appended in 14.9 (provisional) --------------------------------------------------------------------------------
+// ---- The audio block, appended in 14.9 --------------------------------------------------------------------------------
 //
 // Every call goes to the AUDIO LEDGER of the registry in `opaque` (core/AudioLedger.hpp) and never to an audio engine: a handle is a number the ledger mints, and isPlaying and
 // wasFinished are answered from the tick clock and the clip's length, so a script may branch on them and a replay still reproduces. What this file adds to the ledger's own rules is only
@@ -1396,7 +1409,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
     // test_scriptabi catches by reading every slot.
     return Blocks{
         SupersonicScriptInput{nullptr, scriptIsDown, scriptWasPressed, scriptWasReleased, scriptAxis,
-                              scriptMouseDelta, scriptSetCursorMode, scriptCursorMode},
+                              scriptMouseDelta, scriptSetCursorMode, scriptCursorMode,
+                              scriptPadConnected, scriptRumble, scriptVibrate},
         SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded,
                                 scriptRaycastEx, scriptIsGroundedEx, scriptLayerMask, scriptIgnoreCollision,
                                 scriptRaycastAll, scriptOverlap, scriptShapeCast},

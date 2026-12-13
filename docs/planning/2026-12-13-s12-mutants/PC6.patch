@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..3242466 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -924,7 +924,7 @@ bool SaveControlOverrides(const std::string& overridesPath, std::string& error)
+         error = "there is nowhere to save the controls";
+         return false;
+     }
+-    const InputMap diff = playersControls(g_authored).DiffAgainst(g_authored);
++    const InputMap diff = Input::CurrentMap().DiffAgainst(g_authored);
+     std::error_code ec;
+     if (diff.IsEmpty()) {
+         // Nothing differs from the authored map: the player's file, if there is one, is out of date, and a next start reads none.

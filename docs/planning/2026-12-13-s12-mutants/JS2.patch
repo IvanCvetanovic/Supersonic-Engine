@@ -1,0 +1,13 @@
+diff --git a/src/core/Json.hpp b/src/core/Json.hpp
+index 682979b..a2180c5 100644
+--- a/src/core/Json.hpp
++++ b/src/core/Json.hpp
+@@ -319,7 +319,7 @@ private:
+             //
+             // The ORDER is the first copy's, though: a repeat replaces the
+             // value where it already stands rather than moving it to the end.
+-            if (m_refuseRepeatedKeys && obj.find(key) != obj.end()) {
++            if (m_refuseRepeatedKeys && false) {
+                 return fail("the key \"" + key + "\" is given twice in one object");
+             }
+             const auto [slot, inserted] = obj.insert_or_assign(std::move(key), std::move(value));

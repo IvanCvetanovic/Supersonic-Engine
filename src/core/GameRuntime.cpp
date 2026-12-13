@@ -35,6 +35,7 @@ GameManifest Parse(const std::string& text) {
     manifest.isGame = true;
     manifest.startupScene = root["StartupScene"].AsString(manifest.startupScene);
     manifest.title = root["Title"].AsString(manifest.title);
+    manifest.inputMap = root["InputMap"].AsString(manifest.inputMap);
 
     // Absent, zero, or nonsense all mean "not stated" and leave the engine's
     // own default to answer. A refused size is LOGGED, because unlike an absent
@@ -91,6 +92,11 @@ std::string Serialize(const GameManifest& manifest) {
     // byte for byte the one it always was.
     if (manifest.fullscreen) {
         out << ",\n  \"Fullscreen\": true";
+    }
+
+    // The same: written only when the game named a map, so a manifest from before S12 is byte for byte the same.
+    if (!manifest.inputMap.empty()) {
+        out << ",\n  \"InputMap\": \"" << Json::Escape(manifest.inputMap) << "\"";
     }
 
     out << "\n}\n";

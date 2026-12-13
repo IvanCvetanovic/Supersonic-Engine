@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..7c941f2 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -237,7 +237,7 @@ float processedPadAxis(const RawPadState& pad, int padAxis) {
+     if (settings.shape == StickProcessing::Shape::Axial) {
+         const float value = pad.axes[padAxis];
+         const float magnitude = std::fabs(value);
+-        if (magnitude <= settings.deadzone) return 0.0f;
++        if (magnitude <= settings.deadzone || magnitude > 1.0f) return 0.0f;
+         float scaled = (magnitude - settings.deadzone) / (settings.saturation - settings.deadzone);
+         if (settings.saturation < 1.0f && scaled > 1.0f) scaled = 1.0f;
+         scaled = curved(scaled, settings.exponent);

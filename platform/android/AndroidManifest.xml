@@ -4,6 +4,9 @@
     android:versionCode="1"
     android:versionName="1.0">
 
+    <!-- Rumble and the phone's vibrate (S12): SupersonicActivity.vibrateDevice needs this for the phone's own motor. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- Vulkan Hardware Requirement -->
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00400000" android:required="true" />

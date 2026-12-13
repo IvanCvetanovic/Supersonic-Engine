@@ -1,0 +1,13 @@
+diff --git a/src/core/InputNames.cpp b/src/core/InputNames.cpp
+index 876412f..3e0979e 100644
+--- a/src/core/InputNames.cpp
++++ b/src/core/InputNames.cpp
+@@ -101,7 +101,7 @@ bool KeyFromName(const std::string& name, int& out) {
+         if (c < '0' || c > '9') return false;
+         value = value * 10 + (c - '0');
+     }
+-    if (value < Key::Space || value > Key::Last) return false;   // GLFW's first key is Space (32); below it is nothing
++    if (value < 0 || value > Key::Last) return false;   // GLFW's first key is Space (32); below it is nothing
+     out = value;
+     return true;
+ }

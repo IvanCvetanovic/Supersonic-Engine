@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index 93c91c0..d14f028 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -117,7 +117,7 @@ StickReading ReadStick(int slot, Stick stick) {
+     StickReading reading;
+     const RawPadState& pad = Input::PadDevice(slot);
+     if (!pad.connected) return reading;
+-    const int x = stick == Stick::Left ? Pad::LeftX : Pad::RightX;
++    const int x = stick == Stick::Left ? Pad::RightX : Pad::LeftX;
+     const StickProcessing settings = Input::GetStickProcessing(stick);
+     reading.connected = true;
+     reading.raw = glm::vec2(pad.axes[x], pad.axes[x + 1]);

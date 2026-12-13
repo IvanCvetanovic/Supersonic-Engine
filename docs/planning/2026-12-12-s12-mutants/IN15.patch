@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..0dd41e2 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -634,7 +634,7 @@ bool Input::PollListened(InputSource& out) {
+     for (int slot = 0; slot < Pad::kMaxPads && !have; ++slot) {
+         for (int button = 0; button < Pad::ButtonCount && !have; ++button) {
+             if (now.padButtons[slot][button] && !g_listen.held.padButtons[slot][button]) {
+-                found = makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f);
++                found = makeSource(InputSource::Kind::PadButton, button, -1, slot, 1.0f);
+                 have = true;
+             }
+         }

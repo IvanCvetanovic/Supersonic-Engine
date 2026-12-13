@@ -7,6 +7,7 @@
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
+#include "core/InputMap.hpp"
 #include "core/Log.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginPath.hpp"
@@ -105,6 +106,10 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 
     // Before any system can ask for input, and before the first frame.
     Input::LoadDefaultBindings();
+
+    // The map the manifest names, or the editor's own default map, over those defaults (core/InputMap.hpp). Before any
+    // layer attaches, so a game's own Bind* calls still add on top; a map that cannot be read leaves the defaults.
+    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame, m_manifest.title);
 
     // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
     // processes started together beside one plugin share nothing and a read-only plugin folder loads.

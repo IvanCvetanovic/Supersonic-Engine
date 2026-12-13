@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index c479dc6..42745b6 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -661,7 +661,7 @@ bool AdoptListenedSource(InputMap& map, bool isAxis, std::size_t bindingIndex, i
+         return false;
+     }
+     InputBinding& binding = list[bindingIndex];
+-    if (sourceIndex >= 0 && static_cast<std::size_t>(sourceIndex) >= binding.sources.size()) {
++    if (sourceIndex >= 0 && static_cast<std::size_t>(sourceIndex) > binding.sources.size()) {
+         why = "that source does not exist";
+         return false;
+     }

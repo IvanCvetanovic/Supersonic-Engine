@@ -232,7 +232,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("rng", blocks.rng, &binding);
     // 14.8: the character block S2 appended. Its opaque is the binding too.
     checkEverySlotIsWired("character", blocks.character, &characterBinding);
-    // 14.9 (provisional): the audio block S11 appended. Its opaque is the registry, like the blocks that carry no binding.
+    // 14.9: the audio block S11 appended. Its opaque is the registry, like the blocks that carry no binding.
     checkEverySlotIsWired("audio", blocks.audio, &registry);
 
     // And the same blocks are what a script is handed.
@@ -262,7 +262,8 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
     /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
     /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11}, // S11 (provisional number): the audio block, a new block after the character block: opaque and ten calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11}, // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
 };
 
 std::string readFile(const char* path) {
@@ -326,7 +327,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 9);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 10);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -364,6 +365,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
+    // 14.10's (S12): the three the input block gained, after cursorMode, in this order.
+    CHECK_EQ(offsetof(SupersonicScriptInput, padConnected), size_t{8} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptInput, rumble), size_t{9} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptInput, vibrate), size_t{10} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptPhysics, isGrounded), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptAnimation, isPlaying), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptUI, wasSubmitted), size_t{7} * kPointer);
@@ -446,7 +451,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicCharacterState, velocity), size_t{52});
     CHECK_EQ(offsetof(SupersonicCharacterState, floorEntity), size_t{64});
 
-    // 14.9's (S11, provisional): the audio block, a block of its own after the character block. Every slot is pinned: the engine fills them by position.
+    // 14.9's (S11): the audio block, a block of its own after the character block. Every slot is pinned: the engine fills them by position.
     CHECK_EQ(offsetof(SupersonicScriptAudio, opaque), size_t{0});
     CHECK_EQ(offsetof(SupersonicScriptAudio, play), size_t{1} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptAudio, playAt), size_t{2} * kPointer);
@@ -554,7 +559,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 9");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 10");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -634,7 +639,7 @@ static void testThePluginGate() {
                   needsQueries.message.find("14.6") != std::string::npos,
               "a 14.7 plugin is refused by a 14.6 engine, naming both: " + needsQueries.message);
 
-    // And S11's (provisional number): 14.9 appended the audio block after the character block, so a plugin of 14.8 loads in an engine of 14.9 (it never looks at the pointer past its
+    // And S11's: 14.9 appended the audio block after the character block, so a plugin of 14.8 loads in an engine of 14.9 (it never looks at the pointer past its
     // context) and one of 14.9 is refused by an engine that is still 14.8, which has no audio block to hand it.
     CHECK_MSG(gate(14, 8, true, 14, 9).accepted, "a 14.8 plugin loads in a 14.9 engine");
     const V needsAudio = gate(14, 9, true, 14, 8);

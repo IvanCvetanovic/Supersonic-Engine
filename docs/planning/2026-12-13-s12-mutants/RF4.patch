@@ -1,0 +1,12 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 78afb07..2ea5706 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -113,7 +113,6 @@ void PadRumble::Refused(int slot) {
+     if (slot < 0 || slot >= Pad::kMaxPads) return;
+     Slot& entry = m_slots[slot];
+     entry.refusedCommand = entry.sent;
+-    ++entry.refusals;
+     // Put back what the device had, so the same command is reported again; once it has been refused kMaxAttempts times it is let go
+     // (`sent` stays what was asked, as if the device had it) and only a different command is asked.
+     if (entry.refusals < kMaxAttempts) entry.sent = entry.before;

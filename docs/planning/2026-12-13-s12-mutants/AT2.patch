@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..348bb2e 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -577,7 +577,7 @@ Atoms atomsOf(const InputSource& source) {
+     return atoms;
+ }
+ 
+-bool samePadOrAny(int a, int b) { return a == Pad::kAnyPad || b == Pad::kAnyPad || a == b; }
++bool samePadOrAny(int a, int b) { return a == b; }
+ 
+ bool sharesAnInput(const Atoms& wanted, const InputSource& source) {
+     const Atoms mine = atomsOf(source);

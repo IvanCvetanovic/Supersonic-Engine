@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..f95efca 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -921,7 +921,7 @@ float Input::GetAxis(const std::string& axis) {
+                 forEachPad(g_current, source.pad, [&](const RawPadState& pad) {
+                     if (source.a < 0 || source.a >= Pad::AxisCount) return;
+                     const float value = processedPadAxis(pad, source.a) * source.value;
+-                    if (std::fabs(value) > std::fabs(analog)) analog = value;
++                    analog = value;
+                 });
+                 break;
+             case InputSource::Kind::Key:

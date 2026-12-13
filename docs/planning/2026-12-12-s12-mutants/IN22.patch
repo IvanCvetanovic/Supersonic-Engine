@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..55efd36 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -1106,7 +1106,7 @@ bool Input::ReplayingTick() { return g_replayingTick; }
+ // pad the OS lists is not this run's player's); an empty slot and a pad with no motor are dropped at once and not held
+ // for whatever is plugged in next.
+ void Input::Rumble(int slot, float low, float high, float seconds) {
+-    if (g_replayingTick || g_liveDevicesIgnored) return;
++    if (g_liveDevicesIgnored) return;
+     if (!PadCanRumble(slot)) return;
+     g_rumble.Request(slot, low, high, seconds);
+ }

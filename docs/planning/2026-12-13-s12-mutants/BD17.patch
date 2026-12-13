@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..41d4c2f 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -507,7 +507,7 @@ void Input::BindAxisPadButtons(const std::string& axis, int positiveButton, int
+ void Input::SetStickProcessing(Stick stick, const StickProcessing& processing) {
+     const int index = stick == Stick::Left ? 0 : 1;
+     g_sticks[index] = sanitised(processing);
+-    if (g_recordCodeBinds) g_stickByCode[index] = true;
++    
+ }
+ 
+ StickProcessing Input::GetStickProcessing(Stick stick) { return g_sticks[stick == Stick::Left ? 0 : 1]; }

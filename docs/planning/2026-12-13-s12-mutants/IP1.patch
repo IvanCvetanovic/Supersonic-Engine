@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..a3b11fd 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -404,7 +404,7 @@ bool InputMap::operator==(const InputMap& other) const {
+ bool InputMap::IsPlainName(const std::string& name) {
+     for (const char c : name) {
+         const unsigned char byte = static_cast<unsigned char>(c);
+-        if ((byte < 0x20 && byte != '\t') || byte == 0x7f) return false;
++        if (byte < 0x20 || byte == 0x7f) return false;
+     }
+     return true;
+ }

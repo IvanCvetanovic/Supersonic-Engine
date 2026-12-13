@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..27196ca 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -710,7 +710,7 @@ bool Input::ApplyMap(const InputMap& map) {
+         const StickProcessing next = sanitised(map.sticks[i]);
+         // A stick the code set stays the code's while the map hands the same value back (a controls screen reads the live map,
+         // changes one binding and applies it whole): only a different value is somebody else's choice.
+-        if (!sameStickProcessing(g_sticks[i], next)) g_stickByCode[i] = false;
++        
+         g_sticks[i] = next;
+     }
+     // What the code added stays the code's only where the new tables still hold it.

@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..40df4ef 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -63,7 +63,7 @@ bool PadRumble::TakeVibrate(float& seconds, float& strength) {
+ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, RumbleCommand (&out)[Pad::kMaxPads]) {
+     // The time that has gone by since the last Advance; never negative, so a clock that stepped back (or the first call)
+     // costs the countdowns nothing.
+-    const double elapsed = m_haveClock ? std::max(0.0, now - m_lastNow) : 0.0;
++    const double elapsed = m_haveClock ? now - m_lastNow : 0.0;
+     m_haveClock = true;
+     m_lastNow = now;
+ 

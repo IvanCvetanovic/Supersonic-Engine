@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..72ff66c 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -490,7 +490,6 @@ void Input::BindActionPadAxis(const std::string& action, int padAxis, float thre
+ }
+ 
+ void Input::BindAxisKeys(const std::string& axis, int positiveKey, int negativeKey) {
+-    if (!InputMap::IsPlainName(axis)) return;
+     addCodeSource(true, axis, makeSource(InputSource::Kind::KeyPair, positiveKey, negativeKey, Pad::kAnyPad, 1.0f));
+ }
+ 

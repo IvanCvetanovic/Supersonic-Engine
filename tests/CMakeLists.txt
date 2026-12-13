@@ -69,6 +69,17 @@ add_engine_test(test_assetdatabase)
 add_engine_test(test_serialize)
 add_engine_test(test_frustum)
 add_engine_test(test_input)
+# The four pad slots (S12): the rule that keeps player 2 player 2 when player 1 puts the pad down, and the hidden run's empty list.
+add_engine_test(test_pads)
+# WORKING_DIRECTORY: it reads the three backends' sources (src/platform/Gamepads.cpp, android/AndroidApp.cpp, ios/IOSApp.mm) for the field that makes a pad rumble-able.
+set_tests_properties(test_pads PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The input map asset (S12): the .inputmap file's reader, writer and limits, Input::ApplyMap and CurrentMap, the player's overrides,
+# and the shipped default map held equal to the default bindings. WORKING_DIRECTORY: it reads assets/input/default.inputmap.
+add_engine_test(test_inputmap)
+# SKIP_RETURN_CODE 77: the writer's forced decimal point is shown only under a locale whose decimal point is a comma, and a machine with none
+# installed says NOT CHECKED (tests/TestHarness.hpp notChecked) instead of passing without it. Generate one without installing anything:
+# localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8, then LOCPATH=<dir> (the review pass of S12 ran it that way).
+set_tests_properties(test_inputmap PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77)
 add_engine_test(test_spotlight)
 add_engine_test(test_lightselection)
 add_engine_test(test_clustergrid)
@@ -295,6 +306,25 @@ if (SUPERSONIC_WERROR)
         target_compile_options(audio_listen_host PRIVATE /WX)
     else()
         target_compile_options(audio_listen_host PRIVATE -Werror)
+    endif()
+endif()
+
+# NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's INPUT MAP PANEL open on a map (card S12, stage D), so that a
+# scripted run (--hidden --frames N --screenshot-ui) shows the panel through ImGui's own Vulkan backend. The panel's rules are held by
+# test_inputmap (its model and a headless ImGui frame); whether it draws on the real window is not something a suite can see. Run by hand and by the
+# handoff (docs/planning/2026-12-09-s12-local-handoff.md); needs a window and a device like the hosts above.
+add_executable(inputmap_panel_host inputmap_panel_host.cpp)
+target_link_libraries(inputmap_panel_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(inputmap_panel_host PRIVATE /W4)
+else()
+    target_compile_options(inputmap_panel_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(inputmap_panel_host PRIVATE /WX)
+    else()
+        target_compile_options(inputmap_panel_host PRIVATE -Werror)
     endif()
 endif()
 

@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..3e3298d 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -560,7 +560,7 @@ struct Atoms {
+     Atom items[2]{};
+     int count{0};
+     void add(int type, int id, int pad) {
+-        if (id >= 0) items[count++] = {type, id, pad};
++        if (id > 0) items[count++] = {type, id, pad};
+     }
+ };
+ 

@@ -2645,7 +2645,7 @@ void testTheDriverTicksTheLedgerAfterTheLayersAndNotWhileTheWorldIsHeld() {
 }
 
 
-// ---- The script audio block (S11 step 4; ABI 14.9, a provisional number) --------------------------------------------------
+// ---- The script audio block (S11 step 4; ABI 14.9) --------------------------------------------------
 
 // What a probe script does with the block it is handed, once per call, and what it saw. A native script is a plain function, so its plan is a global.
 struct AudioScriptPlan {
@@ -5008,7 +5008,7 @@ static void runTests() {
     testTheEnginesHalfDoesWhatTheLedgerAsked();
     testAPositionalOneShotIsHeardFromWhereItIsAndMakesNoEntity();
     testTheDriverTicksTheLedgerAfterTheLayersAndNotWhileTheWorldIsHeld();
-    // The script ABI's audio block (14.9, provisional)
+    // The script ABI's audio block (14.9)
     testTheAudioBlockIsHandedToEveryScriptAndPlaysThroughTheLedger();
     testEveryCallOfTheBlockDoesWhatTheSameCallOnTheLedgerDoes();
     testTheBlockRefusesWhatItCannotNameAndIsInertOnAHandleThatIsNone();

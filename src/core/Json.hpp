@@ -200,14 +200,17 @@ inline std::string Escape(const std::string& in) {
 
 class Parser {
 public:
-    explicit Parser(const std::string& text) : m_text(text) {}
+    // `refuseRepeatedKeys` makes an object that says a key twice a parse error naming the key, for a reader whose file format has
+    // no use for the last-one-wins rule (a controls file, where the repeat is a typo). Off, a repeat keeps its first place and its
+    // last value, as it always has.
+    explicit Parser(const std::string& text, bool refuseRepeatedKeys = false) : m_text(text), m_refuseRepeatedKeys(refuseRepeatedKeys) {}
 
     // A temporary would dangle: m_text is a reference, so `Parser(read(path))`
     // parses a string that no longer exists. It does not crash - it fails on
     // the first character and reports a perfectly good document as malformed,
     // which is a long way from the constructor. Deleted so the compiler says
     // so instead.
-    explicit Parser(std::string&&) = delete;
+    explicit Parser(std::string&&, bool = false) = delete;
 
     // Nesting deeper than this is refused rather than recursed into.
     //
@@ -316,6 +319,9 @@ private:
             //
             // The ORDER is the first copy's, though: a repeat replaces the
             // value where it already stands rather than moving it to the end.
+            if (m_refuseRepeatedKeys && obj.find(key) != obj.end()) {
+                return fail("the key \"" + key + "\" is given twice in one object");
+            }
             const auto [slot, inserted] = obj.insert_or_assign(std::move(key), std::move(value));
             if (inserted) order.push_back(slot->first);
 
@@ -426,6 +432,7 @@ private:
     };
 
     const std::string& m_text;
+    bool m_refuseRepeatedKeys{false};
     size_t m_pos{0};
     int m_depth{0};
     std::string m_error;
@@ -433,6 +440,16 @@ private:
 
 inline bool Parse(const std::string& text, Value& out, std::string& error) {
     Parser parser(text);
+    if (parser.Parse(out)) return true;
+    error = parser.Error();
+    return false;
+}
+
+// Parse, except that an object saying a key twice is an error ("the key "Version" is given twice in one object at offset 31"). For a
+// format that is read from a file a person edits and has no meaning for the repeat: Parse's last-one-wins is what lets {"Version": 99,
+// "Version": 1} read as version 1.
+inline bool ParseStrict(const std::string& text, Value& out, std::string& error) {
+    Parser parser(text, true);
     if (parser.Parse(out)) return true;
     error = parser.Error();
     return false;

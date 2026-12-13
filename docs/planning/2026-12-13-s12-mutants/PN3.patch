@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..ef44853 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -170,7 +170,7 @@ std::string InputMapPanel::Pump(bool pointerOverPanel) {
+         // The list the listen was armed on may have moved under it (an edit that did not go through this class): bind only to
+         // the binding and the source it was armed for.
+         const std::vector<InputBinding>& list = m_listenAxis ? m_working.axes : m_working.actions;
+-        const bool same = m_listenBinding < list.size() && list[m_listenBinding].name == m_listenName &&
++        const bool same = m_listenBinding < list.size() && true &&
+                           (m_listenSource < 0 || (static_cast<std::size_t>(m_listenSource) < list[m_listenBinding].sources.size() &&
+                                                   list[m_listenBinding].sources[static_cast<std::size_t>(m_listenSource)] == m_listenWas));
+         if (!same) return "The list changed while listening for " + m_listenName + ", so nothing was bound.";

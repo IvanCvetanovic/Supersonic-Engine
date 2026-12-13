@@ -1,0 +1,13 @@
+diff --git a/src/core/InputRecording.cpp b/src/core/InputRecording.cpp
+index 32c3e06..b1caabd 100644
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -469,7 +469,7 @@ std::string InputRecording::Write(const InputRecording& recording) {
+         // with bits past the four slots writes them in full so that reading it back refuses it, with its line.
+         if (tick.padMask != previousPads) {
+             line << " pads " << hex(tick.padMask, tick.padMask <= 0xFu ? 1 : 8);
+-            previousPads = tick.padMask;
++            
+         }
+ 
+         first = false;

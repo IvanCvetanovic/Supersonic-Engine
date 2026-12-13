@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..a7dcb8a 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -25,7 +25,6 @@ bool InputMapPanel::Open(const std::string& path, std::string& error) {
+     // file the copy is of is shown again as it is, and another file waits until the copy is saved or reverted.
+     if (m_dirty && !m_path.empty()) {
+         if (path == m_path) {
+-            m_open = true;
+             return true;
+         }
+         error = m_path + " has unsaved edits: save or revert them before opening " + path + ".";

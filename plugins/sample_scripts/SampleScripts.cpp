@@ -19,8 +19,10 @@
  *    nothing about a narrowing to one is an error to the compiler by default, which is why this
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
- *  - Sound is played through ctx->audio (14.9, provisional number): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
+ *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
+ *  - Pads are SLOTS 0 to 3 (14.10): input->padConnected(opaque, slot) is a tick query (recorded), input->rumble and input->vibrate are outputs that return nothing.
+ *    PadPresenceScript below is the example. Which control belongs to which player is the input map's (a .inputmap file under assets/input): name an action P2Jump and read it.
  *  - A character is moved by ctx->character->move (14.8): the engine's collide-and-slide, slopes, steps and platform carry. For the entity the script is
  *    running as, the engine pushes ctx->position into the transform before the call and pulls the moved transform back into it after, so a script may
  *    read ctx->position after move (and may teleport by writing it first). PlatformerCharacter and PlatformLiftScript below are the two examples, over
@@ -625,6 +627,35 @@ void audioDemoScript(SupersonicScriptContext* ctx) {
     data->setState(data->opaque, self, "finished", finished);
 }
 
+// Who is playing (S12, ABI 14.10): which of the four pad slots have a pad, and a short shake of the first pad on the Interact action. padConnected is a TICK query, so a replay sees the recorded
+// answer and a recorded two-player session replays as two players on a machine with no pad at all; rumble is an OUTPUT that returns nothing, so the shake can change no state: it is dropped
+// when the pad cannot rumble, when the slot is empty, in a hidden run and while a recording is replayed. The count and the mask are per-entity state, which is hashed, so a script that
+// branches on them reproduces.
+//
+// Parameters: rumbleSeconds 0.25 (0 turns the shake off), low 0.8, high 0.4.
+void padPresenceScript(SupersonicScriptContext* ctx) {
+    if (!ctx->input || !ctx->data || !ctx->input->padConnected) return;
+    const SupersonicScriptInput* input = ctx->input;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    float mask = 0.0f;
+    float count = 0.0f;
+    for (int pad = 0; pad < 4; ++pad) {
+        if (input->padConnected(input->opaque, pad)) {
+            mask += static_cast<float>(1 << pad);
+            count += 1.0f;
+        }
+    }
+    data->setState(data->opaque, self, "padMask", mask);
+    data->setState(data->opaque, self, "pads", count);
+
+    const float seconds = data->param(data->opaque, self, "rumbleSeconds", 0.25f);
+    if (seconds > 0.0f && input->rumble && input->wasPressed(input->opaque, "Interact")) {
+        input->rumble(input->opaque, 0, data->param(data->opaque, self, "low", 0.8f), data->param(data->opaque, self, "high", 0.4f), seconds);
+    }
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -655,6 +686,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "PlatformerCharacter", &platformerCharacterScript);
     host->registerScript(host->opaque, "PlatformLiftScript", &platformLiftScript);
     host->registerScript(host->opaque, "AudioDemoScript", &audioDemoScript);
+    host->registerScript(host->opaque, "PadPresenceScript", &padPresenceScript);
 }
 
 } // extern "C"

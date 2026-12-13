@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..1f064fe 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -79,7 +79,6 @@ void InputMapPanel::OnFileChanged(const std::string& path) {
+         m_changedOnDisk = true;
+         return;
+     }
+-    CancelListen();
+     m_working = reloaded;
+     m_changedOnDisk = false;
+ }

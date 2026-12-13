@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..5325f95 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -1121,7 +1121,7 @@ void Input::Vibrate(float seconds, float strength) {
+ bool Input::PadCanRumble(int slot) {
+     if (g_liveDevicesIgnored || slot < 0 || slot >= Pad::kMaxPads) return false;
+     const RawPadState& pad = g_current.pads[slot];
+-    return pad.connected && pad.canRumble;
++    return pad.connected;
+ }
+ 
+ uint32_t Input::AdvanceRumble(double nowSeconds, RumbleCommand (&out)[Pad::kMaxPads]) {

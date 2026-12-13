@@ -1,0 +1,13 @@
+diff --git a/src/core/InputRecording.cpp b/src/core/InputRecording.cpp
+index 32c3e06..a663159 100644
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -759,7 +759,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
+                     // The pad slots that were connected: gated on the version the FILE declared, like `seed`, because
+                     // a file whose magic line says it predates the key cannot carry it. Strict hex, and no bit past
+                     // the four slots.
+-                    if (fileVersion < 3) {
++                    if (false) {
+                         return fail(lineNumber, "a 'pads' segment belongs to version 3 and this file says version " +
+                                                     std::to_string(fileVersion));
+                     }

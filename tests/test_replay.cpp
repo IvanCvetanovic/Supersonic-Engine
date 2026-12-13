@@ -2485,7 +2485,156 @@ static void testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays() {
     CHECK_EQ(loggedCount(Log::Level::Warning, "Replay", "recorded against"), 0);
 }
 
+// --- Which pads were connected travels with a tick (S12) --------------------------------------------------
+//
+// A game reads WHETHER a second controller exists from inside a tick, so a replay on a machine with no pad has to be
+// told what the recorded run saw. The mask is a level like `down` (written when it changes, carried until it does) and
+// a `pads` segment is a version 3 key: a run in which no pad was ever connected writes none and is the version 2 file it
+// always was.
+
+static size_t occurrences(const std::string& text, const std::string& what) {
+    size_t count = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size())) ++count;
+    return count;
+}
+
+static void testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo() {
+    InputRecording run = emptyRun(10);
+    const std::string text = InputRecording::Write(run);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 2\n", 0) == 0, "no pad needs no version 3");
+    CHECK_MSG(text.find("pads") == std::string::npos, "and writes no pads segment");
+
+    // A version 2 file somebody made before there was a pads key reads with no pad on every tick.
+    const InputRecording old = InputRecording::Parse(
+        "SUPERSONICREPLAY 2\nticks 3\nt 1 click 0,3\nend 3\n", "v2.replay");
+    CHECK_MSG(old.ok && old.ticks.size() == 3, "a version 2 file still loads: " + old.error);
+    if (old.ok && old.ticks.size() == 3) {
+        for (const Input::TickInput& tick : old.ticks) CHECK_EQ(tick.padMask, 0u);
+    }
+}
+
+static void testThePadMaskIsALevelAndComesBackExactly() {
+    InputRecording run = emptyRun(10);
+    const uint32_t masks[10] = {0, 1, 1, 3, 3, 0, 0, 0xA, 0xA, 0xF};
+    for (size_t i = 0; i < 10; ++i) run.ticks[i].padMask = masks[i];
+
+    const std::string text = InputRecording::Write(run);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a pad being there makes the file version 3");
+    for (const char* line : {"t 1 pads 1\n", "t 3 pads 3\n", "t 5 pads 0\n", "t 7 pads a\n", "t 9 pads f\n"}) {
+        CHECK_MSG(text.find(line) != std::string::npos, std::string("the change is one line: ") + line);
+    }
+    CHECK_EQ(occurrences(text, "pads"), size_t{5});   // and only the changes: a level carries
+
+    const InputRecording back = roundTrip(run);
+    CHECK_EQ(back.ticks.size(), size_t{10});
+    if (back.ticks.size() == 10) {
+        for (size_t i = 0; i < 10; ++i) CHECK_MSG(back.ticks[i].padMask == masks[i], "tick " + std::to_string(i));
+    }
+    CHECK_MSG(InputRecording::Write(back) == text, "and writes the same file again, byte for byte");
+
+    // Held for the whole run is one line, however long the run.
+    InputRecording held = emptyRun(600);
+    for (Input::TickInput& tick : held.ticks) tick.padMask = 0x5;
+    const std::string heldText = InputRecording::Write(held);
+    CHECK_EQ(occurrences(heldText, "pads"), size_t{1});
+    CHECK_MSG(heldText.find("t 0 pads 5\n") != std::string::npos, "on the first tick");
+    const InputRecording heldBack = roundTrip(held);
+    bool all = heldBack.ticks.size() == 600;
+    for (const Input::TickInput& tick : heldBack.ticks) all = all && tick.padMask == 0x5;
+    CHECK_MSG(all, "and every tick after it reads the mask");
+
+    // Written by hand, upper case digits included, as every hex field of the file reads them.
+    const InputRecording hand = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nticks 5\nt 1 pads 3\nt 3 pads A\nend 5\n", "hand.replay");
+    CHECK_MSG(hand.ok && hand.ticks.size() == 5, "a hand-written pads line parses: " + hand.error);
+    if (hand.ok && hand.ticks.size() == 5) {
+        const uint32_t expected[5] = {0, 3, 3, 0xA, 0xA};
+        for (size_t i = 0; i < 5; ++i) CHECK_MSG(hand.ticks[i].padMask == expected[i], "tick " + std::to_string(i));
+    }
+
+    // A pad segment shares a line with the others, in any order.
+    const InputRecording shared = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nticks 2\nt 1 pads 1 click 7,4611686018427387907\nend 2\n", "shared.replay");
+    CHECK_MSG(shared.ok && shared.ticks.size() == 2 && shared.ticks[1].padMask == 1u && shared.ticks[1].clicked.size() == 2,
+              "beside a click: " + shared.error);
+}
+
+static void testACorruptPadsSegmentIsRefusedWithItsLine() {
+    // Header, ticks, then the line under test: line 3.
+    const char* bad[] = {"pads zz", "pads 10", "pads 123456789", "pads 0x3", "pads -1", "pads", "pads 3,1", "pads ff"};
+    for (const char* segment : bad) {
+        const InputRecording refused = InputRecording::Parse(
+            std::string("SUPERSONICREPLAY 3\nticks 2\nt 0 ") + segment + "\nend 2\n", "x.replay");
+        CHECK_MSG(!refused.ok && refused.error.find("x.replay:3:") != std::string::npos,
+                  std::string("'") + segment + "' is not a mask of the pad slots, and the error says where: " + refused.error);
+    }
+
+    // The writer does not hide a tick built with a bit past the four slots: it writes it, and the reader refuses it.
+    InputRecording wide = emptyRun(2);
+    wide.ticks[1].padMask = 0x10;
+    const InputRecording refused = InputRecording::Parse(InputRecording::Write(wide), "wide.replay");
+    CHECK_MSG(!refused.ok && refused.error.find("wide.replay:") != std::string::npos,
+              "a mask past the slots does not survive a round trip as something else: " + refused.error);
+
+    // A file whose magic line predates the key cannot carry it.
+    for (const int version : {1, 2}) {
+        const InputRecording old = InputRecording::Parse(
+            "SUPERSONICREPLAY " + std::to_string(version) + "\nticks 2\nt 1 pads 1\nend 2\n", "old.replay");
+        CHECK_MSG(!old.ok && old.error.find("old.replay:3:") != std::string::npos &&
+                      old.error.find("version 3") != std::string::npos,
+                  "a pads segment in a version " + std::to_string(version) + " file is refused with its line: " + old.error);
+    }
+}
+
+static void testACaptureCarriesThePadsAndAReplayedTickReadsThemBack() {
+    Input::ClearBindings();
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+
+    RawInputState two;
+    two.pads[0].connected = true;
+    two.pads[2].connected = true;
+    Input::Update(two);
+    Input::BeginTickInput();
+    const Input::TickInput captured = Input::CaptureTickInput();
+    CHECK_EQ(captured.padMask, 0x5u);
+
+    InputRecording run = emptyRun(3);
+    run.ticks[1] = captured;
+    run.ticks[2].padMask = captured.padMask;   // still there on the next tick: a level, one line in the file
+    const InputRecording back = roundTrip(run);
+    CHECK_EQ(back.ticks.size(), size_t{3});
+    CHECK_EQ(occurrences(InputRecording::Write(run), "pads"), size_t{1});
+
+    // The machine that plays it back has no pad at all.
+    Input::Update(RawInputState{});
+    CHECK_EQ(Input::PadMask(), 0u);
+    if (back.ticks.size() == 3) {
+        Input::BeginReplayedTick(back.ticks[1]);
+        CHECK_EQ(Input::PadMask(), 0x5u);
+        CHECK(Input::PadConnected(0));
+        CHECK(!Input::PadConnected(1));
+        CHECK(Input::PadConnected(2));
+        CHECK(Input::IsGamepadConnected());
+        Input::EndReplayedTick();
+
+        // The tick after it: carried forward, the level is still there.
+        Input::BeginReplayedTick(back.ticks[2]);
+        CHECK_EQ(Input::PadMask(), 0x5u);
+        Input::EndReplayedTick();
+        Input::BeginReplayedTick(back.ticks[0]);
+        CHECK_EQ(Input::PadMask(), 0u);
+        CHECK(!Input::IsGamepadConnected());
+        Input::EndReplayedTick();
+    }
+    CHECK_MSG(sameTick(captured, back.ticks.size() == 3 ? back.ticks[1] : Input::TickInput{}), "the tick is the tick that was captured");
+}
+
 static void runTests() {
+    testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
+    testThePadMaskIsALevelAndComesBackExactly();
+    testACorruptPadsSegmentIsRefusedWithItsLine();
+    testACaptureCarriesThePadsAndAReplayedTickReadsThemBack();
     testARecordingSessionStepsAndStopsWhereTheAppDid();
     testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy();
     testAMidRunCheckpointIsComparedBeforeItsTick();
@@ -2545,5 +2694,5 @@ static void runTests() {
     testLoadingAFileThatIsNotThereSaysSo();
 }
 
-// The floor is the count (1469): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1469)
+// The floor is the count (1531; 1469 before S12): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_replay", 1531)

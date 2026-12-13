@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..c25d798 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -237,7 +237,7 @@ float processedPadAxis(const RawPadState& pad, int padAxis) {
+     const float x = pad.axes[xIndex];
+     const float y = pad.axes[xIndex + 1];
+     const float length = std::sqrt(x * x + y * y);
+-    if (!(length > settings.deadzone)) return 0.0f;
++    if (length < settings.deadzone) return 0.0f;
+     float scaled = (length - settings.deadzone) / (settings.saturation - settings.deadzone);
+     if (scaled > 1.0f) scaled = 1.0f;
+     scaled = curved(scaled, settings.exponent);

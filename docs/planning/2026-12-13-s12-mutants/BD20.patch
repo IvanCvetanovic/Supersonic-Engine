@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..81f737f 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -751,7 +751,7 @@ InputMap Input::CodeBoundMap() {
+             for (const CodeBound& bound : g_codeBound) {
+                 if (bound.forAxis == forAxis && bound.name == name) binding.sources.push_back(bound.source);
+             }
+-            if (!binding.sources.empty()) out.push_back(std::move(binding));
++            out.push_back(std::move(binding));
+         }
+     };
+     collect(false, g_actionNames, map.actions);

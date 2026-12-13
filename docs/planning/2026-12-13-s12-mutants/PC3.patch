@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..efbf7f1 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -891,7 +891,7 @@ InputMap playersControls(const InputMap& authored) {
+             if (binding == list.end()) continue;
+             for (const InputSource& source : from.sources) {
+                 const auto at = std::find(binding->sources.begin(), binding->sources.end(), source);
+-                if (at != binding->sources.end()) binding->sources.erase(at);
++                
+             }
+             if (binding->sources.empty() && !find(base, from.name)) list.erase(binding);
+         }

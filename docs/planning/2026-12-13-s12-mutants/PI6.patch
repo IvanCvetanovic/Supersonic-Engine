@@ -1,0 +1,13 @@
+diff --git a/src/core/PadSlots.cpp b/src/core/PadSlots.cpp
+index f68d560..89ea3be 100644
+--- a/src/core/PadSlots.cpp
++++ b/src/core/PadSlots.cpp
+@@ -22,8 +22,6 @@ void PadIdentities::Update(const char* const (&guids)[kMaxDevices], int (&identi
+         Entry& entry = m_entries[i];
+         if (guids[i] != nullptr && entry.present && entry.guid == guids[i]) {
+             kept[i] = true;
+-        } else {
+-            entry.present = false;
+         }
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..d482291 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -715,7 +715,7 @@ bool Input::ApplyMap(const InputMap& map) {
+     }
+     // What the code added stays the code's only where the new tables still hold it.
+     std::erase_if(g_codeBound, [](const CodeBound& bound) {
+-        const auto& table = bound.forAxis ? g_axes : g_actions;
++        const auto& table = bound.forAxis ? g_actions : g_axes;
+         const auto it = table.find(bound.name);
+         return it == table.end() || std::find(it->second.begin(), it->second.end(), bound.source) == it->second.end();
+     });

@@ -41,7 +41,7 @@ public:
         SupersonicScriptTime timeControl;   // 14.2
         SupersonicScriptRandom rng;   // 14.3
         SupersonicScriptCharacter character;   // 14.8
-        SupersonicScriptAudio audio;   // 14.9 (provisional)
+        SupersonicScriptAudio audio;   // 14.9
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity

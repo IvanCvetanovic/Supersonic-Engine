@@ -1,0 +1,13 @@
+diff --git a/src/core/Json.hpp b/src/core/Json.hpp
+index 682979b..72eb1ba 100644
+--- a/src/core/Json.hpp
++++ b/src/core/Json.hpp
+@@ -449,7 +449,7 @@ inline bool Parse(const std::string& text, Value& out, std::string& error) {
+ // format that is read from a file a person edits and has no meaning for the repeat: Parse's last-one-wins is what lets {"Version": 99,
+ // "Version": 1} read as version 1.
+ inline bool ParseStrict(const std::string& text, Value& out, std::string& error) {
+-    Parser parser(text, true);
++    Parser parser(text, false);
+     if (parser.Parse(out)) return true;
+     error = parser.Error();
+     return false;

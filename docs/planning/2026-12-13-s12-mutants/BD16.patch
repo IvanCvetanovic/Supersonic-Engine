@@ -1,0 +1,12 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..fb14b0d 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -320,7 +320,6 @@ void Input::ClearBindings() {
+     g_actionNames.clear();
+     g_axisNames.clear();
+     g_codeBound.clear();
+-    g_stickByCode[0] = g_stickByCode[1] = false;
+     g_listen = ListenState{};
+     g_actionCurrent.clear();
+     g_actionPrevious.clear();

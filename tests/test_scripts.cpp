@@ -222,7 +222,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 9);   // 14.9 (provisional): S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 10);   // 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -241,7 +241,7 @@ static void testApiVersionIsPinned() {
 
     // And the input and UI blocks, for the same reason and now for the same
     // history.
-    CHECK_EQ(sizeof(SupersonicScriptInput), 8 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicScriptInput), 11 * sizeof(void*));   // 8 through 14.9; 14.10 appended padConnected, rumble and vibrate
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
@@ -263,6 +263,8 @@ static void testApiVersionIsPinned() {
     CHECK_MSG(api.mouseDelta == nullptr && api.setCursorMode == nullptr &&
                   api.cursorMode == nullptr,
               "including the accessors a mouse-look script needs");
+    CHECK_MSG(api.padConnected == nullptr && api.rumble == nullptr && api.vibrate == nullptr,
+              "and the three pad calls 14.10 appended");
 
     // The cursor constants are part of the ABI, not decoration: a plugin passes
     // one of these integers across and the engine switches on it, so a renumber
@@ -1633,7 +1635,7 @@ static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyO
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
-// THE SAMPLE PLUGIN'S AUDIO SCRIPT (S11, ABI 14.9 provisional): AudioDemoScript plays a one-shot from where its entity stands on a timer (`interval` ticks, 90 by default), and from the AUDIO
+// THE SAMPLE PLUGIN'S AUDIO SCRIPT (S11, ABI 14.9): AudioDemoScript plays a one-shot from where its entity stands on a timer (`interval` ticks, 90 by default), and from the AUDIO
 // LEDGER'S answer alone decides what to do next: it counts the tick on which each sound is reported finished, and starts the next only once none is. The clip is made known to the ledger
 // (a length of 1600 frames at 48 kHz is two ticks of 1/60 s), so the run needs neither the file nor a device, and it is the same run on every machine.
 static float stateOf(entt::registry& registry, entt::entity entity, const char* name) {
@@ -1693,6 +1695,61 @@ static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnd
     CHECK_EQ(run(91, 0.0f, nullptr).started, 2.0f);
     // And an interval that is none (below 1) plays nothing at all, which a script that divided by it would not survive.
     CHECK_EQ(run(10, -1.0f, nullptr).started, 0.0f);
+}
+
+// The sample plugin's PadPresenceScript (S12, ABI 14.10): a plugin-built script reading padConnected through the real table, and shaking pad 0 on the Interact action, on the real
+// engine's input. The count and the mask are per-entity state, which is hashed.
+static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("PadPresenceScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with PadPresenceScript");
+        return;
+    }
+    Input::LoadDefaultBindings();          // Interact is the E key and the X button
+    Input::IgnoreLiveDevices(false);
+    Input::SetWindowFocused(true);
+    RawInputState idle;
+    idle.pads[0].connected = true;
+    idle.pads[0].canRumble = true;
+    idle.pads[2].connected = true;
+    Input::Update(RawInputState{});
+    Input::StopRumble(-1);
+    RumbleCommand sink[Pad::kMaxPads];
+    Input::AdvanceRumble(50000.0, sink);   // forget any earlier suite's commands
+    Input::Update(idle);
+    Input::BeginTickInput();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "PadPresenceScript";
+    script.isEnabled = true;
+
+    // A tick with nobody pressing anything: the pads are counted, and nothing shakes.
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_EQ(scriptStateOf(registry, entity, "padMask"), 5.0f);       // slots 0 and 2
+    CHECK_EQ(scriptStateOf(registry, entity, "pads"), 2.0f);
+    CHECK_EQ(Input::AdvanceRumble(50000.25, sink), 0u);
+
+    // Interact goes down in one frame and the next tick owns the edge: pad 0 is asked to shake, the script's defaults (0.8 heavy, 0.4 light).
+    RawInputState pressed = idle;
+    pressed.keys[Key::E] = true;
+    Input::Update(pressed);
+    Input::BeginTickInput();
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_EQ(Input::AdvanceRumble(50000.5, sink), 0b1u);
+    CHECK_EQ(sink[0].low, 0.8f);
+    CHECK_EQ(sink[0].high, 0.4f);
+
+    // The pads going away changes what the next tick counts.
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_EQ(scriptStateOf(registry, entity, "pads"), 0.0f);
+
+    Input::StopRumble(-1);
+    Input::AdvanceRumble(50001.0, sink);
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
@@ -1704,9 +1761,76 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
 static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
 static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {}
 static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
+static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {}
 #endif
 
+// ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
+
+namespace {
+struct PadProbe {
+    int connected[6]{-9, -9, -9, -9, -9, -9};   // slots 0 to 3, then -1 and 4
+    bool hadBlock{false};
+} g_padProbe;
+
+void padOutputProbe(SupersonicScriptContext* ctx) {
+    g_padProbe.hadBlock = ctx->input != nullptr && ctx->input->padConnected != nullptr && ctx->input->rumble != nullptr && ctx->input->vibrate != nullptr;
+    if (!g_padProbe.hadBlock) return;
+    const SupersonicScriptInput* in = ctx->input;
+    const int slots[6] = {0, 1, 2, 3, -1, 4};
+    for (int i = 0; i < 6; ++i) g_padProbe.connected[i] = in->padConnected(in->opaque, slots[i]);
+    in->rumble(in->opaque, 0, 0.7f, 0.3f, 2.0f);        // pad 0: heavy 0.7, light 0.3, two seconds
+    in->vibrate(in->opaque, 0.5f, 0.25f);               // half a second at a quarter strength
+}
+} // namespace
+
+// The three pad calls as the ENGINE'S table delivers them (S12, ABI 14.10), by a script registered in this suite and not by the sample plugin: padConnected answers per slot and nothing for a
+// slot that is not one, rumble reaches the pad it names with its heavy and light strengths the right way round, and vibrate hands the phone its SECONDS first and its STRENGTH second.
+static void testTheEnginesPadCallsReachTheInputWithTheirArgumentsInOrder() {
+    ScriptRegistry::Get().Register("PadOutputProbe", &padOutputProbe, ScriptRegistry::Origin::Plugin);
+    Input::LoadDefaultBindings();
+    Input::IgnoreLiveDevices(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::StopRumble(-1);
+    RumbleCommand sink[Pad::kMaxPads];
+    Input::AdvanceRumble(60000.0, sink);
+    float seconds = 0.0f, strength = 0.0f;
+    while (Input::TakeVibrate(seconds, strength)) {}
+    RawInputState raw;
+    raw.pads[0].connected = true;
+    raw.pads[0].canRumble = true;
+    raw.pads[2].connected = true;
+    Input::Update(raw);
+    Input::BeginTickInput();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "PadOutputProbe";
+    script.isEnabled = true;
+    g_padProbe = PadProbe{};
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+
+    CHECK_MSG(g_padProbe.hadBlock, "the context carries the three pad calls");
+    CHECK_MSG(g_padProbe.connected[0] == 1 && g_padProbe.connected[1] == 0 && g_padProbe.connected[2] == 1 && g_padProbe.connected[3] == 0, "padConnected answers per slot");
+    CHECK_MSG(g_padProbe.connected[4] == 0 && g_padProbe.connected[5] == 0, "and says no to a slot that is not one");
+
+    CHECK_EQ(Input::AdvanceRumble(60000.5, sink), 0b1u);
+    CHECK_EQ(sink[0].low, 0.7f);
+    CHECK_EQ(sink[0].high, 0.3f);
+    CHECK_MSG(Input::TakeVibrate(seconds, strength), "vibrate reached the phone's motor");
+    CHECK_EQ(seconds, 0.5f);
+    CHECK_EQ(strength, 0.25f);
+    CHECK_MSG(!Input::TakeVibrate(seconds, strength), "once");
+
+    Input::StopRumble(-1);
+    Input::AdvanceRumble(60001.0, sink);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 static void runTests() {
+    testTheEnginesPadCallsReachTheInputWithTheirArgumentsInOrder();
     testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst();
     testAScriptMovesItsOwnEntityThroughTheCharacterBlock();
     testTheCharacterBlocksOtherCallsAndTheirRefusals();
@@ -1716,6 +1840,7 @@ static void runTests() {
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
     testTheDefaultCutOfAReleasedJumpIsHalf();
     testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded();
+    testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1735,12 +1860,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (262 checks, measured 13 December 2026, after S11's audio block; this comment said 239); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 205 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (259 checks, S12 included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 216 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 257)
+TEST_MAIN("test_scripts", 259)
 #else
-TEST_MAIN("test_scripts", 200)
+TEST_MAIN("test_scripts", 216)
 #endif

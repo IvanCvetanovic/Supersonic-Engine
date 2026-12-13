@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..c8e140b 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -642,7 +642,7 @@ bool Input::PollListened(InputSource& out) {
+     for (int slot = 0; slot < Pad::kMaxPads && !have; ++slot) {
+         for (int axis = 0; axis < Pad::AxisCount && !have; ++axis) {
+             if (now.padAxes[slot][axis] && !g_listen.held.padAxes[slot][axis]) {
+-                found = makeSource(InputSource::Kind::PadAxis, axis, -1, pad, now.axisSign[slot][axis] * kListenThreshold);
++                found = makeSource(InputSource::Kind::PadAxis, axis, -1, pad, kListenThreshold);
+                 have = true;
+             }
+         }

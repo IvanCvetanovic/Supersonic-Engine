@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..a9242ce 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -583,7 +583,7 @@ bool sharesAnInput(const Atoms& wanted, const InputSource& source) {
+     const Atoms mine = atomsOf(source);
+     for (int i = 0; i < wanted.count; ++i) {
+         for (int j = 0; j < mine.count; ++j) {
+-            if (wanted.items[i].type == mine.items[j].type && wanted.items[i].id == mine.items[j].id &&
++            if (wanted.items[i].id == mine.items[j].id &&
+                 samePadOrAny(wanted.items[i].pad, mine.items[j].pad)) {
+                 return true;
+             }

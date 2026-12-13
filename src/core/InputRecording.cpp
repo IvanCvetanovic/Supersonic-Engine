@@ -31,8 +31,10 @@ constexpr const char* kMagic = "SUPERSONICREPLAY";
 // THE WRITER EMITS THE LOWEST VERSION THAT CAN EXPRESS WHAT IT IS WRITING. A recording
 // with nothing in it that needs 3 is version 2, byte for byte as it always was, so a
 // session recorded against a registry with no ids neither changes its file nor loses its
-// older readers. What needs 3 today: a click key that is an id, and a `seed` line (the run
-// seed a game claimed, RandomService::ClaimRunSeed). Every later key a version 3 grammar gains
+// older readers. What needs 3 today: a click key that is an id, a `seed` line (the run
+// seed a game claimed, RandomService::ClaimRunSeed), and a `pads` segment (S12: which pad slots
+// were connected, written only by a run in which one was, so a recording made with no pad is
+// the file it always was). Every later key a version 3 grammar gains
 // joins this list, and the number is the newest the reader knows. Anything newer than that is
 // refused. A `seed` line in a version 1 or 2 file is refused too, with its line number: the
 // file claims a grammar that has no such line, and reading it would let a hand-edited file
@@ -56,6 +58,7 @@ int versionNeededBy(const InputRecording& recording) {
         for (const uint64_t key : tick.clicked) {
             if (!isIndexKey(key)) needed = std::max(needed, 3);
         }
+        if (tick.padMask != 0) needed = std::max(needed, 3);
     }
     return needed;
 }
@@ -319,6 +322,7 @@ std::string InputRecording::Write(const InputRecording& recording) {
     uint32_t previousPointerX = 0;
     uint32_t previousPointerY = 0;
     std::string previousViewport = "-";
+    uint32_t previousPads = 0;
     bool first = true;
 
     for (size_t i = 0; i < recording.ticks.size(); ++i) {
@@ -460,6 +464,14 @@ std::string InputRecording::Write(const InputRecording& recording) {
             previousViewport = viewport;
         }
 
+        // WHICH PADS WERE THERE (S12), a level like `down`: absent means unchanged and both sides start at none,
+        // so a run with no pad writes nothing and is a version 2 file. A hex mask, bit i for slot i; a tick built
+        // with bits past the four slots writes them in full so that reading it back refuses it, with its line.
+        if (tick.padMask != previousPads) {
+            line << " pads " << hex(tick.padMask, tick.padMask <= 0xFu ? 1 : 8);
+            previousPads = tick.padMask;
+        }
+
         first = false;
 
         // A tick that changed nothing and did nothing writes no line at all,
@@ -517,6 +529,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     glm::vec2 currentViewportMin{0.0f};
     glm::vec2 currentViewportSize{0.0f};
     bool currentPointerOverGame = false;
+    uint32_t currentPads = 0;
 
     struct PendingTick {
         uint64_t index{0};
@@ -533,6 +546,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         glm::vec2 viewportMin{0.0f};
         glm::vec2 viewportSize{0.0f};
         bool pointerOverGame{false};
+        uint32_t pads{0};
     };
     std::vector<PendingTick> pending;
     uint64_t previousTickIndex = 0;
@@ -741,6 +755,20 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                     if (!parseContacts(value, entry.contacts)) {
                         return fail(lineNumber, "'" + value + "' is not a list of contacts");
                     }
+                } else if (segment == "pads") {
+                    // The pad slots that were connected: gated on the version the FILE declared, like `seed`, because
+                    // a file whose magic line says it predates the key cannot carry it. Strict hex, and no bit past
+                    // the four slots.
+                    if (fileVersion < 3) {
+                        return fail(lineNumber, "a 'pads' segment belongs to version 3 and this file says version " +
+                                                    std::to_string(fileVersion));
+                    }
+                    uint64_t mask = 0;
+                    if (!parseHex(value, 8, mask) || mask >= (uint64_t{1} << Pad::kMaxPads)) {
+                        return fail(lineNumber, "'" + value + "' is not a mask of the " + std::to_string(Pad::kMaxPads) +
+                                                    " pad slots");
+                    }
+                    currentPads = static_cast<uint32_t>(mask);
                 } else {
                     return fail(lineNumber, "'" + segment + "' is not something a tick carries");
                 }
@@ -753,6 +781,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             entry.viewportMin = currentViewportMin;
             entry.viewportSize = currentViewportSize;
             entry.pointerOverGame = currentPointerOverGame;
+            entry.pads = currentPads;
             pending.push_back(std::move(entry));
             continue;
         }
@@ -884,6 +913,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     glm::vec2 viewportMin{0.0f};
     glm::vec2 viewportSize{0.0f};
     bool pointerOverGame = false;
+    uint32_t pads = 0;
     size_t next = 0;
 
     for (uint64_t index = 0; index < declaredTicks; ++index) {
@@ -897,6 +927,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             viewportMin = line->viewportMin;
             viewportSize = line->viewportSize;
             pointerOverGame = line->pointerOverGame;
+            pads = line->pads;
             ++next;
         }
 
@@ -911,6 +942,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         tick.viewportMin = viewportMin;
         tick.viewportSize = viewportSize;
         tick.pointerOverGame = pointerOverGame;
+        tick.padMask = pads;
 
         tick.axes.reserve(axes.size());
         for (size_t axisIdx = 0; axisIdx < axisNames.size(); ++axisIdx) {

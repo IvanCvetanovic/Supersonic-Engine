@@ -1,0 +1,13 @@
+diff --git a/src/core/InputNames.cpp b/src/core/InputNames.cpp
+index 876412f..dfe8ec7 100644
+--- a/src/core/InputNames.cpp
++++ b/src/core/InputNames.cpp
+@@ -58,7 +58,7 @@ constexpr Entry kPadButtons[] = {
+     {Pad::A, "A"}, {Pad::B, "B"}, {Pad::X, "X"}, {Pad::Y, "Y"},
+     {Pad::LeftBumper, "LeftBumper"}, {Pad::RightBumper, "RightBumper"},
+     {Pad::Back, "Back"}, {Pad::Start, "Start"}, {Pad::Guide, "Guide"},
+-    {Pad::LeftThumb, "LeftThumb"}, {Pad::RightThumb, "RightThumb"},
++    {Pad::LeftThumb, "LeftThumb"}, {Pad::RightThumb, "LeftThumb"},
+     {Pad::DpadUp, "DpadUp"}, {Pad::DpadRight, "DpadRight"}, {Pad::DpadDown, "DpadDown"}, {Pad::DpadLeft, "DpadLeft"},
+ };
+ 

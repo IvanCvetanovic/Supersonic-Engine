@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index f172fd7..0c0a9a7 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -514,7 +514,7 @@ void adoptBindings(const std::vector<InputBinding>& from, bool forAxis, std::uno
+         SourceList& list = listFor(table, names, binding.name);
+         for (InputSource source : binding.sources) {
+             // The threshold of an action's pad axis reads as BindActionPadAxis reads it: nothing, 0 and NaN are 0.5.
+-            if (!forAxis && source.kind == InputSource::Kind::PadAxis) source.value = sanitisedThreshold(source.value);
++            
+             if (!sourceIsBindable(source, forAxis)) continue;
+             list.push_back(source);
+         }

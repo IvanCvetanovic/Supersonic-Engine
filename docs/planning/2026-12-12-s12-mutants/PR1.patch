@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 1570ec3..c23f29d 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -17,7 +17,7 @@ void PadRumble::Request(int slot, float low, float high, float seconds) {
+     if (seconds <= 0.0f) return;
+ 
+     low = std::clamp(low, 0.0f, 1.0f);
+-    high = std::clamp(high, 0.0f, 1.0f);
++    high = std::clamp(high, 0.0f, 2.0f);
+     if (low == 0.0f && high == 0.0f) {
+         // No strength is no request: it takes the earlier one away, which is what a game that says "rumble 0" means.
+         Stop(slot);

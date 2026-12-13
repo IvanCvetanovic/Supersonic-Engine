@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..16d99f3 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -656,7 +656,7 @@ std::vector<std::string> ConflictIndex::Of(const InputSource& source, const std:
+     std::vector<std::string> out;
+     for (const std::uint32_t order : orders) {
+         const std::string& name = m_names[order];
+-        if (name == exceptName || std::find(out.begin(), out.end(), name) != out.end()) continue;
++        if (std::find(out.begin(), out.end(), name) != out.end()) continue;
+         out.push_back(name);
+     }
+     return out;

@@ -1,0 +1,13 @@
+diff --git a/src/core/PadRumble.cpp b/src/core/PadRumble.cpp
+index 78afb07..7dbcf39 100644
+--- a/src/core/PadRumble.cpp
++++ b/src/core/PadRumble.cpp
+@@ -77,7 +77,7 @@ uint32_t PadRumble::Advance(double now, bool focused, uint32_t allowedMask, Rumb
+             entry.active = false;
+             entry.started = false;
+             entry.sent = RumbleCommand{};
+-            entry.refusals = 0;   // (`before` needs no reset: it is written whenever a command is reported, and only a reported command can be refused)
++            /* refusals kept */   // (`before` needs no reset: it is written whenever a command is reported, and only a reported command can be refused)
+             continue;
+         }
+ 
