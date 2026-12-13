@@ -2300,6 +2300,34 @@ static void testAReplayedValueNamesOnlyWhatItNames() {
               "an entity that is a toggle and a slider takes each entry for its own component");
 }
 
+// Found by the stage-3 mutation pass: a disabled widget is still a widget, and the tick is handed its value (a script may have written it, a game sets what a player
+// cannot), and a toggle's recorded level is "checked" when it is anything but zero.
+static void testADisabledWidgetStillHasItsValueHandedToTheTick() {
+    entt::registry registry;
+    const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, true);
+    const auto slider = addSlider(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), 0.75f);
+    registry.get<UIToggleComponent>(toggle).enabled = false;
+    registry.get<UISliderComponent>(slider).enabled = false;
+    const std::vector<Input::UiValue> values = UIInput::ValuesThisTick(registry);
+    CHECK_MSG(values.size() == 2, "a disabled toggle and a disabled slider are both handed to the tick");
+    if (values.size() == 2) {
+        CHECK_MSG(!values[0].slider && values[0].bits == 1u, "the toggle with its level");
+        CHECK_MSG(values[1].slider && values[1].bits == floatBits(0.75f), "the slider with its value");
+    }
+}
+
+static void testAReplayedToggleLevelIsCheckedWhenItIsAnythingButZero() {
+    entt::registry registry;
+    const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, false);
+    Input::UiValue value = toggleValue(indexKey(toggle), true, false);
+    value.bits = 2u;
+    UIInput::BeginReplayedTickValues(registry, {value});
+    CHECK_MSG(registry.get<UIToggleComponent>(toggle).checked, "a level of 2 is a checked toggle: the reader refuses it in a file, but the list is the list");
+    value.bits = 0u;
+    UIInput::BeginReplayedTickValues(registry, {value});
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).checked, "and 0 is not");
+}
+
 static void testAChangedValueEmitsOneEventNamingTheWidgetAndItsNewValue() {
     entt::registry registry;
     const auto toggle = addToggle(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f), 0, true);
@@ -2470,9 +2498,11 @@ static void runTests() {
     testAValueMovedByTheFrameIsTheTicksOnlyAfterATickTookIt();
     testAReplayedTickInstallsTheFilesLevelsAndEdgesAndNoOthers();
     testAReplayedValueNamesOnlyWhatItNames();
+    testADisabledWidgetStillHasItsValueHandedToTheTick();
+    testAReplayedToggleLevelIsCheckedWhenItIsAnythingButZero();
     testAChangedValueEmitsOneEventNamingTheWidgetAndItsNewValue();
     testAReplayedChangeEmitsTheEventTheRecordingDid();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 416)
+TEST_MAIN("test_uiinput", 421)

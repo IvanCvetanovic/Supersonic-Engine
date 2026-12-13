@@ -7931,8 +7931,45 @@ void testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuar
     CHECK_MSG(emits == 1, "from one place");
 }
 
+// S14, stage 4: the two places nothing but the real app and the real editor can run. SupersonicApp assigns the game's-input hold from the navigation state EVERY frame, before
+// the devices are polled (Input::Update reads it, so an assignment after the poll would hold a frame late and one that only raised a flag would never be lowered), and
+// the editor publishes the navigation's input once per game-view pass, immediately before the UI pass that consumes it: always in a packaged game, and in the editor only
+// while a game is playing in a viewport that has the keyboard. Spelling and order, never meaning: test_uinav and test_input hold what each DECIDES.
+void testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass() {
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    const std::string editor = withoutComments(readFile("src/editor/EditorLayer.cpp"));
+    CHECK_MSG(!editor.empty(), "src/editor/EditorLayer.cpp is read");
+    if (source.empty() || editor.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    const size_t hold = run.find(squeezed("Input::SetNavigationCaptureActive(UIInput::NavigationCapturesGameInput(m_registry));"));
+    const size_t text = run.find(squeezed("Input::SetTextCaptureActive(UIInput::AnyTextFieldFocused(m_registry));"));
+    const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
+    CHECK_MSG(hold != std::string::npos && text != std::string::npos && poll != std::string::npos, "the two assignments and the poll are all in Run");
+    CHECK_MSG(text < hold && hold < poll, "the hold is assigned beside the text capture and before the devices are polled");
+    size_t holds = 0;
+    for (size_t at = run.find("Input::SetNavigationCaptureActive("); at != std::string::npos; at = run.find("Input::SetNavigationCaptureActive(", at + 1)) ++holds;
+    CHECK_MSG(holds == 1, "once per frame, from one place, and an assignment (nothing else lowers it)");
+
+    // The editor: the packaged-game pass publishes unconditionally, the editor's pass only while a game is playing with the keyboard in the viewport, each directly before its Render.
+    const size_t game = editor.find(squeezed("UIInput::PublishNavigationInput(registry, true);"));
+    const size_t gameRender = editor.find(squeezed("UISystem::Render(registry, gameRect, uiPointer(true), uiKeyboard(true), uiViewProj);"));
+    CHECK_MSG(game != std::string::npos && gameRender != std::string::npos && game < gameRender, "a packaged game publishes the navigation's input before its UI pass");
+    const std::string between = game < gameRender ? editor.substr(game, gameRender - game) : std::string();
+    CHECK_MSG(between == squeezed("UIInput::PublishNavigationInput(registry, true);") + " ", "and nothing stands between the publication and the pass that consumes it");
+    const size_t viewport = editor.find(squeezed("UIInput::PublishNavigationInput(registry, m_viewportFocused && m_playMode && !m_playMode->IsEditing());"));
+    const size_t viewportRender = editor.find(squeezed("UISystem::Render(registry, gameRect, uiPointer(uiOwnsPointer),"));
+    CHECK_MSG(viewport != std::string::npos && viewportRender != std::string::npos && viewport < viewportRender,
+              "the editor publishes only while the viewport has the keyboard and a game is playing, before its UI pass");
+    size_t publications = 0;
+    for (size_t at = editor.find("UIInput::PublishNavigationInput("); at != std::string::npos; at = editor.find("UIInput::PublishNavigationInput(", at + 1)) ++publications;
+    CHECK_MSG(publications == 2, "and from those two places only");
+}
+
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 241;
+    constexpr int kSourceTextChecks = 251;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -8046,6 +8083,7 @@ static void runTests() {
     testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt();
     testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
     testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
+    testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
@@ -8056,4 +8094,7 @@ static void runTests() {
 // With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
 // S14's source-text case (the pre-tick ownership pass and the editor's guard): ten checks, so 1880 with no plugin beside the binary and 1894 where there is one.
 // S14's stage 3 (UI_VALUE_CHANGED from the tick: one driver case, eighteen checks, and the emission's place in the source text, three): 1901 with no plugin beside the binary and 1915 where there is one.
-TEST_MAIN("test_simdriver", 1921)
+// S14's stage 4 (a scene load forgets the navigation focus: one driver case of six checks, and the ApplyPendingSceneLoad marker's new statement): 1907 with no plugin beside the binary and 1921 where there is one (the stage's
+// commit wrote 1921, the count WITH the plugin, as the floor: a tree built without the plugin would have failed it; measured at its review, by copying the binary to a folder of its own).
+// And its source-text case of the app's hold and the editor's publication (ten checks): 1917 with no plugin beside the binary, 1931 where there is one, and the floor is the first.
+TEST_MAIN("test_simdriver", 1917)
