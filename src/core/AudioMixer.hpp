@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <vector>
 
@@ -137,6 +138,58 @@ public:
     // The gain a group has been set to (its target, not the point a ramp has reached); 1.0 for a slot not set, 0 for one outside the table.
     float GroupGain(uint8_t group) const;
 
+    // ---- TRANSPORT (S11) -----------------------------------------------------------------------------------------
+    //
+    // What a caller can do to a voice after it has started, with the S10 rule intact: nothing steps. All of it is under the one
+    // mutex, indexed by the OUTPUT frame and never by the block, so the same frames come out whether a backend asks for them in
+    // one call or in seven odd ones. A virtual voice (gain exactly zero) honours every call here exactly as an audible one does.
+    //  - Pause and Resume go through the same 128-frame ramp as a parameter: the voice keeps rendering, fading to silence, and
+    //    when the ramp has reached zero the voice is FROZEN: its cursor, its delay, its fades and its events stop, and a loop does
+    //    not wrap. Resume ramps back in from the frame where it stopped. A voice nobody has heard (never mixed) pauses at once.
+    //    A paused voice is still a voice: it is playing, holds its slot of the voice cap and is not reaped. A call that repeats
+    //    the state a voice is in or is going to (a Pause of a voice that is pausing) changes nothing, so a caller may make it every
+    //    frame: a restarted ramp would never land.
+    //  - SeekSeconds jumps the cursor to the given time in the CLIP (not the output): a hard cut, so a caller that wants it
+    //    inaudible pauses, seeks and resumes. Negative is 0, a time at or past the end is the end (a one-shot is then finished
+    //    at once, with its Finished event; a loop wraps at its next frame), a NaN is ignored (false). False too for a voice that
+    //    is not there or has finished.
+    //  - SetLoop changes the loop flag of a live voice without moving its cursor; turning it off ends the voice at the end of the
+    //    clip (and not at the loop's end, so the tail after a loop point is played out).
+    //  - SetLoopPointsSeconds sets the part of the clip a loop repeats: [start, end) in seconds of the clip. (0, 0) or an end at or
+    //    past the clip's, or an end not after the start, is the whole clip. A NaN changes nothing. The cursor is left where it is: a
+    //    voice before `start` plays up to `end` once (the intro) and then wraps from `end` to `start`, keeping the fraction of a frame
+    //    it overshot by, so a long loop does not drift. (Interpolation reads the clip's next frame, as everywhere: a loop that ends
+    //    inside the clip blends one frame of what comes after `end` at a fractional step.)
+    //  - FadeTo moves the voice's volume to `volume` (clamped to [0, 1]) in exactly round(seconds * rate) output frames, from where
+    //    it is now: it is at the target on the frame that is that many frames in, and FadeDone is sent as the last of them is
+    //    rendered. A fade replaces the 128-frame ramp of SetParameters while it runs, and SetParameters that asks for a DIFFERENT
+    //    volume cancels it (from the volume the fade had reached); one that asks for the volume the fade is going to changes
+    //    nothing of it. A NaN or non-positive time snaps (the volume is the target on the next frame, and FadeDone is sent at once).
+    //    A fade that is already heading to the same volume by the same shape is left running (a repeated call is not a restart); a
+    //    FadeTo of a voice that was stopping cancels the stop.
+    //  - StopWithFade is a FadeTo(0) after which the voice is finished: FadeDone and then Finished in the block that renders its
+    //    last frame. With no time it finishes at once. A voice that is already stopping keeps its first time, and a PAUSED voice does not
+    //    fade (nothing of it moves): its stop waits for the resume.
+    //  - Position and duration are in seconds of the CLIP (the position is the mixed position: the device's latency is not in
+    //    it); -1 for a voice that is not there.
+    //  - SetGroupPaused pauses every voice of a group through its own ramp of `fadeSeconds` (a NaN is 0.02), and SetGroupGain's
+    //    second form fades a group's gain over a time instead of 128 frames. Master's pause pauses everything.
+    //  - Events (see AudioEventKind) wait in a queue of 256; TakeEvents moves them out, oldest first. A full queue drops its oldest and counts.
+    void Pause(VoiceId voice);
+    void Resume(VoiceId voice);
+    bool IsPaused(VoiceId voice) const;
+    bool SeekSeconds(VoiceId voice, double seconds);
+    void SetLoop(VoiceId voice, bool loop);
+    void SetLoopPointsSeconds(VoiceId voice, double startSeconds, double endSeconds);
+    void FadeTo(VoiceId voice, float volume, float seconds, FadeShape shape = FadeShape::Linear);
+    void StopWithFade(VoiceId voice, float seconds);
+    double PositionSecondsOf(VoiceId voice) const;
+    double DurationSecondsOf(VoiceId voice) const;
+    void SetGroupPaused(uint8_t group, bool paused, float fadeSeconds = 0.02f);
+    bool IsGroupPaused(uint8_t group) const;
+    void SetGroupGain(uint8_t group, float gain, float seconds);
+    size_t TakeEvents(std::vector<AudioEvent>& out);
+
     // Writes `frames` interleaved output frames, overwriting whatever was in
     // the buffer. Called from the audio thread; every other method may be
     // called from the game thread at the same time.
@@ -150,30 +203,50 @@ public:
     void MixInt16(int16_t* out, size_t frames);
 
 private:
-    // A value that moves in a straight line to a target over kRampFrames frames. `pos` counts the frames of
-    // the ramp that have been rendered; kRampFrames is settled, and then the value is `to` exactly.
+    // A value that moves in a straight line to a target over `length` frames (kRampFrames unless a caller asked for a time).
+    // `pos` counts the frames of the ramp that have been rendered; `length` is settled, and then the value is `to` exactly.
+    // A length of 0 is a step (a pause that was asked to happen at once).
     struct Ramp {
         float from{0.0f};
         float to{0.0f};
         uint32_t pos{kRampFrames};
+        uint32_t length{kRampFrames};
+        float inverse{1.0f / static_cast<float>(kRampFrames)};
 
-        bool settled() const { return pos >= kRampFrames; }
-        // The value at frame `p` of the ramp. p / 128 is exact in a float, so no block size enters it.
+        bool settled() const { return pos >= length; }
+        // The value at frame `p` of the ramp. For the default length p / 128 is exact in a float, so no block size enters it.
         float at(uint32_t p) const {
-            return p >= kRampFrames ? to : from + (to - from) * (static_cast<float>(p) * (1.0f / static_cast<float>(kRampFrames)));
+            return p >= length ? to : from + (to - from) * (static_cast<float>(p) * inverse);
         }
         float now() const { return at(pos); }
-        void setNow(float value) { from = value; to = value; pos = kRampFrames; }
-        void retarget(float value) {
+        void setNow(float value) { from = value; to = value; pos = length; }
+        void retarget(float value, uint32_t frames = kRampFrames) {
             if (settled() && to == value) return;   // already there: nothing to move, and nothing pending
             from = now();
             to = value;
             pos = 0;
+            length = frames;
+            inverse = frames ? 1.0f / static_cast<float>(frames) : 0.0f;
         }
         void advance(size_t frames) {
-            const size_t left = kRampFrames - (pos < kRampFrames ? pos : kRampFrames);
+            const size_t left = length - (pos < length ? pos : length);
             pos += static_cast<uint32_t>(frames < left ? frames : left);
         }
+    };
+
+    // A fade of a voice's volume that is counted in OUTPUT frames and computed in double, so that it lands on its target on the
+    // frame it was asked for (FadeTo, StopWithFade and the fade-in of AudioPlayParams). While it is active it replaces the volume
+    // ramp: the volume is read from here.
+    struct Fade {
+        bool active{false};
+        bool stopAtEnd{false};
+        FadeShape shape{FadeShape::Linear};
+        float from{0.0f};
+        float to{0.0f};
+        uint64_t length{0};
+        uint64_t pos{0};
+
+        float valueAt(uint64_t p) const;
     };
 
     struct Voice {
@@ -208,6 +281,15 @@ private:
         // A one-shot that was taken from: fading out under its replacement, gone when the fade is over, and not there
         // for any call in the meantime.
         bool dying{false};
+
+        // THE TRANSPORT (S11). `pause` is 1 for a voice that plays and ramps to 0 for one that is paused; once settled at 0 the
+        // voice is frozen (nothing of it advances). `delayLeft` is the output frames still to wait before it is heard, and
+        // nothing advances during them. The loop is [loopStart, loopEnd) in source frames: the whole clip unless set.
+        Ramp pause;
+        uint64_t delayLeft{0};
+        double loopStart{0.0};
+        double loopEnd{0.0};
+        Fade fade;
     };
 
     // Reads one channel of one source frame as a normalised float, whatever the
@@ -225,6 +307,9 @@ private:
 
     // The gain a group slot contributes `p` frames into the block being rendered, times Master's.
     float chainAt(uint8_t group, uint32_t p) const;
+    // The same for the group's pause ramp (Master's too), and whether it is frozen by then: settled at zero.
+    float pauseChainAt(uint8_t group, uint32_t p) const;
+    bool groupFrozenAt(uint8_t group, uint32_t p) const;
 
     void mixVoice(Voice& voice, float* out, size_t frames);
 
@@ -248,6 +333,13 @@ private:
     void rebalance();
     void sweepDying();
 
+    // --- the transport; called with the mutex held ---
+    void pushEvent(const Voice& voice, AudioEventKind kind);
+    // Ends a voice: marks it finished and sends Finished, once. Not for a voice the cap took from (it says nothing).
+    void finishVoice(Voice& voice);
+    // The volume a voice has now, whether a fade or a ramp is moving it.
+    float currentVolume(const Voice& voice) const;
+
     uint32_t m_outputSampleRate;
     uint16_t m_outputChannels;
 
@@ -256,6 +348,7 @@ private:
     VoiceId m_nextId{1};
 
     Ramp m_groups[AudioGroups::kSlots];   // all 1.0, settled
+    Ramp m_groupPause[AudioGroups::kSlots];   // all 1.0 (playing), settled; 0 is paused
     uint64_t m_framesRendered{0};
 
     uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};
@@ -264,6 +357,8 @@ private:
     uint64_t m_refusedCount{0};
     uint64_t m_virtualisedCount{0};
     std::vector<VoiceId> m_stolenIds;
+    std::deque<AudioEvent> m_events;
+    uint64_t m_eventsDropped{0};
 
     std::vector<float> m_scratch;
 };

@@ -34,6 +34,35 @@ struct AudioPlayParams {
     // What the voice is worth when the audible cap is full: higher keeps its place against lower (128 is a sound
     // effect, 192 a loop, 255 the one that must never be taken). Ties go to the louder voice, then to the newcomer.
     uint8_t priority{128};
+
+    // TRANSPORT (S11). All three default to nothing, so a caller that never sets them gets exactly what it always got.
+    //  - startDelaySeconds: the voice is silent for this long and starts on exactly that OUTPUT frame (the delay is
+    //    round(seconds * the mixer's rate) frames, however the backend splits its blocks). A NaN or negative delay is none.
+    //  - startOffsetSeconds: the clip is entered this far in (clamped to [0, the clip's length]); an offset at or past
+    //    the end of a one-shot is a voice that finishes at its first rendered frame.
+    //  - fadeInSeconds: a linear fade from silence to `volume`, counted from the first frame that is heard (after the
+    //    delay), reported by an AudioEventKind::FadeDone when it is over. A NaN or non-positive time is no fade.
+    float startDelaySeconds{0.0f};
+    float startOffsetSeconds{0.0f};
+    float fadeInSeconds{0.0f};
+};
+
+// The shape of a fade (AudioMixer::FadeTo, StopWithFade). Linear is a straight line in amplitude. EqualPower keeps the
+// POWER of the fade a straight line: a fade up follows the square root of the fade's progress and a fade down the
+// square root of what is left of it, so two sounds crossfading with one up and one down keep a steady loudness.
+enum class FadeShape : uint8_t { Linear, EqualPower };
+
+// What the mixer tells the game thread about a voice, from the audio thread (S11). Presentation, never simulation: a
+// device pulls blocks when it likes, so WHEN an event is available depends on the machine. The simulation's own
+// answers come from the AudioLedger.
+//  - Finished: a one-shot rendered its last frame, a seek took it past the end, or a StopWithFade ran out. Never sent for
+//    a voice that was Removed (the caller's own stop) or that the voice cap took the place of.
+//  - Looped: a loop wrapped, once per wrap (a loop that is one frame long makes a great many: the queue is bounded).
+//  - FadeDone: a fade (a fade-in, FadeTo, StopWithFade) reached its target. A StopWithFade sends it, then Finished.
+enum class AudioEventKind : uint8_t { Finished, Looped, FadeDone };
+struct AudioEvent {
+    uint32_t voice{0xFFFFFFFFu};
+    AudioEventKind kind{AudioEventKind::Finished};
 };
 
 // Why a Play answered what it did. kInvalidVoice alone cannot say: a file that does not exist and a full voice cap
@@ -57,12 +86,14 @@ struct AudioStats {
     uint64_t stolen{0};         // one-shots a louder or higher-priority newcomer took the slot of (removed)
     uint64_t refused{0};        // Plays that came back kInvalidVoice with AudioPlayStatus::Refused
     uint64_t virtualised{0};    // loops the cap silenced (a newcomer that lost, or a voice that was taken from)
+    uint64_t eventsDropped{0};  // events the bounded queue (AudioVoiceLimits::kEventQueue) lost because nobody drained it
 };
 
 namespace AudioVoiceLimits {
 constexpr uint32_t kDefaultAudible = 64;   // AudioEngine::SetMaxVoices' default
 constexpr uint32_t kMaxAudible = 256;      // and its largest
 constexpr uint32_t kCeiling = 256;         // voices of every kind, silent ones included; a newcomer past it is refused
+constexpr uint32_t kEventQueue = 256;      // AudioEvents waiting for PollEvents; past it the OLDEST is dropped and counted
 } // namespace AudioVoiceLimits
 
 } // namespace Supersonic

@@ -19,12 +19,38 @@ size_t frameCount(const AudioClip& clip) {
 float leftSideOf(float pan) { return std::sqrt(0.5f * (1.0f - pan)); }
 float rightSideOf(float pan) { return std::sqrt(0.5f * (1.0f + pan)); }
 
+// A time in seconds as a count of OUTPUT frames: round(seconds * rate). A NaN, a negative and a zero are no frames. A
+// year of audio is the most it will hold, which keeps the arithmetic below it far from overflow.
+uint64_t outputFramesOf(double seconds, uint32_t rate) {
+    if (!(seconds > 0.0)) return 0;
+    const double frames = std::round(seconds * static_cast<double>(rate));
+    return frames > 1.5e12 ? static_cast<uint64_t>(1.5e12) : static_cast<uint64_t>(frames);
+}
+
+// The same for a group's ramp (a uint32 of frames, about six hours at 48 kHz at most).
+uint32_t rampFramesOf(double seconds, uint32_t rate) {
+    return static_cast<uint32_t>(std::min<uint64_t>(outputFramesOf(seconds, rate), uint64_t{1} << 30));
+}
+
 } // namespace
+
+float AudioMixer::Fade::valueAt(uint64_t p) const {
+    if (p >= length) return to;
+    const double t = static_cast<double>(p) / static_cast<double>(length);
+    if (shape == FadeShape::EqualPower) {
+        // The square root keeps the POWER of a crossfade's two halves constant: up is from + (to - from) * sqrt(t), and down
+        // is its mirror, so that the pair sums to one in power.
+        if (to >= from) return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * std::sqrt(t));
+        return static_cast<float>(static_cast<double>(to) + (static_cast<double>(from) - to) * std::sqrt(1.0 - t));
+    }
+    return static_cast<float>(static_cast<double>(from) + (static_cast<double>(to) - from) * t);
+}
 
 AudioMixer::AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels)
     : m_outputSampleRate(outputSampleRate ? outputSampleRate : 48000u),
       m_outputChannels(outputChannels ? outputChannels : uint16_t{2}) {
     for (Ramp& group : m_groups) group.setNow(1.0f);
+    for (Ramp& pause : m_groupPause) pause.setNow(1.0f);
 }
 
 float AudioMixer::sampleAt(const AudioClip& clip, size_t frame, uint16_t channel) {
@@ -145,8 +171,32 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
     voice.priority = params.priority;
     voice.loop = params.loop;
     voice.cap.setNow(1.0f);
+    voice.pause.setNow(1.0f);
+    // The transport's first state: a start the caller scheduled, a place in the clip to start from, the whole clip as the loop
+    // and a fade-in that begins when the voice is first heard (after the delay).
+    const auto sourceFrames = static_cast<double>(frameCount(clip));
+    voice.delayLeft = outputFramesOf(static_cast<double>(numberOr(params.startDelaySeconds, 0.0f)), m_outputSampleRate);
+    const double offsetSeconds = static_cast<double>(numberOr(params.startOffsetSeconds, 0.0f));
+    voice.cursor = offsetSeconds > 0.0 ? std::min(offsetSeconds * static_cast<double>(clip.sampleRate), sourceFrames) : 0.0;
+    voice.loopStart = 0.0;
+    voice.loopEnd = sourceFrames;
+    const uint64_t fadeIn = outputFramesOf(static_cast<double>(numberOr(params.fadeInSeconds, 0.0f)), m_outputSampleRate);
+    if (fadeIn > 0 && voice.volume.to > 0.0f) {
+        voice.fade.active = true;
+        voice.fade.from = 0.0f;
+        voice.fade.to = voice.volume.to;
+        voice.fade.length = fadeIn;
+    }
 
     std::lock_guard<std::mutex> lock(m_mutex);
+
+    // A one-shot that starts at the end of its clip has nothing to play: it is over before it begins, and takes no slot of the cap.
+    if (!voice.loop && voice.cursor >= sourceFrames) {
+        voice.id = m_nextId++;
+        m_voices.push_back(voice);
+        finishVoice(m_voices.back());
+        return voice.id;
+    }
 
     // The ceiling: every voice that has not finished, the silent and the held ones too.
     if (liveCount() >= AudioVoiceLimits::kCeiling) {
@@ -190,7 +240,8 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
 float AudioMixer::targetGain(const Voice& voice) const {
     const float master = m_groups[AudioGroups::Master].to;
     const float group = voice.group == AudioGroups::Master ? 1.0f : m_groups[voice.group].to;
-    return voice.volume.to * group * master;
+    // A fade is heading to its own target, whatever the volume ramp last said.
+    return (voice.fade.active ? voice.fade.to : voice.volume.to) * group * master;
 }
 
 bool AudioMixer::countsAsAudible(const Voice& voice) const {
@@ -243,6 +294,13 @@ void AudioMixer::takeFrom(VoiceId id) {
     if (it->mixed) {
         // It was heard, so it is not cut: it fades out under whatever took its place, and is gone after kRampFrames.
         it->dying = true;
+        // It fades out from where it was heard, whether a ramp or a fade was moving it, and a pause no longer holds it.
+        if (it->fade.active) {
+            it->volume.setNow(currentVolume(*it));
+            it->fade.active = false;
+            it->fade.stopAtEnd = false;
+        }
+        it->pause.setNow(1.0f);
         it->volume.retarget(0.0f);
     } else {
         m_voices.erase(it);
@@ -302,6 +360,7 @@ AudioStats AudioMixer::Stats() const {
     stats.stolen = m_stolenCount;
     stats.refused = m_refusedCount;
     stats.virtualised = m_virtualisedCount;
+    stats.eventsDropped = m_eventsDropped;
     return stats;
 }
 
@@ -348,13 +407,21 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
 
     const float targetVolume = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
     const float targetPan = std::clamp(numberOr(pan, 0.0f), -1.0f, 1.0f);
+    // A fade that is heading to this very volume is what the caller asked for: it is left alone. Another volume ends it, and the
+    // ramp that follows starts from the volume the fade had reached.
+    const bool fadeStays = v->fade.active && targetVolume == v->fade.to;
+    if (v->fade.active && !fadeStays) {
+        v->volume.setNow(currentVolume(*v));
+        v->fade.active = false;
+        v->fade.stopAtEnd = false;
+    }
     if (!v->mixed) {
         // Nothing has been heard of this voice yet, so there is no value to move from.
-        v->volume.setNow(targetVolume);
+        if (!fadeStays) v->volume.setNow(targetVolume);
         v->left.setNow(leftSideOf(targetPan));
         v->right.setNow(rightSideOf(targetPan));
     } else {
-        v->volume.retarget(targetVolume);
+        if (!fadeStays) v->volume.retarget(targetVolume);
         v->left.retarget(leftSideOf(targetPan));
         v->right.retarget(rightSideOf(targetPan));
     }
@@ -423,11 +490,233 @@ float AudioMixer::GroupGain(uint8_t group) const {
     return m_groups[group].to;
 }
 
+// ---- TRANSPORT (S11) ----
+void AudioMixer::pushEvent(const Voice& voice, AudioEventKind kind) {
+    // A voice the cap took from is fading out behind its owner's back, and says nothing.
+    if (voice.dying) return;
+    if (m_events.size() >= AudioVoiceLimits::kEventQueue) {
+        m_events.pop_front();
+        ++m_eventsDropped;
+    }
+    AudioEvent event;
+    event.voice = voice.id;
+    event.kind = kind;
+    m_events.push_back(event);
+}
+
+void AudioMixer::finishVoice(Voice& voice) {
+    if (voice.finished) return;
+    voice.finished = true;
+    pushEvent(voice, AudioEventKind::Finished);
+}
+
+float AudioMixer::currentVolume(const Voice& voice) const {
+    return voice.fade.active ? voice.fade.valueAt(voice.fade.pos) : voice.volume.now();
+}
+
+size_t AudioMixer::TakeEvents(std::vector<AudioEvent>& out) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const size_t count = m_events.size();
+    out.insert(out.end(), m_events.begin(), m_events.end());
+    m_events.clear();
+    return count;
+}
+
+void AudioMixer::Pause(VoiceId voice) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    // Already paused, or on its way: a call that repeats itself every frame must not restart the ramp, which would never land.
+    if (!v || v->finished || v->pause.to == 0.0f) return;
+    // A voice nobody has heard has nothing to ramp down from: it is paused at once.
+    if (v->mixed) v->pause.retarget(0.0f); else v->pause.setNow(0.0f);
+}
+
+void AudioMixer::Resume(VoiceId voice) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    if (!v || v->finished || v->pause.to == 1.0f) return;
+    if (v->mixed) v->pause.retarget(1.0f); else v->pause.setNow(1.0f);
+}
+
+bool AudioMixer::IsPaused(VoiceId voice) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Voice* v = find(voice);
+    return v && !v->finished && v->pause.to == 0.0f;
+}
+
+bool AudioMixer::SeekSeconds(VoiceId voice, double seconds) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    if (!v || v->finished || std::isnan(seconds)) return false;
+    const auto end = static_cast<double>(frameCount(*v->clip));
+    double target = seconds * static_cast<double>(v->clip->sampleRate);
+    if (!(target > 0.0)) target = 0.0;
+    if (target >= end) {
+        if (!v->loop) {
+            // A one-shot sought to its end is over.
+            v->cursor = end;
+            finishVoice(*v);
+            rebalance();
+            return true;
+        }
+        // A loop sought past the end of its clip is at the end of its loop, and wraps at its next frame.
+        target = v->loopEnd;
+    }
+    v->cursor = target;
+    return true;
+}
+
+void AudioMixer::SetLoop(VoiceId voice, bool loop) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    // A voice that has finished is not brought back by a flag.
+    if (!v || v->finished) return;
+    v->loop = loop;
+    // The ranking depends on what a voice is: a loop is demoted where a one-shot is taken from.
+    rebalance();
+}
+
+void AudioMixer::SetLoopPointsSeconds(VoiceId voice, double startSeconds, double endSeconds) {
+    if (std::isnan(startSeconds) || std::isnan(endSeconds)) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    if (!v || !v->clip) return;
+    const auto sourceEnd = static_cast<double>(frameCount(*v->clip));
+    const double rate = static_cast<double>(v->clip->sampleRate);
+    const double start = std::max(startSeconds * rate, 0.0);
+    // No end (zero or less) and an end past the clip's are the clip's end.
+    double end = endSeconds * rate;
+    if (!(end > 0.0) || end >= sourceEnd) end = sourceEnd;
+    // A loop that has no length (its start at or past its end) is the whole clip.
+    if (end <= start) {
+        v->loopStart = 0.0;
+        v->loopEnd = sourceEnd;
+        return;
+    }
+    v->loopStart = start;
+    v->loopEnd = end;
+}
+
+void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape shape) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    if (!v || v->finished) return;
+    const float target = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
+    const uint64_t frames = outputFramesOf(static_cast<double>(seconds), m_outputSampleRate);
+    // A fade that is already heading there, by the same shape, is left running: a call a script repeats every frame would
+    // otherwise restart it every frame and it would never arrive.
+    if (frames > 0 && v->fade.active && !v->fade.stopAtEnd && v->fade.to == target && v->fade.shape == shape) return;
+    if (frames == 0) {
+        // A fade with no time is a step, and says it is done.
+        v->fade.active = false;
+        v->fade.stopAtEnd = false;
+        v->volume.setNow(target);
+        pushEvent(*v, AudioEventKind::FadeDone);
+        rebalance();
+        return;
+    }
+    Fade fade;
+    fade.active = true;
+    fade.shape = shape;
+    fade.from = currentVolume(*v);
+    fade.to = target;
+    fade.length = frames;
+    v->fade = fade;   // the last call wins: a fade that was stopping the voice is not stopping it any more
+    rebalance();
+}
+
+void AudioMixer::StopWithFade(VoiceId voice, float seconds) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    if (!v || v->finished) return;
+    const uint64_t frames = outputFramesOf(static_cast<double>(seconds), m_outputSampleRate);
+    if (frames > 0 && v->fade.active && v->fade.stopAtEnd) return;   // already stopping: the first time stands
+    if (frames == 0) {
+        v->fade.active = false;
+        v->fade.stopAtEnd = false;
+        pushEvent(*v, AudioEventKind::FadeDone);
+        finishVoice(*v);
+        rebalance();
+        return;
+    }
+    Fade fade;
+    fade.active = true;
+    fade.stopAtEnd = true;
+    fade.from = currentVolume(*v);
+    fade.to = 0.0f;
+    fade.length = frames;
+    v->fade = fade;
+    rebalance();
+}
+
+double AudioMixer::PositionSecondsOf(VoiceId voice) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Voice* v = find(voice);
+    if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;
+    // A finished voice, and a loop between its last frame and its wrap, are at the end of the clip and no further.
+    const double cursor = std::min(v->cursor, static_cast<double>(frameCount(*v->clip)));
+    return cursor / static_cast<double>(v->clip->sampleRate);
+}
+
+double AudioMixer::DurationSecondsOf(VoiceId voice) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Voice* v = find(voice);
+    if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;
+    return static_cast<double>(frameCount(*v->clip)) / static_cast<double>(v->clip->sampleRate);
+}
+
+void AudioMixer::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
+    if (group >= AudioGroups::kSlots) return;
+    // A NaN is the default fade: a pause must not click, and a caller that computed a NaN did not ask for a click.
+    const double seconds = std::isnan(fadeSeconds) ? 0.02 : static_cast<double>(fadeSeconds);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const float target = paused ? 0.0f : 1.0f;
+    if (m_groupPause[group].to == target) return;   // see Pause: a repeated call is not a restart
+    // Before the first frame has been rendered there is nothing to be continuous with.
+    if (m_framesRendered == 0) m_groupPause[group].setNow(target);
+    else m_groupPause[group].retarget(target, rampFramesOf(seconds, m_outputSampleRate));
+}
+
+bool AudioMixer::IsGroupPaused(uint8_t group) const {
+    if (group >= AudioGroups::kSlots) return false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_groupPause[group].to == 0.0f;
+}
+
+void AudioMixer::SetGroupGain(uint8_t group, float gain, float seconds) {
+    if (group >= AudioGroups::kSlots || std::isnan(gain)) return;
+    const float target = std::clamp(gain, 0.0f, 1.0f);
+    // No time (zero, negative or NaN) is the usual ramp: a gain does not step.
+    const uint32_t frames = std::max<uint32_t>(rampFramesOf(static_cast<double>(seconds), m_outputSampleRate), 1u);
+    const uint32_t length = std::isnan(seconds) || seconds <= 0.0f ? kRampFrames : frames;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_framesRendered == 0) m_groups[group].setNow(target);
+    else m_groups[group].retarget(target, length);
+    rebalance();
+}
+
 float AudioMixer::chainAt(uint8_t group, uint32_t p) const {
     const float master = m_groups[AudioGroups::Master].at(m_groups[AudioGroups::Master].pos + p);
     // Master is a group like the others, and a voice in it is scaled by it once.
     if (group == AudioGroups::Master) return master;
     return m_groups[group].at(m_groups[group].pos + p) * master;
+}
+
+float AudioMixer::pauseChainAt(uint8_t group, uint32_t p) const {
+    const Ramp& master = m_groupPause[AudioGroups::Master];
+    const float masterGain = master.at(master.pos + p);
+    if (group == AudioGroups::Master) return masterGain;
+    const Ramp& own = m_groupPause[group];
+    return own.at(own.pos + p) * masterGain;
+}
+
+bool AudioMixer::groupFrozenAt(uint8_t group, uint32_t p) const {
+    const Ramp& master = m_groupPause[AudioGroups::Master];
+    if (master.to == 0.0f && master.pos + p >= master.length) return true;
+    if (group == AudioGroups::Master) return false;
+    const Ramp& own = m_groupPause[group];
+    return own.to == 0.0f && own.pos + p >= own.length;
 }
 
 void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
@@ -440,42 +729,66 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     // zero: it is not sampled, but the cursor still moves as far as it would have, frame by frame.
     const Ramp& master = m_groups[AudioGroups::Master];
     const Ramp& own = m_groups[voice.group];
-    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled();
+    const Ramp& pauseMaster = m_groupPause[AudioGroups::Master];
+    const Ramp& pauseOwn = m_groupPause[voice.group];
+    // Playing, and settled so: no pause is moving and none is holding. (One that holds freezes the voice at its first frame, except
+    // for a voice the cap took from, which fades out silently under it: that one takes the slow path and finds its pause gain zero.)
+    const auto playing = [](const Ramp& ramp) { return ramp.settled() && ramp.to == 1.0f; };
+    const bool pausesOpen = playing(voice.pause) && playing(pauseMaster) && (voice.group == AudioGroups::Master || playing(pauseOwn));
+    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled() && pausesOpen;
     const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
-    const bool silent = groupsSettled && voiceSettled &&
+    const bool silent = groupsSettled && voiceSettled && !voice.fade.active &&
                         (voice.cap.to == 0.0f || voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
     // With the groups settled the gain is one number for the whole block.
     const float groupGain = groupsSettled ? chainAt(voice.group, kRampFrames) : 1.0f;
+    // Whether a frame of this voice was processed at all: a voice that was frozen or still waiting for its start has not been heard.
+    bool progressed = false;
 
     for (size_t frame = 0; frame < frames; ++frame) {
-        if (voice.cursor >= sourceEnd) {
-            // Only a loop gets here, or a loop that was turned off after it rendered its last frame (SetVoiceMode): a
+        // The frame's place in the block, for the groups' ramps, which are indexed by the block's start and not by the voice.
+        const auto p = static_cast<uint32_t>(std::min<size_t>(frame, 0x7fffffffu));
+
+        // A paused voice whose ramp has reached zero, or one in a paused group, does not move at all: not its cursor, not its
+        // delay, not its fade, and a loop does not wrap. (A voice the cap took from is fading out and is not held by a pause.)
+        if (!voice.dying && ((voice.pause.to == 0.0f && voice.pause.settled()) || groupFrozenAt(voice.group, p))) break;
+
+        if (voice.delayLeft > 0) {
+            --voice.delayLeft;
+            continue;
+        }
+        progressed = true;
+
+        // Where this voice ends: its loop's end, or the clip's. With the loop at its default they are the same number.
+        if (voice.cursor >= (voice.loop ? voice.loopEnd : sourceEnd)) {
+            // Only a loop gets here, or a loop that was turned off after it rendered its last frame: a
             // one-shot is marked finished below, in the frame that carries it past the end.
             if (!voice.loop) {
-                voice.finished = true;
+                finishVoice(voice);
                 break;
             }
-            // Wrap by the length rather than resetting to zero, so a loop does not lose the fractional remainder and
+            // Wrap by the length rather than resetting to the start, so a loop does not lose the fractional remainder and
             // drift out of time over a long session.
-            voice.cursor = std::fmod(voice.cursor, sourceEnd);
+            voice.cursor = voice.loopStart + std::fmod(voice.cursor - voice.loopStart, voice.loopEnd - voice.loopStart);
+            pushEvent(voice, AudioEventKind::Looped);
         }
 
         if (!silent) {
-            const float volume = voice.volume.now();
+            const float volume = voice.fade.active ? voice.fade.valueAt(voice.fade.pos) : voice.volume.now();
             const float left = voice.left.now();
             const float right = voice.right.now();
             // Times the cap's own ramp, which is exactly 1.0f for a voice the cap has never touched.
             float chain = groupGain;
+            float pauseGain = 1.0f;
             if (!groupsSettled) {
-                const auto p = static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames));
                 chain = chainAt(voice.group, p);
                 // Crossfading out of another group: from its gain to this one's, by the voice's own ramp.
                 if (!voice.swap.settled()) {
                     const float from = chainAt(voice.fromGroup, p);
                     chain = from + (chain - from) * voice.swap.now();
                 }
+                if (!pausesOpen) pauseGain = voice.pause.now() * pauseChainAt(voice.group, p);
             }
-            const float gain = chain * voice.cap.now();
+            const float gain = (chain * voice.cap.now()) * pauseGain;
 
             for (uint16_t channel = 0; channel < channels; ++channel) {
                 const float sample = sampleInterpolated(clip, voice.cursor, channel);
@@ -489,16 +802,33 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             voice.right.advance(1);
             voice.cap.advance(1);
             voice.swap.advance(1);
+            voice.pause.advance(1);
         }
 
         voice.cursor += voice.step;
+
+        if (voice.fade.active) {
+            // The frame just rendered was the fade's frame `pos`; the fade is over when it has rendered `length` of them.
+            if (++voice.fade.pos >= voice.fade.length) {
+                voice.volume.setNow(voice.fade.to);
+                const bool stops = voice.fade.stopAtEnd;
+                voice.fade.active = false;
+                voice.fade.stopAtEnd = false;
+                pushEvent(voice, AudioEventKind::FadeDone);
+                if (stops) {
+                    finishVoice(voice);
+                    break;
+                }
+            }
+        }
+
         if (!voice.loop && voice.cursor >= sourceEnd) {
             // The block that renders the last frame is the one that ends the voice.
-            voice.finished = true;
+            finishVoice(voice);
             break;
         }
     }
-    voice.mixed = true;
+    if (progressed) voice.mixed = true;
 }
 
 void AudioMixer::Mix(float* out, size_t frames) {
@@ -521,6 +851,7 @@ void AudioMixer::Mix(float* out, size_t frames) {
 
     // The groups' ramps move by the frames this call rendered, once, whatever the voices did.
     for (Ramp& group : m_groups) group.advance(frames);
+    for (Ramp& pause : m_groupPause) pause.advance(frames);
     m_framesRendered += frames;
 
     if (m_voices.empty()) return;
