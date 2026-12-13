@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..9dc09d3 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -717,7 +717,7 @@ bool Input::ApplyMap(const InputMap& map) {
+     std::erase_if(g_codeBound, [](const CodeBound& bound) {
+         const auto& table = bound.forAxis ? g_axes : g_actions;
+         const auto it = table.find(bound.name);
+-        return it == table.end() || std::find(it->second.begin(), it->second.end(), bound.source) == it->second.end();
++        return it == table.end() || std::find(it->second.begin(), it->second.end(), bound.source) != it->second.end();
+     });
+ 
+     // An action that is no longer there has no state: its held flag, its edges and its latches go, so a name that

@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..607195e 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -900,7 +900,7 @@ InputMap playersControls(const InputMap& authored) {
+     strip(live.axes, code.axes, authored.axes);
+     for (int i = 0; i < 2; ++i) {
+         const Stick stick = i == 0 ? Stick::Left : Stick::Right;
+-        if (Input::StickSetByCode(stick)) {
++        if (!Input::StickSetByCode(stick)) {
+             live.sticks[i] = authored.sticks[i];
+         } else if (sameStickSettings(live.sticks[i], StickProcessing{}) && !sameStickSettings(authored.sticks[i], StickProcessing{})) {
+             // The file has no way to say "the engine's default" (a stick that differs from it is what it records), so this

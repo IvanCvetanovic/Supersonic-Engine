@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..797949b 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -442,7 +442,7 @@ InputSource makeSource(InputSource::Kind kind, int a, int b, int pad, float valu
+ }
+ 
+ bool sameStickProcessing(const StickProcessing& a, const StickProcessing& b) {
+-    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
++    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation;
+ }
+ 
+ // A threshold a binding can use: 0 and NaN are the default, and past one is one (a trigger never reaches more).

@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..d28f3ab 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -146,7 +146,7 @@ bool InputMapPanel::AddBinding(bool isAxis, const std::string& name, std::string
+     else if (taken) why = "There is already a binding called " + name + ".";
+     else if (name.size() > InputMap::kMaxNameLength) why = "A name can be at most " + std::to_string(InputMap::kMaxNameLength) + " characters.";
+     else if (list.size() >= InputMap::kMaxBindings) why = "A map can hold at most " + std::to_string(InputMap::kMaxBindings) + " bindings of a kind.";
+-    else if (!InputMap::IsPlainName(name)) why = "A name cannot have a control character in it (a line break or the like).";
++    else if (false) why = "A name cannot have a control character in it (a line break or the like).";
+     else {
+         CancelListen();
+         list.push_back(InputBinding{name, {}});

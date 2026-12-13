@@ -1,0 +1,107 @@
+id	file	verdict	held by	defect
+PI1	src/core/PadSlots.cpp	caught	test_pads (tests/test_pads.cpp:445)	a different model under the same device id inherits the identity of the one that was there
+PI2	src/core/PadSlots.cpp	caught	test_pads (tests/test_pads.cpp:393)	a device that is still here is given an ordinal again, as if it were a newcomer
+PI3	src/core/PadSlots.cpp	survived		a newcomer's ordinal is counted against every model, not its own
+PI4	src/core/PadSlots.cpp	caught	test_pads (tests/test_pads.cpp:390)	two pads of one model have one identity
+PI5	src/core/PadSlots.cpp	caught	test_pads (tests/test_pads.cpp:395)	an empty device id has the identity of a pad
+PI6	src/core/PadSlots.cpp	caught	test_pads (tests/test_pads.cpp:394)	a device that went away is still present, so its ordinal is never freed
+PI7	src/core/PadSlots.cpp	survived		a newcomer starts at its device id and not at the lowest free ordinal
+PI8	src/core/PadSlots.cpp	caught	test_pads (tests/test_pads.cpp:431)	the model's name is hashed without the multiply: two names with the same bytes in another order meet
+RF1	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:804)	a device that never takes a command is asked at every pump for ever
+RF2	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:804)	one attempt too many before it is let go
+RF3	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:804)	the command that was refused is not remembered: a retry cannot tell itself from a new command
+RF4	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:804)	a refusal is not counted
+RF5	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:816)	a different command inherits the attempts the last one used up
+RF6	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:827)	the device's state before a command is not kept: a refusal puts back the wrong one
+RF7	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:860)	a pad that goes and comes back keeps the attempts the old one used up
+RF8	src/core/PadRumble.cpp	caught	test_pads (tests/test_pads.cpp:804)	the same command asked again resets its own count, so it is never given up
+RF9	src/core/Input.cpp	caught	test_pads (tests/test_pads.cpp:1025)	the pump does not tell PadRumble when the device refused
+RF10	src/core/Input.cpp	caught	test_pads (tests/test_pads.cpp:1009)	the pump reports a refusal for a command the device took
+BD1	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1633)	a Bind call made twice adds the source twice (an axis then reads twice what it should)
+BD2	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1540)	the engine's own default bindings are remembered as the game code's
+BD3	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1894)	what the code binds is not remembered as the code's
+BD4	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1903)	ApplyMap keeps the registry entries the new map dropped and drops the ones it kept
+BD5	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1903)	ApplyMap never drops a source from the registry: one the player removed is still the code's
+BD6	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1853)	applying a map that hands the code's stick back makes it the player's
+BD7	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1868)	applying a map with another stick leaves the stick marked as the code's
+BD8	src/core/Input.cpp	survived		a stick whose curve differs is the same stick
+BD9	src/core/Input.cpp	survived		ApplyMapKeepingBinds adds a code-bound source the map already has a second time
+BD10	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1812)	ApplyMapKeepingBinds binds the code's sources and forgets they are the code's
+BD11	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1576)	ApplyMapKeepingBinds puts back the sticks the code did not set
+BD12	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1862)	a stick put back after a keep is no longer marked as the code's
+BD13	src/core/Input.cpp	survived		the early replay refusal of ApplyMapKeepingBinds (equivalent: ApplyMap refuses the same way and nothing has changed by then)
+BD14	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1894)	after the defaults are loaded no later Bind call is remembered
+BD15	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1894)	ClearBindings leaves the code's registry standing over an empty table
+BD16	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1879)	ClearBindings leaves the sticks marked as the code's
+BD17	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1843)	SetStickProcessing is not remembered as the code's
+BD18	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1903)	ApplyMap looks for an axis's source among the actions
+BD19	src/core/Input.cpp	survived		CodeBoundMap puts every source of the list under every name
+BD20	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1925)	CodeBoundMap lists the names that have nothing the code added
+BD21	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:489)	BindActionKey takes a name with a line break
+BD22	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:489)	BindAxisKeys takes a name with a line break
+BD23	src/core/Input.cpp	caught	test_inputmap (tests/test_inputmap.cpp:495)	ApplyMap adopts a name with a line break
+IN34	src/core/Input.cpp	survived		an axial stick reading NaN is 0 and not what it always was
+IN35	src/core/Input.cpp	survived		a trigger that reads past its range is clamped
+IN33	src/core/Input.cpp	survived		a stick at -0.0 reads a negative zero where it read a positive one
+IP1	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:589)	a tab in a name is refused
+IP2	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:470)	DEL (0x7f) is a plain character in a name
+IP3	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:470)	a carriage return is a plain character in a name
+IP4	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:470)	a file with a line break in a name is read
+IP5	src/core/InputMap.cpp	survived		a text of exactly the limit is refused
+IP6	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:509)	Parse takes a text of any size
+IP7	src/core/InputMap.cpp	survived		Load reads a file of any size before Parse refuses it
+IP8	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:447)	a member said twice in one object is read, the last one winning
+IP9	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:400)	a dead zone of 0.95 (as a double, above the float) is refused, and so is the file Save wrote for it
+IP10	src/core/InputMap.cpp	survived		a number past the float range is converted without the clamp (undefined, so on x86 an infinity that is then refused: equivalent)
+JS1	src/core/Json.hpp	caught	test_json (tests/test_json.cpp:118)	Json::Parse refuses a repeated key too
+JS2	src/core/Json.hpp	caught	test_json (tests/test_json.cpp:353)	ParseStrict accepts a repeated key
+JS3	src/core/Json.hpp	caught	test_json (tests/test_json.cpp:353)	ParseStrict is Parse
+JS4	src/core/Json.hpp	caught	test_json (tests/test_json.cpp:354)	the refusal does not name the key
+PC1	src/core/InputMap.cpp	survived		a name the authored map has, that the player emptied, is dropped from what is saved
+PC2	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1672)	a name only the code has stays in what is saved, empty
+PC3	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1672)	the sources the code added are saved as the player's
+PC4	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1846)	a stick the code set is saved as the player's
+PC5	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1540)	the stick the code did NOT set is treated as the code's
+PC6	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1672)	Save writes the live map, the code's sources and all
+PC7	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1807)	Reset loses what the code bound
+PC8	src/core/InputMap.cpp	survived		a stick that differs only in its curve is seen as the default
+PC9	src/core/InputMap.cpp	survived		the warning that a stick cannot be put back to default is given for every stick (log text only)
+AT1	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1239)	input number 0 (a key or pad button numbered 0) listens to nothing
+AT2	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1247)	a source for any pad does not conflict with one for pad 2
+AT3	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1239)	a key and a pad button with the same number conflict
+AT4	src/core/InputMap.cpp	survived		Conflicts answers a source with no input without the early return (equivalent: the loops find nothing)
+CI1	src/core/InputMap.cpp	survived		the index keeps a binding's repeated input more than once (equivalent: Of() merges by order; only memory)
+CI2	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	the index answers in bucket order and not in the map's order
+CI3	src/core/InputMap.cpp	survived		the index does not merge repeated orders (equivalent: the name check below does)
+CI4	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	the index ignores the pad: pad 1 and pad 2 on one button conflict
+CI5	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	an action and an axis of one name are listed twice
+CI6	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	the binding that asks is told it conflicts with itself
+CI7	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	the index lists the axes before the actions
+CI8	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	the index's key forgets the kind of input: a key and a mouse button of one number meet
+CI9	src/core/InputMap.cpp	caught	test_inputmap (tests/test_inputmap.cpp:1336)	every binding has the order of the first
+PN1	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2310)	a mouse click on the panel's own buttons is bound as the control that was wanted
+PN2	src/editor/InputMapPanel.cpp	survived		an axis that was re-armed after a click listens to the mouse buttons
+PN3	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2373)	a listen binds to whatever is now at its binding's index
+PN4	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2384)	a listen binds to whatever is now at its source's index
+PN5	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2188)	opening a file throws away the unsaved edits of the one that is open
+PN6	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2468)	opening the same file again does not show the window
+PN7	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2188)	another file is shown in place of the unsaved one, and the same one is refused
+PN8	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2224)	the listen does not remember which binding it was armed for
+PN9	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2224)	the listen does not remember which source it was armed for
+PN10	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2390)	a listen on a binding that is not there is armed (and reads past the list)
+PN11	src/editor/InputMapPanel.cpp	survived		a listen on the source one past the last is armed
+PN12	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2354)	removing a binding leaves a listen armed over the list that moved
+PN13	src/editor/InputMapPanel.cpp	survived		removing a source leaves a listen armed over the list that moved
+PN14	src/editor/InputMapPanel.cpp	survived		adding a binding leaves a listen armed
+PN15	src/editor/InputMapPanel.cpp	survived		removing a binding does not mark the copy as changed
+PN16	src/editor/InputMapPanel.cpp	survived		removing a source does not mark the copy as changed
+PN17	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2428)	adding a binding does not mark the copy as changed
+PN18	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2425)	a new binding can have a line break in its name
+PN19	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2421)	a binding is added under a name the list has
+PN20	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2403)	a file reloaded from disk leaves a listen armed over the replaced map
+PN21	src/editor/InputMapPanel.cpp	survived		a listen on source -2 is armed
+PN22	src/editor/InputMapPanel.cpp	survived		RemoveBinding of the index one past the last erases the end
+PN23	src/editor/InputMapPanel.cpp	survived		a click on a button of the panel is not seen as over the panel while the button is held
+PN24	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2692)	the panel never knows the pointer is over it
+PN25	src/editor/InputMapPanel.cpp	caught	test_inputmap (tests/test_inputmap.cpp:2693)	the frame does not hand the pointer to the pump
+PN26	src/editor/InputMapPanel.cpp	survived		a source is shown as also used by the binding it is in

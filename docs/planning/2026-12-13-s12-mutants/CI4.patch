@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..ed06b67 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -648,7 +648,7 @@ std::vector<std::string> ConflictIndex::Of(const InputSource& source, const std:
+         const auto bucket = m_byInput.find(atomKey(wanted.items[i]));
+         if (bucket == m_byInput.end()) continue;
+         for (const Entry& entry : bucket->second) {
+-            if (samePadOrAny(wanted.items[i].pad, entry.pad)) orders.push_back(entry.order);
++            orders.push_back(entry.order);
+         }
+     }
+     std::sort(orders.begin(), orders.end());

@@ -1,0 +1,122 @@
+id	statement (as the sweep read it, at ced69e2)	first run	by	after this pass	answer
+src/core/PadSlots.cpp:11	hash ^= static_cast<uint32_t>(ordinal) * 0x9E3779B1u;	caught	test_pads	caught	
+src/core/PadSlots.cpp:22	Entry& entry = m_entries[i];	no-build	src/core/PadSlots.cpp:23:36: error: ‘entry’ was not declared in this scope; did you mean ‘Entry’?	no-build	
+src/core/PadSlots.cpp:24	kept[i] = true;	caught	test_pads	caught	
+src/core/PadSlots.cpp:26	entry.present = false;	caught	test_pads	caught	
+src/core/PadSlots.cpp:32	if (guids[i] == nullptr || kept[i]) continue;	caught	test_pads	caught	
+src/core/PadSlots.cpp:35	taken = false;	caught	test_pads (timeout)	caught	
+src/core/PadSlots.cpp:38	taken = true;	caught	test_pads	caught	
+src/core/PadSlots.cpp:39	++ordinal;	caught	test_pads (timeout)	caught	
+src/core/PadSlots.cpp:40	break;	survived		survived	equivalent: the enclosing `for (bool taken...)` rescans after the `break`, so the same slot is found
+src/core/PadSlots.cpp:44	Entry& entry = m_entries[i];	no-build	src/core/PadSlots.cpp:45:9: error: ‘entry’ was not declared in this scope; did you mean ‘Entry’?	no-build	
+src/core/PadSlots.cpp:45	entry.present = true;	caught	test_pads	caught	
+src/core/PadSlots.cpp:46	entry.guid = guids[i];	caught	test_pads	caught	
+src/core/PadSlots.cpp:47	entry.ordinal = ordinal;	caught	test_pads	caught	
+src/core/PadSlots.cpp:51	identity[i] = m_entries[i].present ? identityOf(m_entries[i].guid, m_entries[i].ordinal) : -1;	caught	test_pads	caught	
+src/core/PadRumble.cpp:80	entry.before = RumbleCommand{};	survived		removed from the code	dead statement, removed in 3d1c043: `before` is written whenever a command is reported and only a reported command can be refused
+src/core/PadRumble.cpp:81	entry.refusals = 0;	caught	test_pads	caught	
+src/core/PadRumble.cpp:103	if (entry.refusals > 0 && wanted != entry.refusedCommand) entry.refusals = 0;	caught	test_pads	caught	
+src/core/PadRumble.cpp:104	entry.before = entry.sent;	caught	test_pads	caught	
+src/core/PadRumble.cpp:114	if (slot < 0 || slot >= Pad::kMaxPads) return;	caught	test_pads	caught	
+src/core/PadRumble.cpp:115	Slot& entry = m_slots[slot];	no-build	src/core/PadRumble.cpp:116:5: error: ‘entry’ was not declared in this scope	no-build	
+src/core/PadRumble.cpp:116	entry.refusedCommand = entry.sent;	caught	test_pads	caught	
+src/core/PadRumble.cpp:117	++entry.refusals;	caught	test_pads	caught	
+src/core/PadRumble.cpp:120	if (entry.refusals < kMaxAttempts) entry.sent = entry.before;	caught	test_pads	caught	
+src/core/InputMap.cpp:72	out = narrowed;	caught	test_inputmap	caught	
+src/core/InputMap.cpp:250	error = at(path + ".Name", "has a control character in it (a line break or the like), which a recording could not write");	caught	test_inputmap	caught	
+src/core/InputMap.cpp:406	const unsigned char byte = static_cast<unsigned char>(c);	no-build	src/core/InputMap.cpp:407:29: error: ‘byte’ was not declared in this scope; did you mean ‘std::byte’?	no-build	
+src/core/InputMap.cpp:407	if ((byte < 0x20 && byte != '\t') || byte == 0x7f) return false;	caught	test_inputmap	caught	
+src/core/InputMap.cpp:414	error = "the text is " + std::to_string(text.size()) + " bytes, too large for an input map (at most " + std::to_string(kMaxTextBytes) + ")";	caught	test_inputmap	caught	
+src/core/InputMap.cpp:476	error = path + " is " + std::to_string(size) + " bytes, too large for an input map (at most " + std::to_string(kMaxTextBytes) + ")";	caught	test_inputmap	caught	
+src/core/InputMap.cpp:563	if (id >= 0) items[count++] = {type, id, pad};	caught	test_inputmap	caught	
+src/core/InputMap.cpp:617	if (wanted.count == 0) return out;	survived		survived	equivalent (AT4): the two loops after the early return find nothing for a source that listens to nothing
+src/core/InputMap.cpp:627	m_names.push_back(binding.name);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:635	if (!have) bucket.push_back({order, atoms.items[i].pad});	caught	test_inputmap	caught	
+src/core/InputMap.cpp:640	add(map.actions);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:641	add(map.axes);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:649	if (bucket == m_byInput.end()) continue;	caught	test_inputmap	caught	
+src/core/InputMap.cpp:651	if (samePadOrAny(wanted.items[i].pad, entry.pad)) orders.push_back(entry.order);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:654	std::sort(orders.begin(), orders.end());	caught	test_inputmap	caught	
+src/core/InputMap.cpp:655	orders.erase(std::unique(orders.begin(), orders.end()), orders.end());	survived		survived	equivalent (CI3): the loop after the `std::unique` skips a name already in the answer
+src/core/InputMap.cpp:658	const std::string& name = m_names[order];	no-build	src/core/InputMap.cpp:659:13: error: ‘name’ was not declared in this scope; did you mean ‘tzname’? / src/core/InputMap.cpp:660:23: error: ‘name’ was not declared in this scope; did you mean ‘tzname’?	no-build	
+src/core/InputMap.cpp:659	if (name == exceptName || std::find(out.begin(), out.end(), name) != out.end()) continue;	caught	test_inputmap	caught	
+src/core/InputMap.cpp:660	out.push_back(name);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:891	if (binding == list.end()) continue;	survived		survived	guard of an invariant: a registry entry always names a live binding, so the guard is never false; kept
+src/core/InputMap.cpp:894	if (at != binding->sources.end()) binding->sources.erase(at);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:896	if (binding->sources.empty() && !find(base, from.name)) list.erase(binding);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:899	strip(live.actions, code.actions, authored.actions);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:900	strip(live.axes, code.axes, authored.axes);	caught	test_inputmap	caught	
+src/core/InputMap.cpp:904	live.sticks[i] = authored.sticks[i];	caught	test_inputmap	caught	
+src/core/Input.cpp:322	g_codeBound.clear();	caught	test_inputmap	caught	
+src/core/Input.cpp:323	g_stickByCode[0] = g_stickByCode[1] = false;	caught	test_inputmap	caught	
+src/core/Input.cpp:462	auto& table = forAxis ? g_axes : g_actions;	no-build	src/core/Input.cpp:464:32: error: ‘table’ was not declared in this scope	no-build	
+src/core/Input.cpp:463	auto& names = forAxis ? g_axisNames : g_actionNames;	no-build	src/core/Input.cpp:464:39: error: ‘names’ was not declared in this scope; did you mean ‘name’?	no-build	
+src/core/Input.cpp:464	SourceList& list = listFor(table, names, name);	no-build	src/core/Input.cpp:465:19: error: ‘list’ was not declared in this scope / src/core/Input.cpp:466:5: error: ‘list’ was not declared in this scope	no-build	
+src/core/Input.cpp:465	if (std::find(list.begin(), list.end(), source) != list.end()) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:466	list.push_back(source);	caught	test_input	caught	
+src/core/Input.cpp:467	if (g_recordCodeBinds) g_codeBound.push_back(CodeBound{forAxis, name, source});	caught	test_inputmap	caught	
+src/core/Input.cpp:473	if (!InputMap::IsPlainName(action) || !keyInRange(key)) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:474	addCodeSource(false, action, makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f));	caught	test_input	caught	
+src/core/Input.cpp:478	if (!InputMap::IsPlainName(action) || button < 0 || button >= MouseButton::Count) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:479	addCodeSource(false, action, makeSource(InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f));	caught	test_input	caught	
+src/core/Input.cpp:483	if (!InputMap::IsPlainName(action) || button < 0 || button >= Pad::ButtonCount || !slotInRange(pad)) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:484	addCodeSource(false, action, makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f));	caught	test_input	caught	
+src/core/Input.cpp:488	if (!InputMap::IsPlainName(action) || padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:489	addCodeSource(false, action, makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, sanitisedThreshold(threshold)));	caught	test_input	caught	
+src/core/Input.cpp:493	if (!InputMap::IsPlainName(axis)) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:494	addCodeSource(true, axis, makeSource(InputSource::Kind::KeyPair, positiveKey, negativeKey, Pad::kAnyPad, 1.0f));	caught	test_input	caught	
+src/core/Input.cpp:498	if (!InputMap::IsPlainName(axis) || padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:499	addCodeSource(true, axis, makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, scale));	caught	test_input	caught	
+src/core/Input.cpp:503	if (!InputMap::IsPlainName(axis) || !slotInRange(pad)) return;	caught	test_inputmap	caught	
+src/core/Input.cpp:504	addCodeSource(true, axis, makeSource(InputSource::Kind::PadButtonPair, positiveButton, negativeButton, pad, 1.0f));	caught	test_input	caught	
+src/core/Input.cpp:509	g_sticks[index] = sanitised(processing);	caught	test_input	caught	
+src/core/Input.cpp:510	if (g_recordCodeBinds) g_stickByCode[index] = true;	caught	test_inputmap	caught	
+src/core/Input.cpp:546	if (binding.name.empty() || !InputMap::IsPlainName(binding.name)) continue;	caught	test_inputmap	caught	
+src/core/Input.cpp:713	if (!sameStickProcessing(g_sticks[i], next)) g_stickByCode[i] = false;	caught	test_inputmap	caught	
+src/core/Input.cpp:714	g_sticks[i] = next;	caught	test_inputmap	caught	
+src/core/Input.cpp:718	const auto& table = bound.forAxis ? g_axes : g_actions;	no-build	src/core/Input.cpp:719:25: error: ‘table’ was not declared in this scope / /usr/include/c++/13/bits/predefined_ops.h:318:30: error: no match for call to ‘(std::reference_wrapper<Supersonic::Input::ApplyMap(const Supersonic::InputMap&)::<lambda(const Supersonic::{anonymous}::CodeBound&)> >) (Supersonic::{anonymous}::CodeBound&)’	no-build	
+src/core/Input.cpp:750	binding.name = name;	caught	test_inputmap	caught	
+src/core/Input.cpp:752	if (bound.forAxis == forAxis && bound.name == name) binding.sources.push_back(bound.source);	caught	test_inputmap	caught	
+src/core/Input.cpp:754	if (!binding.sources.empty()) out.push_back(std::move(binding));	caught	test_inputmap	caught	
+src/core/Input.cpp:757	collect(false, g_actionNames, map.actions);	caught	test_inputmap	caught	
+src/core/Input.cpp:758	collect(true, g_axisNames, map.axes);	caught	test_inputmap	caught	
+src/core/Input.cpp:765	if (g_replayingTick) return false;	survived		survived	equivalent (BD13): ApplyMap refuses in the same way before anything has changed
+src/core/Input.cpp:769	if (!ApplyMap(map)) return false;	caught	test_inputmap	caught	
+src/core/Input.cpp:771	auto& table = bound.forAxis ? g_axes : g_actions;	no-build	src/core/Input.cpp:773:36: error: ‘table’ was not declared in this scope	no-build	
+src/core/Input.cpp:772	auto& names = bound.forAxis ? g_axisNames : g_actionNames;	no-build	src/core/Input.cpp:773:43: error: ‘names’ was not declared in this scope	no-build	
+src/core/Input.cpp:773	SourceList& list = listFor(table, names, bound.name);	no-build	src/core/Input.cpp:774:23: error: ‘list’ was not declared in this scope	no-build	
+src/core/Input.cpp:774	if (std::find(list.begin(), list.end(), bound.source) == list.end()) list.push_back(bound.source);	caught	test_inputmap	caught	
+src/core/Input.cpp:780	if (!known) g_codeBound.push_back(bound);	caught	test_inputmap	caught	
+src/core/Input.cpp:783	if (!byCode[i]) continue;	caught	test_inputmap	caught	
+src/core/Input.cpp:784	g_sticks[i] = sticks[i];	caught	test_inputmap	caught	
+src/core/Input.cpp:785	g_stickByCode[i] = true;	caught	test_inputmap	caught	
+src/core/Input.cpp:1237	if (!sink.setMotors(slot, commands[slot].low, commands[slot].high)) g_rumble.Refused(slot);	caught	test_pads	caught	
+src/editor/InputMapPanel.cpp:28	m_open = true;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:31	error = m_path + " has unsaved edits: save or revert them before opening " + path + ".";	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:63	error = "the bindings cannot change inside a replayed tick (a frame between ticks of a replay may apply them: a replayed tick reads the names its recording holds)";	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:82	CancelListen();	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:101	CancelListen();	survived		caught	test written: every edit that asks for what is not there now comes while a listen is armed (3d1c043); caught on the re-run
+src/editor/InputMapPanel.cpp:104	m_listenName = list[bindingIndex].name;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:105	m_listenWas = sourceIndex >= 0 ? list[bindingIndex].sources[static_cast<std::size_t>(sourceIndex)] : InputSource{};	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:109	m_listenFilter = filter;	survived		survived	equivalent in every reachable state: only an action listen re-arms from a click, and its filter is the default-constructed ListenFilter
+src/editor/InputMapPanel.cpp:125	if (index >= list.size()) return false;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:126	CancelListen();	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:127	list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:128	m_dirty = true;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:134	if (bindingIndex >= list.size() || sourceIndex >= list[bindingIndex].sources.size()) return false;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:135	CancelListen();	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:137	sources.erase(sources.begin() + static_cast<std::ptrdiff_t>(sourceIndex));	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:138	m_dirty = true;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:145	if (name.empty()) why = "Name the new binding first.";	no-build	src/editor/InputMapPanel.cpp:146:5: error: ‘else’ without a previous ‘if’	no-build	
+src/editor/InputMapPanel.cpp:146	else if (taken) why = "There is already a binding called " + name + ".";	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:147	else if (name.size() > InputMap::kMaxNameLength) why = "A name can be at most " + std::to_string(InputMap::kMaxNameLength) + " characters.";	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:148	else if (list.size() >= InputMap::kMaxBindings) why = "A map can hold at most " + std::to_string(InputMap::kMaxBindings) + " bindings of a kind.";	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:149	else if (!InputMap::IsPlainName(name)) why = "A name cannot have a control character in it (a line break or the like).";	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:151	CancelListen();	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:152	list.push_back(InputBinding{name, {}});	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:153	m_dirty = true;	caught	test_inputmap	caught	
+src/editor/InputMapPanel.cpp:176	if (!same) return "The list changed while listening for " + m_listenName + ", so nothing was bound.";	caught	test_inputmap	caught	
+src/core/Json.hpp:213	explicit Parser(std::string&&, bool = false) = delete;	survived		survived	a compile-time guard (`= delete`): it changes no behaviour of a built program
+src/core/Json.hpp:452	Parser parser(text, true);	no-build	src/core/Json.hpp:453:9: error: ‘parser’ was not declared in this scope; did you mean ‘Parser’? / src/core/Json.hpp:454:13: error: ‘parser’ was not declared in this scope; did you mean ‘Parser’?	no-build	
+src/core/Json.hpp:453	if (parser.Parse(out)) return true;	caught	test_json	caught	
+src/core/Json.hpp:454	error = parser.Error();	caught	test_json	caught	

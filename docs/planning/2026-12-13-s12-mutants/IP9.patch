@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..68e1882 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -63,7 +63,7 @@ bool optionalFloat(const Json::Value& object, const char* key, const std::string
+     // fraction (the dead zone's) was refused, and so was the file Save wrote for it. (Clamped first: a double out of float's range
+     // has no defined conversion.)
+     const float narrowed = static_cast<float>(std::clamp(value, -1.0e30, 1.0e30));
+-    if (narrowed < lo || narrowed > hi) {
++    if (value < lo || value > hi) {
+         std::ostringstream message;
+         message << "is " << value << ", outside " << lo << ".." << hi;
+         error = at(path + "." + key, message.str());

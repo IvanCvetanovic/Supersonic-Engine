@@ -1,0 +1,12 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..0630bb6 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -614,7 +614,6 @@ std::uint64_t atomKey(const Atom& atom) {
+ std::vector<std::string> InputMap::Conflicts(const InputSource& source, const std::string& exceptName) const {
+     const Atoms wanted = atomsOf(source);
+     std::vector<std::string> out;
+-    if (wanted.count == 0) return out;
+     conflictsIn(actions, wanted, exceptName, out);
+     conflictsIn(axes, wanted, exceptName, out);
+     return out;

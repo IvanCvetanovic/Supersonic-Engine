@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..68999f0 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -246,7 +246,7 @@ bool readBindings(const Json::Value& list, bool forAxis, const std::string& list
+             error = at(path + ".Name", "is longer than " + std::to_string(InputMap::kMaxNameLength) + " characters");
+             return false;
+         }
+-        if (!InputMap::IsPlainName(binding.name)) {
++        if (false) {
+             error = at(path + ".Name", "has a control character in it (a line break or the like), which a recording could not write");
+             return false;
+         }

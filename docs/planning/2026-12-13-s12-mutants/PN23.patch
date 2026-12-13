@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..7589fcc 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -302,7 +302,7 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
+     ImGui::SetNextWindowSize(ImVec2(560.0f, std::min(640.0f, std::max(240.0f, display.y - 220.0f))), ImGuiCond_FirstUseEver);
+     const bool visible = ImGui::Begin("Input Map", &open);
+     // Whether the pointer is over this window (a collapsed one too: its title bar has buttons), for the next frame's Pump.
+-    m_pointerOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
++    m_pointerOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
+     if (!visible) {
+         ImGui::End();
+         if (!open) Close();

@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..b3ff2a5 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -241,7 +241,7 @@ float processedPadAxis(const RawPadState& pad, int padAxis) {
+         float scaled = (magnitude - settings.deadzone) / (settings.saturation - settings.deadzone);
+         if (settings.saturation < 1.0f && scaled > 1.0f) scaled = 1.0f;
+         scaled = curved(scaled, settings.exponent);
+-        return value < 0.0f ? -scaled : scaled;
++        return value <= 0.0f ? -scaled : scaled;
+     }
+ 
+     // Radial: the pair together. A circular dead zone, the direction kept, and the length rescaled.

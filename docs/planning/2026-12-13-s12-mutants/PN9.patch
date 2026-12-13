@@ -1,0 +1,13 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..0f3dd84 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -102,7 +102,7 @@ void InputMapPanel::Listen(bool isAxis, std::size_t bindingIndex, int sourceInde
+         return;
+     }
+     m_listenName = list[bindingIndex].name;
+-    m_listenWas = sourceIndex >= 0 ? list[bindingIndex].sources[static_cast<std::size_t>(sourceIndex)] : InputSource{};
++    m_listenWas = InputSource{};
+     ListenFilter filter;
+     // An action takes all four; an axis takes keys by the side, pad buttons by the side, and pad axes.
+     filter.mouseButtons = !isAxis;

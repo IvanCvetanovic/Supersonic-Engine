@@ -1,0 +1,12 @@
+diff --git a/src/editor/InputMapPanel.cpp b/src/editor/InputMapPanel.cpp
+index f70d8c1..948fd5d 100644
+--- a/src/editor/InputMapPanel.cpp
++++ b/src/editor/InputMapPanel.cpp
+@@ -163,7 +163,6 @@ std::string InputMapPanel::Pump(bool pointerOverPanel) {
+         // A mouse button pressed with the pointer on this window is a click on one of its buttons (Cancel, Remove, Delete, another
+         // Rebind) and not the control that was wanted: the listen goes on, and a mouse button is pressed elsewhere (the viewport).
+         if (heard.kind == InputSource::Kind::MouseButton && pointerOverPanel) {
+-            Input::BeginListening(m_listenFilter);   // the same listen again: what is held now (this click) is ignored until it is let go
+             return {};
+         }
+         m_listening = false;

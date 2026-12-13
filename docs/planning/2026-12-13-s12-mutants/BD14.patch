@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 6eebcc5..a645c83 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -792,7 +792,7 @@ void Input::LoadDefaultBindings() {
+     // The defaults are the engine's, not a game's code: nothing below is remembered as the code's.
+     struct Unrecorded {
+         Unrecorded() { g_recordCodeBinds = false; }
+-        ~Unrecorded() { g_recordCodeBinds = true; }
++        ~Unrecorded() {}
+     } unrecorded;
+ 
+     // Movement: WASD and arrows, plus the left stick. Y is inverted on the pad

@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..3cb36ba 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -941,7 +941,7 @@ bool ResetControlOverrides(const std::string& overridesPath, std::string& error)
+     }
+     std::error_code ec;
+     if (!overridesPath.empty()) std::filesystem::remove(overridesPath, ec);
+-    if (!Input::ApplyMapKeepingBinds(g_authored)) {
++    if (!Input::ApplyMap(g_authored)) {
+         error = "the authored map could not be applied (a replay is running)";
+         return false;
+     }

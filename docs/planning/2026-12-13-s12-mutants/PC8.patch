@@ -1,0 +1,13 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 248e41f..11839bc 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -876,7 +876,7 @@ bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std
+ namespace {
+ 
+ bool sameStickSettings(const StickProcessing& a, const StickProcessing& b) {
+-    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation && a.exponent == b.exponent;
++    return a.shape == b.shape && a.deadzone == b.deadzone && a.saturation == b.saturation;
+ }
+ 
+ // The live bindings as the PLAYER made them: without the sources the game's own code added (Input::CodeBoundMap), which a start
