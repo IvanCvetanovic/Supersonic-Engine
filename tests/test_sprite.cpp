@@ -997,6 +997,96 @@ static void testTheEventTrackRoundTripsAndABadOneIsDropped() {
     CHECK_MSG(registry.all_of<SpriteEventsComponent>(e) && registry.get<SpriteEventsComponent>(e).events.size() == kMaxSpriteEventKeys, "the reader keeps at most " + std::to_string(kMaxSpriteEventKeys) + " keys");
 }
 
+// --- what the mutation pass found alive (S18 closing) -------------------------------------------------------------------
+//
+// The seams the dense comparison above does not reach: the budget's own boundary, a still that was left on another cell, a track removed with its events still listed, and
+// the count of a step the budget cut short. Each was planted and not seen (docs/planning/2026-12-18-s18-mutants/).
+
+static void testTheStepBudgetIsTheNumberAdvanceHasToTheStep() {
+    // 1024 steps of 1/64 s exactly (all of them dyadic): the whole budget and not one past it. The copy takes every one, enters 1024 cells and ends where Advance ends.
+    SpriteEvents::Step step;
+    SpriteAnimationComponent run = sheet(2, 2, 64.0f);
+    SpriteEvents::Advance(run, 16.0f, step);
+    CHECK_MSG(!step.truncated, "1024 steps is the budget and not past it");
+    CHECK_MSG(step.entered.size() == 1024u, "every step enters a cell: " + std::to_string(step.entered.size()));
+    SpriteAnimationComponent real = run;
+    SpriteAnimationSystem::Advance(real, 16.0f);
+    CHECK_MSG(step.after.frame == real.frame && sameBits(step.after.elapsed, real.elapsed) && step.after.playing == real.playing, "and ends where Advance ends");
+
+    // One step more is past it: the copy stops at the budget and says so, with 1024 cells entered.
+    SpriteEvents::Advance(run, 16.0f + 1.0f / 64.0f, step);
+    CHECK_MSG(step.truncated, "1025 steps is past the budget");
+    CHECK_MSG(step.entered.size() == 1024u, "after exactly 1024 entered cells: " + std::to_string(step.entered.size()));
+}
+
+static void testAStillIsOnItsFirstCellWhateverItWasLeftOn() {
+    // A one-cell run that was left on another cell (a scene can say so) is put back on cell 0 by Advance, and the copy says the same.
+    SpriteAnimationComponent still = sheet(1, 1, 60.0f);
+    still.frame = 3;
+    SpriteAnimationComponent real = still;
+    SpriteAnimationSystem::Advance(real, kTick);
+    SpriteEvents::Step step;
+    SpriteEvents::Advance(still, kTick, step);
+    CHECK_MSG(real.frame == 0u, "Advance puts a still on cell 0");
+    CHECK_MSG(step.after.frame == 0u && step.entered.empty() && !step.finished && !step.truncated, "and so does the copy, entering nothing");
+}
+
+static void testTheCopyKeepsNoFlagFromTheRunBeforeAndGivesUpWhereAdvanceDoes() {
+    // One Step is reused for every sprite of a pass: the flag a budget cut raised for one is not the next one's.
+    entt::registry registry;
+    for (int i = 0; i < 2; ++i) {
+        const auto slow = registry.create();
+        registry.emplace<SpriteAnimationComponent>(slow, sheet(2, 1, 0.5f));
+        registry.emplace<SpriteEventsComponent>(slow, track({{1, "x"}}));
+        const auto fast = registry.create();
+        registry.emplace<SpriteAnimationComponent>(fast, sheet(2, 1, 64.0f));
+        registry.emplace<SpriteEventsComponent>(fast, track({{1, "x"}}));
+    }
+    SpriteEvents::Collect(registry, 17.0f); // 8 steps for a slow one, 1088 for a fast one, whichever the pass meets first
+    const AnimationEvents* events = FindAnimationEvents(registry);
+    CHECK_MSG(events != nullptr && events->dropped == 2u, "two fast sprites were cut and two slow ones were not: " + std::to_string(events != nullptr ? events->dropped : 99u));
+    CHECK_MSG(events != nullptr && events->sprite.size() == 2u * 512u + 2u * 4u, "and every sprite's own events are listed: " + std::to_string(events != nullptr ? events->sprite.size() : 0u));
+
+    // A run with no cells (a first frame past its own grid) and one whose period is no number do nothing, as in Advance.
+    SpriteEvents::Step step;
+    SpriteAnimationComponent none = sheet(0, 0, 60.0f);
+    none.frame = 2;
+    SpriteAnimationComponent realNone = none;
+    SpriteAnimationSystem::Advance(realNone, kTick);
+    SpriteEvents::Advance(none, kTick, step);
+    CHECK_MSG(step.after.frame == realNone.frame && sameBits(step.after.elapsed, realNone.elapsed) && step.entered.empty() && !step.finished && !step.truncated, "a run of no cells enters nothing and keeps its time");
+    for (const float rate : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        SpriteAnimationComponent odd = sheet(4, 4, rate);
+        SpriteAnimationComponent realOdd = odd;
+        SpriteAnimationSystem::Advance(realOdd, kTick);
+        SpriteEvents::Advance(odd, kTick, step);
+        CHECK_MSG(step.after.frame == realOdd.frame && sameBits(step.after.elapsed, realOdd.elapsed) && step.entered.empty() && !step.truncated,
+                  "a period that is not a positive number has no cell to cross, here as in Advance (rate " + std::to_string(rate) + ")");
+    }
+}
+
+static void testRemovingTheLastTrackEmptiesTheListAndABudgetCutIsCounted() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 60.0f));
+    registry.emplace<SpriteEventsComponent>(entity, track({{1, "a"}}));
+    SpriteEvents::Collect(registry, kTick);
+    CHECK_MSG(spriteList(registry).size() == 1, "the track made an event");
+    registry.remove<SpriteEventsComponent>(entity);
+    SpriteEvents::Collect(registry, kTick);
+    CHECK_MSG(FindAnimationEvents(registry) != nullptr && spriteList(registry).empty(), "with the last track gone the list is empty and not what it was");
+
+    // A step the budget cut short is counted as one drop, whatever the list held: a loop of two cells at 64 a second over 17 seconds is 1088 steps.
+    entt::registry hitch;
+    const auto sprite = hitch.create();
+    hitch.emplace<SpriteAnimationComponent>(sprite, sheet(2, 1, 64.0f));
+    hitch.emplace<SpriteEventsComponent>(sprite, track({{1, "x"}}));
+    SpriteEvents::Collect(hitch, 17.0f);
+    const AnimationEvents* events = FindAnimationEvents(hitch);
+    CHECK_MSG(events != nullptr && events->dropped == 1u, "a budget cut is counted once: " + std::to_string(events != nullptr ? events->dropped : 99u));
+    CHECK_MSG(events != nullptr && events->sprite.size() == 512u, "the events of the 1024 steps that were taken are listed: " + std::to_string(events != nullptr ? events->sprite.size() : 0u));
+}
+
 static void runTests() {
     testTheFirstCellIsTheTopLeftCornerScaledToTheGrid();
     testCellsRunAcrossBeforeTheyRunDown();
@@ -1044,6 +1134,11 @@ static void runTests() {
     testEventsFollowFromTheHashedStateAloneSoAReplayFromACheckpointMakesThem();
     testTheListIsCappedAndCountsWhatItDropped();
     testTheEventTrackRoundTripsAndABadOneIsDropped();
+
+    testTheStepBudgetIsTheNumberAdvanceHasToTheStep();
+    testAStillIsOnItsFirstCellWhateverItWasLeftOn();
+    testTheCopyKeepsNoFlagFromTheRunBeforeAndGivesUpWhereAdvanceDoes();
+    testRemovingTheLastTrackEmptiesTheListAndABudgetCutIsCounted();
 }
 
-TEST_MAIN("test_sprite", 140)
+TEST_MAIN("test_sprite", 160)

@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -60,7 +60,7 @@
+             drop(at, "of clip '" + clipName + "' has a time that is not a number from 0 to the clip's length");
+             continue;
+         }
+-        if (!entry["name"].IsString() || entry["name"].AsString().empty()) {
++        if (!entry["name"].IsString()) {
+             drop(at, "of clip '" + clipName + "' has no name");
+             continue;
+         }

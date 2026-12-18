@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -237,7 +237,7 @@
+     SocketState* state = registry.ctx().find<SocketState>();
+     if (state == nullptr) return;
+     // Backwards, so an entity saved twice (it cannot be today) ends as the first save had it.
+-    for (auto it = state->saved.rbegin(); it != state->saved.rend(); ++it) {
++    for (auto it = state->saved.begin(); it != state->saved.end(); ++it) {
+         if (!registry.valid(it->entity)) continue;
+         if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) world->matrix = it->matrix;
+     }

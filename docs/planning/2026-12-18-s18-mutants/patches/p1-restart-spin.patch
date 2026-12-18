@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -769,7 +769,7 @@
+ 
+     // A Once tween is finished for exactly the tick it completed: count it and start the next turn.
+     const unsigned int spin = static_cast<unsigned int>(data->getState(data->opaque, self, "spin", 0.0f));
+-    if (spin != 0u && a->tweenIsFinished(a->opaque, prop, spin)) {
++    if (false) {
+         data->setState(data->opaque, self, "spins", data->getState(data->opaque, self, "spins", 0.0f) + 1.0f);
+         const float turn0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+         const float turn1[4] = {0.0f, kTau, 0.0f, 0.0f};

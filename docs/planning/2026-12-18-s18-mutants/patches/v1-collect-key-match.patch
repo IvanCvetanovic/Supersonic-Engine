@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -94,7 +94,7 @@
+         if (step.truncated) ++events->dropped;
+         for (const uint32_t cell : step.entered) {
+             for (const SpriteEventKey& key : track.events) {
+-                if (key.frame != cell) continue;
++                if (key.frame > cell) continue;
+                 AnimationEvent event;
+                 event.entity = entity;
+                 event.kind = AnimationEvent::SpriteFrame;

@@ -1,0 +1,7 @@
+1/3  Recording 180 frames of assets/scenes/AnimationDemo.scene ...
+     180 tick(s), 4 checkpoint(s), 386 bytes
+The recorded checkpoints are not the pinned ones.
+  pinned: 0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,180:ae041befe60bf23f
+  actual: 0:3740b5914b8c3b26,60:9597a4638639f3f0,120:a8c1ee019e0a54fb,180:d9bdcb902893e9c1
+A run that stops reproducing a trusted build is a bug, never a value to re-pin. If the change is meant to
+move the simulation, the entry in UPGRADING.md gives the old and the new value, and the pin moves with it.

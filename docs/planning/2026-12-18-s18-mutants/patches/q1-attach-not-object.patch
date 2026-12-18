@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1773,7 +1773,7 @@
+         // numbers is the default offset. A number a file cannot hold finitely stays what it was written as: the pass that uses it
+         // refuses a matrix that is not a number and leaves the entity where its transform puts it.
+         const auto& b = node["BoneAttach"];
+-        if (!b.IsObject()) {
++        if (false) {
+             registry.remove<BoneAttachComponent>(entity);
+         } else {
+             auto& attach = registry.emplace_or_replace<BoneAttachComponent>(entity);

@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -126,7 +126,7 @@
+ 
+         const uint32_t generation = library.GenerationOf(skin->skeletonID);
+         SocketState::JointCache& cache = state->joints[entity];
+-        if (cache.skeleton != skin->skeletonID || cache.generation != generation || cache.joint != attach.joint) {
++        if (cache.skeleton != skin->skeletonID || cache.generation != generation) {
+             cache.skeleton = skin->skeletonID;
+             cache.generation = generation;
+             cache.joint = attach.joint;

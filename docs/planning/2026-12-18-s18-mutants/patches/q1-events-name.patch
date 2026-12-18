@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1753,7 +1753,7 @@
+         if (node["SpriteEvents"].IsArray()) {
+             for (const Json::Value& entry : node["SpriteEvents"].AsArray()) {
+                 if (track.events.size() >= kMaxSpriteEventKeys) break;
+-                if (!entry.IsObject() || !entry["Name"].IsString() || entry["Name"].AsString().empty()) continue;
++                if (!entry.IsObject() || !entry["Name"].IsString()) continue;
+                 SpriteEventKey key;
+                 key.frame = asU32(entry["Frame"].AsNumber(0.0));
+                 key.name = entry["Name"].AsString();

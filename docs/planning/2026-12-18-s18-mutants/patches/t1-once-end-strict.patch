@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -113,7 +113,7 @@
+     if (dt > 0.0f) tween.elapsed += dt;
+     switch (tween.loop) {
+     case TweenLoop::Once:
+-        if (tween.elapsed >= tween.duration) {
++        if (tween.elapsed > tween.duration) {
+             tween.elapsed = tween.duration;
+             tween.finished = true;
+             return 1.0f;

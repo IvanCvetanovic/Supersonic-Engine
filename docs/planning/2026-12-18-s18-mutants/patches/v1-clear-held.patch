@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -65,7 +65,7 @@
+ }
+ 
+ void Clear(entt::registry& registry) {
+-    if (auto* events = registry.ctx().find<AnimationEvents>()) events->sprite.clear();
++    if (auto* events = registry.ctx().find<AnimationEvents>()) (void)events;
+ }
+ 
+ void Collect(entt::registry& registry, float fixedDelta) {

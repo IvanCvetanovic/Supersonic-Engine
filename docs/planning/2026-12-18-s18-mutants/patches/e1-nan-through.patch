@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -97,7 +97,7 @@
+ } // namespace
+ 
+ float Evaluate(uint32_t kind, float t) {
+-    if (!(t > 0.0f)) return 0.0f; // also a NaN
++    if (t < 0.0f) return 0.0f; // also a NaN
+     if (t >= 1.0f) return 1.0f;
+     return static_cast<float>(curve(kind, static_cast<double>(t)));
+ }

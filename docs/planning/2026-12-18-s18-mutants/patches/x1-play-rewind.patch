@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -728,7 +728,7 @@
+     SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+     if (!sprite) return;
+     // A non-looping run that stopped on its last cell would stop again on its next step; "play" on it means from the top.
+-    if (SpriteEvents::IsFinished(*sprite)) {
++    if (false) {
+         sprite->frame = 0;
+         sprite->elapsed = 0.0f;
+     }

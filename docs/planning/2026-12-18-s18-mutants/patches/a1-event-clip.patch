@@ -1,0 +1,10 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -475,7 +475,6 @@
+             event.nameId = EventQueue::NameId(key.name);
+             event.time = key.time;
+             event.name = key.name;
+-            event.clip = clip->name;
+             pushSkeletal(registry, events, std::move(event));
+         }
+         if (crossed.truncated && events != nullptr) ++events->dropped;

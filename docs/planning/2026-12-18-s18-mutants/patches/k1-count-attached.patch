@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -202,7 +202,7 @@
+         if (!finite(placed)) { unresolved(item.entity, "the matrix it would have is not a number"); continue; }
+         state->saved.push_back({item.entity, world.matrix});
+         world.matrix = placed;
+-        ++result.attached;
++        
+ 
+         if (!childrenBuilt) {
+             for (const entt::entity entity : registry.view<HierarchyComponent>()) {

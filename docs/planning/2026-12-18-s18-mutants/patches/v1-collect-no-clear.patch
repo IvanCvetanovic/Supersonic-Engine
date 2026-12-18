@@ -1,0 +1,10 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -76,7 +76,6 @@
+     }
+     AnimationEvents* events = registry.ctx().find<AnimationEvents>();
+     if (events == nullptr) events = &registry.ctx().emplace<AnimationEvents>();
+-    events->sprite.clear();
+ 
+     const bool anyInactive = Activation::Any(registry);
+     Step step;

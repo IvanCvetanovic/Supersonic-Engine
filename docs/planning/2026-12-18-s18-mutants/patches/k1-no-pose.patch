@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -121,7 +121,7 @@
+         const auto* skin = registry.try_get<SkinnedMeshComponent>(target);
+         if (skin == nullptr) { unresolved(entity, "the entity it follows has no skeleton"); continue; }
+         const Skeleton* skeleton = library.GetSkeleton(skin->skeletonID);
+-        if (skeleton == nullptr || skin->jointMatrices.size() != skeleton->joints.size()) { unresolved(entity, "the entity it follows has no pose yet"); continue; }
++        if (skeleton == nullptr || false) { unresolved(entity, "the entity it follows has no pose yet"); continue; }
+         if (!registry.all_of<WorldTransformComponent>(entity) || !registry.all_of<WorldTransformComponent>(target)) { unresolved(entity, "it or the entity it follows has no transform"); continue; }
+ 
+         const uint32_t generation = library.GenerationOf(skin->skeletonID);

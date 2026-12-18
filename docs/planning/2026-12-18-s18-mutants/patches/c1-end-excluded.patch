@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -123,7 +123,7 @@
+         const float start = std::clamp(from, 0.0f, duration);
+         const float end = std::clamp(advanced, 0.0f, duration);
+         if (end > start) {
+-            const uint32_t last = upper(end);
++            const uint32_t last = lower(end);
+             for (uint32_t i = upper(start); i < last; ++i) keys.push_back(i);
+             result.reachedEnd = end >= duration;
+         } else if (end < start) {

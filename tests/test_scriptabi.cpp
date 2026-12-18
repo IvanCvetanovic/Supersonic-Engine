@@ -3537,6 +3537,7 @@ static void testTheAnimationExBlockStartsRunsAndStopsATween() {
     CHECK_EQ(a.tweenIsActive(a.opaque, token, id), 1);
     CHECK_EQ(a.tweenIsActive(a.opaque, token, 0), 1);
     CHECK_EQ(a.tweenIsFinished(a.opaque, token, id), 0);
+    CHECK_EQ(a.tweenIsFinished(a.opaque, token, 0), 0);   // id 0 is any tween of the entity, and none of them has finished
     TweenSystem::Update(registry, 0.25f);
     CHECK_MSG(registry.get<TransformComponent>(entity).position == glm::vec3(2.5f, 1.0f, 3.0f), "a quarter of the way in a linear tween is a quarter of the way");
     TweenSystem::Update(registry, 0.25f);
@@ -3552,6 +3553,19 @@ static void testTheAnimationExBlockStartsRunsAndStopsATween() {
     CHECK_EQ(a.tweenIsFinished(a.opaque, token, id), 0);
     CHECK_EQ(a.tweenIsFinished(a.opaque, token, 0), 0);
     CHECK_MSG(registry.try_get<TweenComponent>(entity) == nullptr, "and the component goes with its last tween");
+
+    // Two at once, one that completes and one that does not: id 0 reads "any", and each id its own.
+    const unsigned int brief = a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, SUPERSONIC_TWEEN_ONCE, from, to, 0.25f, nullptr);
+    const unsigned int long_ = a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_SCALE, 0, SUPERSONIC_TWEEN_LOOP, from, to, 2.0f, nullptr);
+    TweenSystem::Update(registry, 0.25f);
+    CHECK_EQ(a.tweenIsFinished(a.opaque, token, 0), 1);
+    CHECK_EQ(a.tweenIsActive(a.opaque, token, 0), 1);
+    CHECK_EQ(a.tweenIsFinished(a.opaque, token, brief), 1);
+    CHECK_EQ(a.tweenIsActive(a.opaque, token, brief), 0);
+    CHECK_EQ(a.tweenIsFinished(a.opaque, token, long_), 0);
+    CHECK_EQ(a.tweenIsActive(a.opaque, token, long_), 1);
+    CHECK_EQ(a.tweenStop(a.opaque, token, 0), 2u);   // both go, the one that is only waiting to be seen included
+    CHECK_MSG(registry.try_get<TweenComponent>(entity) == nullptr, "(and nothing is left of either)");
 
     // Ids count up per entity; stop(id) stops that one, stop(0) every one, and what stopped is counted.
     const unsigned int first = a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_SCALE, 0, SUPERSONIC_TWEEN_LOOP, from, to, 2.0f, nullptr);
@@ -3638,6 +3652,13 @@ static void testTheAnimationExBlockRefusesATweenItCannotMake() {
     CHECK_EQ(a.tweenStart(a.opaque, token, -1, 0, SUPERSONIC_TWEEN_ONCE, zero, one, 1.0f, nullptr), 0u);
     CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, 3, zero, one, 1.0f, nullptr), 0u);
     CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, -1, zero, one, 1.0f, nullptr), 0u);
+    // A number that is a good one when read as the eight bits an enum of a byte holds (256 is 0, 257 and -255 are 1) is still not a target or a loop mode.
+    CHECK_EQ(a.tweenStart(a.opaque, token, 256, 0, SUPERSONIC_TWEEN_ONCE, zero, one, 1.0f, nullptr), 0u);
+    CHECK_EQ(a.tweenStart(a.opaque, token, 257, 0, SUPERSONIC_TWEEN_ONCE, zero, one, 1.0f, nullptr), 0u);
+    CHECK_EQ(a.tweenStart(a.opaque, token, -255, 0, SUPERSONIC_TWEEN_ONCE, zero, one, 1.0f, nullptr), 0u);
+    CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, 256, zero, one, 1.0f, nullptr), 0u);
+    CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, 257, zero, one, 1.0f, nullptr), 0u);
+    CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, -255, zero, one, 1.0f, nullptr), 0u);
     CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, SUPERSONIC_TWEEN_ONCE, nullptr, one, 1.0f, nullptr), 0u);
     CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, SUPERSONIC_TWEEN_ONCE, zero, nullptr, 1.0f, nullptr), 0u);
     CHECK_EQ(a.tweenStart(a.opaque, token, SUPERSONIC_TWEEN_POSITION, 0, SUPERSONIC_TWEEN_ONCE, nan, one, 1.0f, nullptr), 0u);
@@ -3695,7 +3716,8 @@ static void testTheAnimationExBlockControlsAFlipbook() {
     CHECK_MSG(!sprite.playing, "the run stopped on its last cell");
     CHECK_EQ(a.spriteIsFinished(a.opaque, token), 1);
 
-    // Play on a finished non-looping run starts it again from the first cell.
+    // Play on a finished non-looping run starts it again from the first cell, with no time carried into it (some a layer left there).
+    sprite.elapsed = 0.125f;
     a.spritePlay(a.opaque, token);
     CHECK_MSG(sprite.playing && sprite.frame == 0u && sprite.elapsed == 0.0f, "play on a finished run starts it from the first cell");
     CHECK_EQ(a.spriteIsFinished(a.opaque, token), 0);
@@ -4041,4 +4063,4 @@ static void runTests() {
     testAScriptStartsATweenAndHearsASpriteEventThroughTheRealPass();
 }
 
-TEST_MAIN("test_scriptabi", 1231)
+TEST_MAIN("test_scriptabi", 1240)

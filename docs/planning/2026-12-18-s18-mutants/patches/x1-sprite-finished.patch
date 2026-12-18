@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -759,7 +759,7 @@
+ 
+ int scriptAnimExSpriteIsFinished(void* opaque, SupersonicEntity entityId) {
+     const SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+-    return (sprite && SpriteEvents::IsFinished(*sprite)) ? 1 : 0;
++    return sprite ? 1 : 0;
+ }
+ 
+ // One list's entry as the script reads it. The names are the ids events->nameId answers; the entity is the token of the owner, 0 when it is gone.

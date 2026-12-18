@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -99,7 +99,7 @@
+ CrossResult Crossed(const std::vector<AnimationEventKey>& events, float duration, bool loop, float from, float delta,
+                     std::vector<uint32_t>& keys) {
+     CrossResult result;
+-    if (!(duration > 0.0f) || !std::isfinite(duration) || !std::isfinite(from) || !std::isfinite(delta) || delta == 0.0f) {
++    if (!(duration > 0.0f) || !std::isfinite(duration) || !std::isfinite(from) || !std::isfinite(delta)) {
+         return result;
+     }
+     // The sum AnimationSystem::Advance makes, in float, so a clip is held to the clock it actually shows.

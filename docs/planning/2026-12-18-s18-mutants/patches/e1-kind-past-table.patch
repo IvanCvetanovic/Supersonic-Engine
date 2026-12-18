@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -50,7 +50,7 @@
+ 
+ // t is strictly inside (0, 1) here.
+ double curve(uint32_t kind, double t) {
+-    if (kind == kLinear || kind >= kCount) return t;
++    if (kind == kLinear || kind > kCount) return t;
+     const uint32_t family = (kind - 1u) / 3u;
+     const uint32_t mode = (kind - 1u) % 3u;
+     switch (family) {

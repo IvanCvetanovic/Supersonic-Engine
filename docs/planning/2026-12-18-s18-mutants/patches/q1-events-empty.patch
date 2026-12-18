@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1760,7 +1760,7 @@
+                 track.events.push_back(std::move(key));
+             }
+         }
+-        if (track.events.empty()) {
++        if (false) {
+             registry.remove<SpriteEventsComponent>(entity);
+         } else {
+             registry.emplace_or_replace<SpriteEventsComponent>(entity, std::move(track));

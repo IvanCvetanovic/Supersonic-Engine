@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -128,7 +128,7 @@
+             result.reachedEnd = end >= duration;
+         } else if (end < start) {
+             const uint32_t first = lower(end);
+-            for (uint32_t i = lower(start); i-- > first;) keys.push_back(i);
++            for (uint32_t i = lower(start); i-- > first + 1;) keys.push_back(i);
+             result.reachedEnd = end <= 0.0f;
+         }
+         return result;

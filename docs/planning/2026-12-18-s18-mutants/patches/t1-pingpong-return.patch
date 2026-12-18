@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -17,7 +17,7 @@
+ float fraction(const Tween& tween) {
+     if (tween.finished || !(tween.duration > 0.0f)) return 1.0f;
+     if (tween.loop == TweenLoop::PingPong && tween.elapsed > tween.duration) {
+-        return Easing::Evaluate(tween.easing, (2.0f * tween.duration - tween.elapsed) / tween.duration);
++        return Easing::Evaluate(tween.easing, (tween.duration - tween.elapsed) / tween.duration);
+     }
+     return Easing::Evaluate(tween.easing, tween.elapsed / tween.duration);
+ }

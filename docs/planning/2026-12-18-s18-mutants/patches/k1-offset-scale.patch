@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -61,7 +61,7 @@
+     TransformComponent offset;
+     offset.position = attach.offsetPosition;
+     offset.rotation = attach.offsetRotation;
+-    offset.scale = attach.offsetScale;
++    
+     return offset.getModelMatrix();
+ }
+ 

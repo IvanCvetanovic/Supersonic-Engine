@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -70,7 +70,7 @@
+                     return true;
+                 }
+             }
+-            script->state.emplace_back(tween.name, v[0]);
++            
+             return true;
+         }
+         return false;

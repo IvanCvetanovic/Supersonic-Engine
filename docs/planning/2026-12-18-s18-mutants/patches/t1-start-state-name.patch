@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -149,7 +149,7 @@
+     if (!std::isfinite(duration) || duration < 0.0f) return 0;
+     // A cycle with no length has no value to hold: only a Once tween may be instant.
+     if (loop != TweenLoop::Once && !(duration > 0.0f)) return 0;
+-    if (target == TweenTarget::StateValue && (name == nullptr || name[0] == '\0')) return 0;
++    
+     if (!hasTarget(registry, entity, target)) return 0;
+ 
+     auto& component = registry.get_or_emplace<TweenComponent>(entity);

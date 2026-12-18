@@ -25,6 +25,7 @@
 #include "core/ComponentCodec.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
+#include "core/Log.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -1233,6 +1234,55 @@ static void testAdvanceListsTheKeysThisFramesClockCrossed() {
     clearReloadDir();
 }
 
+static void testTwoAnimatorsOnOneClipEachReportTheirOwnKeysAndAFullListCountsWhatItRefuses() {
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    writeText(ClipEvents::SidecarPath(kReloadRig), kBenderSidecar);
+    {
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto first = makeAnimatedAt(registry, library, kReloadRig);
+        const auto second = makeAnimatedAt(registry, library, kReloadRig);
+        for (const auto e : {first, second}) {
+            auto& animator = registry.get<AnimatorComponent>(e);
+            animator.clipName = "Bend";
+            animator.blendDuration = 0.0f;
+            animator.time = 0.4f;
+        }
+        AnimationSystem::Advance(registry, library, 0.25f);
+        const auto& list = skeletalList(registry);
+        size_t ofFirst = 0, ofSecond = 0;
+        for (const auto& event : list) {
+            if (event.entity == first) ++ofFirst;
+            if (event.entity == second) ++ofSecond;
+        }
+        CHECK_MSG(list.size() == 2u && ofFirst == 1u && ofSecond == 1u, "each animator reports the key its own clock crossed, once, and not the keys of the animator before it: " + std::to_string(list.size()));
+    }
+    {
+        // A list that is full refuses the rest and counts them. 21 animators cross 200 keys each: 4200 asked for, 4096 held.
+        std::string text = "{\"events\": [";
+        for (int i = 0; i < 200; ++i) text += std::string(i ? "," : "") + "{\"clip\": \"Bend\", \"time\": 0.5, \"name\": \"k" + std::to_string(i) + "\"}";
+        text += "]}";
+        writeText(ClipEvents::SidecarPath(kReloadRig), text);
+        entt::registry registry;
+        AnimationLibrary library;
+        for (int i = 0; i < 21; ++i) {
+            const auto e = makeAnimatedAt(registry, library, kReloadRig);
+            auto& animator = registry.get<AnimatorComponent>(e);
+            animator.clipName = "Bend";
+            animator.blendDuration = 0.0f;
+            animator.time = 0.4f;
+        }
+        AnimationSystem::Advance(registry, library, 0.25f);
+        const AnimationEvents* events = FindAnimationEvents(registry);
+        CHECK_MSG(events != nullptr && events->skeletal.size() == kMaxEventsPerList, "the list holds its limit and no more: " + std::to_string(events ? events->skeletal.size() : 0));
+        CHECK_MSG(events != nullptr && events->dropped == 21u * 200u - kMaxEventsPerList, "and says how many it refused: " + std::to_string(events ? events->dropped : 0));
+        AnimationSystem::Advance(registry, library, 0.0f);
+        CHECK_MSG(skeletalList(registry).empty(), "(and the next frame's list starts empty)");
+    }
+    clearReloadDir();
+}
+
 static void testAModelWithNoEventsMakesNoList() {
     // The context is made by the first entry and not before: a game that never authors an event has no list and no cost.
     entt::registry registry;
@@ -1946,6 +1996,294 @@ static void testTheFrameRunsTheSocketsAfterThePosesAndPutsThemBackBeforeTheTick(
 // of every component as it was to the bit (the degrees-and-back of the offset rotation would not). Clicking its buttons needs a
 // pointer on a real window: docs/planning/2026-12-18-s18-local-handoff.md.
 
+// --- what the mutation pass found alive (S18 closing) -------------------------------------------------------------------
+//
+// Seams the cases above stepped over, each found by planting the defect (docs/planning/2026-12-18-s18-mutants/): a clip with no keys that plays once, a clip that is gone, a hitch past
+// the lap limit counted, a Load that replaces what the clips held, the two ways a pass can be repeated without the other half, a chain at the bound, a target that is switched off, a
+// rig with no pose, and a joint with no name.
+
+static void testAClipWithNoKeysStillReportsItsFinishAndALostClipIsNotFinished() {
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    writeText(ClipEvents::SidecarPath(kReloadRig), R"({"events": [{"clip": "Twist", "time": 0.5, "name": "twist"}]})"); // Bend has no key at all
+
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = makeAnimatedAt(registry, library, kReloadRig);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    animator.blendDuration = 0.0f;
+    animator.loop = false;
+    AnimationSystem::Advance(registry, library, 0.1f); // adopts Bend
+    animator.time = 1.9f;
+    AnimationSystem::Advance(registry, library, 0.25f);
+    CHECK_MSG(animator.finished, "the clock reached the end of a clip with no key");
+    CHECK_MSG(skeletalList(registry).size() == 1 && skeletalList(registry)[0].kind == AnimationEvent::SkeletalFinished, "and its finish is reported all the same");
+
+    // The clip is gone (a name the rig does not have): there is nothing it could be finished of.
+    animator.clipName = "Nonesuch";
+    AnimationSystem::Advance(registry, library, 0.1f);
+    CHECK_MSG(!animator.finished, "an animator whose clip does not exist is not finished");
+    clearReloadDir();
+}
+
+static void testAHitchPastTheLapLimitIsCounted() {
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    writeText(ClipEvents::SidecarPath(kReloadRig), kBenderSidecar);
+
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = makeAnimatedAt(registry, library, kReloadRig);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    animator.blendDuration = 0.0f;
+    animator.loop = true;
+    AnimationSystem::Advance(registry, library, 0.1f); // adopts Bend
+    AnimationSystem::Advance(registry, library, 100.0f); // fifty laps of a two second clip in one frame
+    const AnimationEvents* events = FindAnimationEvents(registry);
+    CHECK_MSG(events != nullptr && events->dropped == 1u, "a frame that went round more often than the limit says so, once: " + std::to_string(events != nullptr ? events->dropped : 99u));
+    CHECK_MSG(!skeletalList(registry).empty(), "and lists the keys of the laps it did count");
+    clearReloadDir();
+}
+
+static size_t clipEventsLogLines() {
+    size_t count = 0;
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == "ClipEvents") ++count;
+    }
+    return count;
+}
+
+static void testTheSidecarSaysWhatIsWrongWithItOnceAndAMissingOneSaysNothing() {
+    std::vector<AnimationClip> clips(1);
+    clips[0].name = "Bend";
+    clips[0].duration = 2.0f;
+
+    // Text that is not JSON gets ONE sentence saying so (and no second one about a list it never reached); JSON with no list gets its own.
+    ClipEvents::ApplyResult result = ClipEvents::Apply("this is not json", clips);
+    CHECK_MSG(result.warnings.size() == 1u && result.warnings[0].find("not JSON") != std::string::npos, "text that is not JSON is told so, once");
+    result = ClipEvents::Apply("{}", clips);
+    CHECK_MSG(result.warnings.size() == 1u && result.warnings[0].find("no \"events\" list") != std::string::npos, "JSON with no list is told so");
+
+    // Two clips that share a name: a key goes to the first, as a lookup by name finds it.
+    std::vector<AnimationClip> twins(2);
+    twins[0].name = "Walk";
+    twins[0].duration = 2.0f;
+    twins[1].name = "Walk";
+    twins[1].duration = 2.0f;
+    ClipEvents::Apply(R"({"events": [{"clip": "Walk", "time": 1.0, "name": "k"}]})", twins);
+    CHECK_MSG(twins[0].events.size() == 1u && twins[1].events.empty(), "a key goes to the first clip of its name");
+
+    // A model with no sidecar says nothing at all (it is the ordinary case); one with a sidecar says what it attached.
+    Log::Clear();
+    ClipEvents::Load("assets/models/there_is_no_such_model.gltf", clips);
+    CHECK_MSG(clipEventsLogLines() == 0u, "a missing sidecar is not worth a line");
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    writeText(ClipEvents::SidecarPath(kReloadRig), kBenderSidecar);
+    Log::Clear();
+    ClipEvents::Load(kReloadRig, clips);
+    CHECK_MSG(clipEventsLogLines() >= 1u, "and a sidecar that is there says what it did");
+    clearReloadDir();
+
+    // A move whose sum is not a number (a clock near the top of a float, a delta as large) crosses nothing, for a loop as for a clip that plays once.
+    const auto keys = keysAt({0.0f, 0.5f, 1.0f});
+    ClipEvents::CrossResult huge;
+    const auto got = crossed(keys, 2.0f, true, 3.0e38f, 3.0e38f, &huge);
+    CHECK_MSG(got.empty() && !huge.truncated && !huge.reachedEnd, "an advance that overflows crosses nothing and is not a hitch");
+}
+
+static void testALoadReplacesWhatTheClipsHeld() {
+    std::vector<AnimationClip> clips(1);
+    clips[0].name = "Bend";
+    clips[0].duration = 2.0f;
+    clips[0].events.push_back({1.0f, "left over"});
+    ClipEvents::Load("assets/models/there_is_no_such_model.gltf", clips); // no sidecar beside it
+    CHECK_MSG(clips[0].events.empty(), "a Load with no sidecar leaves the clips with no keys, not with the ones they had");
+}
+
+static void testAPassRepeatedWithoutItsOtherHalfPutsNothingStaleBack() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(1.0f, 2.0f, 3.0f), 0.25f, "Bend", 0.9f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.0f, 0.5f, 0.0f));
+
+    // A frame that never restored: Apply runs a second time after the next transform pass has rewritten the matrices. What it saves is THIS frame's, and a Restore
+    // puts those back - not the first Apply's, which are a frame old.
+    frameUpToSockets(w);
+    SocketSystem::Apply(w.registry, w.library);
+    w.registry.get<TransformComponent>(character).position = glm::vec3(9.0f, 2.0f, 3.0f);
+    frameUpToSockets(w);
+    const glm::mat4 passed = worldOf(w.registry, prop);
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(!matBits(worldOf(w.registry, prop), passed), "(the second Apply placed the prop)");
+    SocketSystem::Restore(w.registry);
+    CHECK_MSG(matBits(worldOf(w.registry, prop), passed), "a Restore after a repeated Apply gives back what the transform pass left, not the matrix of the frame before");
+
+    // And the other way round: a second Restore, after the next transform pass, writes nothing at all.
+    w.registry.get<TransformComponent>(character).position = glm::vec3(-4.0f, 2.0f, 3.0f);
+    frameUpToSockets(w);
+    const glm::mat4 fresh = worldOf(w.registry, prop);
+    SocketSystem::Restore(w.registry);
+    CHECK_MSG(matBits(worldOf(w.registry, prop), fresh), "a Restore with nothing applied since the last one leaves the new matrices alone");
+}
+
+static void testAChainAtTheBoundIsPlacedAndOneLongerIsNot() {
+    for (const int length : {64, 65}) {
+        SocketWorld w;
+        EntityIds::Attach(w.registry);
+        const auto root = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+        EntityIds::Assign(w.registry, root);
+        entt::entity previous = root;
+        for (int i = 0; i < length; ++i) {
+            const auto link = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+            EntityIds::Assign(w.registry, link);
+            auto& attach = w.registry.emplace<BoneAttachComponent>(link);
+            attach.joint = "Upper";
+            attach.skinned.id = EntityIds::Of(w.registry, previous);
+            previous = link;
+        }
+        frameUpToSockets(w);
+        const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+        if (length == 64) {
+            CHECK_MSG(result.attached == 64u && result.unresolved == 0u, "a chain of 64 sockets is the longest that is followed: " + std::to_string(result.attached) + " placed, " + std::to_string(result.unresolved) + " not");
+        } else {
+            CHECK_MSG(result.unresolved == 1u && result.attached == 64u, "one longer is cut at the bound, once, and the rest are placed: " + std::to_string(result.attached) + " placed, " + std::to_string(result.unresolved) + " not");
+        }
+    }
+}
+
+static size_t socketLogLines() {
+    size_t count = 0;
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == "SocketSystem" && entry.message.find("cannot be attached") != std::string::npos) ++count;
+    }
+    return count;
+}
+
+static void testASocketThatCannotBePlacedIsNamedOnceUntilItResolvesOrIsTakenOff() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    makeProp(w, character, "Upper"); // one that works, so the pass has attachments to look after on every frame
+    const auto bad = makeProp(w, character, "Elbow"); // a joint the rig does not have
+    frameUpToSockets(w);
+    Log::Clear();
+    SocketSystem::Apply(w.registry, w.library);
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(socketLogLines() == 1u, "a socket that cannot be placed is named once, not on every frame: " + std::to_string(socketLogLines()));
+
+    // It gets a joint that exists: placed, and forgotten. Broken again, it is named again.
+    w.registry.get<BoneAttachComponent>(bad).joint = "Upper";
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(socketLogLines() == 1u, "(resolved: nothing new to say)");
+    w.registry.get<BoneAttachComponent>(bad).joint = "Elbow";
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(socketLogLines() == 2u, "and when it breaks again it is named again: " + std::to_string(socketLogLines()));
+
+    // Taken off and put back failing, it is a new story too.
+    w.registry.remove<BoneAttachComponent>(bad);
+    SocketSystem::Apply(w.registry, w.library);
+    w.registry.emplace<BoneAttachComponent>(bad).joint = "Elbow";
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(socketLogLines() == 3u, "an attachment removed and added back is named again: " + std::to_string(socketLogLines()));
+}
+
+static void testASocketIsPlacedAfterTheNearestAttachmentThatPlacesItsTarget() {
+    // x follows b; b is a hierarchy child of a (and carries a socket of its own, on the root); a is on the root too. x depends on b, the NEAREST of the two attachments on its
+    // target's way up, and not on a: placed after a and before b it would hang from the matrix b had before it was moved.
+    SocketWorld w;
+    EntityIds::Attach(w.registry);
+    const auto root = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+    const auto a = makeSkinnedAt(w, kFixture, glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    const auto b = makeSkinnedAt(w, kFixture, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    const auto x = makeSkinnedAt(w, kFixture, glm::vec3(0.0f, 0.0f, 1.0f), 0.0f, "Bend", 0.5f);
+    for (const auto e : {root, a, b, x}) EntityIds::Assign(w.registry, e);
+    w.registry.emplace<HierarchyComponent>(b, a);
+    const auto attach = [&](entt::entity e, entt::entity target) {
+        auto& component = w.registry.emplace<BoneAttachComponent>(e);
+        component.joint = "Upper";
+        component.skinned.id = EntityIds::Of(w.registry, target);
+    };
+    attach(a, root);
+    attach(b, root);
+    attach(x, b); // made last: the storage lists it first
+    frameUpToSockets(w);
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(result.attached == 3u && result.unresolved == 0u, "all three are placed");
+    CHECK_MSG(matNear(worldOf(w.registry, x), worldOf(w.registry, b) * jointOf(w, b, "Upper")), "x hangs from where b IS after it was placed");
+}
+
+static void testManyIndependentSocketsDoNotUseUpTheBoundOfAChain() {
+    SocketWorld w;
+    EntityIds::Attach(w.registry);
+    const auto root = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(w.registry, root);
+    const auto attach = [&](entt::entity e, entt::entity target) {
+        auto& component = w.registry.emplace<BoneAttachComponent>(e);
+        component.joint = "Upper";
+        component.skinned.id = EntityIds::Of(w.registry, target);
+    };
+    const auto first = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(w.registry, first);
+    attach(first, root);
+    const auto second = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(w.registry, second);
+    attach(second, first); // a pair that depends on one another, made BEFORE the crowd, so the pass meets the crowd first
+    for (int i = 0; i < 70; ++i) {
+        const auto lone = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+        EntityIds::Assign(w.registry, lone);
+        attach(lone, root);
+    }
+    frameUpToSockets(w);
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(result.attached == 72u && result.unresolved == 0u, "seventy lone sockets and a pair are all placed, however many were met first: " + std::to_string(result.attached) + " placed, " + std::to_string(result.unresolved) + " not");
+}
+
+static void testAChildWithNoTransformIsLeftAloneAndTheRestStillFollows() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(1.0f, 2.0f, 3.0f), 0.25f, "Bend", 0.9f);
+    const auto prop = makeProp(w, character, "Upper");
+    const auto bare = w.registry.create(); // a group with no transform of its own, hanging under the prop
+    w.registry.emplace<HierarchyComponent>(bare, prop);
+    const auto child = w.registry.create();
+    w.registry.emplace<TransformComponent>(child).position = glm::vec3(0.0f, 1.0f, 0.0f);
+    w.registry.emplace<HierarchyComponent>(child, prop);
+    frameUpToSockets(w);
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(result.attached == 1u && w.registry.all_of<WorldTransformComponent>(child), "the prop is placed and nothing is asked of the entity with no transform");
+    CHECK_MSG(matNear(worldOf(w.registry, child), worldOf(w.registry, prop) * w.registry.get<TransformComponent>(child).getModelMatrix()), "and the child that has one follows");
+    CHECK_MSG(!w.registry.all_of<WorldTransformComponent>(bare), "(the bare one got no world matrix from it)");
+    SocketSystem::Restore(w.registry);
+}
+
+static void testASocketIsNotPlacedOnASwitchedOffTargetOrARigWithNoPoseYet() {
+    SocketWorld w;
+    EntityIds::Attach(w.registry);
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(2.0f, 0.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(w.registry, character);
+    const auto prop = makeProp(w, entt::null, "Upper"); // not its child: only the id ties them
+    w.registry.get<BoneAttachComponent>(prop).skinned.id = EntityIds::Of(w.registry, character);
+    frameUpToSockets(w);
+    const glm::mat4 before = worldOf(w.registry, prop);
+
+    CHECK(Activation::SetActive(w.registry, character, false));
+    SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(result.attached == 0u && result.unresolved == 1u && matBits(worldOf(w.registry, prop), before), "a prop does not follow a character that is switched off, and says it could not");
+    CHECK(Activation::SetActive(w.registry, character, true));
+
+    // A rig that has no pose yet (the first frame, before any evaluation): the joint matrices are not there, and the prop stays where it is.
+    w.registry.get<SkinnedMeshComponent>(character).jointMatrices.clear();
+    result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(result.attached == 0u && result.unresolved == 1u && matBits(worldOf(w.registry, prop), before), "nor does it follow a rig that has no pose yet");
+
+    // A joint with no name is never found by an empty one.
+    Skeleton unnamed;
+    unnamed.joints.resize(1);
+    CHECK_EQ(SocketSystem::FindJoint(unnamed, ""), -1);
+    unnamed.joints[0].name = "Hand";
+    CHECK_EQ(SocketSystem::FindJoint(unnamed, "Hand"), 0);
+}
+
 struct HeadlessInspectorContext {
     HeadlessInspectorContext() {
         ImGui::CreateContext();
@@ -2117,6 +2455,7 @@ static void runTests() {
     testCuttingAnAdvanceInTwoListsTheSameKeys();
     testTheLibraryLoadsTheSidecarWithTheRigAndAReloadReadsItAgain();
     testAdvanceListsTheKeysThisFramesClockCrossed();
+    testTwoAnimatorsOnOneClipEachReportTheirOwnKeysAndAFullListCountsWhatItRefuses();
     testAModelWithNoEventsMakesNoList();
     testTheOutgoingClipOfACrossFadeFiresNothing();
     testAClipThatPlaysOnceFinishes();
@@ -2133,8 +2472,19 @@ static void runTests() {
     testAReloadedRigMeansTheJointNamesAreLookedUpAgain();
     testTheBoneAttachRoundTripsAndABadOneIsDropped();
     testTheFrameRunsTheSocketsAfterThePosesAndPutsThemBackBeforeTheTick();
+    testAClipWithNoKeysStillReportsItsFinishAndALostClipIsNotFinished();
+    testAHitchPastTheLapLimitIsCounted();
+    testALoadReplacesWhatTheClipsHeld();
+    testTheSidecarSaysWhatIsWrongWithItOnceAndAMissingOneSaysNothing();
+    testAPassRepeatedWithoutItsOtherHalfPutsNothingStaleBack();
+    testAChainAtTheBoundIsPlacedAndOneLongerIsNot();
+    testASocketIsNotPlacedOnASwitchedOffTargetOrARigWithNoPoseYet();
+    testASocketThatCannotBePlacedIsNamedOnceUntilItResolvesOrIsTakenOff();
+    testASocketIsPlacedAfterTheNearestAttachmentThatPlacesItsTarget();
+    testManyIndependentSocketsDoNotUseUpTheBoundOfAChain();
+    testAChildWithNoTransformIsLeftAloneAndTheRestStillFollows();
     testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens();
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 395)
+TEST_MAIN("test_skeletal", 430)

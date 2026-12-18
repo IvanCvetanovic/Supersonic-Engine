@@ -1,0 +1,158 @@
+e1-end-not-exact	KILLED	test_tween	a t of exactly 1 goes through the curve, so an elastic or a back curve does not land on its target to the bit | test_tween: OutExpo: 1 of 22 samples differ from tools/easing_ref.py; the first t=1.000000 got 0x3F7FC000 want 0x3F800000 | 2s
+e1-nan-through	KILLED	test_tween	a NaN reaches the curve and comes out NaN | test_tween: InOutSine: 1 of 22 samples differ from tools/easing_ref.py; the first t=0.000000 got 0x80000000 want 0x0000000 | 2s
+e1-back-c2	KILLED	test_tween	the in-out back curve overshoots by another constant | test_tween: InOutBack: 18 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0xBC86EEC7 want 0xBC8950 | 2s
+e1-bounce-n1	KILLED	test_tween	every bounce curve | test_tween: InBounce: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C5C4C2A want 0x3C5C000 | 2s
+e1-expo-in-offset	KILLED	test_tween	in-expo is shifted | test_tween: InExpo: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3B45672A want 0x3AC5672A | 2s
+e1-power-loop	KILLED	test_tween	every polynomial curve is one degree too high | test_tween: InQuad: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x39800000 want 0x3B800000 | 2s
+e1-quart-scale	KILLED	test_tween	in-out quart rises at the wrong rate | test_tween: InOutQuart: 10 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x38800000 want 0x39000 | 2s
+e1-circ-out-sign	KILLED	test_tween	out-circ takes the root of a negative | test_tween: OutCirc: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0xFFC00000 want 0x3EB22B20 | 2s
+e1-name-outback	KILLED	test_tween	a curve is called by the wrong name | test_tween: kind 23 is called OutBack, not OutBak | 2s
+e1-kind-past-table	KILLED	test_tween,test_scriptabi	kind 31, one past the table, is read as a bounce | test_tween: a kind this engine does not know is a straight line | 2s
+e1-sine-out	KILLED	test_tween	out-sine is a cosine | test_tween: OutSine: 19 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3F7EC46D want 0x3DC8BD36 | 2s
+e1-elastic-c5	KILLED	test_tween	in-out elastic rings at another rate | test_tween: InOutElastic: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x396D921A want 0x3A8 | 1s
+e1-mode-decode	KILLED	test_tween	every curve takes the wrong mode | test_tween: InQuad: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3DF80000 want 0x3B800000 | 2s
+e1-family-decode	KILLED	test_tween	every curve takes the wrong family | test_tween: InOutQuad: 19 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3A800000 want 0x3C0000 | 2s
+t1-pingpong-return	KILLED	test_tween	the return half of a ping-pong runs the wrong way | test_tween: ping-pong tick 4 is 0.000000 | 8s
+t1-pingpong-boundary	SURVIVED		EQUIVALENT: at elapsed == duration the forward fraction and the return fraction are both exactly 1 |  | 6s
+t1-once-end-strict	KILLED	test_tween,test_scriptabi	a Once tween whose step lands exactly on the duration finishes a tick late | test_tween: got 33, expected 32 | 7s
+t1-loop-fmod	KILLED	test_tween	a loop loses the part of the step past its end | test_tween: a step of three and a quarter cycles is a quarter of the way round: 0.000000 | 6s
+t1-pingpong-period	KILLED	test_tween	a ping-pong has the period of a loop | test_tween: ping-pong tick 3 is 0.000000 | 5s
+t1-negative-dt	KILLED	test_tween	a negative step runs a tween backwards | test_tween: a zero, negative or NaN step moves nothing | 6s
+t1-sample-lerp	KILLED	test_tween	the lerp that does not land on `to` exactly | test_tween: e = 1 is exactly `to`: 0.000000 | 6s
+t1-sample-channels	KILLED	test_tween,test_scriptabi	a sample loses its last channel (a tint its alpha) | test_tween: the entity is at `from` as soon as Start returns, not a tick later | 5s
+t1-sample-unused-zero	KILLED	test_tween	the unused channels of a sample are not zero | test_tween: a one-channel target leaves channels 1 to 3 at zero | 5s
+t1-start-instant-finished	KILLED	test_tween	an instant tween never finishes | test_tween: a finished flag is part of the state | 5s
+t1-start-first-value	KILLED	test_tween,test_scriptabi	a tween starts at its end | test_tween: the entity is at `from` as soon as Start returns, not a tick later | 5s
+t1-start-loop-zero	KILLED	test_tween,test_scriptabi	a looping tween of no length is accepted | test_tween: a loop with no length has no value to hold | 5s
+t1-start-cap	KILLED	test_tween,test_scriptabi	a seventeenth tween is accepted | test_tween: the seventeenth is refused | 4s
+t1-start-state-name	KILLED	test_tween,test_scriptabi	a state tween with no name is accepted | test_tween: exit 139 | 4s
+t1-start-negative-duration	KILLED	test_tween,test_scriptabi	a negative duration is accepted | test_tween: a negative duration is refused | 4s
+t1-start-nonfinite-to	KILLED	test_tween,test_scriptabi	a non-finite end value is accepted | test_tween: an infinite `to` is refused | 5s
+t1-start-no-target	KILLED	test_tween,test_scriptabi	a tween of a component the entity lacks is accepted | test_tween: an entity with no transform cannot be moved | 5s
+t1-stop-all	KILLED	test_tween,test_scriptabi	Stop with id 0 stops nothing | test_tween: the first sixteen are accepted | 5s
+t1-stop-removes-component	KILLED	test_tween,test_scriptabi	the last Stop leaves an empty component (and a hash fold) | test_tween: id 0 stops all, and the last one takes the component | 5s
+t1-isactive-finished	KILLED	test_tween,test_scriptabi	a finished tween is still active | test_tween: and says so, for a layer or script later in that tick | 4s
+t1-update-keeps-finished	KILLED	test_tween,test_scriptabi,test_simdriver	a finished tween is never removed | test_tween: the next tick's step has taken it away | 4s
+t1-update-inactive	KILLED	test_tween	a tween on a switched-off entity runs | test_tween: a switched-off entity does not advance its tweens | 5s
+t1-update-lost-target	KILLED	test_tween	a tween whose component went away runs for ever | test_tween: no transform to write: the tween finishes where it is, it does not crash | 5s
+t1-update-spent	KILLED	test_tween,test_scriptabi,test_simdriver	an emptied TweenComponent is kept | test_tween: and the component with it, so the entity hashes as it did before | 5s
+t1-write-state-new	KILLED	test_tween,test_scriptabi	a state entry that does not exist is never made | test_tween: a state value is created under its name at `from` | 5s
+t1-write-scale	KILLED	test_tween,test_scriptabi	a scale tween writes one channel three times | test_tween: rotation and scale are the transform's | 5s
+t1-write-ortho	KILLED	test_tween,test_scriptabi	a camera tween writes the wrong channel | test_tween: the camera's ortho height has one | 5s
+t1-channels-tint	KILLED	test_tween,test_scriptabi	a tint has three channels | test_tween: the tint has four channels | 5s
+t1-fraction-finished	KILLED	test_tween	EQUIVALENT: a finished Once tween has elapsed == duration, which is fraction 1 either way | test_tween: and what it holds is its end, wherever its clock was | 5s
+v1-wrap-cell-zero	KILLED	test_sprite	a loop wrapping to cell 0 enters nothing | test_sprite: a loop of four from cell 1 enters 2, 3 and comes round to 0 | 8s
+v1-finished-flag	KILLED	test_sprite,test_simdriver	a run that stops reports no finish | test_sprite: finished is exactly 'was playing, and is not' at fps 0.500000 delta 0.500000 | 6s
+v1-budget-off-by-one	KILLED	test_sprite	the event step budget is one less than Advance's | test_sprite: 1024 steps is the budget and not past it | 5s
+v1-still-frame	KILLED	test_sprite	a still keeps a frame Advance would reset | test_sprite: and so does the copy, entering nothing | 6s
+v1-finish-elapsed	KILLED	test_sprite	the copy keeps the time Advance zeroes on stopping | test_sprite: SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 grid 2x2/0 l | 6s
+v1-isfinished-loop	KILLED	test_sprite	a looping run that is stopped on its last cell reads as finished | test_sprite: a looping run that is paused on its last cell is not finished | 6s
+v1-isfinished-stills	KILLED	test_sprite	a still reads as finished | test_sprite: a single cell is a still, not a finished run | 5s
+v1-collect-no-clear	KILLED	test_sprite,test_simdriver	last tick's sprite events are still in the list | test_sprite: events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming round and  | 6s
+v1-collect-empty-view	KILLED	test_sprite	removing the last track leaves its events in the list | test_sprite: with the last track gone the list is empty and not what it was | 6s
+v1-collect-inactive	KILLED	test_sprite	a switched-off flipbook speaks | test_sprite: a switched-off flipbook neither advances nor reports | 7s
+v1-collect-key-match	KILLED	test_sprite,test_simdriver	a key fires for every later cell | test_sprite: events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming round and  | 6s
+v1-collect-name-id	KILLED	test_sprite	an event has no name id | test_sprite: an event names its entity, its kind and its name's id | 6s
+v1-collect-cap	KILLED	test_sprite	the list holds one entry too many | test_sprite: the list holds at most 4096 | 6s
+v1-collect-truncated	KILLED	test_sprite	a step past the budget is not counted | test_sprite: two fast sprites were cut and two slow ones were not: 0 | 6s
+v1-collect-finish-frame	KILLED	test_sprite	a finish names cell 0 | test_sprite: the finished entry names the entity and the last cell and no event name | 6s
+v1-clear-held	KILLED	test_sprite,test_simdriver	a held tick leaves last tick's events | test_sprite: Clear, the held tick's call, empties the list | 5s
+v1-kind-finished	KILLED	test_sprite,test_simdriver	a finish is reported as a frame event | test_sprite: the entry is made once, on the tick the run stopped on its last cell (it shows it for one period first): 0 | 5s
+c1-start-included	KILLED	test_skeletal	a key at the start of an advance fires twice | test_skeletal: 0 to 0.5 reaches the key at 0.5, not the one at 0: got [0,1], wanted [1] | 8s
+c1-end-excluded	KILLED	test_skeletal	a key at the end of an advance is missed | test_skeletal: 0 to 0.5 reaches the key at 0.5, not the one at 0: got [], wanted [1] | 4s
+c1-reached-end-strict	KILLED	test_skeletal	a clip that lands exactly on its end does not finish | test_skeletal: and that the clip reached its end | 4s
+c1-backward-first	KILLED	test_skeletal	a non-looping backward advance misses its last key | test_skeletal: 1.0 back to 0.5 reaches 0.5 and not the keys it leaves at 1.0: got [], wanted [1] | 4s
+c1-backward-ceil	KILLED	test_skeletal	a backward loop misses the lap its end lands in | test_skeletal: backward over the wrap: lap 0's key at 0 first, then lap -1's key at the duration: got [0], wanted [0,4] | 4s
+c1-laps-truncate	KILLED	test_skeletal	a hitch of many laps reports one lap too many | test_skeletal: round five times: the last four passes are listed: got [0,0,0,0,0], wanted [0,0,0,0] | 4s
+c1-delta-zero	SURVIVED		EQUIVALENT (argued): a zero delta crosses nothing by arithmetic in both branches |  | 4s
+c1-time-range	KILLED	test_skeletal	a key past the end of its clip is kept | test_skeletal: got 5, expected 4 | 3s
+c1-name-required	KILLED	test_skeletal	a key with an empty name is kept | test_skeletal: got 5, expected 4 | 3s
+c1-cap	KILLED	test_skeletal	a clip keeps one key more than 256 | test_skeletal: got 257, expected 256 | 4s
+c1-sort	KILLED	test_skeletal	keys are sorted latest first | test_skeletal: sorted by time | 3s
+c1-load-clears	KILLED	test_skeletal	a reload that lost its sidecar keeps its events | test_skeletal: a Load with no sidecar leaves the clips with no keys, not with the ones they had | 4s
+a1-finished-strict	KILLED	test_skeletal	a clip that plays once never finishes (the clock clamps at the end) | test_skeletal: the clock reached the end | 5s
+a1-finished-no-clip	KILLED	test_skeletal	an animator whose clip went away stays finished | test_skeletal: an animator whose clip does not exist is not finished | 4s
+a1-clear-list	KILLED	test_skeletal	last frame's skeletal events are still in the list | test_skeletal: the list is of THIS frame: the next one, with no key, is empty | 4s
+a1-event-time	KILLED	test_skeletal	a skeletal event has no time | test_skeletal: and the key's own time | 5s
+a1-event-clip	KILLED	test_skeletal	a skeletal key does not name its clip | test_skeletal: named, with its clip | 5s
+a1-skip-no-events	KILLED	test_skeletal	a clip with no keys that plays once never reports its finish | test_skeletal: and its finish is reported all the same | 4s
+a1-truncated	KILLED	test_skeletal	a hitch past the laps limit is not counted | test_skeletal: a frame that went round more often than the limit says so, once: 0 | 5s
+a1-joint-matrix	KILLED	test_skeletal	the joint matrix keeps the inverse bind | test_skeletal: joint 0 is at its rest place under its ancestor: [-4.37114e-08 -1 0 1] [1 -4.37114e-08 0 -1] [0 0 1 4.76837e-0 | 4s
+k1-placed-order	KILLED	test_skeletal	the target's world matrix is on the wrong side of the joint | test_skeletal: the prop is at world * joint * offset: got [0.662659 -1.48208 0.544823 8.39655] [0.941943 1.26791 0.340221 11. | 5s
+k1-offset-order	KILLED	test_skeletal	the offset is on the wrong side of the joint | test_skeletal: the prop is at world * joint * offset: got [0.75187 -0.666989 0.61083 10.2495] [2.02402 1.1787 -0.25827 2.6379 | 5s
+k1-save-prop	KILLED	test_skeletal	the prop's own matrix is not remembered | test_skeletal: after Restore every world matrix is what the transform pass left, bit for bit (1 differ) | 5s
+k1-save-child	KILLED	test_skeletal	a child's matrix is not remembered | test_skeletal: after Restore every world matrix is what the transform pass left, bit for bit (2 differ) | 5s
+k1-child-follows	KILLED	test_skeletal	a child does not follow its socketed parent | test_skeletal: its child is placed relative to it, as the transform pass places a child | 5s
+k1-restore-order	SURVIVED		EQUIVALENT (argued): nothing is saved twice in one Apply |  | 5s
+k1-restore-clear	KILLED	test_skeletal	a Restore after the next transform pass, with no Apply between, writes the last frame's matrices over the new ones | test_skeletal: a Restore with nothing applied since the last one leaves the new matrices alone | 5s
+k1-apply-clear	KILLED	test_skeletal	a repeated Apply keeps the first one's saves, and the Restore puts the oldest back | test_skeletal: a Restore after a repeated Apply gives back what the transform pass left, not the matrix of the frame before | 5s
+k1-target-id	KILLED	test_skeletal	the target id is ignored (the hierarchy parent is always used) | test_skeletal: a prop that names its skeleton by id is placed as one that is its child | 5s
+k1-joint-cache-generation	KILLED	test_skeletal	a reloaded rig keeps the joint index of the old one | test_skeletal: after it the prop is on the joint now called Upper, found by name again | 6s
+k1-joint-cache-name	KILLED	test_skeletal	a changed joint name keeps the old index | test_skeletal: a prop on the other joint is on the other joint | 6s
+k1-cycle-detect	KILLED	test_skeletal	a cycle of sockets is placed | test_skeletal: the two that name each other are left where the transform pass put them | 6s
+k1-chain-cap	KILLED	test_skeletal	a chain one link too long is followed | test_skeletal: one longer is cut at the bound, once, and the rest are placed: 65 placed, 0 not | 6s
+k1-inactive-prop	KILLED	test_skeletal	a switched-off prop is placed | test_skeletal: got 2, expected 1 | 7s
+k1-inactive-target	KILLED	test_skeletal	a prop follows a switched-off character | test_skeletal: a prop does not follow a character that is switched off, and says it could not | 6s
+k1-offset-rotation	KILLED	test_skeletal	the offset has no rotation | test_skeletal: the offset is the TRS a TransformComponent of those numbers has, to the bit | 6s
+k1-offset-scale	KILLED	test_skeletal	the offset has no scale | test_skeletal: the offset is the TRS a TransformComponent of those numbers has, to the bit | 6s
+k1-no-pose	KILLED	test_skeletal	a rig that has not been evaluated is read | test_skeletal: nor does it follow a rig that has no pose yet | 5s
+k1-findjoint-empty	KILLED	test_skeletal	an empty joint name finds a joint with an empty name | test_skeletal: got 0, expected -1 | 6s
+k1-count-attached	KILLED	test_skeletal	the pass does not count what it placed | test_skeletal: got 0, expected 1 | 5s
+x1-null-opaque	KILLED	test_scriptabi	a block with no registry dereferences null | test_scriptabi: exit 139 | 9s
+x1-start-pointers	KILLED	test_scriptabi	tweenStart reads null arrays | test_scriptabi: exit 139 | 9s
+x1-start-target-range	KILLED	test_scriptabi	EQUIVALENT: TweenSystem::Start refuses an unknown target itself, so the glue's test is a second guard | test_scriptabi: got 1, expected 0 | 8s
+x1-start-negative-guards	KILLED	test_scriptabi	EQUIVALENT: a negative number cast to unsigned is past the table | test_scriptabi: four times the depth (a ring) costs 9.512589 times as much: that is the square of the depth, not the depth (0. | 8s
+x1-start-easing-negative	KILLED	test_scriptabi	EQUIVALENT: a negative curve cast to unsigned is past the table and reads as linear | test_scriptabi: four times the depth (a ring) costs 12.694321 times as much: that is the square of the depth, not the depth (0 | 8s
+x1-isactive-any	KILLED	test_scriptabi	id 0 asks about no tween | test_scriptabi: got 0, expected 1 | 8s
+x1-isactive-any-unfinished	KILLED	test_scriptabi	id 0 says active for a finished tween | test_scriptabi: got 1, expected 0 | 8s
+x1-isfinished-any	KILLED	test_scriptabi	id 0 says finished for a running tween | test_scriptabi: got 1, expected 0 | 7s
+x1-isfinished-any-missing	KILLED	test_scriptabi	id 0 asks about no tween | test_scriptabi: got 0, expected 1 | 7s
+x1-play-rewind	KILLED	test_scriptabi	play on a finished run stays on the last cell and stops again | test_scriptabi: play on a finished run starts it from the first cell | 7s
+x1-play-playing	KILLED	test_scriptabi	play does not play | test_scriptabi: play on a finished run starts it from the first cell | 8s
+x1-stop	KILLED	test_scriptabi	stop plays | test_scriptabi: stop keeps the frame and the carried time | 8s
+x1-restart-elapsed	KILLED	test_scriptabi	restart keeps the time carried into the cell | test_scriptabi: restart is the first cell, no carried time, playing | 9s
+x1-restart-frame	KILLED	test_scriptabi,test_scripts	restart does not go back to the first cell | test_scriptabi: restart is the first cell, no carried time, playing | 7s
+x1-setframe-clamp	KILLED	test_scriptabi	setFrame goes past the last cell | test_scriptabi: a frame past the run is the last cell, and a stopped run stays stopped | 7s
+x1-setframe-elapsed	KILLED	test_scriptabi	setFrame keeps the carried time | test_scriptabi: set frame shows that cell and keeps playing | 7s
+x1-setframe-no-cells	KILLED	test_scriptabi	setFrame on a run of no cells writes a frame | test_scriptabi: got 1, expected 2 | 7s
+x1-eventat-bounds	KILLED	test_scriptabi	an index one past the list is read | test_scriptabi: exit 139 | 7s
+x1-eventat-negative	SURVIVED		EQUIVALENT: a negative index cast to size_t is past the list |  | 7s
+x1-eventat-clip	KILLED	test_scriptabi	a skeletal event names no clip to the script | test_scriptabi: four times the depth (a ring) costs 10.762039 times as much: that is the square of the depth, not the depth (0 | 9s
+x1-eventat-frame	KILLED	test_scriptabi	a sprite event has no cell for the script | test_scriptabi: got 0, expected 1 | 8s
+x1-eventat-time	KILLED	test_scriptabi	a skeletal event has no time for the script | test_scriptabi: got 0.000000, expected 0.500000 | 7s
+x1-eventat-kind	KILLED	test_scriptabi,test_scripts	every event is a sprite frame to the script | test_scriptabi: the finish, with no name | 7s
+x1-eventat-name	KILLED	test_scriptabi,test_scripts	an event has no name for the script | test_scriptabi: got 0, expected 3343129103 | 7s
+x1-skeletal-list	KILLED	test_scriptabi	the skeletal reader reads the sprite list | test_scriptabi: got 0, expected 2 | 8s
+x1-sprite-count	KILLED	test_scriptabi,test_scripts	the sprite count counts the skeletal list | test_scriptabi: got 0, expected 1 | 8s
+x1-animator-finished	KILLED	test_scriptabi	every animator is finished | test_scriptabi: got 1, expected 0 | 7s
+x1-sprite-finished	KILLED	test_scriptabi	every flipbook is finished | test_scriptabi: on its last cell, still playing: it stops when the next step would leave it | 7s
+x1-stop-entity	KILLED	test_scriptabi	a stop on a destroyed entity is not refused | test_scriptabi: exit 139 | 8s
+h1-fold-nextid	KILLED	test_tween	a stopped and restarted tween hashes as the first | test_tween: the id a script will be handed next is state: the two runs have not agreed | 13s
+h1-fold-elapsed	KILLED	test_tween	the hash does not see how far a tween has run | test_tween: how far a tween has run is state, with nothing else different | 6s
+h1-fold-name	KILLED	test_tween	the hash does not see which state entry a tween drives | test_tween: which entry a tween drives is state, at the same length of name | 6s
+h1-fold-finished	KILLED	test_tween	the hash does not see a finished flag | test_tween: a finished flag is part of the state | 6s
+h1-fold-easing	KILLED	test_tween	the hash does not see the curve | test_tween: the curve is state too | 5s
+h1-fold-to	KILLED	test_tween	the hash does not see where a tween is going | test_tween: where a tween is going is state | 5s
+h1-fold-count	SURVIVED		the hash does not see how many tweens run |  | 5s
+q1-events-frame	KILLED	test_sprite	every sprite event key reads as cell 0 | test_sprite: keys, frames and names round-trip in the order they were authored, escapes included | 28s
+q1-events-cap	KILLED	test_sprite	a scene keeps one sprite event key too many | test_sprite: the reader keeps at most 256 keys | 26s
+q1-events-name	KILLED	test_sprite	a sprite event key with an empty name is kept | test_sprite: nothing usable in {"SpriteEvents": [1, "x", null, {}, {"Frame": 1}, {"Frame": 1, "Name": 5}, {"Frame": 1, "Nam | 26s
+q1-events-empty	KILLED	test_sprite	a scene with no valid keys leaves an empty track | test_sprite: nothing usable in {"SpriteEvents": 7} leaves no component | 25s
+q1-events-write-empty	KILLED	test_sprite	an empty track is written (every scene with one changes) | test_sprite: and nor does an entity whose track is empty: byte identical | 24s
+q1-attach-scale-default	KILLED	test_skeletal	a socket with no Scale key is squashed to nothing | test_skeletal: an offset that is not a vector of three numbers is the default: {"BoneAttach": {"Joint": 5, "Position": 3, "Ro | 25s
+q1-attach-skinned	KILLED	test_skeletal	a socket forgets its target | test_skeletal: the target and the joint, escapes included | 25s
+q1-attach-not-object	KILLED	test_skeletal	a BoneAttach that is not an object makes an attachment | test_skeletal: a value that is not an object leaves no component | 31s
+q1-attach-write-skinned	KILLED	test_skeletal	a socket's target is not saved | test_skeletal: the target and the joint, escapes included | 27s
+d1-clear-held	KILLED	test_simdriver	a held tick leaves last tick's sprite events | test_simdriver: the layer reads, every tick, what the pass and the system alone give (held ticks empty) | 26s
+d1-collect-after	KILLED	test_simdriver	events are collected after the flipbooks have moved | test_simdriver: the layer reads, every tick, what the pass and the system alone give (held ticks empty) | 5s
+d1-tween-before	KILLED	test_simdriver	tweens run before the flipbooks | test_simdriver: the tween step stands inside the sprites block, after the flipbooks | 5s
+d1-tween-missing	KILLED	test_simdriver	no tween ever runs | test_simdriver: the layer reads, in every tick, what the tween system alone gives after that many un-held ticks (first differe | 5s
+d1-tween-held	KILLED	test_simdriver	a tween runs in a held tick (and the events are never cleared) | test_simdriver: the layer reads, in every tick, what the tween system alone gives after that many un-held ticks (first differe | 5s
+d1-app-restore	KILLED	test_skeletal	the tick reads matrices the sockets wrote | test_skeletal: every statement named is in the app | 21s
+d1-app-apply	KILLED	test_skeletal	no socket is ever placed | test_skeletal: every statement named is in the app | 22s
+p1-restart-on-finish	KILLED	test_scripts	the strip is not restarted when it finishes | test_scripts: the flipbook ran out and was restarted by the script at least four times in three seconds and a bit | 24s
+p1-finish-kind	KILLED	test_scripts	the script listens for the wrong finish | test_scripts: the flipbook ran out and was restarted by the script at least four times in three seconds and a bit | 2s
+p1-restart-spin	KILLED	test_scripts	the spin tween is never restarted | test_scripts: got 0.000000, expected 1.000000 | 3s
+p1-step-name	KILLED	test_scripts	steps are counted as lands | test_scripts: and the flipbook's step and land events were counted on the ticks that entered them | 3s
+p1-only-strip	KILLED	test_scripts	the script counts the events of every entity | test_scripts: got 8.000000, expected 7.000000 | 3s
+p1-position-loop	KILLED	test_scripts	the prop jumps back instead of returning | test_scripts: the position tween has run two and a half seconds and has not wrapped: 0.483332 | 2s

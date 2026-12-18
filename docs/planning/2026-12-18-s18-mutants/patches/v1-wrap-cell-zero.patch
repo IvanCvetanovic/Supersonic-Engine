@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -48,7 +48,7 @@
+         }
+         if (sprite.loop) {
+             sprite.frame = 0;
+-            out.entered.push_back(0);
++            
+             continue;
+         }
+         sprite.playing = false;

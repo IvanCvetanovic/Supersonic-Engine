@@ -1,0 +1,10 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -448,7 +448,6 @@
+ 
+         const AnimationClip* clip = library.FindClip(skin.skeletonID, animator.clipName);
+         if (!clip || clip->duration <= 0.0f) {
+-            animator.finished = false;
+             continue;
+         }
+ 

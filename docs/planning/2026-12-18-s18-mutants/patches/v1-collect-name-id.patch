@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -98,7 +98,7 @@
+                 AnimationEvent event;
+                 event.entity = entity;
+                 event.kind = AnimationEvent::SpriteFrame;
+-                event.nameId = EventQueue::NameId(key.name);
++                event.nameId = 0;
+                 event.frame = cell;
+                 event.name = key.name;
+                 push(std::move(event));

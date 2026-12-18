@@ -491,6 +491,233 @@ static void testTheNameOfAStateValueAndAFinishedFlagAreStateToo() {
     CHECK_MSG(StateHash::Compute(c.registry) != StateHash::Compute(d.registry), "a finished flag is part of the state");
 }
 
+// --- what the mutation pass found alive (S18 closing) -------------------------------------------------------------------
+//
+// Each of these is a defect that every other case here let through, found by planting it (docs/planning/2026-12-18-s18-mutants/): a curve's NAME that a log line and the Inspector
+// show, the lerp that has to land on `to` to the bit, the channels a target does not use, and every field of a tween the hash folds, each alone.
+
+static void testEveryKindHasItsOwnNameAndNoTwoShareOne() {
+    static const char* const expected[Easing::kCount] = {
+        "Linear",
+        "InQuad",    "OutQuad",    "InOutQuad",    "InCubic",   "OutCubic",   "InOutCubic",
+        "InQuart",   "OutQuart",   "InOutQuart",   "InQuint",   "OutQuint",   "InOutQuint",
+        "InSine",    "OutSine",    "InOutSine",    "InExpo",    "OutExpo",    "InOutExpo",
+        "InCirc",    "OutCirc",    "InOutCirc",    "InBack",    "OutBack",    "InOutBack",
+        "InElastic", "OutElastic", "InOutElastic", "InBounce",  "OutBounce",  "InOutBounce",
+    };
+    for (uint32_t kind = 0; kind < Easing::kCount; ++kind) {
+        CHECK_MSG(std::string(Easing::Name(kind)) == expected[kind], "kind " + std::to_string(kind) + " is called " + expected[kind] + ", not " + Easing::Name(kind));
+    }
+}
+
+static void testSampleLandsOnBothEndsToTheBitAndLeavesTheUnusedChannelsAtZero() {
+    // `from + (to - from) * e` is not `to` at e = 1 when the two are far apart: 1e8 + (0.5 - 1e8) is 0 in a float, where from * (1 - e) + to * e is 0.5.
+    Tween far;
+    far.target = TweenTarget::OrthoHeight;
+    far.from[0] = 1.0e8f;
+    far.to[0] = 0.5f;
+    float out[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+    TweenSystem::Sample(far, 1.0f, out);
+    CHECK_MSG(out[0] == 0.5f, "e = 1 is exactly `to`: " + std::to_string(out[0]));
+    TweenSystem::Sample(far, 0.0f, out);
+    CHECK_MSG(out[0] == 1.0e8f, "e = 0 is exactly `from`");
+
+    // The channels a target does not have are zero in a sample, whatever the tween's arrays hold there.
+    Tween one;
+    one.target = TweenTarget::OrthoHeight;
+    for (int i = 1; i < 4; ++i) {
+        one.from[i] = 7.0f;
+        one.to[i] = 9.0f;
+    }
+    float junk[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+    TweenSystem::Sample(one, 0.5f, junk);
+    CHECK_MSG(junk[1] == 0.0f && junk[2] == 0.0f && junk[3] == 0.0f, "a one-channel target leaves channels 1 to 3 at zero");
+    Tween three;
+    three.target = TweenTarget::Position;
+    three.from[3] = 7.0f;
+    three.to[3] = 9.0f;
+    float more[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+    TweenSystem::Sample(three, 0.5f, more);
+    CHECK_MSG(more[3] == 0.0f, "and a three-channel one leaves the fourth");
+    Tween four;
+    four.target = TweenTarget::MaterialTint;
+    four.from[3] = 1.0f;
+    four.to[3] = 3.0f;
+    float all[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+    TweenSystem::Sample(four, 0.5f, all);
+    CHECK_MSG(all[3] == 2.0f, "and a four-channel one uses all four");
+}
+
+// A Position tween that never moves the entity: from and to are both zero, so the transform is the same bits whatever the tween's clock says.
+static uint32_t startStill(World& w, float duration, uint32_t easing = Easing::kLinear, TweenLoop loop = TweenLoop::Once, float toX = 0.0f) {
+    const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {toX, 0.0f, 0.0f, 0.0f};
+    return TweenSystem::Start(w.registry, w.entity, TweenTarget::Position, easing, from, to, duration, loop);
+}
+
+static void testEveryTargetRunsToItsEndAStepAtATimeAndFinishesOnlyThere() {
+    // The write of a target says whether it found what it writes to, and a tween whose target is "lost" ends. A single step that lands on `to` cannot tell a tween that was ended
+    // by a write that wrongly said no from one that ran to its end: so each target is stepped a quarter at a time, and must still be running (and moving) until the last.
+    struct Case { TweenTarget target; const char* name; };
+    const Case cases[] = {{TweenTarget::Position, "position"}, {TweenTarget::Rotation, "rotation"}, {TweenTarget::Scale, "scale"},
+                          {TweenTarget::MaterialTint, "tint"}, {TweenTarget::OrthoHeight, "ortho height"}, {TweenTarget::StateValue, "state value"}};
+    for (const Case& c : cases) {
+        World w;
+        const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        const float to[4] = {8.0f, 8.0f, 8.0f, 8.0f};
+        const uint32_t id = TweenSystem::Start(w.registry, w.entity, c.target, Easing::kLinear, from, to, 1.0f, TweenLoop::Once, "v");
+        const std::string name = c.name;
+        CHECK_MSG(id == 1u, name + " starts");
+        const auto read = [&]() -> float {
+            switch (c.target) {
+            case TweenTarget::Position: return w.transform().position.x;
+            case TweenTarget::Rotation: return w.transform().rotation.x;
+            case TweenTarget::Scale: return w.transform().scale.x;
+            case TweenTarget::MaterialTint: return w.registry.get<MaterialComponent>(w.entity).albedoColor.x;
+            case TweenTarget::OrthoHeight: return w.registry.get<CameraComponent>(w.entity).orthoHeight;
+            case TweenTarget::StateValue:
+                for (const auto& entry : w.registry.get<ScriptComponent>(w.entity).state) if (entry.first == "v") return entry.second;
+                return -1.0f;
+            }
+            return -1.0f;
+        };
+        for (int quarter = 1; quarter <= 3; ++quarter) {
+            TweenSystem::Update(w.registry, 0.25f);
+            CHECK_MSG(read() == 2.0f * static_cast<float>(quarter), name + " is at " + std::to_string(2 * quarter) + " after " + std::to_string(quarter) + " quarters: " + std::to_string(read()));
+            CHECK_MSG(TweenSystem::IsActive(w.registry, w.entity, id) && !TweenSystem::IsFinished(w.registry, w.entity, id), name + " is still running and not finished");
+        }
+        TweenSystem::Update(w.registry, 0.25f);
+        CHECK_MSG(read() == 8.0f && TweenSystem::IsFinished(w.registry, w.entity, id) && !TweenSystem::IsActive(w.registry, w.entity, id), name + " lands on `to` and is finished at the last quarter");
+        if (c.target == TweenTarget::StateValue) {
+            size_t entries = 0;
+            for (const auto& entry : w.registry.get<ScriptComponent>(w.entity).state) if (entry.first == "v") ++entries;
+            CHECK_MSG(entries == 1u, "a tween writes ONE entry of the script's state, however often it steps: " + std::to_string(entries));
+        }
+    }
+}
+
+static void testAStateEntryTheScriptRemovedIsMadeAgainAndTheTweenGoesOn() {
+    // The entry a tween writes belongs to the script's state, which the script may clear (a restart of its own). The tween makes it again and is not "lost": it was not
+    // the tween that failed to find somewhere to write.
+    World w;
+    const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {4.0f, 0.0f, 0.0f, 0.0f};
+    const uint32_t id = TweenSystem::Start(w.registry, w.entity, TweenTarget::StateValue, Easing::kLinear, from, to, 1.0f, TweenLoop::Once, "v");
+    CHECK_EQ(id, 1u);
+    w.registry.get<ScriptComponent>(w.entity).state.clear();
+    TweenSystem::Update(w.registry, 0.25f);
+    const auto& state = w.registry.get<ScriptComponent>(w.entity).state;
+    CHECK_MSG(state.size() == 1u && state[0].first == "v" && state[0].second == 1.0f, "the entry is back, at a quarter of the way");
+    CHECK_MSG(TweenSystem::IsActive(w.registry, w.entity, id) && !TweenSystem::IsFinished(w.registry, w.entity, id), "and the tween that remade it is still running");
+}
+
+static void testTheEdgesOfTheStepAreWhatTheHeaderSays() {
+    // A finished tween does nothing, whatever its loop mode: a looping one that was ended by a lost target and is asked to advance stays where it is.
+    Tween ended;
+    ended.loop = TweenLoop::Loop;
+    ended.duration = 1.0f;
+    ended.elapsed = 0.25f;
+    ended.finished = true;
+    CHECK_MSG(TweenSystem::Advance(ended, 0.5f) == 1.0f && ended.elapsed == 0.25f, "a finished tween returns 1 and does not move, looping or not");
+    float held[4];
+    ended.to[0] = 5.0f;
+    TweenSystem::Current(ended, held);
+    CHECK_MSG(held[0] == 5.0f, "and what it holds is its end, wherever its clock was");
+
+    // A cycle with no length is finished at once and its clock is left alone (a fmod by zero would make it a NaN).
+    Tween zero;
+    zero.loop = TweenLoop::Loop;
+    zero.duration = 0.0f;
+    zero.to[0] = 7.0f;
+    CHECK_MSG(TweenSystem::Advance(zero, 0.5f) == 1.0f && zero.finished && zero.elapsed == 0.0f, "a loop with no length finishes at once and its clock stays at zero");
+    Tween idle;
+    idle.duration = 0.0f;
+    idle.to[0] = 7.0f;
+    float now[4];
+    TweenSystem::Current(idle, now);
+    CHECK_MSG(now[0] == 7.0f, "a tween with no length is at its end before anything has stepped it");
+
+    // An entity that never had a tween has nothing to stop; one made instant lands on `to` as Start returns.
+    World w;
+    CHECK_EQ(TweenSystem::Stop(w.registry, w.entity, 0u), 0u);
+    CHECK_EQ(TweenSystem::Stop(w.registry, w.entity, 3u), 0u);
+    const float from[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {9.0f, 0.0f, 0.0f, 0.0f};
+    const uint32_t id = TweenSystem::Start(w.registry, w.entity, TweenTarget::Position, Easing::kLinear, from, to, 0.0f, TweenLoop::Once);
+    CHECK_MSG(id == 1u && w.transform().position.x == 9.0f, "an instant tween puts the entity at `to` as Start returns, not at `from`");
+    CHECK_MSG(TweenSystem::IsFinished(w.registry, w.entity, id), "and is finished until the next tick");
+}
+
+static void testEachFieldOfATweenIsInTheHashOnItsOwn() {
+    // Two worlds that differ in ONE field of ONE tween and are the same everywhere else the hash looks: the entity is at the same place in both (a
+    // tween that goes nowhere, or that has not run), so only the field itself can tell them apart. A fold that dropped it would hash them equal.
+    {   // elapsed
+        World a, b;
+        startStill(a, 10.0f);
+        startStill(b, 10.0f);
+        for (int i = 0; i < 3; ++i) TweenSystem::Update(a.registry, kStep);
+        for (int i = 0; i < 5; ++i) TweenSystem::Update(b.registry, kStep);
+        CHECK_MSG(a.transform().position == b.transform().position, "(the two entities are at the same place)");
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "how far a tween has run is state, with nothing else different");
+    }
+    {   // to
+        World a, b;
+        startStill(a, 10.0f, Easing::kLinear, TweenLoop::Once, 1.0f);
+        startStill(b, 10.0f, Easing::kLinear, TweenLoop::Once, 2.0f);
+        CHECK_MSG(a.transform().position == b.transform().position, "(neither has moved)");
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "where a tween is going is state");
+    }
+    {   // duration
+        World a, b;
+        startStill(a, 10.0f);
+        startStill(b, 20.0f);
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "how long a tween takes is state");
+    }
+    {   // the loop mode
+        World a, b;
+        startStill(a, 10.0f, Easing::kLinear, TweenLoop::Loop);
+        startStill(b, 10.0f, Easing::kLinear, TweenLoop::PingPong);
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "and whether it loops or turns back");
+    }
+    {   // the name of a state entry, at the same length (the length is folded too, so two lengths would not show it)
+        World a, b;
+        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        TweenSystem::Start(a.registry, a.entity, TweenTarget::StateValue, 0, zero, zero, 1.0f, TweenLoop::Once, "glow");
+        TweenSystem::Start(b.registry, b.entity, TweenTarget::StateValue, 0, zero, zero, 1.0f, TweenLoop::Once, "glim");
+        a.registry.get<ScriptComponent>(a.entity).state.clear();
+        b.registry.get<ScriptComponent>(b.entity).state.clear();
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "which entry a tween drives is state, at the same length of name");
+    }
+    {   // the id a tween answers to, and where it started from: set directly, since no call makes two worlds differ in only these (the tween is still and nobody steps it)
+        World a, b, c;
+        startStill(a, 10.0f);
+        startStill(b, 10.0f);
+        startStill(c, 10.0f);
+        b.registry.get<TweenComponent>(b.entity).tweens[0].id = 9u;
+        c.registry.get<TweenComponent>(c.entity).tweens[0].from[2] = 0.5f;
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "the id a script answers to is state");
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(c.registry), "where a tween started from is state, a channel the transform is not read from included");
+    }
+    {   // the id the NEXT tween will get: a tween that was started and stopped leaves the count where it was
+        World a, b;
+        // a: ids 1 and 2 started, 1 stopped: the one left is #2 and the next is #3.
+        const uint32_t a1 = startStill(a, 10.0f);
+        startStill(a, 10.0f);
+        TweenSystem::Stop(a.registry, a.entity, a1);
+        // b: ids 1, 2 and 3 started, 3 and then 1 stopped: the one left is #2 and the next is #4.
+        const uint32_t b1 = startStill(b, 10.0f);
+        startStill(b, 10.0f);
+        const uint32_t b3 = startStill(b, 10.0f);
+        TweenSystem::Stop(b.registry, b.entity, b3);
+        TweenSystem::Stop(b.registry, b.entity, b1);
+        const auto* ta = a.registry.try_get<TweenComponent>(a.entity);
+        const auto* tb = b.registry.try_get<TweenComponent>(b.entity);
+        CHECK_MSG(ta && tb && ta->tweens.size() == 1u && tb->tweens.size() == 1u && ta->tweens[0].id == 2u && tb->tweens[0].id == 2u, "(both worlds are left with the same single tween, #2)");
+        CHECK_MSG(ta && tb && ta->nextId != tb->nextId, "(and a different count of the ids given out)");
+        CHECK_MSG(StateHash::Compute(a.registry) != StateHash::Compute(b.registry), "the id a script will be handed next is state: the two runs have not agreed");
+    }
+}
+
 void runTests() {
     testEveryCurveIsTheTranscriptionBitForBit();
     testTheEndsAreExactForEveryKindAndOutOfRangeInputsClamp();
@@ -508,6 +735,12 @@ void runTests() {
     testAnEntityThatLostItsTargetEndsItsTweenAndASwitchedOffOneDoesNotAdvance();
     testATweenIsInTheHashExactlyWhileItExists();
     testTheNameOfAStateValueAndAFinishedFlagAreStateToo();
+    testEveryKindHasItsOwnNameAndNoTwoShareOne();
+    testSampleLandsOnBothEndsToTheBitAndLeavesTheUnusedChannelsAtZero();
+    testEachFieldOfATweenIsInTheHashOnItsOwn();
+    testEveryTargetRunsToItsEndAStepAtATimeAndFinishesOnlyThere();
+    testAStateEntryTheScriptRemovedIsMadeAgainAndTheTweenGoesOn();
+    testTheEdgesOfTheStepAreWhatTheHeaderSays();
 }
 
-TEST_MAIN("test_tween", 420)
+TEST_MAIN("test_tween", 540)

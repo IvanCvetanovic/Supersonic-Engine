@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -770,7 +770,7 @@
+     out->kind = event.kind;
+     out->name = event.nameId;
+     out->clip = event.clip.empty() ? 0u : EventQueue::NameId(event.clip);
+-    out->frame = event.frame;
++    out->frame = 0;
+     out->time = event.time;
+     out->reserved = 0;
+     return 1;

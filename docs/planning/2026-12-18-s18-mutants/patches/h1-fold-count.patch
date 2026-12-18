@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -407,7 +407,7 @@
+             hash = mix(hash, &kTweenDomain, sizeof(kTweenDomain));
+             hash = mix(hash, &tweens->nextId, sizeof(tweens->nextId));
+             const auto count = static_cast<uint32_t>(tweens->tweens.size());
+-            hash = mix(hash, &count, sizeof(count));
++            hash = mix(hash, &count, 0);
+             for (const Tween& tween : tweens->tweens) {
+                 hash = mix(hash, &tween.id, sizeof(tween.id));
+                 const unsigned char kinds[4] = {static_cast<unsigned char>(tween.target), static_cast<unsigned char>(tween.loop),

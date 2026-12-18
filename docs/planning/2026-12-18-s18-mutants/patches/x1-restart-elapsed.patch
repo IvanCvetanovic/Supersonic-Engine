@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -743,7 +743,6 @@
+     SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+     if (!sprite) return;
+     sprite->frame = 0;
+-    sprite->elapsed = 0.0f;
+     sprite->playing = true;
+ }
+ 

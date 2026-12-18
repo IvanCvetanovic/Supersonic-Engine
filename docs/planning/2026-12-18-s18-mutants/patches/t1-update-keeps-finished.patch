@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -223,7 +223,7 @@
+         auto& component = view.get<TweenComponent>(entity);
+         // What finished on the previous tick has been seen by now.
+         component.tweens.erase(std::remove_if(component.tweens.begin(), component.tweens.end(),
+-                                              [](const Tween& tween) { return tween.finished; }),
++                                              [](const Tween& tween) { return tween.finished && false; }),
+                                component.tweens.end());
+         for (Tween& tween : component.tweens) {
+             const float e = Advance(tween, gameTick);

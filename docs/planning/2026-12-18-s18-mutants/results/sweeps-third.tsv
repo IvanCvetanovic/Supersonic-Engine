@@ -1,0 +1,2 @@
+# sw3-tween src/core/TweenSystem.cpp lines 0-0: 1 candidate statements; suites test_tween
+sw3-tween:74	KILLED	test_tween	return true; | and the tween that remade it is still running | 3s

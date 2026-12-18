@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -417,7 +417,7 @@
+                 for (const float value : tween.from) hash = mixFloat(hash, value);
+                 for (const float value : tween.to) hash = mixFloat(hash, value);
+                 hash = mixFloat(hash, tween.duration);
+-                hash = mixFloat(hash, tween.elapsed);
++                
+                 const auto nameBytes = static_cast<uint32_t>(tween.name.size());
+                 hash = mix(hash, &nameBytes, sizeof(nameBytes));
+                 hash = mix(hash, tween.name.data(), tween.name.size());

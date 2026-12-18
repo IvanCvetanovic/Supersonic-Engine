@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -141,7 +141,7 @@
+         double lapLow = std::floor(static_cast<double>(from) / d);
+         const double lapHigh = std::floor(static_cast<double>(advanced) / d);
+         if (lapHigh - lapLow > kMaxLapsPerAdvance) {
+-            lapLow = lapHigh - kMaxLapsPerAdvance;
++            lapLow = lapHigh - kMaxLapsPerAdvance - 1;
+             result.truncated = true;
+         }
+         // At most kMaxLapsPerAdvance + 1 laps, counted rather than compared, so a clock of a size where n + 1 == n still ends.

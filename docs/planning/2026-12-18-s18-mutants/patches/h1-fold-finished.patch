@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -411,7 +411,7 @@
+             for (const Tween& tween : tweens->tweens) {
+                 hash = mix(hash, &tween.id, sizeof(tween.id));
+                 const unsigned char kinds[4] = {static_cast<unsigned char>(tween.target), static_cast<unsigned char>(tween.loop),
+-                                                static_cast<unsigned char>(tween.finished ? 1u : 0u), 0u};
++                                                0u, 0u};
+                 hash = mix(hash, kinds, sizeof(kinds));
+                 hash = mix(hash, &tween.easing, sizeof(tween.easing));
+                 for (const float value : tween.from) hash = mixFloat(hash, value);

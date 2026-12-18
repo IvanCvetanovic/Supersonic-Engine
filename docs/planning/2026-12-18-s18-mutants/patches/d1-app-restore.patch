@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1267,7 +1267,7 @@
+         // the tick reads the matrices the last transform pass left (a parented collider reads its parent's), and a pose is the frame
+         // clock's and not the simulation's, so the tick must see what a world with no sockets would have had. Nothing to do (a
+         // context lookup) when nothing was attached.
+-        SocketSystem::Restore(m_registry);
++        
+ 
+         // Fold the frame that just finished into the totals. This has to happen
+         // before the exit test, not after the increment, or the final frame is

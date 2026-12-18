@@ -1,0 +1,11 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -473,7 +473,7 @@
+             event.entity = entity;
+             event.kind = AnimationEvent::SkeletalKey;
+             event.nameId = EventQueue::NameId(key.name);
+-            event.time = key.time;
++            event.time = 0.0f;
+             event.name = key.name;
+             event.clip = clip->name;
+             pushSkeletal(registry, events, std::move(event));

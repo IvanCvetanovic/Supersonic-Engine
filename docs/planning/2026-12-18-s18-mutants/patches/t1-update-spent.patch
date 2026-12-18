@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -234,7 +234,7 @@
+         }
+         if (component.tweens.empty()) spent.push_back(entity);
+     }
+-    for (const entt::entity entity : spent) registry.remove<TweenComponent>(entity);
++    
+ }
+ 
+ } // namespace Supersonic::TweenSystem

@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -665,7 +665,6 @@
+ 
+ entt::entity animExEntity(void* opaque, SupersonicEntity entityId, entt::registry*& outRegistry) {
+     outRegistry = static_cast<entt::registry*>(opaque);
+-    if (!outRegistry) return entt::null;
+     return ScriptEngine::EntityOf(*outRegistry, entityId);
+ }
+ 

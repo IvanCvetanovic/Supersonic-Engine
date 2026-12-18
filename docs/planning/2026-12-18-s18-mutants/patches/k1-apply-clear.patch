@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -79,7 +79,7 @@
+     SocketState* state = registry.ctx().find<SocketState>();
+     // Whatever the last pass saved is of no use now: the frame's transform passes have rewritten every matrix since (and Restore
+     // put back what the tick needed to read). Dropped, not applied: applying it would write last frame's matrices over this one's.
+-    if (state != nullptr) state->saved.clear();
++    
+ 
+     auto attachments = registry.view<BoneAttachComponent>();
+     if (attachments.begin() == attachments.end()) return result;

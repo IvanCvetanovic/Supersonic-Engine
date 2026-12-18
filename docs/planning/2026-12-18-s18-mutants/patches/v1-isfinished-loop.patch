@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -59,7 +59,7 @@
+ }
+ 
+ bool IsFinished(const SpriteAnimationComponent& sprite) {
+-    if (sprite.loop || sprite.playing) return false;
++    if (sprite.playing) return false;
+     const uint32_t count = sprite.resolvedFrameCount();
+     return count > 1 && sprite.frame == count - 1;
+ }

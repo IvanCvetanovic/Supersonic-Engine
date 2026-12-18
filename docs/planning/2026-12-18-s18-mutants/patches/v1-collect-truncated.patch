@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -91,7 +91,7 @@
+         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+         const SpriteEventsComponent& track = view.get<SpriteEventsComponent>(entity);
+         Advance(view.get<SpriteAnimationComponent>(entity), fixedDelta, step);
+-        if (step.truncated) ++events->dropped;
++        
+         for (const uint32_t cell : step.entered) {
+             for (const SpriteEventKey& key : track.events) {
+                 if (key.frame != cell) continue;

@@ -2078,6 +2078,43 @@ static void testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationB
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// What the mutation pass found alive in the sample (docs/planning/2026-12-18-s18-mutants/): the prop's position TURNS BACK (a ping-pong: at two and a half seconds of a two second
+// sweep it is three quarters of the way, not a quarter), and the script counts the events of ITS flipbook and not of every flipbook that has a track of the same names.
+static void testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("AnimationDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the animation demo script");
+        return;
+    }
+    AnimationDemoWorld alone;
+    AnimationDemoWorld crowded;
+    // A second flipbook with the same track, run the same way, that the script must not count: it enters the same cells on the same ticks and finishes on the same one.
+    const entt::entity decoy = crowded.registry.create();
+    crowded.registry.emplace<TransformComponent>(decoy);
+    crowded.registry.emplace<TagComponent>(decoy, "Decoy");
+    auto& sprite = crowded.registry.emplace<SpriteAnimationComponent>(decoy);
+    sprite.columns = 4;
+    sprite.rows = 1;
+    sprite.framesPerSecond = 6.0f;
+    sprite.loop = false;
+    crowded.registry.emplace<SpriteEventsComponent>(decoy).events = {{1, "step"}, {3, "land"}};
+
+    for (int i = 0; i < 150; ++i) alone.tick();
+    const auto* tweens = alone.registry.try_get<TweenComponent>(alone.prop);
+    const float elapsed = (tweens && !tweens->tweens.empty()) ? tweens->tweens[0].elapsed : -1.0f;
+    CHECK_MSG(elapsed > 2.4f && elapsed < 2.6f, "the position tween has run two and a half seconds and has not wrapped: " + std::to_string(elapsed));
+    const float back = Easing::Evaluate(23, (4.0f - elapsed) / 2.0f);
+    CHECK_NEAR(alone.registry.get<TransformComponent>(alone.prop).position.x, -3.0f * (1.0f - back) + 3.0f * back);
+
+    for (int i = 0; i < 100; ++i) alone.tick();
+    for (int i = 0; i < 250; ++i) crowded.tick();
+    CHECK_MSG(alone.stateOf("finishes", 0.0f) >= 4.0f, "(the flipbook ran out several times)");
+    CHECK_EQ(crowded.stateOf("steps", 0.0f), alone.stateOf("steps", 0.0f));
+    CHECK_EQ(crowded.stateOf("lands", 0.0f), alone.stateOf("lands", 0.0f));
+    CHECK_EQ(crowded.stateOf("finishes", 0.0f), alone.stateOf("finishes", 0.0f));
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
@@ -2093,6 +2130,7 @@ static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {
 static void testTheSampleAnimationDemoStartsTweensAndCountsTheFlipbooksEvents() {}
 static void testTheSampleAnimationDemoRunsTheSameTwiceToTheHash() {}
 static void testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock() {}
+static void testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook() {}
 #endif
 
 // ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
@@ -2177,6 +2215,7 @@ static void runTests() {
     testTheSampleAnimationDemoStartsTweensAndCountsTheFlipbooksEvents();
     testTheSampleAnimationDemoRunsTheSameTwiceToTheHash();
     testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock();
+    testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -2202,7 +2241,7 @@ static void runTests() {
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 326)
+TEST_MAIN("test_scripts", 330)
 #else
 TEST_MAIN("test_scripts", 230)
 #endif

@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -684,7 +684,6 @@
+ unsigned int scriptAnimExTweenStop(void* opaque, SupersonicEntity entityId, unsigned int id) {
+     entt::registry* registry = nullptr;
+     const entt::entity entity = animExEntity(opaque, entityId, registry);
+-    if (entity == entt::null) return 0;
+     return TweenSystem::Stop(*registry, entity, id);
+ }
+ 

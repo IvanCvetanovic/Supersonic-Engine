@@ -1,0 +1,38 @@
+e1-name-outback	KILLED	test_tween	a curve is called by the wrong name | test_tween: kind 23 is called OutBack, not OutBak | 1s
+t1-sample-lerp	KILLED	test_tween	the lerp that does not land on `to` exactly | test_tween: e = 1 is exactly `to`: 0.000000 | 4s
+t1-sample-channels	KILLED	test_tween,test_scriptabi	a sample loses its last channel (a tint its alpha) | test_tween: the entity is at `from` as soon as Start returns, not a tick later | 4s
+t1-sample-unused-zero	KILLED	test_tween	the unused channels of a sample are not zero | test_tween: a one-channel target leaves channels 1 to 3 at zero | 4s
+t1-start-no-target	KILLED	test_tween,test_scriptabi	a tween of a component the entity lacks is accepted | test_tween: an entity with no transform cannot be moved | 5s
+t1-update-keeps-finished	KILLED	test_tween,test_scriptabi,test_simdriver	a finished tween is never removed | test_tween: the next tick's step has taken it away | 4s
+t1-update-inactive	KILLED	test_tween	a tween on a switched-off entity runs | test_tween: a switched-off entity does not advance its tweens | 5s
+t1-fraction-finished	SURVIVED		EQUIVALENT: a finished Once tween has elapsed == duration, which is fraction 1 either way |  | 5s
+v1-budget-off-by-one	KILLED	test_sprite	the event step budget is one less than Advance's | test_sprite: 1024 steps is the budget and not past it | 5s
+v1-still-frame	KILLED	test_sprite	a still keeps a frame Advance would reset | test_sprite: and so does the copy, entering nothing | 5s
+v1-collect-empty-view	KILLED	test_sprite	removing the last track leaves its events in the list | test_sprite: with the last track gone the list is empty and not what it was | 5s
+v1-collect-inactive	KILLED	test_sprite	a switched-off flipbook speaks | test_sprite: a switched-off flipbook neither advances nor reports | 5s
+v1-collect-truncated	KILLED	test_sprite	a step past the budget is not counted | test_sprite: a budget cut is counted once: 0 | 5s
+c1-delta-zero	SURVIVED		EQUIVALENT (argued): a zero delta crosses nothing by arithmetic in both branches |  | 3s
+c1-load-clears	KILLED	test_skeletal	a reload that lost its sidecar keeps its events | test_skeletal: a Load with no sidecar leaves the clips with no keys, not with the ones they had | 3s
+a1-finished-no-clip	KILLED	test_skeletal	an animator whose clip went away stays finished | test_skeletal: an animator whose clip does not exist is not finished | 4s
+a1-skip-no-events	KILLED	test_skeletal	a clip with no keys that plays once never reports its finish | test_skeletal: and its finish is reported all the same | 4s
+a1-truncated	KILLED	test_skeletal	a hitch past the laps limit is not counted | test_skeletal: a frame that went round more often than the limit says so, once: 0 | 4s
+k1-restore-order	SURVIVED		EQUIVALENT (argued): nothing is saved twice in one Apply |  | 5s
+k1-restore-clear	KILLED	test_skeletal	a Restore after the next transform pass, with no Apply between, writes the last frame's matrices over the new ones | test_skeletal: a Restore with nothing applied since the last one leaves the new matrices alone | 5s
+k1-apply-clear	KILLED	test_skeletal	a repeated Apply keeps the first one's saves, and the Restore puts the oldest back | test_skeletal: a Restore after a repeated Apply gives back what the transform pass left, not the matrix of the frame before | 5s
+k1-chain-cap	KILLED	test_skeletal	a chain one link too long is followed | test_skeletal: one longer is cut at the bound, once, and the rest are placed: 65 placed, 0 not | 5s
+k1-inactive-target	KILLED	test_skeletal	a prop follows a switched-off character | test_skeletal: a prop does not follow a character that is switched off, and says it could not | 5s
+k1-no-pose	KILLED	test_skeletal	a rig that has not been evaluated is read | test_skeletal: nor does it follow a rig that has no pose yet | 5s
+k1-findjoint-empty	KILLED	test_skeletal	an empty joint name finds a joint with an empty name | test_skeletal: got 0, expected -1 | 5s
+x1-start-target-range	SURVIVED		EQUIVALENT: TweenSystem::Start refuses an unknown target itself, so the glue's test is a second guard |  | 7s
+x1-start-negative-guards	SURVIVED		EQUIVALENT: a negative number cast to unsigned is past the table |  | 8s
+x1-start-easing-negative	SURVIVED		EQUIVALENT: a negative curve cast to unsigned is past the table and reads as linear |  | 8s
+x1-isactive-any-unfinished	KILLED	test_scriptabi	id 0 says active for a finished tween | test_scriptabi: got 1, expected 0 | 8s
+x1-isfinished-any	SURVIVED		id 0 says finished for a running tween |  | 7s
+x1-eventat-negative	SURVIVED		EQUIVALENT: a negative index cast to size_t is past the list |  | 7s
+h1-fold-nextid	KILLED	test_tween	a stopped and restarted tween hashes as the first | test_tween: the id a script will be handed next is state: the two runs have not agreed | 8s
+h1-fold-elapsed	KILLED	test_tween	the hash does not see how far a tween has run | test_tween: how far a tween has run is state, with nothing else different | 4s
+h1-fold-name	KILLED	test_tween	the hash does not see which state entry a tween drives | test_tween: which entry a tween drives is state, at the same length of name | 4s
+h1-fold-to	KILLED	test_tween	the hash does not see where a tween is going | test_tween: where a tween is going is state | 4s
+h1-fold-count	SURVIVED		the hash does not see how many tweens run |  | 4s
+p1-only-strip	KILLED	test_scripts	the script counts the events of every entity | test_scripts: got 8.000000, expected 7.000000 | 5s
+p1-position-loop	KILLED	test_scripts	the prop jumps back instead of returning | test_scripts: the position tween has run two and a half seconds and has not wrapped: 0.483332 | 2s

@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -788,7 +788,7 @@
+             data->setState(data->opaque, self, "steps", data->getState(data->opaque, self, "steps", 0.0f) + 1.0f);
+         } else if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FRAME && event.name == landId) {
+             data->setState(data->opaque, self, "lands", data->getState(data->opaque, self, "lands", 0.0f) + 1.0f);
+-        } else if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED) {
++        } else if (event.kind == SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED) {
+             data->setState(data->opaque, self, "finishes", data->getState(data->opaque, self, "finishes", 0.0f) + 1.0f);
+             a->spriteRestart(a->opaque, strip);
+         }

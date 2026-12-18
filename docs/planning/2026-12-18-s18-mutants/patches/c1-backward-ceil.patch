@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -153,7 +153,7 @@
+     } else {
+         // Lap n's keys lie in [n * d, (n + 1) * d] and the move covers [advanced, from): the lowest lap that can reach it is the one
+         // whose key at the duration lands ON `advanced` (hence ceil - 1), and the highest is the one below `from`'s own boundary.
+-        const double lapLow = std::ceil(static_cast<double>(advanced) / d) - 1.0;
++        const double lapLow = std::ceil(static_cast<double>(advanced) / d);
+         double lapHigh = std::ceil(static_cast<double>(from) / d) - 1.0;
+         if (lapHigh - lapLow > kMaxLapsPerAdvance) {
+             lapHigh = lapLow + kMaxLapsPerAdvance;

@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -801,7 +801,7 @@
+     auto* registry = static_cast<entt::registry*>(opaque);
+     if (!registry) return 0;
+     const AnimationEvents* events = FindAnimationEvents(*registry);
+-    return events ? animExEventAt(*registry, events->skeletal, index, out) : 0;
++    return events ? animExEventAt(*registry, events->sprite, index, out) : 0;
+ }
+ 
+ int scriptAnimExAnimatorIsFinished(void* opaque, SupersonicEntity entityId) {

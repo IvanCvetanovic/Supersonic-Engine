@@ -1,0 +1,559 @@
+# sw-animation src/core/AnimationSystem.cpp lines 0-0: 32 candidate statements; suites test_skeletal
+sw-animation:223	KILLED	test_skeletal	if (joint >= skeleton.joints.size() || joint >= jointMatrices.size()) return glm::mat4(1.0f); | a joint past the end is the identity | 7s
+sw-animation:225	NOT-A-MUTANT (does not build)	return jointMatrices[joint] * glm::inverse(skeleton.joints[joint].inverseBind);
+sw-animation:392	NOT-A-MUTANT (does not build)	if (events == nullptr) events = &registry.ctx().emplace<AnimationEvents>();
+sw-animation:394	SURVIVED		++events->dropped; |  | 7s
+sw-animation:395	SURVIVED		return; |  | 7s
+sw-animation:397	NOT-A-MUTANT (does not build)	events->skeletal.push_back(std::move(event));
+sw-animation:406	NOT-A-MUTANT (does not build)	AnimationEvents* events = registry.ctx().find<AnimationEvents>();
+sw-animation:407	KILLED	test_skeletal	if (events != nullptr) events->skeletal.clear(); | the list is of THIS frame: the next one, with no key, is empty | 6s
+sw-animation:417	NOT-A-MUTANT (does not build)	std::vector<uint32_t> crossings;
+sw-animation:451	KILLED	test_skeletal	animator.finished = false; | an animator whose clip does not exist is not finished | 6s
+sw-animation:452	KILLED	test_skeletal	continue; | exit 139 | 6s
+sw-animation:455	NOT-A-MUTANT (does not build)	const float before = animator.time;
+sw-animation:456	NOT-A-MUTANT (does not build)	const float delta = deltaTime * animator.speed;
+sw-animation:457	KILLED	test_skeletal	animator.time = advanceClock(before, delta, clip->duration, animator.loop); | the clock must wrap at the end of the clip | 7s
+sw-animation:467	SURVIVED		if (clip->events.empty() && animator.loop) continue; |  | 5s
+sw-animation:468	SURVIVED		crossings.clear(); |  | 6s
+sw-animation:469	NOT-A-MUTANT (does not build)	const ClipEvents::CrossResult crossed = ClipEvents::Crossed(clip->events, clip->duration, animator.l
+sw-animation:471	NOT-A-MUTANT (does not build)	const AnimationEventKey& key = clip->events[index];
+sw-animation:472	NOT-A-MUTANT (does not build)	AnimationEvent event;
+sw-animation:473	KILLED	test_skeletal	event.entity = entity; | a key of the entity | 6s
+sw-animation:474	KILLED	test_skeletal	event.kind = AnimationEvent::SkeletalKey; | a key of the entity | 6s
+sw-animation:475	KILLED	test_skeletal	event.nameId = EventQueue::NameId(key.name); | with the id the event queue knows the name by | 6s
+sw-animation:476	KILLED	test_skeletal	event.time = key.time; | and the key's own time | 6s
+sw-animation:477	KILLED	test_skeletal	event.name = key.name; | named, with its clip | 6s
+sw-animation:478	KILLED	test_skeletal	event.clip = clip->name; | named, with its clip | 6s
+sw-animation:479	KILLED	test_skeletal	pushSkeletal(registry, events, std::move(event)); | got 0, expected 1 | 6s
+sw-animation:481	KILLED	test_skeletal	if (crossed.truncated && events != nullptr) ++events->dropped; | a frame that went round more often than the limit says so, once: 0 | 6s
+sw-animation:483	NOT-A-MUTANT (does not build)	AnimationEvent event;
+sw-animation:484	KILLED	test_skeletal	event.entity = entity; | then the finish | 6s
+sw-animation:485	KILLED	test_skeletal	event.kind = AnimationEvent::SkeletalFinished; | then the finish | 6s
+sw-animation:486	KILLED	test_skeletal	event.clip = clip->name; | named by its clip only | 7s
+sw-animation:487	KILLED	test_skeletal	pushSkeletal(registry, events, std::move(event)); | got 1, expected 2 | 6s
+# sw-app src/core/SupersonicApp.cpp lines 0-0: 2 candidate statements; suites test_skeletal
+sw-app:1270	KILLED	test_skeletal	SocketSystem::Restore(m_registry); | every statement named is in the app | 25s
+sw-app:2116	KILLED	test_skeletal	SocketSystem::Apply(m_registry, *m_animationLibrary); | every statement named is in the app | 24s
+# sw-clipevents src/core/ClipEvents.cpp lines 0-0: 70 candidate statements; suites test_skeletal
+sw-clipevents:15	NOT-A-MUTANT (does not build)	return modelPath + ".events.json";
+sw-clipevents:19	NOT-A-MUTANT (does not build)	ApplyResult result;
+sw-clipevents:20	KILLED	test_skeletal	for (AnimationClip& clip : clips) clip.events.clear(); | got 5, expected 4 | 5s
+sw-clipevents:22	NOT-A-MUTANT (does not build)	Json::Value root;
+sw-clipevents:23	NOT-A-MUTANT (does not build)	std::string error;
+sw-clipevents:25	SURVIVED		result.warnings.push_back("it is not JSON (" + error + ")"); |  | 4s
+sw-clipevents:26	SURVIVED		return result; |  | 4s
+sw-clipevents:29	SURVIVED		result.warnings.push_back("it has no \"events\" list"); |  | 4s
+sw-clipevents:30	KILLED	test_skeletal	return result; | not a sidecar: [1,2] | 5s
+sw-clipevents:32	KILLED	test_skeletal	result.parsed = true; | the text is a sidecar | 5s
+sw-clipevents:35	KILLED	test_skeletal	++result.dropped; | got 0, expected 9 | 4s
+sw-clipevents:36	NOT-A-MUTANT (does not build)	result.warnings.push_back("event " + std::to_string(index) + " " + why);
+sw-clipevents:39	NOT-A-MUTANT (does not build)	size_t index = 0;
+sw-clipevents:41	NOT-A-MUTANT (does not build)	const size_t at = index++;
+sw-clipevents:43	KILLED	test_skeletal	drop(at, "is not an object"); | got 8, expected 9 | 5s
+sw-clipevents:44	KILLED	test_skeletal	continue; | got 10, expected 9 | 5s
+sw-clipevents:46	NOT-A-MUTANT (does not build)	const std::string clipName = entry["clip"].AsString();
+sw-clipevents:47	NOT-A-MUTANT (does not build)	AnimationClip* clip = nullptr;
+sw-clipevents:50	KILLED	test_skeletal	clip = &candidate; | got 0, expected 4 | 4s
+sw-clipevents:51	SURVIVED		break; |  | 4s
+sw-clipevents:55	KILLED	test_skeletal	drop(at, "names the clip '" + clipName + "', which the model does not have"); | got 7, expected 9 | 5s
+sw-clipevents:56	KILLED	test_skeletal	continue; | exit 139 | 5s
+sw-clipevents:58	NOT-A-MUTANT (does not build)	const double time = entry["time"].AsNumber(-1.0);
+sw-clipevents:60	KILLED	test_skeletal	drop(at, "of clip '" + clipName + "' has a time that is not a number from 0 to the clip's length"); | got 5, expected 9 | 5s
+sw-clipevents:61	KILLED	test_skeletal	continue; | got 8, expected 4 | 5s
+sw-clipevents:64	KILLED	test_skeletal	drop(at, "of clip '" + clipName + "' has no name"); | got 7, expected 9 | 4s
+sw-clipevents:65	KILLED	test_skeletal	continue; | got 6, expected 4 | 5s
+sw-clipevents:68	KILLED	test_skeletal	drop(at, "is past the " + std::to_string(kMaxEventsPerClip) + " events a clip keeps ('" + clipName + | got 0, expected 44 | 5s
+sw-clipevents:69	KILLED	test_skeletal	continue; | got 300, expected 256 | 4s
+sw-clipevents:71	KILLED	test_skeletal	clip->events.push_back({static_cast<float>(time), entry["name"].AsString()}); | got 0, expected 4 | 5s
+sw-clipevents:77	KILLED	test_skeletal	result.attached += clip.events.size(); | got 0, expected 4 | 4s
+sw-clipevents:79	NOT-A-MUTANT (does not build)	return result;
+sw-clipevents:83	KILLED	test_skeletal	for (AnimationClip& clip : clips) clip.events.clear(); | a Load with no sidecar leaves the clips with no keys, not with the ones they had | 4s
+sw-clipevents:85	NOT-A-MUTANT (does not build)	const std::string path = SidecarPath(modelPath);
+sw-clipevents:86	NOT-A-MUTANT (does not build)	std::ifstream in(path, std::ios::binary);
+sw-clipevents:87	SURVIVED		if (!in) return; |  | 5s
+sw-clipevents:88	NOT-A-MUTANT (does not build)	std::ostringstream text;
+sw-clipevents:89	KILLED	test_skeletal	text << in.rdbuf(); | got 0, expected 3 | 5s
+sw-clipevents:91	NOT-A-MUTANT (does not build)	const ApplyResult result = Apply(text.str(), clips);
+sw-clipevents:93	NOT-A-MUTANT (does not build)	SUPERSONIC_LOG_WARN("ClipEvents") << path << ": " << warning << " (dropped)." << std::endl;
+sw-clipevents:96	NOT-A-MUTANT (does not build)	<< " dropped." << std::endl;
+sw-clipevents:101	NOT-A-MUTANT (does not build)	CrossResult result;
+sw-clipevents:103	KILLED	test_skeletal	return result; | a NaN duration: got [1,2,3], wanted [] | 5s
+sw-clipevents:106	NOT-A-MUTANT (does not build)	const float advanced = from + delta;
+sw-clipevents:107	SURVIVED		if (!std::isfinite(advanced)) return result; |  | 4s
+sw-clipevents:123	NOT-A-MUTANT (does not build)	const float start = std::clamp(from, 0.0f, duration);
+sw-clipevents:124	NOT-A-MUTANT (does not build)	const float end = std::clamp(advanced, 0.0f, duration);
+sw-clipevents:126	NOT-A-MUTANT (does not build)	const uint32_t last = upper(end);
+sw-clipevents:127	NOT-A-MUTANT (does not build)	for (uint32_t i = upper(start); i < last; ++i) keys.push_back(i);
+sw-clipevents:128	KILLED	test_skeletal	result.reachedEnd = end >= duration; | and that the clip reached its end | 5s
+sw-clipevents:130	NOT-A-MUTANT (does not build)	const uint32_t first = lower(end);
+sw-clipevents:131	NOT-A-MUTANT (does not build)	for (uint32_t i = lower(start); i-- > first;) keys.push_back(i);
+sw-clipevents:132	KILLED	test_skeletal	result.reachedEnd = end <= 0.0f; | and that the clip reached the end it plays toward | 4s
+sw-clipevents:134	KILLED	test_skeletal	return result; | 0 to 0.5 reaches the key at 0.5, not the one at 0: got [1,1], wanted [1] | 5s
+sw-clipevents:139	NOT-A-MUTANT (does not build)	const double d = static_cast<double>(duration);
+sw-clipevents:141	NOT-A-MUTANT (does not build)	double lapLow = std::floor(static_cast<double>(from) / d);
+sw-clipevents:142	NOT-A-MUTANT (does not build)	const double lapHigh = std::floor(static_cast<double>(advanced) / d);
+sw-clipevents:144	KILLED	test_skeletal	lapLow = lapHigh - kMaxLapsPerAdvance; | round five times: the last four passes are listed: got [0,0,0,0,0], wanted [0,0,0,0] | 5s
+sw-clipevents:145	KILLED	test_skeletal	result.truncated = true; | and the result says more were gone round | 5s
+sw-clipevents:149	NOT-A-MUTANT (does not build)	const double base = (lapLow + lap) * d;
+sw-clipevents:150	NOT-A-MUTANT (does not build)	const uint32_t last = upper(static_cast<double>(advanced) - base);
+sw-clipevents:151	NOT-A-MUTANT (does not build)	for (uint32_t i = upper(static_cast<double>(from) - base); i < last; ++i) keys.push_back(i);
+sw-clipevents:156	NOT-A-MUTANT (does not build)	const double lapLow = std::ceil(static_cast<double>(advanced) / d) - 1.0;
+sw-clipevents:157	NOT-A-MUTANT (does not build)	double lapHigh = std::ceil(static_cast<double>(from) / d) - 1.0;
+sw-clipevents:159	KILLED	test_skeletal	lapHigh = lapLow + kMaxLapsPerAdvance; | backward, round five times: the last four: got [0,0,0,0,0], wanted [0,0,0,0] | 6s
+sw-clipevents:160	KILLED	test_skeletal	result.truncated = true; | and it says so | 5s
+sw-clipevents:163	NOT-A-MUTANT (does not build)	const double base = (lapHigh - lap) * d;
+sw-clipevents:164	NOT-A-MUTANT (does not build)	const uint32_t first = lower(static_cast<double>(advanced) - base);
+sw-clipevents:165	NOT-A-MUTANT (does not build)	for (uint32_t i = lower(static_cast<double>(from) - base); i-- > first;) keys.push_back(i);
+sw-clipevents:168	NOT-A-MUTANT (does not build)	return result;
+# sw-codec src/core/ComponentCodec.cpp lines 0-0: 26 candidate statements; suites test_sprite,test_skeletal
+sw-codec:925	KILLED	test_sprite	out << indent << "\"SpriteEvents\": ["; | the written track is valid JSON: | 30s
+sw-codec:927	KILLED	test_sprite	if (i > 0) out << ", "; | the written track is valid JSON: | 34s
+sw-codec:928	KILLED	test_sprite	out << "{\"Frame\": " << track->events[i].frame << ", \"Name\": \"" << Json::Escape(track->events[i] | the written track is valid JSON: | 31s
+sw-codec:930	KILLED	test_sprite	out << "],\n"; | the written track is valid JSON: | 32s
+sw-codec:938	KILLED	test_skeletal	if (attach->skinned.id != EntityIds::kNone) out << indent << "  \"Skinned\": " << attach->skinned.id | the target and the joint, escapes included | 37s
+sw-codec:939	KILLED	test_skeletal	out << indent << "  \"Joint\": \"" << Json::Escape(attach->joint) << "\",\n"; | the target and the joint, escapes included | 33s
+sw-codec:940	KILLED	test_skeletal	out << indent << "  \"Position\": "; writeVec3(out, attach->offsetPosition, "BoneAttachComponent.off | and the offset | 36s
+sw-codec:941	KILLED	test_skeletal	out << indent << "  \"Rotation\": "; writeVec3(out, attach->offsetRotation, "BoneAttachComponent.off | and the offset | 42s
+sw-codec:942	KILLED	test_skeletal	out << indent << "  \"Scale\": ";    writeVec3(out, attach->offsetScale, "BoneAttachComponent.offset | the written component is valid JSON: | 42s
+sw-codec:1752	NOT-A-MUTANT (does not build)	SpriteEventsComponent track;
+sw-codec:1755	KILLED	test_sprite	if (track.events.size() >= kMaxSpriteEventKeys) break; | the reader keeps at most 256 keys | 38s
+sw-codec:1756	KILLED	test_sprite	if (!entry.IsObject() || !entry["Name"].IsString() || entry["Name"].AsString().empty()) continue; | nothing usable in {"SpriteEvents": [1, "x", null, {}, {"Frame": 1}, {"Frame": 1, "Name": 5}, {"Frame | 40s
+sw-codec:1757	NOT-A-MUTANT (does not build)	SpriteEventKey key;
+sw-codec:1758	KILLED	test_sprite	key.frame = asU32(entry["Frame"].AsNumber(0.0)); | keys, frames and names round-trip in the order they were authored, escapes included | 36s
+sw-codec:1759	KILLED	test_sprite	key.name = entry["Name"].AsString(); | keys, frames and names round-trip in the order they were authored, escapes included | 35s
+sw-codec:1760	KILLED	test_sprite	track.events.push_back(std::move(key)); | the track came back | 31s
+sw-codec:1764	KILLED	test_sprite	registry.remove<SpriteEventsComponent>(entity); | nothing usable in {"SpriteEvents": 7} leaves no component | 31s
+sw-codec:1766	KILLED	test_sprite	registry.emplace_or_replace<SpriteEventsComponent>(entity, std::move(track)); | the track came back | 39s
+sw-codec:1775	NOT-A-MUTANT (does not build)	const auto& b = node["BoneAttach"];
+sw-codec:1777	KILLED	test_skeletal	registry.remove<BoneAttachComponent>(entity); | a value that is not an object leaves no component | 36s
+sw-codec:1779	NOT-A-MUTANT (does not build)	auto& attach = registry.emplace_or_replace<BoneAttachComponent>(entity);
+sw-codec:1780	KILLED	test_skeletal	attach.skinned.id = b["Skinned"].IsNumber() ? asId(b["Skinned"].AsNumber(0.0)) : EntityIds::kNone; | the target and the joint, escapes included | 43s
+sw-codec:1781	KILLED	test_skeletal	attach.joint = b["Joint"].AsString(); | the target and the joint, escapes included | 43s
+sw-codec:1782	KILLED	test_skeletal	attach.offsetPosition = readVec3(b["Position"], glm::vec3(0.0f)); | and the offset | 40s
+sw-codec:1783	KILLED	test_skeletal	attach.offsetRotation = readVec3(b["Rotation"], glm::vec3(0.0f)); | and the offset | 42s
+sw-codec:1784	KILLED	test_skeletal	attach.offsetScale = readVec3(b["Scale"], glm::vec3(1.0f)); | and the offset | 38s
+# sw-driver src/core/SimulationDriver.cpp lines 0-0: 3 candidate statements; suites test_simdriver
+sw-driver:225	KILLED	test_simdriver	SpriteEvents::Collect(m_p.registry, gameTick); | the layer reads, every tick, what the pass and the system alone give (held ticks empty) | 36s
+sw-driver:228	KILLED	test_simdriver	TweenSystem::Update(m_p.registry, gameTick); | the layer reads, in every tick, what the tween system alone gives after that many un-held ticks (fir | 6s
+sw-driver:230	KILLED	test_simdriver	SpriteEvents::Clear(m_p.registry); | the layer reads, every tick, what the pass and the system alone give (held ticks empty) | 7s
+# sw-easing src/core/Easing.cpp lines 0-0: 39 candidate statements; suites test_tween
+sw-easing:32	NOT-A-MUTANT (does not build)	double r = x;
+sw-easing:33	NOT-A-MUTANT (does not build)	for (int i = 1; i < n; ++i) r = r * x;
+sw-easing:34	NOT-A-MUTANT (does not build)	return r;
+sw-easing:38	KILLED	test_tween	if (t < 1.0 / kBounceD1) return kBounceN1 * t * t; | InBounce: 7 of 22 samples differ from tools/easing_ref.py; the first t=0.687500 got 0xBE244000 want  | 1s
+sw-easing:40	KILLED	test_tween	t -= 1.5 / kBounceD1; | InBounce: 7 of 22 samples differ from tools/easing_ref.py; the first t=0.312500 got 0xC054C400 want  | 1s
+sw-easing:41	KILLED	test_tween	return kBounceN1 * t * t + 0.75; | InBounce: 7 of 22 samples differ from tools/easing_ref.py; the first t=0.312500 got 0xC0594400 want  | 1s
+sw-easing:44	KILLED	test_tween	t -= 2.25 / kBounceD1; | InBounce: 4 of 22 samples differ from tools/easing_ref.py; the first t=0.125000 got 0xC0B74800 want  | 1s
+sw-easing:45	KILLED	test_tween	return kBounceN1 * t * t + 0.9375; | InBounce: 4 of 22 samples differ from tools/easing_ref.py; the first t=0.125000 got 0xC0C28800 want  | 1s
+sw-easing:47	KILLED	test_tween	t -= 2.625 / kBounceD1; | InBounce: 2 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0xC0D43200 want  | 1s
+sw-easing:48	NOT-A-MUTANT (does not build)	return kBounceN1 * t * t + 0.984375;
+sw-easing:53	KILLED	test_tween	if (kind == kLinear || kind >= kCount) return t; | Linear: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C5C0000 want 0 | 1s
+sw-easing:54	NOT-A-MUTANT (does not build)	const uint32_t family = (kind - 1u) / 3u;
+sw-easing:55	NOT-A-MUTANT (does not build)	const uint32_t mode = (kind - 1u) % 3u;
+sw-easing:61	NOT-A-MUTANT (does not build)	const int n = static_cast<int>(family) + 2;
+sw-easing:62	NOT-A-MUTANT (does not build)	const double scale = n == 2 ? 2.0 : n == 3 ? 4.0 : n == 4 ? 8.0 : 16.0;
+sw-easing:63	KILLED	test_tween	if (mode == In) return power(t, n); | InQuad: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C000000 want 0 | 1s
+sw-easing:64	KILLED	test_tween	if (mode == Out) return 1.0 - power(1.0 - t, n); | OutQuad: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C000000 want  | 1s
+sw-easing:65	NOT-A-MUTANT (does not build)	return t < 0.5 ? scale * power(t, n) : 1.0 - power(-2.0 * t + 2.0, n) / 2.0;
+sw-easing:68	KILLED	test_tween	if (mode == In) return 1.0 - dcos(t * kHalfPi); | InSine: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C1D6840 want 0 | 1s
+sw-easing:69	KILLED	test_tween	if (mode == Out) return dsin(t * kHalfPi); | OutSine: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C1D6840 want  | 1s
+sw-easing:70	NOT-A-MUTANT (does not build)	return -(dcos(kPi * t) - 1.0) / 2.0;
+sw-easing:72	KILLED	test_tween	if (mode == In) return pow2(10.0 * t - 10.0); | InExpo: 19 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3A9837F0 want 0 | 1s
+sw-easing:73	KILLED	test_tween	if (mode == Out) return 1.0 - pow2(-10.0 * t); | OutExpo: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3A9837F0 want  | 1s
+sw-easing:74	NOT-A-MUTANT (does not build)	return t < 0.5 ? pow2(20.0 * t - 10.0) / 2.0 : (2.0 - pow2(-20.0 * t + 10.0)) / 2.0;
+sw-easing:76	KILLED	test_tween	if (mode == In) return 1.0 - std::sqrt(1.0 - t * t); | InCirc: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3B808103 want 0 | 1s
+sw-easing:77	KILLED	test_tween	if (mode == Out) return std::sqrt(1.0 - (t - 1.0) * (t - 1.0)); | OutCirc: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3B808103 want  | 1s
+sw-easing:79	NOT-A-MUTANT (does not build)	: (std::sqrt(1.0 - (-2.0 * t + 2.0) * (-2.0 * t + 2.0)) + 1.0) / 2.0;
+sw-easing:81	KILLED	test_tween	if (mode == In) return kBackC3 * t * t * t - kBackC1 * t * t; | InBack: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0xBC89509F want 0 | 1s
+sw-easing:82	KILLED	test_tween	if (mode == Out) return 1.0 + kBackC3 * power(t - 1.0, 3) + kBackC1 * power(t - 1.0, 2); | OutBack: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0xBC89509F want  | 1s
+sw-easing:84	NOT-A-MUTANT (does not build)	: (power(2.0 * t - 2.0, 2) * ((kBackC2 + 1.0) * (t * 2.0 - 2.0) + kBackC2) + 2.0) / 2.0;
+sw-easing:86	KILLED	test_tween	if (mode == In) return -pow2(10.0 * t - 10.0) * dsin((10.0 * t - 10.75) * kElasticC4); | InElastic: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3A8F09E3 wan | 1s
+sw-easing:87	KILLED	test_tween	if (mode == Out) return pow2(-10.0 * t) * dsin((10.0 * t - 0.75) * kElasticC4) + 1.0; | OutElastic: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3A8F09E3 wa | 1s
+sw-easing:89	NOT-A-MUTANT (does not build)	: (pow2(-20.0 * t + 10.0) * dsin((20.0 * t - 11.125) * kElasticC5)) / 2.0 + 1.0;
+sw-easing:91	KILLED	test_tween	if (mode == In) return 1.0 - outBounce(1.0 - t); | InBounce: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C9C0000 want | 1s
+sw-easing:92	KILLED	test_tween	if (mode == Out) return outBounce(t); | OutBounce: 20 of 22 samples differ from tools/easing_ref.py; the first t=0.062500 got 0x3C9C0000 wan | 1s
+sw-easing:93	NOT-A-MUTANT (does not build)	return t < 0.5 ? (1.0 - outBounce(1.0 - 2.0 * t)) / 2.0 : (1.0 + outBounce(2.0 * t - 1.0)) / 2.0;
+sw-easing:101	KILLED	test_tween	if (t >= 1.0f) return 1.0f; | OutExpo: 1 of 22 samples differ from tools/easing_ref.py; the first t=1.000000 got 0x3F7FC000 want 0 | 1s
+sw-easing:102	NOT-A-MUTANT (does not build)	return static_cast<float>(curve(kind, static_cast<double>(t)));
+sw-easing:114	NOT-A-MUTANT (does not build)	return kind < kCount ? kNames[kind] : "Unknown";
+# sw-library src/core/AnimationLibrary.cpp lines 0-0: 2 candidate statements; suites test_skeletal
+sw-library:35	KILLED	test_skeletal	ClipEvents::Load(filePath, entry.clips); | got 0, expected 3 | 26s
+sw-library:79	KILLED	test_skeletal	ClipEvents::Load(filePath, m_entries[id].clips); | Twist has the new one | 2s
+# sw-scriptanim src/core/ScriptEngine.cpp lines 660-830: 85 candidate statements; suites test_scriptabi,test_scripts
+sw-scriptanim:667	NOT-A-MUTANT (does not build)	outRegistry = static_cast<entt::registry*>(opaque);
+sw-scriptanim:668	KILLED	test_scriptabi	if (!outRegistry) return entt::null; | exit 139 | 14s
+sw-scriptanim:669	NOT-A-MUTANT (does not build)	return ScriptEngine::EntityOf(*outRegistry, entityId);
+sw-scriptanim:674	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+sw-scriptanim:675	NOT-A-MUTANT (does not build)	const entt::entity entity = animExEntity(opaque, entityId, registry);
+sw-scriptanim:676	KILLED	test_scriptabi	if (entity == entt::null || !from || !to) return 0; | exit 139 | 12s
+sw-scriptanim:677	SURVIVED		if (target < 0 || static_cast<uint32_t>(target) >= kTweenTargetCount || loop < 0 || static_cast<uint |  | 13s
+sw-scriptanim:685	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+sw-scriptanim:686	NOT-A-MUTANT (does not build)	const entt::entity entity = animExEntity(opaque, entityId, registry);
+sw-scriptanim:687	KILLED	test_scriptabi	if (entity == entt::null) return 0; | exit 139 | 12s
+sw-scriptanim:688	NOT-A-MUTANT (does not build)	return TweenSystem::Stop(*registry, entity, id);
+sw-scriptanim:693	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+sw-scriptanim:694	NOT-A-MUTANT (does not build)	const entt::entity entity = animExEntity(opaque, entityId, registry);
+sw-scriptanim:695	KILLED	test_scriptabi	if (entity == entt::null) return 0; | exit 139 | 12s
+sw-scriptanim:696	NOT-A-MUTANT (does not build)	if (id != 0) return TweenSystem::IsActive(*registry, entity, id) ? 1 : 0;
+sw-scriptanim:698	NOT-A-MUTANT (does not build)	const auto* component = registry->try_get<TweenComponent>(entity);
+sw-scriptanim:699	KILLED	test_scriptabi	if (!component) return 0; | exit 139 | 13s
+sw-scriptanim:701	NOT-A-MUTANT (does not build)	if (!tween.finished) return 1;
+sw-scriptanim:703	NOT-A-MUTANT (does not build)	return 0;
+sw-scriptanim:707	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+sw-scriptanim:708	NOT-A-MUTANT (does not build)	const entt::entity entity = animExEntity(opaque, entityId, registry);
+sw-scriptanim:709	KILLED	test_scriptabi	if (entity == entt::null) return 0; | exit 139 | 11s
+sw-scriptanim:710	NOT-A-MUTANT (does not build)	if (id != 0) return TweenSystem::IsFinished(*registry, entity, id) ? 1 : 0;
+sw-scriptanim:712	NOT-A-MUTANT (does not build)	const auto* component = registry->try_get<TweenComponent>(entity);
+sw-scriptanim:713	SURVIVED		if (!component) return 0; | only the timing test failed in test_scriptabi (noise, not a kill) | 12s
+sw-scriptanim:715	NOT-A-MUTANT (does not build)	if (tween.finished) return 1;
+sw-scriptanim:717	NOT-A-MUTANT (does not build)	return 0;
+sw-scriptanim:721	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+sw-scriptanim:722	NOT-A-MUTANT (does not build)	const entt::entity entity = animExEntity(opaque, entityId, registry);
+sw-scriptanim:723	KILLED	test_scriptabi	if (entity == entt::null) return nullptr; | exit 139 | 8s
+sw-scriptanim:724	NOT-A-MUTANT (does not build)	return registry->try_get<SpriteAnimationComponent>(entity);
+sw-scriptanim:728	NOT-A-MUTANT (does not build)	SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+sw-scriptanim:729	KILLED	test_scriptabi	if (!sprite) return; | exit 139 | 10s
+sw-scriptanim:732	KILLED	test_scriptabi	sprite->frame = 0; | play on a finished run starts it from the first cell | 9s
+sw-scriptanim:733	SURVIVED		sprite->elapsed = 0.0f; |  | 8s
+sw-scriptanim:735	KILLED	test_scriptabi	sprite->playing = true; | play on a finished run starts it from the first cell | 9s
+sw-scriptanim:739	NOT-A-MUTANT (does not build)	if (SpriteAnimationComponent* sprite = animExSprite(opaque, entityId)) sprite->playing = false;
+sw-scriptanim:743	NOT-A-MUTANT (does not build)	SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+sw-scriptanim:744	KILLED	test_scriptabi	if (!sprite) return; | exit 139 | 10s
+sw-scriptanim:745	KILLED	test_scriptabi,test_scripts	sprite->frame = 0; | restart is the first cell, no carried time, playing | 12s
+sw-scriptanim:746	KILLED	test_scriptabi	sprite->elapsed = 0.0f; | restart is the first cell, no carried time, playing | 11s
+sw-scriptanim:747	KILLED	test_scriptabi,test_scripts	sprite->playing = true; | restart is the first cell, no carried time, playing | 8s
+sw-scriptanim:751	NOT-A-MUTANT (does not build)	SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+sw-scriptanim:752	KILLED	test_scriptabi	if (!sprite) return; | exit 139 | 9s
+sw-scriptanim:754	NOT-A-MUTANT (does not build)	const uint32_t count = sprite->resolvedFrameCount();
+sw-scriptanim:755	KILLED	test_scriptabi	if (count == 0) return; | got 1, expected 2 | 9s
+sw-scriptanim:756	NOT-A-MUTANT (does not build)	sprite->frame = std::min<uint32_t>(frame, count - 1);
+sw-scriptanim:757	KILLED	test_scriptabi	sprite->elapsed = 0.0f; | set frame shows that cell and keeps playing | 9s
+sw-scriptanim:761	NOT-A-MUTANT (does not build)	const SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+sw-scriptanim:762	NOT-A-MUTANT (does not build)	return (sprite && SpriteEvents::IsFinished(*sprite)) ? 1 : 0;
+sw-scriptanim:767	KILLED	test_scriptabi	if (!out || index < 0 || static_cast<size_t>(index) >= list.size()) return 0; | exit 139 | 9s
+sw-scriptanim:768	NOT-A-MUTANT (does not build)	const AnimationEvent& event = list[static_cast<size_t>(index)];
+sw-scriptanim:769	NOT-A-MUTANT (does not build)	out->entity = ScriptEngine::TokenOf(registry, event.entity);
+sw-scriptanim:770	KILLED	test_scriptabi,test_scripts	out->kind = event.kind; | got 2880154539, expected 0 | 9s
+sw-scriptanim:771	KILLED	test_scriptabi,test_scripts	out->name = event.nameId; | got 2880154539, expected 3343129103 | 7s
+sw-scriptanim:772	KILLED	test_scriptabi	out->clip = event.clip.empty() ? 0u : EventQueue::NameId(event.clip); | got 2880154539, expected 0 | 8s
+sw-scriptanim:773	KILLED	test_scriptabi	out->frame = event.frame; | got 2880154539, expected 1 | 8s
+sw-scriptanim:774	KILLED	test_scriptabi	out->time = event.time; | got -0.000000, expected 0.000000 | 7s
+sw-scriptanim:775	KILLED	test_scriptabi	out->reserved = 0; | got 2880154539, expected 0 | 7s
+sw-scriptanim:776	NOT-A-MUTANT (does not build)	return 1;
+sw-scriptanim:780	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+sw-scriptanim:781	KILLED	test_scriptabi	if (!registry) return 0; | exit 139 | 7s
+sw-scriptanim:782	NOT-A-MUTANT (does not build)	const AnimationEvents* events = FindAnimationEvents(*registry);
+sw-scriptanim:783	NOT-A-MUTANT (does not build)	return events ? static_cast<int>(events->sprite.size()) : 0;
+sw-scriptanim:787	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+sw-scriptanim:788	KILLED	test_scriptabi	if (!registry) return 0; | exit 139 | 7s
+sw-scriptanim:789	NOT-A-MUTANT (does not build)	const AnimationEvents* events = FindAnimationEvents(*registry);
+sw-scriptanim:790	NOT-A-MUTANT (does not build)	return events ? animExEventAt(*registry, events->sprite, index, out) : 0;
+sw-scriptanim:794	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+sw-scriptanim:795	KILLED	test_scriptabi	if (!registry) return 0; | exit 139 | 10s
+sw-scriptanim:796	NOT-A-MUTANT (does not build)	const AnimationEvents* events = FindAnimationEvents(*registry);
+sw-scriptanim:797	NOT-A-MUTANT (does not build)	return events ? static_cast<int>(events->skeletal.size()) : 0;
+sw-scriptanim:801	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+sw-scriptanim:802	KILLED	test_scriptabi	if (!registry) return 0; | exit 139 | 8s
+sw-scriptanim:803	NOT-A-MUTANT (does not build)	const AnimationEvents* events = FindAnimationEvents(*registry);
+sw-scriptanim:804	NOT-A-MUTANT (does not build)	return events ? animExEventAt(*registry, events->skeletal, index, out) : 0;
+sw-scriptanim:808	NOT-A-MUTANT (does not build)	entt::registry* registry = nullptr;
+sw-scriptanim:809	NOT-A-MUTANT (does not build)	const entt::entity entity = animExEntity(opaque, entityId, registry);
+sw-scriptanim:810	KILLED	test_scriptabi	if (entity == entt::null) return 0; | exit 139 | 9s
+sw-scriptanim:811	NOT-A-MUTANT (does not build)	const auto* animator = registry->try_get<AnimatorComponent>(entity);
+sw-scriptanim:812	NOT-A-MUTANT (does not build)	return (animator && animator->finished) ? 1 : 0;
+sw-scriptanim:822	SURVIVED		if (!name) return nullptr; |  | 9s
+sw-scriptanim:824	NOT-A-MUTANT (does not build)	if (key == name) return &value;
+sw-scriptanim:826	NOT-A-MUTANT (does not build)	return nullptr;
+sw-scriptanim:830	NOT-A-MUTANT (does not build)	auto* registry = static_cast<entt::registry*>(opaque);
+# sw-sockets src/core/SocketSystem.cpp lines 0-0: 106 candidate statements; suites test_skeletal
+sw-sockets:19	NOT-A-MUTANT (does not build)	entt::entity entity;
+sw-sockets:20	NOT-A-MUTANT (does not build)	glm::mat4 matrix;
+sw-sockets:23	NOT-A-MUTANT (does not build)	std::vector<Saved> saved;
+sw-sockets:27	NOT-A-MUTANT (does not build)	uint32_t skeleton{0};
+sw-sockets:28	NOT-A-MUTANT (does not build)	uint32_t generation{0};
+sw-sockets:29	NOT-A-MUTANT (does not build)	std::string joint;
+sw-sockets:30	NOT-A-MUTANT (does not build)	int index{-1};
+sw-sockets:32	NOT-A-MUTANT (does not build)	std::unordered_map<entt::entity, JointCache> joints;
+sw-sockets:35	NOT-A-MUTANT (does not build)	std::unordered_set<entt::entity> reported;
+sw-sockets:45	NOT-A-MUTANT (does not build)	if (!std::isfinite(m[c][r])) return false;
+sw-sockets:46	NOT-A-MUTANT (does not build)	return true;
+sw-sockets:50	NOT-A-MUTANT (does not build)	entt::entity entity{entt::null};
+sw-sockets:51	NOT-A-MUTANT (does not build)	entt::entity target{entt::null};
+sw-sockets:52	NOT-A-MUTANT (does not build)	glm::mat4 joint{1.0f};
+sw-sockets:53	NOT-A-MUTANT (does not build)	glm::mat4 offset{1.0f};
+sw-sockets:61	NOT-A-MUTANT (does not build)	TransformComponent offset;
+sw-sockets:62	KILLED	test_skeletal	offset.position = attach.offsetPosition; | the offset is the TRS a TransformComponent of those numbers has, to the bit | 5s
+sw-sockets:63	KILLED	test_skeletal	offset.rotation = attach.offsetRotation; | the offset is the TRS a TransformComponent of those numbers has, to the bit | 5s
+sw-sockets:64	KILLED	test_skeletal	offset.scale = attach.offsetScale; | the offset is the TRS a TransformComponent of those numbers has, to the bit | 5s
+sw-sockets:65	NOT-A-MUTANT (does not build)	return offset.getModelMatrix();
+sw-sockets:69	KILLED	test_skeletal	if (name.empty()) return -1; | got 0, expected -1 | 6s
+sw-sockets:71	KILLED	test_skeletal	if (skeleton.joints[i].name == name) return static_cast<int>(i); | both joints are found | 5s
+sw-sockets:73	NOT-A-MUTANT (does not build)	return -1;
+sw-sockets:77	NOT-A-MUTANT (does not build)	SocketResult result;
+sw-sockets:79	NOT-A-MUTANT (does not build)	SocketState* state = registry.ctx().find<SocketState>();
+sw-sockets:82	KILLED	test_skeletal	if (state != nullptr) state->saved.clear(); | a Restore after a repeated Apply gives back what the transform pass left, not the matrix of the fram | 5s
+sw-sockets:84	NOT-A-MUTANT (does not build)	auto attachments = registry.view<BoneAttachComponent>();
+sw-sockets:85	SURVIVED		if (attachments.begin() == attachments.end()) return result; |  | 5s
+sw-sockets:86	KILLED	test_skeletal	if (state == nullptr) state = &registry.ctx().emplace<SocketState>(); | exit 139 | 5s
+sw-sockets:90	SURVIVED		it = (!registry.valid(it->first) || !registry.all_of<BoneAttachComponent>(it->first)) ? state->joint |  | 6s
+sw-sockets:93	SURVIVED		it = (!registry.valid(*it) || !registry.all_of<BoneAttachComponent>(*it)) ? state->reported.erase(it |  | 6s
+sw-sockets:96	NOT-A-MUTANT (does not build)	const bool anyInactive = Activation::Any(registry);
+sw-sockets:99	KILLED	test_skeletal	++result.unresolved; | got 0, expected 6 | 6s
+sw-sockets:101	NOT-A-MUTANT (does not build)	const auto* tag = registry.try_get<TagComponent>(entity);
+sw-sockets:103	NOT-A-MUTANT (does not build)	<< "; it stays where its transform puts it." << std::endl;
+sw-sockets:108	NOT-A-MUTANT (does not build)	std::vector<Item> items;
+sw-sockets:111	NOT-A-MUTANT (does not build)	const BoneAttachComponent& attach = attachments.get<BoneAttachComponent>(entity);
+sw-sockets:113	NOT-A-MUTANT (does not build)	entt::entity target = entt::null;
+sw-sockets:115	KILLED	test_skeletal	target = attach.skinned.Resolve(registry); | a prop that names its skeleton by id is placed as one that is its child | 5s
+sw-sockets:117	NOT-A-MUTANT (does not build)	target = hierarchy->parent;
+sw-sockets:121	NOT-A-MUTANT (does not build)	const auto* skin = registry.try_get<SkinnedMeshComponent>(target);
+sw-sockets:123	NOT-A-MUTANT (does not build)	const Skeleton* skeleton = library.GetSkeleton(skin->skeletonID);
+sw-sockets:127	NOT-A-MUTANT (does not build)	const uint32_t generation = library.GenerationOf(skin->skeletonID);
+sw-sockets:128	NOT-A-MUTANT (does not build)	SocketState::JointCache& cache = state->joints[entity];
+sw-sockets:130	SURVIVED		cache.skeleton = skin->skeletonID; |  | 7s
+sw-sockets:131	SURVIVED		cache.generation = generation; |  | 6s
+sw-sockets:132	SURVIVED		cache.joint = attach.joint; |  | 5s
+sw-sockets:133	KILLED	test_skeletal	cache.index = FindJoint(*skeleton, attach.joint); | got 0, expected 1 | 6s
+sw-sockets:137	NOT-A-MUTANT (does not build)	Item item;
+sw-sockets:138	KILLED	test_skeletal	item.entity = entity; | exit 139 | 7s
+sw-sockets:139	KILLED	test_skeletal	item.target = target; | exit 139 | 9s
+sw-sockets:140	KILLED	test_skeletal	item.joint = AnimationSystem::JointModelMatrix(*skeleton, skin->jointMatrices, static_cast<size_t>(c | the prop is at world * joint * offset: got [0.882707 0.0143185 0.469869 10.2316] [0.0978434 1.95034  | 7s
+sw-sockets:141	KILLED	test_skeletal	item.offset = OffsetMatrix(attach); | the prop is at world * joint * offset: got [0.733329 -0.672267 0.623253 10] [0.995858 0.642788 0 1.2 | 7s
+sw-sockets:143	SURVIVED		state->reported.erase(entity); |  | 7s
+sw-sockets:144	KILLED	test_skeletal	items.push_back(item); | got 0, expected 1 | 7s
+sw-sockets:146	SURVIVED		if (items.empty()) return result; |  | 6s
+sw-sockets:149	NOT-A-MUTANT (does not build)	std::unordered_map<entt::entity, int> indexOf;
+sw-sockets:150	KILLED	test_skeletal	for (size_t i = 0; i < items.size(); ++i) indexOf.emplace(items[i].entity, static_cast<int>(i)); | and the thing on its joint is where the prop's final matrix says (order 0): got [0.955337 0 0.29552  | 7s
+sw-sockets:152	NOT-A-MUTANT (does not build)	entt::entity at = items[i].target;
+sw-sockets:155	KILLED	test_skeletal	items[i].dependsOn = found->second; | and the thing on its joint is where the prop's final matrix says (order 0): got [0.955337 0 0.29552  | 7s
+sw-sockets:156	SURVIVED		break; |  | 7s
+sw-sockets:158	NOT-A-MUTANT (does not build)	const auto* hierarchy = registry.try_get<HierarchyComponent>(at);
+sw-sockets:159	NOT-A-MUTANT (does not build)	at = hierarchy ? hierarchy->parent : entt::null;
+sw-sockets:165	NOT-A-MUTANT (does not build)	std::vector<int> order;
+sw-sockets:166	NOT-A-MUTANT (does not build)	std::vector<int> path;
+sw-sockets:168	KILLED	test_skeletal	if (items[static_cast<size_t>(i)].state != 0) return; | got 3, expected 2 | 7s
+sw-sockets:169	KILLED	test_skeletal	items[static_cast<size_t>(i)].state = 1; | got 0, expected 1 | 8s
+sw-sockets:170	KILLED	test_skeletal	path.push_back(i); | got 1, expected 2 | 7s
+sw-sockets:171	NOT-A-MUTANT (does not build)	const int dependency = items[static_cast<size_t>(i)].dependsOn;
+sw-sockets:175	KILLED	test_skeletal	items[static_cast<size_t>(path[k])].state = 3; | the two that name each other are left where the transform pass put them | 8s
+sw-sockets:178	KILLED	test_skeletal	items[static_cast<size_t>(i)].state = 3; | one longer is cut at the bound, once, and the rest are placed: 65 placed, 0 not | 6s
+sw-sockets:180	NOT-A-MUTANT (does not build)	self(self, dependency);
+sw-sockets:184	SURVIVED		items[static_cast<size_t>(i)].state = 2; |  | 8s
+sw-sockets:185	KILLED	test_skeletal	order.push_back(i); | got 0, expected 1 | 7s
+sw-sockets:187	SURVIVED		path.pop_back(); |  | 7s
+sw-sockets:189	NOT-A-MUTANT (does not build)	for (size_t i = 0; i < items.size(); ++i) visit(visit, static_cast<int>(i));
+sw-sockets:191	NOT-A-MUTANT (does not build)	if (item.state == 3) unresolved(item.entity, "it is part of a cycle of sockets, or a chain of them t
+sw-sockets:195	NOT-A-MUTANT (does not build)	std::unordered_map<entt::entity, std::vector<entt::entity>> children;
+sw-sockets:196	NOT-A-MUTANT (does not build)	bool childrenBuilt = false;
+sw-sockets:197	NOT-A-MUTANT (does not build)	std::vector<entt::entity> stack;
+sw-sockets:199	NOT-A-MUTANT (does not build)	const Item& item = items[static_cast<size_t>(i)];
+sw-sockets:200	NOT-A-MUTANT (does not build)	auto& world = registry.get<WorldTransformComponent>(item.entity);
+sw-sockets:201	NOT-A-MUTANT (does not build)	const glm::mat4 placed = registry.get<WorldTransformComponent>(item.target).matrix * item.joint * it
+sw-sockets:203	KILLED	test_skeletal	state->saved.push_back({item.entity, world.matrix}); | after Restore every world matrix is what the transform pass left, bit for bit (1 differ) | 6s
+sw-sockets:204	KILLED	test_skeletal	world.matrix = placed; | the prop is at world * joint * offset: got [0.877583 0 0.479426 145.701] [0 1 0 100] [-0.479426 0 0. | 7s
+sw-sockets:205	KILLED	test_skeletal	++result.attached; | got 0, expected 1 | 7s
+sw-sockets:209	NOT-A-MUTANT (does not build)	const entt::entity parent = registry.get<HierarchyComponent>(entity).parent;
+sw-sockets:210	NOT-A-MUTANT (does not build)	if (parent != entt::null) children[parent].push_back(entity);
+sw-sockets:212	SURVIVED		childrenBuilt = true; |  | 8s
+sw-sockets:217	KILLED	test_skeletal	stack.assign(1, item.entity); | its child is placed relative to it, as the transform pass places a child | 7s
+sw-sockets:219	NOT-A-MUTANT (does not build)	const entt::entity parent = stack.back();
+sw-sockets:220	KILLED	test_skeletal	stack.pop_back(); | (over two minutes: a hang) | 127s
+sw-sockets:221	NOT-A-MUTANT (does not build)	const auto found = children.find(parent);
+sw-sockets:222	KILLED	test_skeletal	if (found == children.end()) continue; | exit 139 | 9s
+sw-sockets:224	KILLED	test_skeletal	if (const auto own = indexOf.find(child); own != indexOf.end() && items[static_cast<size_t>(own->sec | a child with a socket of its own is placed by it, not by the prop it hangs under | 11s
+sw-sockets:225	SURVIVED		if (!registry.all_of<TransformComponent, WorldTransformComponent>(child)) continue; |  | 12s
+sw-sockets:226	NOT-A-MUTANT (does not build)	auto& childWorld = registry.get<WorldTransformComponent>(child);
+sw-sockets:227	KILLED	test_skeletal	state->saved.push_back({child, childWorld.matrix}); | after Restore every world matrix is what the transform pass left, bit for bit (2 differ) | 9s
+sw-sockets:228	KILLED	test_skeletal	childWorld.matrix = registry.get<WorldTransformComponent>(parent).matrix * registry.get<TransformCom | its child is placed relative to it, as the transform pass places a child | 6s
+sw-sockets:229	KILLED	test_skeletal	stack.push_back(child); | the prop, its child and its grandchild were rewritten (2) | 7s
+sw-sockets:233	NOT-A-MUTANT (does not build)	return result;
+sw-sockets:237	NOT-A-MUTANT (does not build)	SocketState* state = registry.ctx().find<SocketState>();
+sw-sockets:238	KILLED	test_skeletal	if (state == nullptr) return; | exit 139 | 6s
+sw-sockets:241	SURVIVED		if (!registry.valid(it->entity)) continue; |  | 7s
+sw-sockets:242	KILLED	test_skeletal	if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) world->matrix = it->matrix; | after Restore every world matrix is what the transform pass left, bit for bit (3 differ) | 7s
+sw-sockets:244	KILLED	test_skeletal	state->saved.clear(); | a Restore with nothing applied since the last one leaves the new matrices alone | 8s
+# sw-spriteevents src/core/SpriteEvents.cpp lines 0-0: 61 candidate statements; suites test_sprite
+sw-spriteevents:17	NOT-A-MUTANT (does not build)	out.after = before;
+sw-spriteevents:18	KILLED	test_sprite	out.entered.clear(); | a one-shot enters 2 and 3, stops on 3 and says it finished | 5s
+sw-spriteevents:19	KILLED	test_sprite	out.finished = false; | finished is exactly 'was playing, and is not' at fps 0.500000 delta 0.500000 | 5s
+sw-spriteevents:20	SURVIVED		out.truncated = false; |  | 4s
+sw-spriteevents:21	NOT-A-MUTANT (does not build)	SpriteAnimationComponent& sprite = out.after;
+sw-spriteevents:24	KILLED	test_sprite	if (!sprite.playing) return; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.016667 gr | 5s
+sw-spriteevents:25	KILLED	test_sprite	if (fixedDelta <= 0.0f) return; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 1000.000000 delta 0.000000 | 5s
+sw-spriteevents:26	KILLED	test_sprite	if (sprite.framesPerSecond <= 0.0f) return; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.000000 delta 0.016667 gr | 5s
+sw-spriteevents:27	NOT-A-MUTANT (does not build)	const uint32_t count = sprite.resolvedFrameCount();
+sw-spriteevents:28	SURVIVED		if (count == 0) return; |  | 4s
+sw-spriteevents:30	KILLED	test_sprite	sprite.frame = 0; | and so does the copy, entering nothing | 4s
+sw-spriteevents:31	KILLED	test_sprite	return; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.016667 gr | 4s
+sw-spriteevents:33	NOT-A-MUTANT (does not build)	const float secondsPerFrame = 1.0f / sprite.framesPerSecond;
+sw-spriteevents:34	KILLED	test_sprite	sprite.elapsed += fixedDelta; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.016667 gr | 5s
+sw-spriteevents:35	SURVIVED		if (!(secondsPerFrame > 0.0f)) return; |  | 5s
+sw-spriteevents:37	NOT-A-MUTANT (does not build)	int budget = kStepBudget;
+sw-spriteevents:40	KILLED	test_sprite	out.truncated = true; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 60.000000 delta 25.000000  | 3s
+sw-spriteevents:41	KILLED	test_sprite	return; | exit 134 | 25s
+sw-spriteevents:43	KILLED	test_sprite	sprite.elapsed -= secondsPerFrame; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 4s
+sw-spriteevents:45	KILLED	test_sprite	++sprite.frame; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 5s
+sw-spriteevents:46	KILLED	test_sprite	out.entered.push_back(sprite.frame); | a loop of four from cell 1 enters 2, 3 and comes round to 0 | 4s
+sw-spriteevents:47	KILLED	test_sprite	continue; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 4s
+sw-spriteevents:50	KILLED	test_sprite	sprite.frame = 0; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 5s
+sw-spriteevents:51	KILLED	test_sprite	out.entered.push_back(0); | a loop of four from cell 1 enters 2, 3 and comes round to 0 | 4s
+sw-spriteevents:52	KILLED	test_sprite	continue; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 4s
+sw-spriteevents:54	KILLED	test_sprite	sprite.playing = false; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 5s
+sw-spriteevents:55	KILLED	test_sprite	sprite.elapsed = 0.0f; | SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps 0.500000 delta 0.500000 gr | 4s
+sw-spriteevents:56	KILLED	test_sprite	out.finished = true; | finished is exactly 'was playing, and is not' at fps 0.500000 delta 0.500000 | 4s
+sw-spriteevents:57	SURVIVED		return; |  | 4s
+sw-spriteevents:62	KILLED	test_sprite	if (sprite.loop || sprite.playing) return false; | the stateless read is true from the tick the run stops on | 5s
+sw-spriteevents:63	NOT-A-MUTANT (does not build)	const uint32_t count = sprite.resolvedFrameCount();
+sw-spriteevents:64	NOT-A-MUTANT (does not build)	return count > 1 && sprite.frame == count - 1;
+sw-spriteevents:68	NOT-A-MUTANT (does not build)	if (auto* events = registry.ctx().find<AnimationEvents>()) events->sprite.clear();
+sw-spriteevents:72	NOT-A-MUTANT (does not build)	auto view = registry.view<SpriteEventsComponent, SpriteAnimationComponent>();
+sw-spriteevents:74	KILLED	test_sprite	Clear(registry); | with the last track gone the list is empty and not what it was | 4s
+sw-spriteevents:75	KILLED	test_sprite	return; | an engine with no event track makes no list at all | 5s
+sw-spriteevents:77	NOT-A-MUTANT (does not build)	AnimationEvents* events = registry.ctx().find<AnimationEvents>();
+sw-spriteevents:78	KILLED	test_sprite	if (events == nullptr) events = &registry.ctx().emplace<AnimationEvents>(); | exit 139 | 4s
+sw-spriteevents:79	KILLED	test_sprite	events->sprite.clear(); | events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming  | 4s
+sw-spriteevents:81	NOT-A-MUTANT (does not build)	const bool anyInactive = Activation::Any(registry);
+sw-spriteevents:82	NOT-A-MUTANT (does not build)	Step step;
+sw-spriteevents:85	KILLED	test_sprite	++events->dropped; | and counts the rest: 0 | 4s
+sw-spriteevents:86	KILLED	test_sprite	return; | the list holds at most 4096 | 4s
+sw-spriteevents:88	NOT-A-MUTANT (does not build)	events->sprite.push_back(std::move(event));
+sw-spriteevents:91	NOT-A-MUTANT (does not build)	if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+sw-spriteevents:92	NOT-A-MUTANT (does not build)	const SpriteEventsComponent& track = view.get<SpriteEventsComponent>(entity);
+sw-spriteevents:93	NOT-A-MUTANT (does not build)	Advance(view.get<SpriteAnimationComponent>(entity), fixedDelta, step);
+sw-spriteevents:94	KILLED	test_sprite	if (step.truncated) ++events->dropped; | a budget cut is counted once: 0 | 4s
+sw-spriteevents:97	KILLED	test_sprite	if (key.frame != cell) continue; | events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming  | 5s
+sw-spriteevents:98	NOT-A-MUTANT (does not build)	AnimationEvent event;
+sw-spriteevents:99	KILLED	test_sprite	event.entity = entity; | an event names its entity, its kind and its name's id | 4s
+sw-spriteevents:100	SURVIVED		event.kind = AnimationEvent::SpriteFrame; |  | 4s
+sw-spriteevents:101	KILLED	test_sprite	event.nameId = EventQueue::NameId(key.name); | an event names its entity, its kind and its name's id | 5s
+sw-spriteevents:102	KILLED	test_sprite	event.frame = cell; | events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming  | 5s
+sw-spriteevents:103	KILLED	test_sprite	event.name = key.name; | an event names its entity, its kind and its name's id | 5s
+sw-spriteevents:104	KILLED	test_sprite	push(std::move(event)); | events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming  | 5s
+sw-spriteevents:108	NOT-A-MUTANT (does not build)	AnimationEvent event;
+sw-spriteevents:109	KILLED	test_sprite	event.entity = entity; | the finished entry names the entity and the last cell and no event name | 5s
+sw-spriteevents:110	KILLED	test_sprite	event.kind = AnimationEvent::SpriteFinished; | the entry is made once, on the tick the run stopped on its last cell (it shows it for one period fir | 5s
+sw-spriteevents:111	KILLED	test_sprite	event.frame = step.after.frame; | the finished entry names the entity and the last cell and no event name | 4s
+sw-spriteevents:112	KILLED	test_sprite	push(std::move(event)); | the entry is made once, on the tick the run stopped on its last cell (it shows it for one period fir | 4s
+# sw-statehash src/core/StateHash.cpp lines 0-0: 14 candidate statements; suites test_tween,test_simdriver
+sw-statehash:407	SURVIVED		hash = mix(hash, &kTweenDomain, sizeof(kTweenDomain)); |  | 8s
+sw-statehash:408	KILLED	test_tween	hash = mix(hash, &tweens->nextId, sizeof(tweens->nextId)); | the id a script will be handed next is state: the two runs have not agreed | 6s
+sw-statehash:409	NOT-A-MUTANT (does not build)	const auto count = static_cast<uint32_t>(tweens->tweens.size());
+sw-statehash:410	NOT-A-MUTANT (does not build)	hash = mix(hash, &count, sizeof(count));
+sw-statehash:412	SURVIVED		hash = mix(hash, &tween.id, sizeof(tween.id)); |  | 6s
+sw-statehash:415	NOT-A-MUTANT (does not build)	hash = mix(hash, kinds, sizeof(kinds));
+sw-statehash:416	KILLED	test_tween	hash = mix(hash, &tween.easing, sizeof(tween.easing)); | the curve is state too | 6s
+sw-statehash:417	SURVIVED		for (const float value : tween.from) hash = mixFloat(hash, value); |  | 7s
+sw-statehash:418	KILLED	test_tween	for (const float value : tween.to) hash = mixFloat(hash, value); | where a tween is going is state | 7s
+sw-statehash:419	KILLED	test_tween	hash = mixFloat(hash, tween.duration); | how long a tween takes is state | 9s
+sw-statehash:420	KILLED	test_tween	hash = mixFloat(hash, tween.elapsed); | how far a tween has run is state, with nothing else different | 8s
+sw-statehash:421	NOT-A-MUTANT (does not build)	const auto nameBytes = static_cast<uint32_t>(tween.name.size());
+sw-statehash:422	NOT-A-MUTANT (does not build)	hash = mix(hash, &nameBytes, sizeof(nameBytes));
+sw-statehash:423	KILLED	test_tween	hash = mix(hash, tween.name.data(), tween.name.size()); | which entry a tween drives is state, at the same length of name | 9s
+# sw-tween src/core/TweenSystem.cpp lines 0-0: 107 candidate statements; suites test_tween
+sw-tween:18	SURVIVED		if (tween.finished || !(tween.duration > 0.0f)) return 1.0f; |  | 4s
+sw-tween:20	KILLED	test_tween	return Easing::Evaluate(tween.easing, (2.0f * tween.duration - tween.elapsed) / tween.duration); | ping-pong tick 4 is 4.000000 | 3s
+sw-tween:22	NOT-A-MUTANT (does not build)	return Easing::Evaluate(tween.easing, tween.elapsed / tween.duration);
+sw-tween:27	NOT-A-MUTANT (does not build)	if (!std::isfinite(values[i])) return false;
+sw-tween:29	NOT-A-MUTANT (does not build)	return true;
+sw-tween:37	NOT-A-MUTANT (does not build)	transform->position = glm::vec3(v[0], v[1], v[2]);
+sw-tween:38	KILLED	test_tween	return true; | running at tick 31 of 32 | 3s
+sw-tween:40	NOT-A-MUTANT (does not build)	return false;
+sw-tween:43	NOT-A-MUTANT (does not build)	transform->rotation = glm::vec3(v[0], v[1], v[2]);
+sw-tween:44	SURVIVED		return true; |  | 3s
+sw-tween:46	NOT-A-MUTANT (does not build)	return false;
+sw-tween:49	NOT-A-MUTANT (does not build)	transform->scale = glm::vec3(v[0], v[1], v[2]);
+sw-tween:50	SURVIVED		return true; |  | 4s
+sw-tween:52	NOT-A-MUTANT (does not build)	return false;
+sw-tween:55	NOT-A-MUTANT (does not build)	material->albedoColor = glm::vec4(v[0], v[1], v[2], v[3]);
+sw-tween:56	SURVIVED		return true; |  | 3s
+sw-tween:58	NOT-A-MUTANT (does not build)	return false;
+sw-tween:61	NOT-A-MUTANT (does not build)	camera->orthoHeight = v[0];
+sw-tween:62	SURVIVED		return true; |  | 4s
+sw-tween:64	NOT-A-MUTANT (does not build)	return false;
+sw-tween:69	KILLED	test_tween	entry.second = v[0]; | and updated in place, not appended again | 4s
+sw-tween:70	KILLED	test_tween	return true; | and updated in place, not appended again | 4s
+sw-tween:73	KILLED	test_tween	script->state.emplace_back(tween.name, v[0]); | a state value is created under its name at `from` | 4s
+sw-tween:74	SURVIVED		return true; |  | 4s
+sw-tween:76	SURVIVED		return false; |  | 4s
+sw-tween:78	NOT-A-MUTANT (does not build)	return false;
+sw-tween:85	NOT-A-MUTANT (does not build)	case TweenTarget::Scale: return registry.all_of<TransformComponent>(entity);
+sw-tween:86	NOT-A-MUTANT (does not build)	case TweenTarget::MaterialTint: return registry.all_of<MaterialComponent>(entity);
+sw-tween:87	NOT-A-MUTANT (does not build)	case TweenTarget::OrthoHeight: return registry.all_of<CameraComponent>(entity);
+sw-tween:88	NOT-A-MUTANT (does not build)	case TweenTarget::StateValue: return registry.all_of<ScriptComponent>(entity);
+sw-tween:90	NOT-A-MUTANT (does not build)	return false;
+sw-tween:99	NOT-A-MUTANT (does not build)	case TweenTarget::Scale: return 3;
+sw-tween:100	NOT-A-MUTANT (does not build)	case TweenTarget::MaterialTint: return 4;
+sw-tween:102	NOT-A-MUTANT (does not build)	case TweenTarget::StateValue: return 1;
+sw-tween:104	NOT-A-MUTANT (does not build)	return 0;
+sw-tween:108	SURVIVED		if (tween.finished) return 1.0f; |  | 4s
+sw-tween:110	KILLED	test_tween	tween.finished = true; | a tween of no length is at its end at once | 5s
+sw-tween:111	SURVIVED		return 1.0f; |  | 4s
+sw-tween:113	NOT-A-MUTANT (does not build)	if (dt > 0.0f) tween.elapsed += dt;
+sw-tween:117	KILLED	test_tween	tween.elapsed = tween.duration; | a step far past the end lands on `to`, once | 4s
+sw-tween:118	KILLED	test_tween	tween.finished = true; | got 0, expected 32 | 4s
+sw-tween:119	SURVIVED		return 1.0f; |  | 4s
+sw-tween:121	NOT-A-MUTANT (does not build)	break;
+sw-tween:123	KILLED	test_tween	if (tween.elapsed >= tween.duration) tween.elapsed = std::fmod(tween.elapsed, tween.duration); | loop tick 3 is 4.000000 | 4s
+sw-tween:124	NOT-A-MUTANT (does not build)	break;
+sw-tween:126	NOT-A-MUTANT (does not build)	const float period = 2.0f * tween.duration;
+sw-tween:127	NOT-A-MUTANT (does not build)	if (tween.elapsed >= period) tween.elapsed = std::fmod(tween.elapsed, period);
+sw-tween:128	SURVIVED		break; |  | 4s
+sw-tween:131	NOT-A-MUTANT (does not build)	return fraction(tween);
+sw-tween:135	NOT-A-MUTANT (does not build)	const uint32_t channels = ChannelCount(tween.target);
+sw-tween:137	NOT-A-MUTANT (does not build)	out[i] = i < channels ? tween.from[i] * (1.0f - e) + tween.to[i] * e : 0.0f;
+sw-tween:145	SURVIVED		if (!registry.valid(entity)) return 0; |  | 3s
+sw-tween:146	KILLED	test_tween	if (static_cast<uint32_t>(target) >= kTweenTargetCount || static_cast<uint32_t>(loop) >= kTweenLoopC | an unknown loop mode is refused | 5s
+sw-tween:147	NOT-A-MUTANT (does not build)	const uint32_t channels = ChannelCount(target);
+sw-tween:148	NOT-A-MUTANT (does not build)	if (!allFinite(from, channels) || !allFinite(to, channels)) return 0;
+sw-tween:149	KILLED	test_tween	if (!std::isfinite(duration) || duration < 0.0f) return 0; | a negative duration is refused | 4s
+sw-tween:151	KILLED	test_tween	if (loop != TweenLoop::Once && !(duration > 0.0f)) return 0; | a loop with no length has no value to hold | 4s
+sw-tween:152	KILLED	test_tween	if (target == TweenTarget::StateValue && (name == nullptr || name[0] == '\0')) return 0; | exit 139 | 5s
+sw-tween:153	NOT-A-MUTANT (does not build)	if (!hasTarget(registry, entity, target)) return 0;
+sw-tween:155	NOT-A-MUTANT (does not build)	auto& component = registry.get_or_emplace<TweenComponent>(entity);
+sw-tween:156	KILLED	test_tween	if (component.tweens.size() >= kMaxTweensPerEntity) return 0; | the seventeenth is refused | 4s
+sw-tween:158	NOT-A-MUTANT (does not build)	Tween tween;
+sw-tween:159	KILLED	test_tween	tween.id = component.nextId++; | got 0, expected 1 | 4s
+sw-tween:160	KILLED	test_tween	tween.target = target; | rotation and scale are the transform's | 4s
+sw-tween:161	NOT-A-MUTANT (does not build)	tween.easing = easing;
+sw-tween:162	KILLED	test_tween	tween.loop = loop; | and whether it loops or turns back | 4s
+sw-tween:164	KILLED	test_tween	tween.from[i] = from[i]; | the entity is at `from` as soon as Start returns, not a tick later | 4s
+sw-tween:165	KILLED	test_tween	tween.to[i] = to[i]; | and halfway after half the time | 5s
+sw-tween:167	KILLED	test_tween	tween.duration = duration; | tick 32 lands on the target exactly | 5s
+sw-tween:168	KILLED	test_tween	if (target == TweenTarget::StateValue) tween.name = name; | a state value is created under its name at `from` | 5s
+sw-tween:169	NOT-A-MUTANT (does not build)	float value[4];
+sw-tween:171	KILLED	test_tween	Sample(tween, 0.0f, value); | the entity is at `from` as soon as Start returns, not a tick later | 4s
+sw-tween:174	SURVIVED		Sample(tween, 1.0f, value); |  | 4s
+sw-tween:175	KILLED	test_tween	tween.finished = true; | a finished flag is part of the state | 3s
+sw-tween:177	KILLED	test_tween	write(registry, entity, tween, value); | the entity is at `from` as soon as Start returns, not a tick later | 4s
+sw-tween:178	NOT-A-MUTANT (does not build)	const uint32_t id = tween.id;
+sw-tween:179	KILLED	test_tween	component.tweens.push_back(std::move(tween)); | exit 139 | 4s
+sw-tween:180	NOT-A-MUTANT (does not build)	return id;
+sw-tween:184	SURVIVED		if (!registry.valid(entity)) return 0; |  | 4s
+sw-tween:185	NOT-A-MUTANT (does not build)	auto* component = registry.try_get<TweenComponent>(entity);
+sw-tween:186	SURVIVED		if (component == nullptr) return 0; |  | 3s
+sw-tween:187	NOT-A-MUTANT (does not build)	const size_t before = component->tweens.size();
+sw-tween:191	NOT-A-MUTANT (does not build)	const auto stopped = static_cast<uint32_t>(before - component->tweens.size());
+sw-tween:192	KILLED	test_tween	if (component->tweens.empty()) registry.remove<TweenComponent>(entity); | id 0 stops all, and the last one takes the component | 3s
+sw-tween:193	NOT-A-MUTANT (does not build)	return stopped;
+sw-tween:197	SURVIVED		if (!registry.valid(entity)) return false; |  | 4s
+sw-tween:198	NOT-A-MUTANT (does not build)	const auto* component = registry.try_get<TweenComponent>(entity);
+sw-tween:199	KILLED	test_tween	if (component == nullptr) return false; | exit 139 | 4s
+sw-tween:201	NOT-A-MUTANT (does not build)	if (tween.id == id) return !tween.finished;
+sw-tween:203	NOT-A-MUTANT (does not build)	return false;
+sw-tween:207	SURVIVED		if (!registry.valid(entity)) return false; |  | 3s
+sw-tween:208	NOT-A-MUTANT (does not build)	const auto* component = registry.try_get<TweenComponent>(entity);
+sw-tween:209	KILLED	test_tween	if (component == nullptr) return false; | exit 139 | 3s
+sw-tween:211	NOT-A-MUTANT (does not build)	if (tween.id == id) return tween.finished;
+sw-tween:213	NOT-A-MUTANT (does not build)	return false;
+sw-tween:217	NOT-A-MUTANT (does not build)	auto view = registry.view<TweenComponent>();
+sw-tween:218	SURVIVED		if (view.begin() == view.end()) return; |  | 3s
+sw-tween:219	NOT-A-MUTANT (does not build)	const bool anyInactive = Activation::Any(registry);
+sw-tween:220	NOT-A-MUTANT (does not build)	std::vector<entt::entity> spent;
+sw-tween:222	NOT-A-MUTANT (does not build)	if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+sw-tween:223	NOT-A-MUTANT (does not build)	auto& component = view.get<TweenComponent>(entity);
+sw-tween:229	NOT-A-MUTANT (does not build)	const float e = Advance(tween, gameTick);
+sw-tween:230	NOT-A-MUTANT (does not build)	float value[4];
+sw-tween:231	NOT-A-MUTANT (does not build)	Sample(tween, e, value);
+sw-tween:233	KILLED	test_tween	if (!write(registry, entity, tween, value)) tween.finished = true; | and halfway after half the time | 3s
+sw-tween:235	KILLED	test_tween	if (component.tweens.empty()) spent.push_back(entity); | and the component with it, so the entity hashes as it did before | 3s
+sw-tween:237	KILLED	test_tween	for (const entt::entity entity : spent) registry.remove<TweenComponent>(entity); | and the component with it, so the entity hashes as it did before | 4s

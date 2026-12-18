@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -170,7 +170,7 @@
+         path.push_back(i);
+         const int dependency = items[static_cast<size_t>(i)].dependsOn;
+         if (dependency >= 0) {
+-            if (items[static_cast<size_t>(dependency)].state == 1) {
++            if (items[static_cast<size_t>(dependency)].state == 99) {
+                 for (size_t k = static_cast<size_t>(std::find(path.begin(), path.end(), dependency) - path.begin()); k < path.size(); ++k) {
+                     items[static_cast<size_t>(path[k])].state = 3;
+                 }

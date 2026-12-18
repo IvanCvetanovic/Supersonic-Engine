@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -768,7 +768,7 @@
+     const AnimationEvent& event = list[static_cast<size_t>(index)];
+     out->entity = ScriptEngine::TokenOf(registry, event.entity);
+     out->kind = event.kind;
+-    out->name = event.nameId;
++    out->name = 0;
+     out->clip = event.clip.empty() ? 0u : EventQueue::NameId(event.clip);
+     out->frame = event.frame;
+     out->time = event.time;

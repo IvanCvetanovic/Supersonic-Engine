@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -73,7 +73,7 @@
+ 
+     for (AnimationClip& clip : clips) {
+         std::stable_sort(clip.events.begin(), clip.events.end(),
+-                         [](const AnimationEventKey& a, const AnimationEventKey& b) { return a.time < b.time; });
++                         [](const AnimationEventKey& a, const AnimationEventKey& b) { return a.time > b.time; });
+         result.attached += clip.events.size();
+     }
+     return result;

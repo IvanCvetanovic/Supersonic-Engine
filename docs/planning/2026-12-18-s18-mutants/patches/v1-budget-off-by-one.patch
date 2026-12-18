@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -36,7 +36,7 @@
+ 
+     int budget = kStepBudget;
+     while (sprite.elapsed >= secondsPerFrame) {
+-        if (budget-- == 0) {
++        if (--budget == 0) {
+             out.truncated = true;
+             return;
+         }
