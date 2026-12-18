@@ -209,10 +209,6 @@ EmitterDirection readEmitterDirection(const Json::Value& value) {
     return EmitterDirection::Legacy;
 }
 
-// The most bursts a scene may give one emitter. A burst is four numbers and the system walks the list every frame, so a hand-edited file
-// with a million of them would be a slow emitter and not a refusal: it keeps this many and says so.
-constexpr size_t kMaxBurstsPerEmitter = 256;
-
 const char* listenerSpaceWord(ListenerSpace space) {
     switch (space) {
     case ListenerSpace::PlaneXY: return "xy";

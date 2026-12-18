@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "editor/EmitterInspector.hpp"
 #include "core/Activation.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -1649,12 +1650,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     // 7. ParticleEmitterComponent
     if (registry.all_of<ParticleEmitterComponent>(entity)) {
         if (removableHeader<ParticleEmitterComponent>("Particle Emitter", registry, entity)) {
-            auto& emitter = registry.get<ParticleEmitterComponent>(entity);
-
-            ImGui::DragFloat("Emit Rate", &emitter.emitRate, 1.0f, 1.0f, 100.0f);
-            ImGui::DragFloat("Lifetime", &emitter.particleLifetime, 0.1f, 0.1f, 10.0f);
-            ImGui::ColorEdit4("Start Color", glm::value_ptr(emitter.startColor));
-            ImGui::ColorEdit4("End Color", glm::value_ptr(emitter.endColor));
+            // Every field, the burst list and the preview row (editor/EmitterInspector.cpp). Emit Rate and Lifetime are no longer clamped to
+            // 1..100 and 0.1..10 here; the undo history takes the edit from the scene text as it does for any field.
+            EmitterInspector::Draw(registry.get<ParticleEmitterComponent>(entity));
         }
     }
 

@@ -2149,6 +2149,10 @@ struct EmitterBurst {
     bool operator==(const EmitterBurst&) const = default;
 };
 
+// The most bursts one emitter may carry. A burst is four numbers and the system walks the list every frame, so a hand-edited file with a
+// million of them would be a slow emitter and not a refusal: the scene reader keeps this many and says so, and the inspector offers no more.
+inline constexpr size_t kMaxBurstsPerEmitter = 256;
+
 // What an emitter is doing, which a person (the inspector's preview row) or a script (the emitter block, script ABI 14.13) changes and the
 // frame's delta advances. Presentation: not saved, not hashed, not in an undo step.
 enum class EmitterPlayState : uint8_t {

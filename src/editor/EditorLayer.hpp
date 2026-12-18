@@ -13,6 +13,7 @@
 #include "renderer/VulkanOffscreen.hpp"
 #include "editor/SceneHierarchyPanel.hpp"
 #include "editor/InspectorPanel.hpp"
+#include "editor/EmitterInspector.hpp"
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/InputMapPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
@@ -229,6 +230,7 @@ private:
     std::unique_ptr<ThumbnailCache> m_thumbnails;
     SceneHierarchyPanel m_hierarchyPanel;
     InspectorPanel m_inspectorPanel;
+    EmitterInspector::EmitterPreview m_emitterPreview;
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
 
