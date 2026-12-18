@@ -1,0 +1,85 @@
+#pragma once
+
+// Sockets (S18, step 4): an entity that rides a named joint of a skinned entity's skeleton.
+//
+// A sword in a hand, a lantern on a belt, a particle emitter at a muzzle: the prop is an ordinary entity with a
+// BoneAttachComponent, and while the skeleton animates the prop's WORLD matrix is
+//
+//     world(skinned entity) * joint model matrix * offset matrix
+//
+// where the joint model matrix is the joint's transform in the skinned entity's own space at the pose this frame drew
+// (AnimationSystem::JointModelMatrix) and the offset is the component's position, Euler rotation (radians) and scale, the
+// same TRS TransformComponent has. The prop's own TransformComponent is not read while it is attached. Its children follow:
+// they are placed relative to the new matrix as the transform pass places a child relative to its parent.
+//
+// WHEN, AND WHY IT IS PRESENTATION. The pose a joint has comes from AnimationSystem::EvaluatePoses, which runs once a frame
+// on the FRAME clock after the frame's ticks and its two transform passes, and (by an order the frame keeps, see
+// SupersonicApp::Run) after RenderSystem::SyncResources. Apply runs immediately after it, rewrites the world matrices of the
+// attached entities and their descendants, and the renderer, the debug view and the editor's picture read them from there.
+// Nothing that is simulated may depend on them: the tick reads the world matrices the LAST transform pass left (a parented
+// collider reads its parent's, the H1 cache), and a matrix the pose changed would make the tick a function of the frame clock.
+// So Apply remembers what each matrix was before it wrote, and Restore, called at the top of the next frame before anything
+// runs, puts every one back: the tick sees exactly the matrices a world without sockets would have had, and the next transform
+// pass recomputes everything as it always did. Skeletal animation is not on the tick; a socket is where a model's hand IS on
+// the screen, and never where a game decides a hit is (documented in ARCHITECTURE.md, "Sockets").
+//
+// WHAT IS LEFT ALONE. An attachment with no target (an empty `skinned` and no hierarchy parent, or an id that names nothing),
+// a target with no rig or a rig that has not been evaluated, a joint the skeleton does not have, a non-finite matrix, a
+// switched-off prop or target, and every member of a cycle (a socketed prop that carries a socket whose target is the first
+// prop) leave the entity where the transform pass put it. Each such entity is named once in the log until it resolves. Nothing
+// is thrown and nothing hangs.
+//
+// ORDER. Attachments are placed in dependency order, whatever order the entities were made in: a prop is placed after the
+// attachment that places its target (or an ancestor of its target), so a socketed prop may carry a socket.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+
+#include "core/AnimationLibrary.hpp"
+#include "core/ComponentFields.hpp"
+#include "core/Skeleton.hpp"
+
+namespace Supersonic {
+
+struct BoneAttachComponent {
+    // The skinned entity whose joint this follows, by stable id (core/EntityIds.hpp). EMPTY (0) means the entity's hierarchy
+    // parent, which is the form to use in a prefab: an id names an entity within one load of one scene.
+    EntityRef skinned;
+
+    // The joint's name in that entity's skeleton (the glTF node's name).
+    std::string joint;
+
+    // The prop's transform relative to the joint, in the joint's space: translation, Euler angles in radians (the order
+    // TransformComponent uses) and scale.
+    glm::vec3 offsetPosition{0.0f};
+    glm::vec3 offsetRotation{0.0f};
+    glm::vec3 offsetScale{1.0f};
+};
+
+struct SocketResult {
+    uint32_t attached{0};    // attachments placed this frame
+    uint32_t unresolved{0};  // attachments left where the transform pass put them (and not switched off)
+};
+
+class SocketSystem {
+public:
+    // The offset as a matrix: exactly TransformComponent{offsetPosition, offsetRotation, offsetScale}::getModelMatrix().
+    static glm::mat4 OffsetMatrix(const BoneAttachComponent& attach);
+
+    // The index of the joint named `name`, or -1.
+    static int FindJoint(const Skeleton& skeleton, const std::string& name);
+
+    // The presentation pass. Call once a frame after AnimationSystem::EvaluatePoses, which must itself follow the frame's
+    // transform passes. Does nothing (one empty view test) when no entity has a BoneAttachComponent.
+    static SocketResult Apply(entt::registry& registry, const AnimationLibrary& library);
+
+    // Puts back every world matrix the last Apply replaced, bit for bit. Call at the top of the next frame, before anything
+    // reads a world matrix. Harmless when there is nothing to put back.
+    static void Restore(entt::registry& registry);
+};
+
+} // namespace Supersonic

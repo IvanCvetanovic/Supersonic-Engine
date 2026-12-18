@@ -22,7 +22,12 @@
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GltfLoader.hpp"
+#include "core/ComponentCodec.hpp"
+#include "core/EntityIds.hpp"
+#include "core/Json.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <glm/gtc/epsilon.hpp>
 
@@ -30,7 +35,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <cstring>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -1366,6 +1373,565 @@ static void testTheTwoListsAreIndependentAndALoadEmptiesBoth() {
     CHECK_MSG(FindAnimationEvents(fresh) == nullptr, "a load does not make the context");
 }
 
+
+// --- Sockets (S18, step 4) ---------------------------------------------------------------------------------------------------------
+//
+// Three claims. The joint matrix a socket reads is the one ComposePose composed (held by hand on a rig whose answer is arithmetic,
+// and against a reference chain on the fixture's own clips); the pass puts a prop where `world * joint * offset` says, its children
+// with it, in dependency order whatever the order the entities were made in, and leaves what cannot be placed where the transform
+// pass put it; and Restore gives the next tick the matrices it would have had without a socket, bit for bit.
+
+static bool matNear(const glm::mat4& a, const glm::mat4& b, float epsilon = 1e-4f) {
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            if (!(std::fabs(a[c][r] - b[c][r]) <= epsilon)) return false;
+    return true;
+}
+
+static bool matBits(const glm::mat4& a, const glm::mat4& b) {
+    return std::memcmp(&a, &b, sizeof(glm::mat4)) == 0;
+}
+
+static std::string matText(const glm::mat4& m) {
+    std::ostringstream out;
+    for (int r = 0; r < 4; ++r) {
+        out << "[";
+        for (int c = 0; c < 4; ++c) out << m[c][r] << (c < 3 ? " " : "");
+        out << "] ";
+    }
+    return out.str();
+}
+
+static glm::mat4 referenceGlobal(const Skeleton& skeleton, const std::vector<glm::mat4>& locals, size_t joint) {
+    const Joint& j = skeleton.joints[joint];
+    const glm::mat4 parent = j.parent >= 0 ? referenceGlobal(skeleton, locals, static_cast<size_t>(j.parent)) : glm::mat4(1.0f);
+    return parent * j.preTransform * locals[joint];
+}
+
+static void testTheJointModelMatrixIsWhatComposePoseComposed() {
+    // A rig whose answer is arithmetic. Joint 0 sits under a non-joint ancestor at z = 5, rests at x = 1 and is turned a quarter
+    // turn about z; joint 1 is two units up its own y axis. So joint 1's origin is joint 0's, plus the quarter turn of (0, 2, 0).
+    Skeleton skeleton;
+    skeleton.joints.resize(2);
+    skeleton.joints[0].parent = -1;
+    skeleton.joints[0].preTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, 5));
+    skeleton.joints[0].inverseBind = glm::inverse(glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 5)));
+    skeleton.joints[1].parent = 0;
+    skeleton.joints[1].inverseBind = glm::inverse(glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 5)));
+    std::vector<glm::mat4> locals(2);
+    locals[0] = glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 0)) *
+                glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(0, 0, 1));
+    locals[1] = glm::translate(glm::mat4(1.0f), glm::vec3(0, 2, 0));
+    std::vector<glm::mat4> composed;
+    AnimationSystem::ComposePose(skeleton, locals, composed);
+
+    const glm::mat4 g0 = AnimationSystem::JointModelMatrix(skeleton, composed, 0);
+    const glm::mat4 g1 = AnimationSystem::JointModelMatrix(skeleton, composed, 1);
+    CHECK_MSG(glm::length(glm::vec3(g0[3]) - glm::vec3(1, 0, 5)) < 1e-4f, "joint 0 is at its rest place under its ancestor: " + matText(g0));
+    CHECK_MSG(glm::length(glm::vec3(g1[3]) - glm::vec3(-1, 0, 5)) < 1e-4f, "joint 1 is two units up the turned axis: (-1, 0, 5), got " + matText(g1));
+    CHECK_MSG(glm::length(glm::vec3(g1[0]) - glm::vec3(0, 1, 0)) < 1e-4f, "and its x axis is turned to y");
+    CHECK_MSG(matNear(g1, referenceGlobal(skeleton, locals, 1)), "the same matrix a chain of the locals gives");
+
+    CHECK_MSG(matBits(AnimationSystem::JointModelMatrix(skeleton, composed, 7), glm::mat4(1.0f)), "a joint past the end is the identity");
+    CHECK_MSG(matBits(AnimationSystem::JointModelMatrix(skeleton, std::vector<glm::mat4>(1), 1), glm::mat4(1.0f)), "so is one the list is too short for");
+
+    // The fixture's own clips, at times that move both joints (the rig lists the child first in the file, which the loader fixes).
+    AnimationLibrary library;
+    const uint32_t id = library.Acquire(kFixture);
+    const Skeleton* rig = library.GetSkeleton(id);
+    CHECK_MSG(rig != nullptr, "the fixture has a rig");
+    if (!rig) return;
+    size_t compared = 0;
+    for (const char* clipName : {"Bend", "Twist"}) {
+        const AnimationClip* clip = library.FindClip(id, clipName);
+        if (!clip) continue;
+        for (const float t : {0.0f, 0.3f, 0.7f, 1.1f, 1.9f}) {
+            std::vector<JointPose> pose;
+            std::vector<glm::mat4> poseLocals;
+            std::vector<glm::mat4> matrices;
+            AnimationSystem::SamplePose(*rig, *clip, t, pose);
+            AnimationSystem::PoseToLocals(pose, poseLocals);
+            AnimationSystem::ComposePose(*rig, poseLocals, matrices);
+            for (size_t j = 0; j < rig->joints.size(); ++j) {
+                const glm::mat4 got = AnimationSystem::JointModelMatrix(*rig, matrices, j);
+                const glm::mat4 want = referenceGlobal(*rig, poseLocals, j);
+                ++compared;
+                if (!matNear(got, want)) {
+                    CHECK_MSG(false, std::string(clipName) + " at " + std::to_string(t) + " joint " + std::to_string(j) + ": got " + matText(got) + "wanted " + matText(want));
+                    return;
+                }
+            }
+        }
+    }
+    CHECK_MSG(compared >= 18, "the fixture was compared at several poses (" + std::to_string(compared) + ")");
+}
+
+struct SocketWorld {
+    entt::registry registry;
+    AnimationLibrary library;
+};
+
+static entt::entity makeSkinnedAt(SocketWorld& w, const std::string& rig, glm::vec3 position, float yaw, const char* clip, float time) {
+    const auto entity = w.registry.create();
+    w.registry.emplace<TagComponent>(entity, "Skinned");
+    auto& transform = w.registry.emplace<TransformComponent>(entity);
+    transform.position = position;
+    transform.rotation = glm::vec3(0.0f, yaw, 0.0f);
+    w.registry.emplace<MeshComponent>(entity).filePath = rig;
+    auto& animator = w.registry.emplace<AnimatorComponent>(entity);
+    animator.clipName = clip;
+    animator.time = time;
+    animator.blendDuration = 0.0f;
+    w.registry.emplace<RenderableComponent>(entity);
+    return entity;
+}
+
+static entt::entity makeProp(SocketWorld& w, entt::entity parent, const char* joint, glm::vec3 offset = glm::vec3(0.0f)) {
+    const auto entity = w.registry.create();
+    w.registry.emplace<TagComponent>(entity, "Prop");
+    auto& transform = w.registry.emplace<TransformComponent>(entity);
+    transform.position = glm::vec3(100.0f, 100.0f, 100.0f); // where it would be were it not attached: the pass must not read it
+    if (parent != entt::null) w.registry.emplace<HierarchyComponent>(entity, parent);
+    auto& attach = w.registry.emplace<BoneAttachComponent>(entity);
+    attach.joint = joint;
+    attach.offsetPosition = offset;
+    return entity;
+}
+
+// What a frame does before the socket pass: the transform pass, the rigs, the poses.
+static void frameUpToSockets(SocketWorld& w) {
+    TransformSystem::UpdateWorldTransforms(w.registry);
+    AnimationSystem::SyncSkeletons(w.registry, w.library);
+    AnimationSystem::EvaluatePoses(w.registry, w.library);
+}
+
+static glm::mat4 worldOf(const entt::registry& registry, entt::entity e) { return registry.get<WorldTransformComponent>(e).matrix; }
+
+// The joint's matrix in its entity's space, from the clip's own keys: independent of what the system composed.
+static glm::mat4 jointOf(SocketWorld& w, entt::entity skinned, const char* jointName) {
+    const auto& skin = w.registry.get<SkinnedMeshComponent>(skinned);
+    const auto& animator = w.registry.get<AnimatorComponent>(skinned);
+    const Skeleton* rig = w.library.GetSkeleton(skin.skeletonID);
+    const AnimationClip* clip = w.library.FindClip(skin.skeletonID, animator.clipName);
+    if (!rig || !clip) return glm::mat4(0.0f);
+    std::vector<JointPose> pose;
+    std::vector<glm::mat4> locals;
+    AnimationSystem::SamplePose(*rig, *clip, animator.time, pose);
+    AnimationSystem::PoseToLocals(pose, locals);
+    const int index = SocketSystem::FindJoint(*rig, jointName);
+    return index < 0 ? glm::mat4(0.0f) : referenceGlobal(*rig, locals, static_cast<size_t>(index));
+}
+
+static void testTheOffsetAndTheJointNameAreWhatTheyAreCalled() {
+    BoneAttachComponent attach;
+    attach.offsetPosition = glm::vec3(1.0f, 2.0f, 3.0f);
+    attach.offsetRotation = glm::vec3(0.3f, 0.2f, 0.1f);
+    attach.offsetScale = glm::vec3(1.0f, 2.0f, 0.5f);
+    TransformComponent as;
+    as.position = attach.offsetPosition;
+    as.rotation = attach.offsetRotation;
+    as.scale = attach.offsetScale;
+    CHECK_MSG(matBits(SocketSystem::OffsetMatrix(attach), as.getModelMatrix()), "the offset is the TRS a TransformComponent of those numbers has, to the bit");
+    CHECK_MSG(matNear(SocketSystem::OffsetMatrix(BoneAttachComponent{}), glm::mat4(1.0f), 0.0f), "and a default offset is the identity (as numbers: a zero angle makes a negative zero, which is the same number)");
+
+    AnimationLibrary library;
+    const uint32_t id = library.Acquire(kFixture);
+    const Skeleton* rig = library.GetSkeleton(id);
+    CHECK_MSG(rig != nullptr, "the fixture has a rig");
+    if (!rig) return;
+    const int lower = SocketSystem::FindJoint(*rig, "Lower");
+    const int upper = SocketSystem::FindJoint(*rig, "Upper");
+    CHECK_MSG(lower >= 0 && upper >= 0 && lower != upper, "both joints are found");
+    if (lower >= 0 && upper >= 0) {
+        CHECK_MSG(rig->joints[static_cast<size_t>(lower)].name == "Lower" && rig->joints[static_cast<size_t>(upper)].name == "Upper", "by name");
+    }
+    CHECK_EQ(SocketSystem::FindJoint(*rig, "Nowhere"), -1);
+    CHECK_EQ(SocketSystem::FindJoint(*rig, ""), -1);
+    CHECK_EQ(SocketSystem::FindJoint(*rig, "lower"), -1); // names are exact
+}
+
+static void testAPropRidesItsJointAndItsChildrenFollow() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+    auto& attach = w.registry.get<BoneAttachComponent>(prop);
+    attach.offsetRotation = glm::vec3(0.2f, 0.0f, 0.1f);
+    attach.offsetScale = glm::vec3(1.0f, 2.0f, 1.0f);
+    const auto child = w.registry.create();
+    w.registry.emplace<TransformComponent>(child).position = glm::vec3(0.0f, 1.0f, 0.0f);
+    w.registry.emplace<HierarchyComponent>(child, prop);
+    const auto bystander = w.registry.create();
+    w.registry.emplace<TransformComponent>(bystander).position = glm::vec3(3.0f, 4.0f, 5.0f);
+
+    frameUpToSockets(w);
+    const glm::mat4 beforeProp = worldOf(w.registry, prop);
+    const glm::mat4 beforeChild = worldOf(w.registry, child);
+    const glm::mat4 beforeBystander = worldOf(w.registry, bystander);
+    const glm::mat4 beforeCharacter = worldOf(w.registry, character);
+
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_EQ(result.attached, 1u);
+    CHECK_EQ(result.unresolved, 0u);
+
+    const glm::mat4 want = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(attach);
+    CHECK_MSG(matNear(worldOf(w.registry, prop), want), "the prop is at world * joint * offset: got " + matText(worldOf(w.registry, prop)) + "wanted " + matText(want));
+    CHECK_MSG(!matNear(worldOf(w.registry, prop), beforeProp, 1e-2f), "and that is not where the transform pass had put it");
+    const glm::mat4 wantChild = want * w.registry.get<TransformComponent>(child).getModelMatrix();
+    CHECK_MSG(matNear(worldOf(w.registry, child), wantChild), "its child is placed relative to it, as the transform pass places a child");
+    CHECK_MSG(!matNear(worldOf(w.registry, child), beforeChild, 1e-2f), "and moved with it");
+    CHECK_MSG(matBits(worldOf(w.registry, bystander), beforeBystander), "an entity nobody attached is untouched, to the bit");
+    CHECK_MSG(matBits(worldOf(w.registry, character), beforeCharacter), "so is the skinned entity");
+
+    // Another pose is another place: the pass follows the joint, not the first frame it saw.
+    w.registry.get<AnimatorComponent>(character).time = 0.4f;
+    frameUpToSockets(w);
+    SocketSystem::Apply(w.registry, w.library);
+    const glm::mat4 want2 = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(attach);
+    CHECK_MSG(matNear(worldOf(w.registry, prop), want2), "at 0.4 s the prop is where the joint is then");
+    CHECK_MSG(!matNear(want, want2, 1e-3f), "which is not where it was (the clip moves this joint)");
+
+    // And the lower joint is another joint.
+    attach.joint = "Lower";
+    frameUpToSockets(w);
+    SocketSystem::Apply(w.registry, w.library);
+    const glm::mat4 want3 = worldOf(w.registry, character) * jointOf(w, character, "Lower") * SocketSystem::OffsetMatrix(attach);
+    CHECK_MSG(matNear(worldOf(w.registry, prop), want3), "a prop on the other joint is on the other joint");
+}
+
+static void testRestoreGivesTheNextTickTheMatricesItWouldHaveHad() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(1.0f, 2.0f, 3.0f), 0.25f, "Bend", 0.9f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.0f, 0.5f, 0.0f));
+    const auto child = w.registry.create();
+    w.registry.emplace<TransformComponent>(child).position = glm::vec3(0.0f, 1.0f, 0.0f);
+    w.registry.emplace<HierarchyComponent>(child, prop);
+    const auto grandchild = w.registry.create();
+    w.registry.emplace<TransformComponent>(grandchild).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    w.registry.emplace<HierarchyComponent>(grandchild, child);
+
+    frameUpToSockets(w);
+    std::vector<std::pair<entt::entity, glm::mat4>> before;
+    for (const auto e : w.registry.view<WorldTransformComponent>()) before.emplace_back(e, worldOf(w.registry, e));
+
+    SocketSystem::Apply(w.registry, w.library);
+    size_t moved = 0;
+    for (const auto& [e, m] : before) if (!matBits(worldOf(w.registry, e), m)) ++moved;
+    CHECK_MSG(moved == 3, "the prop, its child and its grandchild were rewritten (" + std::to_string(moved) + ")");
+
+    SocketSystem::Restore(w.registry);
+    size_t differ = 0;
+    for (const auto& [e, m] : before) if (!matBits(worldOf(w.registry, e), m)) ++differ;
+    CHECK_MSG(differ == 0, "after Restore every world matrix is what the transform pass left, bit for bit (" + std::to_string(differ) + " differ)");
+
+    // A second Restore is nothing, and so is one with nothing applied; and a frame after a Restore places the prop again.
+    SocketSystem::Restore(w.registry);
+    differ = 0;
+    for (const auto& [e, m] : before) if (!matBits(worldOf(w.registry, e), m)) ++differ;
+    CHECK_MSG(differ == 0, "restoring twice puts nothing wrong");
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(!matBits(worldOf(w.registry, prop), worldOf(w.registry, character)), "a later Apply places the prop again");
+
+    // An entity destroyed between the Apply and the Restore is skipped, and the rest is put back.
+    glm::mat4 propBefore(0.0f);
+    for (const auto& [e, m] : before) if (e == prop) propBefore = m;
+    w.registry.destroy(grandchild);
+    SocketSystem::Restore(w.registry);
+    CHECK_MSG(matBits(worldOf(w.registry, prop), propBefore), "restoring past a destroyed entity puts the others back");
+}
+
+static void testAnAttachmentThatCannotBePlacedIsLeftWhereTheTransformPassPutIt() {
+    SocketWorld w;
+    EntityIds::Attach(w.registry);
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(5.0f, 0.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(w.registry, character);
+    const auto plain = w.registry.create();
+    w.registry.emplace<TransformComponent>(plain);
+
+    const auto noJoint = makeProp(w, character, "Elbow");           // a joint the rig does not have
+    const auto noTarget = makeProp(w, entt::null, "Upper");         // no parent and no id
+    const auto danglingId = makeProp(w, entt::null, "Upper");
+    w.registry.get<BoneAttachComponent>(danglingId).skinned.id = 424242;
+    const auto noRig = makeProp(w, plain, "Upper");                 // a parent with no skeleton
+    const auto selfRef = makeProp(w, entt::null, "Upper");
+    EntityIds::Assign(w.registry, selfRef);
+    w.registry.get<BoneAttachComponent>(selfRef).skinned.id = EntityIds::Of(w.registry, selfRef);
+    const auto switchedOff = makeProp(w, character, "Upper");
+    const auto notANumber = makeProp(w, character, "Upper"); // an offset a scene file can hold (1e999) and that makes no matrix
+    w.registry.get<BoneAttachComponent>(notANumber).offsetPosition.x = std::numeric_limits<float>::infinity();
+    const auto fine = makeProp(w, character, "Upper");
+
+    frameUpToSockets(w);
+    CHECK(Activation::SetActive(w.registry, switchedOff, false));
+    const entt::entity unplaced[] = {noJoint, noTarget, danglingId, noRig, selfRef, switchedOff, notANumber};
+    std::vector<glm::mat4> before;
+    for (const auto e : unplaced) before.push_back(worldOf(w.registry, e));
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_EQ(result.attached, 1u);
+    CHECK_EQ(result.unresolved, 6u); // the switched-off prop is not counted: nothing is drawn from it
+    for (size_t i = 0; i < std::size(unplaced); ++i) {
+        CHECK_MSG(matBits(worldOf(w.registry, unplaced[i]), before[i]), "an attachment that cannot be placed is left where it was (case " + std::to_string(i) + ")");
+    }
+    CHECK_MSG(matNear(worldOf(w.registry, fine), worldOf(w.registry, character) * jointOf(w, character, "Upper")), "and the one that can is placed beside them");
+
+    // The explicit target, by id, is the same place as the hierarchy parent.
+    const auto byId = makeProp(w, entt::null, "Upper");
+    w.registry.get<BoneAttachComponent>(byId).skinned.id = EntityIds::Of(w.registry, character);
+    frameUpToSockets(w);
+    SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(matNear(worldOf(w.registry, byId), worldOf(w.registry, fine)), "a prop that names its skeleton by id is placed as one that is its child");
+}
+
+static void testAPropMayCarryASocketWhateverOrderTheyWereMadeIn() {
+    // A character, a second skinned model hung on its upper joint (a prop with a skeleton), and a third thing on THAT one's lower
+    // joint. The third's place depends on the second's final matrix, whichever of them the storage lists first.
+    glm::mat4 result[2];
+    for (int order = 0; order < 2; ++order) {
+        SocketWorld w;
+        EntityIds::Attach(w.registry);
+        const auto character = makeSkinnedAt(w, kFixture, glm::vec3(2.0f, 0.0f, 0.0f), 0.3f, "Bend", 1.2f);
+        entt::entity middle = entt::null;
+        entt::entity last = entt::null;
+        const auto makeMiddle = [&] {
+            middle = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Twist", 0.7f);
+            w.registry.emplace<HierarchyComponent>(middle, character);
+            auto& attach = w.registry.emplace<BoneAttachComponent>(middle);
+            attach.joint = "Upper";
+            attach.offsetPosition = glm::vec3(0.0f, 0.25f, 0.0f);
+            EntityIds::Assign(w.registry, middle);
+        };
+        const auto makeLast = [&] {
+            last = w.registry.create();
+            w.registry.emplace<TransformComponent>(last);
+            auto& attach = w.registry.emplace<BoneAttachComponent>(last);
+            attach.joint = "Lower";
+            attach.offsetPosition = glm::vec3(0.5f, 0.0f, 0.0f);
+        };
+        // The third thing is made BEFORE the second in the second run, so the two orders list their attachments differently.
+        if (order == 0) { makeMiddle(); makeLast(); } else { makeLast(); makeMiddle(); }
+        // `last` names `middle` by id (it has to exist first, so this follows both).
+        w.registry.get<BoneAttachComponent>(last).skinned.id = EntityIds::Of(w.registry, middle);
+
+        frameUpToSockets(w);
+        const SocketResult placed = SocketSystem::Apply(w.registry, w.library);
+        CHECK_EQ(placed.attached, 2u);
+
+        const glm::mat4 middleWorld = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(middle));
+        CHECK_MSG(matNear(worldOf(w.registry, middle), middleWorld), "the skinned prop sits on the character's joint");
+        const glm::mat4 lastWorld = middleWorld * jointOf(w, middle, "Lower") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(last));
+        CHECK_MSG(matNear(worldOf(w.registry, last), lastWorld), "and the thing on its joint is where the prop's final matrix says (order " + std::to_string(order) + "): got " + matText(worldOf(w.registry, last)) + "wanted " + matText(lastWorld));
+        result[order] = worldOf(w.registry, last);
+    }
+    CHECK_MSG(matBits(result[0], result[1]), "the creation order changes nothing, to the bit");
+}
+
+static void testAChildThatHasASocketOfItsOwnIsPlacedByThatSocket() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper");
+    const auto riding = makeProp(w, prop, "Lower"); // a child of the prop in the hierarchy, but on the OTHER joint of the character
+    w.registry.get<BoneAttachComponent>(riding).skinned.id = EntityIds::kNone;
+    // Its target is its hierarchy parent, the prop, which has no skeleton: unresolved, and so left to the transform pass and its parent.
+    frameUpToSockets(w);
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_EQ(result.attached, 1u);
+    CHECK_EQ(result.unresolved, 1u);
+    CHECK_MSG(matNear(worldOf(w.registry, riding), worldOf(w.registry, prop) * w.registry.get<TransformComponent>(riding).getModelMatrix()),
+              "an attachment that cannot be placed is carried by its parent like any child");
+
+    // Now it can: give it the character by id. It is placed by its own socket and not by its parent's walk, in either order.
+    EntityIds::Attach(w.registry);
+    EntityIds::Assign(w.registry, character);
+    w.registry.get<BoneAttachComponent>(riding).skinned.id = EntityIds::Of(w.registry, character);
+    frameUpToSockets(w);
+    const SocketResult both = SocketSystem::Apply(w.registry, w.library);
+    CHECK_EQ(both.attached, 2u);
+    const glm::mat4 want = worldOf(w.registry, character) * jointOf(w, character, "Lower") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(riding));
+    CHECK_MSG(matNear(worldOf(w.registry, riding), want), "a child with a socket of its own is placed by it, not by the prop it hangs under");
+}
+
+static void testACycleOfSocketsHangsAndMovesNothing() {
+    SocketWorld w;
+    EntityIds::Attach(w.registry);
+    const auto a = makeSkinnedAt(w, kFixture, glm::vec3(1.0f, 0.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    const auto b = makeSkinnedAt(w, kFixture, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(w.registry, a);
+    EntityIds::Assign(w.registry, b);
+    auto& attachA = w.registry.emplace<BoneAttachComponent>(a);
+    attachA.joint = "Upper";
+    attachA.skinned.id = EntityIds::Of(w.registry, b);
+    auto& attachB = w.registry.emplace<BoneAttachComponent>(b);
+    attachB.joint = "Upper";
+    attachB.skinned.id = EntityIds::Of(w.registry, a);
+    const auto bystander = makeProp(w, a, "Upper"); // an honest prop on a, whose skeleton is in the cycle
+
+    frameUpToSockets(w);
+    const glm::mat4 beforeA = worldOf(w.registry, a);
+    const glm::mat4 beforeB = worldOf(w.registry, b);
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library); // must return
+    CHECK_MSG(matBits(worldOf(w.registry, a), beforeA) && matBits(worldOf(w.registry, b), beforeB), "the two that name each other are left where the transform pass put them");
+    CHECK_EQ(result.unresolved, 2u);
+    CHECK_MSG(result.attached == 1u, "the prop on one of them is still placed");
+    CHECK_MSG(matNear(worldOf(w.registry, bystander), beforeA * jointOf(w, a, "Upper")), "against the matrix the cycle left it");
+
+    // A chain that is not a cycle but is deep: forty props each on the one before. It places all of them and does not overflow.
+    SocketWorld chain;
+    EntityIds::Attach(chain.registry);
+    const auto root = makeSkinnedAt(chain, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+    EntityIds::Assign(chain.registry, root);
+    entt::entity previous = root;
+    for (int i = 0; i < 40; ++i) {
+        const auto link = makeSkinnedAt(chain, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 0.5f);
+        EntityIds::Assign(chain.registry, link);
+        auto& attach = chain.registry.emplace<BoneAttachComponent>(link);
+        attach.joint = "Upper";
+        attach.skinned.id = EntityIds::Of(chain.registry, previous);
+        previous = link;
+    }
+    frameUpToSockets(chain);
+    const SocketResult placed = SocketSystem::Apply(chain.registry, chain.library);
+    CHECK_EQ(placed.attached, 40u);
+    CHECK_EQ(placed.unresolved, 0u);
+}
+
+static void testNoSocketsMeansNothingHappens() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(1.0f), 0.1f, "Bend", 0.5f);
+    frameUpToSockets(w);
+    const glm::mat4 before = worldOf(w.registry, character);
+    const SocketResult result = SocketSystem::Apply(w.registry, w.library);
+    CHECK_MSG(result.attached == 0 && result.unresolved == 0, "no attachment, no count");
+    CHECK_MSG(matBits(worldOf(w.registry, character), before), "and no matrix changes");
+    SocketSystem::Restore(w.registry);
+    CHECK_MSG(matBits(worldOf(w.registry, character), before), "nor does a Restore with nothing applied");
+}
+
+static void testAReloadedRigMeansTheJointNamesAreLookedUpAgain() {
+    // A joint's index is cached by (skeleton, generation). The same names in another order is exactly what a re-export does.
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kReloadRig, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper");
+    frameUpToSockets(w);
+    SocketSystem::Apply(w.registry, w.library);
+    const glm::mat4 first = worldOf(w.registry, prop);
+    CHECK_MSG(matNear(first, worldOf(w.registry, character) * jointOf(w, character, "Upper")), "before the reload the prop is on Upper");
+
+    // The same file with the two joints' names swapped: what was Upper is now Lower.
+    std::ifstream in(kFixture, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string swapped = text.str();
+    const auto replaceAll = [&](const std::string& from, const std::string& to) {
+        for (size_t at = swapped.find(from); at != std::string::npos; at = swapped.find(from, at + to.size())) swapped.replace(at, from.size(), to);
+    };
+    replaceAll("\"name\": \"Lower\"", "\"name\": \"@@\"");
+    replaceAll("\"name\": \"Upper\"", "\"name\": \"Lower\"");
+    replaceAll("\"name\": \"@@\"", "\"name\": \"Upper\"");
+    CHECK_MSG(swapped != text.str(), "the copy's names were swapped");
+    writeText(kReloadRig, swapped);
+    CHECK_MSG(w.library.Reload(kReloadRig), "the rig reloads");
+    frameUpToSockets(w);
+    SocketSystem::Apply(w.registry, w.library);
+    const glm::mat4 second = worldOf(w.registry, prop);
+    const glm::mat4 want = worldOf(w.registry, character) * jointOf(w, character, "Upper");
+    CHECK_MSG(matNear(second, want), "after it the prop is on the joint now called Upper, found by name again");
+    CHECK_MSG(!matNear(first, second, 1e-3f), "which is the other joint");
+    clearReloadDir();
+}
+
+static void testTheBoneAttachRoundTripsAndABadOneIsDropped() {
+    entt::registry source;
+    const auto entity = source.create();
+    source.emplace<TagComponent>(entity, "Sword");
+    source.emplace<TransformComponent>(entity);
+    auto& attach = source.emplace<BoneAttachComponent>(entity);
+    attach.skinned.id = 77;
+    attach.joint = "Hand \"R\"";
+    attach.offsetPosition = glm::vec3(0.5f, -1.0f, 2.0f);
+    attach.offsetRotation = glm::vec3(0.25f, 0.5f, 0.75f);
+    attach.offsetScale = glm::vec3(2.0f, 1.0f, 0.5f);
+
+    std::ostringstream out;
+    out << "{\n";
+    ComponentCodec::Write(source, entity, out, "  ");
+    out << "}\n";
+    Json::Value node;
+    std::string error;
+    CHECK_MSG(Json::Parse(out.str(), node, error), "the written component is valid JSON: " + error);
+    entt::registry loaded;
+    const auto restored = loaded.create();
+    ComponentCodec::Read(loaded, restored, node);
+    CHECK_MSG(loaded.all_of<BoneAttachComponent>(restored), "it came back");
+    if (loaded.all_of<BoneAttachComponent>(restored)) {
+        const auto& back = loaded.get<BoneAttachComponent>(restored);
+        CHECK_MSG(back.skinned.id == 77 && back.joint == "Hand \"R\"", "the target and the joint, escapes included");
+        CHECK_MSG(back.offsetPosition == attach.offsetPosition && back.offsetRotation == attach.offsetRotation && back.offsetScale == attach.offsetScale, "and the offset");
+    }
+
+    // An entity with none writes no key; one with the default target writes none for it (a prefab's form).
+    entt::registry bare;
+    const auto flat = bare.create();
+    bare.emplace<TransformComponent>(flat);
+    std::ostringstream flatOut;
+    ComponentCodec::Write(bare, flat, flatOut, "  ");
+    CHECK_MSG(flatOut.str().find("BoneAttach") == std::string::npos, "no component, no key: a scene written before this is what it was");
+    auto& plain = bare.emplace<BoneAttachComponent>(flat);
+    plain.joint = "Hand";
+    std::ostringstream plainOut;
+    ComponentCodec::Write(bare, flat, plainOut, "  ");
+    CHECK_MSG(plainOut.str().find("Skinned") == std::string::npos, "an attachment to the hierarchy parent writes no Skinned key");
+
+    // Hostile input: not an object, a joint that is not a string, offsets that are not vectors, a target that is not a number.
+    for (const char* text : {"{\"BoneAttach\": 7}", "{\"BoneAttach\": [1]}", "{\"BoneAttach\": {\"Joint\": 5, \"Position\": 3, \"Rotation\": \"x\", \"Scale\": [1, 2], \"Skinned\": \"me\"}}",
+                             "{\"BoneAttach\": {\"Joint\": \"Hand\", \"Skinned\": -4}}"}) {
+        Json::Value hostile;
+        CHECK_MSG(Json::Parse(text, hostile, error), "the hostile text parses: " + error);
+        entt::registry registry;
+        const auto e = registry.create();
+        ComponentCodec::Read(registry, e, hostile);
+        if (!registry.all_of<BoneAttachComponent>(e)) continue; // a value that is not an object reads as nothing (below)
+        const auto& got = registry.get<BoneAttachComponent>(e);
+        CHECK_MSG(got.skinned.id == EntityIds::kNone, std::string("a target that is no id is no target: ") + text);
+        CHECK_MSG(got.offsetPosition == glm::vec3(0.0f) && got.offsetRotation == glm::vec3(0.0f) && got.offsetScale == glm::vec3(1.0f),
+                  std::string("an offset that is not a vector of three numbers is the default: ") + text);
+        CHECK_MSG(got.joint == "Hand" || got.joint.empty(), std::string("a joint that is not a string is no joint: ") + text);
+    }
+    {
+        Json::Value notObject;
+        CHECK(Json::Parse("{\"BoneAttach\": 7}", notObject, error));
+        entt::registry registry;
+        const auto e = registry.create();
+        registry.emplace<BoneAttachComponent>(e).joint = "left over";
+        ComponentCodec::Read(registry, e, notObject);
+        CHECK_MSG(!registry.all_of<BoneAttachComponent>(e), "a value that is not an object leaves no component");
+    }
+}
+
+static std::string readSource(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+static void testTheFrameRunsTheSocketsAfterThePosesAndPutsThemBackBeforeTheTick() {
+    // What no suite can construct is the app's own frame, so the order is held in its text, the way test_simdriver holds the tick's.
+    const std::string app = readSource("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!app.empty(), "the app's source is readable from the working directory");
+    const size_t sync = app.find("RenderSystem::SyncResources(m_registry");
+    const size_t poses = app.find("AnimationSystem::EvaluatePoses(m_registry");
+    const size_t apply = app.find("SocketSystem::Apply(m_registry");
+    const size_t restore = app.find("SocketSystem::Restore(m_registry");
+    const size_t simulate = app.find("m_driver.PreSimulate(");
+    const size_t loop = app.find("while (!m_window->ShouldClose() && !Application::QuitRequested())");
+    CHECK_MSG(sync != std::string::npos && poses != std::string::npos && apply != std::string::npos && restore != std::string::npos && simulate != std::string::npos && loop != std::string::npos, "every statement named is in the app");
+    if (sync == std::string::npos || poses == std::string::npos || apply == std::string::npos || restore == std::string::npos || simulate == std::string::npos || loop == std::string::npos) return;
+    CHECK_MSG(sync < poses && poses < apply, "the socket pass is after the poses, which are after SyncResources");
+    CHECK_MSG(loop < restore && restore < simulate, "the matrices are put back at the top of the frame, before the tick can read one");
+    CHECK_MSG(app.find("SocketSystem::Apply(m_registry", apply + 1) == std::string::npos && app.find("SocketSystem::Restore(m_registry", restore + 1) == std::string::npos, "each once");
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -1407,7 +1973,19 @@ static void runTests() {
     testTheOutgoingClipOfACrossFadeFiresNothing();
     testAClipThatPlaysOnceFinishes();
     testTheTwoListsAreIndependentAndALoadEmptiesBoth();
+    testTheJointModelMatrixIsWhatComposePoseComposed();
+    testTheOffsetAndTheJointNameAreWhatTheyAreCalled();
+    testAPropRidesItsJointAndItsChildrenFollow();
+    testRestoreGivesTheNextTickTheMatricesItWouldHaveHad();
+    testAnAttachmentThatCannotBePlacedIsLeftWhereTheTransformPassPutIt();
+    testAPropMayCarryASocketWhateverOrderTheyWereMadeIn();
+    testAChildThatHasASocketOfItsOwnIsPlacedByThatSocket();
+    testACycleOfSocketsHangsAndMovesNothing();
+    testNoSocketsMeansNothingHappens();
+    testAReloadedRigMeansTheJointNamesAreLookedUpAgain();
+    testTheBoneAttachRoundTripsAndABadOneIsDropped();
+    testTheFrameRunsTheSocketsAfterThePosesAndPutsThemBackBeforeTheTick();
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 270)
+TEST_MAIN("test_skeletal", 360)

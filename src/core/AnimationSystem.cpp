@@ -219,6 +219,12 @@ void AnimationSystem::ComposePose(const Skeleton& skeleton, const std::vector<gl
     }
 }
 
+glm::mat4 AnimationSystem::JointModelMatrix(const Skeleton& skeleton, const std::vector<glm::mat4>& jointMatrices, size_t joint) {
+    if (joint >= skeleton.joints.size() || joint >= jointMatrices.size()) return glm::mat4(1.0f);
+    // ComposePose stored globals[joint] * inverseBind[joint]; the inverse bind comes back off on the right.
+    return jointMatrices[joint] * glm::inverse(skeleton.joints[joint].inverseBind);
+}
+
 void AnimationSystem::SyncSkeletons(entt::registry& registry, AnimationLibrary& library) {
     // A model that has clips gets something to play them with.
     //

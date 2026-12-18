@@ -75,6 +75,12 @@ public:
     // stores joints parent-before-child.
     static void ComposePose(const Skeleton& skeleton, const std::vector<glm::mat4>& locals,
                             std::vector<glm::mat4>& outMatrices);
+
+    // Joint `joint`'s transform in the skinned entity's own (model) space at the pose `jointMatrices` was composed from: the
+    // `globals[joint]` ComposePose builds before it applies the inverse bind, recovered from what it stores,
+    // `jointMatrices[joint] * inverse(inverseBind)` (S18, sockets). Pure. The identity for a joint that is out of range or a
+    // matrix list that is shorter than the skeleton; non-finite where the inverse bind is singular, which the caller checks.
+    static glm::mat4 JointModelMatrix(const Skeleton& skeleton, const std::vector<glm::mat4>& jointMatrices, size_t joint);
 };
 
 } // namespace Supersonic
