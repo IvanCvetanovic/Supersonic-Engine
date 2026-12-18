@@ -69,9 +69,20 @@ Scene build(uint32_t count, bool chains) {
     for (uint32_t i = 0; i < count; ++i) {
         const entt::entity entity = scene.registry.create();
         TransformComponent transform;
-        transform.position = glm::vec3(random.unit() * 100.0f, random.unit() * 100.0f, random.unit() * 100.0f);
-        transform.rotation = glm::vec3(random.unit() * 180.0f - 90.0f, random.unit() * 360.0f - 180.0f, random.unit() * 360.0f - 180.0f);
-        transform.scale = glm::vec3(0.5f + random.unit(), 0.5f + random.unit(), 0.5f + random.unit());
+        // One draw per statement, in this order: three draws in one argument list are evaluated right to left by GCC and left to right by
+        // Clang, which built two different worlds (and two different checksums) from one seed, as physics_bench's `queries` once did.
+        const float px = random.unit() * 100.0f;
+        const float py = random.unit() * 100.0f;
+        const float pz = random.unit() * 100.0f;
+        const float rx = random.unit() * 180.0f - 90.0f;
+        const float ry = random.unit() * 360.0f - 180.0f;
+        const float rz = random.unit() * 360.0f - 180.0f;
+        const float sx = 0.5f + random.unit();
+        const float sy = 0.5f + random.unit();
+        const float sz = 0.5f + random.unit();
+        transform.position = glm::vec3(px, py, pz);
+        transform.rotation = glm::vec3(rx, ry, rz);
+        transform.scale = glm::vec3(sx, sy, sz);
         scene.registry.emplace<TransformComponent>(entity, transform);
         if (chains && (i % 4) != 0) scene.registry.emplace<HierarchyComponent>(entity, parent);
         parent = entity;
