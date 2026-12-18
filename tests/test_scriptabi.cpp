@@ -4619,4 +4619,5 @@ static void runTests() {
     testTheEmitterBlocksCallsAreInNoHash();
 }
 
-TEST_MAIN("test_scriptabi", 1)
+// 1387 checks measured at the Wave 3 merge (S18, X6 and S16 on one tree); the floor is that count.
+TEST_MAIN("test_scriptabi", 1387)

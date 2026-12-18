@@ -2441,12 +2441,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (332 checks, S11's audio script, S12's pad script, S14's settings-menu cases and S18's animation demo cases included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 230 checks, measured again at S18's review pass by compiling the suite without the plugin's path (228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 332: 326 until S18's animation-block cases and the review pass's layout pin, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (358 checks, measured at the Wave 3 merge: S11's audio script, S12's pad script, S14's settings-menu cases, S18's animation demo cases, X6's emitter demo cases and S16's camera demo case included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 232 checks, measured again at the Wave 3 merge by compiling the suite without the plugin's path (230 at S18's review pass; 228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 358, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 332)
+TEST_MAIN("test_scripts", 358)
 #else
-TEST_MAIN("test_scripts", 230)
+TEST_MAIN("test_scripts", 232)
 #endif

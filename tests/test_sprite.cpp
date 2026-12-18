@@ -2090,4 +2090,4 @@ static void runTests() {
     testALostSliceHandsTheRenderableBackToTheResourceLoopWithoutADevice();
 }
 
-TEST_MAIN("test_sprite", 291)
+TEST_MAIN("test_sprite", 411)

@@ -8402,4 +8402,5 @@ static void runTests() {
 // And S18's three cases (a tween steps once a tick with the flipbooks and stands still in a held tick; a sprite event is this tick's and a held tick has none; the tween step is inside the sprites block):
 // 1959 with no plugin beside the binary and 1973 where there is one (measured both ways at the review pass of S18, by copying the binary to a folder of its own), and the floor is the first. It was left at
 // 1943, the count before them, until then: sixteen checks could have fallen out of runTests() and stayed green.
-TEST_MAIN("test_simdriver", 1959)
+// And the Wave 3 merge (S15, S16, S17 and X6 on top of S18): 1966 with no plugin beside the binary and 1980 where there is one (measured both ways at the merge, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 1966)
