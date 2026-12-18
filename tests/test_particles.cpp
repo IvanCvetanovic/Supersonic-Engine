@@ -40,6 +40,18 @@ constexpr uint32_t kFirstEightVelocities[8][3] = {
 constexpr uint32_t kSeedFiveFirstVelocity[3] = {0x3E676AF5u, 0x4005F3E4u, 0xBE598452u};
 // END GOLDEN particles
 
+// A DEFAULT emitter run through Update as a whole (X6, step 1). Not made by tools/random_ref.py: these are what the
+// UNMODIFIED code at 58e2008 produced (S8's keyed velocities, the position copied from the transform, the colour mix,
+// gravity, the pool recycling), recorded BEFORE any X6 change, so every later step is shown against them. A pin that
+// moves is a defect of the change that moved it, never a value to re-record. FNV-1a over the pool's bits in slot order
+// (active, position, velocity, colour, lifetime, maxLifetime), after update 7 (no slot reused yet), 31 and 60 (recycled).
+constexpr uint64_t kFingerprintAfter7 = 0x9a38fdf205f93687ull;
+constexpr uint64_t kFingerprintAfter31 = 0xcc057375b69f69aeull;
+constexpr uint64_t kFingerprintAfter60 = 0x51946e9b248a7116ull;
+constexpr uint64_t kFingerprintSpawnCount = 57;
+constexpr uint32_t kFingerprintAccumulatorBits = 0x3e444440u;
+constexpr uint32_t kFingerprintLive = 36;
+
 uint32_t bitsOf(float value) {
     uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -69,6 +81,26 @@ std::vector<uint32_t> velocitiesOf(const ParticleEmitterComponent& emitter) {
         bits.push_back(bitsOf(particle.velocity.z));
     }
     return bits;
+}
+
+// FNV-1a over a pool's bits, in slot order: every field a spawn or the integration writes.
+uint64_t poolFingerprint(const ParticleEmitterComponent& emitter) {
+    uint64_t hash = 0xCBF29CE484222325ull;
+    const auto fold = [&hash](uint32_t word) {
+        for (int shift = 0; shift < 32; shift += 8) {
+            hash ^= (word >> shift) & 0xFFu;
+            hash *= 0x100000001B3ull;
+        }
+    };
+    for (const Particle& particle : emitter.particles) {
+        fold(particle.active ? 1u : 0u);
+        fold(bitsOf(particle.position.x)); fold(bitsOf(particle.position.y)); fold(bitsOf(particle.position.z));
+        fold(bitsOf(particle.velocity.x)); fold(bitsOf(particle.velocity.y)); fold(bitsOf(particle.velocity.z));
+        fold(bitsOf(particle.color.x)); fold(bitsOf(particle.color.y)); fold(bitsOf(particle.color.z)); fold(bitsOf(particle.color.w));
+        fold(bitsOf(particle.lifetime));
+        fold(bitsOf(particle.maxLifetime));
+    }
+    return hash;
 }
 
 } // namespace
@@ -336,6 +368,47 @@ static void testEngineParticlesNeverTouchTheHashOrTheService() {
     CHECK_MSG(StateHash::Compute(withService) == withBefore, "and the hash did not move");
 }
 
+static void testADefaultEmitterThroughUpdateIsPinnedWhole() {
+    // THE PIN EVERY LATER X6 STEP IS SHOWN AGAINST, and it cannot fail first: it was recorded from the unmodified code, so
+    // there is no change for it to fail before. What it holds is the whole of a default emitter's behaviour through Update -
+    // where a particle is born (the transform's position, which MOVES here), the S8 velocity, the colour mix, gravity, the
+    // pool recycling a slot once its particle is old, and the accumulator's fraction - at deltas that are not one number
+    // (a frame rate that wanders), in a registry where the emitter is the fourth entity and so has no id and a slot salt.
+    entt::registry registry;
+    for (int i = 0; i < 3; ++i) (void)registry.create();
+    const entt::entity entity = registry.create();
+    CHECK_EQ(static_cast<int>(entt::to_entity(entity)), 3);
+    auto& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = glm::vec3(1.5f, -2.25f, 0.75f);
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 48;
+    emitter.emitRate = 40.0f;
+    emitter.particleLifetime = 0.9f;
+    emitter.startColor = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
+    emitter.endColor = glm::vec4(0.0f, 0.5f, 1.0f, 0.0f);
+    emitter.velocityRange = glm::vec3(1.7f, 3.3f, 0.9f);
+
+    const float deltas[] = {1.0f / 60.0f, 1.0f / 30.0f, 1.0f / 64.0f, 0.05f, 1.0f / 128.0f, 1.0f / 48.0f, 0.02f};
+    const size_t deltaCount = sizeof(deltas) / sizeof(deltas[0]);
+    uint64_t fingerprint[3] = {0, 0, 0};
+    for (size_t step = 1; step <= 60; ++step) {
+        transform.position.x += 0.125f;
+        ParticleSystem::Update(registry, deltas[(step - 1) % deltaCount]);
+        if (step == 7) fingerprint[0] = poolFingerprint(emitter);
+        if (step == 31) fingerprint[1] = poolFingerprint(emitter);
+        if (step == 60) fingerprint[2] = poolFingerprint(emitter);
+    }
+    size_t live = 0;
+    for (const Particle& particle : emitter.particles) live += particle.active ? 1u : 0u;
+
+    CHECK_MSG(fingerprint[0] == kFingerprintAfter7, "after 7 updates, before any slot is reused");
+    CHECK_MSG(fingerprint[1] == kFingerprintAfter31, "after 31 updates");
+    CHECK_MSG(fingerprint[2] == kFingerprintAfter60, "after 60 updates, slots recycled");
+    CHECK_MSG(emitter.spawnCount == kFingerprintSpawnCount, "the number of spawns");
+    CHECK_MSG(bitsOf(emitter.emitAccumulator) == kFingerprintAccumulatorBits, "the accumulator's fraction");
+    CHECK_MSG(live == kFingerprintLive, "the particles alive at the end");
+}
+
 static void runTests() {
     testTheSecondPlayEmitsTheSameParticlesAsTheFirst();
     testStopThenPlayStartsTheEmitterOverThroughTheSceneLoad();
@@ -344,9 +417,10 @@ static void runTests() {
     testTheFirstEightSpawnsArePinnedAcrossStandardLibraries();
     testAnEmittersDrawsFollowItsIdentityNotItsSlot();
     testEngineParticlesNeverTouchTheHashOrTheService();
+    testADefaultEmitterThroughUpdateIsPinnedWhole();
     testAnEmitterIsNotSizedFromAFilesClaim();
     testAnOrdinaryEmitterIsUntouched();
     testAnEmitterWithNoRoomStillKeepsOne();
 }
 
-TEST_MAIN("test_particles", 30)
+TEST_MAIN("test_particles", 57)
