@@ -163,6 +163,56 @@ AudioRolloff readRolloff(const Json::Value& value) {
     return AudioRolloff::Inverse;
 }
 
+// X6. The emitter's enums, as words for the same reason. An unknown word is the default (Point, Legacy): a scene written by a newer
+// build with a shape this one lacks loads as the emitter it was before shapes existed, not as a refusal.
+const char* emitterShapeWord(EmitterShape shape) {
+    switch (shape) {
+    case EmitterShape::Sphere: return "sphere";
+    case EmitterShape::Hemisphere: return "hemisphere";
+    case EmitterShape::Cone: return "cone";
+    case EmitterShape::Box: return "box";
+    case EmitterShape::Circle: return "circle";
+    case EmitterShape::Rectangle: return "rectangle";
+    case EmitterShape::Edge: return "edge";
+    case EmitterShape::Point: break;
+    }
+    return "point";
+}
+
+EmitterShape readEmitterShape(const Json::Value& value) {
+    const std::string word = value.AsString("point");
+    if (word == "sphere") return EmitterShape::Sphere;
+    if (word == "hemisphere") return EmitterShape::Hemisphere;
+    if (word == "cone") return EmitterShape::Cone;
+    if (word == "box") return EmitterShape::Box;
+    if (word == "circle") return EmitterShape::Circle;
+    if (word == "rectangle") return EmitterShape::Rectangle;
+    if (word == "edge") return EmitterShape::Edge;
+    return EmitterShape::Point;
+}
+
+const char* emitterDirectionWord(EmitterDirection direction) {
+    switch (direction) {
+    case EmitterDirection::Outward: return "outward";
+    case EmitterDirection::Axis: return "axis";
+    case EmitterDirection::Spread: return "spread";
+    case EmitterDirection::Legacy: break;
+    }
+    return "legacy";
+}
+
+EmitterDirection readEmitterDirection(const Json::Value& value) {
+    const std::string word = value.AsString("legacy");
+    if (word == "outward") return EmitterDirection::Outward;
+    if (word == "axis") return EmitterDirection::Axis;
+    if (word == "spread") return EmitterDirection::Spread;
+    return EmitterDirection::Legacy;
+}
+
+// The most bursts a scene may give one emitter. A burst is four numbers and the system walks the list every frame, so a hand-edited file
+// with a million of them would be a slow emitter and not a refusal: it keeps this many and says so.
+constexpr size_t kMaxBurstsPerEmitter = 256;
+
 const char* listenerSpaceWord(ListenerSpace space) {
     switch (space) {
     case ListenerSpace::PlaneXY: return "xy";
@@ -892,7 +942,38 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"EndColor\": [" << emitter->endColor.x << ", " << emitter->endColor.y << ", "
              << emitter->endColor.z << ", " << emitter->endColor.w << "],\n";
         out << indent << "  \"VelocityRange\": "; writeVec3(out, emitter->velocityRange); out << ",\n";
-        out << indent << "  \"ParticleSize\": " << emitter->particleSize << "\n";
+        out << indent << "  \"ParticleSize\": " << emitter->particleSize;
+        // X6: every key below is written ONLY when it differs from its default, so an emitter that uses none of them saves the bytes it
+        // always saved (`test_serialize` holds that against a literal made by the writer before X6), and a scene written by a build
+        // that has them loads in one that does not with nothing worse than the keys ignored. Each one starts with the comma that the
+        // key before it left off, and the last one's newline is written after them all.
+        {
+            const ParticleEmitterComponent defaults;
+            const auto key = [&](const char* name) -> std::ostream& { return out << ",\n" << indent << "  \"" << name << "\": "; };
+            if (emitter->seed != defaults.seed) key("Seed") << emitter->seed;
+            if (emitter->shape != defaults.shape) key("Shape") << "\"" << emitterShapeWord(emitter->shape) << "\"";
+            if (emitter->shapeSize != defaults.shapeSize) { key("ShapeSize"); writeVec3(out, emitter->shapeSize); }
+            if (emitter->shapeShell != defaults.shapeShell) key("ShapeShell") << (emitter->shapeShell ? "true" : "false");
+            if (emitter->coneAngle != defaults.coneAngle) key("ConeAngle") << emitter->coneAngle;
+            if (emitter->direction != defaults.direction) key("Direction") << "\"" << emitterDirectionWord(emitter->direction) << "\"";
+            if (emitter->directionAxis != defaults.directionAxis) { key("DirectionAxis"); writeVec3(out, emitter->directionAxis); }
+            if (emitter->speedMin != defaults.speedMin) key("SpeedMin") << emitter->speedMin;
+            if (emitter->speedMax != defaults.speedMax) key("SpeedMax") << emitter->speedMax;
+            if (emitter->duration != defaults.duration) key("Duration") << emitter->duration;
+            if (emitter->loop != defaults.loop) key("Loop") << (emitter->loop ? "true" : "false");
+            if (emitter->prewarm != defaults.prewarm) key("Prewarm") << (emitter->prewarm ? "true" : "false");
+            if (emitter->playOnAwake != defaults.playOnAwake) key("PlayOnAwake") << (emitter->playOnAwake ? "true" : "false");
+            if (!emitter->bursts.empty()) {
+                key("Bursts") << "[";
+                for (size_t i = 0; i < emitter->bursts.size(); ++i) {
+                    const EmitterBurst& burst = emitter->bursts[i];
+                    out << (i > 0 ? ", " : "") << "{\"Time\": " << jsonSafe(burst.time, "a burst's time") << ", \"Count\": " << burst.count
+                        << ", \"Cycles\": " << burst.cycles << ", \"Interval\": " << jsonSafe(burst.interval, "a burst's interval") << "}";
+                }
+                out << "]";
+            }
+        }
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -1694,6 +1775,39 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             emitter.endColor = readVec4(e["EndColor"], glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
             emitter.velocityRange = readVec3(e["VelocityRange"], glm::vec3(0.5f, 2.0f, 0.5f));
             emitter.particleSize = e["ParticleSize"].AsFloat(0.08f);
+
+            // X6: each of these is absent from a scene that never set it (and from every scene written before they existed), and
+            // an absent key is the field's default, which is the emitter's behaviour before the key did.
+            const ParticleEmitterComponent defaults;
+            emitter.seed = asU32(e["Seed"].AsNumber(double(defaults.seed)));
+            emitter.shape = readEmitterShape(e["Shape"]);
+            emitter.shapeSize = readVec3(e["ShapeSize"], defaults.shapeSize);
+            emitter.shapeShell = e["ShapeShell"].AsBool(defaults.shapeShell);
+            emitter.coneAngle = e["ConeAngle"].AsFloat(defaults.coneAngle);
+            emitter.direction = readEmitterDirection(e["Direction"]);
+            emitter.directionAxis = readVec3(e["DirectionAxis"], defaults.directionAxis);
+            emitter.speedMin = e["SpeedMin"].AsFloat(defaults.speedMin);
+            emitter.speedMax = e["SpeedMax"].AsFloat(defaults.speedMax);
+            emitter.duration = e["Duration"].AsFloat(defaults.duration);
+            emitter.loop = e["Loop"].AsBool(defaults.loop);
+            emitter.prewarm = e["Prewarm"].AsBool(defaults.prewarm);
+            emitter.playOnAwake = e["PlayOnAwake"].AsBool(defaults.playOnAwake);
+            if (e["Bursts"].IsArray()) {
+                const auto& list = e["Bursts"].AsArray();
+                if (list.size() > kMaxBurstsPerEmitter) {
+                    SUPERSONIC_LOG_WARN("ComponentCodec") << "An emitter lists " << list.size() << " bursts; keeping the first "
+                                                          << kMaxBurstsPerEmitter << "." << std::endl;
+                }
+                for (size_t i = 0; i < list.size() && i < kMaxBurstsPerEmitter; ++i) {
+                    if (!list[i].IsObject()) continue;
+                    EmitterBurst burst;
+                    burst.time = list[i]["Time"].AsFloat(burst.time);
+                    burst.count = asU32(list[i]["Count"].AsNumber(double(burst.count)));
+                    burst.cycles = asU32(list[i]["Cycles"].AsNumber(double(burst.cycles)));
+                    burst.interval = list[i]["Interval"].AsFloat(burst.interval);
+                    emitter.bursts.push_back(burst);
+                }
+            }
         }
     }
 

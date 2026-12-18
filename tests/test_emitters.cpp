@@ -8,11 +8,16 @@
 #include "TestHarness.hpp"
 #include "core/Components.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/RandomService.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/SimCounts.hpp"
+#include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -183,7 +188,1166 @@ static void testTheParticlesThatFitAreWhatTheBufferHasRoomFor() {
     }
 }
 
+// ---- shapes and directions (X6, steps 2 and 3) ---------------------------------------------------------------------------------------
+//
+// Every sample is a function of the shape stream's eight draws (`ParticleSystem::ShapeDraws`, pinned against a Python implementation in
+// test_particles). The cases below hold what the shapes make of them three ways: properties of the samples (inside, on the boundary,
+// uniform), an oracle written here in double precision with libm from the same draws, and the orientation.
+
+using Draws = std::array<float, 8>;
+constexpr double kPi = 3.14159265358979323846;
+
+ParticleEmitterComponent shapedEmitter(EmitterShape shape, glm::vec3 size, bool shell = false) {
+    ParticleEmitterComponent emitter;
+    emitter.seed = 7;  // its key reads neither the run seed nor an entity: one fountain wherever this runs
+    emitter.shape = shape;
+    emitter.shapeSize = size;
+    emitter.shapeShell = shell;
+    return emitter;
+}
+
+uint64_t keyOf(const ParticleEmitterComponent& emitter) { return ParticleSystem::DrawKey(emitter, 0, 0); }
+
+ParticleSystem::Spawn spawnOf(const ParticleEmitterComponent& emitter, uint64_t k,
+                              const ParticleSystem::Placement& placement = ParticleSystem::Placement{}) {
+    return ParticleSystem::SpawnParticle(emitter, placement, keyOf(emitter), k);
+}
+
+double lengthOf(const glm::vec3& v) { return std::sqrt(double(v.x) * v.x + double(v.y) * v.y + double(v.z) * v.z); }
+
+bool near(const glm::vec3& a, const glm::dvec3& b, double tolerance) {
+    return std::fabs(a.x - b.x) <= tolerance && std::fabs(a.y - b.y) <= tolerance && std::fabs(a.z - b.z) <= tolerance;
+}
+
+// What a shape makes of its draws, in double precision with libm: a second implementation, not a copy of the first.
+struct Local {
+    glm::dvec3 position{0.0};
+    glm::dvec3 outward{0.0};
+    bool hasOutward{false};
+};
+
+Local oracleShape(EmitterShape shape, glm::dvec3 size, bool shell, double coneDegrees, const Draws& d) {
+    Local out;
+    const double u0 = d[0], u1 = d[1], u2 = d[2];
+    switch (shape) {
+    case EmitterShape::Point:
+        break;
+    case EmitterShape::Sphere:
+    case EmitterShape::Hemisphere: {
+        const double c = shape == EmitterShape::Sphere ? 2.0 * u0 - 1.0 : u0;
+        const double phi = 2.0 * kPi * u1;
+        const double s = std::sqrt(1.0 - c * c);
+        const glm::dvec3 unit(s * std::cos(phi), c, s * std::sin(phi));
+        const double radius = shell ? size.x : size.x * std::cbrt(u2);
+        out.position = unit * radius;
+        out.outward = unit;
+        out.hasOutward = true;
+        break;
+    }
+    case EmitterShape::Cone: {
+        const double rho = shell ? 1.0 : std::sqrt(u0);
+        const double phi = 2.0 * kPi * u1;
+        out.position = glm::dvec3(size.x * rho * std::cos(phi), 0.0, size.x * rho * std::sin(phi));
+        const double tilt = coneDegrees * kPi / 180.0 * rho;
+        out.outward = glm::dvec3(std::sin(tilt) * std::cos(phi), std::cos(tilt), std::sin(tilt) * std::sin(phi));
+        out.hasOutward = true;
+        break;
+    }
+    case EmitterShape::Box: {
+        if (!shell) {
+            out.position = glm::dvec3((2 * u0 - 1) * size.x, (2 * u1 - 1) * size.y, (2 * u2 - 1) * size.z);
+        } else {
+            const double ax = size.y * size.z, ay = size.x * size.z, az = size.x * size.y;
+            const double total = ax + ay + az;
+            const double t = u2 * total;
+            int axis = t < ax ? 0 : (t < ax + ay ? 1 : 2);
+            if (axis == 2 && !(az > 0)) axis = ay > 0 ? 1 : 0;
+            const double start = axis == 0 ? 0.0 : (axis == 1 ? ax : ax + ay);
+            const double length = axis == 0 ? ax : (axis == 1 ? ay : az);
+            const double f = length > 0 ? std::min(1.0, std::max(0.0, (t - start) / length)) : 0.5;
+            const double sign = f < 0.5 ? -1.0 : 1.0;
+            const double a = 2 * u0 - 1, b = 2 * u1 - 1;
+            if (axis == 0) out.position = glm::dvec3(sign * size.x, a * size.y, b * size.z);
+            else if (axis == 1) out.position = glm::dvec3(a * size.x, sign * size.y, b * size.z);
+            else out.position = glm::dvec3(a * size.x, b * size.y, sign * size.z);
+        }
+        const double length = std::sqrt(glm::dot(out.position, out.position));
+        if (length * length > 1e-24) { out.outward = out.position / length; out.hasOutward = true; }
+        break;
+    }
+    case EmitterShape::Circle: {
+        const double rho = shell ? 1.0 : std::sqrt(u0);
+        const double phi = 2.0 * kPi * u1;
+        out.position = glm::dvec3(size.x * rho * std::cos(phi), size.x * rho * std::sin(phi), 0.0);
+        out.outward = glm::dvec3(std::cos(phi), std::sin(phi), 0.0);
+        out.hasOutward = true;
+        break;
+    }
+    case EmitterShape::Rectangle: {
+        if (!shell) {
+            out.position = glm::dvec3((2 * u0 - 1) * size.x, (2 * u1 - 1) * size.y, 0.0);
+        } else {
+            const double t = u2 * (size.x + size.y);
+            if (t < size.x) {
+                const double f = size.x > 0 ? t / size.x : 0.5;
+                out.position = glm::dvec3((2 * u0 - 1) * size.x, (f < 0.5 ? -1.0 : 1.0) * size.y, 0.0);
+            } else {
+                const double f = size.y > 0 ? std::min(1.0, (t - size.x) / size.y) : 0.5;
+                out.position = glm::dvec3((f < 0.5 ? -1.0 : 1.0) * size.x, (2 * u1 - 1) * size.y, 0.0);
+            }
+        }
+        const double length = std::sqrt(glm::dot(out.position, out.position));
+        if (length * length > 1e-24) { out.outward = out.position / length; out.hasOutward = true; }
+        break;
+    }
+    case EmitterShape::Edge:
+        out.position = glm::dvec3((2 * u0 - 1) * size.x, 0.0, 0.0);
+        if (out.position.x != 0.0) { out.outward = glm::dvec3(out.position.x > 0 ? 1.0 : -1.0, 0.0, 0.0); out.hasOutward = true; }
+        break;
+    }
+    return out;
+}
+
+constexpr EmitterShape kAllShapes[] = {EmitterShape::Point, EmitterShape::Sphere, EmitterShape::Hemisphere, EmitterShape::Cone,
+                                       EmitterShape::Box,   EmitterShape::Circle, EmitterShape::Rectangle,  EmitterShape::Edge};
+
+static void testEveryShapeMakesWhatItsDrawsSay() {
+    // The same draws, run through the oracle: every shape, in the volume and on the shell, for fifty spawns each.
+    const glm::vec3 size(1.5f, 0.75f, 2.25f);
+    int compared = 0;
+    for (const EmitterShape shape : kAllShapes) {
+        for (int shell = 0; shell < 2; ++shell) {
+            ParticleEmitterComponent emitter = shapedEmitter(shape, size, shell != 0);
+            emitter.coneAngle = 35.0f;
+            emitter.direction = EmitterDirection::Outward;
+            emitter.speedMin = 1.25f;
+            emitter.speedMax = 3.5f;
+            const uint64_t key = keyOf(emitter);
+            bool positionsAgree = true, directionsAgree = true, speedsAgree = true;
+            for (uint64_t k = 0; k < 50; ++k) {
+                const Draws d = ParticleSystem::ShapeDraws(key, k);
+                const Local local = oracleShape(shape, size, shell != 0, 35.0, d);
+                const ParticleSystem::Spawn spawn = spawnOf(emitter, k);
+                positionsAgree = positionsAgree && near(spawn.position, local.position, 2e-5);
+
+                // Outward: the shape's outward, or a direction drawn from draws 3 and 4 where the shape has none here.
+                glm::dvec3 expected = local.outward;
+                if (!local.hasOutward) {
+                    const double c = 2.0 * d[3] - 1.0, phi = 2.0 * kPi * d[4], s = std::sqrt(1.0 - c * c);
+                    expected = glm::dvec3(s * std::cos(phi), c, s * std::sin(phi));
+                }
+                const double speed = 1.25 + double(d[6]) * (3.5 - 1.25);
+                const double length = lengthOf(spawn.velocity);
+                speedsAgree = speedsAgree && std::fabs(length - speed) <= 2e-5 * std::max(1.0, speed);
+                directionsAgree = directionsAgree && near(spawn.velocity / float(length), expected, 2e-5);
+                ++compared;
+            }
+            const std::string name = "shape " + std::to_string(static_cast<int>(shape)) + (shell != 0 ? " shell" : " volume");
+            CHECK_MSG(positionsAgree, name + ": positions are the oracle's");
+            CHECK_MSG(directionsAgree, name + ": the outward direction is the oracle's");
+            CHECK_MSG(speedsAgree, name + ": the speed is speedMin + draw 6 of the range");
+        }
+    }
+    CHECK_EQ(compared, 8 * 2 * 50);
+}
+
+static void testEveryShapesSamplesAreInsideItsVolume() {
+    constexpr int kN = 4000;
+    constexpr float kTolerance = 1.00002f;
+
+    {   // Sphere: inside, reaches the surface, and uniform in volume (the mean of (r/R)^3 is one half).
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Sphere, glm::vec3(2.0f, 0.0f, 0.0f));
+        double maxRadius = 0.0, meanCube = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const double r = lengthOf(spawnOf(emitter, k).position);
+            maxRadius = std::max(maxRadius, r);
+            meanCube += std::pow(r / 2.0, 3.0) / kN;
+        }
+        CHECK_MSG(maxRadius <= 2.0 * kTolerance && maxRadius > 1.9, "a sphere's samples fill it to the radius and no further");
+        CHECK_MSG(std::fabs(meanCube - 0.5) < 0.03, "a sphere is filled uniformly by volume");
+    }
+    {   // Hemisphere: the +Y half only, and the mean height of a half ball is 3/8 of the radius.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Hemisphere, glm::vec3(2.0f, 0.0f, 0.0f));
+        double maxRadius = 0.0, minY = 1e9, meanY = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            maxRadius = std::max(maxRadius, lengthOf(p));
+            minY = std::min<double>(minY, p.y);
+            meanY += double(p.y) / kN;
+        }
+        CHECK_MSG(maxRadius <= 2.0 * kTolerance && minY >= 0.0, "a hemisphere is the +Y half of its ball");
+        CHECK_MSG(std::fabs(meanY - 0.75) < 0.05, "a hemisphere is filled uniformly by volume (mean height 3/8 of the radius)");
+    }
+    {   // Cone: a disc in XZ at the base.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Cone, glm::vec3(1.5f, 0.0f, 0.0f));
+        double maxRadius = 0.0, meanSquare = 0.0;
+        bool flat = true;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            flat = flat && p.y == 0.0f;
+            const double r = std::sqrt(double(p.x) * p.x + double(p.z) * p.z);
+            maxRadius = std::max(maxRadius, r);
+            meanSquare += (r / 1.5) * (r / 1.5) / kN;
+        }
+        CHECK_MSG(flat && maxRadius <= 1.5 * kTolerance && maxRadius > 1.4, "a cone's base is a disc in the XZ plane");
+        CHECK_MSG(std::fabs(meanSquare - 0.5) < 0.03, "a disc is filled uniformly by area");
+    }
+    {   // Box: half-extents, uniform per axis.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Box, glm::vec3(0.5f, 1.0f, 2.0f));
+        bool inside = true;
+        double meanX = 0.0, meanY = 0.0, meanZ = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            inside = inside && std::fabs(p.x) <= 0.5f && std::fabs(p.y) <= 1.0f && std::fabs(p.z) <= 2.0f;
+            meanX += std::fabs(p.x) / 0.5 / kN; meanY += std::fabs(p.y) / 1.0 / kN; meanZ += std::fabs(p.z) / 2.0 / kN;
+        }
+        CHECK_MSG(inside, "a box's samples stay inside its half-extents");
+        CHECK_MSG(std::fabs(meanX - 0.5) < 0.03 && std::fabs(meanY - 0.5) < 0.03 && std::fabs(meanZ - 0.5) < 0.03,
+                  "a box is filled uniformly on each axis");
+    }
+    {   // Circle: a disc in XY.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Circle, glm::vec3(1.5f, 0.0f, 0.0f));
+        double maxRadius = 0.0, meanSquare = 0.0;
+        bool flat = true;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            flat = flat && p.z == 0.0f;
+            const double r = std::sqrt(double(p.x) * p.x + double(p.y) * p.y);
+            maxRadius = std::max(maxRadius, r);
+            meanSquare += (r / 1.5) * (r / 1.5) / kN;
+        }
+        CHECK_MSG(flat && maxRadius <= 1.5 * kTolerance && maxRadius > 1.4, "a circle is a disc in the XY plane");
+        CHECK_MSG(std::fabs(meanSquare - 0.5) < 0.03, "a circle is filled uniformly by area");
+    }
+    {   // Rectangle: half-extents x and y in XY.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Rectangle, glm::vec3(1.0f, 2.0f, 9.0f));
+        bool inside = true;
+        double meanX = 0.0, meanY = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            inside = inside && p.z == 0.0f && std::fabs(p.x) <= 1.0f && std::fabs(p.y) <= 2.0f;
+            meanX += std::fabs(p.x) / 1.0 / kN; meanY += std::fabs(p.y) / 2.0 / kN;
+        }
+        CHECK_MSG(inside, "a rectangle lies in the XY plane inside its half-extents, and ignores shapeSize.z");
+        CHECK_MSG(std::fabs(meanX - 0.5) < 0.03 && std::fabs(meanY - 0.5) < 0.03, "a rectangle is filled uniformly");
+    }
+    {   // Edge: along X.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Edge, glm::vec3(3.0f, 5.0f, 7.0f));
+        bool onTheLine = true, sawNegative = false, sawPositive = false;
+        double meanAbs = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            onTheLine = onTheLine && p.y == 0.0f && p.z == 0.0f && std::fabs(p.x) <= 3.0f;
+            sawNegative = sawNegative || p.x < 0.0f;
+            sawPositive = sawPositive || p.x > 0.0f;
+            meanAbs += std::fabs(p.x) / 3.0 / kN;
+        }
+        CHECK_MSG(onTheLine && sawNegative && sawPositive, "an edge is a line along X through the emitter, both ways");
+        CHECK_MSG(std::fabs(meanAbs - 0.5) < 0.03, "an edge is filled uniformly");
+    }
+    {   // Point: the placement's origin, to the bit, whatever the size says.
+        ParticleSystem::Placement placement;
+        placement.origin = glm::vec3(1.0f, 2.0f, 3.0f);
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Point, glm::vec3(9.0f));
+        bool atOrigin = true;
+        for (uint64_t k = 0; k < 100; ++k) atOrigin = atOrigin && sameBits(spawnOf(emitter, k, placement).position, placement.origin);
+        CHECK_MSG(atOrigin, "a point shape is the emitter's position to the bit");
+    }
+    {   // A negative size is the same shape (a half-extent is a length), and a size that is not a number is nothing.
+        const ParticleEmitterComponent positive = shapedEmitter(EmitterShape::Box, glm::vec3(1.0f, 2.0f, 3.0f));
+        const ParticleEmitterComponent negative = shapedEmitter(EmitterShape::Box, glm::vec3(-1.0f, -2.0f, -3.0f));
+        ParticleEmitterComponent broken = shapedEmitter(EmitterShape::Box, glm::vec3(std::nanf(""), 2.0f, INFINITY));
+        bool same = true, finite = true;
+        for (uint64_t k = 0; k < 50; ++k) {
+            same = same && sameBits(spawnOf(positive, k).position, spawnOf(negative, k).position);
+            const glm::vec3 p = spawnOf(broken, k).position;
+            finite = finite && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && p.x == 0.0f && p.z == 0.0f;
+        }
+        CHECK_MSG(same, "a negative half-extent is its length");
+        CHECK_MSG(finite, "a size that is not a number is zero, never a NaN in a particle");
+    }
+}
+
+static void testTheShellIsTheBoundary() {
+    constexpr int kN = 3000;
+    const auto onShell = [](EmitterShape shape, glm::vec3 size, auto&& distanceFromBoundary) {
+        const ParticleEmitterComponent emitter = shapedEmitter(shape, size, true);
+        double worst = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) worst = std::max(worst, std::fabs(double(distanceFromBoundary(spawnOf(emitter, k).position))));
+        return worst;
+    };
+    CHECK_MSG(onShell(EmitterShape::Sphere, glm::vec3(2.0f, 0, 0), [](glm::vec3 p) { return lengthOf(p) - 2.0; }) < 1e-4,
+              "a sphere's shell is its surface");
+    CHECK_MSG(onShell(EmitterShape::Hemisphere, glm::vec3(2.0f, 0, 0), [](glm::vec3 p) { return lengthOf(p) - 2.0; }) < 1e-4,
+              "a hemisphere's shell is its curved surface");
+    CHECK_MSG(onShell(EmitterShape::Cone, glm::vec3(1.5f, 0, 0),
+                      [](glm::vec3 p) { return std::sqrt(double(p.x) * p.x + double(p.z) * p.z) - 1.5; }) < 1e-4,
+              "a cone's shell is its rim");
+    CHECK_MSG(onShell(EmitterShape::Circle, glm::vec3(1.5f, 0, 0),
+                      [](glm::vec3 p) { return std::sqrt(double(p.x) * p.x + double(p.y) * p.y) - 1.5; }) < 1e-4,
+              "a circle's shell is its circumference");
+
+    {   // Box: every sample on a face, inside the box, and the faces visited in proportion to their area and both signs.
+        const glm::vec3 half(1.0f, 2.0f, 3.0f);
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Box, half, true);
+        int count[3][2] = {};
+        bool onAFace = true;
+        for (uint64_t k = 0; k < 6000; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            const bool xFace = std::fabs(std::fabs(p.x) - half.x) < 1e-5f;
+            const bool yFace = std::fabs(std::fabs(p.y) - half.y) < 1e-5f;
+            const bool zFace = std::fabs(std::fabs(p.z) - half.z) < 1e-5f;
+            onAFace = onAFace && (xFace || yFace || zFace) && std::fabs(p.x) <= half.x * 1.00001f &&
+                      std::fabs(p.y) <= half.y * 1.00001f && std::fabs(p.z) <= half.z * 1.00001f;
+            if (xFace) ++count[0][p.x > 0.0f ? 1 : 0];
+            else if (yFace) ++count[1][p.y > 0.0f ? 1 : 0];
+            else if (zFace) ++count[2][p.z > 0.0f ? 1 : 0];
+        }
+        CHECK_MSG(onAFace, "a box's shell is on its faces");
+        // Areas: x faces 4*2*3 = 24 of 88... as fractions of the six faces, 6 : 3 : 2 over 11, each split between its two signs.
+        const double total = 6000.0;
+        CHECK_MSG(std::fabs((count[0][0] + count[0][1]) / total - 6.0 / 11.0) < 0.03, "the x faces are visited by their share of the area");
+        CHECK_MSG(std::fabs((count[1][0] + count[1][1]) / total - 3.0 / 11.0) < 0.03, "the y faces are visited by their share of the area");
+        CHECK_MSG(std::fabs((count[2][0] + count[2][1]) / total - 2.0 / 11.0) < 0.03, "the z faces are visited by their share of the area");
+        CHECK_MSG(std::fabs(count[0][0] - count[0][1]) < 0.1 * (count[0][0] + count[0][1]) &&
+                      std::fabs(count[1][0] - count[1][1]) < 0.15 * (count[1][0] + count[1][1]) &&
+                      std::fabs(count[2][0] - count[2][1]) < 0.2 * (count[2][0] + count[2][1]),
+                  "each face pair is visited about equally on its two sides");
+    }
+    {   // Rectangle: the perimeter, in proportion to the edge lengths.
+        const ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Rectangle, glm::vec3(1.0f, 3.0f, 0.0f), true);
+        int horizontal = 0;
+        bool onEdge = true;
+        for (uint64_t k = 0; k < 4000; ++k) {
+            const glm::vec3 p = spawnOf(emitter, k).position;
+            const bool top = std::fabs(std::fabs(p.y) - 3.0f) < 1e-5f, side = std::fabs(std::fabs(p.x) - 1.0f) < 1e-5f;
+            onEdge = onEdge && (top || side) && p.z == 0.0f && std::fabs(p.x) <= 1.00001f && std::fabs(p.y) <= 3.00001f;
+            if (top && !side) ++horizontal;
+        }
+        CHECK_MSG(onEdge, "a rectangle's shell is its perimeter");
+        CHECK_MSG(std::fabs(horizontal / 4000.0 - 0.25) < 0.04, "the long edges take their share of the perimeter (1 : 3)");
+    }
+    {   // An edge and a point have no interior to leave out: the shell flag changes nothing, to the bit.
+        const ParticleEmitterComponent edgeShell = shapedEmitter(EmitterShape::Edge, glm::vec3(3.0f, 0, 0), true);
+        const ParticleEmitterComponent edgeVolume = shapedEmitter(EmitterShape::Edge, glm::vec3(3.0f, 0, 0), false);
+        const ParticleEmitterComponent pointShell = shapedEmitter(EmitterShape::Point, glm::vec3(3.0f), true);
+        bool same = true;
+        for (uint64_t k = 0; k < 50; ++k) {
+            same = same && sameBits(spawnOf(edgeShell, k).position, spawnOf(edgeVolume, k).position) &&
+                   sameBits(spawnOf(pointShell, k).position, glm::vec3(0.0f));
+        }
+        CHECK_MSG(same, "the shell flag does not change an edge or a point");
+    }
+    {   // A box with no thickness has faces of no area but still a shell (a line or a plane): never a NaN.
+        const ParticleEmitterComponent flat = shapedEmitter(EmitterShape::Box, glm::vec3(2.0f, 1.0f, 0.0f), true);
+        const ParticleEmitterComponent line = shapedEmitter(EmitterShape::Box, glm::vec3(2.0f, 0.0f, 0.0f), true);
+        const ParticleEmitterComponent nothing = shapedEmitter(EmitterShape::Box, glm::vec3(0.0f), true);
+        bool finite = true;
+        for (uint64_t k = 0; k < 200; ++k) {
+            for (const ParticleEmitterComponent* e : {&flat, &line, &nothing}) {
+                const glm::vec3 p = spawnOf(*e, k).position;
+                finite = finite && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+            }
+            finite = finite && spawnOf(flat, k).position.z == 0.0f && spawnOf(line, k).position.y == 0.0f &&
+                     sameBits(spawnOf(nothing, k).position, glm::vec3(0.0f));
+        }
+        CHECK_MSG(finite, "a flat or empty box's shell is finite and where it must be");
+    }
+}
+
+static void testDirections() {
+    constexpr int kN = 4000;
+    {   // Outward from a sphere's surface: away from the centre, at a speed in range.
+        ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Sphere, glm::vec3(2.0f, 0, 0), true);
+        emitter.direction = EmitterDirection::Outward;
+        emitter.speedMin = 1.5f;
+        emitter.speedMax = 1.5f;
+        bool away = true, speed = true;
+        for (uint64_t k = 0; k < 500; ++k) {
+            const ParticleSystem::Spawn spawn = spawnOf(emitter, k);
+            speed = speed && std::fabs(lengthOf(spawn.velocity) - 1.5) < 1e-5;
+            away = away && near(spawn.velocity / 1.5f, glm::dvec3(spawn.position) / 2.0, 1e-4);
+        }
+        CHECK_MSG(speed, "a speed range of one number is that number");
+        CHECK_MSG(away, "outward from a sphere's surface is along the radius, away from the centre");
+    }
+    {   // A point has no outward: a direction is drawn, uniform on the sphere, at a speed in [min, max).
+        ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Point, glm::vec3(0.0f));
+        emitter.direction = EmitterDirection::Outward;
+        emitter.speedMin = 1.0f;
+        emitter.speedMax = 3.0f;
+        glm::dvec3 mean(0.0);
+        double meanSpeed = 0.0, minSpeed = 1e9, maxSpeed = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 v = spawnOf(emitter, k).velocity;
+            const double speed = lengthOf(v);
+            mean += glm::dvec3(v) / speed / double(kN);
+            meanSpeed += speed / kN;
+            minSpeed = std::min(minSpeed, speed);
+            maxSpeed = std::max(maxSpeed, speed);
+        }
+        CHECK_MSG(lengthOf(glm::vec3(mean)) < 0.05, "a point's outward directions average to nothing: they point everywhere");
+        CHECK_MSG(minSpeed >= 1.0 - 1e-5 && maxSpeed < 3.0 + 1e-5 && std::fabs(meanSpeed - 2.0) < 0.05,
+                  "speeds are spread over [speedMin, speedMax)");
+    }
+    {   // The cone: from the base, a particle leaves along the wall's direction scaled by where on the base it started.
+        ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Cone, glm::vec3(1.0f, 0, 0), true);
+        emitter.direction = EmitterDirection::Outward;
+        emitter.coneAngle = 40.0f;
+        emitter.speedMin = emitter.speedMax = 2.0f;
+        bool atTheWall = true;
+        for (uint64_t k = 0; k < 200; ++k) {
+            const glm::vec3 v = spawnOf(emitter, k).velocity;
+            const double angle = std::acos(std::min(1.0, std::max(-1.0, double(v.y) / 2.0))) * 180.0 / kPi;
+            atTheWall = atTheWall && std::fabs(angle - 40.0) < 0.01;
+        }
+        CHECK_MSG(atTheWall, "from a cone's rim a particle leaves at the cone's angle from its axis");
+    }
+    {   // Axis: the normalised axis, whatever its length, at a speed in range; a zero axis is up.
+        ParticleEmitterComponent emitter;
+        emitter.seed = 7;
+        emitter.direction = EmitterDirection::Axis;
+        emitter.directionAxis = glm::vec3(0.0f, 0.0f, 5.0f);
+        emitter.speedMin = 1.0f;
+        emitter.speedMax = 2.0f;
+        bool along = true, inRange = true;
+        double mean = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 v = spawnOf(emitter, k).velocity;
+            along = along && v.x == 0.0f && v.y == 0.0f;
+            inRange = inRange && v.z >= 1.0f && v.z < 2.0f;
+            mean += double(v.z) / kN;
+        }
+        CHECK_MSG(along && inRange, "an axis of any length is the direction, and the speed is in [speedMin, speedMax)");
+        CHECK_MSG(std::fabs(mean - 1.5) < 0.03, "speeds are uniform over the range");
+        emitter.directionAxis = glm::vec3(0.0f);
+        CHECK_MSG(spawnOf(emitter, 0).velocity.x == 0.0f && spawnOf(emitter, 0).velocity.z == 0.0f && spawnOf(emitter, 0).velocity.y >= 1.0f,
+                  "a zero axis is +Y");
+        emitter.directionAxis = glm::vec3(std::nanf(""), 0.0f, 0.0f);
+        const glm::vec3 broken = spawnOf(emitter, 0).velocity;
+        CHECK_MSG(std::isfinite(broken.x) && std::isfinite(broken.y) && std::isfinite(broken.z) && broken.y >= 1.0f,
+                  "an axis that is not a number is +Y, never a NaN velocity");
+    }
+    {   // Spread: inside the cap about the axis, uniform in solid angle (the mean cosine is (1 + cos a) / 2).
+        ParticleEmitterComponent emitter;
+        emitter.seed = 7;
+        emitter.direction = EmitterDirection::Spread;
+        emitter.directionAxis = glm::vec3(1.0f, 1.0f, 0.0f);
+        emitter.coneAngle = 30.0f;
+        emitter.speedMin = emitter.speedMax = 2.0f;
+        const glm::dvec3 axis = glm::dvec3(1.0, 1.0, 0.0) / std::sqrt(2.0);
+        double minCosine = 1.0, meanCosine = 0.0;
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 v = spawnOf(emitter, k).velocity;
+            const double cosine = glm::dot(glm::dvec3(v) / lengthOf(v), axis);
+            minCosine = std::min(minCosine, cosine);
+            meanCosine += cosine / kN;
+        }
+        const double capCosine = std::cos(30.0 * kPi / 180.0);
+        CHECK_MSG(minCosine >= capCosine - 1e-5, "a spread stays inside its cap");
+        CHECK_MSG(minCosine < capCosine + 0.01, "a spread reaches the edge of its cap");
+        CHECK_MSG(std::fabs(meanCosine - (1.0 + capCosine) / 2.0) < 0.01, "a spread is uniform over the cap");
+
+        emitter.coneAngle = 0.0f;
+        bool exact = true;
+        for (uint64_t k = 0; k < 100; ++k) {
+            exact = exact && near(spawnOf(emitter, k).velocity / 2.0f, axis, 1e-6);
+        }
+        CHECK_MSG(exact, "a spread of no angle is the axis");
+
+        emitter.coneAngle = 180.0f;
+        glm::dvec3 mean(0.0);
+        for (uint64_t k = 0; k < kN; ++k) {
+            const glm::vec3 v = spawnOf(emitter, k).velocity;
+            mean += glm::dvec3(v) / lengthOf(v) / double(kN);
+        }
+        CHECK_MSG(lengthOf(glm::vec3(mean)) < 0.05, "a spread of 180 degrees is every direction");
+    }
+}
+
+// The emitter's frame: a shape's offsets and every non-Legacy velocity are turned by the world orientation, and the Legacy velocity never.
+static void testTheEmittersOrientationTurnsItsShapeAndDirection() {
+    // Rotated a quarter turn about Z: X -> Y, Y -> -X.
+    ParticleSystem::Placement turned;
+    turned.origin = glm::vec3(10.0f, 0.0f, 0.0f);
+    turned.orientation = glm::mat3(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+
+    ParticleEmitterComponent edge = shapedEmitter(EmitterShape::Edge, glm::vec3(2.0f, 0, 0));
+    edge.direction = EmitterDirection::Axis;
+    edge.directionAxis = glm::vec3(1.0f, 0.0f, 0.0f);
+    edge.speedMin = edge.speedMax = 3.0f;
+    bool alongY = true, thrownUp = true;
+    for (uint64_t k = 0; k < 100; ++k) {
+        const ParticleSystem::Spawn spawn = spawnOf(edge, k, turned);
+        alongY = alongY && spawn.position.x == 10.0f && std::fabs(spawn.position.y) <= 2.0f && spawn.position.z == 0.0f;
+        thrownUp = thrownUp && spawn.velocity.x == 0.0f && spawn.velocity.y == 3.0f && spawn.velocity.z == 0.0f;
+    }
+    CHECK_MSG(alongY, "an edge along the emitter's X lies along world Y when the emitter is turned a quarter about Z");
+    CHECK_MSG(thrownUp, "an axis of the emitter's X is thrown along world Y");
+
+    // A Spread about the emitter's +Y, turned, is a Spread about the world's -X.
+    ParticleEmitterComponent spread;
+    spread.seed = 7;
+    spread.direction = EmitterDirection::Spread;
+    spread.coneAngle = 10.0f;
+    spread.speedMin = spread.speedMax = 1.0f;
+    double lowest = 1.0;
+    for (uint64_t k = 0; k < 200; ++k) lowest = std::min<double>(lowest, -spawnOf(spread, k, turned).velocity.x);
+    CHECK_MSG(lowest >= std::cos(10.0 * kPi / 180.0) - 1e-5, "a spread turns with the emitter");
+
+    // LEGACY NEVER TURNS: the same velocity bits turned or not (and the same particle, whatever the shape).
+    ParticleEmitterComponent legacy;
+    legacy.velocityRange = glm::vec3(1.7f, 3.3f, 0.9f);
+    ParticleSystem::Placement upright;
+    upright.origin = turned.origin;
+    bool unturned = true;
+    for (uint64_t k = 0; k < 50; ++k) unturned = unturned && sameBits(spawnOf(legacy, k, turned).velocity, spawnOf(legacy, k, upright).velocity);
+    CHECK_MSG(unturned, "the Legacy velocity is in world axes whatever the emitter's orientation");
+
+    // Through Update: a TransformComponent turned a quarter about Z, scaled by five (which is not applied).
+    entt::registry registry;
+    const entt::entity entity = addEmitter(registry, 64.0f);
+    auto& transform = registry.get<TransformComponent>(entity);
+    transform.position = glm::vec3(10.0f, 0.0f, 0.0f);
+    transform.rotation = glm::vec3(0.0f, 0.0f, static_cast<float>(kPi / 2.0));
+    transform.scale = glm::vec3(5.0f);
+    auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+    emitter = edge;
+    emitter.maxParticles = 256;
+    emitter.emitRate = 64.0f;
+    emitter.particleLifetime = 1000.0f;
+    const float dt = 1.0f / 64.0f;
+    ParticleSystem::Update(registry, dt);
+    bool pass = true;
+    size_t seen = 0;
+    for (const Particle& particle : emitter.particles) {
+        if (!particle.active) continue;
+        ++seen;
+        // Born on the line x = 10 along Y (to the turn's own rounding), within the half-length, not five times it; thrown along +Y.
+        pass = pass && std::fabs(particle.position.x - 10.0f) < 1e-4f && std::fabs(particle.position.y) <= 2.0f + 3.0f * dt &&
+               std::fabs(particle.velocity.x) < 1e-4f && std::fabs(particle.velocity.z) < 1e-4f &&
+               std::fabs(particle.velocity.y - (3.0f - 1.5f * dt)) < 1e-4f;
+    }
+    CHECK_MSG(seen == 1 && pass, "through Update: an emitter turned and scaled places its shape by the turn alone");
+
+    // A scale of zero has no direction in its columns: the orientation falls back to the world's axes, finite.
+    entt::registry degenerate;
+    const entt::entity flat = addEmitter(degenerate, 64.0f);
+    degenerate.get<TransformComponent>(flat).scale = glm::vec3(0.0f);
+    degenerate.get<ParticleEmitterComponent>(flat) = edge;
+    degenerate.get<ParticleEmitterComponent>(flat).emitRate = 64.0f;
+    degenerate.get<ParticleEmitterComponent>(flat).maxParticles = 8;
+    ParticleSystem::Update(degenerate, dt);
+    bool finite = false;
+    for (const Particle& particle : degenerate.get<ParticleEmitterComponent>(flat).particles) {
+        if (!particle.active) continue;
+        finite = std::isfinite(particle.position.x) && std::isfinite(particle.velocity.x) && std::fabs(particle.velocity.x - 3.0f) < 1e-5f;
+    }
+    CHECK_MSG(finite, "a scale of zero does not make a NaN of the orientation");
+
+    // And through a parent: the child's frame is the chain's.
+    entt::registry parented;
+    const entt::entity parent = parented.create();
+    auto& parentTransform = parented.emplace<TransformComponent>(parent);
+    parentTransform.position = glm::vec3(10.0f, 0.0f, 0.0f);
+    parentTransform.rotation = glm::vec3(0.0f, 0.0f, static_cast<float>(kPi / 2.0));
+    const entt::entity child = addEmitter(parented, 64.0f);
+    parented.emplace<HierarchyComponent>(child, parent);
+    parented.get<ParticleEmitterComponent>(child) = edge;
+    parented.get<ParticleEmitterComponent>(child).emitRate = 64.0f;
+    parented.get<ParticleEmitterComponent>(child).maxParticles = 8;
+    ParticleSystem::Update(parented, dt);
+    bool inChain = false;
+    for (const Particle& particle : parented.get<ParticleEmitterComponent>(child).particles) {
+        if (!particle.active) continue;
+        inChain = std::fabs(particle.position.x - 10.0f) < 1e-4f && std::fabs(particle.velocity.y - (3.0f - 1.5f * dt)) < 1e-4f;
+    }
+    CHECK_MSG(inChain, "a parented emitter's shape and direction are turned by the whole chain");
+}
+
+static void testASpawnIsAPureFunctionOfItsInputs() {
+    ParticleEmitterComponent emitter = shapedEmitter(EmitterShape::Sphere, glm::vec3(2.0f, 0, 0));
+    emitter.direction = EmitterDirection::Spread;
+    emitter.coneAngle = 50.0f;
+    // k = 5 first, then 0..5, then 5 again: the same bits each time (nothing is carried between spawns).
+    const ParticleSystem::Spawn first = spawnOf(emitter, 5);
+    for (uint64_t k = 0; k <= 5; ++k) (void)spawnOf(emitter, k);
+    const ParticleSystem::Spawn again = spawnOf(emitter, 5);
+    CHECK_MSG(sameBits(first.position, again.position) && sameBits(first.velocity, again.velocity), "a spawn is a function of its inputs");
+
+    // Distinct spawns are distinct, and a different seed is a different particle.
+    CHECK_MSG(!sameBits(spawnOf(emitter, 0).position, spawnOf(emitter, 1).position), "the k-th and the (k+1)-th spawn differ");
+    ParticleEmitterComponent other = emitter;
+    other.seed = 8;
+    CHECK_MSG(!sameBits(spawnOf(emitter, 3).position, spawnOf(other, 3).position), "another seed is another particle");
+
+    // A default emitter's spawn is exactly what the system always did: the placement's origin, to the bit, and InitialVelocity's three draws.
+    ParticleEmitterComponent legacy;
+    legacy.velocityRange = glm::vec3(1.7f, 3.3f, 0.9f);
+    ParticleSystem::Placement placement;
+    placement.origin = glm::vec3(1.5f, -2.25f, 0.75f);
+    const uint64_t salt = RandomService::kIndexSaltFlag | 4u;
+    const uint64_t key = ParticleSystem::DrawKey(legacy, 3, salt);
+    bool same = true;
+    for (uint64_t k = 0; k < 20; ++k) {
+        const ParticleSystem::Spawn spawn = ParticleSystem::SpawnParticle(legacy, placement, key, k);
+        same = same && sameBits(spawn.position, placement.origin) && sameBits(spawn.velocity, ParticleSystem::InitialVelocity(legacy, 3, salt, k));
+    }
+    CHECK_MSG(same, "a default emitter's spawn is its origin and InitialVelocity, to the bit");
+
+    // The Legacy velocity of a shaped emitter is the Legacy velocity (the shape moves where it starts, not how it is thrown).
+    ParticleEmitterComponent shapedLegacy = legacy;
+    shapedLegacy.shape = EmitterShape::Box;
+    bool thrownAlike = true, startedApart = false;
+    for (uint64_t k = 0; k < 20; ++k) {
+        const ParticleSystem::Spawn spawn = ParticleSystem::SpawnParticle(shapedLegacy, placement, key, k);
+        thrownAlike = thrownAlike && sameBits(spawn.velocity, ParticleSystem::InitialVelocity(legacy, 3, salt, k));
+        startedApart = startedApart || !sameBits(spawn.position, placement.origin);
+    }
+    CHECK_MSG(thrownAlike && startedApart, "a shape with the Legacy direction changes where a particle starts and not how it is thrown");
+}
+
+// The accumulator's guards: finite arithmetic is unchanged (test_particles pins it) and what was undefined is now nothing.
+static void testTheAccumulatorSurvivesWhatWasUndefined() {
+    const float dt = 1.0f / 60.0f;
+    {   // A time that is not a time.
+        entt::registry registry;
+        const entt::entity entity = addEmitter(registry, 600.0f);
+        ParticleSystem::Update(registry, std::nanf(""));
+        ParticleSystem::Update(registry, -1.0f);
+        ParticleSystem::Update(registry, 0.0f);
+        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+        CHECK_MSG(emitter.spawnCount == 0 && bitsOf(emitter.emitAccumulator) == bitsOf(0.0f), "a delta that is not positive does nothing");
+    }
+    {   // A rate that is not a number, an infinite delta: no spawn and an accumulator that is a number.
+        entt::registry registry;
+        const entt::entity entity = addEmitter(registry, std::nanf(""));
+        ParticleSystem::Update(registry, dt);
+        auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+        CHECK_MSG(emitter.spawnCount == 0 && emitter.emitAccumulator == 0.0f, "a NaN rate spawns nothing and leaves no NaN behind");
+        emitter.emitRate = 60.0f;
+        ParticleSystem::Update(registry, INFINITY);
+        CHECK_MSG(emitter.spawnCount == 0 && emitter.emitAccumulator == 0.0f, "an infinite delta spawns nothing and leaves no infinity behind");
+        ParticleSystem::Update(registry, 0.5f);
+        CHECK_MSG(emitter.spawnCount == 30, "and the emitter is as healthy as before: half a second at 60 a second is 30");
+    }
+    {   // A negative rate is no debt.
+        entt::registry registry;
+        const entt::entity entity = addEmitter(registry, -1000.5f);
+        ParticleSystem::Update(registry, 1.0f);
+        auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+        CHECK_MSG(emitter.spawnCount == 0 && emitter.emitAccumulator == 0.0f, "a negative rate spawns nothing");
+        emitter.emitRate = 60.0f;
+        ParticleSystem::Update(registry, 0.5f);
+        CHECK_MSG(emitter.spawnCount == 30, "and leaves no debt for the first positive rate to repay");
+    }
+    {   // A rate that outruns an int: the pool fills and nothing overflows.
+        entt::registry registry;
+        const entt::entity entity = addEmitter(registry, 1.0e30f);
+        ParticleSystem::Update(registry, 1.0f);
+        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+        CHECK_MSG(emitter.spawnCount == 256 && std::isfinite(emitter.emitAccumulator), "a rate past an int fills the pool and nothing more");
+    }
+}
+
+// ---- bursts, duration, loop, prewarm and play control (X6, step 4) ---------------------------------------------------------------------
+
+// An emitter that spawns nothing of its own (a rate of zero) unless the case says so, in a pool big enough that nothing is recycled.
+struct Rig {
+    entt::registry registry;
+    entt::entity entity{entt::null};
+
+    explicit Rig(float rate = 0.0f, uint32_t pool = 4096u, float lifetime = 1000.0f) {
+        entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+        emitter.maxParticles = pool;
+        emitter.emitRate = rate;
+        emitter.particleLifetime = lifetime;
+        emitter.velocityRange = glm::vec3(1.0f, 1.0f, 1.0f);
+    }
+    ParticleEmitterComponent& emitter() { return registry.get<ParticleEmitterComponent>(entity); }
+    void step(float dt) { ParticleSystem::Update(registry, dt); }
+    size_t live() {
+        size_t count = 0;
+        for (const Particle& particle : emitter().particles) count += particle.active ? 1u : 0u;
+        return count;
+    }
+};
+
+// The same total time cut into frames in different ways, deterministically (a small LCG, so no standard-library distribution is involved).
+std::vector<float> splitTime(float total, int style, uint32_t seed) {
+    std::vector<float> frames;
+    float done = 0.0f;
+    uint32_t state = seed * 2654435761u + 12345u;
+    while (done < total) {
+        float dt = 1.0f / 60.0f;
+        if (style == 1) dt = 0.13f;
+        if (style == 2) dt = total;  // one frame
+        if (style == 3) {
+            state = state * 1664525u + 1013904223u;
+            dt = 0.0005f + 0.03f * static_cast<float>(state >> 8) / 16777216.0f;
+        }
+        if (style == 4) dt = 1.0f / 64.0f;  // exact in binary: the sums are exact
+        frames.push_back(dt);
+        done += dt;
+    }
+    return frames;
+}
+
+static void testABurstIsSpentExactlyOnceHoweverTheFramesFall() {
+    for (int style = 0; style < 5; ++style) {
+        for (uint32_t seed = 0; seed < (style == 3 ? 40u : 1u); ++seed) {
+            Rig rig;
+            rig.emitter().bursts = {EmitterBurst{0.5f, 7u, 1u, 0.1f}};
+            bool onTime = true;
+            for (const float dt : splitTime(1.2f, style, seed)) {
+                rig.step(dt);
+                // Fired in the frame whose window [t0, t1) holds 0.5, so once the run's time is past it and never before.
+                const uint64_t expected = rig.emitter().systemTime > 0.5f ? 7u : 0u;
+                onTime = onTime && rig.emitter().spawnCount == expected;
+            }
+            CHECK_MSG(onTime, "style " + std::to_string(style) + " seed " + std::to_string(seed) + ": a burst fires in the frame that carries its time, once");
+            CHECK_MSG(rig.emitter().spawnCount == 7u, "and the particles it threw are seven");
+        }
+    }
+    // A burst at exactly the run's first instant fires in the first frame; one at exactly a frame boundary fires in the frame that starts there.
+    Rig rig;
+    rig.emitter().bursts = {EmitterBurst{0.0f, 3u, 1u, 0.1f}, EmitterBurst{0.25f, 4u, 1u, 0.1f}};
+    rig.step(0.25f);
+    CHECK_MSG(rig.emitter().spawnCount == 3u, "time 0 fires in the first frame, and time 0.25 does not fire in the frame that ENDS at 0.25");
+    rig.step(0.25f);
+    CHECK_MSG(rig.emitter().spawnCount == 7u, "it fires in the frame that starts at 0.25");
+}
+
+static void testABurstsCyclesAndIntervalAndTheCapsOnThem() {
+    Rig rig;
+    rig.emitter().bursts = {EmitterBurst{0.2f, 3u, 4u, 0.25f}};   // 0.2, 0.45, 0.7, 0.95
+    for (int i = 0; i < 32; ++i) rig.step(1.0f / 64.0f);          // to t = 0.5
+    CHECK_MSG(rig.emitter().spawnCount == 6u, "two cycles of three by half a second");
+    for (int i = 0; i < 32; ++i) rig.step(1.0f / 64.0f);          // to t = 1.0
+    CHECK_MSG(rig.emitter().spawnCount == 12u, "four cycles of three by one second");
+    for (int i = 0; i < 64; ++i) rig.step(1.0f / 64.0f);
+    CHECK_MSG(rig.emitter().spawnCount == 12u, "and no more: an endless run does not repeat its bursts");
+
+    Rig zeroCycles;
+    zeroCycles.emitter().bursts = {EmitterBurst{0.0f, 5u, 0u, 0.1f}};
+    zeroCycles.step(0.1f);
+    CHECK_MSG(zeroCycles.emitter().spawnCount == 5u, "a cycle count of zero is one cycle");
+
+    Rig noInterval;
+    noInterval.emitter().bursts = {EmitterBurst{0.0f, 2u, 3u, 0.0f}};
+    noInterval.step(0.1f);
+    CHECK_MSG(noInterval.emitter().spawnCount == 6u, "an interval of zero puts every cycle at one instant");
+
+    Rig huge(0.0f, 8192u);
+    huge.emitter().bursts = {EmitterBurst{0.0f, 2u, 4000000000u, 0.0f}};
+    huge.step(0.1f);
+    CHECK_MSG(huge.emitter().spawnCount == 2u * ParticleSystem::kMaxBurstCycles, "a burst's cycles are capped, so a hand-edited file cannot stall a frame");
+
+    Rig notANumber;
+    notANumber.emitter().bursts = {EmitterBurst{std::nanf(""), 5u, 1u, 0.1f}, EmitterBurst{0.0f, 1u, 2u, std::nanf("")}};
+    notANumber.step(1.0f);
+    CHECK_MSG(notANumber.emitter().spawnCount == 1u, "a burst that is not at a time never fires, and a cycle that is not at one does not either");
+}
+
+static void testALoopingRunWrapsAndTheBurstsWithIt() {
+    for (int style = 0; style < 5; ++style) {
+        Rig rig(100.0f);
+        auto& emitter = rig.emitter();
+        emitter.duration = 0.5f;
+        emitter.loop = true;
+        emitter.bursts = {EmitterBurst{0.125f, 2u, 1u, 0.1f}};
+        bool inRun = true;
+        double elapsed = 0.0;
+        for (const float dt : splitTime(2.3f, style, 5u)) {
+            rig.step(dt);
+            elapsed += dt;
+            inRun = inRun && emitter.systemTime >= 0.0f && emitter.systemTime < 0.5f && emitter.playState == EmitterPlayState::Playing;
+        }
+        // Over `elapsed` seconds (a frame or so past 2.3): the rate's particles (the accumulator keeps the fraction, so a whole number
+        // within one of rate x time) and the burst of two at 0.125 of every pass of 0.5 seconds that began before the end.
+        const uint64_t passes = static_cast<uint64_t>(std::floor((elapsed - 0.125) / 0.5)) + 1u;
+        const double fromRate = 100.0 * elapsed;
+        const uint64_t spawned = emitter.spawnCount;
+        CHECK_MSG(inRun, "style " + std::to_string(style) + ": the run's time stays inside the duration and the emitter keeps playing");
+        CHECK_MSG(double(spawned) >= fromRate - 2.0 + 2.0 * passes && double(spawned) <= fromRate + 2.0 + 2.0 * passes,
+                  "style " + std::to_string(style) + ": the rate and the bursts of every pass, got " + std::to_string(spawned));
+    }
+    // A frame longer than the run goes round it more than once, and spends each pass.
+    Rig rig(100.0f);
+    rig.emitter().duration = 0.5f;
+    rig.emitter().bursts = {EmitterBurst{0.25f, 3u, 1u, 0.1f}};
+    rig.step(2.0f);   // four runs
+    CHECK_MSG(rig.emitter().spawnCount == 200u + 12u, "one frame of four runs spends four runs: 200 from the rate and 4 x 3 bursts");
+}
+
+static void testANonLoopingRunEndsInsideAFrameAndSpendsOnlyWhatIsInsideIt() {
+    Rig rig(100.0f);
+    auto& emitter = rig.emitter();
+    emitter.duration = 0.5f;
+    emitter.loop = false;
+    emitter.bursts = {EmitterBurst{0.25f, 5u, 1u, 0.1f}, EmitterBurst{0.75f, 9u, 1u, 0.1f}};
+    rig.step(2.0f);
+    CHECK_MSG(emitter.spawnCount == 50u + 5u, "half a second of a two-second frame: 50 from the rate, the burst inside it, and not the one after it");
+    CHECK_MSG(emitter.playState == EmitterPlayState::Stopped && emitter.systemTime == 0.5f, "and the run is over");
+    rig.step(1.0f);
+    CHECK_MSG(emitter.spawnCount == 55u, "a finished run emits nothing more");
+
+    // A frame that ends exactly at the end of the run ends it.
+    Rig exact(64.0f);
+    exact.emitter().duration = 0.5f;
+    exact.emitter().loop = false;
+    for (int i = 0; i < 31; ++i) exact.step(1.0f / 64.0f);
+    CHECK_MSG(exact.emitter().playState == EmitterPlayState::Playing, "31 of 32 frames in, still playing");
+    exact.step(1.0f / 64.0f);
+    CHECK_MSG(exact.emitter().playState == EmitterPlayState::Stopped && exact.emitter().spawnCount == 32u, "the 32nd frame ends the run, having spent it all");
+
+    // Play starts it again from nothing.
+    ParticleSystem::Play(exact.emitter());
+    CHECK_MSG(exact.emitter().playState == EmitterPlayState::Playing && exact.emitter().systemTime == 0.0f, "Play after the end is a new run");
+
+    // A duration that is not a duration is no duration.
+    for (const float bad : {-1.0f, std::nanf(""), 0.0f}) {
+        Rig endless(64.0f);
+        endless.emitter().duration = bad;
+        endless.emitter().loop = false;
+        for (int i = 0; i < 128; ++i) endless.step(1.0f / 64.0f);
+        CHECK_MSG(endless.emitter().playState == EmitterPlayState::Playing && endless.emitter().spawnCount == 128u, "a duration of zero, below zero or not a number is for ever");
+    }
+}
+
+static void testPlayControlStateTransitions() {
+    using S = EmitterPlayState;
+    struct Row { S from; S afterPlay, afterPause, afterStop; };
+    const Row rows[] = {
+        {S::Idle, S::Playing, S::Idle, S::Stopped},
+        {S::Playing, S::Playing, S::Paused, S::Stopped},
+        {S::Paused, S::Playing, S::Paused, S::Stopped},
+        {S::Stopped, S::Playing, S::Stopped, S::Stopped},
+    };
+    for (const Row& row : rows) {
+        const std::string name = "from state " + std::to_string(static_cast<int>(row.from));
+        ParticleEmitterComponent emitter;
+        emitter.playState = row.from; emitter.systemTime = 1.25f; emitter.emitAccumulator = 0.5f;
+        ParticleSystem::Play(emitter);
+        CHECK_MSG(emitter.playState == row.afterPlay, name + ": Play");
+        emitter = ParticleEmitterComponent{}; emitter.playState = row.from;
+        ParticleSystem::Pause(emitter);
+        CHECK_MSG(emitter.playState == row.afterPause, name + ": Pause");
+        emitter = ParticleEmitterComponent{}; emitter.playState = row.from;
+        ParticleSystem::Stop(emitter);
+        CHECK_MSG(emitter.playState == row.afterStop, name + ": Stop");
+    }
+
+    // Play on a run in progress or a paused one does not restart it; on an idle or a finished one it does.
+    ParticleEmitterComponent playing;
+    playing.playState = S::Playing; playing.systemTime = 1.25f; playing.emitAccumulator = 0.5f;
+    ParticleSystem::Play(playing);
+    CHECK_MSG(playing.systemTime == 1.25f && playing.emitAccumulator == 0.5f, "Play on a playing emitter leaves its run alone");
+    playing.playState = S::Paused;
+    ParticleSystem::Play(playing);
+    CHECK_MSG(playing.playState == S::Playing && playing.systemTime == 1.25f && playing.emitAccumulator == 0.5f, "Play on a paused emitter resumes the run it was in");
+    playing.playState = S::Stopped;
+    ParticleSystem::Play(playing);
+    CHECK_MSG(playing.systemTime == 0.0f && playing.emitAccumulator == 0.0f, "Play on a stopped emitter begins a new run");
+
+    // Clear touches the live particles and nothing else.
+    ParticleEmitterComponent cleared;
+    cleared.playState = S::Paused; cleared.systemTime = 2.0f; cleared.emitAccumulator = 0.75f; cleared.pendingBurst = 3u; cleared.spawnCount = 40u;
+    cleared.particles.resize(4);
+    cleared.particles[1].active = true; cleared.particles[3].active = true;
+    ParticleSystem::Clear(cleared);
+    bool noneAlive = true;
+    for (const Particle& particle : cleared.particles) noneAlive = noneAlive && !particle.active;
+    CHECK_MSG(noneAlive && cleared.particles.size() == 4u, "Clear kills every live particle and keeps the pool");
+    CHECK_MSG(cleared.playState == S::Paused && cleared.systemTime == 2.0f && cleared.emitAccumulator == 0.75f && cleared.pendingBurst == 3u && cleared.spawnCount == 40u,
+              "and changes no other state");
+
+    // Burst adds, and saturates.
+    ParticleEmitterComponent bursting;
+    ParticleSystem::Burst(bursting, 5u);
+    ParticleSystem::Burst(bursting, 7u);
+    CHECK_MSG(bursting.pendingBurst == 12u, "Burst adds to what is pending");
+    ParticleSystem::Burst(bursting, 0xFFFFFFFFu);
+    CHECK_MSG(bursting.pendingBurst == 0xFFFFFFFFu, "and saturates instead of wrapping to a small number");
+}
+
+static void testPauseFreezesStopLetsTheLiveFinishAndClearKills() {
+    Rig rig(64.0f, 4096u, 2.0f);
+    for (int i = 0; i < 64; ++i) rig.step(1.0f / 64.0f);
+    const size_t liveBefore = rig.live();
+    CHECK_MSG(liveBefore > 40u, "the emitter was throwing");
+
+    auto& emitter = rig.emitter();
+    ParticleSystem::Pause(emitter);
+    std::vector<Particle> frozen = emitter.particles;
+    const uint64_t spawned = emitter.spawnCount;
+    const float accumulator = emitter.emitAccumulator;
+    const float time = emitter.systemTime;
+    SimCounts counts;
+    rig.registry.ctx().emplace<SimCounts>(counts);
+    for (int i = 0; i < 40; ++i) rig.step(1.0f / 64.0f);
+    bool same = emitter.particles.size() == frozen.size();
+    for (size_t i = 0; same && i < frozen.size(); ++i) {
+        same = sameBits(emitter.particles[i].position, frozen[i].position) && sameBits(emitter.particles[i].velocity, frozen[i].velocity) &&
+               bitsOf(emitter.particles[i].lifetime) == bitsOf(frozen[i].lifetime) && emitter.particles[i].active == frozen[i].active;
+    }
+    CHECK_MSG(same, "a paused emitter's pool is exactly where it was: no emission and no motion, not even a life spent");
+    CHECK_MSG(emitter.spawnCount == spawned && bitsOf(emitter.emitAccumulator) == bitsOf(accumulator) && bitsOf(emitter.systemTime) == bitsOf(time),
+              "and its run did not advance");
+    CHECK_MSG(rig.registry.ctx().get<SimCounts>().particlesLive == liveBefore && rig.registry.ctx().get<SimCounts>().particleEmitters == 1u,
+              "the live count a paused emitter reports is its frozen pool");
+
+    ParticleSystem::Play(emitter);
+    rig.step(1.0f / 64.0f);
+    CHECK_MSG(emitter.spawnCount > spawned, "Play resumes it");
+
+    // Stop: nothing new, and what is alive finishes (a lifetime of two seconds).
+    ParticleSystem::Stop(emitter);
+    const uint64_t atStop = emitter.spawnCount;
+    for (int i = 0; i < 64; ++i) rig.step(1.0f / 64.0f);
+    CHECK_MSG(emitter.spawnCount == atStop, "a stopped emitter spawns nothing");
+    CHECK_MSG(rig.live() > 0u && rig.live() < liveBefore, "and its live particles are dying, not dead");
+    for (int i = 0; i < 128; ++i) rig.step(1.0f / 64.0f);
+    CHECK_MSG(rig.live() == 0u, "and every one finishes its life");
+
+    // Clear: kills at once, and the emitter goes on emitting.
+    ParticleSystem::Play(emitter);
+    for (int i = 0; i < 16; ++i) rig.step(1.0f / 64.0f);
+    CHECK_MSG(rig.live() > 0u, "playing again");
+    ParticleSystem::Clear(emitter);
+    CHECK_MSG(rig.live() == 0u, "Clear kills them all at once");
+    rig.step(1.0f / 64.0f);
+    CHECK_MSG(rig.live() > 0u, "and emission carries on");
+}
+
+static void testABurstWaitsForAPauseAndIsSpentByAnIdleOrStoppedEmitter() {
+    Rig paused;
+    paused.step(1.0f / 64.0f);  // starts it (playOnAwake)
+    ParticleSystem::Pause(paused.emitter());
+    ParticleSystem::Burst(paused.emitter(), 5u);
+    paused.step(0.1f);
+    CHECK_MSG(paused.emitter().spawnCount == 0u && paused.emitter().pendingBurst == 5u, "a burst asked for while paused waits");
+    ParticleSystem::Play(paused.emitter());
+    paused.step(1.0f / 64.0f);
+    CHECK_MSG(paused.emitter().spawnCount == 5u && paused.emitter().pendingBurst == 0u, "and is spent by the first update that is not paused");
+
+    Rig idle;
+    idle.emitter().playOnAwake = false;
+    ParticleSystem::Burst(idle.emitter(), 4u);
+    idle.step(1.0f / 64.0f);
+    CHECK_MSG(idle.emitter().spawnCount == 4u && idle.emitter().playState == EmitterPlayState::Idle, "an emitter that never plays can still throw a one-shot puff, and stays idle");
+
+    Rig stopped(100.0f);
+    stopped.step(0.1f);
+    ParticleSystem::Stop(stopped.emitter());
+    const uint64_t atStop = stopped.emitter().spawnCount;
+    ParticleSystem::Burst(stopped.emitter(), 6u);
+    stopped.step(0.1f);
+    CHECK_MSG(stopped.emitter().spawnCount == atStop + 6u && stopped.emitter().playState == EmitterPlayState::Stopped, "a stopped emitter throws a burst asked for and nothing of its own");
+
+    Rig small(0.0f, 16u);
+    ParticleSystem::Burst(small.emitter(), 100u);
+    small.step(0.1f);
+    CHECK_MSG(small.emitter().spawnCount == 16u && small.emitter().pendingBurst == 0u, "a burst bigger than the pool throws what fits and is spent, not carried");
+}
+
+static void testPlayOnAwakeAndTheFirstUpdate() {
+    Rig waits(64.0f);
+    waits.emitter().playOnAwake = false;
+    for (int i = 0; i < 20; ++i) waits.step(1.0f / 64.0f);
+    CHECK_MSG(waits.emitter().spawnCount == 0u && waits.emitter().playState == EmitterPlayState::Idle && waits.emitter().emitAccumulator == 0.0f,
+              "an emitter that does not play on awake does nothing until it is played");
+    ParticleSystem::Play(waits.emitter());
+    waits.step(1.0f / 64.0f);
+    CHECK_MSG(waits.emitter().spawnCount == 1u, "Play starts it, and its first update is an ordinary one");
+
+    Rig awake(64.0f);
+    CHECK_MSG(awake.emitter().playState == EmitterPlayState::Idle, "a fresh emitter is idle");
+    awake.step(1.0f / 64.0f);
+    CHECK_MSG(awake.emitter().playState == EmitterPlayState::Playing && awake.emitter().spawnCount == 1u, "and its first update starts it and spends that update's time");
+
+    // Stop before the first update: it does not start on its own afterwards.
+    Rig stoppedFirst(64.0f);
+    ParticleSystem::Stop(stoppedFirst.emitter());
+    for (int i = 0; i < 10; ++i) stoppedFirst.step(1.0f / 64.0f);
+    CHECK_MSG(stoppedFirst.emitter().spawnCount == 0u, "an emitter stopped before it started does not start");
+}
+
+static void testPrewarmFillsThePoolAtTheStartOfARun() {
+    Rig plain(64.0f, 4096u, 1.0f);
+    plain.step(1.0f / 64.0f);
+    CHECK_MSG(plain.live() == 1u, "without prewarm the first update has made one particle");
+
+    Rig warm(64.0f, 4096u, 1.0f);
+    warm.emitter().prewarm = true;
+    warm.step(1.0f / 64.0f);
+    CHECK_MSG(warm.live() >= 60u && warm.live() <= 68u, "with prewarm the pool is as full as it is a lifetime in (64 a second for one second), got " + std::to_string(warm.live()));
+    const size_t afterFirst = warm.live();
+    warm.step(1.0f / 64.0f);
+    CHECK_MSG(warm.live() >= afterFirst - 2u && warm.live() <= afterFirst + 2u, "and the second update does not warm it again");
+
+    // The same prewarm twice is the same pool, bit for bit.
+    Rig again(64.0f, 4096u, 1.0f);
+    again.emitter().prewarm = true;
+    again.step(1.0f / 64.0f);
+    bool same = again.emitter().particles.size() == warm.emitter().particles.size();
+    Rig reference(64.0f, 4096u, 1.0f);
+    reference.emitter().prewarm = true;
+    reference.step(1.0f / 64.0f);
+    for (size_t i = 0; same && i < again.emitter().particles.size(); ++i) {
+        same = sameBits(again.emitter().particles[i].position, reference.emitter().particles[i].position) &&
+               again.emitter().particles[i].active == reference.emitter().particles[i].active;
+    }
+    CHECK_MSG(same, "a prewarm is deterministic");
+
+    // A lifetime of a hundred seconds is warmed in at most 600 steps and still finishes.
+    Rig longLived(64.0f, 8192u, 100.0f);
+    longLived.emitter().prewarm = true;
+    longLived.step(1.0f / 64.0f);
+    CHECK_MSG(longLived.live() >= 4096u, "a long lifetime is warmed over a bounded number of steps and the pool is still full of it");
+
+    // A run that has an end is not warmed; a looping one is; a stopped one is warmed again by Play.
+    Rig ends(64.0f, 4096u, 1.0f);
+    ends.emitter().prewarm = true;
+    ends.emitter().duration = 5.0f;
+    ends.emitter().loop = false;
+    ends.step(1.0f / 64.0f);
+    CHECK_MSG(ends.live() == 1u, "a run that ends is not prewarmed");
+    Rig loops(64.0f, 4096u, 1.0f);
+    loops.emitter().prewarm = true;
+    loops.emitter().duration = 5.0f;
+    loops.step(1.0f / 64.0f);
+    CHECK_MSG(loops.live() >= 60u, "a looping run is");
+    ParticleSystem::Stop(loops.emitter());
+    ParticleSystem::Clear(loops.emitter());
+    ParticleSystem::Play(loops.emitter());
+    loops.step(1.0f / 64.0f);
+    CHECK_MSG(loops.live() >= 60u, "and each new run is warmed again");
+
+    // A prewarm does not spend a burst that was asked for: it is the run's past, not a request.
+    Rig pending(0.0f, 4096u, 1.0f);
+    pending.emitter().prewarm = true;
+    ParticleSystem::Burst(pending.emitter(), 9u);
+    pending.step(1.0f / 64.0f);
+    CHECK_MSG(pending.emitter().pendingBurst == 0u && pending.emitter().spawnCount == 9u, "a pending burst is spent once, by the real update");
+}
+
+static void testTheControlsAndTheBurstsNeverReachTheHash() {
+    Rig rig(60.0f);
+    rig.registry.emplace<TagComponent>(rig.entity, "E");
+    rig.emitter().bursts = {EmitterBurst{0.1f, 5u, 3u, 0.1f}};
+    rig.emitter().duration = 0.5f;
+    const uint64_t before = StateHash::Compute(rig.registry);
+    for (int i = 0; i < 90; ++i) {
+        if (i == 10) ParticleSystem::Pause(rig.emitter());
+        if (i == 20) ParticleSystem::Play(rig.emitter());
+        if (i == 30) ParticleSystem::Burst(rig.emitter(), 4u);
+        if (i == 40) ParticleSystem::Clear(rig.emitter());
+        if (i == 50) ParticleSystem::Stop(rig.emitter());
+        if (i == 60) ParticleSystem::Play(rig.emitter());
+        rig.step(1.0f / 60.0f);
+    }
+    CHECK_MSG(rig.emitter().spawnCount > 0u, "particles were thrown");
+    CHECK_MSG(StateHash::Compute(rig.registry) == before, "and the hash did not move");
+    CHECK_MSG(RandomService::Find(rig.registry) == nullptr, "no RandomService was made");
+}
+
+static void testResetRuntimeLeavesAFreshComponentAndKeepsWhatWasAuthored() {
+    Rig rig(64.0f);
+    auto& emitter = rig.emitter();
+    emitter.shape = EmitterShape::Sphere;
+    emitter.bursts = {EmitterBurst{0.1f, 5u, 1u, 0.1f}};
+    emitter.seed = 9u;
+    for (int i = 0; i < 30; ++i) rig.step(1.0f / 64.0f);
+    ParticleSystem::Burst(emitter, 3u);
+    ParticleSystem::Pause(emitter);
+    ParticleSystem::ResetRuntime(emitter);
+    CHECK_MSG(emitter.particles.empty() && emitter.spawnCount == 0u && emitter.emitAccumulator == 0.0f && emitter.playState == EmitterPlayState::Idle &&
+                  emitter.systemTime == 0.0f && emitter.pendingBurst == 0u && !emitter.prewarmPending,
+              "everything runtime is a fresh component's");
+    CHECK_MSG(emitter.shape == EmitterShape::Sphere && emitter.seed == 9u && emitter.bursts.size() == 1u && emitter.emitRate == 64.0f, "and everything authored is kept");
+
+    // The same emitter reset and run again is the run it was the first time, particle for particle.
+    Rig first(64.0f);
+    first.emitter().seed = 9u;
+    for (int i = 0; i < 30; ++i) first.step(1.0f / 64.0f);
+    Rig second(64.0f);
+    second.emitter().seed = 9u;
+    for (int i = 0; i < 17; ++i) second.step(1.0f / 64.0f);
+    ParticleSystem::ResetRuntime(second.emitter());
+    for (int i = 0; i < 30; ++i) second.step(1.0f / 64.0f);
+    bool same = first.emitter().spawnCount == second.emitter().spawnCount && first.emitter().particles.size() == second.emitter().particles.size();
+    for (size_t i = 0; same && i < first.emitter().particles.size(); ++i) {
+        same = sameBits(first.emitter().particles[i].position, second.emitter().particles[i].position) &&
+               sameBits(first.emitter().particles[i].velocity, second.emitter().particles[i].velocity);
+    }
+    CHECK_MSG(same, "a reset emitter runs the run a fresh one does");
+}
+
+static void testThePreviewIsAnUpdateThatDoesNotStartAnIdleEmitter() {
+    // An idle emitter is not started by it, and nothing else in the registry is touched.
+    Rig rig(64.0f);
+    const entt::entity other = rig.registry.create();
+    rig.registry.emplace<TransformComponent>(other);
+    rig.registry.emplace<ParticleEmitterComponent>(other).emitRate = 64.0f;
+    for (int i = 0; i < 10; ++i) ParticleSystem::Preview(rig.registry, rig.entity, 1.0f / 64.0f);
+    CHECK_MSG(rig.emitter().spawnCount == 0u && rig.emitter().playState == EmitterPlayState::Idle, "a preview does not start an idle emitter");
+
+    // Started by Play, a previewed emitter runs exactly as an updated one does, bit for bit, and the other emitter does not move.
+    ParticleSystem::Play(rig.emitter());
+    Rig reference(64.0f);
+    ParticleSystem::Play(reference.emitter());
+    for (int i = 0; i < 40; ++i) {
+        ParticleSystem::Preview(rig.registry, rig.entity, 1.0f / 64.0f);
+        reference.step(1.0f / 64.0f);
+    }
+    bool same = rig.emitter().spawnCount == reference.emitter().spawnCount && rig.emitter().particles.size() == reference.emitter().particles.size();
+    for (size_t i = 0; same && i < rig.emitter().particles.size(); ++i) {
+        const Particle& a = rig.emitter().particles[i];
+        const Particle& b = reference.emitter().particles[i];
+        same = a.active == b.active && sameBits(a.position, b.position) && sameBits(a.velocity, b.velocity) && sameBits(glm::vec3(a.color), glm::vec3(b.color)) &&
+               bitsOf(a.lifetime) == bitsOf(b.lifetime);
+    }
+    CHECK_MSG(same && rig.emitter().spawnCount == 40u, "a previewed emitter is the emitter an update makes");
+    CHECK_MSG(rig.registry.get<ParticleEmitterComponent>(other).spawnCount == 0u && rig.registry.get<ParticleEmitterComponent>(other).particles.empty(),
+              "and a preview of one emitter touches no other");
+
+    // A burst asked for is spent by a preview of an idle emitter; entities without an emitter or a transform are no-ops.
+    ParticleSystem::Burst(rig.registry.get<ParticleEmitterComponent>(other), 3u);
+    ParticleSystem::Preview(rig.registry, other, 1.0f / 64.0f);
+    CHECK_MSG(rig.registry.get<ParticleEmitterComponent>(other).spawnCount == 3u, "a preview spends a burst");
+    const entt::entity bare = rig.registry.create();
+    ParticleSystem::Preview(rig.registry, bare, 0.1f);
+    rig.registry.emplace<ParticleEmitterComponent>(bare);
+    ParticleSystem::Preview(rig.registry, bare, 0.1f);
+    CHECK_MSG(rig.registry.get<ParticleEmitterComponent>(bare).spawnCount == 0u, "an entity with no transform is not previewed");
+    ParticleSystem::Preview(rig.registry, rig.entity, std::nanf(""));
+    ParticleSystem::Preview(rig.registry, rig.entity, -1.0f);
+    CHECK_MSG(rig.emitter().spawnCount == 40u, "and a delta that is not positive does nothing");
+}
+
 static void runTests() {
+    testABurstIsSpentExactlyOnceHoweverTheFramesFall();
+    testABurstsCyclesAndIntervalAndTheCapsOnThem();
+    testALoopingRunWrapsAndTheBurstsWithIt();
+    testANonLoopingRunEndsInsideAFrameAndSpendsOnlyWhatIsInsideIt();
+    testPlayControlStateTransitions();
+    testPauseFreezesStopLetsTheLiveFinishAndClearKills();
+    testABurstWaitsForAPauseAndIsSpentByAnIdleOrStoppedEmitter();
+    testPlayOnAwakeAndTheFirstUpdate();
+    testPrewarmFillsThePoolAtTheStartOfARun();
+    testTheControlsAndTheBurstsNeverReachTheHash();
+    testResetRuntimeLeavesAFreshComponentAndKeepsWhatWasAuthored();
+    testThePreviewIsAnUpdateThatDoesNotStartAnIdleEmitter();
+    testEveryShapeMakesWhatItsDrawsSay();
+    testEveryShapesSamplesAreInsideItsVolume();
+    testTheShellIsTheBoundary();
+    testDirections();
+    testTheEmittersOrientationTurnsItsShapeAndDirection();
+    testASpawnIsAPureFunctionOfItsInputs();
+    testTheAccumulatorSurvivesWhatWasUndefined();
     testTheParticlesThatFitAreWhatTheBufferHasRoomFor();
     testAParentedEmitterIsBornAtItsWorldPosition();
     testTheOriginIsTheChainAsItIsNowNotLastFramesResolve();
@@ -191,4 +1355,4 @@ static void runTests() {
     testAnUnparentedEmitterIsBornWhereItsTransformIsToTheBit();
 }
 
-TEST_MAIN("test_emitters", 129)
+TEST_MAIN("test_emitters", 419)

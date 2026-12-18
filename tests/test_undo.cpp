@@ -588,6 +588,95 @@ static void testEmitterEditIsItselfUndoable() {
     }
 }
 
+// X6: each new authored field is an edit that can be undone and redone, and so is a change to the burst list. (Undo is the scene text, so a
+// field the codec leaves out is an edit that commits nothing, which is what this holds against.)
+static void testEveryNewEmitterFieldAndTheBurstListAreUndoable() {
+    using Edit = void (*)(ParticleEmitterComponent&);
+    const Edit edits[] = {
+        [](ParticleEmitterComponent& e) { e.seed = 77u; },
+        [](ParticleEmitterComponent& e) { e.shape = EmitterShape::Hemisphere; },
+        [](ParticleEmitterComponent& e) { e.shapeSize = glm::vec3(2.0f, 3.0f, 4.0f); },
+        [](ParticleEmitterComponent& e) { e.shapeShell = true; },
+        [](ParticleEmitterComponent& e) { e.coneAngle = 61.0f; },
+        [](ParticleEmitterComponent& e) { e.direction = EmitterDirection::Axis; },
+        [](ParticleEmitterComponent& e) { e.directionAxis = glm::vec3(0.0f, 0.0f, 1.0f); },
+        [](ParticleEmitterComponent& e) { e.speedMin = 0.125f; },
+        [](ParticleEmitterComponent& e) { e.speedMax = 8.0f; },
+        [](ParticleEmitterComponent& e) { e.duration = 4.5f; },
+        [](ParticleEmitterComponent& e) { e.loop = false; },
+        [](ParticleEmitterComponent& e) { e.prewarm = true; },
+        [](ParticleEmitterComponent& e) { e.playOnAwake = false; },
+        [](ParticleEmitterComponent& e) { e.bursts.push_back(EmitterBurst{1.0f, 12u, 2u, 0.5f}); },
+    };
+    int index = 0;
+    for (const Edit edit : edits) {
+        entt::registry registry;
+        const auto entity = addEntity(registry, "Emitter");
+        registry.emplace<ParticleEmitterComponent>(entity);
+        EditHistory history;
+        history.Reset(registry);
+
+        edit(registry.get<ParticleEmitterComponent>(entity));
+        const std::string label = "emitter edit " + std::to_string(index++);
+        CHECK_MSG(history.CommitIfChanged(registry), label + " is a recordable edit");
+        const ParticleEmitterComponent edited = registry.get<ParticleEmitterComponent>(entity);
+        CHECK_MSG(history.Undo(registry), label + " undoes");
+
+        // The component after the undo is the default one in every authored field, and after the redo it is the edited one.
+        const auto compare = [&](const ParticleEmitterComponent& a, const ParticleEmitterComponent& b) {
+            return a.seed == b.seed && a.shape == b.shape && a.shapeSize == b.shapeSize && a.shapeShell == b.shapeShell &&
+                   a.coneAngle == b.coneAngle && a.direction == b.direction && a.directionAxis == b.directionAxis &&
+                   a.speedMin == b.speedMin && a.speedMax == b.speedMax && a.duration == b.duration && a.loop == b.loop &&
+                   a.prewarm == b.prewarm && a.playOnAwake == b.playOnAwake && a.bursts == b.bursts;
+        };
+        const ParticleEmitterComponent defaults;
+        for (auto e : registry.view<ParticleEmitterComponent>()) {
+            CHECK_MSG(compare(registry.get<ParticleEmitterComponent>(e), defaults), label + ": undone to the defaults");
+        }
+        CHECK_MSG(history.Redo(registry), label + " redoes");
+        for (auto e : registry.view<ParticleEmitterComponent>()) {
+            CHECK_MSG(compare(registry.get<ParticleEmitterComponent>(e), edited), label + ": redone to the edit");
+        }
+    }
+
+    // A burst list is undone as a whole: adding, then editing one burst, then removing it, each its own step.
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Emitter");
+    registry.emplace<ParticleEmitterComponent>(entity);
+    EditHistory history;
+    history.Reset(registry);
+    registry.get<ParticleEmitterComponent>(entity).bursts.push_back(EmitterBurst{0.0f, 10u, 1u, 0.1f});
+    CHECK(history.CommitIfChanged(registry));
+    registry.get<ParticleEmitterComponent>(entity).bursts[0].count = 30u;
+    CHECK_MSG(history.CommitIfChanged(registry), "changing one burst's count is an edit");
+    registry.get<ParticleEmitterComponent>(entity).bursts.clear();
+    CHECK_MSG(history.CommitIfChanged(registry), "removing the last burst is an edit");
+    CHECK(history.Undo(registry));
+    for (auto e : registry.view<ParticleEmitterComponent>()) {
+        CHECK_MSG(registry.get<ParticleEmitterComponent>(e).bursts.size() == 1 && registry.get<ParticleEmitterComponent>(e).bursts[0].count == 30u,
+                  "undoing the removal brings the edited burst back");
+    }
+    CHECK(history.Undo(registry));
+    for (auto e : registry.view<ParticleEmitterComponent>()) {
+        CHECK_MSG(registry.get<ParticleEmitterComponent>(e).bursts.size() == 1 && registry.get<ParticleEmitterComponent>(e).bursts[0].count == 10u,
+                  "undoing the edit brings the first count back");
+    }
+
+    // The play state and the pool are not edits: a playing emitter with live particles commits nothing.
+    entt::registry running;
+    const auto live = addEntity(running, "Emitter");
+    auto& component = running.emplace<ParticleEmitterComponent>(live);
+    EditHistory runningHistory;
+    runningHistory.Reset(running);
+    component.playState = EmitterPlayState::Playing;
+    component.systemTime = 3.0f;
+    component.pendingBurst = 5u;
+    component.spawnCount = 12u;
+    component.emitAccumulator = 0.5f;
+    component.particles.resize(8);
+    CHECK_MSG(!runningHistory.CommitIfChanged(running), "play state and the pool are presentation: no edit");
+}
+
 static void testColliderAndCameraFlagsSurviveAnUndo() {
     // SphereColliderComponent and AudioListenerComponent were not serialised at
     // all, and BoxCollider::isTrigger and Camera::isPrimary were dropped - so an
@@ -1093,6 +1182,7 @@ static void runTests() {
     testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
+    testEveryNewEmitterFieldAndTheBurstListAreUndoable();
     testColliderAndCameraFlagsSurviveAnUndo();
     testListenerSpaceSurvivesUndo();
     testFreshHistoryHasNothingToUndo();
@@ -1117,4 +1207,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 349)
+TEST_MAIN("test_undo", 427)

@@ -14,6 +14,7 @@
 
 #include <entt/entt.hpp>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -38,6 +39,16 @@ constexpr uint32_t kFirstEightVelocities[8][3] = {
     {0xBF39D18Au, 0x4050C94Fu, 0x3E517183u},
 };
 constexpr uint32_t kSeedFiveFirstVelocity[3] = {0x3E676AF5u, 0x4005F3E4u, 0xBE598452u};
+constexpr uint64_t kSeedSevenKey = 0x2FCB5F80979FEE39ull;
+constexpr uint32_t kSeedSevenVelocities[3][3] = {
+    {0xBEC2ABE6u, 0x3F9A1E67u, 0x3EA57A19u},
+    {0x3EBCE176u, 0x4036A6A8u, 0xBDC3D862u},
+    {0xBEAB14D9u, 0x4031AA38u, 0x3EAA57EBu},
+};
+constexpr uint32_t kSeedSevenShapeDraws[2][8] = {
+    {0x3DF11D88u, 0x3E9669A8u, 0x3E3CF234u, 0x3E36AA10u, 0x3E96906Eu, 0x3F13200Au, 0x3E78C7D4u, 0x3F3E5EC8u},
+    {0x3EDB56C8u, 0x3C81E7A0u, 0x3F7C7027u, 0x3DC575B0u, 0x3F619845u, 0x3ED32D70u, 0x3F515EBDu, 0x3F16BC95u},
+};
 // END GOLDEN particles
 
 // A DEFAULT emitter run through Update as a whole (X6, step 1). Not made by tools/random_ref.py: these are what the
@@ -409,7 +420,105 @@ static void testADefaultEmitterThroughUpdateIsPinnedWhole() {
     CHECK_MSG(live == kFingerprintLive, "the particles alive at the end");
 }
 
+// X6: an emitter's own `seed`. 0 is the engine's keyed fountain, every other number is one fountain anywhere.
+static void testAnEmitterSeedIsOneFountainAnywhere() {
+    ParticleEmitterComponent legacy;
+    legacy.velocityRange = glm::vec3(1.7f, 3.3f, 0.9f);
+    const uint64_t salt = RandomService::kIndexSaltFlag | 4u;
+
+    // Seed 0 IS today's key, written out here by hand rather than called from the code under test.
+    const uint64_t expectedLegacyKey =
+        RandomService::Hash(RandomService::Mix64(uint64_t{5} ^ RandomService::NameKey("particles")), salt);
+    CHECK_MSG(ParticleSystem::DrawKey(legacy, 5, salt) == expectedLegacyKey, "seed 0 keeps the run seed and the entity in the key");
+
+    // A seed is its own key, pinned by a value computed in another language, and reads neither the run seed nor the entity.
+    ParticleEmitterComponent seeded = legacy;
+    seeded.seed = 7;
+    CHECK_MSG(ParticleSystem::DrawKey(seeded, 5, salt) == kSeedSevenKey, "seed 7's key is the pinned one");
+    CHECK_MSG(ParticleSystem::DrawKey(seeded, 0, 0) == kSeedSevenKey, "...whatever the run seed and the entity");
+    CHECK_MSG(ParticleSystem::DrawKey(seeded, 999, salt + 12345) == kSeedSevenKey, "...another run seed and another entity");
+    ParticleEmitterComponent other = seeded;
+    other.seed = 8;
+    CHECK_MSG(ParticleSystem::DrawKey(other, 5, salt) != kSeedSevenKey, "seed 8 is another fountain");
+    CHECK_MSG(kSeedSevenKey != expectedLegacyKey, "a seeded key is not the unseeded one");
+
+    // The first three velocities of seed 7, bit patterns of tools/random_ref.py, under two run seeds and two entities.
+    for (const uint64_t rootSeed : {uint64_t{0}, uint64_t{5}, uint64_t{0xDEADBEEFull}}) {
+        for (const uint64_t entitySalt : {salt, salt + 1, RandomService::kIndexSaltFlag | 99u}) {
+            bool match = true;
+            for (uint64_t k = 0; k < 3; ++k) {
+                const glm::vec3 v = ParticleSystem::InitialVelocity(seeded, rootSeed, entitySalt, k);
+                match = match && bitsOf(v.x) == kSeedSevenVelocities[k][0] && bitsOf(v.y) == kSeedSevenVelocities[k][1] &&
+                        bitsOf(v.z) == kSeedSevenVelocities[k][2];
+            }
+            CHECK_MSG(match, "seed 7's first three velocities are the pinned ones, whatever the run seed and the entity");
+        }
+    }
+
+    // The shape stream (X6): eight counters a spawn from a second key, pinned the same way. Its draws are what every shape and every
+    // direction other than Legacy is made of, so this is the leg that does not depend on the shape code being right.
+    for (uint64_t k = 0; k < 2; ++k) {
+        const std::array<float, 8> draws = ParticleSystem::ShapeDraws(kSeedSevenKey, k);
+        bool match = true;
+        for (size_t i = 0; i < 8; ++i) match = match && bitsOf(draws[i]) == kSeedSevenShapeDraws[k][i];
+        CHECK_MSG(match, "the shape stream's eight draws of spawn " + std::to_string(k) + " are the pinned ones");
+    }
+
+    // Through the whole system: two emitters in one registry given one seed throw one fountain; with seed 0 they do not.
+    entt::registry registry;
+    for (int i = 0; i < 3; ++i) (void)registry.create();
+    RandomService::Get(registry).Reseed(12345);
+    const entt::entity first = addEmitter(registry, 8.0f, glm::vec3(0.0f));
+    const entt::entity second = addEmitter(registry, 8.0f, glm::vec3(4.0f, 0.0f, 0.0f));
+    const entt::entity third = addEmitter(registry, 8.0f, glm::vec3(8.0f, 0.0f, 0.0f));
+    registry.get<ParticleEmitterComponent>(first).seed = 7;
+    registry.get<ParticleEmitterComponent>(second).seed = 7;
+    ParticleSystem::Update(registry, 1.0f);
+    const std::vector<uint32_t> a = velocitiesOf(registry.get<ParticleEmitterComponent>(first));
+    const std::vector<uint32_t> b = velocitiesOf(registry.get<ParticleEmitterComponent>(second));
+    const std::vector<uint32_t> c = velocitiesOf(registry.get<ParticleEmitterComponent>(third));
+    CHECK_MSG(a.size() == 24 && a == b, "two emitters with one seed throw one fountain");
+    CHECK_MSG(a != c, "an emitter with seed 0 throws its own entity's fountain");
+    CHECK_MSG(a.size() >= 9 && a[0] == kSeedSevenVelocities[0][0] && a[3] == kSeedSevenVelocities[1][0] &&
+                  a[6] == kSeedSevenVelocities[2][0],
+              "and it is the pinned one");
+}
+
+static void testPlayDiscardsWhatTheEditorPreviewLeftInTheEmitter() {
+    // The editor previews an emitter in Edit mode (X6, step 5): the pool, the accumulator, the spawn counter and the play state live in the
+    // component, which the scene snapshot does not hold, so Play would otherwise begin with the previewed particles in the air and a spawn
+    // counter that is not 0 (the fountain would start at the preview's k-th particle, not the first).
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = addEmitter(registry, 32.0f);
+    EntityIds::Assign(registry, entity);
+    auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+    ParticleSystem::Play(emitter);
+    for (int i = 0; i < 20; ++i) ParticleSystem::Preview(registry, entity, 1.0f / 60.0f);
+    ParticleSystem::Burst(emitter, 5);
+    CHECK_MSG(emitter.spawnCount > 0 && !emitter.particles.empty(), "the control: the preview left particles and a counter in the emitter");
+    CHECK_MSG(emitter.playState != EmitterPlayState::Idle && emitter.pendingBurst == 5, "and a play state and a pending burst");
+
+    PlayMode play;
+    CHECK_MSG(play.Play(registry).ok, "Play");
+    // The Play-mode registry is the live one (Play restores nothing), so the emitter is the same component.
+    auto& live = registry.get<ParticleEmitterComponent>(entity);
+    CHECK_MSG(live.spawnCount == 0 && live.particles.empty() && live.playState == EmitterPlayState::Idle && live.pendingBurst == 0 &&
+                  live.systemTime == 0.0f,
+              "Play begins with the emitter as a scene load makes it: nothing live, nothing counted, nothing pending, not started");
+    CHECK_MSG(live.emitRate == 32.0f && live.maxParticles == emitter.maxParticles, "and what was authored is untouched");
+
+    // Resuming a paused game is not entering Play: a pool in the air stays.
+    for (int i = 0; i < 20; ++i) ParticleSystem::Update(registry, 1.0f / 60.0f);
+    const uint32_t counted = live.spawnCount;
+    play.Pause();
+    CHECK_MSG(play.Play(registry).ok && live.spawnCount == counted && counted > 0, "Play out of a pause is a resume and keeps the pool");
+    CHECK_MSG(play.Stop(registry).ok, "Stop");
+}
+
 static void runTests() {
+    testPlayDiscardsWhatTheEditorPreviewLeftInTheEmitter();
+    testAnEmitterSeedIsOneFountainAnywhere();
     testTheSecondPlayEmitsTheSameParticlesAsTheFirst();
     testStopThenPlayStartsTheEmitterOverThroughTheSceneLoad();
     testAnEmittersParticlesDoNotDependOnAnotherEmitter();
@@ -423,4 +532,4 @@ static void runTests() {
     testAnEmitterWithNoRoomStillKeepsOne();
 }
 
-TEST_MAIN("test_particles", 57)
+TEST_MAIN("test_particles", 84)

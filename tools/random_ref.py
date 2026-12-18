@@ -158,8 +158,22 @@ def particle_key(root, salt):
     return hash_(mix64(root ^ name_key("particles")), salt)
 
 
+def particle_seed_key(seed):
+    # X6: an emitter with a seed of its own reads neither the run's seed nor the entity.
+    return hash_(mix64(seed ^ name_key("particles.seed")), 0)
+
+
+def particle_shape_draws(key, spawn):
+    # X6: the shape's stream, eight counters a spawn (position 0-2, direction 3-5, speed 6, 7 spare).
+    shape_key = mix64(key ^ name_key("particles.shape"))
+    return [unit_float(hash_(shape_key, 8 * spawn + i)) for i in range(8)]
+
+
 def particle_velocity(root, salt, spawn, vr):
-    key = particle_key(root, salt)
+    return particle_velocity_from_key(particle_key(root, salt), spawn, vr)
+
+
+def particle_velocity_from_key(key, spawn, vr):
     u = [unit_float(hash_(key, 3 * spawn + j)) for j in range(3)]
     x = f32(f32(u[0] - 0.5) * vr[0])
     y = f32(f32(u[1] * vr[1]) + 0.5)
@@ -349,6 +363,20 @@ def gen_particles():
     # And the same draws under another seed, to show the seed is in the key.
     x, y, z = particle_velocity(5, salt, 0, vr)
     out.append("constexpr uint32_t kSeedFiveFirstVelocity[3] = {%s, %s, %s};" % (h32(bits32(x)), h32(bits32(y)), h32(bits32(z))))
+    # X6: an emitter whose own `seed` is 7. The key is the seed's alone, so the k-th spawn is the same under any run seed and
+    # on any entity: three Legacy velocities (k = 0..2) and the shape stream's eight draws for k = 0 and 1.
+    key = particle_seed_key(7)
+    out.append("constexpr uint64_t kSeedSevenKey = 0x%016Xull;" % key)
+    out.append("constexpr uint32_t kSeedSevenVelocities[3][3] = {")
+    for k in range(3):
+        x, y, z = particle_velocity_from_key(key, k, vr)
+        out.append("    {%s, %s, %s}," % (h32(bits32(x)), h32(bits32(y)), h32(bits32(z))))
+    out.append("};")
+    out.append("constexpr uint32_t kSeedSevenShapeDraws[2][8] = {")
+    for k in range(2):
+        draws = particle_shape_draws(key, k)
+        out.append("    {" + ", ".join(h32(bits32(d)) for d in draws) + "},")
+    out.append("};")
     return block("particles", out)
 
 

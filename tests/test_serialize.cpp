@@ -284,6 +284,10 @@ static void testPrefabRoundTrip() {
 
     std::remove(kPrefab.c_str());
 }
+// The two bursts of the fully loaded emitter (a braced list has commas a macro argument cannot hold).
+static const EmitterBurst kLoadedBurstA{0.5f, 20u, 3u, 0.25f};
+static const EmitterBurst kLoadedBurstB{2.0f, 5u, 1u, 0.1f};
+
 
 
 // Builds one entity carrying every component the engine serialises.
@@ -538,6 +542,21 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.maxParticles = 512u;
     emitter.emitRate = 33.0f;
     emitter.particleSize = 0.5f;
+    // X6: every authored key off its default, so the scene, the prefab and the undo step have each to carry all of them.
+    emitter.seed = 424242u;
+    emitter.shape = EmitterShape::Cone;
+    emitter.shapeSize = glm::vec3(1.5f, 2.5f, 3.5f);
+    emitter.shapeShell = true;
+    emitter.coneAngle = 33.0f;
+    emitter.direction = EmitterDirection::Spread;
+    emitter.directionAxis = glm::vec3(1.0f, 0.0f, 0.0f);
+    emitter.speedMin = 0.5f;
+    emitter.speedMax = 4.5f;
+    emitter.duration = 3.5f;
+    emitter.loop = false;
+    emitter.prewarm = true;
+    emitter.playOnAwake = false;
+    emitter.bursts = {kLoadedBurstA, kLoadedBurstB};
 
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
@@ -1147,6 +1166,17 @@ static void testPrefabRoundTripsEveryField() {
         const auto* emitter = registry.try_get<ParticleEmitterComponent>(clone);
         CHECK_MSG(emitter != nullptr, "prefab lost its ParticleEmitterComponent");
         if (emitter) CHECK(emitter->maxParticles == 512u);
+        if (emitter) {
+            CHECK_MSG(emitter->seed == 424242u && emitter->shape == EmitterShape::Cone && emitter->shapeSize == glm::vec3(1.5f, 2.5f, 3.5f) &&
+                          emitter->shapeShell && emitter->coneAngle == 33.0f && emitter->direction == EmitterDirection::Spread &&
+                          emitter->directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter->speedMin == 0.5f && emitter->speedMax == 4.5f,
+                      "prefab lost an emitter's seed, shape or direction");
+            CHECK_MSG(emitter->duration == 3.5f && !emitter->loop && emitter->prewarm && !emitter->playOnAwake && emitter->bursts.size() == 2 &&
+                          emitter->bursts[0] == kLoadedBurstA && emitter->bursts[1] == kLoadedBurstB,
+                      "prefab lost an emitter's duration, loop, prewarm, play-on-awake or bursts");
+            CHECK_MSG(emitter->playState == EmitterPlayState::Idle && emitter->pendingBurst == 0 && emitter->systemTime == 0.0f,
+                      "an emitter's play state is not in a prefab");
+        }
     }
 
     std::remove(kPrefab.c_str());
@@ -4342,6 +4372,181 @@ static void testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoff
     CHECK_MSG(SceneSerializer::SerializeToString(again) == once, "the menu is the same after a save and a load");
 }
 
+
+// ---- X6: the emitter's new keys ------------------------------------------------------------------------------------------------------------
+
+// The block `ComponentCodec::Write` writes for an entity's emitter: from its opening line to its closing one.
+static std::string emitterBlockOf(entt::registry& registry, entt::entity entity) {
+    std::ostringstream out;
+    ComponentCodec::Write(registry, entity, out, "    ", nullptr);
+    const std::string text = out.str();
+    const size_t begin = text.find("    \"ParticleEmitter\": {");
+    const size_t end = text.find("    },\n", begin);
+    return begin == std::string::npos || end == std::string::npos ? std::string() : text.substr(begin, end + 7 - begin);
+}
+
+static void testAnEmitterThatUsesNoX6KeyIsSavedAsItAlwaysWas() {
+    // The literals are what the writer of the Wave 2 tip (58e2008) wrote for these two emitters, made by a scratch program linked against
+    // that tree's library (/home/user/w3-evidence/X6/base-emitter-bytes.txt), not by this code.
+    entt::registry registry;
+    const auto plain = registry.create();
+    registry.emplace<ParticleEmitterComponent>(plain);
+    CHECK_MSG(emitterBlockOf(registry, plain) ==
+                  "    \"ParticleEmitter\": {\n"
+                  "      \"MaxParticles\": 100,\n"
+                  "      \"EmitRate\": 10,\n"
+                  "      \"ParticleLifetime\": 2,\n"
+                  "      \"StartColor\": [1, 0.6, 0.1, 1],\n"
+                  "      \"EndColor\": [1, 0, 0, 0],\n"
+                  "      \"VelocityRange\": [0.5, 2, 0.5],\n"
+                  "      \"ParticleSize\": 0.08\n"
+                  "    },\n",
+              "a default emitter writes the bytes it wrote before X6");
+
+    const auto authored = registry.create();
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(authored);
+    emitter.maxParticles = 321; emitter.emitRate = 33.5f; emitter.particleLifetime = 1.25f;
+    emitter.startColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f); emitter.endColor = glm::vec4(0.0f, 0.125f, 0.5f, 0.25f);
+    emitter.velocityRange = glm::vec3(1.5f, 2.5f, 3.5f); emitter.particleSize = 0.2f;
+    CHECK_MSG(emitterBlockOf(registry, authored) ==
+                  "    \"ParticleEmitter\": {\n"
+                  "      \"MaxParticles\": 321,\n"
+                  "      \"EmitRate\": 33.5,\n"
+                  "      \"ParticleLifetime\": 1.25,\n"
+                  "      \"StartColor\": [0.25, 0.5, 0.75, 1],\n"
+                  "      \"EndColor\": [0, 0.125, 0.5, 0.25],\n"
+                  "      \"VelocityRange\": [1.5, 2.5, 3.5],\n"
+                  "      \"ParticleSize\": 0.2\n"
+                  "    },\n",
+              "an emitter authored with the old fields only writes the bytes it wrote before X6");
+
+    // Runtime state is not a key: a playing, bursting emitter with a live pool writes the same bytes.
+    emitter.playState = EmitterPlayState::Playing;
+    emitter.systemTime = 1.5f;
+    emitter.pendingBurst = 7;
+    emitter.spawnCount = 99;
+    emitter.particles.resize(10);
+    CHECK_MSG(emitterBlockOf(registry, authored).find("Play") == std::string::npos &&
+                  emitterBlockOf(registry, authored).find("SystemTime") == std::string::npos &&
+                  emitterBlockOf(registry, authored).find("Pending") == std::string::npos,
+              "play state is runtime: it is not written");
+    CHECK_MSG(emitterBlockOf(registry, authored).find("\"ParticleSize\": 0.2\n    },\n") != std::string::npos,
+              "and the block still ends where it did");
+}
+
+static void testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers() {
+    struct Case {
+        const char* key;
+        void (*set)(ParticleEmitterComponent&);
+    };
+    const Case cases[] = {
+        {"\"Seed\": 5", [](ParticleEmitterComponent& e) { e.seed = 5u; }},
+        {"\"Shape\": \"sphere\"", [](ParticleEmitterComponent& e) { e.shape = EmitterShape::Sphere; }},
+        {"\"ShapeSize\": [1, 2, 3]", [](ParticleEmitterComponent& e) { e.shapeSize = glm::vec3(1.0f, 2.0f, 3.0f); }},
+        {"\"ShapeShell\": true", [](ParticleEmitterComponent& e) { e.shapeShell = true; }},
+        {"\"ConeAngle\": 40", [](ParticleEmitterComponent& e) { e.coneAngle = 40.0f; }},
+        {"\"Direction\": \"outward\"", [](ParticleEmitterComponent& e) { e.direction = EmitterDirection::Outward; }},
+        {"\"DirectionAxis\": [0, 0, 1]", [](ParticleEmitterComponent& e) { e.directionAxis = glm::vec3(0.0f, 0.0f, 1.0f); }},
+        {"\"SpeedMin\": 0.25", [](ParticleEmitterComponent& e) { e.speedMin = 0.25f; }},
+        {"\"SpeedMax\": 9", [](ParticleEmitterComponent& e) { e.speedMax = 9.0f; }},
+        {"\"Duration\": 2.5", [](ParticleEmitterComponent& e) { e.duration = 2.5f; }},
+        {"\"Loop\": false", [](ParticleEmitterComponent& e) { e.loop = false; }},
+        {"\"Prewarm\": true", [](ParticleEmitterComponent& e) { e.prewarm = true; }},
+        {"\"PlayOnAwake\": false", [](ParticleEmitterComponent& e) { e.playOnAwake = false; }},
+        {"\"Bursts\": [{\"Time\": 1, \"Count\": 10, \"Cycles\": 2, \"Interval\": 0.5}]",
+         [](ParticleEmitterComponent& e) { e.bursts.push_back(EmitterBurst{1.0f, 10u, 2u, 0.5f}); }},
+    };
+    const char* const allKeys[] = {"\"Seed\"", "\"Shape\"", "\"ShapeSize\"", "\"ShapeShell\"", "\"ConeAngle\"", "\"Direction\"", "\"DirectionAxis\"",
+                                   "\"SpeedMin\"", "\"SpeedMax\"", "\"Duration\"", "\"Loop\"", "\"Prewarm\"", "\"PlayOnAwake\"", "\"Bursts\""};
+    for (const Case& c : cases) {
+        entt::registry registry;
+        const auto entity = registry.create();
+        c.set(registry.emplace<ParticleEmitterComponent>(entity));
+        const std::string block = emitterBlockOf(registry, entity);
+        CHECK_MSG(block.find(c.key) != std::string::npos, std::string("written when it differs: ") + c.key);
+        int keysSeen = 0;
+        for (const char* key : allKeys) keysSeen += block.find(key) != std::string::npos ? 1 : 0;
+        CHECK_MSG(keysSeen == 1, std::string("and no other new key beside it: ") + c.key);
+        CHECK_MSG(block.find(",\n    },") == std::string::npos && block.find("\n\n") == std::string::npos &&
+                      block.rfind("\n    },\n") == block.size() - 8,
+                  std::string("with no stray comma or blank line: ") + c.key);
+
+        // And it reads back into that one field, the rest at their defaults.
+        entt::registry loaded;
+        const auto into = loaded.create();
+        Json::Value node;
+        std::string error;
+        CHECK_MSG(Json::Parse("{" + block.substr(0, block.size() - 2) + "}", node, error), "the block parses: " + error);
+        ComponentCodec::Read(loaded, into, node);
+        entt::registry expected;
+        const auto other = expected.create();
+        c.set(expected.emplace<ParticleEmitterComponent>(other));
+        const auto& a = loaded.get<ParticleEmitterComponent>(into);
+        const auto& b = expected.get<ParticleEmitterComponent>(other);
+        CHECK_MSG(a.seed == b.seed && a.shape == b.shape && a.shapeSize == b.shapeSize && a.shapeShell == b.shapeShell &&
+                      a.coneAngle == b.coneAngle && a.direction == b.direction && a.directionAxis == b.directionAxis && a.speedMin == b.speedMin &&
+                      a.speedMax == b.speedMax && a.duration == b.duration && a.loop == b.loop && a.prewarm == b.prewarm &&
+                      a.playOnAwake == b.playOnAwake && a.bursts == b.bursts,
+                  std::string("reads back: ") + c.key);
+    }
+}
+
+static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
+    entt::registry source;
+    const auto entity = makeFullyLoadedEntity(source);
+    const std::string text = SceneSerializer::SerializeToString(source);
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    (void)entity;
+    int seen = 0;
+    for (const auto e : loaded.view<ParticleEmitterComponent>()) {
+        const auto& emitter = loaded.get<ParticleEmitterComponent>(e);
+        ++seen;
+        CHECK_MSG(emitter.seed == 424242u && emitter.shape == EmitterShape::Cone && emitter.shapeSize == glm::vec3(1.5f, 2.5f, 3.5f) &&
+                      emitter.shapeShell && emitter.coneAngle == 33.0f && emitter.direction == EmitterDirection::Spread &&
+                      emitter.directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter.speedMin == 0.5f && emitter.speedMax == 4.5f &&
+                      emitter.duration == 3.5f && !emitter.loop && emitter.prewarm && !emitter.playOnAwake && emitter.bursts.size() == 2 &&
+                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB,
+                  "every key of a fully set emitter comes back");
+        CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.systemTime == 0.0f && emitter.pendingBurst == 0 && emitter.spawnCount == 0,
+                  "and the runtime state is a fresh one");
+    }
+    CHECK_EQ(seen, 1);
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "saved again it is the same text");
+}
+
+static void testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan() {
+    // A scene written before X6 holds no new key: every field is its default.
+    const std::string older = R"({"Version": 2, "Entities": [{"Tag": "Old", "ParticleEmitter": {"MaxParticles": 50, "EmitRate": 5}}]})";
+    // A scene from a build that knows more: shapes and directions this one lacks, a burst that is not an object, and more bursts than it keeps.
+    std::string many = R"({"Version": 2, "Entities": [{"Tag": "New", "ParticleEmitter": {"Shape": "torus", "Direction": "swirl", "Bursts": [3, {"Count": 4}, {"Time": 2.0, "Cycles": 0})";
+    for (int i = 0; i < 300; ++i) many += R"(, {"Time": 1.0})";
+    many += "]}}]}";
+    const std::vector<const std::string*> texts{&older, &many};
+    for (const std::string* text : texts) {
+        entt::registry registry;
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, *text);
+        CHECK_MSG(result.ok, result.message);
+        for (const auto e : registry.view<ParticleEmitterComponent>()) {
+            const auto& emitter = registry.get<ParticleEmitterComponent>(e);
+            const ParticleEmitterComponent defaults;
+            CHECK_MSG(emitter.seed == 0 && emitter.shape == EmitterShape::Point && emitter.direction == EmitterDirection::Legacy &&
+                          emitter.shapeSize == defaults.shapeSize && emitter.coneAngle == defaults.coneAngle && emitter.speedMin == defaults.speedMin &&
+                          emitter.speedMax == defaults.speedMax && emitter.duration == 0.0f && emitter.loop && !emitter.prewarm && emitter.playOnAwake,
+                      "a missing key, or a word this build does not know, is the default");
+            if (text == &older) CHECK_MSG(emitter.maxParticles == 50 && emitter.bursts.empty(), "an older emitter keeps what it had and has no bursts");
+            if (text == &many) {
+                CHECK_MSG(emitter.bursts.size() == 255, "the first 256 entries of a list are read (one of them was not an object), and no more");
+                const EmitterBurst expectedFirst{0.0f, 4u, 1u, 0.1f};
+                CHECK_MSG(emitter.bursts.size() >= 2 && emitter.bursts[0] == expectedFirst && emitter.bursts[1].time == 2.0f &&
+                              emitter.bursts[1].cycles == 0u,
+                          "a burst that is not an object is skipped, a burst with missing keys has the defaults, and a cycle count is kept as written");
+            }
+        }
+    }
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -4424,7 +4629,12 @@ static void runTests() {
     // S14.
     testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
     testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
+    // X6.
+    testAnEmitterThatUsesNoX6KeyIsSavedAsItAlwaysWas();
+    testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers();
+    testAnEmittersFullSetOfKeysRoundTripsThroughAScene();
+    testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1147)
+TEST_MAIN("test_serialize", 1236)
