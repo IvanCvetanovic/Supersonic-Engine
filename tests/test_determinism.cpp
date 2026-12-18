@@ -2959,6 +2959,16 @@ static void testAWriteToOneNumberOfTheTransformAdoptsThatNumberOnly() {
         CHECK_MSG(transform.scale == glm::vec3(3.0f, 3.0f, 9.0f) && transform.position == glm::vec3(10.0f, 20.0f, 30.0f), "and the tick that follows has the world's value for each");
         InterpolationSystem::EndTick(registry);
     }
+    {   // a size alone, with a tick straight after: the position and the turn are the world's
+        entt::registry registry;
+        const entt::entity body = drawnBody(registry);
+        registry.get<TransformComponent>(body).scale.x = 6.0f;
+        InterpolationSystem::BeginTick(registry);
+        const auto& transform = registry.get<TransformComponent>(body);
+        CHECK_MSG(transform.scale == glm::vec3(6.0f, 3.0f, 3.0f), "the size written is the world's, the two axes of it that were not written are put back");
+        CHECK_MSG(transform.position == glm::vec3(10.0f, 20.0f, 30.0f) && transform.rotation.y == 1.0f, "and the position and the turn are the world's");
+        InterpolationSystem::EndTick(registry);
+    }
     {   // a tick that began and was abandoned (a replay that ran out): the pose drawn at alpha 1 is the world's end, with the write in it
         entt::registry registry;
         const entt::entity body = drawnBody(registry);
@@ -3603,4 +3613,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 539)
+TEST_MAIN("test_determinism", 541)
