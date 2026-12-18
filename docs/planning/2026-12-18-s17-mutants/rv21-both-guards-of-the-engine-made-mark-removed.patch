@@ -1,0 +1,31 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..383a780 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -117,7 +117,7 @@ void drawPart(glm::vec3& live, glm::vec3& previous, glm::vec3& current, const gl
+ //
+ // A component made by hand restores whatever the frame left, unchanged, so a game that has one is as it was.
+ void putTheWorldsPoseBack(entt::registry& registry, entt::entity entity, InterpolatedTransformComponent& interp, TransformComponent& transform) {
+-    const bool engineMade = interp.automatic && interp.drawn;
++    const bool engineMade = interp.drawn;
+     interp.drawn = false;
+     if (!interp.captured) return;
+ 
+@@ -284,7 +284,7 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
+         // A number written since the last draw, with no tick run to take it up (BeginTick does), is the world's value as it is with the switch off: this frame is one of the
+         // ones that run none, nothing is drawn over it and its slide starts from it, at rest. Only the engine's own components ask (a hand-made one is drawn over whatever
+         // the frame left, as it always was).
+-        const bool engineMade = interp.automatic && interp.drawn;
++        const bool engineMade = interp.drawn;
+         drawPart(transform.position, interp.previousPosition, interp.currentPosition, interp.drawnPosition, engineMade,
+                  interp.previousPosition + (interp.currentPosition - interp.previousPosition) * t);
+         drawPart(transform.rotation, interp.previousRotation, interp.currentRotation, interp.drawnRotation, engineMade,
+@@ -293,7 +293,7 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
+                  interp.previousScale + (interp.currentScale - interp.previousScale) * t);
+ 
+         // What was just drawn, for the next BeginTick (or the next frame with no tick) to tell the picture from a write made after it (the engine's own components only).
+-        if (interp.automatic) {
++        if (true) {
+             interp.drawnPosition = transform.position;
+             interp.drawnRotation = transform.rotation;
+             interp.drawnScale = transform.scale;

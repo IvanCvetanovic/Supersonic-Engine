@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..d86e538 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -117,7 +117,7 @@ void drawPart(glm::vec3& live, glm::vec3& previous, glm::vec3& current, const gl
+ //
+ // A component made by hand restores whatever the frame left, unchanged, so a game that has one is as it was.
+ void putTheWorldsPoseBack(entt::registry& registry, entt::entity entity, InterpolatedTransformComponent& interp, TransformComponent& transform) {
+-    const bool engineMade = interp.automatic && interp.drawn;
++    const bool engineMade = interp.drawn;
+     interp.drawn = false;
+     if (!interp.captured) return;
+ 

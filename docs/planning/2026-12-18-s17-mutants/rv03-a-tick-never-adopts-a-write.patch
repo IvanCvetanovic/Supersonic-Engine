@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..a271584 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -89,7 +89,7 @@ bool sameBits(float a, float b) {
+ // the frame's alpha, which is what the switch exists to keep out of the simulation. A component made by hand is never engineMade: everything is put back, as it always was.
+ void putPartBack(glm::vec3& live, glm::vec3& current, const glm::vec3& drawn, bool engineMade) {
+     for (int k = 0; k < 3; ++k) {
+-        if (engineMade && !sameBits(live[k], drawn[k])) current[k] = live[k];
++        if (false && engineMade && !sameBits(live[k], drawn[k])) current[k] = live[k];
+         else live[k] = current[k];
+     }
+ }

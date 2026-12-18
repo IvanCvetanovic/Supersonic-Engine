@@ -1,0 +1,371 @@
+[
+ {
+  "id": "rv01-a-hand-made-component-records-what-it-drew",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (interp.automatic) {\n            interp.drawnPosition = transform.position;",
+  "new": "        if (true) {\n            interp.drawnPosition = transform.position;",
+  "what": "a component somebody authored adopts a write made since the frame was drawn, which only the engine's own may",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv02-a-write-is-told-from-the-picture-by-value",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "return std::memcmp(&a, &b, sizeof(float)) == 0;",
+  "new": "return a == b;",
+  "what": "a -0.0 written over a drawn +0.0 is put back, and a NaN written is never equal to itself",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv03-a-tick-never-adopts-a-write",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (engineMade && !sameBits(live[k], drawn[k])) current[k] = live[k];",
+  "new": "        if (false && engineMade && !sameBits(live[k], drawn[k])) current[k] = live[k];",
+  "what": "a nudge, a gizmo drag, a reparent or a rewind made outside a tick is discarded at the next BeginTick",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv04-a-turn-written-alone-is-put-back",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, engineMade);",
+  "new": "putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, false);",
+  "what": "a gizmo that only turns a body has the turn put back by the next tick",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv05-a-size-written-alone-is-put-back",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "putPartBack(transform.scale, interp.currentScale, interp.drawnScale, engineMade);",
+  "new": "putPartBack(transform.scale, interp.currentScale, interp.drawnScale, false);",
+  "what": "a size written alone has the size put back by the next tick",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv06-the-cache-is-not-made-the-worlds",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (auto* world = registry.try_get<WorldTransformComponent>(entity)) world->matrix = transform.getModelMatrix();\n",
+  "new": "",
+  "what": "a tick reads the DRAWN pose through the cached world matrix (SetParent, a layer): the hash depends on the frame's alpha",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv07-the-cache-is-rewritten-on-every-tick",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    if (engineMade && !registry.all_of<HierarchyComponent>(entity)) {",
+  "new": "    if (interp.automatic && !registry.all_of<HierarchyComponent>(entity)) {",
+  "what": "the second tick of a frame reads the pose the first tick left in the cache, where the switch off reads the one the frame resolved",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv08-the-cache-is-rewritten-from-the-picture",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    putPartBack(transform.position, interp.currentPosition, interp.drawnPosition, engineMade);\n    putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, engineMade);\n    putPartBack(transform.scale, interp.currentScale, interp.drawnScale, engineMade);\n\n    if (engineMade && !registry.all_of<HierarchyComponent>(entity)) {\n        if (auto* world = registry.try_get<WorldTransformComponent>(entity)) world->matrix = transform.getModelMatrix();\n    }\n",
+  "new": "    if (engineMade && !registry.all_of<HierarchyComponent>(entity)) {\n        if (auto* world = registry.try_get<WorldTransformComponent>(entity)) world->matrix = transform.getModelMatrix();\n    }\n\n    putPartBack(transform.position, interp.currentPosition, interp.drawnPosition, engineMade);\n    putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, engineMade);\n    putPartBack(transform.scale, interp.currentScale, interp.drawnScale, engineMade);\n",
+  "what": "the cache is made from the drawn pose, before the world's is put back over it",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv09-a-parented-bodys-cache-is-its-local-matrix",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    if (engineMade && !registry.all_of<HierarchyComponent>(entity)) {",
+  "new": "    if (engineMade) {",
+  "what": "a body parented between two ticks has the world matrix composed under its new parent replaced by its local one",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv10-a-frame-with-no-tick-draws-over-a-write",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (engineMade && !sameBits(live[k], drawn[k])) previous[k] = current[k] = live[k];",
+  "new": "        if (false && engineMade && !sameBits(live[k], drawn[k])) previous[k] = current[k] = live[k];",
+  "what": "at a refresh rate above the tick rate the slide is drawn over a write on every frame that runs no tick",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv11-a-written-number-does-not-start-the-slide-at-rest",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (engineMade && !sameBits(live[k], drawn[k])) previous[k] = current[k] = live[k];",
+  "new": "        if (engineMade && !sameBits(live[k], drawn[k])) { (void)previous; current[k] = live[k]; }",
+  "what": "a number written on a frame with no tick slides in from where the body was before the write",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv12-apply-forgets-what-it-drew-after-the-first-frame",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (interp.automatic) {\n            interp.drawnPosition = transform.position;",
+  "new": "        if (interp.automatic && !interp.drawn) {\n            interp.drawnPosition = transform.position;",
+  "what": "two frames with no tick between them: the second is compared with the pose the first drew, not the last, so its own slide reads as a write",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv13-the-drawn-flag-is-never-cleared",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    const bool engineMade = interp.automatic && interp.drawn;\n    interp.drawn = false;\n",
+  "new": "    const bool engineMade = interp.automatic && interp.drawn;\n",
+  "what": "a tick does not say the frame it began on is over, so the pose the tick leaves is read as a write by the next frame",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv14-taking-the-component-back-ignores-a-write",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (auto* transform = registry.try_get<TransformComponent>(entity)) putTheWorldsPoseBack(registry, entity, interp, *transform);",
+  "new": "        if (auto* transform = registry.try_get<TransformComponent>(entity); transform && interp.captured) {\n            transform->position = interp.currentPosition;\n            transform->rotation = interp.currentRotation;\n            transform->scale = interp.currentScale;\n        }",
+  "what": "a body reparented, or the switch turned off, after a write has the write replaced by the pose the last tick left (the rule of 28d7ba5)",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv15-the-engine-made-mark-is-the-whole-test",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    const bool engineMade = interp.automatic && interp.drawn;\n    interp.drawn = false;",
+  "new": "    const bool engineMade = interp.drawn;\n    interp.drawn = false;",
+  "what": "EQUIVALENT: `drawn` is only ever set for an automatic component, so the `automatic &&` in front of it adds nothing today; kept as belt and braces so that a later writer of `drawn` cannot hand a component somebody authored the engine's rule",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv16-false-opts-in",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "    case Json::Type::Bool: return value.AsBool(false);",
+  "new": "    case Json::Type::Bool: return true;",
+  "what": "\"Interpolated\": false switches interpolation ON",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv17-true-opts-in-nothing",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "    case Json::Type::Bool: return value.AsBool(false);",
+  "new": "    case Json::Type::Bool: return false;",
+  "what": "\"Interpolated\": true opts in nothing (au05 of the first pass, now on its assertion and not on the TEST_MAIN floor)",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv18-null-opts-in",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "    case Json::Type::Null: return false;",
+  "new": "    case Json::Type::Null: return true;",
+  "what": "\"Interpolated\": null switches interpolation ON",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv19-an-object-opts-in-nothing",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "    case Json::Type::Object: return true;",
+  "new": "    case Json::Type::Object: return false;",
+  "what": "\"Interpolated\": {} and the object that carries a distance opt in nothing",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv20-a-number-text-or-array-opts-in",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "neither an object nor true or false: the entity is not interpolated.\" << std::endl;\n    return false;",
+  "new": "neither an object nor true or false: the entity is not interpolated.\" << std::endl;\n    return true;",
+  "what": "\"Interpolated\": 1, \"yes\" or [1, 2] switch interpolation ON",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rv21-both-guards-of-the-engine-made-mark-removed",
+  "file": "src/core/InterpolationSystem.cpp",
+  "edits": [
+   {
+    "old": "    const bool engineMade = interp.automatic && interp.drawn;\n    interp.drawn = false;",
+    "new": "    const bool engineMade = interp.drawn;\n    interp.drawn = false;"
+   },
+   {
+    "old": "        const bool engineMade = interp.automatic && interp.drawn;\n",
+    "new": "        const bool engineMade = interp.drawn;\n"
+   },
+   {
+    "old": "        if (interp.automatic) {\n            interp.drawnPosition = transform.position;",
+    "new": "        if (true) {\n            interp.drawnPosition = transform.position;"
+   }
+  ],
+  "what": "a component somebody made or authored is given the engine's rule (a write is kept, the matrix cache is made the world's): the two guards that keep it out (rv01 and rv15 each remove one and are equivalent alone) are both gone",
+  "first": [
+   "test_determinism",
+   "test_serialize"
+  ],
+  "rest": [
+   "test_hierarchy",
+   "test_undo",
+   "test_simdriver",
+   "test_speed"
+  ]
+ }
+]

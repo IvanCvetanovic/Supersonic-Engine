@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 207f61a..b6494c7 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -151,7 +151,7 @@ bool InterpolatedKeyOptsIn(const Json::Value& value) {
+     switch (value.GetType()) {
+     case Json::Type::Object: return true;
+     case Json::Type::Bool: return value.AsBool(false);
+-    case Json::Type::Null: return false;
++    case Json::Type::Null: return true;
+     case Json::Type::Number:
+     case Json::Type::String:
+     case Json::Type::Array: break;
