@@ -1994,6 +1994,52 @@ static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample's `count` is a float parameter and `burst` takes an int: a count past what an int holds, or one that is not a number, was converted without a check (undefined
+// behaviour; on x86 it came out as INT_MIN, which the block refuses, and on an ARM CPU as INT_MAX), in the sample plugin games copy. It is clamped before the
+// conversion now: a huge count is a burst as large as the pool, and a count that is not a number, or is negative, asks for nothing.
+static void testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EmitterDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the emitter demo script");
+        return;
+    }
+    struct Row {
+        float count;
+        size_t want;
+        const char* name;
+    };
+    const Row rows[] = {
+        {12.0f, 12u, "an ordinary count"},
+        {1.0e10f, 256u, "a count past an int is as large as the pool"},
+        {std::numeric_limits<float>::infinity(), 256u, "an infinite count too"},
+        {-5.0f, 0u, "a negative count asks for nothing"},
+        {std::nanf(""), 0u, "a count that is not a number asks for nothing"},
+    };
+    for (const Row& row : rows) {
+        entt::registry registry;
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+        emitter.maxParticles = 256;
+        emitter.emitRate = 0.0f;
+        emitter.particleLifetime = 1000.0f;
+        emitter.playOnAwake = false;
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = "EmitterDemoScript";
+        script.isEnabled = true;
+        script.parameters.emplace_back("interval", 1.0f);
+        script.parameters.emplace_back("count", row.count);
+        for (int i = 0; i < 2; ++i) {   // tick 0 plays, tick 1 is the first burst
+            ScriptEngine::Update(registry, 1.0f / 60.0f);
+            ParticleSystem::Update(registry, 1.0f / 60.0f);
+        }
+        size_t live = 0;
+        for (const Particle& particle : emitter.particles) live += particle.active ? 1u : 0u;
+        CHECK_MSG(live == row.want, std::string(row.name) + ": " + std::to_string(row.want) + " particles, got " + std::to_string(live));
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 // A context an older engine would give it (no emitter block, no data): the script returns and does nothing, where the guard's absence is a null dereference.
 static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {
     HotReloadEngine plugin;
@@ -2020,6 +2066,7 @@ static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInterac
 static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {}
 static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {}
 static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {}
+static void testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt() {}
 static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {}
 #endif
 
@@ -2103,6 +2150,7 @@ static void runTests() {
     testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit();
     testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets();
     testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock();
+    testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt();
     testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
@@ -2129,7 +2177,7 @@ static void runTests() {
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 319)
+TEST_MAIN("test_scripts", 324)
 #else
 TEST_MAIN("test_scripts", 228)
 #endif
