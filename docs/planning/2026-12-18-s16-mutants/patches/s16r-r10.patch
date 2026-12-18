@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 4d8e475..8ebd20b 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -151,7 +151,7 @@ void Write(const entt::registry& registry, entt::entity entity, std::ostream& ou
+         out << member << "\"BoundsMax\": "; writeVec2(out, rig->boundsMax, d.boundsMax, safe); out << ",\n";
+         out << member << "\"ShakeMaxOffset\": " << nonNegative(rig->shakeMaxOffset, d.shakeMaxOffset) << ",\n";
+         out << member << "\"TraumaDecay\": " << nonNegative(rig->traumaDecay, d.traumaDecay) << ",\n";
+-        out << member << "\"ShakeFrequency\": " << positive(rig->shakeFrequency, d.shakeFrequency) << ",\n";
++        out << member << "\"ShakeFrequency\": " << safe(rig->shakeFrequency, d.shakeFrequency) << ",\n";
+         out << member << "\"ShakeSeed\": " << rig->shakeSeed << ",\n";
+         out << member << "\"ShakeAffectsPicking\": " << flag(rig->shakeAffectsPicking) << ",\n";
+         out << member << "\"Fit\": \"" << fitWord(rig->fit) << "\",\n";

@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index 78b48a4..de57445 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -81,7 +81,7 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
+             shift.x = CameraFollow::SnapToGrid(shift.x, snapStep);
+             shift.y = CameraFollow::SnapToGrid(shift.y, snapStep);
+         }
+-        if (shift.x == 0.0f && shift.y == 0.0f) continue;
++        if (shift.x == 0.0f || shift.y == 0.0f) continue;
+ 
+         // CollectSubtree replaces `subtree` (it clears its output first), so a layer never carries the last layer's entities.
+         TransformSystem::CollectSubtree(registry, root, subtree);

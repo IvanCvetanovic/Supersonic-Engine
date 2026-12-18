@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index 78b48a4..1397455 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -87,7 +87,7 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
+         TransformSystem::CollectSubtree(registry, root, subtree);
+         for (const entt::entity entity : subtree) {
+             auto* world = registry.try_get<WorldTransformComponent>(entity);
+-            if (world == nullptr) continue;
++            if (world == nullptr) break;
+             // A shift that fits can still overflow the SUM with a translation at the edge of a float: that entity is left where it is, and not drawn at infinity.
+             const float x = world->matrix[3].x + shift.x;
+             const float y = world->matrix[3].y + shift.y;

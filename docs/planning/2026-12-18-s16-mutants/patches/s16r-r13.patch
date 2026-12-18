@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 4d8e475..b4cf4fa 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -114,7 +114,7 @@ glm::vec2 vec2Or(const Json::Value& value, const glm::vec2& fallback, Axis&& axi
+ // had). Each rule is the reader's own (finiteOr, nonNegativeOr, positiveOr above), field for field.
+ 
+ float safe(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
+-float nonNegative(float value, float fallback) { return (std::isfinite(value) && value >= 0.0f) ? value : fallback; }
++float nonNegative(float value, float fallback) { return (value >= 0.0f) ? value : fallback; }
+ float positive(float value, float fallback) { return (std::isfinite(value) && value > 0.0f) ? value : fallback; }
+ 
+ template <class Axis>

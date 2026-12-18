@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 4d8e475..137f8b8 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -115,7 +115,7 @@ glm::vec2 vec2Or(const Json::Value& value, const glm::vec2& fallback, Axis&& axi
+ 
+ float safe(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
+ float nonNegative(float value, float fallback) { return (std::isfinite(value) && value >= 0.0f) ? value : fallback; }
+-float positive(float value, float fallback) { return (std::isfinite(value) && value > 0.0f) ? value : fallback; }
++float positive(float value, float fallback) { return (value > 0.0f) ? value : fallback; }
+ 
+ template <class Axis>
+ void writeVec2(std::ostream& out, const glm::vec2& value, const glm::vec2& fallback, Axis&& axis) {

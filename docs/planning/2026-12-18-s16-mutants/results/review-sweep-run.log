@@ -1,0 +1,45 @@
+ParallaxShift:233: if (!finite(camera) || !finite(from) || !finite(f)) return 0.0f; -> SURVIVED | 
+ParallaxShift:234: const float shift = (camera - from) * (1.0f - f); -> DOES-NOT-BUILD | raFollow.cpp:234:23: error: ‘shift’ was not declared in this scope
+SetTarget:402: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED | 
+SetTarget:403: auto* follow = registry.try_get<CameraFollowComponent>(camera); -> DOES-NOT-BUILD | scope
+SetTarget:404: if (follow == nullptr) return false; -> CAUGHT test_camera2d | The following tests FAILED:
+SetTarget:405: EntityIds::Id id = EntityIds::kNone; -> DOES-NOT-BUILD | pe
+SetTarget:407: id = EntityIds::Of(registry, target); -> SURVIVED | 
+SetTarget:408: if (id == EntityIds::kNone) id = EntityIds::AssignIfInUse(registry, target); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:766 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1072
+SetTarget:413: if (id != follow->target.id) follow->hasLastTarget = false; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1069 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1071
+SetTarget:414: follow->target.id = id; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:513 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:767
+ApplyParallax:72: std::vector<entt::entity> subtree; -> DOES-NOT-BUILD | s not declared in this scope
+ApplyParallax:74: std::vector<entt::entity> roots; -> DOES-NOT-BUILD | 6r/src/core/CameraPresentation.cpp:76:36: error: ‘roots’ was not declared in this scope; did you mean ‘root’?
+ApplyParallax:78: const auto& layer = registry.get<ParallaxComponent>(root); -> DOES-NOT-BUILD | ore/CameraPresentation.cpp:78:65: error: ‘layer’ was not declared in this scope
+ApplyParallax:79: glm::vec2 shift = CameraFollow::ParallaxShift(cameraXY, layer.anchor, layer.factor); -> DOES-NOT-BUILD | d parameter ‘cameraXY’ [-Wunused-parameter]
+ApplyParallax:81: shift.x = CameraFollow::SnapToGrid(shift.x, snapStep); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1788 | test_camera2d: 648 checks, 1 failures
+ApplyParallax:82: shift.y = CameraFollow::SnapToGrid(shift.y, snapStep); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1850 | test_camera2d: 648 checks, 1 failures
+ApplyParallax:84: if (shift.x == 0.0f && shift.y == 0.0f) continue; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1781 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1783
+ApplyParallax:87: TransformSystem::CollectSubtree(registry, root, subtree); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1766 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1768
+ApplyParallax:89: auto* world = registry.try_get<WorldTransformComponent>(entity); -> DOES-NOT-BUILD | nullptr) continue;
+ApplyParallax:90: if (world == nullptr) continue; -> CAUGHT test_camera2d | The following tests FAILED:
+ApplyParallax:92: const float x = world->matrix[3].x + shift.x; -> DOES-NOT-BUILD |  || !std::isfinite(y)) continue;
+ApplyParallax:93: const float y = world->matrix[3].y + shift.y; -> DOES-NOT-BUILD | ) continue;
+ApplyParallax:94: if (!std::isfinite(x) || !std::isfinite(y)) continue; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1821 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1822
+ApplyParallax:95: saved.push_back(SavedTranslation{entity, world->matrix[3]}); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1770 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1775
+ApplyParallax:96: world->matrix[3].x = x; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1766 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1768
+ApplyParallax:97: world->matrix[3].y = y; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1766 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1768
+RestoreParallax:104: if (!registry.valid(it->entity)) continue; -> SURVIVED | 
+RestoreParallax:105: if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) world->matrix[3] = it->translation; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1775 |   FAIL /tmp/w3-mut-
+RestoreParallax:107: saved.clear(); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1777 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1781
+PixelStep:65: if (cameraEntity == entt::null || !registry.valid(cameraEntity) || targetHeight == 0) return 0.0f; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1936 | test_camera2d: 648 checks, 1 failure
+PixelStep:66: const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity); -> DOES-NOT-BUILD | ent&, uint32_t)’:
+PixelStep:67: if (rig == nullptr || !rig->pixelSnap || !drawn.isOrthographic() || !(drawn.orthoHeight > 0.0f)) return 0.0f; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1933 |   FAIL /tmp/w3-mut-s16r/t
+PickingCamera:57: bool withShake = false; -> DOES-NOT-BUILD | ntation.cpp:60:77: error: ‘withShake’ was not declared in this scope
+PickingCamera:59: if (const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity)) withShake = rig->shakeAffectsPicking; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1740 | test_camer
+DeadZoneCentre:19: cameraPosition.y - (std::isfinite(lookAhead.y) ? lookAhead.y : 0.0f)); -> DOES-NOT-BUILD |                                                          ;
+DeadZoneRect:23: const glm::vec2 half(extentOrZero(halfExtent.x), extentOrZero(halfExtent.y)); -> DOES-NOT-BUILD | at Supersonic::CameraRigOverlay::{anonymous}::extentOrZero(float)’ defined but not used [-Wunused-function]
+
+SetTarget:402: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED | 
+SetTarget:403: auto* follow = registry.try_get<CameraFollowComponent>(camera); -> DOES-NOT-BUILD | scope
+SetTarget:404: if (follow == nullptr) return false; -> CAUGHT test_camera2d | The following tests FAILED:
+SetTarget:405: EntityIds::Id id = EntityIds::kNone; -> DOES-NOT-BUILD | pe
+SetTarget:407: id = EntityIds::Of(registry, target); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1102 | test_camera2d: 651 checks, 1 failures
+SetTarget:408: if (id == EntityIds::kNone) id = EntityIds::AssignIfInUse(registry, target); -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:766 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1072
+SetTarget:413: if (id != follow->target.id) follow->hasLastTarget = false; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1069 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1071
+SetTarget:414: follow->target.id = id; -> CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:513 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:767

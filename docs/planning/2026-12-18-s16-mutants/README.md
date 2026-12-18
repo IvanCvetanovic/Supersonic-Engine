@@ -133,3 +133,81 @@ The sixteen patches were applied again, one at a time, to the final tree (every 
 The sweep is of the functions a replay or the state hash depends on. It did not cover the editor's drawing (`CameraRigGizmo`), the inspector bodies (`CameraRigInspector`) or `EditorLayer::pickingCamera`: the pure rectangles
 and rules under them are held by `test_camerarig` and the headless-ImGui cases there, and what they look like on a real window, and whether the overlay follows the mouse, is the local handoff's
 ([V4 to V6](../2026-12-18-s16-local-handoff.md)). The render copy (`CameraPresentation`) is covered by the hand mutants M04, M05 and M12 and by `test_camera2d`'s cases, not statement by statement.
+
+---
+
+## The review pass (18 December 2026): the mutants of the fixes
+
+The review of S16 (ten findings, [the card's note](../2026-11-27-plan/cards/S16.md)) fixed eight things in code and documented two. This section is the mutation pass over THOSE fixes, run as the card asked: in a scratch worktree
+of the review's tip (`/tmp/w3-mut-s16r`, a detached checkout with its own Release build of the seven suites and `GameScripts`, `SUPERSONIC_WERROR` off, removed afterwards), one defect at a time, by
+[tools/review_mutants.py](tools/review_mutants.py) (`hand`, `fields` and `sweep`; the paths are the cloud box's). The suites are the same seven as above. The patches are in [patches/](patches/)
+(`s16r-r01.patch` to `s16r-r25.patch`, each applies to the tip with `git apply`), the logs in [results/](results/) (`review-hand-run-1.log` and `-2.log`, `review-fields-run.log`, `review-sweep-run.log`, and
+`review-red-first-failing-lines.txt`, the first failing lines of each fix's red run before the fix). **Baseline first**: the seven suites pass in the scratch tree before any mutant.
+
+### The twenty-five hand mutants
+
+"First" is the run against the cases written with each fix; "Final" is against the tip after the three cases this pass added (the commit `S16 review: three mutants of the fixes survived ...`).
+
+| Mutant | What it breaks | First | Final |
+|---|---|---|---|
+| `R01` | F3: a cut and the first tick do not clear the interpolated camera's `captured` (the frames after it are drawn as a slide) | killed, test_camera2d | killed |
+| `R02` | F3: `captured` is set to true instead of false | killed, test_camera2d | killed |
+| `R03` | F6: `SetTarget` never forgets the old target's place (`hasLastTarget`) | killed, test_camera2d | killed |
+| `R04` | F6: `SetTarget` forgets even when the same target is named again (a velocity lost every pass) | killed, test_camera2d | killed |
+| `R05` | F6: `SetTarget` forgets only for a NEW target and not for a cleared one | survived | **equivalent**, below |
+| `R06` | F4: `DeadZoneCentre` is the camera's position (the look-ahead is ignored) | killed, test_camerarig | killed |
+| `R07` | F4: `DeadZoneCentre` adds the look-ahead (the sign) | killed, test_camerarig | killed |
+| `R08` | F4: a look-ahead that is not finite on y reaches the rectangle | killed, test_camerarig | killed |
+| `R09` | F4: the gizmo draws the dead zone about the position (the old drawing) | killed, test_camerarig | killed |
+| `R10` | F9: the shake frequency is written by the old `safe` rule (a zero is written as zero and read back as 12) | killed, test_camerarig | killed |
+| `R11` | F9: `nonNegative` writes a valid zero as the default (`>=` becomes `>`) | killed, test_camerarig | killed |
+| `R12` | F9: `positive` writes a zero as zero (`>` becomes `>=`) | killed, test_camerarig | killed |
+| `R13` | F9: `nonNegative` lets an infinity through (the finiteness test is gone) | **survived** | killed, test_camerarig (`:431`, the new leg) |
+| `R14` | F9: the parallax factor is written by the non-negative rule (a negative factor is valid) | killed, test_camerarig | killed |
+| `R15` | F10: `ParallaxShift` lets a product that overflows through as an infinity | killed, test_camera2d | killed |
+| `R16` | F10: `ApplyParallax` shifts an entity whose sum overflows (the guard on the sum is gone) | killed, test_camera2d | killed |
+| `R17` | F10: the sum guard reads x and not y | **survived** | killed, test_camera2d (`:1830`, the y leg) |
+| `R18` | F10: the sum guard reads y and not x | killed, test_camera2d | killed |
+| `R19` | F10: an entity the guard passes over is saved all the same | **survived** | killed, test_camera2d (`:1822`, the list is empty) |
+| `R20` | F8: two layers that are not nested share their entities (the subtree is appended to) | killed, test_camera2d | killed |
+| `R21` | F8: the snap rounds x and leaves the y shift as it is | killed, test_camera2d | killed |
+| `R22` | F8: a child with no world matrix stops the layer (`continue` becomes `break`) | killed, test_camera2d | killed |
+| `R23` | F8: `RestoreParallax` without its `valid()` guard | survived | **equivalent**, below |
+| `R24` | F8: a layer is skipped when ONE axis of its shift is zero (`&&` becomes `||`) | killed, test_camera2d | killed |
+| `R25` | F9: `positive` lets an infinity through (added in the second run) | n/a | killed, test_camerarig (`:339`, a check that existed) |
+
+**Twenty-three killed, two equivalent.** Three were findings, a missing case each, and are held now: R13 (the writer's not-negative rule had never been given an infinity: `inf >= 0` is true and a stream names it
+`inf`, which no reader takes; the cases had NaNs and negative numbers), R17 (both overflow cases put the huge translation on x, so a guard that read x only passed) and R19 (the saved list is what the restore walks and a passed-over
+entity in it is a wrong contract, though its restore writes back its own bits). R25 is a mutant of the same defect as R13 on the other rule, and an older check already held it (`test_camerarig.cpp:339`: nothing written
+reads "inf" or "nan"), which is why the fix for R13 needed a leg of its own: the two rules are not held by the same line.
+
+**The two equivalent mutants, with what was checked.** R05: whether a cleared target is forgotten by `SetTarget` or by the next tick makes no difference, because the tick of a rig with no target clears `hasLastTarget` itself (the no-target
+branch of `step`, held by `testALostTargetIsForgottenAndAReacquiredOneIsACut`), and a new target set afterwards differs from the cleared one and forgets in `SetTarget`; no sequence of the two calls and ticks reads a place that one kept
+and the other cleared. R23: `registry.valid()` before `try_get` in `RestoreParallax` answers what `try_get` answers for a stale handle (null: EnTT 3.13.2's `try_get` checks the version of the handle against the sparse set, and asserts nothing), so
+the entity destroyed AND its slot reused between the shift and the restore (`testAnEntityDestroyedSinceTheShiftIsPassedOverByTheRestore` destroys and recycles it) is passed over with or without the line; it survives all seven suites by that argument.
+
+### The writer, one field at a time (14 mutants, no patches kept)
+
+The review's finding 9 generalised the reader's own rule to every field of the writer, so the mutation is the rule swapped back for the old `safe` (finite only) on each of the fourteen fields that have one
+(`tools/review_mutants.py fields`; [results/review-fields-run.log](results/review-fields-run.log)): `SmoothTime`, `DeadZone`, `LookAheadDistance`, `LookAheadTime`, `LookAheadHalfLife`, `ZoomTarget`, `ZoomSmoothTime`,
+`MinOrthoHeight`, `MaxOrthoHeight`, `ShakeMaxOffset`, `TraumaDecay` (not negative) and `ShakeFrequency`, `DesignSize`, `PixelsPerUnit` (positive). **Fourteen of fourteen killed by `test_camerarig`.**
+
+### The statement sweep of the functions the pass touched (36 statements)
+
+One statement deleted at a time from `ParallaxShift`, `SetTarget`, `ApplyParallax`, `RestoreParallax`, `PixelStep`, `PickingCamera`, `DeadZoneCentre` and `DeadZoneRect` (the functions of the pass that are pure or
+that a hash or a replay reads; `step`'s first-tick block was covered by the hand mutants R01 and R02, the one statement the pass added to it, and the F1 trauma fold by `testTrauma`'s bit patterns: a mutant that adds the
+two floats in a double is equivalent by argument and was not run: rounding a double sum of two floats to a float gives the float sum, since 53 bits is at least twice 24 plus 2). Eighteen were killed by their own suite, fourteen do not build (a declaration the next line needs, or an unused helper
+under `-Werror`), four survived:
+
+| Statement | Fate |
+|---|---|
+| `SetTarget`: `id = EntityIds::Of(registry, target);` | **a finding**: without it a registry with no allocator (`AssignIfInUse` answers `kNone`) did not name an entity that already holds an `IdComponent`; every other case's target got its id from the allocator. `testATargetThatAlreadyHoldsAnIdIsNamedByIt`; red against the line deleted (`test_camera2d.cpp:1102`, [results/review-sweep-run.log](results/review-sweep-run.log)) |
+| `SetTarget`: `if (camera == entt::null \|\| !registry.valid(camera)) return false;` | equivalent, as the first guard of the other four calls (above, in the first pass's table): the `try_get` after it answers null for the same entities |
+| `RestoreParallax`: `if (!registry.valid(it->entity)) continue;` | equivalent (R23) |
+| `ParallaxShift`: `if (!finite(camera) \|\| !finite(from) \|\| !finite(f)) return 0.0f;` | equivalent since the overflow guard of this pass: every input it refuses makes the product after it NaN or infinite (an infinity minus an infinity, an infinity times zero, a NaN), which `finite(shift) ? shift : 0.0f` answers with zero. Kept, as the line that says what the function promises |
+
+### What this pass cannot say
+
+`EditorLayer::BuildUI`'s three calls (the transform gizmo, the collider tool and the rig overlay through `pickingCamera`) are not mutated: they need a Vulkan offscreen pass and a selected entity in Play, which no suite builds.
+What is held is the arithmetic they rely on (`PickingCamera`'s fit and snap by `test_camera2d`, the overlay through whatever camera it is given by `test_camerarig`: R09 mutates the overlay's centre) and the wiring is the
+local handoff's V11. The leading viewport-less ticks (finding 2) and the fit against the bounds (finding 5) are documented limits with cases that HOLD the numbers (`test_camera2d`), not fixes with a defect to mutate.

@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 1406331..b472510 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -308,7 +308,7 @@ void step(entt::registry& registry, entt::entity entity, CameraFollowComponent&
+             // camera was before this jump: left as it is, a cut streaks across the whole distance in the frames after it (at 144 Hz over 60 ticks, two or three of them). Clearing
+             // `captured` makes this tick's EndTick take the new pose as both ends (the first tick of any interpolated entity does the same), so the picture is on the goal at once.
+             // Interpolation state is neither hashed nor saved, so nothing a replay reads moves.
+-            if (auto* interpolated = registry.try_get<InterpolatedCameraComponent>(entity)) interpolated->captured = false;
++            if (auto* interpolated = registry.try_get<InterpolatedCameraComponent>(entity)) interpolated->captured = true;
+         } else {
+             const glm::vec2 targetVelocity = follow.hasLastTarget ? (targetXY - follow.lastTarget) / dt : glm::vec2(0.0f);
+             const glm::vec2 lookGoal = CameraFollow::LookAheadGoal(follow.lookAheadSource, targetVelocity, facing,

@@ -1,0 +1,12 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index 78b48a4..225f881 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -79,7 +79,6 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
+         glm::vec2 shift = CameraFollow::ParallaxShift(cameraXY, layer.anchor, layer.factor);
+         if (snapStep > 0.0f) {
+             shift.x = CameraFollow::SnapToGrid(shift.x, snapStep);
+-            shift.y = CameraFollow::SnapToGrid(shift.y, snapStep);
+         }
+         if (shift.x == 0.0f && shift.y == 0.0f) continue;
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index 78b48a4..22cd4f2 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -84,7 +84,7 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
+         if (shift.x == 0.0f && shift.y == 0.0f) continue;
+ 
+         // CollectSubtree replaces `subtree` (it clears its output first), so a layer never carries the last layer's entities.
+-        TransformSystem::CollectSubtree(registry, root, subtree);
++        { std::vector<entt::entity> more; TransformSystem::CollectSubtree(registry, root, more); subtree.insert(subtree.end(), more.begin(), more.end()); }
+         for (const entt::entity entity : subtree) {
+             auto* world = registry.try_get<WorldTransformComponent>(entity);
+             if (world == nullptr) continue;
