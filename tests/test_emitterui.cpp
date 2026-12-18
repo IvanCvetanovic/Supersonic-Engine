@@ -146,9 +146,17 @@ static void testLeavingEditModeEndsThePreview() {
     preview.Drive(registry, entity, false, 1.0f / 60.0f);
     CHECK_MSG(isFresh(registry.get<ParticleEmitterComponent>(entity)), "a frame that is not editing ends it");
     // And it does not step an emitter that Play (the simulation) owns.
+    // (After EVERY frame, and an odd number of them: a preview that stepped an emitter on one frame and ended it on the next would show nothing
+    // after an even count.)
     ParticleSystem::Play(registry.get<ParticleEmitterComponent>(entity));
-    for (int i = 0; i < 20; ++i) preview.Drive(registry, entity, false, 1.0f / 60.0f);
-    CHECK_MSG(registry.get<ParticleEmitterComponent>(entity).spawnCount == 0u, "and while Play is on it steps nothing");
+    bool steppedOnce = false;
+    for (int i = 0; i < 21; ++i) {
+        preview.Drive(registry, entity, false, 1.0f / 60.0f);
+        const ParticleEmitterComponent& owned = registry.get<ParticleEmitterComponent>(entity);
+        if (owned.spawnCount != 0u || owned.systemTime != 0.0f || preview.Previewed() != entt::null) steppedOnce = true;
+    }
+    CHECK_MSG(!steppedOnce, "and while Play is on it steps nothing, on any frame");
+    CHECK_MSG(registry.get<ParticleEmitterComponent>(entity).playState == EmitterPlayState::Playing, "and leaves the emitter Play started where it is");
 }
 
 static void testAStaleSelectionIsNotAnError() {
