@@ -2,13 +2,29 @@
 # Statement-deletion sweep: deletes one single-line statement at a time from a line range of a file in the scratch worktree, builds only the suites asked for, runs them, restores.
 # usage: sweep.py WT OUT file first last suite[,suite...] tag [extra,build,targets]
 # A suite that runs past two minutes is a hang and counts as a kill (a deleted statement can make a loop endless).
-import subprocess, sys, os, re, time
+import subprocess, sys, os, re, time, signal
 WT, OUT, FILE, FIRST, LAST, SUITES, TAG = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6].split(','), sys.argv[7]
 EXTRA = sys.argv[8].split(',') if len(sys.argv) > 8 else []
 os.makedirs(OUT, exist_ok=True)
 path = os.path.join(WT, FILE)
+
+def run_group(cmd, timeout, cwd):
+    # Own process group, and the whole group killed at the timeout: `subprocess.run(shell=True, timeout=)` kills the shell and leaves a test the shell started running, so a mutant
+    # that made a suite loop forever left a process behind at full CPU for hours (the review pass of S18 found one, 3.5 CPU-hours old, and it was no mutant's: a harness's).
+    # A hang is a timed out run: the caller decides what it counts as.
+    proc = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:   # the timeout, and also a Ctrl-C or a SIGTERM of the harness itself (the group is in a session of its own and would outlive it)
+        try: os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+        try: proc.communicate(timeout=10)
+        except Exception: pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
 def sh(cmd, timeout=1800):
-    return subprocess.run(cmd, shell=True, cwd=WT, capture_output=True, text=True, timeout=timeout)
+    return run_group(cmd, timeout, WT)
 orig = open(path).read().split('\n')
 cands = []
 depth_skip = ('//', '#', '/*', '*', 'static_assert', 'using ', 'constexpr ', 'namespace', 'template', 'struct ', 'class ', 'enum ')
