@@ -977,9 +977,12 @@ static void testTheSetterWritesNothingWhenNothingChanged() {
     write(root / "textures/same.png.meta", handWritten);
     const fs::path meta = root / "textures/same.png.meta";
     std::error_code ec;
-    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(48);
-    fs::last_write_time(meta, old, ec);
+    fs::last_write_time(meta, fs::file_time_type::clock::now() - std::chrono::hours(48), ec);
     CHECK_MSG(!ec, "the file's time could be set back");
+    // What the file system KEEPS of that time, read back: one that truncates a time to a second or two (HFS+, FAT) hands back a different value than the one set, and
+    // a comparison against the value set would then fail with nothing rewritten.
+    const auto old = fs::last_write_time(meta, ec);
+    CHECK_MSG(!ec, "and read back");
 
     AssetDatabase::TextureSettings same;
     same.filter = AssetDatabase::TextureFilter::Nearest;
@@ -1359,4 +1362,4 @@ void runTests() {
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 299)
+TEST_MAIN("test_assetdatabase", 300)
