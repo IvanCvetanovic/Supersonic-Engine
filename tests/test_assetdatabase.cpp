@@ -1196,6 +1196,7 @@ static void testTheImportPanelAppliesRevertsAndRefusesWithASentence() {
     panel.UsePixelArtPreset();
     const std::string said = panel.Apply(failed);
     CHECK_MSG(!failed && said.find("Applied to " + asset) != std::string::npos, "apply says it applied: " + said);
+    CHECK_MSG(said.find("read again") != std::string::npos && said.find("next time") == std::string::npos, "and, with a hook, that the texture is read again and not that it waits: " + said);
     CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset) == AssetDatabase::PixelArtPreset(), "the file holds the preset");
     CHECK_MSG(readAll(root / "textures/sheet.png.meta").find(guidLine(guid)) != std::string::npos, "with the identity it had");
     CHECK_MSG(reloaded.size() == 1 && reloaded[0] == asset, "the texture was handed to the reload hook once, by its path");
@@ -1206,7 +1207,7 @@ static void testTheImportPanelAppliesRevertsAndRefusesWithASentence() {
     CHECK(hookless.Open(asset, error));
     hookless.Edited().wrap = AssetDatabase::TextureWrap::Repeat;
     const std::string quiet = hookless.Apply(failed);
-    CHECK_MSG(!failed && quiet.find("next time") != std::string::npos, "with no hook it says the settings wait for the next load: " + quiet);
+    CHECK_MSG(!failed && quiet.find("next time") != std::string::npos && quiet.find("read again") == std::string::npos, "with no hook it says the settings wait for the next load: " + quiet);
     CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset).wrap == AssetDatabase::TextureWrap::Repeat, "and the file was written all the same");
 
     // A .meta that went away under the panel: a failure, naming it, with nothing reloaded and the panel still dirty.
@@ -1358,4 +1359,4 @@ void runTests() {
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 298)
+TEST_MAIN("test_assetdatabase", 299)

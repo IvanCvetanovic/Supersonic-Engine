@@ -147,4 +147,14 @@ glm::vec2 NineSliceSystem::SizeAfterScale(const glm::vec2& size, const glm::vec3
     return glm::vec2(axis(size.x, scaleBefore.x, scaleAfter.x), axis(size.y, scaleBefore.y, scaleAfter.y));
 }
 
+glm::vec2 NineSliceSystem::ScaleDrag::Frame(entt::entity who, const glm::vec2& currentSize, const glm::vec3& scaleBefore, const glm::vec3& scaleAfter) {
+    // A drag begins at the first frame, and again when the tool is on another entity than the drag began on (a selection that changed under it).
+    if (!active || entity != who) {
+        active = true;
+        entity = who;
+        startSize = currentSize;
+    }
+    return SizeAfterScale(startSize, scaleBefore, scaleAfter);
+}
+
 } // namespace Supersonic

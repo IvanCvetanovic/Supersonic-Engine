@@ -2957,8 +2957,10 @@ void InspectorPanel::RenderGizmo(
     const ImVec2& viewportPos,
     const ImVec2& viewportSize) {
 
-    if (selectedEntity == entt::null || !registry.valid(selectedEntity)) return;
-    if (!registry.all_of<TransformComponent>(selectedEntity)) return;
+    if (selectedEntity == entt::null || !registry.valid(selectedEntity) || !registry.all_of<TransformComponent>(selectedEntity)) {
+        m_nineSliceDrag.End();   // nothing to drag: a later drag of the same entity must not begin from this one's start
+        return;
+    }
 
     // Was hardcoded false, which was unreachable until the viewport could be
     // orthographic at all and is worth being accurate about now that it can.
@@ -2992,30 +2994,35 @@ void InspectorPanel::RenderGizmo(
         glm::value_ptr(model)
     );
 
+    // A nine-slice (S15) is resized through its SIZE, never its scale: the scale multiplies the whole mesh, corners included, and a
+    // nine-slice resized by scaling is a plain sprite. So the scale tool grows the box and gives the matrix its old axis lengths back.
+    //
+    // ImGuizmo's scale is CUMULATIVE since the drag began, and the scale put back each frame keeps `before` at the lengths the drag began
+    // with, so after / before is the factor the mouse has made so far and the box is the size it had when the mouse went down times it
+    // (NineSliceSystem::ScaleDrag). It is taken on every frame of the drag, including one where the matrix did not change (a factor brought
+    // back to exactly one is the box the drag began with, and nothing below would write it).
+    NineSliceComponent* slice = registry.try_get<NineSliceComponent>(selectedEntity);
+    const bool scaling = (static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0;
+    if (!ImGuizmo::IsUsing() || slice == nullptr || !scaling) m_nineSliceDrag.End();
+    glm::vec3 localScaleBefore(1.0f);
+    if (ImGuizmo::IsUsing() && slice != nullptr && scaling) {
+        glm::vec3 lengthsBefore, lengthsAfter;
+        for (int axis = 0; axis < 3; ++axis) {
+            lengthsBefore[axis] = glm::length(glm::vec3(before[axis]));
+            lengthsAfter[axis] = glm::length(glm::vec3(model[axis]));
+        }
+        slice->size = m_nineSliceDrag.Frame(selectedEntity, slice->size, lengthsBefore, lengthsAfter);
+        for (int axis = 0; axis < 3; ++axis) {
+            if (lengthsBefore[axis] > 0.0f && lengthsAfter[axis] > 0.0f) {
+                model[axis] *= lengthsBefore[axis] / lengthsAfter[axis];
+            }
+        }
+        localScaleBefore = registry.get<TransformComponent>(selectedEntity).scale;
+    }
+
     // Only write back when the gizmo actually changed the matrix. IsUsing() is
     // already true on the click frame with a zero drag delta.
     if (ImGuizmo::IsUsing() && model != before) {
-        // A nine-slice (S15) is resized through its SIZE, never its scale: the scale multiplies the whole mesh, corners included, and a
-        // nine-slice resized by scaling is a plain sprite. So the scale tool grows the box by the ratio of the axis lengths and gives the
-        // matrix its old axis lengths back, and what is written under the parent is a move and a turn with the scale as it was.
-        NineSliceComponent* slice = registry.try_get<NineSliceComponent>(selectedEntity);
-        const bool scaling = (static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0;
-        glm::vec3 localScaleBefore(1.0f);
-        if (slice != nullptr && scaling) {
-            glm::vec3 lengthsBefore, lengthsAfter;
-            for (int axis = 0; axis < 3; ++axis) {
-                lengthsBefore[axis] = glm::length(glm::vec3(before[axis]));
-                lengthsAfter[axis] = glm::length(glm::vec3(model[axis]));
-            }
-            slice->size = NineSliceSystem::SizeAfterScale(slice->size, lengthsBefore, lengthsAfter);
-            for (int axis = 0; axis < 3; ++axis) {
-                if (lengthsBefore[axis] > 0.0f && lengthsAfter[axis] > 0.0f) {
-                    model[axis] *= lengthsBefore[axis] / lengthsAfter[axis];
-                }
-            }
-            localScaleBefore = registry.get<TransformComponent>(selectedEntity).scale;
-        }
-
         // Converts the new world matrix back into a local transform under the
         // entity's parent, using the engine's own Euler convention.
         TransformSystem::SetWorldMatrix(registry, selectedEntity, model);

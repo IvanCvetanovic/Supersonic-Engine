@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include "ImGuizmo.h"
 #include "core/Components.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "editor/ColliderEdit.hpp"
 
 namespace Supersonic {
@@ -91,6 +92,8 @@ private:
     static void decomposeToTransform(const glm::mat4& model, TransformComponent& transform);
 
     ImGuizmo::OPERATION m_gizmoOperation{ImGuizmo::TRANSLATE};
+    // The drag of the scale tool over a nine-slice (S15): the box it began with, so that a cumulative scale is not applied to every frame's size.
+    NineSliceSystem::ScaleDrag m_nineSliceDrag;
     bool m_viewIs2D{false};
 
     // The one-line note under a collider that the solver does not use because the entity carries a stronger one, and, for a box, a sphere

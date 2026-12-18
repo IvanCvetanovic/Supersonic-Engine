@@ -17,6 +17,7 @@
 #include "core/Activation.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/ModelLoader.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/StateHash.hpp"
@@ -1026,6 +1027,95 @@ static void testTheScaleToolGrowsTheBoxAndNotTheScale() {
     CHECK_MSG(NineSliceSystem::SizeAfterScale(size, {1.0f, 1.0f, 1.0f}, {inf, nan, 1.0f}) == size, "on either side of the ratio");
 }
 
+// ImGuizmo hands back the scale CUMULATIVE since the mouse went down, not the step of the frame, and the inspector puts the entity's scale back every
+// frame, so the "before" of every frame of a drag is the lengths the entity started with and the "after" is that times the factor so far.
+static void testADragOfTheScaleToolGrowsTheBoxFromWhereItBeganAndDoesNotCompound() {
+    NineSliceSystem::ScaleDrag drag;
+    const entt::entity a = static_cast<entt::entity>(1);
+    const entt::entity b = static_cast<entt::entity>(2);
+    const glm::vec3 one(1.0f);
+
+    glm::vec2 size(4.0f, 2.0f);
+    const float factors[] = {1.5f, 1.25f, 2.0f};   // the mouse goes out, comes back a little and goes out again: the box follows the LAST factor
+    std::vector<glm::vec2> seen;
+    for (const float factor : factors) {
+        size = drag.Frame(a, size, one, glm::vec3(factor, factor, 1.0f));
+        seen.push_back(size);
+    }
+    CHECK_MSG(seen[0] == glm::vec2(6.0f, 3.0f) && seen[1] == glm::vec2(5.0f, 2.5f) && seen[2] == glm::vec2(8.0f, 4.0f),
+              "each frame is the size the drag began with times that frame's factor, not the last frame's size times it: " + std::to_string(seen[2].x) + " x " + std::to_string(seen[2].y));
+    CHECK_MSG(drag.active && drag.entity == a && drag.startSize == glm::vec2(4.0f, 2.0f), "and the drag remembers where it began");
+
+    // An entity that already had a scale: the lengths before are its own and the ratio is still after over before.
+    NineSliceSystem::ScaleDrag scaled;
+    glm::vec2 grown(4.0f, 2.0f);
+    grown = scaled.Frame(a, grown, glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(3.0f, 4.0f, 9.0f));
+    grown = scaled.Frame(a, grown, glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(3.0f, 4.0f, 9.0f));
+    CHECK_MSG(grown == glm::vec2(6.0f, 4.0f), "from a scale of two a factor of one and a half and two is the same box every frame, and z is not the box's");
+
+    // The factor coming back to exactly one is the box it began with.
+    size = drag.Frame(a, size, one, one);
+    CHECK_MSG(size == glm::vec2(4.0f, 2.0f), "a drag brought back to its start is the box it started with");
+
+    // A scale through zero keeps the start's size on that axis and the drag goes on from where it began.
+    size = drag.Frame(a, size, one, glm::vec3(0.0f, 3.0f, 1.0f));
+    CHECK_MSG(size == glm::vec2(4.0f, 6.0f), "an axis dragged to zero keeps the size the drag began with, the other grows");
+    size = drag.Frame(a, size, one, glm::vec3(2.0f, 3.0f, 1.0f));
+    CHECK_MSG(size == glm::vec2(8.0f, 6.0f), "and is not collapsed for good when the factor comes back");
+
+    // The tool let go: the next drag begins from the size the box has then.
+    drag.End();
+    CHECK_MSG(!drag.active && drag.entity == entt::null, "End leaves no drag behind");
+    size = drag.Frame(a, size, one, glm::vec3(2.0f, 1.0f, 1.0f));
+    CHECK_MSG(size == glm::vec2(16.0f, 6.0f) && drag.startSize == glm::vec2(8.0f, 6.0f), "a second drag begins at the size the first one left, not at the first one's start");
+
+    // Another entity taking the tool mid-drag starts a drag of its own and does not inherit the first one's size.
+    const glm::vec2 other = drag.Frame(b, glm::vec2(1.0f, 1.0f), one, glm::vec3(3.0f, 3.0f, 1.0f));
+    CHECK_MSG(other == glm::vec2(3.0f, 3.0f) && drag.entity == b && drag.startSize == glm::vec2(1.0f, 1.0f), "a drag on another entity begins afresh");
+    const glm::vec2 back = drag.Frame(a, glm::vec2(7.0f, 7.0f), one, glm::vec3(2.0f, 2.0f, 1.0f));
+    CHECK_MSG(back == glm::vec2(14.0f, 14.0f) && drag.entity == a, "and so does going back to the first without letting go");
+}
+
+// A plain quad (no border, a texture of no known size, a box too small for its corners) is bounded and given a tangent like every other quad the
+// engine makes: ModelLoader::GenerateQuad's comment says what went wrong when it was not (a sprite that vanished when its centre left the view).
+static void testEveryShapeABakeCanTakeIsBoundedAndHasATangentLikeAGeneratedQuad() {
+    MeshData reference;
+    CHECK(ModelLoader::GenerateQuad(4.0f, 2.0f, reference));
+    const glm::vec4 want = reference.vertices.empty() ? glm::vec4(0.0f) : reference.vertices[0].tangent;
+    CHECK_MSG(glm::length(glm::vec3(want)) > 0.99f && (want.w == 1.0f || want.w == -1.0f), "the control: a generated quad has a unit tangent and a handedness");
+
+    const auto tangentsRight = [&](const MeshData& mesh) {
+        if (mesh.vertices.empty()) return false;
+        for (const auto& v : mesh.vertices) {
+            if (!(test::nearly(v.tangent.x, want.x, 1e-5f) && test::nearly(v.tangent.y, want.y, 1e-5f) && test::nearly(v.tangent.z, want.z, 1e-5f) && v.tangent.w == want.w)) return false;
+        }
+        return true;
+    };
+
+    struct Case { const char* what; NineSliceComponent slice; uint32_t w, h; };
+    NineSliceComponent plain = frame(4.0f, 2.0f, 0.0f);
+    NineSliceComponent nopic = frame(4.0f, 2.0f);
+    NineSliceComponent tiny = frame(0.5f, 0.5f);
+    NineSliceComponent patched = frame(4.0f, 2.0f);
+    for (NineSliceComponent* slice : {&plain, &nopic, &tiny, &patched}) slice->pivot = {0.25f, 0.75f};
+    const Case cases[] = {
+        {"no border", plain, 32, 32},
+        {"no texture size", nopic, 0, 0},
+        {"a box too small for its corners", tiny, 32, 32},
+        {"nine patches", patched, 32, 32},
+    };
+    for (const auto& c : cases) {
+        MeshData mesh;
+        CHECK(NineSliceSystem::Bake(c.slice, c.w, c.h, mesh));
+        const glm::vec2 size = c.slice.size;
+        const glm::vec3 min(-0.25f * size.x, -0.75f * size.y, 0.0f);
+        const glm::vec3 max(0.75f * size.x, 0.25f * size.y, 0.0f);
+        CHECK_MSG(vec3Near(mesh.boundsMin, min) && vec3Near(mesh.boundsMax, max),
+                  std::string(c.what) + ": the bounds are the box about its pivot, not the (0,0,0) point a mesh starts with");
+        CHECK_MSG(tangentsRight(mesh), std::string(c.what) + ": every vertex has the tangent a generated quad has");
+    }
+}
+
 namespace {
 
 struct FakeMeshes {
@@ -1056,9 +1146,17 @@ struct FakeMeshes {
 
 struct FakeTextures {
     std::map<uint32_t, std::pair<uint32_t, uint32_t>> sizes;
+    // A registry whose "no" still writes into its outputs (the contract says a false answer's numbers mean nothing).
+    bool scribbleOnNo{false};
     bool PixelSize(uint32_t id, uint32_t& width, uint32_t& height) const {
         const auto it = sizes.find(id);
-        if (it == sizes.end()) return false;
+        if (it == sizes.end()) {
+            if (scribbleOnNo) {
+                width = 64;
+                height = 64;
+            }
+            return false;
+        }
         width = it->second.first;
         height = it->second.second;
         return true;
@@ -1145,6 +1243,18 @@ static void testATextureThatIsNotThereYetIsAPlainQuadUntilItIs() {
     CHECK_MSG(meshes.calls.size() == 2 && meshes.call(1) == "replace 11 9", "and when the texture's size arrives the same mesh becomes nine patches: " + meshes.call(1));
 }
 
+static void testAnAnswerOfNoIsNoSizeWhateverTheRegistryWroteBesideIt() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;   // id 5 is not known, and the registry says so while leaving 64 x 64 in the outputs
+    textures.scribbleOnNo = true;
+    const entt::entity entity = makeSlice(registry, frame(4.0f, 2.0f));
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.call(0) == "upload " + NineSliceSystem::MeshKey(entity) + " 1", "a texture that is not known is one quad, whatever numbers came back with the no: " + meshes.call(0));
+    const NineSliceComponent& slice = registry.get<NineSliceComponent>(entity);
+    CHECK_MSG(slice.bakedHash == NineSliceSystem::ContentHash(slice, 0, 0), "and what it remembers is the hash of a size of nothing, so the real size rebakes it");
+}
+
 static void testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot() {
     entt::registry registry;
     FakeMeshes meshes;
@@ -1170,6 +1280,7 @@ static void testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot() {
     registry.get<NineSliceComponent>(entity).size = {2.0f, 2.0f};
     NineSliceSystem::Sync(registry, meshes, textures);
     CHECK_MSG(meshes.calls.size() == 2 && meshes.call(1).rfind("replace 11", 0) == 0, "and when it is given a size again it takes its old slot back rather than growing the registry");
+    CHECK_MSG(registry.get<RenderableComponent>(entity).meshID == 11u && registry.get<NineSliceComponent>(entity).meshID == 11u, "and draws with it: the old slot's id is handed back to the renderable");
 }
 
 static void testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked() {
@@ -1251,11 +1362,14 @@ static void runTests() {
     testTheContentHashSeesEverythingTheBakeReadsAndNothingElse();
     testTheMeshKeyIsTheEntitysIndexAndNotATilemapsKey();
     testTheScaleToolGrowsTheBoxAndNotTheScale();
+    testADragOfTheScaleToolGrowsTheBoxFromWhereItBeganAndDoesNotCompound();
+    testEveryShapeABakeCanTakeIsBoundedAndHasATangentLikeAGeneratedQuad();
     testASliceIsBakedAndUploadedOnceAndThenLeftAlone();
     testEveryEditThatChangesThePictureReplacesTheSameMesh();
     testATextureThatIsNotThereYetIsAPlainQuadUntilItIs();
+    testAnAnswerOfNoIsNoSizeWhateverTheRegistryWroteBesideIt();
     testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot();
     testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked();
 }
 
-TEST_MAIN("test_sprite", 199)
+TEST_MAIN("test_sprite", 226)

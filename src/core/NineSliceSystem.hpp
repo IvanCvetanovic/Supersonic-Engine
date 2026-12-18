@@ -122,6 +122,25 @@ public:
     static glm::vec2 SizeAfterScale(const glm::vec2& size, const glm::vec3& scaleBefore,
                                     const glm::vec3& scaleAfter);
 
+    // One drag of the editor's scale tool over a nine-slice. ImGuizmo does not report a scale step; it reports the scale CUMULATIVE since the drag
+    // began (the matrix it hands back has the lengths the entity had when the mouse went down times the factor the mouse has made so far), so a
+    // box grown frame by frame from its CURRENT size, by that factor each frame, compounds: a drag to twice the size would end at several times it.
+    // The drag remembers the size the box had when it began and every frame is that size times the frame's ratio.
+    //
+    // Pure and per panel: `Frame` starts a drag on its first call (or when the entity is not the one the drag began on) and answers the box for
+    // that frame; `End` is called on every frame the tool is not in use.
+    struct ScaleDrag {
+        bool active{false};
+        entt::entity entity{entt::null};
+        glm::vec2 startSize{1.0f, 1.0f};
+
+        glm::vec2 Frame(entt::entity who, const glm::vec2& currentSize, const glm::vec3& scaleBefore, const glm::vec3& scaleAfter);
+        void End() {
+            active = false;
+            entity = entt::null;
+        }
+    };
+
     // Brings every nine-slice's mesh up to date. `Meshes` has Find(key) -> id or
     // kNoMesh, Upload(key, data) -> id and Replace(id, data); `Textures` has
     // PixelSize(id, width, height) -> bool.
