@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdint>
+#include <cstdio>
 
 namespace Supersonic::EmitterInspector {
 
@@ -117,11 +118,17 @@ void drawPreviewRow(ParticleEmitterComponent& emitter) {
     if (ImGui::Button(ICON_FA_FIRE "  Burst")) ParticleSystem::Burst(emitter, static_cast<uint32_t>(std::max(burstCount, 0)));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Spawns this many particles on the next update (a paused emitter keeps them waiting).");
 
-    ImGui::TextDisabled("%s  -  %zu live  -  %.2f s into the run", stateWord(emitter.playState), liveCount(emitter),
-                        static_cast<double>(emitter.systemTime));
+    ImGui::TextDisabled("%s", StatusLine(emitter).c_str());
 }
 
 } // namespace
+
+std::string StatusLine(const ParticleEmitterComponent& emitter) {
+    char text[192];
+    std::snprintf(text, sizeof(text), "%s  -  %zu live  -  %.2f s into the run", stateWord(emitter.playState), liveCount(emitter),
+                  static_cast<double>(emitter.systemTime));
+    return text;
+}
 
 bool Draw(ParticleEmitterComponent& emitter) {
     bool changed = false;

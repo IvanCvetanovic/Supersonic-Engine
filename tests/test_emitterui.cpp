@@ -18,6 +18,7 @@
 #include <imgui_internal.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -222,10 +223,14 @@ namespace {
 float g_windowHeight = 4100.0f;
 float g_findDepth = 1500.0f;
 
+// How many frames drawn since the last reset said the section changed something (what the editor turns into one undo step).
+int g_changedFrames = 0;
+
 struct HeadlessImGui {
     explicit HeadlessImGui(float windowHeight = 4100.0f, float findDepth = 1500.0f) {
         g_windowHeight = windowHeight;
         g_findDepth = findDepth;
+        g_changedFrames = 0;
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(900.0f, windowHeight + 100.0f);
@@ -252,6 +257,36 @@ struct DrawResult {
     std::vector<ImGuiID> wanted;   // the IDs the caller asked about, hashed in the window the section is drawn in
 };
 
+// The ID of the widget `label` names, in the window the section is drawn in. Two spellings beyond a plain label:
+//  "<row>|<label>"        a widget inside the scope the burst list pushes for that row;
+//  "Group>part>...>last"  a widget inside the scopes a compound widget pushes: a DragFloat3 "Shape Size" has its three fields at "Shape Size>0>",
+//                         "Shape Size>1>" and "Shape Size>2>" (a number is an integer scope, the last part may be empty), and a ColorEdit4 its
+//                         red field at "Start Color>##X" and its alpha at "Start Color>##W".
+ImGuiID widgetId(const std::string& label) {
+    if (label.find('>') != std::string::npos) {
+        std::vector<std::string> parts;
+        size_t from = 0;
+        for (;;) {
+            const size_t at = label.find('>', from);
+            parts.push_back(label.substr(from, at == std::string::npos ? std::string::npos : at - from));
+            if (at == std::string::npos) break;
+            from = at + 1;
+        }
+        for (size_t i = 0; i + 1 < parts.size(); ++i) {
+            if (!parts[i].empty() && parts[i][0] >= '0' && parts[i][0] <= '9') ImGui::PushID(std::atoi(parts[i].c_str()));
+            else ImGui::PushID(parts[i].c_str());
+        }
+        const ImGuiID id = ImGui::GetID(parts.back().c_str());
+        for (size_t i = 0; i + 1 < parts.size(); ++i) ImGui::PopID();
+        return id;
+    }
+    const bool inRow = label.size() > 2 && label[0] >= '0' && label[0] <= '9' && label[1] == '|';
+    if (inRow) ImGui::PushID(label[0] - '0');
+    const ImGuiID id = ImGui::GetID(label.c_str() + (inRow ? 2 : 0));
+    if (inRow) ImGui::PopID();
+    return id;
+}
+
 // One frame with the section in a window that is big enough to hold all of it. `labels` are widget labels whose IDs are reported back.
 DrawResult drawFrame(ParticleEmitterComponent& emitter, const std::vector<std::string>& labels = {}) {
     DrawResult result;
@@ -261,15 +296,10 @@ DrawResult drawFrame(ParticleEmitterComponent& emitter, const std::vector<std::s
     ImGui::Begin("Emitter", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     result.idStackBefore = ImGui::GetCurrentWindow()->IDStack.Size;
     result.changed = EmitterInspector::Draw(emitter);
+    if (result.changed) ++g_changedFrames;
     result.idStackAfter = ImGui::GetCurrentWindow()->IDStack.Size;
     result.hovered = ImGui::GetCurrentContext()->HoveredId;
-    for (const std::string& label : labels) {
-        // "<row>|<label>": a widget inside the scope the burst list pushes for that row.
-        const bool inRow = label.size() > 2 && label[0] >= '0' && label[0] <= '9' && label[1] == '|';
-        if (inRow) ImGui::PushID(label[0] - '0');
-        result.wanted.push_back(ImGui::GetID(label.c_str() + (inRow ? 2 : 0)));
-        if (inRow) ImGui::PopID();
-    }
+    for (const std::string& label : labels) result.wanted.push_back(widgetId(label));
     ImGui::End();
     ImGui::Render();
     return result;
@@ -322,6 +352,12 @@ bool drag(ParticleEmitterComponent& emitter, const std::string& label, float pre
     return true;
 }
 
+// The same, pressed where the widget was found (a widget that is not at the left of the window, such as a burst row's third field).
+bool dragOn(ParticleEmitterComponent& emitter, const std::string& label, float dx) {
+    const std::optional<ImVec2> at = find(emitter, label);
+    return at && drag(emitter, label, at->x, dx);
+}
+
 // Ctrl+click on the widget `label`, which turns a drag into a text field, type `text` into it and press Enter: how a person types a number.
 bool typeInto(ParticleEmitterComponent& emitter, const std::string& label, const char* text) {
     const std::optional<ImVec2> at = find(emitter, label);
@@ -362,6 +398,68 @@ std::string authored(const ParticleEmitterComponent& e) {
     for (int i = 0; i < 4; ++i) { add(e.startColor[i]); add(e.endColor[i]); }
     for (const EmitterBurst& b : e.bursts) { add(b.time); text += std::to_string(b.count) + "," + std::to_string(b.cycles) + ","; add(b.interval); }
     return text;
+}
+
+// Every authored scalar of the emitter by name, so that what a widget wrote is the names whose values moved.
+std::vector<std::pair<std::string, double>> fieldsOf(const ParticleEmitterComponent& e) {
+    std::vector<std::pair<std::string, double>> fields;
+    const auto add = [&fields](const char* name, double value) { fields.emplace_back(name, value); };
+    const auto add3 = [&fields](const char* name, const glm::vec3& v) {
+        fields.emplace_back(std::string(name) + ".x", static_cast<double>(v.x));
+        fields.emplace_back(std::string(name) + ".y", static_cast<double>(v.y));
+        fields.emplace_back(std::string(name) + ".z", static_cast<double>(v.z));
+    };
+    add("seed", e.seed); add("maxParticles", e.maxParticles); add("shape", static_cast<double>(e.shape));
+    add("direction", static_cast<double>(e.direction)); add("shapeShell", e.shapeShell); add("loop", e.loop); add("prewarm", e.prewarm);
+    add("playOnAwake", e.playOnAwake); add("emitRate", e.emitRate); add("particleLifetime", e.particleLifetime);
+    add("particleSize", e.particleSize); add("coneAngle", e.coneAngle); add("speedMin", e.speedMin); add("speedMax", e.speedMax);
+    add("duration", e.duration); add("bursts", static_cast<double>(e.bursts.size()));
+    add3("velocityRange", e.velocityRange); add3("shapeSize", e.shapeSize); add3("directionAxis", e.directionAxis);
+    const char* channel[4] = {"x", "y", "z", "w"};
+    for (int i = 0; i < 4; ++i) add((std::string("startColor.") + channel[i]).c_str(), static_cast<double>(e.startColor[i]));
+    for (int i = 0; i < 4; ++i) add((std::string("endColor.") + channel[i]).c_str(), static_cast<double>(e.endColor[i]));
+    return fields;
+}
+
+// The names, comma separated, of the fields whose value differs between two emitters.
+std::string changedFields(const ParticleEmitterComponent& before, const ParticleEmitterComponent& after) {
+    const auto a = fieldsOf(before);
+    const auto b = fieldsOf(after);
+    std::string names;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].second != b[i].second) names += (names.empty() ? "" : ",") + a[i].first;
+    }
+    return names;
+}
+
+// Whether the pointer can find the widget `label` anywhere on the window (a widget the section does not draw is not found).
+bool appears(ParticleEmitterComponent& emitter, const std::string& label) {
+    drawFrame(emitter);
+    drawFrame(emitter);
+    return find(emitter, label).has_value();
+}
+
+// Opens the combo `label` and presses the row of its popup that is named `item`, the `index`th: the popup is a window of its own, so its rows are
+// found by moving the pointer down it until ImGui says it is over `item` in THAT window's ID space (Combo scopes each row by its index).
+bool pickCombo(ParticleEmitterComponent& emitter, const std::string& label, int index, const char* item) {
+    if (!click(emitter, label)) return false;
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 20.0f; y < 1500.0f; y += 3.0f) {
+        io.AddMousePosEvent(60.0f, y);
+        const DrawResult probe = drawFrame(emitter);
+        ImGuiWindow* hoveredWindow = ImGui::GetCurrentContext()->HoveredWindow;
+        if (hoveredWindow == nullptr || (hoveredWindow->Flags & ImGuiWindowFlags_Popup) == 0) continue;
+        if (probe.hovered != ImHashStr(item, 0, hoveredWindow->GetID(index))) continue;
+        io.AddMouseButtonEvent(0, true);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, false);
+        drawFrame(emitter);
+        io.AddMousePosEvent(-1.0f, -1.0f);
+        drawFrame(emitter);
+        drawFrame(emitter);
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -419,8 +517,10 @@ static void testAddingAndRemovingABurstAndThePreviewRow() {
     drawFrame(emitter);
     drawFrame(emitter);
 
+    g_changedFrames = 0;
     CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst"), "the Add Burst button is on the window");
     CHECK_MSG(emitter.bursts.size() == 1u && emitter.bursts[0] == EmitterBurst{}, "one press adds one default burst");
+    CHECK_MSG(g_changedFrames == 1, "and the frame of the press says the section changed something (the editor's one undo step)");
     CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst") && emitter.bursts.size() == 2u, "and another");
     CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst") && emitter.bursts.size() == 3u, "and a third");
 
@@ -431,7 +531,9 @@ static void testAddingAndRemovingABurstAndThePreviewRow() {
         emitter.bursts[1].count = 22u;
         emitter.bursts[2].count = 33u;
     }
+    g_changedFrames = 0;
     CHECK_MSG(click(emitter, "1|" ICON_FA_TRASH) && emitter.bursts.size() == 2u, "a trash can removes the burst on its row");
+    CHECK_MSG(g_changedFrames == 1, "and the frame of the press says the section changed something");
     CHECK_MSG(emitter.bursts.size() == 2u && emitter.bursts[0].count == 11u && emitter.bursts[1].count == 33u, "the one that went was the middle one");
     CHECK_MSG(click(emitter, "0|" ICON_FA_TRASH) && emitter.bursts.size() == 1u, "and the first row's removes the first");
     CHECK_MSG(!emitter.bursts.empty() && emitter.bursts[0].count == 33u, "the one that stayed was the last");
@@ -454,6 +556,51 @@ static void testAddingAndRemovingABurstAndThePreviewRow() {
     expected.bursts = {EmitterBurst{}};
     expected.bursts[0].count = 33u;
     CHECK_MSG(authored(emitter) == authored(expected), "and the authored fields are the one burst and nothing else");
+}
+
+static void testEachFieldOfABurstRowEditsItsOwnFieldAndSaysSo() {
+    // Four widgets in a row, one per field of EmitterBurst, each with a floor of its own (time and interval 0, count 0, cycles 1) and the counts a
+    // ceiling (100,000 and the system's 1,024). A drag shows the direction the field goes, a typed number the floor and the ceiling; the second row
+    // is the one pressed, so a widget that wrote the first row's field (or the wrong field of its own) is seen.
+    HeadlessImGui imgui;
+    ParticleEmitterComponent emitter;
+    emitter.bursts = {EmitterBurst{1.0f, 20u, 3u, 0.5f}, EmitterBurst{2.0f, 30u, 4u, 0.75f}};
+    const EmitterBurst first = emitter.bursts[0];
+    drawFrame(emitter);
+    drawFrame(emitter);
+
+    g_changedFrames = 0;
+    CHECK_MSG(dragOn(emitter, "1|##time", 80.0f), "the second row's Time field is on the window");
+    CHECK_MSG(emitter.bursts[1].time > 2.5f, "dragged right it grows");
+    CHECK_MSG(emitter.bursts[1].count == 30u && emitter.bursts[1].cycles == 4u && emitter.bursts[1].interval == 0.75f, "and no other field of its row moved");
+    CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+
+    g_changedFrames = 0;
+    CHECK_MSG(dragOn(emitter, "1|##count", 80.0f), "the Count field is on the window");
+    CHECK_MSG(emitter.bursts[1].count > 40u, "dragged right it grows");
+    CHECK_MSG(emitter.bursts[1].cycles == 4u && emitter.bursts[1].interval == 0.75f, "and no other field of its row moved");
+    CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+
+    g_changedFrames = 0;
+    CHECK_MSG(dragOn(emitter, "1|##cycles", 80.0f), "the Cycles field is on the window");
+    CHECK_MSG(emitter.bursts[1].cycles > 4u, "dragged right it grows");
+    CHECK_MSG(emitter.bursts[1].interval == 0.75f, "and the Interval beside it did not move");
+    CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+
+    g_changedFrames = 0;
+    CHECK_MSG(dragOn(emitter, "1|##interval", 80.0f), "the Interval field is on the window");
+    CHECK_MSG(emitter.bursts[1].interval > 1.0f, "dragged right it grows");
+    CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+    CHECK_MSG(emitter.bursts[0] == first, "and the first row never changed");
+
+    // The floors and the ceilings, typed (a drag stops at a range whatever the flags say; a typed number only if the widget says so).
+    CHECK_MSG(typeInto(emitter, "1|##time", "-1") && emitter.bursts[1].time == 0.0f, "a typed -1 s is held to the floor, 0");
+    CHECK_MSG(typeInto(emitter, "1|##interval", "-1") && emitter.bursts[1].interval == 0.0f, "a typed -1 s of interval is held to the floor, 0");
+    CHECK_MSG(typeInto(emitter, "1|##count", "-3") && emitter.bursts[1].count == 0u, "a typed -3 particles is held to the floor, 0");
+    CHECK_MSG(typeInto(emitter, "1|##count", "999999") && emitter.bursts[1].count == 100000u, "and a typed 999999 to the ceiling, 100,000");
+    CHECK_MSG(typeInto(emitter, "1|##cycles", "0") && emitter.bursts[1].cycles == 1u, "a typed 0 cycles is held to the floor, 1 (a burst fires at least once)");
+    CHECK_MSG(typeInto(emitter, "1|##cycles", "99999") && emitter.bursts[1].cycles == ParticleSystem::kMaxBurstCycles, "and a typed 99999 to the system's own ceiling");
+    CHECK_MSG(emitter.bursts[0] == first, "none of which touched the first row");
 }
 
 static void testATypedValueObeysTheFloorToo() {
@@ -487,6 +634,165 @@ static void testTheAddButtonStopsWhereTheSceneReaderStops() {
     CHECK_MSG(emitter.bursts.size() == kMaxBurstsPerEmitter, "and at the cap it adds none");
 }
 
+static void testEveryAuthoredFieldHasAWidgetThatWritesItAndNothingElse() {
+    // The widgets are found by the pointer and pressed: a field the section forgot, or bound to its neighbour, is a change of the wrong name (or none).
+    struct Drag { const char* label; const char* wrote; EmitterShape shape; EmitterDirection direction; };
+    const Drag drags[] = {
+        {"Emit Rate", "emitRate", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Lifetime", "particleLifetime", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Max Particles", "maxParticles", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Particle Size", "particleSize", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Start Color>##X", "startColor.x", EmitterShape::Point, EmitterDirection::Legacy},
+        {"End Color>##W", "endColor.w", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Shape Size>0>", "shapeSize.x", EmitterShape::Box, EmitterDirection::Legacy},
+        {"Shape Size>1>", "shapeSize.y", EmitterShape::Box, EmitterDirection::Legacy},
+        {"Shape Size>2>", "shapeSize.z", EmitterShape::Box, EmitterDirection::Legacy},
+        {"Velocity Range>0>", "velocityRange.x", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Velocity Range>2>", "velocityRange.z", EmitterShape::Point, EmitterDirection::Legacy},
+        {"Angle", "coneAngle", EmitterShape::Cone, EmitterDirection::Legacy},
+        {"Angle", "coneAngle", EmitterShape::Point, EmitterDirection::Spread},
+        {"Axis>0>", "directionAxis.x", EmitterShape::Point, EmitterDirection::Axis},
+        {"Axis>2>", "directionAxis.z", EmitterShape::Point, EmitterDirection::Spread},
+        {"Speed Min", "speedMin", EmitterShape::Point, EmitterDirection::Outward},
+        {"Speed Max", "speedMax", EmitterShape::Point, EmitterDirection::Outward},
+        {"Duration", "duration", EmitterShape::Point, EmitterDirection::Legacy},
+    };
+    for (const Drag& d : drags) {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        emitter.shape = d.shape;
+        emitter.direction = d.direction;
+        // Exact bytes over 255: the colour widget writes every channel back as a byte over 255, and a channel that was not one would move too.
+        emitter.startColor = glm::vec4(26.0f / 255.0f, 51.0f / 255.0f, 77.0f / 255.0f, 102.0f / 255.0f);
+        emitter.endColor = glm::vec4(128.0f / 255.0f, 153.0f / 255.0f, 179.0f / 255.0f, 102.0f / 255.0f);
+        drawFrame(emitter);
+        drawFrame(emitter);
+        const ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        const bool found = dragOn(emitter, d.label, 60.0f);
+        CHECK_MSG(found, d.label);
+        CHECK_MSG(changedFields(before, emitter) == d.wrote, (std::string(d.label) + " writes " + d.wrote + " and only that, wrote [" + changedFields(before, emitter) + "]").c_str());
+        CHECK_MSG(g_changedFrames > 0, (std::string(d.label) + " says the section changed something").c_str());
+    }
+
+    struct Toggle { const char* label; const char* wrote; EmitterShape shape; };
+    const Toggle toggles[] = {
+        {"Shell Only", "shapeShell", EmitterShape::Sphere},
+        {"Loop", "loop", EmitterShape::Point},
+        {"Prewarm", "prewarm", EmitterShape::Point},
+        {"Play On Awake", "playOnAwake", EmitterShape::Point},
+    };
+    for (const Toggle& t : toggles) {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        emitter.shape = t.shape;
+        drawFrame(emitter);
+        drawFrame(emitter);
+        const ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(click(emitter, t.label), t.label);
+        CHECK_MSG(changedFields(before, emitter) == t.wrote, (std::string(t.label) + " toggles " + t.wrote + " and only that, wrote [" + changedFields(before, emitter) + "]").c_str());
+        CHECK_MSG(g_changedFrames == 1, (std::string(t.label) + " says the section changed something, once").c_str());
+    }
+
+    {
+        // The seed is a 32-bit unsigned number: a number past 2^31 stays what was typed (a signed drag would stop there).
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        drawFrame(emitter);
+        drawFrame(emitter);
+        const ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(typeInto(emitter, "Seed", "4000000000"), "the Seed field takes a typed number");
+        CHECK_MSG(emitter.seed == 4000000000u, "a typed 4,000,000,000 is the seed");
+        CHECK_MSG(changedFields(before, emitter) == "seed", "and nothing else changed");
+        CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+    }
+
+    {
+        // The two combos: each item is a popup row, pressed by the pointer.
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        drawFrame(emitter);
+        drawFrame(emitter);
+        ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(pickCombo(emitter, "Shape", static_cast<int>(EmitterShape::Cone), "Cone"), "the Shape combo opens and has a Cone row");
+        CHECK_MSG(emitter.shape == EmitterShape::Cone, "pressing Cone makes the shape a cone");
+        CHECK_MSG(changedFields(before, emitter) == "shape", "and nothing else changed");
+        CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+
+        before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(pickCombo(emitter, "Direction", static_cast<int>(EmitterDirection::Axis), "Along an axis"), "the Direction combo opens and has an axis row");
+        CHECK_MSG(emitter.direction == EmitterDirection::Axis, "pressing it makes the direction an axis");
+        CHECK_MSG(changedFields(before, emitter) == "direction", "and nothing else changed");
+        CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+    }
+}
+
+static void testTheSectionShowsTheFieldsTheChosenShapeAndDirectionUse() {
+    // What is not used is not drawn: a field that did nothing would be a promise the system does not keep.
+    struct Case { EmitterShape shape; EmitterDirection direction; bool size, shell, velocity, axis, angle, speed; };
+    const Case cases[] = {
+        //  shape                direction                    size   shell  vel    axis   angle  speed
+        {EmitterShape::Point,    EmitterDirection::Legacy,    false, false, true,  false, false, false},
+        {EmitterShape::Sphere,   EmitterDirection::Legacy,    true,  true,  true,  false, false, false},
+        {EmitterShape::Edge,     EmitterDirection::Legacy,    true,  false, true,  false, false, false},
+        {EmitterShape::Cone,     EmitterDirection::Legacy,    true,  true,  true,  false, true,  false},
+        {EmitterShape::Point,    EmitterDirection::Outward,   false, false, false, false, false, true},
+        {EmitterShape::Point,    EmitterDirection::Axis,      false, false, false, true,  false, true},
+        {EmitterShape::Point,    EmitterDirection::Spread,    false, false, false, true,  true,  true},
+    };
+    int checked = 0;
+    for (const Case& c : cases) {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        emitter.shape = c.shape;
+        emitter.direction = c.direction;
+        const std::string name = "shape " + std::to_string(static_cast<int>(c.shape)) + " direction " + std::to_string(static_cast<int>(c.direction));
+        CHECK_MSG(appears(emitter, "Shape Size>0>") == c.size, (name + ": Shape Size").c_str());
+        CHECK_MSG(appears(emitter, "Shell Only") == c.shell, (name + ": Shell Only").c_str());
+        CHECK_MSG(appears(emitter, "Velocity Range>0>") == c.velocity, (name + ": Velocity Range").c_str());
+        CHECK_MSG(appears(emitter, "Axis>0>") == c.axis, (name + ": Axis").c_str());
+        CHECK_MSG(appears(emitter, "Angle") == c.angle, (name + ": Angle").c_str());
+        CHECK_MSG(appears(emitter, "Speed Min") == c.speed, (name + ": Speed Min").c_str());
+        CHECK_MSG(appears(emitter, "Speed Max") == c.speed, (name + ": Speed Max").c_str());
+        ++checked;
+    }
+    CHECK_MSG(checked == 7, "every case was run");
+}
+
+static void testTheStatusLineSaysWhatTheEmitterIsDoing() {
+    ParticleEmitterComponent emitter;
+    CHECK_MSG(EmitterInspector::StatusLine(emitter) == "Idle  -  0 live  -  0.00 s into the run", "a fresh emitter is idle with nothing alive");
+
+    emitter.particles.resize(5);
+    emitter.particles[1].active = true;
+    emitter.particles[3].active = true;
+    emitter.particles[4].active = true;
+    emitter.systemTime = 1.5f;
+    emitter.playState = EmitterPlayState::Playing;
+    CHECK_MSG(EmitterInspector::StatusLine(emitter) == "Playing  -  3 live  -  1.50 s into the run", "a playing one counts the live slots (not the slots) and says the time");
+    emitter.playState = EmitterPlayState::Paused;
+    CHECK_MSG(EmitterInspector::StatusLine(emitter) == "Paused  -  3 live  -  1.50 s into the run", "paused");
+    emitter.playState = EmitterPlayState::Stopped;
+    CHECK_MSG(EmitterInspector::StatusLine(emitter) == "Stopped  -  3 live  -  1.50 s into the run", "stopped");
+}
+
+static void testTheBurstCountFieldIsWhatTheBurstButtonAsksFor() {
+    HeadlessImGui imgui;
+    ParticleEmitterComponent emitter;
+    drawFrame(emitter);
+    drawFrame(emitter);
+    CHECK_MSG(typeInto(emitter, "##burst", "7"), "the field beside the Burst button takes a typed number");
+    CHECK_MSG(click(emitter, ICON_FA_FIRE "  Burst") && emitter.pendingBurst == 7u, "and the button asks for that many");
+    CHECK_MSG(typeInto(emitter, "##burst", "-4"), "a typed negative number is taken");
+    emitter.pendingBurst = 0u;
+    CHECK_MSG(click(emitter, ICON_FA_FIRE "  Burst") && emitter.pendingBurst == 0u, "and held to 0 (a burst of nothing, not four billion)");
+    CHECK_MSG(typeInto(emitter, "##burst", "10"), "put back to ten for the next suite");
+}
+
 static void runTests() {
     testAnEmitterNobodyStartedIsNeverPreviewed();
     testAStartedEmitterIsSteppedExactlyAsPreviewIs();
@@ -499,8 +805,13 @@ static void runTests() {
     testTheSectionDrawsEveryShapeAndDirectionAndChangesNothingItWasNotTold();
     testEmitRateAndLifetimeAreHeldToTheirFloorAndNothingElse();
     testAddingAndRemovingABurstAndThePreviewRow();
+    testEachFieldOfABurstRowEditsItsOwnFieldAndSaysSo();
     testATypedValueObeysTheFloorToo();
     testTheAddButtonStopsWhereTheSceneReaderStops();
+    testEveryAuthoredFieldHasAWidgetThatWritesItAndNothingElse();
+    testTheSectionShowsTheFieldsTheChosenShapeAndDirectionUse();
+    testTheStatusLineSaysWhatTheEmitterIsDoing();
+    testTheBurstCountFieldIsWhatTheBurstButtonAsksFor();
 }
 
-TEST_MAIN("test_emitterui", 57)
+TEST_MAIN("test_emitterui", 195)

@@ -4,6 +4,8 @@
 
 #include <entt/entt.hpp>
 
+#include <string>
+
 namespace Supersonic {
 
 // The Particle Emitter section of the inspector (X6, step 5), and the Edit-mode preview that makes its Play button show something.
@@ -18,6 +20,10 @@ namespace EmitterInspector {
 // The ranges are floors against what the system cannot take (a negative rate, a zero cap), not ceilings: Emit Rate and Lifetime are no
 // longer held to 1..100 and 0.1..10.
 bool Draw(ParticleEmitterComponent& emitter);
+
+// The line under the preview row: the play state, how many particles are alive and how long the run has been going ("Playing  -  12 live  -
+// 0.50 s into the run"). A function of the emitter's runtime fields and nothing else, so a suite can read it without reading pixels.
+std::string StatusLine(const ParticleEmitterComponent& emitter);
 
 // The bounds Draw gives its widgets, so a test can hold the inspector to what the system can take without reading a widget.
 inline constexpr float kEmitRateFloor = 0.0f;
