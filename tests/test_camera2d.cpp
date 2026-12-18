@@ -695,14 +695,49 @@ static void testCutPutsTheCameraOnItsGoal() {
     rig.tick(3);
     CHECK(rig.view().position.x < 40.0f);
     rig.follow().zoomTarget = 30.0f;
+    // What a cut clears is state a hash can read BETWEEN the cut and the tick that acts on it (the next tick would clear the velocity and the look-ahead by itself
+    // when it puts the camera on the goal, so a cut that left them behind passed the checks below: the mutant that kept the velocity was caught by test_scriptabi alone).
+    CHECK_MSG(rig.follow().velocity.x != 0.0f, "the premise: the camera is moving when it is cut");
+    rig.follow().lookAheadValue = glm::vec2(1.5f, -0.5f);
+    rig.follow().zoomVelocity = 0.75f;
     CHECK(CameraFollowSystem::Cut(rig.registry, rig.camera));
     CHECK(!rig.follow().initialised);
+    CHECK(!rig.follow().hasLastTarget);
+    CHECK(rig.follow().velocity == glm::vec2(0.0f));
+    CHECK(rig.follow().lookAheadValue == glm::vec2(0.0f));
+    CHECK_EQ(rig.follow().zoomVelocity, 0.0f);
     CHECK_EQ(rig.follow().zoom, 30.0f);   // a cut puts the zoom on its target too
     rig.tick();
     CHECK(rig.view().position.x == 40.0f && rig.view().position.y == 0.0f);
     CHECK(rig.follow().velocity == glm::vec2(0.0f));
     CHECK_EQ(rig.view().orthoHeight, 30.0f);
     CHECK(!CameraFollowSystem::Cut(rig.registry, rig.registry.create()));
+}
+
+// The dead zone is about the camera WITHOUT its look-ahead: the look-ahead shifts the picture and must never push the target out of the box (taken about the camera as it stands, it would
+// read a target standing still as walking away from the camera by the look-ahead and chase it without end). The mutant that took the box about the whole position survived every other gate.
+static void testTheLookAheadNeverPushesTheTargetOutOfTheDeadZone() {
+    Rig rig(glm::vec3(0.0f), Model::Instant);
+    rig.follow().deadZone = glm::vec2(2.0f, 2.0f);
+    rig.follow().lookAheadSource = LookAheadSource::Facing;   // the target faces +x (scale 1)
+    rig.follow().lookAheadDistance = 3.0f;
+    rig.follow().lookAheadHalfLife = 0.1f;
+    rig.tick();
+    CHECK_EQ(rig.view().position.x, 0.0f);
+    rig.tick(150);
+    // The box (2 either side) is about the camera WITHOUT its 3 of look-ahead, so a target standing still sits on its edge and the camera is 3 - 2 ahead of it. A box about the whole
+    // position would chase the target without end (to 5 here, the look-ahead plus the box).
+    CHECK_MSG(near(rig.view().position.x, 1.0f, 1e-3f), "a target standing still: the camera settles the look-ahead less the box ahead of it: " + std::to_string(rig.view().position.x));
+    const float settled = rig.view().position.x;
+    rig.tick(60);
+    CHECK_MSG(rig.view().position.x == settled, "and stays there, it does not drift after the target: " + std::to_string(rig.view().position.x));
+    // The box now spans -4 to 0 (about 1 - 3 = -2). A target that moves inside it moves nothing; one that passes its edge by a unit carries the camera a unit.
+    rig.moveTarget(glm::vec3(-1.5f, 0.0f, 0.0f));
+    rig.tick(150);
+    CHECK_MSG(near(rig.view().position.x, 1.0f, 1e-3f), "a target that moves inside the box moves nothing: " + std::to_string(rig.view().position.x));
+    rig.moveTarget(glm::vec3(1.0f, 0.0f, 0.0f));
+    rig.tick(150);
+    CHECK_MSG(near(rig.view().position.x, 2.0f, 1e-3f), "one that passes the edge by a unit carries the camera a unit: " + std::to_string(rig.view().position.x));
 }
 
 static void testSetTargetAndSetZoom() {
@@ -1326,6 +1361,7 @@ static void runTests() {
     testZoomHeadsForItsTargetWithinItsLimits();
     testTraumaDecaysByTheTick();
     testCutPutsTheCameraOnItsGoal();
+    testTheLookAheadNeverPushesTheTargetOutOfTheDeadZone();
     testSetTargetAndSetZoom();
     testWorldPosition();
     testTheHashFoldsTheRigOnlyWhenItExistsAndOnlyItsState();
@@ -1344,4 +1380,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 392)
+TEST_MAIN("test_camera2d", 402)
