@@ -173,9 +173,11 @@ struct PhysicsSettings {
     // PRESENTATION, not simulation (card S17, step 4): draw every dynamic body between its last two ticks instead of on them. Off by
     // default and written to a scene only when on. It gives each non-kinematic body that has no parent and no children an
     // InterpolatedTransformComponent marked `automatic` at the start of a tick, and takes those back when it is turned off. It is NOT
-    // in the state hash and in no recording: what a tick reads and what a checkpoint hashes are the authoritative values either way.
-    // (A recording's FINAL checkpoint still reads the drawn pose of an interpolated entity, H3, which this switch makes more
-    // reachable: ARCHITECTURE.md, the card's step 5.)
+    // in the state hash and in no recording. What a tick reads (the transform, and the world matrix a layer or SetParent takes from
+    // the cache) and what every PERIODIC checkpoint hashes are the authoritative values either way; a write made to a body outside a
+    // tick is kept, as with the switch off. The one place it shows is the FINAL checkpoint, which reads the drawn pose of an
+    // interpolated entity (H3): turning the switch on changes that value even at one frame rate, and a replay at another cadence can
+    // read as diverged at its last tick. That is held, not repaired: ARCHITECTURE.md, UPGRADING.md and the card's step 5.
     bool interpolateDynamicBodies{false};
 
     // Where that plane sits, when it is on. Measured against the BOTTOM of a
