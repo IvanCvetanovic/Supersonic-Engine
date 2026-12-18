@@ -1782,8 +1782,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
     }
 
-    // The tile collider (S35). Every key has the default a scene written without it means: a collider with no table makes every painted cell Solid. A table longer than
-    // any atlas a map can have is cut (a file can say anything, and the cells that name an index past it are Solid anyway).
+    // The world nine-slice (S15).
     if (node.Has("NineSlice")) {
         auto& slice = registry.emplace_or_replace<NineSliceComponent>(entity);
         const auto& n = node["NineSlice"];
@@ -1809,6 +1808,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
     }
 
+    // The tile collider (S35). Every key has the default a scene written without it means: a collider with no table makes every painted cell Solid. A table longer than
+    // any atlas a map can have is cut (a file can say anything, and the cells that name an index past it are Solid anyway).
     if (node.Has("TilemapCollider")) {
         const auto& g = node["TilemapCollider"];
         auto& grid = registry.emplace_or_replace<TilemapColliderComponent>(entity);
