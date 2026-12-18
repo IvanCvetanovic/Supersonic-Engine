@@ -61,6 +61,11 @@ struct NineSliceComponent {
     uint64_t bakedHash{0};
     static constexpr uint32_t kNoMesh = 0xFFFFFFFFu;  // MeshRegistry::kInvalidMesh; the system asserts it
     uint32_t meshID{kNoMesh};
+
+    // The entity the two numbers above were made for. A component copied whole onto another entity (a game's registry.emplace<NineSliceComponent>(b,
+    // registry.get<NineSliceComponent>(a))) carries the original's hash and mesh id, would match its own hash, and would draw the ORIGINAL's mesh and follow
+    // every resize of it. NineSliceSystem::Sync trusts the scratch only on the entity it was made for, and starts the copy from nothing.
+    entt::entity bakedFor{entt::null};
 };
 
 // Turns a NineSliceComponent into the mesh that draws it and keeps that mesh
@@ -169,6 +174,14 @@ public:
             if (anyInactive && !Activation::IsActive(registry, entity)) continue;
             auto& slice = view.get<NineSliceComponent>(entity);
             auto& renderable = view.get<RenderableComponent>(entity);
+
+            // The scratch is another entity's when the component was copied onto this one: its hash would match and its mesh id be this entity's for ever, so the
+            // two would share one mesh and follow each other's resizes. Start from nothing, and the bake below uploads a mesh under THIS entity's key.
+            if (slice.bakedFor != entity) {
+                slice.bakedHash = 0;
+                slice.meshID = NineSliceComponent::kNoMesh;
+                slice.bakedFor = entity;
+            }
 
             // The picture's size, 0 by 0 when the registry does not know it (a path that has not loaded, an id that names nothing): Bake draws a
             // plain quad for that, and the next frame that knows the size rebakes, because the size is in the hash.

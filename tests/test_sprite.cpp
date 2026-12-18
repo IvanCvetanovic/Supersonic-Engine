@@ -1359,6 +1359,40 @@ static void testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked() {
     CHECK_MSG(meshes.calls.size() == 3, "a slice with no renderable is left alone");
 }
 
+static void testACopiedComponentIsBakedForItsOwnEntityAndNeverSharesTheMeshItWasCopiedFrom() {
+    // The editor's duplicate, a prefab and undo all go through the codec, which does not write the renderer's scratch; only code that copies the component whole
+    // reaches this (a game or a plugin doing registry.emplace<NineSliceComponent>(b, registry.get<NineSliceComponent>(a))). The copy carries the original's bakedHash and
+    // meshID, so before the fix it matched its own hash, was handed the ORIGINAL's mesh, and followed every resize of it.
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;
+    textures.sizes[5] = {32, 32};
+    const entt::entity a = makeSlice(registry, frame(4.0f, 2.0f));
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 1 && registry.get<RenderableComponent>(a).meshID == 11u, "the original is baked and holds the first mesh");
+
+    const NineSliceComponent copied = registry.get<NineSliceComponent>(a);
+    CHECK_MSG(copied.bakedHash != 0 && copied.meshID == 11u, "the copy is a faithful one, scratch and all (the premise of the case)");
+    const entt::entity b = registry.create();
+    registry.emplace<NineSliceComponent>(b, copied);
+    registry.emplace<RenderableComponent>(b).albedoTextureID = 5;
+
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 2 && meshes.call(1) == "upload " + NineSliceSystem::MeshKey(b) + " 9",
+              "the copy is baked and uploaded under ITS key, as a slice seen for the first time: " + meshes.call(1));
+    CHECK_MSG(registry.get<RenderableComponent>(b).meshID == 12u && registry.get<RenderableComponent>(a).meshID == 11u, "and the two hold two meshes");
+
+    // The original is resized: the copy, whose own size did not move, is not drawn at the new width.
+    registry.get<NineSliceComponent>(a).size = {10.0f, 2.0f};
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 3 && meshes.call(2) == "replace 11 9", "only the original's mesh is replaced: " + meshes.call(2));
+    CHECK_MSG(registry.get<RenderableComponent>(b).meshID == 12u, "and the copy still draws its own");
+
+    // A frame with nothing changed costs neither of them a call, as before.
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 3, "and a settled pair is left alone");
+}
+
 static void runTests() {
     testTheFirstCellIsTheTopLeftCornerScaledToTheGrid();
     testCellsRunAcrossBeforeTheyRunDown();
@@ -1420,6 +1454,7 @@ static void runTests() {
     testAnAnswerOfNoIsNoSizeWhateverTheRegistryWroteBesideIt();
     testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot();
     testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked();
+    testACopiedComponentIsBakedForItsOwnEntityAndNeverSharesTheMeshItWasCopiedFrom();
 }
 
-TEST_MAIN("test_sprite", 239)
+TEST_MAIN("test_sprite", 246)
