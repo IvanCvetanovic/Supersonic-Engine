@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "core/DetMath.hpp"
 #include "core/SimCounts.hpp"
+#include "core/TransformMemo.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -54,6 +55,13 @@ void decomposeToLocal(const glm::mat4& m, TransformComponent& out) {
     out.rotation = glm::vec3(a, b, c);
 }
 
+// The nine floats a local transform is composed from (card S17, TransformMemo.hpp): getModelMatrix reads these and nothing else.
+void packLocal(const TransformComponent& transform, float (&out)[9]) {
+    out[0] = transform.position.x; out[1] = transform.position.y; out[2] = transform.position.z;
+    out[3] = transform.rotation.x; out[4] = transform.rotation.y; out[5] = transform.rotation.z;
+    out[6] = transform.scale.x;    out[7] = transform.scale.y;    out[8] = transform.scale.z;
+}
+
 } // namespace
 
 void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
@@ -68,12 +76,19 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
     // never have to ask whether one exists. Done first and alone, because
     // nothing after it may emplace: adding to a pool can move it, and the loops
     // below hold references into one.
+    //
+    // The memo (TransformMemo.hpp) is made here too, for the same reason: it is read by reference below.
     for (auto entity : registry.view<TransformComponent>()) {
         (void)registry.get_or_emplace<WorldTransformComponent>(entity);
+        (void)registry.get_or_emplace<TransformMemoComponent>(entity);
     }
 
-    // Matrices composed by this call, for SimCounts when somebody asked (a flow: this runs twice a frame).
+    // Matrices composed by this call, for SimCounts when somebody asked (a flow: this runs twice a frame). A matrix taken from the
+    // memo is still one the call resolved, so it counts here: the speed gate holds this number exactly.
     uint32_t composed = 0;
+    // What the memo answered and what it computed, for a TransformPassStats somebody put in the registry.
+    uint32_t memoHits = 0;
+    uint32_t memoMisses = 0;
 
     // Entities with no parent at all, which in nearly every scene is nearly
     // every entity. Their world matrix IS their local one - no chain to walk,
@@ -84,7 +99,19 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
     // chain of length one.
     for (auto entity : registry.view<TransformComponent>(entt::exclude<HierarchyComponent>)) {
         auto& world = registry.get<WorldTransformComponent>(entity);
-        world.matrix = registry.get<TransformComponent>(entity).getModelMatrix();
+        const auto& transform = registry.get<TransformComponent>(entity);
+        auto& memo = registry.get<TransformMemoComponent>(entity);
+        float local[9];
+        packLocal(transform, local);
+        // The memo answers only for the same nine floats, bit for bit; `matrix` is written either way, never trusted.
+        if (memo.holds(TransformMemoComponent::Kind::Root, local, nullptr)) {
+            world.matrix = memo.result;
+            ++memoHits;
+        } else {
+            world.matrix = transform.getModelMatrix();
+            memo.store(TransformMemoComponent::Kind::Root, local, nullptr, world.matrix);
+            ++memoMisses;
+        }
         world.resolvedStamp = stamp;
         ++composed;
     }
@@ -139,7 +166,21 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
         // it is what stops the next sibling climbing the same chain again.
         glm::mat4 world = base;
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-            world = world * registry.get<TransformComponent>(*it).getModelMatrix();
+            const auto& transform = registry.get<TransformComponent>(*it);
+            auto& memo = registry.get<TransformMemoComponent>(*it);
+            float local[9];
+            packLocal(transform, local);
+            // The step is `world * getModelMatrix()`, a function of the nine floats and of the matrix it multiplies; the memo
+            // answers only when both are the bits it computed from, the left operand included (the parent moved: a miss).
+            if (memo.holds(TransformMemoComponent::Kind::Composed, local, &world)) {
+                world = memo.result;
+                ++memoHits;
+            } else {
+                const glm::mat4 left = world;
+                world = left * transform.getModelMatrix();
+                memo.store(TransformMemoComponent::Kind::Composed, local, &left, world);
+                ++memoMisses;
+            }
             auto& cache = registry.get<WorldTransformComponent>(*it);
             cache.matrix = world;
             cache.resolvedStamp = stamp;
@@ -150,6 +191,10 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
     if (SimCounts* const sim = registry.ctx().find<SimCounts>()) {
         ++sim->transformPasses;
         sim->transformsResolved += composed;
+    }
+    if (TransformPassStats* const stats = registry.ctx().find<TransformPassStats>()) {
+        stats->memoHits += memoHits;
+        stats->memoMisses += memoMisses;
     }
 }
 

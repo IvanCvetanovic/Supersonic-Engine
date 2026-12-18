@@ -24,6 +24,7 @@
 #include "LegacyTransform.hpp"
 
 #include "core/Components.hpp"
+#include "core/TransformMemo.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
@@ -142,8 +143,8 @@ void compare(Scene& oldScene, Scene& newScene, size_t moving, int rounds, OldPas
 
 int main() {
     std::printf("transform_bench: ms per pass (median of rounds); first = the pass after the moves, second = the pass right after it\n");
-    std::printf("%-6s %-7s %-6s | %9s %9s %6s | %9s %9s %6s | %9s | %s\n", "n", "shape", "moving", "old 1st", "new 1st", "x", "old 2nd", "new 2nd", "x",
-                "old calls", "checksum");
+    std::printf("%-6s %-7s %-6s | %9s %9s %6s | %9s %9s %6s | %9s | %9s | %s\n", "n", "shape", "moving", "old 1st", "new 1st", "x", "old 2nd", "new 2nd", "x",
+                "old calls", "new calls", "checksum");
 
     const uint32_t counts[] = {2000, 10000, 50000};
     const uint32_t percents[] = {0, 10, 100};
@@ -155,15 +156,22 @@ int main() {
                 const size_t moving = static_cast<size_t>(count) * percent / 100;
                 Scene oldScene = build(count, chains);
                 Scene newScene = build(count, chains);
+                newScene.registry.ctx().emplace<TransformPassStats>();
                 Side before, after;
                 compare(oldScene, newScene, moving, rounds,
                         [](entt::registry& r) { return legacy_transform::UpdateWorldTransforms(r); },
-                        [](entt::registry& r) { TransformSystem::UpdateWorldTransforms(r); return 0u; }, before, after);
+                        [](entt::registry& r) {
+                            // The getModelMatrix calls of the pass: its memo misses (one call each), taken from the stats the pass keeps.
+                            TransformPassStats& stats = r.ctx().get<TransformPassStats>();
+                            const uint64_t missesBefore = stats.memoMisses;
+                            TransformSystem::UpdateWorldTransforms(r);
+                            return static_cast<uint32_t>(stats.memoMisses - missesBefore);
+                        }, before, after);
                 const bool equal = before.sum == after.sum;
                 allEqual = allEqual && equal;
-                std::printf("%-6u %-7s %5u%% | %9.3f %9.3f %5.2fx | %9.3f %9.3f %5.2fx | %9u | %016llx %s\n", count, chains ? "chains4" : "flat", percent,
+                std::printf("%-6u %-7s %5u%% | %9.3f %9.3f %5.2fx | %9.3f %9.3f %5.2fx | %9u | %9u | %016llx %s\n", count, chains ? "chains4" : "flat", percent,
                             median(before.first), median(after.first), median(before.first) / median(after.first), median(before.second), median(after.second), median(before.second) / median(after.second),
-                            before.calls, static_cast<unsigned long long>(after.sum), equal ? "" : "DIFFERENT FROM THE OLD PASS");
+                            before.calls, after.calls, static_cast<unsigned long long>(after.sum), equal ? "" : "DIFFERENT FROM THE OLD PASS");
             }
         }
     }
