@@ -2234,6 +2234,33 @@ static void testACameraMovedOnTheTickIsDrawnBetweenTicks() {
     CHECK_NEAR(c.front.x, expected);
 }
 
+// The zoom is part of the pose (found by the review pass's statement sweep: deleting either line of the drawn pose left every suite green): a camera that changes its
+// field of view or its orthographic height on the tick is drawn between the two values, not at the later one.
+static void testACameraZoomIsDrawnBetweenTicksToo() {
+    entt::registry registry;
+    const entt::entity camera = makeTickedCamera(registry);
+    registry.get<CameraComponent>(camera).fov = 40.0f;
+    registry.get<CameraComponent>(camera).orthoHeight = 10.0f;
+    tickCamera(registry, camera, glm::vec3(0.0f), -90.0f, -50.0f);
+    InterpolationSystem::BeginTick(registry);
+    registry.get<CameraComponent>(camera).fov = 60.0f;
+    registry.get<CameraComponent>(camera).orthoHeight = 20.0f;
+    InterpolationSystem::EndTick(registry);
+
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).fov, 50.0f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).orthoHeight, 15.0f);
+    InterpolationSystem::Apply(registry, 1.0f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).fov, 60.0f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).orthoHeight, 20.0f);
+
+    // And the tick that follows starts from the ticked values, not the drawn ones.
+    InterpolationSystem::Apply(registry, 0.25f);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).fov, 60.0f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).orthoHeight, 20.0f);
+}
+
 static void testTheDrawnCameraNeverReachesTheTick() {
     // As for transforms, the one that matters: a tick that read the drawn pose
     // would make the camera - and every click resolved against it - depend on
@@ -2820,6 +2847,7 @@ static void testAWriteToAnAuthoredInterpolatedBodyIsStillPutBack() {
     tickEachTo(registry, {{body, 1.0f}});
     tickEachTo(registry, {{body, 2.0f}});
     InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_MSG(!registry.get<InterpolatedTransformComponent>(body).drawn, "a hand-made component records nothing of what it drew: its state is what it was before the switch existed");
     registry.get<TransformComponent>(body).position.x = 50.0f;
     InterpolationSystem::BeginTick(registry);
     CHECK_MSG(registry.get<TransformComponent>(body).position.x == 2.0f, "an authored component restores over whatever the frame left, as it always did");
@@ -3527,6 +3555,7 @@ static void testInterpolationRuleIsPinnedBeforeActivation() {
 
 static void runTests() {
     testACameraMovedOnTheTickIsDrawnBetweenTicks();
+    testACameraZoomIsDrawnBetweenTicksToo();
     testTheDrawnCameraNeverReachesTheTick();
     testACamerasFirstTickDoesNotSwingInFromNowhere();
     testASnapIsACutAndNotASlide();
@@ -3613,4 +3642,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 541)
+TEST_MAIN("test_determinism", 548)
