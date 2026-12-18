@@ -416,6 +416,24 @@ static void testAValueTheReaderRefusesIsWrittenAsItsDefault() {
     parallax.anchor = glm::vec2(0.0f, 0.0f);
     Loaded layerLoaded(writeRig(third, layer));
     CHECK(layerLoaded.parallax() != nullptr && sameBits(layerLoaded.parallax()->factor, parallax.factor));
+
+    // An infinity above zero passes a bare comparison (inf >= 0, inf > 0) and a stream names it "inf", which no reader takes: the finiteness test is part of each rule, held for
+    // each of the two rules on its own (the statement sweep of the review pass: removing it from either survived every case above).
+    entt::registry fourth;
+    const entt::entity infinite = fourth.create();
+    auto& unbounded = fourth.emplace<CameraFollowComponent>(infinite);
+    unbounded.smoothTime = kInf;                       // not negative
+    unbounded.deadZone = glm::vec2(kInf, 1.0f);
+    unbounded.shakeFrequency = kInf;                   // positive
+    unbounded.pixelsPerUnit = kInf;
+    unbounded.designSize = glm::vec2(kInf, 90.0f);
+    const std::string infiniteText = writeRig(fourth, infinite);
+    CHECK_MSG(!contains(infiniteText, "inf") && !contains(infiniteText, "nan"), "an infinity is never written\n" + infiniteText);
+    CHECK_MSG(contains(infiniteText, "\"SmoothTime\": 0.25,") && contains(infiniteText, "\"DeadZone\": [0, 1],"), "the not-negative rule writes the default for an infinity\n" + infiniteText);
+    CHECK_MSG(contains(infiniteText, "\"ShakeFrequency\": 12,") && contains(infiniteText, "\"PixelsPerUnit\": 16,") && contains(infiniteText, "\"DesignSize\": [320, 90],"),
+              "and so does the positive rule\n" + infiniteText);
+    Loaded infiniteLoaded(infiniteText);
+    CHECK(infiniteLoaded.follow() != nullptr);
 }
 
 static void testParallaxRoundTripsAndReadsHostileValuesAsItsDefaults() {
@@ -889,4 +907,4 @@ static void runTests() {
     testAddingARigGivesACameraOnlyWhereThereIsNone();
 }
 
-TEST_MAIN("test_camerarig", 263)
+TEST_MAIN("test_camerarig", 268)

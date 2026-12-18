@@ -1819,8 +1819,19 @@ static void testAShiftThatOverflowsShiftsNothing() {
     registry.get<ParallaxComponent>(entity).factor = glm::vec2(-1e38f, 0.5f);
     CameraPresentation::ApplyParallax(registry, glm::vec2(3.0f, 0.0f), 0.0f, saved);   // x shift 3e38: 3e38 + 3e38 is not a float
     CHECK_MSG(std::isfinite(registry.get<WorldTransformComponent>(entity).matrix[3].x), "a sum that overflows is not written");
+    CHECK_MSG(saved.empty(), "an entity that is passed over is not in the list the restore walks");
     CameraPresentation::RestoreParallax(registry, saved);
     CHECK(registry.get<WorldTransformComponent>(entity).matrix[3].x == 3.0e38f);
+
+    // The same on y alone: each axis of the sum has its own test (the review's mutation pass: a guard that read only x passed every case above).
+    registry.get<WorldTransformComponent>(entity).matrix[3] = glm::vec4(1.0f, 3.0e38f, 0.0f, 1.0f);
+    registry.get<ParallaxComponent>(entity).factor = glm::vec2(0.5f, -1e38f);
+    CameraPresentation::ApplyParallax(registry, glm::vec2(0.0f, 3.0f), 0.0f, saved);   // x shift 0, y shift 3e38: 3e38 + 3e38 is not a float
+    CHECK_MSG(std::isfinite(registry.get<WorldTransformComponent>(entity).matrix[3].y), "a y that overflows is not written either");
+    CHECK(registry.get<WorldTransformComponent>(entity).matrix[3].x == 1.0f);
+    CHECK(saved.empty());
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK(registry.get<WorldTransformComponent>(entity).matrix[3].y == 3.0e38f);
 }
 
 // The cases of the statement sweep over CameraPresentation that no case held (the review of S16): the snap rounds the y shift as well as the x one; two layers that are not nested
@@ -2033,4 +2044,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 643)
+TEST_MAIN("test_camera2d", 648)
