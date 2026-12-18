@@ -37,8 +37,10 @@ public:
     // ---- X6: spawning is a pure function ---------------------------------------------------------------------------------------------
     //
     // `Update` decides how many particles to spawn and into which slots; WHAT a spawn is - where it starts and how fast it goes - is
-    // `SpawnParticle`, a function of integers, the keyed hash, IEEE `+ - * / sqrt` and `DetMath`, so one seed is the same fountain on every
-    // compiler and machine (the tests pin bit patterns and check the rest against a second implementation).
+    // `SpawnParticle`, a function of integers, the keyed hash, IEEE `+ - * / sqrt` and `DetMath`, so one seed is the same fountain by
+    // construction on every compiler and machine (floating-point contraction is off on `SupersonicCore`, every other operation is IEEE).
+    // MEASURED: GCC 13.3 and Clang 18.1.3 on x86-64, and nothing else; MSVC, arm64 and the laptops' CPUs have not run it (the bit patterns
+    // the tests pin were recorded on GCC; the handoff's V1 and V2 are the rows that will say whether they hold on the others).
 
     // Where an emitter IS when a particle is born, in the world: its position and its orientation (the columns of its world matrix,
     // normalised: scale is not applied). The orientation turns a shape's offsets and a non-Legacy direction into world space; the Legacy
