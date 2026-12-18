@@ -119,21 +119,52 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
         // after it sits still rather than sliding in from wherever the
         // uninitialised previous value happened to be - which for an entity
         // spawned far from the origin is a visible streak across the map.
-        if (!interp.captured) {
+        //
+        // The same rule makes a CUT (card S17): a Snap asked for since the last tick, or a move longer than teleportDistance (BeginTick
+        // set `previous` to where this tick began, so the distance is this tick's own move). A limit of zero or less is off, and a NaN
+        // limit or distance makes `>` false, so neither ever cuts.
+        bool cut = !interp.captured || interp.snapPending;
+        if (!cut && interp.teleportDistance > 0.0f) {
+            cut = glm::distance(interp.currentPosition, interp.previousPosition) > interp.teleportDistance;
+        }
+        if (cut) {
             interp.previousPosition = transform.position;
             interp.previousRotation = transform.rotation;
             interp.previousScale = transform.scale;
             interp.captured = true;
+            interp.snapPending = false;
         }
     }
 
     for (auto entity : registry.view<InterpolatedCameraComponent, CameraComponent>()) {
         auto& interp = registry.get<InterpolatedCameraComponent>(entity);
         interp.current = poseOf(registry.get<CameraComponent>(entity));
-        if (!interp.captured) {
+        bool cut = !interp.captured || interp.snapPending;
+        if (!cut && interp.teleportDistance > 0.0f) {
+            cut = glm::distance(interp.current.position, interp.previous.position) > interp.teleportDistance;
+        }
+        if (cut) {
             interp.previous = interp.current;
             interp.captured = true;
+            interp.snapPending = false;
         }
+    }
+}
+
+void InterpolationSystem::Snap(entt::registry& registry, entt::entity entity) {
+    // A request, not a write: the cut is made by EndTick, once the tick has said where the entity ended up. Nothing is added to an
+    // entity that is not interpolated, and a handle that is gone (or null) is ignored.
+    if (entity == entt::null || !registry.valid(entity)) return;
+    if (auto* transform = registry.try_get<InterpolatedTransformComponent>(entity)) transform->snapPending = true;
+    if (auto* camera = registry.try_get<InterpolatedCameraComponent>(entity)) camera->snapPending = true;
+}
+
+void InterpolationSystem::SnapAll(entt::registry& registry) {
+    for (auto entity : registry.view<InterpolatedTransformComponent>()) {
+        registry.get<InterpolatedTransformComponent>(entity).snapPending = true;
+    }
+    for (auto entity : registry.view<InterpolatedCameraComponent>()) {
+        registry.get<InterpolatedCameraComponent>(entity).snapPending = true;
     }
 }
 

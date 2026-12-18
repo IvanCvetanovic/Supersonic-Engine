@@ -636,6 +636,17 @@ struct InterpolatedTransformComponent {
     // previous state to come from, and interpolating out of an uninitialised
     // one streaks the entity in from wherever that memory happened to point.
     bool captured{false};
+
+    // TELEPORT AND CUT (card S17, step 3). Both are appended and both are off by default, so a game that sets neither is as it was;
+    // every field above keeps its name and meaning (a game pokes `captured` and `previous*` directly).
+    //
+    // The distance, in world units, that one tick may move the entity before the move is a CUT and not a slide: when this is above
+    // zero and the tick ended further from where it began than this, the entity is drawn at its new place from the frame after the
+    // tick, with nothing in between. 0 is off. Measured on the position only (a half turn is not a jump), strictly greater than.
+    float teleportDistance{0.0f};
+
+    // InterpolationSystem::Snap asks for the cut here; the next EndTick makes it and clears it. Runtime state like the rest.
+    bool snapPending{false};
 };
 
 // The camera's counterpart, for a game that moves its camera on the TICK.
@@ -665,6 +676,11 @@ struct InterpolatedCameraComponent {
     // False until the camera has run one whole tick, for the reason the
     // transform's flag gives: there is no previous pose to come from yet.
     bool captured{false};
+
+    // Teleport and cut, as on InterpolatedTransformComponent (card S17, step 3): appended, off by default. The distance is measured
+    // on the pose's position; yaw, pitch and the projection are not a jump.
+    float teleportDistance{0.0f};
+    bool snapPending{false};
 };
 
 struct MaterialComponent {

@@ -58,6 +58,19 @@ public:
     //
     // Called once per frame after the tick loop, with SimulationClock::alpha.
     static void Apply(entt::registry& registry, float alpha);
+
+    // A CUT: the entity (or camera) is drawn at its new place with nothing in between, instead of sliding there from where the last
+    // tick left it. For a teleport, a respawn, a door, a camera cut. Call it from the tick that moves the entity (a script, a layer's
+    // OnFixedUpdate), before or after the move: it writes nothing, it only asks, and the tick's EndTick makes the cut by setting the
+    // previous value to the current one. Called between ticks it cuts the NEXT tick's move. So it never changes what the simulation
+    // reads, and a run with Snap calls hashes like the run without them.
+    //
+    // An entity with neither interpolated component is left as it is (a Snap does not add one). A game that would rather not call
+    // anything sets InterpolatedTransformComponent::teleportDistance, which cuts any single-tick move longer than it.
+    static void Snap(entt::registry& registry, entt::entity entity);
+
+    // Snap for every interpolated entity and camera: a scene change, a level load, a respawn of the whole party.
+    static void SnapAll(entt::registry& registry);
 };
 
 } // namespace Supersonic

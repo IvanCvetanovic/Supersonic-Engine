@@ -34,6 +34,7 @@
 
 #include <array>
 #include <functional>
+#include <limits>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -2288,6 +2289,229 @@ static void testACameraWithoutTheComponentIsLeftAlone() {
     CHECK_NEAR(registry.get<CameraComponent>(camera).yaw, -45.0f);
 }
 
+// ---- S17, step 3: a teleport is a cut, not a slide -------------------------------------------------------------------------------------
+
+// A transform entity at the origin that has ticked twice (so previous and current are both set), moved to `x` by the third tick.
+static entt::entity interpolatedAt(entt::registry& registry, float x) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(x, 0.0f, 0.0f);
+    registry.emplace<InterpolatedTransformComponent>(entity);
+    return entity;
+}
+
+static void tickEachTo(entt::registry& registry, const std::vector<std::pair<entt::entity, float>>& moves) {
+    InterpolationSystem::BeginTick(registry);
+    for (const auto& move : moves) registry.get<TransformComponent>(move.first).position = glm::vec3(move.second, 0.0f, 0.0f);
+    InterpolationSystem::EndTick(registry);
+}
+
+static float drawnX(entt::registry& registry, entt::entity entity, float alpha) {
+    InterpolationSystem::Apply(registry, alpha);
+    return registry.get<TransformComponent>(entity).position.x;
+}
+
+static void testASnapIsACutAndNotASlide() {
+    entt::registry registry;
+    const entt::entity cut = interpolatedAt(registry, 0.0f);
+    const entt::entity slid = interpolatedAt(registry, 0.0f);
+    tickEachTo(registry, {{cut, 0.0f}, {slid, 0.0f}});
+    tickEachTo(registry, {{cut, 10.0f}, {slid, 10.0f}});
+
+    // The tick that moves both a long way; one of them asks for a cut, from inside the tick, after moving it.
+    InterpolationSystem::BeginTick(registry);
+    registry.get<TransformComponent>(cut).position.x = 100.0f;
+    registry.get<TransformComponent>(slid).position.x = 100.0f;
+    InterpolationSystem::Snap(registry, cut);
+    InterpolationSystem::EndTick(registry);
+
+    CHECK_NEAR(drawnX(registry, cut, 0.0f), 100.0f);
+    CHECK_NEAR(drawnX(registry, cut, 0.5f), 100.0f);
+    CHECK_NEAR(drawnX(registry, slid, 0.5f), 55.0f);    // the control: without a Snap it slides from 10
+    CHECK(!registry.get<InterpolatedTransformComponent>(cut).snapPending);
+
+    // And only that one tick is cut: the next move is interpolated again.
+    tickEachTo(registry, {{cut, 110.0f}, {slid, 110.0f}});
+    CHECK_NEAR(drawnX(registry, cut, 0.5f), 105.0f);
+}
+
+static void testASnapAsksAndWritesNothingTheSimulationCanSee() {
+    entt::registry registry;
+    const entt::entity entity = interpolatedAt(registry, 0.0f);
+    tickEachTo(registry, {{entity, 0.0f}});
+    tickEachTo(registry, {{entity, 10.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+
+    const auto before = registry.get<InterpolatedTransformComponent>(entity);
+    const glm::vec3 drawnBefore = registry.get<TransformComponent>(entity).position;
+    const uint64_t hashBefore = StateHash::Compute(registry);
+    InterpolationSystem::Snap(registry, entity);
+    const auto& after = registry.get<InterpolatedTransformComponent>(entity);
+    CHECK(after.snapPending);
+    CHECK(after.previousPosition == before.previousPosition && after.currentPosition == before.currentPosition && after.captured == before.captured);
+    CHECK(registry.get<TransformComponent>(entity).position == drawnBefore);
+    CHECK(StateHash::Compute(registry) == hashBefore);
+}
+
+static void testASnapBetweenTicksCutsTheNextTicksMove() {
+    entt::registry registry;
+    const entt::entity entity = interpolatedAt(registry, 0.0f);
+    tickEachTo(registry, {{entity, 0.0f}});
+    tickEachTo(registry, {{entity, 10.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 5.0f);   // a frame is drawn, then a layer's per-frame code asks for the cut
+    InterpolationSystem::Snap(registry, entity);
+    tickEachTo(registry, {{entity, 20.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 20.0f);
+    // The tick started from the authoritative 10, not from the drawn 5, however the cut was asked for.
+    tickEachTo(registry, {{entity, 30.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 25.0f);
+}
+
+static void testSnapAllCutsEveryInterpolatedEntityAndCameraAndAddsNothing() {
+    entt::registry registry;
+    const entt::entity a = interpolatedAt(registry, 0.0f);
+    const entt::entity b = interpolatedAt(registry, 0.0f);
+    const entt::entity plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    const entt::entity camera = makeTickedCamera(registry);
+    tickEachTo(registry, {{a, 0.0f}, {b, 0.0f}, {plain, 0.0f}});
+    tickCamera(registry, camera, glm::vec3(0.0f), -90.0f, 0.0f);
+    tickEachTo(registry, {{a, 10.0f}, {b, 10.0f}, {plain, 10.0f}});
+    tickCamera(registry, camera, glm::vec3(8.0f, 0.0f, 0.0f), -90.0f, 0.0f);
+
+    InterpolationSystem::SnapAll(registry);
+    CHECK(!registry.all_of<InterpolatedTransformComponent>(plain));   // nothing was added to an entity that is not interpolated
+    // One tick moves all of them (a second call would be a second tick, and the cut would be spent on the first).
+    InterpolationSystem::BeginTick(registry);
+    for (const entt::entity moved : {a, b, plain}) registry.get<TransformComponent>(moved).position.x = 50.0f;
+    registry.get<CameraComponent>(camera).position.x = 40.0f;
+    InterpolationSystem::EndTick(registry);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(a).position.x, 50.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(b).position.x, 50.0f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).position.x, 40.0f);
+    CHECK(!registry.get<InterpolatedCameraComponent>(camera).snapPending && !registry.get<InterpolatedTransformComponent>(a).snapPending);
+}
+
+static void testASnapOfSomethingThatCannotBeSnappedIsHarmless() {
+    entt::registry registry;
+    const entt::entity plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    InterpolationSystem::Snap(registry, plain);
+    InterpolationSystem::Snap(registry, gone);
+    InterpolationSystem::Snap(registry, entt::null);
+    InterpolationSystem::SnapAll(registry);
+    CHECK(!registry.all_of<InterpolatedTransformComponent>(plain) && !registry.all_of<InterpolatedCameraComponent>(plain));
+}
+
+static void testTeleportDistanceCutsAJumpAndNotAWalk() {
+    entt::registry registry;
+    const entt::entity entity = interpolatedAt(registry, 0.0f);
+    registry.get<InterpolatedTransformComponent>(entity).teleportDistance = 5.0f;
+    tickEachTo(registry, {{entity, 0.0f}});
+
+    tickEachTo(registry, {{entity, 3.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 1.5f);      // a walk of 3: interpolated
+    tickEachTo(registry, {{entity, 8.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 5.5f);      // exactly 5: not greater than, so not a jump
+    tickEachTo(registry, {{entity, 14.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 14.0f);     // 6: a jump, cut
+    tickEachTo(registry, {{entity, 16.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 15.0f);     // and the next walk slides again
+
+    // The distance is a distance, not a per-axis limit: (3, 4, 0) is 5 away, (3, 4, 1) is not.
+    InterpolationSystem::BeginTick(registry);
+    registry.get<TransformComponent>(entity).position = glm::vec3(19.0f, 4.0f, 0.0f);
+    InterpolationSystem::EndTick(registry);
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 17.5f);
+    InterpolationSystem::BeginTick(registry);
+    registry.get<TransformComponent>(entity).position = glm::vec3(22.0f, 8.0f, 1.0f);
+    InterpolationSystem::EndTick(registry);
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 22.0f);
+}
+
+static void testTeleportDistanceOffNegativeAndNaNNeverCut() {
+    for (const float distance : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        entt::registry registry;
+        const entt::entity entity = interpolatedAt(registry, 0.0f);
+        registry.get<InterpolatedTransformComponent>(entity).teleportDistance = distance;
+        tickEachTo(registry, {{entity, 0.0f}});
+        tickEachTo(registry, {{entity, 1.0e6f}});
+        CHECK_MSG(std::fabs(drawnX(registry, entity, 0.5f) - 5.0e5f) < 1.0f, "a distance of " + std::to_string(distance) + " must never cut");
+    }
+}
+
+static void testACameraSnapAndTeleportDistanceCutLikeAnEntity() {
+    entt::registry registry;
+    const entt::entity camera = makeTickedCamera(registry);
+    registry.get<InterpolatedCameraComponent>(camera).teleportDistance = 5.0f;
+    tickCamera(registry, camera, glm::vec3(0.0f), -90.0f, 0.0f);
+    tickCamera(registry, camera, glm::vec3(4.0f, 0.0f, 0.0f), -80.0f, 0.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).position.x, 2.0f);     // a walk of 4
+    tickCamera(registry, camera, glm::vec3(30.0f, 0.0f, 0.0f), -70.0f, 0.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).position.x, 30.0f);    // a jump of 26: cut
+    CHECK_NEAR(registry.get<CameraComponent>(camera).yaw, -70.0f);          // the whole pose, not only the position
+    // A turn alone is not a jump, and a Snap cuts it.
+    tickCamera(registry, camera, glm::vec3(30.0f, 0.0f, 0.0f), -50.0f, 0.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).yaw, -60.0f);
+    InterpolationSystem::Snap(registry, camera);
+    tickCamera(registry, camera, glm::vec3(30.0f, 0.0f, 0.0f), -20.0f, 0.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).yaw, -20.0f);
+}
+
+static void testARunWithSnapCallsHashesLikeTheRunWithoutThem() {
+    // The point of deferring the cut to the tick: what the simulation reads and what a checkpoint hashes are the same with or
+    // without it, at every tick (the hash is taken after BeginTick, where the recording takes it).
+    const auto run = [](bool snapping) {
+        entt::registry registry;
+        const entt::entity entity = interpolatedAt(registry, 0.0f);
+        const entt::entity camera = makeTickedCamera(registry);
+        registry.get<InterpolatedTransformComponent>(entity).teleportDistance = snapping ? 5.0f : 0.0f;
+        std::vector<uint64_t> hashes;
+        for (int tick = 0; tick < 12; ++tick) {
+            InterpolationSystem::BeginTick(registry);
+            hashes.push_back(StateHash::Compute(registry));
+            registry.get<TransformComponent>(entity).position.x = static_cast<float>(tick * tick);
+            registry.get<CameraComponent>(camera).position.x = static_cast<float>(tick * 3);
+            if (snapping && tick % 3 == 0) {
+                InterpolationSystem::Snap(registry, entity);
+                InterpolationSystem::SnapAll(registry);
+            }
+            InterpolationSystem::EndTick(registry);
+            InterpolationSystem::Apply(registry, tick % 2 ? 0.25f : 0.75f);
+        }
+        return hashes;
+    };
+    CHECK(run(true) == run(false));
+}
+
+static void testTheOldPokesAndTheOldFieldsStillMeanWhatTheyMeant() {
+    // Magic Portals pokes `captured` and the previous values directly; every field keeps its name, type and meaning.
+    InterpolatedTransformComponent transform;
+    glm::vec3& a = transform.previousPosition; glm::vec3& b = transform.previousRotation; glm::vec3& c = transform.previousScale;
+    glm::vec3& d = transform.currentPosition;  glm::vec3& e = transform.currentRotation;  glm::vec3& f = transform.currentScale;
+    bool& captured = transform.captured;
+    InterpolatedCameraComponent camera;
+    InterpolatedCameraComponent::Pose& previous = camera.previous;
+    InterpolatedCameraComponent::Pose& current = camera.current;
+    bool& cameraCaptured = camera.captured;
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)previous; (void)current;
+    CHECK(!captured && !cameraCaptured && transform.teleportDistance == 0.0f && !transform.snapPending && camera.teleportDistance == 0.0f && !camera.snapPending);
+
+    entt::registry registry;
+    const entt::entity entity = interpolatedAt(registry, 0.0f);
+    tickEachTo(registry, {{entity, 0.0f}});
+    tickEachTo(registry, {{entity, 10.0f}});
+    registry.get<InterpolatedTransformComponent>(entity).captured = false;   // the poke
+    tickEachTo(registry, {{entity, 50.0f}});
+    CHECK_NEAR(drawnX(registry, entity, 0.5f), 50.0f);
+}
+
 // ---- S32: the solver's settings are in the hash only when they are not the defaults ------------------------------------------------------
 
 // Each of the thirteen fields moved off its default to a value that is in range, so that Sanitised() leaves it alone.
@@ -2755,6 +2979,16 @@ static void runTests() {
     testACameraMovedOnTheTickIsDrawnBetweenTicks();
     testTheDrawnCameraNeverReachesTheTick();
     testACamerasFirstTickDoesNotSwingInFromNowhere();
+    testASnapIsACutAndNotASlide();
+    testASnapAsksAndWritesNothingTheSimulationCanSee();
+    testASnapBetweenTicksCutsTheNextTicksMove();
+    testSnapAllCutsEveryInterpolatedEntityAndCameraAndAddsNothing();
+    testASnapOfSomethingThatCannotBeSnappedIsHarmless();
+    testTeleportDistanceCutsAJumpAndNotAWalk();
+    testTeleportDistanceOffNegativeAndNaNNeverCut();
+    testACameraSnapAndTeleportDistanceCutLikeAnEntity();
+    testARunWithSnapCallsHashesLikeTheRunWithoutThem();
+    testTheOldPokesAndTheOldFieldsStillMeanWhatTheyMeant();
     testACameraTurnsTheShortWayRound();
     testACameraWithoutTheComponentIsLeftAlone();
     testAFrameIsDrawnBetweenTheLastTwoTicks();
@@ -2810,4 +3044,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 380)
+TEST_MAIN("test_determinism", 423)
