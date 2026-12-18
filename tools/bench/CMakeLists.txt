@@ -28,3 +28,9 @@ target_link_libraries(speed_bench PRIVATE Supersonic::TestHarness)
 # tests/AllocationCounter.hpp for the allocations, so it takes the harness target for the include path like speed_bench.
 supersonic_add_benchmark(spawn_bench)
 target_link_libraries(spawn_bench PRIVATE Supersonic::TestHarness)
+
+# The transform pass at scale, shipped against a verbatim copy of the pass before its memo (card S17, steps 1 and 2): ms per pass over
+# 2k, 10k and 50k entities, flat and in chains of four, with 0, 10 and 100 percent moved, and a bitwise checksum the two must agree on.
+# Includes tests/LegacyTransform.hpp, so it takes the harness target for the include path like speed_bench.
+supersonic_add_benchmark(transform_bench)
+target_link_libraries(transform_bench PRIVATE Supersonic::TestHarness)
