@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -69,7 +69,7 @@
+         if (mode == Out) return dsin(t * kHalfPi);
+         return -(dcos(kPi * t) - 1.0) / 2.0;
+     case Expo:
+-        if (mode == In) return pow2(10.0 * t - 10.0);
++        if (mode == In) return pow2(10.0 * t - 9.0);
+         if (mode == Out) return 1.0 - pow2(-10.0 * t);
+         return t < 0.5 ? pow2(20.0 * t - 10.0) / 2.0 : (2.0 - pow2(-20.0 * t + 10.0)) / 2.0;
+     case Circ:

@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -111,7 +111,7 @@
+         const BoneAttachComponent& attach = attachments.get<BoneAttachComponent>(entity);
+ 
+         entt::entity target = entt::null;
+-        if (attach.skinned.id != EntityIds::kNone) {
++        if (false) {
+             target = attach.skinned.Resolve(registry);
+         } else if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
+             target = hierarchy->parent;

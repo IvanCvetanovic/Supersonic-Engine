@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1777,7 +1777,7 @@
+             registry.remove<BoneAttachComponent>(entity);
+         } else {
+             auto& attach = registry.emplace_or_replace<BoneAttachComponent>(entity);
+-            attach.skinned.id = b["Skinned"].IsNumber() ? asId(b["Skinned"].AsNumber(0.0)) : EntityIds::kNone;
++            attach.skinned.id = EntityIds::kNone;
+             attach.joint = b["Joint"].AsString();
+             attach.offsetPosition = readVec3(b["Position"], glm::vec3(0.0f));
+             attach.offsetRotation = readVec3(b["Rotation"], glm::vec3(0.0f));

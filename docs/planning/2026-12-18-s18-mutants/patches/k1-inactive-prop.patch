@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -107,7 +107,7 @@
+     // 1. Who can be placed, and where their joints are.
+     std::vector<Item> items;
+     for (const entt::entity entity : attachments) {
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue; // nothing is drawn from it
++        
+         const BoneAttachComponent& attach = attachments.get<BoneAttachComponent>(entity);
+ 
+         entt::entity target = entt::null;

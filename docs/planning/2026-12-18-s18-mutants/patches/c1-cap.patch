@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -64,7 +64,7 @@
+             drop(at, "of clip '" + clipName + "' has no name");
+             continue;
+         }
+-        if (clip->events.size() >= kMaxEventsPerClip) {
++        if (clip->events.size() > kMaxEventsPerClip) {
+             drop(at, "is past the " + std::to_string(kMaxEventsPerClip) + " events a clip keeps ('" + clipName + "')");
+             continue;
+         }

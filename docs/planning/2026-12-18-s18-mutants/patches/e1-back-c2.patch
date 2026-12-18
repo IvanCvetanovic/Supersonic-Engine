@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -15,7 +15,7 @@
+ constexpr double kPi = 3.141592653589793;
+ constexpr double kHalfPi = 1.5707963267948966;
+ constexpr double kBackC1 = 1.70158;
+-constexpr double kBackC2 = kBackC1 * 1.525;
++constexpr double kBackC2 = kBackC1 * 1.5;
+ constexpr double kBackC3 = kBackC1 + 1.0;
+ constexpr double kElasticC4 = (2.0 * kPi) / 3.0;
+ constexpr double kElasticC5 = (2.0 * kPi) / 4.5;

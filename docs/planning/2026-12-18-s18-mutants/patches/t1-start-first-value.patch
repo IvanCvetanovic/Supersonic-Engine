@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -168,7 +168,7 @@
+     if (target == TweenTarget::StateValue) tween.name = name;
+     float value[4];
+     if (duration > 0.0f) {
+-        Sample(tween, 0.0f, value);
++        Sample(tween, 1.0f, value);
+     } else {
+         // An instant tween is at its end at once, and finishes on this tick's step like any other.
+         Sample(tween, 1.0f, value);

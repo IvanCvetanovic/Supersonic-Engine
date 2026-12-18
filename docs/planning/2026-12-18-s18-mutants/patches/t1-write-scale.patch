@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -46,7 +46,7 @@
+         return false;
+     case TweenTarget::Scale:
+         if (auto* transform = registry.try_get<TransformComponent>(entity)) {
+-            transform->scale = glm::vec3(v[0], v[1], v[2]);
++            transform->scale = glm::vec3(v[0], v[0], v[0]);
+             return true;
+         }
+         return false;

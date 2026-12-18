@@ -1,0 +1,11 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2113,7 +2113,7 @@
+             AnimationSystem::EvaluatePoses(m_registry, *m_animationLibrary);
+             // SOCKETS (S18, core/SocketSystem.hpp): a prop that rides a joint is placed from the pose just evaluated, and what it and
+             // its children were is kept so the next frame can put it back (Restore, at the top of the loop). Presentation only.
+-            SocketSystem::Apply(m_registry, *m_animationLibrary);
++            
+         }
+ 
+         // Whichever camera the viewport is showing - the same choice the

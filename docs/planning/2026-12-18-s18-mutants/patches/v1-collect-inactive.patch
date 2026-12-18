@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -88,7 +88,7 @@
+         events->sprite.push_back(std::move(event));
+     };
+     for (const entt::entity entity : view) {
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        if (anyInactive && !Activation::IsActive(registry, entity) && false) continue;
+         const SpriteEventsComponent& track = view.get<SpriteEventsComponent>(entity);
+         Advance(view.get<SpriteAnimationComponent>(entity), fixedDelta, step);
+         if (step.truncated) ++events->dropped;

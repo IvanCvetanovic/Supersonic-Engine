@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -58,7 +58,7 @@
+         return false;
+     case TweenTarget::OrthoHeight:
+         if (auto* camera = registry.try_get<CameraComponent>(entity)) {
+-            camera->orthoHeight = v[0];
++            camera->orthoHeight = v[1];
+             return true;
+         }
+         return false;

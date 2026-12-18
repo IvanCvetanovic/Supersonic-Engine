@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -673,7 +673,7 @@
+                                     const char* stateName) {
+     entt::registry* registry = nullptr;
+     const entt::entity entity = animExEntity(opaque, entityId, registry);
+-    if (entity == entt::null || !from || !to) return 0;
++    if (entity == entt::null) return 0;
+     if (target < 0 || static_cast<uint32_t>(target) >= kTweenTargetCount || loop < 0 || static_cast<uint32_t>(loop) >= kTweenLoopCount) return 0;
+ 
+     // A negative curve number is a number the table does not have, which reads as a straight line like any other past it.

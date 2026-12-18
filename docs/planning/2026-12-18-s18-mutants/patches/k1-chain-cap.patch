@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -174,7 +174,7 @@
+                 for (size_t k = static_cast<size_t>(std::find(path.begin(), path.end(), dependency) - path.begin()); k < path.size(); ++k) {
+                     items[static_cast<size_t>(path[k])].state = 3;
+                 }
+-            } else if (path.size() >= kMaxChain) {
++            } else if (path.size() > kMaxChain) {
+                 items[static_cast<size_t>(i)].state = 3;
+             } else {
+                 self(self, dependency);

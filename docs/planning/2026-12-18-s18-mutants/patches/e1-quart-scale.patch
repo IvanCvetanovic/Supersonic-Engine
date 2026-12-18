@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -59,7 +59,7 @@
+     case Quart:
+     case Quint: {
+         const int n = static_cast<int>(family) + 2;
+-        const double scale = n == 2 ? 2.0 : n == 3 ? 4.0 : n == 4 ? 8.0 : 16.0;
++        const double scale = n == 2 ? 2.0 : n == 3 ? 4.0 : n == 4 ? 4.0 : 16.0;
+         if (mode == In) return power(t, n);
+         if (mode == Out) return 1.0 - power(1.0 - t, n);
+         return t < 0.5 ? scale * power(t, n) : 1.0 - power(-2.0 * t + 2.0, n) / 2.0;

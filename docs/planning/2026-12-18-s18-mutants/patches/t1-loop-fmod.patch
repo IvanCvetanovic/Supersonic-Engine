@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -120,7 +120,7 @@
+         }
+         break;
+     case TweenLoop::Loop:
+-        if (tween.elapsed >= tween.duration) tween.elapsed = std::fmod(tween.elapsed, tween.duration);
++        if (tween.elapsed >= tween.duration) tween.elapsed = 0.0f;
+         break;
+     case TweenLoop::PingPong: {
+         const float period = 2.0f * tween.duration;

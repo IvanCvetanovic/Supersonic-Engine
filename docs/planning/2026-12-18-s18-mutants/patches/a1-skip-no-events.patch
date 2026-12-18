@@ -1,0 +1,11 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -464,7 +464,7 @@
+ 
+         // The keys the clock crossed, and the finish of a clip that has just reached its end (the clip's own clock only: the
+         // outgoing clip of a cross-fade is a fading remnant and reports nothing). Presentation, see core/AnimationEvents.hpp.
+-        if (clip->events.empty() && animator.loop) continue;
++        if (clip->events.empty()) continue;
+         crossings.clear();
+         const ClipEvents::CrossResult crossed = ClipEvents::Crossed(clip->events, clip->duration, animator.loop, before, delta, crossings);
+         for (const uint32_t index : crossings) {

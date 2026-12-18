@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -230,7 +230,7 @@
+             float value[4];
+             Sample(tween, e, value);
+             // A target the entity has lost ends the tween where it is.
+-            if (!write(registry, entity, tween, value)) tween.finished = true;
++            write(registry, entity, tween, value);
+         }
+         if (component.tweens.empty()) spent.push_back(entity);
+     }

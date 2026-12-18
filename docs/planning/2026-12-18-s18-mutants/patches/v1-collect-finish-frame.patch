@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -108,7 +108,7 @@
+             AnimationEvent event;
+             event.entity = entity;
+             event.kind = AnimationEvent::SpriteFinished;
+-            event.frame = step.after.frame;
++            event.frame = 0;
+             push(std::move(event));
+         }
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -404,7 +404,7 @@
+     // The list is of THIS frame (S18, core/AnimationEvents.hpp): last frame's is gone before anything can return, so a frame that
+     // moves no time (a held world, a hit-stop, a zero delta) reports no event rather than the previous frame's.
+     AnimationEvents* events = registry.ctx().find<AnimationEvents>();
+-    if (events != nullptr) events->skeletal.clear();
++    
+ 
+     if (deltaTime == 0.0f) return;
+ 

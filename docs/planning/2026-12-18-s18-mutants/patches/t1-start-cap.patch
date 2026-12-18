@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -153,7 +153,7 @@
+     if (!hasTarget(registry, entity, target)) return 0;
+ 
+     auto& component = registry.get_or_emplace<TweenComponent>(entity);
+-    if (component.tweens.size() >= kMaxTweensPerEntity) return 0;
++    if (component.tweens.size() > kMaxTweensPerEntity) return 0;
+ 
+     Tween tween;
+     tween.id = component.nextId++;

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -935,7 +935,7 @@
+         // A prop that rides a joint of a skeleton (S18, core/SocketSystem.hpp). Written only when present. `Skinned` is the target's
+         // stable id and is left out when it is the hierarchy parent (the form a prefab wants: an id names an entity within one load).
+         out << indent << "\"BoneAttach\": {\n";
+-        if (attach->skinned.id != EntityIds::kNone) out << indent << "  \"Skinned\": " << attach->skinned.id << ",\n";
++        if (false) out << indent << "  \"Skinned\": " << attach->skinned.id << ",\n";
+         out << indent << "  \"Joint\": \"" << Json::Escape(attach->joint) << "\",\n";
+         out << indent << "  \"Position\": "; writeVec3(out, attach->offsetPosition, "BoneAttachComponent.offsetPosition"); out << ",\n";
+         out << indent << "  \"Rotation\": "; writeVec3(out, attach->offsetRotation, "BoneAttachComponent.offsetRotation"); out << ",\n";

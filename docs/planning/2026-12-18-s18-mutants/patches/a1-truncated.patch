@@ -1,0 +1,11 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -478,7 +478,7 @@
+             event.clip = clip->name;
+             pushSkeletal(registry, events, std::move(event));
+         }
+-        if (crossed.truncated && events != nullptr) ++events->dropped;
++        
+         if (crossed.reachedEnd) {
+             AnimationEvent event;
+             event.entity = entity;

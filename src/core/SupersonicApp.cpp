@@ -24,6 +24,7 @@
 #include "core/AudioSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/SocketSystem.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/JobSystem.hpp"
 #include "core/AnimationSystem.hpp"
@@ -1268,6 +1269,12 @@ void SupersonicApp::Run() {
     // Or until a game asks. Both leave by the same path, so there is exactly
     // one shutdown rather than one for the window and another for the game.
     while (!m_window->ShouldClose() && !Application::QuitRequested()) {
+        // THE WORLD MATRICES A SOCKET REWROTE LAST FRAME GO BACK (S18, core/SocketSystem.hpp), before anything in this frame reads one:
+        // the tick reads the matrices the last transform pass left (a parented collider reads its parent's), and a pose is the frame
+        // clock's and not the simulation's, so the tick must see what a world with no sockets would have had. Nothing to do (a
+        // context lookup) when nothing was attached.
+        SocketSystem::Restore(m_registry);
+
         // Fold the frame that just finished into the totals. This has to happen
         // before the exit test, not after the increment, or the final frame is
         // counted in the divisor and never added to the sum.
@@ -2110,6 +2117,9 @@ void SupersonicApp::Run() {
             SUPERSONIC_PROFILE(PoseEvaluation);
             AnimationSystem::SyncSkeletons(m_registry, *m_animationLibrary);
             AnimationSystem::EvaluatePoses(m_registry, *m_animationLibrary);
+            // SOCKETS (S18, core/SocketSystem.hpp): a prop that rides a joint is placed from the pose just evaluated, and what it and
+            // its children were is kept so the next frame can put it back (Restore, at the top of the loop). Presentation only.
+            SocketSystem::Apply(m_registry, *m_animationLibrary);
         }
 
         // Whichever camera the viewport is showing - the same choice the

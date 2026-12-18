@@ -1,0 +1,10 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -85,7 +85,6 @@
+         choice.label = "(unnamed joint " + std::to_string(index) + ")";
+     } else if (first == static_cast<int>(index)) {
+         choice.label = name;
+-        choice.targetable = true;
+     } else {
+         // `first` is not -1 here: a non-empty name finds the joint it was read from, at the latest.
+         choice.label = name + " (joint " + std::to_string(index) + ", the same name as joint " + std::to_string(first) + ")";

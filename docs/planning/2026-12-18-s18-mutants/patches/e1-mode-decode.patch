@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -52,7 +52,7 @@
+ double curve(uint32_t kind, double t) {
+     if (kind == kLinear || kind >= kCount) return t;
+     const uint32_t family = (kind - 1u) / 3u;
+-    const uint32_t mode = (kind - 1u) % 3u;
++    const uint32_t mode = kind % 3u;
+     switch (family) {
+     case Quad:
+     case Cubic:

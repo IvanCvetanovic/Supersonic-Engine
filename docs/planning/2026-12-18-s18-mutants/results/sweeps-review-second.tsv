@@ -1,0 +1,2 @@
+# rv-picker-second src/core/SocketSystem.cpp lines 76-95: 1 candidate statements; suites test_skeletal
+rv-picker-second:80	KILLED	test_skeletal	return choice; | an index past the joints is not read (no joint, no name), and is not chosen | 24s

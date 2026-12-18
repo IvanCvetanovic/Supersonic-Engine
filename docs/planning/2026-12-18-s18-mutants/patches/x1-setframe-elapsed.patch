@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -754,7 +754,6 @@
+     const uint32_t count = sprite->resolvedFrameCount();
+     if (count == 0) return;
+     sprite->frame = std::min<uint32_t>(frame, count - 1);
+-    sprite->elapsed = 0.0f;
+ }
+ 
+ int scriptAnimExSpriteIsFinished(void* opaque, SupersonicEntity entityId) {

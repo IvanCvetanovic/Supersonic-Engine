@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -921,7 +921,7 @@
+     if (const auto* track = registry.try_get<SpriteEventsComponent>(entity)) {
+         // Which cells of a flipbook name an event (S18). Written only when there is one, so a scene with no event
+         // track is byte for byte what it was, and the entity's list order is kept (events on one cell fire in it).
+-        if (!track->events.empty()) {
++        if (false) {
+             out << indent << "\"SpriteEvents\": [";
+             for (size_t i = 0; i < track->events.size(); ++i) {
+                 if (i > 0) out << ", ";

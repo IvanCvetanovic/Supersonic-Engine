@@ -9,6 +9,7 @@
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
+#include "core/TweenComponent.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -88,6 +89,7 @@ constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a
 constexpr uint64_t kCharacterDomain = 0x4348415241435452ull;   // "CHARACTR": a character controller's state (S2)
 constexpr uint64_t kPlatformDomain = 0x504c4154464f524dull;    // "PLATFORM": a moving platform's place on its path (S35)
 constexpr uint64_t kAudioLedgerDomain = 0x415544494f4c4447ull; // "AUDIOLDG": the simulation's ledger of the sounds it asked for (S11)
+constexpr uint64_t kTweenDomain = 0x545745454e494e47ull;       // "TWEENING": the running tweens of an entity that has any (S18)
 constexpr uint64_t kCameraRigDomain = 0x43414d52494721ull;     // "CAMRIG!": a 2D camera rig's state (S16)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
@@ -421,6 +423,32 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mixFloat(hash, sprite->elapsed);
             const unsigned char playing = sprite->playing ? 1u : 0u;
             hash = mix(hash, &playing, 1);
+        }
+
+        // THE TWEENS OF AN ENTITY THAT HAS ANY (S18). A tween is a tick's output read by the next tick (its elapsed
+        // time, whether it finished), so it is state; and it is folded ONLY while the entity has a TweenComponent
+        // (which the system removes with the last tween), so a world that never tweens contributes not one byte more
+        // than it did. All of it is runtime state - nothing here is authored - so all of it is folded, the name of a
+        // state value included: two runs that tween different entries have not agreed.
+        if (const auto* tweens = registry.try_get<const TweenComponent>(entity)) {
+            hash = mix(hash, &kTweenDomain, sizeof(kTweenDomain));
+            hash = mix(hash, &tweens->nextId, sizeof(tweens->nextId));
+            const auto count = static_cast<uint32_t>(tweens->tweens.size());
+            hash = mix(hash, &count, sizeof(count));
+            for (const Tween& tween : tweens->tweens) {
+                hash = mix(hash, &tween.id, sizeof(tween.id));
+                const unsigned char kinds[4] = {static_cast<unsigned char>(tween.target), static_cast<unsigned char>(tween.loop),
+                                                static_cast<unsigned char>(tween.finished ? 1u : 0u), 0u};
+                hash = mix(hash, kinds, sizeof(kinds));
+                hash = mix(hash, &tween.easing, sizeof(tween.easing));
+                for (const float value : tween.from) hash = mixFloat(hash, value);
+                for (const float value : tween.to) hash = mixFloat(hash, value);
+                hash = mixFloat(hash, tween.duration);
+                hash = mixFloat(hash, tween.elapsed);
+                const auto nameBytes = static_cast<uint32_t>(tween.name.size());
+                hash = mix(hash, &nameBytes, sizeof(nameBytes));
+                hash = mix(hash, tween.name.data(), tween.name.size());
+            }
         }
 
         // WHERE THE TILES ARE. The engine's own tick never writes a cell, but

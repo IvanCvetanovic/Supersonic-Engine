@@ -10,6 +10,8 @@
 #include "core/CameraRigCodec.hpp"
 #include "core/Components.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/TerrainGenerator.hpp"
 
@@ -918,6 +920,31 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    if (const auto* track = registry.try_get<SpriteEventsComponent>(entity)) {
+        // Which cells of a flipbook name an event (S18). Written only when there is one, so a scene with no event
+        // track is byte for byte what it was, and the entity's list order is kept (events on one cell fire in it).
+        if (!track->events.empty()) {
+            out << indent << "\"SpriteEvents\": [";
+            for (size_t i = 0; i < track->events.size(); ++i) {
+                if (i > 0) out << ", ";
+                out << "{\"Frame\": " << track->events[i].frame << ", \"Name\": \"" << Json::Escape(track->events[i].name) << "\"}";
+            }
+            out << "],\n";
+        }
+    }
+
+    if (const auto* attach = registry.try_get<BoneAttachComponent>(entity)) {
+        // A prop that rides a joint of a skeleton (S18, core/SocketSystem.hpp). Written only when present. `Skinned` is the target's
+        // stable id and is left out when it is the hierarchy parent (the form a prefab wants: an id names an entity within one load).
+        out << indent << "\"BoneAttach\": {\n";
+        if (attach->skinned.id != EntityIds::kNone) out << indent << "  \"Skinned\": " << attach->skinned.id << ",\n";
+        out << indent << "  \"Joint\": \"" << Json::Escape(attach->joint) << "\",\n";
+        out << indent << "  \"Position\": "; writeVec3(out, attach->offsetPosition, "BoneAttachComponent.offsetPosition"); out << ",\n";
+        out << indent << "  \"Rotation\": "; writeVec3(out, attach->offsetRotation, "BoneAttachComponent.offsetRotation"); out << ",\n";
+        out << indent << "  \"Scale\": ";    writeVec3(out, attach->offsetScale, "BoneAttachComponent.offsetScale");       out << "\n";
+        out << indent << "},\n";
+    }
+
     if (const auto* tilemap = registry.try_get<TilemapComponent>(entity)) {
         // The cells are written ONE MAP ROW PER LINE, so the scene file shows
         // the map the way the screen does and a diff of one changed tile is
@@ -1738,6 +1765,46 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             sprite.playing = s["Playing"].AsBool(true);
             sprite.frame = asU32(s["Frame"].AsNumber(0.0));
             sprite.elapsed = s["Elapsed"].AsFloat(0.0f);
+        }
+    }
+
+    if (node.Has("SpriteEvents")) {
+        // A value that is not a list, an entry that is not an object with a non-empty string name, and every entry past
+        // kMaxSpriteEventKeys are dropped, and an entity left with no keys has no component: what the writer's "only
+        // when non-empty" means to a reader.
+        SpriteEventsComponent track;
+        if (node["SpriteEvents"].IsArray()) {
+            for (const Json::Value& entry : node["SpriteEvents"].AsArray()) {
+                if (track.events.size() >= kMaxSpriteEventKeys) break;
+                if (!entry.IsObject() || !entry["Name"].IsString() || entry["Name"].AsString().empty()) continue;
+                SpriteEventKey key;
+                key.frame = asU32(entry["Frame"].AsNumber(0.0));
+                key.name = entry["Name"].AsString();
+                track.events.push_back(std::move(key));
+            }
+        }
+        if (track.events.empty()) {
+            registry.remove<SpriteEventsComponent>(entity);
+        } else {
+            registry.emplace_or_replace<SpriteEventsComponent>(entity, std::move(track));
+        }
+    }
+
+    if (node.Has("BoneAttach")) {
+        // A value that is not an object is no attachment. Within an object each field falls back to its default: a target that is
+        // not a number (or not an id) is the hierarchy parent, a joint that is not a string is none, a vector that is not three
+        // numbers is the default offset. A number a file cannot hold finitely stays what it was written as: the pass that uses it
+        // refuses a matrix that is not a number and leaves the entity where its transform puts it.
+        const auto& b = node["BoneAttach"];
+        if (!b.IsObject()) {
+            registry.remove<BoneAttachComponent>(entity);
+        } else {
+            auto& attach = registry.emplace_or_replace<BoneAttachComponent>(entity);
+            attach.skinned.id = b["Skinned"].IsNumber() ? asId(b["Skinned"].AsNumber(0.0)) : EntityIds::kNone;
+            attach.joint = b["Joint"].AsString();
+            attach.offsetPosition = readVec3(b["Position"], glm::vec3(0.0f));
+            attach.offsetRotation = readVec3(b["Rotation"], glm::vec3(0.0f));
+            attach.offsetScale = readVec3(b["Scale"], glm::vec3(1.0f));
         }
     }
 

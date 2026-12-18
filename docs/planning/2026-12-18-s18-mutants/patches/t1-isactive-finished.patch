@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -198,7 +198,7 @@
+     const auto* component = registry.try_get<TweenComponent>(entity);
+     if (component == nullptr) return false;
+     for (const Tween& tween : component->tweens) {
+-        if (tween.id == id) return !tween.finished;
++        if (tween.id == id) return true;
+     }
+     return false;
+ }

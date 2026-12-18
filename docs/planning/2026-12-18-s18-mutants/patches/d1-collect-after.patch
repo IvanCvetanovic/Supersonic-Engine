@@ -1,0 +1,13 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -222,9 +222,9 @@
+         // the hash holds), because what Update will do to it is what they describe; Update itself is not touched. A held
+         // tick advances nothing, so it has no events: the list is emptied, not left to read as the last tick's.
+         if (tickPlan.runSprites) {
+-            SpriteEvents::Collect(m_p.registry, gameTick);
+             SUPERSONIC_PROFILE(Sprites);
+             SpriteAnimationSystem::Update(m_p.registry, gameTick);
++            SpriteEvents::Collect(m_p.registry, gameTick);
+             TweenSystem::Update(m_p.registry, gameTick);
+         } else {
+             SpriteEvents::Clear(m_p.registry);

@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -771,7 +771,7 @@
+     out->entity = ScriptEngine::TokenOf(registry, event.entity);
+     out->kind = event.kind;
+     out->name = event.nameId;
+-    out->clip = 0;
++    out->clip = 7;
+     out->frame = event.frame;
+     out->time = 0.0f;
+     out->reserved = 0;

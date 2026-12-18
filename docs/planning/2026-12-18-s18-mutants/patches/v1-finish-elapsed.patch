@@ -1,0 +1,10 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -52,7 +52,6 @@
+             continue;
+         }
+         sprite.playing = false;
+-        sprite.elapsed = 0.0f;
+         out.finished = true;
+         return;
+     }

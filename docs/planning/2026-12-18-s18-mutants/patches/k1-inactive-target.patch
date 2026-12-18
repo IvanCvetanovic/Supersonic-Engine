@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -117,7 +117,7 @@
+             target = hierarchy->parent;
+         }
+         if (target == entt::null || !registry.valid(target)) { unresolved(entity, "it has no skinned entity to follow"); continue; }
+-        if (anyInactive && !Activation::IsActive(registry, target)) { unresolved(entity, "the entity it follows is switched off"); continue; }
++        
+         const auto* skin = registry.try_get<SkinnedMeshComponent>(target);
+         if (skin == nullptr) { unresolved(entity, "the entity it follows has no skeleton"); continue; }
+         const Skeleton* skeleton = library.GetSkeleton(skin->skeletonID);

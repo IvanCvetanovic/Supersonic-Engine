@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -145,7 +145,7 @@
+     if (!registry.valid(entity)) return 0;
+     if (static_cast<uint32_t>(target) >= kTweenTargetCount || static_cast<uint32_t>(loop) >= kTweenLoopCount) return 0;
+     const uint32_t channels = ChannelCount(target);
+-    if (!allFinite(from, channels) || !allFinite(to, channels)) return 0;
++    if (!allFinite(from, channels)) return 0;
+     if (!std::isfinite(duration) || duration < 0.0f) return 0;
+     // A cycle with no length has no value to hold: only a Once tween may be instant.
+     if (loop != TweenLoop::Once && !(duration > 0.0f)) return 0;

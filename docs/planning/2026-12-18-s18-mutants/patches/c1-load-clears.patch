@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -80,8 +80,6 @@
+ }
+ 
+ void Load(const std::string& modelPath, std::vector<AnimationClip>& clips) {
+-    for (AnimationClip& clip : clips) clip.events.clear();
+-
+     const std::string path = SidecarPath(modelPath);
+     std::ifstream in(path, std::ios::binary);
+     if (!in) return;

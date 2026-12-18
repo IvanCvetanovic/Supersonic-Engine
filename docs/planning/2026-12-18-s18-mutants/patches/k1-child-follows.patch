@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -225,7 +225,7 @@
+                 if (!registry.all_of<TransformComponent, WorldTransformComponent>(child)) continue;
+                 auto& childWorld = registry.get<WorldTransformComponent>(child);
+                 state->saved.push_back({child, childWorld.matrix});
+-                childWorld.matrix = registry.get<WorldTransformComponent>(parent).matrix * registry.get<TransformComponent>(child).getModelMatrix();
++                childWorld.matrix = childWorld.matrix;
+                 stack.push_back(child);
+             }
+         }

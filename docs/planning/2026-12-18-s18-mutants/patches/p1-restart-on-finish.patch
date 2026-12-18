@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -790,7 +790,7 @@
+             data->setState(data->opaque, self, "lands", data->getState(data->opaque, self, "lands", 0.0f) + 1.0f);
+         } else if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED) {
+             data->setState(data->opaque, self, "finishes", data->getState(data->opaque, self, "finishes", 0.0f) + 1.0f);
+-            a->spriteRestart(a->opaque, strip);
++            
+         }
+     }
+ }

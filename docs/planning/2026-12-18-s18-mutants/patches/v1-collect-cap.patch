@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -81,7 +81,7 @@
+     const bool anyInactive = Activation::Any(registry);
+     Step step;
+     auto push = [&](AnimationEvent&& event) {
+-        if (events->sprite.size() >= kMaxEventsPerList) {
++        if (events->sprite.size() > kMaxEventsPerList) {
+             ++events->dropped;
+             return;
+         }

@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -809,7 +809,7 @@
+     const entt::entity entity = animExEntity(opaque, entityId, registry);
+     if (entity == entt::null) return 0;
+     const auto* animator = registry->try_get<AnimatorComponent>(entity);
+-    return (animator && animator->finished) ? 1 : 0;
++    return animator ? 1 : 0;
+ }
+ 
+ // ---- Authored parameters and per-entity scratch --------------------------

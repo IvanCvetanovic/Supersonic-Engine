@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -186,7 +186,7 @@
+     if (component == nullptr) return 0;
+     const size_t before = component->tweens.size();
+     component->tweens.erase(std::remove_if(component->tweens.begin(), component->tweens.end(),
+-                                           [id](const Tween& tween) { return id == 0 || tween.id == id; }),
++                                           [id](const Tween& tween) { return tween.id == id; }),
+                             component->tweens.end());
+     const auto stopped = static_cast<uint32_t>(before - component->tweens.size());
+     if (component->tweens.empty()) registry.remove<TweenComponent>(entity);

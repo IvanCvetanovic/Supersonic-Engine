@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -74,7 +74,7 @@
+         return t < 0.5 ? pow2(20.0 * t - 10.0) / 2.0 : (2.0 - pow2(-20.0 * t + 10.0)) / 2.0;
+     case Circ:
+         if (mode == In) return 1.0 - std::sqrt(1.0 - t * t);
+-        if (mode == Out) return std::sqrt(1.0 - (t - 1.0) * (t - 1.0));
++        if (mode == Out) return std::sqrt(1.0 - (t + 1.0) * (t + 1.0));
+         return t < 0.5 ? (1.0 - std::sqrt(1.0 - (2.0 * t) * (2.0 * t))) / 2.0
+                        : (std::sqrt(1.0 - (-2.0 * t + 2.0) * (-2.0 * t + 2.0)) + 1.0) / 2.0;
+     case Back:

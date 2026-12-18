@@ -1,0 +1,10 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -71,7 +71,6 @@
+ void Collect(entt::registry& registry, float fixedDelta) {
+     auto view = registry.view<SpriteEventsComponent, SpriteAnimationComponent>();
+     if (view.begin() == view.end()) {
+-        Clear(registry);
+         return;
+     }
+     AnimationEvents* events = registry.ctx().find<AnimationEvents>();

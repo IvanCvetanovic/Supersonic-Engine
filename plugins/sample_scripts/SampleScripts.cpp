@@ -18,6 +18,10 @@
  *    the scene, never do arithmetic on it. 0 is none. It was an unsigned int until 14, and
  *    nothing about a narrowing to one is an error to the compiler by default, which is why this
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
+ *  - Tweens and animation events (14.12): ctx->animationEx starts and stops tweens (position, rotation, scale, tint, camera height or a state value, through 31 easing curves, on
+ *    the tick, so a replay reproduces them), controls a sprite flipbook, and reads sprite events and finishes BY QUERY. Skeletal events and a clip's `finished` are the FRAME's
+ *    and are NOT in the block (a script runs inside a tick; a footstep from a model's clip is a layer's, in OnUpdate). AnimationDemoScript below is the sample, over
+ *    assets/scenes/AnimationDemo.scene.
  *  - Widgets (14.11): ctx->widgets reads and writes toggles and sliders by token, enables and focuses elements, switches focus navigation on and sets the player's UI scale;
  *    SettingsMenuScript below is the sample, and the header's note at the block says which of its reads a recording reproduces and which are live pointer state.
  *  - The 2D camera rig is reached through ctx->camera (14.14): shake, setTarget, setZoom and cut, the token 0 being the primary camera. CameraDemoScript below is the sample, over
@@ -720,6 +724,81 @@ void settingsMenuScript(SupersonicScriptContext* ctx) {
     if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));
 }
 
+// Tweens and animation events (S18, ABI 14.12, the animationEx block): a conductor that starts four tweens on a prop and one on itself, restarts a spin each time it finishes,
+// counts a flipbook's authored events by QUERY, and restarts the flipbook each time it finishes.
+//
+// WHAT IT SHOWS, and what a game copies. Everything it does is TICK scope: a tween runs by the tick's fixed step and is in the state hash while it exists, a sprite event is
+// derived from the flipbook's hashed state, and the counts the script keeps are its own per-entity state (also hashed), so a recording of this scene replays to the same
+// checkpoints (tools/check.sh replay pins them) at any frame rate. What it does NOT do is read a SKELETAL event or the clip's `finished` flag, because the block has no
+// call for them: they are the frame's and presentation only (a footstep sound, a puff of dust), and a script that let one decide a counter could not be replayed; the header says so
+// where the block is declared, and a layer reads them in OnUpdate.
+//
+// The prop has no script, on purpose: a tween on the transform of a scripted entity races that script's write-back (the header's note at tweenStart). Its tint and a state
+// value of this script's own entity are channels the context does not carry, which is why those two are safe to tween on a scripted entity.
+//
+// Scene: assets/scenes/AnimationDemo.scene. Finds `TweenProp` (any entity with a transform and a material) and `SpriteStrip` (a flipbook with authored events named `step` and
+// `land`) by name; either may be absent. Parameters: `duration` (seconds of one position sweep, 2), `easing` (the curve of it, 23 is OutBack: 1 + 3 * family + mode).
+// State: `started`, `spin` (the id of the spin tween), `spins`, `steps`, `lands`, `finishes` (counts), and `phase` (written by the tween on this entity, 0 to 1 and round again).
+void animationDemoScript(SupersonicScriptContext* ctx) {
+    if (!ctx->animationEx || !ctx->lookup || !ctx->data || !ctx->events) return;
+    const SupersonicScriptAnimationEx* a = ctx->animationEx;
+    const SupersonicScriptLookup* lookup = ctx->lookup;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicScriptEvents* events = ctx->events;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicEntity prop = lookup->findByName(lookup->opaque, "TweenProp");
+    const SupersonicEntity strip = lookup->findByName(lookup->opaque, "SpriteStrip");
+    const float duration = data->param(data->opaque, self, "duration", 2.0f);
+    const int easing = static_cast<int>(data->param(data->opaque, self, "easing", 23.0f));
+
+    if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+        data->setState(data->opaque, self, "started", 1.0f);
+        const float from[4] = {-3.0f, 0.5f, 0.0f, 0.0f};
+        const float to[4] = {3.0f, 0.5f, 0.0f, 0.0f};
+        a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_POSITION, easing, SUPERSONIC_TWEEN_PING_PONG, from, to, duration, nullptr);
+        const float small[4] = {1.0f, 1.0f, 1.0f, 0.0f};
+        const float big[4] = {1.5f, 1.5f, 1.5f, 0.0f};
+        a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_SCALE, 0, SUPERSONIC_TWEEN_LOOP, small, big, duration * 0.5f, nullptr);
+        const float cold[4] = {0.2f, 0.4f, 1.0f, 1.0f};
+        const float warm[4] = {1.0f, 0.4f, 0.2f, 1.0f};
+        a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_MATERIAL_TINT, 15, SUPERSONIC_TWEEN_PING_PONG, cold, warm, duration, nullptr);
+        const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        const float one[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+        a->tweenStart(a->opaque, self, SUPERSONIC_TWEEN_STATE_VALUE, 0, SUPERSONIC_TWEEN_LOOP, zero, one, duration, "phase");
+        const float turn0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        const float turn1[4] = {0.0f, kTau, 0.0f, 0.0f};
+        data->setState(data->opaque, self, "spin",
+                       static_cast<float>(a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_ROTATION, 0, SUPERSONIC_TWEEN_ONCE, turn0, turn1, duration, nullptr)));
+    }
+
+    // A Once tween is finished for exactly the tick it completed: count it and start the next turn.
+    const unsigned int spin = static_cast<unsigned int>(data->getState(data->opaque, self, "spin", 0.0f));
+    if (spin != 0u && a->tweenIsFinished(a->opaque, prop, spin)) {
+        data->setState(data->opaque, self, "spins", data->getState(data->opaque, self, "spins", 0.0f) + 1.0f);
+        const float turn0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        const float turn1[4] = {0.0f, kTau, 0.0f, 0.0f};
+        data->setState(data->opaque, self, "spin",
+                       static_cast<float>(a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_ROTATION, 0, SUPERSONIC_TWEEN_ONCE, turn0, turn1, duration, nullptr)));
+    }
+
+    // The flipbook's events of THIS tick, by query, as contacts are read.
+    const unsigned int stepId = events->nameId(events->opaque, "step");
+    const unsigned int landId = events->nameId(events->opaque, "land");
+    const int count = a->spriteEventCount(a->opaque);
+    for (int i = 0; i < count; ++i) {
+        SupersonicAnimationEvent event;
+        if (!a->spriteEventAt(a->opaque, i, &event) || event.entity != strip) continue;
+        if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FRAME && event.name == stepId) {
+            data->setState(data->opaque, self, "steps", data->getState(data->opaque, self, "steps", 0.0f) + 1.0f);
+        } else if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FRAME && event.name == landId) {
+            data->setState(data->opaque, self, "lands", data->getState(data->opaque, self, "lands", 0.0f) + 1.0f);
+        } else if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED) {
+            data->setState(data->opaque, self, "finishes", data->getState(data->opaque, self, "finishes", 0.0f) + 1.0f);
+            a->spriteRestart(a->opaque, strip);
+        }
+    }
+}
+
 // A runner for a camera to follow (S16, ABI 14.14): it paces to and fro along x, and on every turn it asks the 2D camera rig, through ctx->camera, for a shake and a new zoom; once, at
 // tick `cutAt`, it jumps back to where it started and cuts the camera there.
 //
@@ -810,6 +889,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "AudioDemoScript", &audioDemoScript);
     host->registerScript(host->opaque, "PadPresenceScript", &padPresenceScript);
     host->registerScript(host->opaque, "SettingsMenuScript", &settingsMenuScript);
+    host->registerScript(host->opaque, "AnimationDemoScript", &animationDemoScript);
     host->registerScript(host->opaque, "CameraDemoScript", &cameraDemoScript);
 }
 

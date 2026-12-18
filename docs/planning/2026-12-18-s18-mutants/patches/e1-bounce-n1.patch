@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -19,7 +19,7 @@
+ constexpr double kBackC3 = kBackC1 + 1.0;
+ constexpr double kElasticC4 = (2.0 * kPi) / 3.0;
+ constexpr double kElasticC5 = (2.0 * kPi) / 4.5;
+-constexpr double kBounceN1 = 7.5625;
++constexpr double kBounceN1 = 7.5;
+ constexpr double kBounceD1 = 2.75;
+ 
+ double dsin(double angle) { return static_cast<double>(DetMath::sin(static_cast<float>(angle))); }

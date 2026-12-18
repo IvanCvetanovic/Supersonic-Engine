@@ -1,0 +1,10 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -27,7 +27,6 @@
+     const uint32_t count = sprite.resolvedFrameCount();
+     if (count == 0) return;
+     if (count == 1) {
+-        sprite.frame = 0;
+         return;
+     }
+     const float secondsPerFrame = 1.0f / sprite.framesPerSecond;

@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -60,7 +60,7 @@
+ glm::mat4 SocketSystem::OffsetMatrix(const BoneAttachComponent& attach) {
+     TransformComponent offset;
+     offset.position = attach.offsetPosition;
+-    offset.rotation = attach.offsetRotation;
++    
+     offset.scale = attach.offsetScale;
+     return offset.getModelMatrix();
+ }

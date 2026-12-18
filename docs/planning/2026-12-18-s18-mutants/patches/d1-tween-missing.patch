@@ -1,0 +1,11 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -225,7 +225,7 @@
+             SpriteEvents::Collect(m_p.registry, gameTick);
+             SUPERSONIC_PROFILE(Sprites);
+             SpriteAnimationSystem::Update(m_p.registry, gameTick);
+-            TweenSystem::Update(m_p.registry, gameTick);
++            
+         } else {
+             SpriteEvents::Clear(m_p.registry);
+         }

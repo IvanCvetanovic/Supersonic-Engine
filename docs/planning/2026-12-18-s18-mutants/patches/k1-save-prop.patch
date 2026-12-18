@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -200,7 +200,7 @@
+         auto& world = registry.get<WorldTransformComponent>(item.entity);
+         const glm::mat4 placed = registry.get<WorldTransformComponent>(item.target).matrix * item.joint * item.offset;
+         if (!finite(placed)) { unresolved(item.entity, "the matrix it would have is not a number"); continue; }
+-        state->saved.push_back({item.entity, world.matrix});
++        
+         world.matrix = placed;
+         ++result.attached;
+ 

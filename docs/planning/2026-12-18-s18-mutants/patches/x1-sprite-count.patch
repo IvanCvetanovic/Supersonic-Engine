@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -780,7 +780,7 @@
+     auto* registry = static_cast<entt::registry*>(opaque);
+     if (!registry) return 0;
+     const AnimationEvents* events = FindAnimationEvents(*registry);
+-    return events ? static_cast<int>(events->sprite.size()) : 0;
++    return events ? static_cast<int>(events->skeletal.size()) : 0;
+ }
+ 
+ int scriptAnimExSpriteEventAt(void* opaque, int index, SupersonicAnimationEvent* out) {

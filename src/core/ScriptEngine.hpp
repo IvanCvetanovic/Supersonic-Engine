@@ -43,6 +43,7 @@ public:
         SupersonicScriptCharacter character;   // 14.8
         SupersonicScriptAudio audio;   // 14.9
         SupersonicScriptWidgets widgets;   // 14.11
+        SupersonicScriptAnimationEx animationEx;   // 14.12
         SupersonicScriptCamera camera;   // 14.14
     };
 

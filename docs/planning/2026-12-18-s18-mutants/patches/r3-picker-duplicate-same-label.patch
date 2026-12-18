@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -88,7 +88,7 @@
+         choice.targetable = true;
+     } else {
+         // `first` is not -1 here: a non-empty name finds the joint it was read from, at the latest.
+-        choice.label = name + " (joint " + std::to_string(index) + ", the same name as joint " + std::to_string(first) + ")";
++        choice.label = name;
+     }
+     return choice;
+ }

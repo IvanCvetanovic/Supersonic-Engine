@@ -1,4 +1,5 @@
 #include "core/AnimationLibrary.hpp"
+#include "core/ClipEvents.hpp"
 #include "core/Log.hpp"
 
 #include <iostream>
@@ -30,6 +31,8 @@ uint32_t AnimationLibrary::Acquire(const std::string& filePath) {
     Entry entry;
     entry.skeleton = std::move(scene.skeletons.front());
     entry.clips = std::move(scene.clips);
+    // The sidecar's authored events (S18): read where the rig is, so every rig is loaded with its keys.
+    ClipEvents::Load(filePath, entry.clips);
 
     const auto id = static_cast<uint32_t>(m_entries.size());
     m_entries.push_back(std::move(entry));
@@ -73,6 +76,7 @@ bool AnimationLibrary::Reload(const std::string& filePath) {
     // the exact bug this exists to fix, only silent.
     m_entries[id].skeleton = std::move(scene.skeletons.front());
     m_entries[id].clips = std::move(scene.clips);
+    ClipEvents::Load(filePath, m_entries[id].clips);
     ++m_entries[id].generation;
 
     SUPERSONIC_LOG_INFO("AnimationLibrary") << "Reloaded rig from " << filePath << " ("

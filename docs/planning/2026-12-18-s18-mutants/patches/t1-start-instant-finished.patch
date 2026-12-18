@@ -1,0 +1,10 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -172,7 +172,6 @@
+     } else {
+         // An instant tween is at its end at once, and finishes on this tick's step like any other.
+         Sample(tween, 1.0f, value);
+-        tween.finished = true;
+     }
+     write(registry, entity, tween, value);
+     const uint32_t id = tween.id;

@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -751,7 +751,7 @@
+         data->setState(data->opaque, self, "started", 1.0f);
+         const float from[4] = {-3.0f, 0.5f, 0.0f, 0.0f};
+         const float to[4] = {3.0f, 0.5f, 0.0f, 0.0f};
+-        a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_POSITION, easing, SUPERSONIC_TWEEN_PING_PONG, from, to, duration, nullptr);
++        a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_POSITION, easing, SUPERSONIC_TWEEN_LOOP, from, to, duration, nullptr);
+         const float small[4] = {1.0f, 1.0f, 1.0f, 0.0f};
+         const float big[4] = {1.5f, 1.5f, 1.5f, 0.0f};
+         a->tweenStart(a->opaque, prop, SUPERSONIC_TWEEN_SCALE, 0, SUPERSONIC_TWEEN_LOOP, small, big, duration * 0.5f, nullptr);

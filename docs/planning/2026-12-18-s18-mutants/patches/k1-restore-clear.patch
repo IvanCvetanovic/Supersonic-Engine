@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -241,7 +241,6 @@
+         if (!registry.valid(it->entity)) continue;
+         if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) world->matrix = it->matrix;
+     }
+-    state->saved.clear();
+-}
++    }
+ 
+ } // namespace Supersonic

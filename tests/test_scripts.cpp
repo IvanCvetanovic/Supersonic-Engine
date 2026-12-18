@@ -30,6 +30,10 @@
 #include "core/SimulationClock.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIInput.hpp"
+#include "core/Easing.hpp"
+#include "core/SpriteAnimationSystem.hpp"
+#include "core/SpriteEvents.hpp"
+#include "core/TweenSystem.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -247,7 +251,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);   // 14.14: S16's camera block (14.12 and 14.13 are the Wave 3 lanes' and are not on this branch), after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);   // 14.14: S16's camera block (14.12 is S18's animation gameplay block, 14.13 is X6's and is not in this tree yet), after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -270,6 +274,10 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
     // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
     CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
+    // The animation gameplay block (14.12): the opaque and eleven slots (the review pass took out the three skeletal reads: a tick script must not read the frame clock), again a
+    // block of its own, and the 32-byte event it reads into.
+    CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 12 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicAnimationEvent), size_t{32});
     // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the widgets block.
     CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
 
@@ -1931,6 +1939,186 @@ static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample AnimationDemoScript (S18, ABI 14.12), loaded for real and run through the tick's own order (the flipbook events, the flipbooks, the tweens, then the scripts): it
+// starts four tweens on a prop and one on itself, restarts the prop's spin each tick after it finished, counts the flipbook's authored events by query and restarts the flipbook
+// each time it finished. Two runs of it agree to the hash, which is what the replay pin of tools/check.sh holds against the app.
+namespace {
+
+struct AnimationDemoWorld {
+    entt::registry registry;
+    entt::entity prop{entt::null};
+    entt::entity strip{entt::null};
+    entt::entity conductor{entt::null};
+
+    AnimationDemoWorld() {
+        prop = registry.create();
+        registry.emplace<TransformComponent>(prop).position = glm::vec3(-3.0f, 0.5f, 0.0f);
+        registry.emplace<TagComponent>(prop, "TweenProp");
+        registry.emplace<MaterialComponent>(prop);
+
+        strip = registry.create();
+        registry.emplace<TransformComponent>(strip);
+        registry.emplace<TagComponent>(strip, "SpriteStrip");
+        auto& sprite = registry.emplace<SpriteAnimationComponent>(strip);
+        sprite.columns = 4;
+        sprite.rows = 1;
+        sprite.framesPerSecond = 6.0f;
+        sprite.loop = false;
+        registry.emplace<SpriteEventsComponent>(strip).events = {{1, "step"}, {3, "land"}};
+
+        conductor = registry.create();
+        registry.emplace<TransformComponent>(conductor);
+        registry.emplace<TagComponent>(conductor, "Conductor");
+        auto& script = registry.emplace<ScriptComponent>(conductor);
+        script.scriptName = "AnimationDemoScript";
+        script.isEnabled = true;
+        script.parameters = {{"duration", 2.0f}, {"easing", 23.0f}};
+    }
+
+    // The engine's tick, in the order of its `sprites` and `scripts` steps.
+    void tick() {
+        const float step = 1.0f / 60.0f;
+        SpriteEvents::Collect(registry, step);
+        SpriteAnimationSystem::Update(registry, step);
+        TweenSystem::Update(registry, step);
+        ScriptEngine::Update(registry, step);
+        ScriptEngine::ApplyPendingCommands(registry);
+    }
+
+    float stateOf(const char* name, float fallback = -1.0f) const {
+        const auto& state = registry.get<ScriptComponent>(conductor).state;
+        const auto found = std::find_if(state.begin(), state.end(), [&](const auto& entry) { return entry.first == name; });
+        return found == state.end() ? fallback : found->second;
+    }
+};
+
+}  // namespace
+
+static void testTheSampleAnimationDemoStartsTweensAndCountsTheFlipbooksEvents() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("AnimationDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the animation demo script");
+        return;
+    }
+    AnimationDemoWorld world;
+
+    world.tick();
+    const auto* propTweens = world.registry.try_get<TweenComponent>(world.prop);
+    CHECK_MSG(propTweens != nullptr && propTweens->tweens.size() == 4u, "the first tick started a position, a scale, a tint and a rotation tween on the prop");
+    const auto* ownTweens = world.registry.try_get<TweenComponent>(world.conductor);
+    CHECK_MSG(ownTweens != nullptr && ownTweens->tweens.size() == 1u && ownTweens->tweens[0].target == TweenTarget::StateValue && ownTweens->tweens[0].name == "phase",
+              "and a state tween on its own `phase`");
+    CHECK_MSG(world.stateOf("started") == 1.0f && world.stateOf("spin") == 4.0f, "and remembered that it started and the id of the spin (the fourth tween of the prop)");
+    CHECK_MSG(world.registry.get<TransformComponent>(world.prop).position.x == -3.0f, "the first value of the position tween is where the prop already stood");
+    if (propTweens == nullptr || propTweens->tweens.empty()) {   // nothing started: the rest would read what is not there
+        ScriptRegistry::Get().UnregisterPluginScripts();
+        return;
+    }
+
+    // A second of simulation time in: the position tween is OutBack of one half of its two seconds, the phase is half way round.
+    for (int i = 0; i < 59; ++i) world.tick();
+    const auto* running = world.registry.try_get<TweenComponent>(world.prop);
+    const float elapsed = (running && !running->tweens.empty()) ? running->tweens[0].elapsed : -1.0f;
+    CHECK_MSG(elapsed > 0.98f && elapsed < 1.02f, "a second of ticks is a second of tween time");
+    const float eased = Easing::Evaluate(23, elapsed / 2.0f);
+    CHECK_NEAR(world.registry.get<TransformComponent>(world.prop).position.x, -3.0f * (1.0f - eased) + 3.0f * eased);
+    CHECK_NEAR(world.stateOf("phase"), elapsed / 2.0f);
+    CHECK_MSG(world.stateOf("steps", 0.0f) >= 1.0f && world.stateOf("lands", 0.0f) >= 1.0f, "and the flipbook's step and land events were counted on the ticks that entered them");
+
+    // The turn completes (a Once tween of two seconds) and the next begins: the finish is read for one tick and counted once.
+    for (int i = 0; i < 70; ++i) world.tick();
+    CHECK_EQ(world.stateOf("spins", 0.0f), 1.0f);
+    for (int i = 0; i < 120; ++i) world.tick();
+    CHECK_EQ(world.stateOf("spins", 0.0f), 2.0f);
+    const float finishes = world.stateOf("finishes", 0.0f);
+    const float steps = world.stateOf("steps", 0.0f);
+    const float lands = world.stateOf("lands", 0.0f);
+    CHECK_MSG(finishes >= 4.0f, "the flipbook ran out and was restarted by the script at least four times in three seconds and a bit");
+    CHECK_MSG(steps >= finishes && steps <= finishes + 1.0f && lands >= finishes && lands <= finishes + 1.0f, "one step event and one land event per run, the last run perhaps unfinished");
+
+    // The prop's position ping-pongs: after four seconds it is back at the start.
+    // (checked with the replay pin as well: tools/check.sh replay holds the checkpoints of this scene.)
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// Two runs of the same world agree to the hash on every tick: the script's state, the tweens and the flipbook's clock are all in it.
+static void testTheSampleAnimationDemoRunsTheSameTwiceToTheHash() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("AnimationDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the animation demo script");
+        return;
+    }
+    AnimationDemoWorld first;
+    AnimationDemoWorld second;
+    bool agreed = true;
+    uint64_t firstHash = 0;
+    uint64_t emptyHash = StateHash::Compute(first.registry);
+    for (int i = 0; i < 200; ++i) {
+        first.tick();
+        second.tick();
+        firstHash = StateHash::Compute(first.registry);
+        if (firstHash != StateHash::Compute(second.registry)) agreed = false;
+    }
+    CHECK_MSG(agreed, "two runs of the same world hash the same on every tick");
+    CHECK_MSG(firstHash != emptyHash, "and the hash moved: tweens, flipbook and script state are in it");
+    // A tween that is not running is not in the hash: stop them all and the prop's tween component goes.
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(first.registry);
+    blocks.animationEx.tweenStop(blocks.animationEx.opaque, ScriptEngine::TokenOf(first.registry, first.prop), 0);
+    CHECK_MSG(first.registry.try_get<TweenComponent>(first.prop) == nullptr, "stopping the last tween removes the component");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// A context an older engine would give it (no animation block): it returns and does nothing.
+static void testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("AnimationDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the animation demo script");
+        return;
+    }
+    const auto* entry = ScriptRegistry::Get().Find("AnimationDemoScript");
+    SupersonicScriptContext ctx{};
+    entry->update(&ctx);
+    CHECK_MSG(ctx.animationEx == nullptr && ctx.lookup == nullptr && ctx.data == nullptr, "a context with no animation block, no lookup and no data is returned from without a crash, and left as it was given");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// What the mutation pass found alive in the sample (docs/planning/2026-12-18-s18-mutants/): the prop's position TURNS BACK (a ping-pong: at two and a half seconds of a two second
+// sweep it is three quarters of the way, not a quarter), and the script counts the events of ITS flipbook and not of every flipbook that has a track of the same names.
+static void testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("AnimationDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the animation demo script");
+        return;
+    }
+    AnimationDemoWorld alone;
+    AnimationDemoWorld crowded;
+    // A second flipbook with the same track, run the same way, that the script must not count: it enters the same cells on the same ticks and finishes on the same one.
+    const entt::entity decoy = crowded.registry.create();
+    crowded.registry.emplace<TransformComponent>(decoy);
+    crowded.registry.emplace<TagComponent>(decoy, "Decoy");
+    auto& sprite = crowded.registry.emplace<SpriteAnimationComponent>(decoy);
+    sprite.columns = 4;
+    sprite.rows = 1;
+    sprite.framesPerSecond = 6.0f;
+    sprite.loop = false;
+    crowded.registry.emplace<SpriteEventsComponent>(decoy).events = {{1, "step"}, {3, "land"}};
+
+    for (int i = 0; i < 150; ++i) alone.tick();
+    const auto* tweens = alone.registry.try_get<TweenComponent>(alone.prop);
+    const float elapsed = (tweens && !tweens->tweens.empty()) ? tweens->tweens[0].elapsed : -1.0f;
+    CHECK_MSG(elapsed > 2.4f && elapsed < 2.6f, "the position tween has run two and a half seconds and has not wrapped: " + std::to_string(elapsed));
+    const float back = Easing::Evaluate(23, (4.0f - elapsed) / 2.0f);
+    CHECK_NEAR(alone.registry.get<TransformComponent>(alone.prop).position.x, -3.0f * (1.0f - back) + 3.0f * back);
+
+    for (int i = 0; i < 100; ++i) alone.tick();
+    for (int i = 0; i < 250; ++i) crowded.tick();
+    CHECK_MSG(alone.stateOf("finishes", 0.0f) >= 4.0f, "(the flipbook ran out several times)");
+    CHECK_EQ(crowded.stateOf("steps", 0.0f), alone.stateOf("steps", 0.0f));
+    CHECK_EQ(crowded.stateOf("lands", 0.0f), alone.stateOf("lands", 0.0f));
+    CHECK_EQ(crowded.stateOf("finishes", 0.0f), alone.stateOf("finishes", 0.0f));
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 // The sample CameraDemoScript (S16, ABI 14.14), loaded for real, run with the rig as the tick runs them (the script pass, then CameraFollowSystem::Update): the runner paces right, and
 // at the end it reached the camera is shaken (trauma) and asked for the near height (the rig's zoomTarget), the runner faces back (scale.x), and at tick 130 it jumps home and the
 // camera is cut onto it in the same tick, exactly, where the rig's smoothing had it a long way behind.
@@ -2010,6 +2198,10 @@ static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
 static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {}
 static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {}
 static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {}
+static void testTheSampleAnimationDemoStartsTweensAndCountsTheFlipbooksEvents() {}
+static void testTheSampleAnimationDemoRunsTheSameTwiceToTheHash() {}
+static void testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock() {}
+static void testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook() {}
 static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
 #endif
 
@@ -2092,6 +2284,10 @@ static void runTests() {
     testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract();
     testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit();
     testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets();
+    testTheSampleAnimationDemoStartsTweensAndCountsTheFlipbooksEvents();
+    testTheSampleAnimationDemoRunsTheSameTwiceToTheHash();
+    testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock();
+    testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook();
     testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
@@ -2113,12 +2309,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (308 checks, S11's audio script, S12's pad script and S14's settings-menu cases included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 228 checks (measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF; with the plugin it is 308): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (332 checks, S11's audio script, S12's pad script, S14's settings-menu cases and S18's animation demo cases included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 230 checks, measured again at S18's review pass by compiling the suite without the plugin's path (228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 332: 326 until S18's animation-block cases and the review pass's layout pin, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 318)
+TEST_MAIN("test_scripts", 332)
 #else
-TEST_MAIN("test_scripts", 229)
+TEST_MAIN("test_scripts", 230)
 #endif

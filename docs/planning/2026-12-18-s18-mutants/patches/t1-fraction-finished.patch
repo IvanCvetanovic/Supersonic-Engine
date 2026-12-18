@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -15,7 +15,7 @@
+ 
+ // Where the tween is in its run, as the eased fraction. `elapsed` is already normalised for the loop mode.
+ float fraction(const Tween& tween) {
+-    if (tween.finished || !(tween.duration > 0.0f)) return 1.0f;
++    if (!(tween.duration > 0.0f)) return 1.0f;
+     if (tween.loop == TweenLoop::PingPong && tween.elapsed > tween.duration) {
+         return Easing::Evaluate(tween.easing, (2.0f * tween.duration - tween.elapsed) / tween.duration);
+     }

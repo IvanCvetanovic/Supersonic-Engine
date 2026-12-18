@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
@@ -6,7 +7,9 @@
 #include "core/EventQueue.hpp"
 #include "core/SimCounts.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/TimeControl.hpp"
+#include "core/TweenSystem.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ContactTracker.hpp"
@@ -653,6 +656,141 @@ void scriptWidgetsSetImage(void* opaque, SupersonicEntity entityId, const char* 
     // The file by asset path, copied. An empty path clears it (and the image falls back to its handle or its placeholder); the image store resolves a path at draw time,
     // so a path that names nothing is a missing-file placeholder and not a failure here.
     if (auto* image = registry->try_get<UIImageComponent>(entity)) image->path = path;
+}
+
+// ---- The animation gameplay block (14.12) --------------------------------
+//
+// The engine side of SupersonicScriptAnimationEx (S18). `opaque` is the registry the current update is running over. Every call that takes an entity resolves its token first and
+// answers as for nothing (0, no write) when it names nothing or names an entity without what the call needs. The tween and flipbook calls write state the HASH holds and are made on
+// the tick by a script, so a replay makes them again; the events are the list the tick left, read in place.
+// There is no skeletal read: skeletal animation is the frame clock's, outside the hash and the replay, and a script runs only inside a tick (ScriptPluginApi.h, 14.12).
+
+entt::entity animExEntity(void* opaque, SupersonicEntity entityId, entt::registry*& outRegistry) {
+    outRegistry = static_cast<entt::registry*>(opaque);
+    if (!outRegistry) return entt::null;
+    return ScriptEngine::EntityOf(*outRegistry, entityId);
+}
+
+unsigned int scriptAnimExTweenStart(void* opaque, SupersonicEntity entityId, int target, int easing, int loop, const float* from, const float* to, float duration,
+                                    const char* stateName) {
+    entt::registry* registry = nullptr;
+    const entt::entity entity = animExEntity(opaque, entityId, registry);
+    if (entity == entt::null || !from || !to) return 0;
+    if (target < 0 || static_cast<uint32_t>(target) >= kTweenTargetCount || loop < 0 || static_cast<uint32_t>(loop) >= kTweenLoopCount) return 0;
+
+    // A negative curve number is a number the table does not have, which reads as a straight line like any other past it.
+    return TweenSystem::Start(*registry, entity, static_cast<TweenTarget>(target), easing < 0 ? 0u : static_cast<uint32_t>(easing), from, to, duration,
+                              static_cast<TweenLoop>(loop), stateName);
+}
+
+unsigned int scriptAnimExTweenStop(void* opaque, SupersonicEntity entityId, unsigned int id) {
+    entt::registry* registry = nullptr;
+    const entt::entity entity = animExEntity(opaque, entityId, registry);
+    if (entity == entt::null) return 0;
+    return TweenSystem::Stop(*registry, entity, id);
+}
+
+// id 0 asks about ANY tween of the entity (TweenSystem's own calls name one).
+int scriptAnimExTweenIsActive(void* opaque, SupersonicEntity entityId, unsigned int id) {
+    entt::registry* registry = nullptr;
+    const entt::entity entity = animExEntity(opaque, entityId, registry);
+    if (entity == entt::null) return 0;
+    if (id != 0) return TweenSystem::IsActive(*registry, entity, id) ? 1 : 0;
+
+    const auto* component = registry->try_get<TweenComponent>(entity);
+    if (!component) return 0;
+    for (const Tween& tween : component->tweens) {
+        if (!tween.finished) return 1;
+    }
+    return 0;
+}
+
+int scriptAnimExTweenIsFinished(void* opaque, SupersonicEntity entityId, unsigned int id) {
+    entt::registry* registry = nullptr;
+    const entt::entity entity = animExEntity(opaque, entityId, registry);
+    if (entity == entt::null) return 0;
+    if (id != 0) return TweenSystem::IsFinished(*registry, entity, id) ? 1 : 0;
+
+    const auto* component = registry->try_get<TweenComponent>(entity);
+    if (!component) return 0;
+    for (const Tween& tween : component->tweens) {
+        if (tween.finished) return 1;
+    }
+    return 0;
+}
+
+SpriteAnimationComponent* animExSprite(void* opaque, SupersonicEntity entityId) {
+    entt::registry* registry = nullptr;
+    const entt::entity entity = animExEntity(opaque, entityId, registry);
+    if (entity == entt::null) return nullptr;
+    return registry->try_get<SpriteAnimationComponent>(entity);
+}
+
+void scriptAnimExSpritePlay(void* opaque, SupersonicEntity entityId) {
+    SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+    if (!sprite) return;
+    // A non-looping run that stopped on its last cell would stop again on its next step; "play" on it means from the top.
+    if (SpriteEvents::IsFinished(*sprite)) {
+        sprite->frame = 0;
+        sprite->elapsed = 0.0f;
+    }
+    sprite->playing = true;
+}
+
+void scriptAnimExSpriteStop(void* opaque, SupersonicEntity entityId) {
+    if (SpriteAnimationComponent* sprite = animExSprite(opaque, entityId)) sprite->playing = false;
+}
+
+void scriptAnimExSpriteRestart(void* opaque, SupersonicEntity entityId) {
+    SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+    if (!sprite) return;
+    sprite->frame = 0;
+    sprite->elapsed = 0.0f;
+    sprite->playing = true;
+}
+
+void scriptAnimExSpriteSetFrame(void* opaque, SupersonicEntity entityId, unsigned int frame) {
+    SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+    if (!sprite) return;
+    // A run with no cells has nothing to show; one with some is clamped to its last, never past it.
+    const uint32_t count = sprite->resolvedFrameCount();
+    if (count == 0) return;
+    sprite->frame = std::min<uint32_t>(frame, count - 1);
+    sprite->elapsed = 0.0f;
+}
+
+int scriptAnimExSpriteIsFinished(void* opaque, SupersonicEntity entityId) {
+    const SpriteAnimationComponent* sprite = animExSprite(opaque, entityId);
+    return (sprite && SpriteEvents::IsFinished(*sprite)) ? 1 : 0;
+}
+
+// A sprite list's entry as the script reads it. The name is the id events->nameId answers; the entity is the token of the owner, 0 when it is gone. `clip` and `time` are the
+// fields of a skeletal entry, which a script is not given, so they are zero here whatever the entry holds (the record keeps its 32 bytes).
+int animExEventAt(entt::registry& registry, const std::vector<AnimationEvent>& list, int index, SupersonicAnimationEvent* out) {
+    if (!out || index < 0 || static_cast<size_t>(index) >= list.size()) return 0;
+    const AnimationEvent& event = list[static_cast<size_t>(index)];
+    out->entity = ScriptEngine::TokenOf(registry, event.entity);
+    out->kind = event.kind;
+    out->name = event.nameId;
+    out->clip = 0;
+    out->frame = event.frame;
+    out->time = 0.0f;
+    out->reserved = 0;
+    return 1;
+}
+
+int scriptAnimExSpriteEventCount(void* opaque) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const AnimationEvents* events = FindAnimationEvents(*registry);
+    return events ? static_cast<int>(events->sprite.size()) : 0;
+}
+
+int scriptAnimExSpriteEventAt(void* opaque, int index, SupersonicAnimationEvent* out) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const AnimationEvents* events = FindAnimationEvents(*registry);
+    return events ? animExEventAt(*registry, events->sprite, index, out) : 0;
 }
 
 // ---- Authored parameters and per-entity scratch --------------------------
@@ -1588,6 +1726,9 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetChecked, scriptWidgetsGetValue, scriptWidgetsSetValue,
                                 scriptWidgetsWasChanged, scriptWidgetsSetEnabled, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
                                 scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
+        SupersonicScriptAnimationEx{&registry, scriptAnimExTweenStart, scriptAnimExTweenStop, scriptAnimExTweenIsActive, scriptAnimExTweenIsFinished,
+                                    scriptAnimExSpritePlay, scriptAnimExSpriteStop, scriptAnimExSpriteRestart, scriptAnimExSpriteSetFrame, scriptAnimExSpriteIsFinished,
+                                    scriptAnimExSpriteEventCount, scriptAnimExSpriteEventAt},
         ScriptCameraBlock::Make(registry),   // 14.14
     };
 }
@@ -1781,6 +1922,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.character = &blocks.character;
         ctx.audio = &blocks.audio;
         ctx.widgets = &blocks.widgets;
+        ctx.animationEx = &blocks.animationEx;
         ctx.camera = &blocks.camera;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.

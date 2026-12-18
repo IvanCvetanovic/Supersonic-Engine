@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -736,7 +736,7 @@
+ }
+ 
+ void scriptAnimExSpriteStop(void* opaque, SupersonicEntity entityId) {
+-    if (SpriteAnimationComponent* sprite = animExSprite(opaque, entityId)) sprite->playing = false;
++    if (SpriteAnimationComponent* sprite = animExSprite(opaque, entityId)) sprite->playing = true;
+ }
+ 
+ void scriptAnimExSpriteRestart(void* opaque, SupersonicEntity entityId) {

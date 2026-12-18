@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -764,7 +764,7 @@
+ 
+ // One list's entry as the script reads it. The names are the ids events->nameId answers; the entity is the token of the owner, 0 when it is gone.
+ int animExEventAt(entt::registry& registry, const std::vector<AnimationEvent>& list, int index, SupersonicAnimationEvent* out) {
+-    if (!out || index < 0 || static_cast<size_t>(index) >= list.size()) return 0;
++    if (!out || static_cast<size_t>(index) >= list.size()) return 0;
+     const AnimationEvent& event = list[static_cast<size_t>(index)];
+     out->entity = ScriptEngine::TokenOf(registry, event.entity);
+     out->kind = event.kind;

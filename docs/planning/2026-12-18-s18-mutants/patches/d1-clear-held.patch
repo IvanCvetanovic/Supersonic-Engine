@@ -1,0 +1,11 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -227,7 +227,7 @@
+             SpriteAnimationSystem::Update(m_p.registry, gameTick);
+             TweenSystem::Update(m_p.registry, gameTick);
+         } else {
+-            SpriteEvents::Clear(m_p.registry);
++            
+         }
+ 
+         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());

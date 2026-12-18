@@ -1,0 +1,11 @@
+--- a/src/core/Easing.cpp
++++ b/src/core/Easing.cpp
+@@ -30,7 +30,7 @@
+ // x^n for n in 2..5 by repeated multiplication, left to right.
+ double power(double x, int n) {
+     double r = x;
+-    for (int i = 1; i < n; ++i) r = r * x;
++    for (int i = 1; i <= n; ++i) r = r * x;
+     return r;
+ }
+ 

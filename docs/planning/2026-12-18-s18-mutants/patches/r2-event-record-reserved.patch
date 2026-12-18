@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -774,7 +774,7 @@
+     out->clip = 0;
+     out->frame = event.frame;
+     out->time = 0.0f;
+-    out->reserved = 0;
++    out->reserved = 9;
+     return 1;
+ }
+ 

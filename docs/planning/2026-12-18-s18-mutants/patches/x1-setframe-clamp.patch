@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -753,7 +753,7 @@
+     // A run with no cells has nothing to show; one with some is clamped to its last, never past it.
+     const uint32_t count = sprite->resolvedFrameCount();
+     if (count == 0) return;
+-    sprite->frame = std::min<uint32_t>(frame, count - 1);
++    sprite->frame = frame;
+     sprite->elapsed = 0.0f;
+ }
+ 

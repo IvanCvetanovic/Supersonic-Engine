@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -783,7 +783,7 @@
+     const int count = a->spriteEventCount(a->opaque);
+     for (int i = 0; i < count; ++i) {
+         SupersonicAnimationEvent event;
+-        if (!a->spriteEventAt(a->opaque, i, &event) || event.entity != strip) continue;
++        if (!a->spriteEventAt(a->opaque, i, &event) ) continue;
+         if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FRAME && event.name == stepId) {
+             data->setState(data->opaque, self, "steps", data->getState(data->opaque, self, "steps", 0.0f) + 1.0f);
+         } else if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FRAME && event.name == landId) {

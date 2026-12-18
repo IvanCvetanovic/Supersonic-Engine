@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -405,7 +405,7 @@
+         // state value included: two runs that tween different entries have not agreed.
+         if (const auto* tweens = registry.try_get<const TweenComponent>(entity)) {
+             hash = mix(hash, &kTweenDomain, sizeof(kTweenDomain));
+-            hash = mix(hash, &tweens->nextId, sizeof(tweens->nextId));
++            
+             const auto count = static_cast<uint32_t>(tweens->tweens.size());
+             hash = mix(hash, &count, sizeof(count));
+             for (const Tween& tween : tweens->tweens) {

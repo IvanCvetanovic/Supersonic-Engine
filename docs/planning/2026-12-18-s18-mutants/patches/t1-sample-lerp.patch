@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -134,7 +134,7 @@
+ void Sample(const Tween& tween, float e, float out[4]) {
+     const uint32_t channels = ChannelCount(tween.target);
+     for (uint32_t i = 0; i < 4; ++i) {
+-        out[i] = i < channels ? tween.from[i] * (1.0f - e) + tween.to[i] * e : 0.0f;
++        out[i] = i < channels ? tween.from[i] + (tween.to[i] - tween.from[i]) * e : 0.0f;
+     }
+ }
+ 

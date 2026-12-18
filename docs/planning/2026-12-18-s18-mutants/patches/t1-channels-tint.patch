@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -97,7 +97,7 @@
+     case TweenTarget::Position:
+     case TweenTarget::Rotation:
+     case TweenTarget::Scale: return 3;
+-    case TweenTarget::MaterialTint: return 4;
++    case TweenTarget::MaterialTint: return 3;
+     case TweenTarget::OrthoHeight:
+     case TweenTarget::StateValue: return 1;
+     }

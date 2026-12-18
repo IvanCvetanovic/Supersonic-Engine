@@ -1,0 +1,11 @@
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -459,7 +459,7 @@
+ 
+         // Finished (S18): a clip that plays once and is parked at the end it plays toward. Derived here, every advance, so a
+         // restart, a change of clip or a loop switched on clears it without anyone having to remember to.
+-        animator.finished = !animator.loop && ((animator.speed > 0.0f && animator.time >= clip->duration) ||
++        animator.finished = !animator.loop && ((animator.speed > 0.0f && animator.time > clip->duration) ||
+                                                (animator.speed < 0.0f && animator.time <= 0.0f));
+ 
+         // The keys the clock crossed, and the finish of a clip that has just reached its end (the clip's own clock only: the

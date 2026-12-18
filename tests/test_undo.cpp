@@ -11,11 +11,15 @@
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Easing.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/SpriteEvents.hpp"
+#include "core/TweenSystem.hpp"
 
 #include <string>
 #include <vector>
@@ -887,6 +891,94 @@ static void testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop() {
     check("after Play and Stop", false);
 }
 
+// S18: a flipbook's event keys and a socket (BoneAttach) survive an undo, a redo and a Play/Stop (all of which work by serialising the registry, the failure CONTRIBUTING.md names),
+// an edit of either is a step of its own, and a tween, which is something a script started and is in no scene, is gone after each. The codecs' own round trips are in test_sprite
+// and test_skeletal; this is the half they cannot say: that the editor's history and the Play snapshot carry them.
+static void testSpriteEventsAndASocketSurviveAnUndoAndPlayStopAndATweenDoesNot() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto rig = addEntity(registry, "Rig");
+    const EntityIds::Id rigId = EntityIds::Assign(registry, rig);
+    const auto flip = addEntity(registry, "Flip");
+    registry.emplace<SpriteAnimationComponent>(flip);
+    {
+        auto& keys = registry.emplace<SpriteEventsComponent>(flip);
+        keys.events.push_back({3u, "step"});
+        keys.events.push_back({7u, "land \"hard\""});
+    }
+    const auto prop = addEntity(registry, "Sword");
+    {
+        auto& attach = registry.emplace<BoneAttachComponent>(prop);
+        attach.skinned.id = rigId;
+        attach.joint = "Hand";
+        attach.offsetPosition = glm::vec3(0.5f, -1.0f, 2.0f);
+        attach.offsetRotation = glm::vec3(0.25f, 0.5f, 0.75f);
+        attach.offsetScale = glm::vec3(2.0f, 1.0f, 0.5f);
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when) {
+        const auto* keys = registry.try_get<SpriteEventsComponent>(find("Flip"));
+        CHECK_MSG(keys != nullptr && keys->events.size() == 2 && keys->events[0].frame == 3u && keys->events[0].name == "step" && keys->events[1].frame == 7u &&
+                      keys->events[1].name == "land \"hard\"",
+                  when + ": the flipbook's event keys survive, in order, escapes included");
+        const auto* attach = registry.try_get<BoneAttachComponent>(find("Sword"));
+        CHECK_MSG(attach != nullptr && attach->joint == "Hand" && attach->skinned.id == rigId && attach->offsetPosition == glm::vec3(0.5f, -1.0f, 2.0f) &&
+                      attach->offsetRotation == glm::vec3(0.25f, 0.5f, 0.75f) && attach->offsetScale == glm::vec3(2.0f, 1.0f, 0.5f),
+                  when + ": the socket's target, joint and offset survive, to the bit");
+        CHECK_MSG(attach != nullptr && attach->skinned.Resolve(registry) == find("Rig"), when + ": and the target still resolves to the rig by its stable id");
+        CHECK_MSG(registry.try_get<TweenComponent>(find("Flip")) == nullptr && registry.try_get<TweenComponent>(find("Sword")) == nullptr, when + ": no tween (a tween is runtime only)");
+    };
+    check("before the undo");
+    // A tween started before the undo is in no snapshot, so the undo does not bring it back.
+    const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {4.0f, 0.0f, 0.0f, 0.0f};
+    CHECK(TweenSystem::Start(registry, find("Sword"), TweenTarget::Position, Easing::kLinear, from, to, 1.0f, TweenLoop::Once) != 0u);
+    CHECK_MSG(!history.CommitIfChanged(registry), "starting a tween is not an edit (the history reads the scene text)");
+    CHECK(history.Undo(registry));
+    check("after undo");
+    CHECK(history.Redo(registry));
+    check("after redo");
+
+    // Each edit is a step of its own.
+    auto* editedKeys = registry.try_get<SpriteEventsComponent>(find("Flip"));
+    auto* editedAttach = registry.try_get<BoneAttachComponent>(find("Sword"));
+    CHECK_MSG(editedKeys != nullptr && editedAttach != nullptr, "both are there to be edited");
+    if (editedKeys == nullptr || editedAttach == nullptr) return;
+    editedKeys->events[1].frame = 9u;
+    CHECK_MSG(history.CommitIfChanged(registry), "moving a key is a step");
+    editedKeys->events.push_back({11u, "extra"});
+    CHECK_MSG(history.CommitIfChanged(registry), "so is a new key");
+    editedAttach->joint = "Head";
+    CHECK_MSG(history.CommitIfChanged(registry), "so is naming another joint");
+    editedAttach->offsetScale = glm::vec3(1.0f);
+    CHECK_MSG(history.CommitIfChanged(registry), "so is the offset");
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    check("after undoing all four edits");
+
+    // Play snapshots the scene and Stop restores it: both come back as authored whatever the run did, and a tween the run started is discarded.
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    if (auto* playing = registry.try_get<SpriteEventsComponent>(find("Flip"))) playing->events.clear();
+    if (auto* playing = registry.try_get<BoneAttachComponent>(find("Sword"))) playing->joint = "Elsewhere";
+    CHECK(TweenSystem::Start(registry, find("Sword"), TweenTarget::Position, Easing::kLinear, from, to, 1.0f, TweenLoop::Once) != 0u);
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 // S13: a world-space label and a HUD image with a path are unchanged by an undo, a redo and a Play/Stop (all of which work by serialising the registry; CONTRIBUTING.md names this
 // failure).
 static void testUiComponentsSurviveUndoAndPlayStop() {
@@ -1280,6 +1372,7 @@ static void runTests() {
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
     testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
+    testSpriteEventsAndASocketSurviveAnUndoAndPlayStopAndATweenDoesNot();
     // S13.
     testUiComponentsSurviveUndoAndPlayStop();
     // S15.

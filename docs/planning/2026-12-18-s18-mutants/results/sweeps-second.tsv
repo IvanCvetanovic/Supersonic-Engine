@@ -1,0 +1,61 @@
+# sw2-animation src/core/AnimationSystem.cpp lines 0-0: 4 candidate statements; suites test_skeletal
+sw2-animation:394	KILLED	test_skeletal	++events->dropped; | and says how many it refused: 0 | 10s
+sw2-animation:395	KILLED	test_skeletal	return; | the list holds its limit and no more: 4200 | 5s
+sw2-animation:467	SURVIVED		if (clip->events.empty() && animator.loop) continue; |  | 5s
+sw2-animation:468	KILLED	test_skeletal	crossings.clear(); | each animator reports the key its own clock crossed, once, and not the keys of the animator before i | 5s
+# sw2-clipevents src/core/ClipEvents.cpp lines 0-0: 6 candidate statements; suites test_skeletal
+sw2-clipevents:25	KILLED	test_skeletal	result.warnings.push_back("it is not JSON (" + error + ")"); | text that is not JSON is told so, once | 4s
+sw2-clipevents:26	KILLED	test_skeletal	return result; | text that is not JSON is told so, once | 4s
+sw2-clipevents:29	KILLED	test_skeletal	result.warnings.push_back("it has no \"events\" list"); | JSON with no list is told so | 5s
+sw2-clipevents:51	KILLED	test_skeletal	break; | a key goes to the first clip of its name | 4s
+sw2-clipevents:87	KILLED	test_skeletal	if (!in) return; | a missing sidecar is not worth a line | 5s
+sw2-clipevents:107	KILLED	test_skeletal	if (!std::isfinite(advanced)) return result; | an advance that overflows crosses nothing and is not a hitch | 4s
+# sw2-scriptanim src/core/ScriptEngine.cpp lines 660-830: 4 candidate statements; suites test_scriptabi,test_scripts
+sw2-scriptanim:677	KILLED	test_scriptabi	if (target < 0 || static_cast<uint32_t>(target) >= kTweenTargetCount || loop < 0 || static_cast<uint | got 1, expected 0 | 12s
+sw2-scriptanim:713	KILLED	test_scriptabi	if (!component) return 0; | exit 139 | 8s
+sw2-scriptanim:733	KILLED	test_scriptabi	sprite->elapsed = 0.0f; | play on a finished run starts it from the first cell | 7s
+sw2-scriptanim:822	SURVIVED		if (!name) return nullptr; |  | 8s
+# sw2-sockets src/core/SocketSystem.cpp lines 0-0: 14 candidate statements; suites test_skeletal
+sw2-sockets:85	SURVIVED		if (attachments.begin() == attachments.end()) return result; |  | 11s
+sw2-sockets:90	SURVIVED		it = (!registry.valid(it->first) || !registry.all_of<BoneAttachComponent>(it->first)) ? state->joint |  | 5s
+sw2-sockets:93	KILLED	test_skeletal	it = (!registry.valid(*it) || !registry.all_of<BoneAttachComponent>(*it)) ? state->reported.erase(it | an attachment removed and added back is named again: 2 | 5s
+sw2-sockets:130	SURVIVED		cache.skeleton = skin->skeletonID; |  | 6s
+sw2-sockets:131	SURVIVED		cache.generation = generation; |  | 5s
+sw2-sockets:132	SURVIVED		cache.joint = attach.joint; |  | 6s
+sw2-sockets:143	KILLED	test_skeletal	state->reported.erase(entity); | and when it breaks again it is named again: 1 | 5s
+sw2-sockets:146	SURVIVED		if (items.empty()) return result; |  | 5s
+sw2-sockets:156	KILLED	test_skeletal	break; | x hangs from where b IS after it was placed | 5s
+sw2-sockets:184	SURVIVED		items[static_cast<size_t>(i)].state = 2; |  | 5s
+sw2-sockets:187	KILLED	test_skeletal	path.pop_back(); | seventy lone sockets and a pair are all placed, however many were met first: 71 placed, 1 not | 5s
+sw2-sockets:212	SURVIVED		childrenBuilt = true; |  | 5s
+sw2-sockets:225	KILLED	test_skeletal	if (!registry.all_of<TransformComponent, WorldTransformComponent>(child)) continue; | exit 139 | 5s
+sw2-sockets:241	SURVIVED		if (!registry.valid(it->entity)) continue; |  | 5s
+# sw2-spriteevents src/core/SpriteEvents.cpp lines 0-0: 5 candidate statements; suites test_sprite
+sw2-spriteevents:20	KILLED	test_sprite	out.truncated = false; | two fast sprites were cut and two slow ones were not: 4 | 4s
+sw2-spriteevents:28	KILLED	test_sprite	if (count == 0) return; | a run of no cells enters nothing and keeps its time | 4s
+sw2-spriteevents:35	KILLED	test_sprite	if (!(secondsPerFrame > 0.0f)) return; | a period that is not a positive number has no cell to cross, here as in Advance (rate inf) | 4s
+sw2-spriteevents:57	SURVIVED		return; |  | 4s
+sw2-spriteevents:100	SURVIVED		event.kind = AnimationEvent::SpriteFrame; |  | 3s
+# sw2-statehash src/core/StateHash.cpp lines 0-0: 3 candidate statements; suites test_tween,test_simdriver
+sw2-statehash:407	SURVIVED		hash = mix(hash, &kTweenDomain, sizeof(kTweenDomain)); |  | 9s
+sw2-statehash:412	KILLED	test_tween	hash = mix(hash, &tween.id, sizeof(tween.id)); | the id a script answers to is state | 4s
+sw2-statehash:417	KILLED	test_tween	for (const float value : tween.from) hash = mixFloat(hash, value); | where a tween started from is state, a channel the transform is not read from included | 5s
+# sw2-tween src/core/TweenSystem.cpp lines 0-0: 18 candidate statements; suites test_tween
+sw2-tween:18	KILLED	test_tween	if (tween.finished || !(tween.duration > 0.0f)) return 1.0f; | and what it holds is its end, wherever its clock was | 3s
+sw2-tween:44	KILLED	test_tween	return true; | rotation is still running and not finished | 4s
+sw2-tween:50	KILLED	test_tween	return true; | scale is still running and not finished | 4s
+sw2-tween:56	KILLED	test_tween	return true; | tint is still running and not finished | 3s
+sw2-tween:62	KILLED	test_tween	return true; | ortho height is still running and not finished | 4s
+sw2-tween:74	SURVIVED		return true; |  | 4s
+sw2-tween:76	SURVIVED		return false; |  | 4s
+sw2-tween:108	KILLED	test_tween	if (tween.finished) return 1.0f; | a finished tween returns 1 and does not move, looping or not | 3s
+sw2-tween:111	KILLED	test_tween	return 1.0f; | a loop with no length finishes at once and its clock stays at zero | 4s
+sw2-tween:119	SURVIVED		return 1.0f; |  | 3s
+sw2-tween:128	SURVIVED		break; |  | 3s
+sw2-tween:145	SURVIVED		if (!registry.valid(entity)) return 0; |  | 3s
+sw2-tween:174	KILLED	test_tween	Sample(tween, 1.0f, value); | an instant tween puts the entity at `to` as Start returns, not at `from` | 3s
+sw2-tween:184	SURVIVED		if (!registry.valid(entity)) return 0; |  | 4s
+sw2-tween:186	KILLED	test_tween	if (component == nullptr) return 0; | exit 139 | 4s
+sw2-tween:197	SURVIVED		if (!registry.valid(entity)) return false; |  | 4s
+sw2-tween:207	SURVIVED		if (!registry.valid(entity)) return false; |  | 3s
+sw2-tween:218	SURVIVED		if (view.begin() == view.end()) return; |  | 3s

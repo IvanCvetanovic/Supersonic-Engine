@@ -1,0 +1,11 @@
+--- a/src/core/ClipEvents.cpp
++++ b/src/core/ClipEvents.cpp
+@@ -56,7 +56,7 @@
+             continue;
+         }
+         const double time = entry["time"].AsNumber(-1.0);
+-        if (!entry["time"].IsNumber() || !std::isfinite(time) || time < 0.0 || time > static_cast<double>(clip->duration)) {
++        if (!entry["time"].IsNumber() || !std::isfinite(time) || time < 0.0) {
+             drop(at, "of clip '" + clipName + "' has a time that is not a number from 0 to the clip's length");
+             continue;
+         }

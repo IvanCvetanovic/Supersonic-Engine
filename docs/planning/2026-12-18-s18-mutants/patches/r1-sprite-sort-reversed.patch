@@ -1,0 +1,11 @@
+--- a/src/core/SpriteEvents.cpp
++++ b/src/core/SpriteEvents.cpp
+@@ -122,7 +122,7 @@
+     // fired. Only the order of what is listed is made independent of the walk: when the list is FULL, which entries were refused is still the walk's (`dropped` counts them).
+     if (events->sprite.size() > 1) {
+         std::stable_sort(events->sprite.begin(), events->sprite.end(),
+-                         [&registry](const AnimationEvent& a, const AnimationEvent& b) { return EntityIds::Before(registry, a.entity, b.entity); });
++                         [&registry](const AnimationEvent& a, const AnimationEvent& b) { return EntityIds::Before(registry, b.entity, a.entity); });
+     }
+ }
+ 

@@ -98,13 +98,17 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/SimulationDriver.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/SpriteAnimationSystem.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/StartupWorld.hpp"
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TimeTravelDebugger.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/Easing.hpp"
+#include "core/TweenSystem.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
 #include "core/WindowControl.hpp"
@@ -2700,6 +2704,169 @@ void testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick
     // The crate was stepped after the platform moved: it rode along (within the offset a rider settles into) and did not fall off the back.
     const float offset = w.registry.get<TransformComponent>(crate).position.x - platformX[79];
     CHECK_MSG(std::fabs(offset) < 0.5f && w.registry.get<TransformComponent>(crate).position.y > 0.4f, "the crate rides it: offset " + std::to_string(offset));
+}
+
+// What a layer reads of a tween, each tick it runs in.
+struct TweenRow {
+    uint64_t tick{0};
+    uint32_t xBits{0};
+    bool active{false};
+    bool finished{false};
+};
+
+struct TweenProbe final : EngineLayer {
+    entt::entity target{entt::null};
+    uint32_t id{0};
+    std::vector<TweenRow> rows;
+    const char* Name() const override { return "TweenProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        TweenRow row;
+        row.tick = clockTick(registry);
+        row.xBits = Trace::FloatBits(registry.get<TransformComponent>(target).position.x);
+        row.active = TweenSystem::IsActive(registry, target, id);
+        row.finished = TweenSystem::IsFinished(registry, target, id);
+        rows.push_back(row);
+    }
+};
+
+void testATweenStepsOnceATickWithTheFlipbooksAndStandsStillInAHeldTick() {
+    // S18. The tween's step is inside the sprites step: once a tick, before the layers (the layer of tick k reads the value k updates give, bit
+    // for bit), never in a held tick (the layers still run, and read the value the last real tick left), and the tick it completes is
+    // the one in which the layer sees `finished`, the next the one in which the tween is gone. The reference is a registry stepped by the tween
+    // system alone, once per tick that was not held.
+    restInput();
+    DriverWorld w;
+    const entt::entity target = w.registry.create();
+    w.registry.emplace<TransformComponent>(target);
+    const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {60.0f, 0.0f, 0.0f, 0.0f};
+    const uint32_t id = TweenSystem::Start(w.registry, target, TweenTarget::Position, Easing::Kind(Easing::Quad, Easing::InOut), from, to, 0.5f, TweenLoop::Once);
+    CHECK_EQ(id, 1u);
+    auto holder = std::make_unique<HoldAsker>();
+    holder->atTick = 10;
+    holder->ticks = 5;
+    w.layers.Push(std::move(holder), w.registry);
+    auto probeOwner = std::make_unique<TweenProbe>();
+    TweenProbe* probe = probeOwner.get();
+    probe->target = target;
+    probe->id = id;
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    entt::registry reference;
+    const entt::entity referenceTarget = reference.create();
+    reference.emplace<TransformComponent>(referenceTarget);
+    TweenSystem::Start(reference, referenceTarget, TweenTarget::Position, Easing::Kind(Easing::Quad, Easing::InOut), from, to, 0.5f, TweenLoop::Once);
+    std::vector<TweenRow> expected;
+    for (int tick = 1; tick <= 50; ++tick) {
+        const bool held = tick >= 11 && tick <= 15;
+        if (!held) TweenSystem::Update(reference, 1.0f / 60.0f);
+        TweenRow row;
+        row.tick = static_cast<uint64_t>(tick);
+        row.xBits = Trace::FloatBits(reference.get<TransformComponent>(referenceTarget).position.x);
+        row.active = TweenSystem::IsActive(reference, referenceTarget, id);
+        row.finished = TweenSystem::IsFinished(reference, referenceTarget, id);
+        expected.push_back(row);
+    }
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 50; ++frame) appFrame(w, in);
+    restInput();
+
+    CHECK_MSG(probe->rows.size() == 50, "the layer ran in each of fifty ticks: " + std::to_string(probe->rows.size()));
+    if (probe->rows.size() != 50) return;
+    bool same = true;
+    size_t firstDifference = 0;
+    for (size_t k = 0; k < 50 && same; ++k) {
+        same = probe->rows[k].xBits == expected[k].xBits && probe->rows[k].active == expected[k].active && probe->rows[k].finished == expected[k].finished;
+        if (!same) firstDifference = k + 1;
+    }
+    CHECK_MSG(same, "the layer reads, in every tick, what the tween system alone gives after that many un-held ticks (first difference at tick " + std::to_string(firstDifference) + ")");
+    bool stillWhileHeld = true;
+    for (size_t k = 10; k < 15; ++k) stillWhileHeld = stillWhileHeld && probe->rows[k].xBits == probe->rows[9].xBits;
+    CHECK_MSG(stillWhileHeld && probe->rows[9].xBits != probe->rows[8].xBits, "a held tick moves nothing: the five ticks of the hold read tick ten's value, which was still on the way");
+    size_t finishedTicks = 0;
+    for (const TweenRow& row : probe->rows) finishedTicks += row.finished ? 1u : 0u;
+    CHECK_MSG(finishedTicks == 1, "`finished` is seen in exactly one tick: " + std::to_string(finishedTicks));
+    CHECK_MSG(probe->rows[49].xBits == Trace::FloatBits(60.0f) && !probe->rows[49].active && !probe->rows[49].finished, "after it the entity is on the target and the tween is gone");
+    CHECK_MSG(!w.registry.all_of<TweenComponent>(target), "and so is its component, so the entity hashes as before");
+}
+
+// What a layer reads of the sprite events, each tick it runs in: the names of this tick's list, in order.
+struct SpriteEventProbe final : EngineLayer {
+    std::vector<std::string> rows;
+    const char* Name() const override { return "SpriteEventProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        std::string joined;
+        if (const AnimationEvents* events = FindAnimationEvents(registry)) {
+            for (const AnimationEvent& event : events->sprite) joined += (event.kind == AnimationEvent::SpriteFinished ? std::string("END") : event.name) + ",";
+        }
+        rows.push_back(joined);
+    }
+};
+
+void testSpriteEventsAreThisTicksAndAHeldTickHasNone() {
+    // S18. The pass runs in the sprites step before the layers: the layer of tick k reads the events of the step that took the flipbook to its
+    // tick-k cell, never the previous tick's and (the pass is skipped, the list cleared) nothing in a held tick. The reference steps the same
+    // flipbook with the pass and the system alone, calling Clear for the ticks the world was held.
+    restInput();
+    DriverWorld w;
+    const entt::entity sprite = w.registry.create();
+    w.registry.emplace<TransformComponent>(sprite);
+    {
+        auto& animation = w.registry.emplace<SpriteAnimationComponent>(sprite);
+        animation.columns = 4;
+        animation.framesPerSecond = 60.0f;
+        animation.loop = false;
+        SpriteEventsComponent track;
+        track.events = {{1, "one"}, {2, "two"}, {3, "three"}};
+        w.registry.emplace<SpriteEventsComponent>(sprite, std::move(track));
+    }
+    auto holder = std::make_unique<HoldAsker>();
+    holder->atTick = 1;
+    holder->ticks = 3;
+    w.layers.Push(std::move(holder), w.registry);
+    auto probeOwner = std::make_unique<SpriteEventProbe>();
+    SpriteEventProbe* probe = probeOwner.get();
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    entt::registry reference;
+    {
+        const entt::entity e = reference.create();
+        auto& animation = reference.emplace<SpriteAnimationComponent>(e);
+        animation.columns = 4;
+        animation.framesPerSecond = 60.0f;
+        animation.loop = false;
+        SpriteEventsComponent track;
+        track.events = {{1, "one"}, {2, "two"}, {3, "three"}};
+        reference.emplace<SpriteEventsComponent>(e, std::move(track));
+    }
+    std::vector<std::string> expected;
+    for (int tick = 1; tick <= 12; ++tick) {
+        const bool held = tick >= 2 && tick <= 4;
+        if (held) {
+            SpriteEvents::Clear(reference);
+        } else {
+            SpriteEvents::Collect(reference, 1.0f / 60.0f);
+            SpriteAnimationSystem::Update(reference, 1.0f / 60.0f);
+        }
+        std::string joined;
+        if (const AnimationEvents* events = FindAnimationEvents(reference)) {
+            for (const AnimationEvent& event : events->sprite) joined += (event.kind == AnimationEvent::SpriteFinished ? std::string("END") : event.name) + ",";
+        }
+        expected.push_back(joined);
+    }
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 12; ++frame) appFrame(w, in);
+    restInput();
+
+    CHECK_MSG(probe->rows.size() == 12, "the layer ran in each of twelve ticks");
+    if (probe->rows.size() != 12) return;
+    CHECK_MSG(probe->rows == expected, "the layer reads, every tick, what the pass and the system alone give (held ticks empty)");
+    CHECK_MSG(probe->rows[0] == "one," && probe->rows[1].empty() && probe->rows[2].empty() && probe->rows[3].empty() && probe->rows[4] == "two,",
+              "tick 1 entered cell 1; the three held ticks have none; tick 5 enters cell 2");
+    CHECK_MSG(probe->rows[5] == "three," && probe->rows[6] == "END,", "then 3, and the tick after the last cell's period the run finishes");
 }
 
 struct OrderProbe final : EngineLayer {
@@ -6051,6 +6218,27 @@ bool phasesInOrder(const std::string& text, size_t at, const std::vector<Phase>&
     return inOrder;
 }
 
+void testTheTweenStepIsInsideTheSpritesBlockAfterTheFlipbooksAndBeforeTheLayers() {
+    // SOURCE TEXT, as driverPhases() is: the tween step is a statement inside the sprites step's block, not a twenty-first step (the table of
+    // ARCHITECTURE.md 8f and tools/verify-tick-steps.sh would refuse one), after the flipbooks and before the layers.
+    const std::string driverSource = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    const std::string simulate = textOfSimulate(driverSource);
+    CHECK_MSG(!simulate.empty(), "SimulationDriver::Simulate is found");
+    const std::string block = squeezed("if (tickPlan.runSprites) {");
+    const size_t open = simulate.find(block);
+    CHECK_MSG(open != std::string::npos, "the sprites step's block is found");
+    if (open == std::string::npos) return;
+    const size_t close = simulate.find('}', open);
+    const std::string inside = simulate.substr(open, close - open);
+    const size_t flip = inside.find(squeezed("SpriteAnimationSystem::Update(m_p.registry, gameTick);"));
+    const size_t tween = inside.find(squeezed("TweenSystem::Update(m_p.registry, gameTick);"));
+    CHECK_MSG(flip != std::string::npos && tween != std::string::npos && flip < tween, "the tween step stands inside the sprites block, after the flipbooks");
+    size_t count = 0;
+    for (size_t at = simulate.find("TweenSystem::Update("); at != std::string::npos; at = simulate.find("TweenSystem::Update(", at + 1)) ++count;
+    CHECK_EQ(static_cast<int>(count), 1);
+    CHECK_MSG(simulate.find("TweenSystem::Update(") < simulate.find("m_p.layers.FixedUpdate("), "and before the layers");
+}
+
 void testRunAndRunFrameCallThePhasesInOneOrder() {
     // SOURCE TEXT. The order of the frame's phase calls in SupersonicApp::Run (the tick is one call of the driver since C3) and of the
     // tick's twenty named steps inside SimulationDriver::Simulate, as the text has them. Written in C0 against Run alone, with the tick
@@ -8115,6 +8303,9 @@ static void runTests() {
     testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     testATickRunsItsStepsInTheAppsOrder();
     testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick();
+    testATweenStepsOnceATickWithTheFlipbooksAndStandsStillInAHeldTick();
+    testSpriteEventsAreThisTicksAndAHeldTickHasNone();
+    testTheTweenStepIsInsideTheSpritesBlockAfterTheFlipbooksAndBeforeTheLayers();
     testTheInputLatchesHandOneTickEachEdge();
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
@@ -8207,5 +8398,8 @@ static void runTests() {
 // S14's stage 4 (a scene load forgets the navigation focus: one driver case of six checks, and the ApplyPendingSceneLoad marker's new statement): 1907 with no plugin beside the binary and 1921 where there is one (the stage's
 // commit wrote 1921, the count WITH the plugin, as the floor: a tree built without the plugin would have failed it; measured at its review, by copying the binary to a folder of its own).
 // And its source-text case of the app's hold and the editor's publication (ten checks): 1917 with no plugin beside the binary, 1931 where there is one, and the floor is the first.
-// And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1950 with no plugin and 1964 where there is one (S16 added the rig's driver case, seven checks).
-TEST_MAIN("test_simdriver", 1950)
+// And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1943 with no plugin and 1957 where there is one.
+// And S18's three cases (a tween steps once a tick with the flipbooks and stands still in a held tick; a sprite event is this tick's and a held tick has none; the tween step is inside the sprites block):
+// 1959 with no plugin beside the binary and 1973 where there is one (measured both ways at the review pass of S18, by copying the binary to a folder of its own), and the floor is the first. It was left at
+// 1943, the count before them, until then: sixteen checks could have fallen out of runTests() and stayed green.
+TEST_MAIN("test_simdriver", 1959)
