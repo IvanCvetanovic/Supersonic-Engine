@@ -50,9 +50,10 @@ struct SavedTranslation {
 // the grid). The shifts of nested layers add. A shift of zero on both axes saves and changes nothing.
 void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float snapStep, std::vector<SavedTranslation>& saved);
 
-// Puts every saved translation back, last applied first, and empties `saved`. After DrawFrame returns, so that nothing a tick,
-// the debug view or the editor reads is ever shifted, and so that it holds whether a later change makes the transform pass
-// incremental or not.
+// Puts every saved translation back, last applied first, and empties `saved`. After DrawFrame returns, so that nothing a tick
+// or the editor reads is ever shifted, and so that it holds whether a later change makes the transform pass incremental or
+// not. (The physics debug view is emitted between the two calls and so draws a parallax layer's colliders where the frame
+// shows them.)
 void RestoreParallax(entt::registry& registry, std::vector<SavedTranslation>& saved);
 
 } // namespace CameraPresentation
