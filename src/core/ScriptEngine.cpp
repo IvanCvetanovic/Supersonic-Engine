@@ -2,6 +2,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
+#include "core/ScriptEmitterBlock.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/SimCounts.hpp"
@@ -1587,6 +1588,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetChecked, scriptWidgetsGetValue, scriptWidgetsSetValue,
                                 scriptWidgetsWasChanged, scriptWidgetsSetEnabled, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
                                 scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
+        ScriptEmitterBlock::Make(registry),
     };
 }
 
@@ -1779,6 +1781,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.character = &blocks.character;
         ctx.audio = &blocks.audio;
         ctx.widgets = &blocks.widgets;
+        ctx.emitter = &blocks.emitter;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

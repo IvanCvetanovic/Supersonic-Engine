@@ -31,6 +31,7 @@
 #include "core/HotReloadEngine.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PlayMode.hpp"
 #include "core/RandomService.hpp"
@@ -111,7 +112,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->emitter;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -239,6 +240,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("audio", blocks.audio, &registry);
     // 14.11: the widgets block S14 appended. Its opaque is the registry.
     checkEverySlotIsWired("widgets", blocks.widgets, &registry);
+    // 14.13: the emitter block X6 appended. Its opaque is the registry.
+    checkEverySlotIsWired("emitter", blocks.emitter, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -246,7 +249,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all fourteen blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all fifteen blocks, none of them null");
     forgetProbes();
 }
 
@@ -256,7 +259,7 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets; size_t emitter = 0; };
 constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0},
     /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
@@ -270,6 +273,8 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
     /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
     /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12}, // S18's: PLACEHOLDER, this tree has not merged it; the merge writes its new block's width here and its pointer's offset in the pins
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 6}, // X6: the emitter block, a new block after the widgets block: opaque and five calls
 };
 
 std::string readFile(const char* path) {
@@ -333,7 +338,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 11);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 13);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -349,7 +354,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.emitter <= after.emitter,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -369,6 +374,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptCharacter), now.character * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptAudio), now.audio * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptWidgets), now.widgets * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptEmitter), now.emitter * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -491,6 +497,12 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptWidgets, setImage), size_t{11} * kPointer);
     CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);
     CHECK_EQ(static_cast<unsigned int>(EventQueue::kUiValueChanged), 3u);
+    // 14.13's (X6): the emitter block, a block of its own after the widgets block. Every slot, in the header's order.
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, play), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, pause), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, stop), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, clear), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, burst), size_t{5} * kPointer);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -520,9 +532,11 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, character), size_t{56} + 11 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, audio), size_t{56} + 12 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, widgets), size_t{56} + 13 * kPointer);
-    // 14.11 puts the context at 56 plus fourteen pointers, rounded to its own alignment: 168 bytes on a 64-bit
-    // build (160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 112 on a 32-bit one that aligns a 64-bit integer to 8.
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 14 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    // In THIS tree the emitter pointer follows `widgets` at once; S18's 14.12 block, when merged, sits between them and this line moves with it.
+    CHECK_EQ(offsetof(SupersonicScriptContext, emitter), size_t{56} + 14 * kPointer);
+    // 14.13 puts the context at 56 plus fifteen pointers, rounded to its own alignment: 176 bytes on a 64-bit
+    // build (168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 120 on a 32-bit one that aligns a 64-bit integer to 8 (116 rounded up).
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 15 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -3446,6 +3460,198 @@ static void testAReplayHandsAScriptTheRecordedValuesAndChangesWhateverTheLivePoi
     forgetProbes();
 }
 
+// --- the emitter block (14.13) ----------------------------------------------
+//
+// Five writes of presentation state, by the token of the entity that carries the emitter: what each does to an emitter, that a count that is not positive asks for nothing
+// and a huge one saturates, what every call does with a token that names nothing or an entity with no emitter, that a null opaque is survived, that a script run through
+// ScriptEngine::Update is handed the block and its calls land, and that nothing a call writes is in the state hash.
+
+namespace {
+
+entt::entity addEmitterEntity(entt::registry& registry, float rate) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 256;
+    emitter.emitRate = rate;
+    emitter.particleLifetime = 1000.0f;
+    emitter.playOnAwake = false;
+    return entity;
+}
+
+size_t liveParticles(const ParticleEmitterComponent& emitter) {
+    size_t live = 0;
+    for (const Particle& particle : emitter.particles) live += particle.active ? 1u : 0u;
+    return live;
+}
+
+}  // namespace
+
+static void testTheEmitterBlockRunsAnEmittersPlayControl() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 30.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "the premise: an emitter with playOnAwake off waits");
+    ParticleSystem::Update(registry, 1.0f);
+    CHECK_MSG(emitter.spawnCount == 0u, "and throws nothing until it is told to");
+
+    e.play(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "play starts it");
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(emitter.spawnCount == 15u && liveParticles(emitter) == 15u, "and the frame's update throws what the rate says (30 a second for half a second)");
+
+    e.pause(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Paused, "pause freezes it");
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(emitter.spawnCount == 15u, "a paused emitter throws nothing");
+    e.play(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing && emitter.spawnCount == 15u && liveParticles(emitter) == 15u, "play resumes it where it was, and keeps the pool");
+
+    e.clear(e.opaque, token);
+    CHECK_MSG(liveParticles(emitter) == 0u && emitter.playState == EmitterPlayState::Playing, "clear removes what is alive and leaves a playing emitter playing");
+
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(liveParticles(emitter) > 0u, "the control: it goes on emitting");
+    e.stop(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Stopped, "stop ends emission");
+    const uint64_t counted = emitter.spawnCount;
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(emitter.spawnCount == counted && liveParticles(emitter) > 0u, "nothing new is thrown and the live ones are still there to finish");
+
+    e.play(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing && emitter.systemTime == 0.0f && emitter.spawnCount == counted,
+              "play after a stop begins a new run (the run's clock at 0) and the fountain's sequence goes on");
+}
+
+static void testTheEmitterBlocksBurstAddsUpAndRefusesWhatIsNotPositive() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 0.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+
+    e.burst(e.opaque, token, 5);
+    e.burst(e.opaque, token, 3);
+    CHECK_MSG(emitter.pendingBurst == 8u, "bursts add up");
+    e.burst(e.opaque, token, 0);
+    e.burst(e.opaque, token, -4);
+    e.burst(e.opaque, token, std::numeric_limits<int>::min());
+    CHECK_MSG(emitter.pendingBurst == 8u, "a count of 0 or less asks for nothing (and does not become four billion)");
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "and a burst does not start an idle emitter");
+
+    ParticleSystem::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(emitter.pendingBurst == 0u && emitter.spawnCount == 8u && liveParticles(emitter) == 8u, "the next update throws all eight");
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "still idle: the burst was the script's, not a run's");
+
+    for (int i = 0; i < 3; ++i) e.burst(e.opaque, token, std::numeric_limits<int>::max());
+    CHECK_MSG(emitter.pendingBurst == 0xFFFFFFFFu, "the requests saturate and do not wrap");
+}
+
+static void testTheEmitterBlockRefusesATokenThatNamesNothingAndAnEntityWithNoEmitter() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 30.0f);
+    const entt::entity plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    const entt::entity doomed = addEmitterEntity(registry, 30.0f);
+    const SupersonicEntity entityToken = ScriptEngine::TokenOf(registry, entity);
+    const SupersonicEntity plainToken = ScriptEngine::TokenOf(registry, plain);
+    const SupersonicEntity stale = ScriptEngine::TokenOf(registry, doomed);
+    registry.destroy(doomed);
+    CHECK_MSG(ScriptEngine::EntityOf(registry, stale) == entt::null, "the premise: the stale token names nothing");
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    for (const SupersonicEntity token : {SupersonicEntity{0}, stale, plainToken}) {
+        e.play(e.opaque, token);
+        e.pause(e.opaque, token);
+        e.stop(e.opaque, token);
+        e.clear(e.opaque, token);
+        e.burst(e.opaque, token, 10);
+    }
+    const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.pendingBurst == 0u && emitter.spawnCount == 0u,
+              "a token that names nothing, one of a destroyed entity and one of an entity with no emitter write nothing to the emitter that is there");
+    CHECK_MSG(!registry.all_of<ParticleEmitterComponent>(plain), "and make no emitter on the entity that has none");
+
+    e.play(e.opaque, entityToken);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "the control: the live token is acted on");
+}
+
+static void testTheEmitterBlockToleratesAnOpaqueOfNull() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 30.0f);
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    for (const SupersonicEntity t : {SupersonicEntity{0}, token}) {
+        e.play(nullptr, t);
+        e.pause(nullptr, t);
+        e.stop(nullptr, t);
+        e.clear(nullptr, t);
+        e.burst(nullptr, t, 10);
+    }
+    const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.pendingBurst == 0u, "a null opaque is the answer of a token that names nothing, and no crash");
+}
+
+namespace {
+
+SupersonicEntity g_emitterTarget = 0;
+int g_emitterScriptRuns = 0;
+int g_emitterBlockWasNull = 0;
+
+void emitterDriverScript(SupersonicScriptContext* ctx) {
+    ++g_emitterScriptRuns;
+    if (ctx->emitter == nullptr) { ++g_emitterBlockWasNull; return; }
+    const SupersonicScriptEmitter* e = ctx->emitter;
+    if (g_emitterScriptRuns == 1) e->play(e->opaque, g_emitterTarget);
+    if (g_emitterScriptRuns == 2) e->burst(e->opaque, g_emitterTarget, 6);
+    if (g_emitterScriptRuns == 3) e->pause(e->opaque, g_emitterTarget);
+}
+
+}  // namespace
+
+static void testAScriptRunThroughTheEnginePassIsHandedTheEmitterBlockAndItsCallsLand() {
+    entt::registry registry;
+    const entt::entity target = addEmitterEntity(registry, 0.0f);
+    g_emitterTarget = ScriptEngine::TokenOf(registry, target);
+    g_emitterScriptRuns = 0;
+    g_emitterBlockWasNull = 0;
+    ScriptRegistry::Get().Register("AbiEmitterDriver", &emitterDriverScript, ScriptRegistry::Origin::Plugin);
+    addScripted(registry, "AbiEmitterDriver", glm::vec3(0.0f));
+
+    const auto& emitter = registry.get<ParticleEmitterComponent>(target);
+    tick(registry);
+    CHECK_MSG(g_emitterBlockWasNull == 0 && emitter.playState == EmitterPlayState::Playing, "the pass hands a script the block, and play from the first tick lands");
+    tick(registry);
+    CHECK_MSG(emitter.pendingBurst == 6u, "a burst from the second tick is pending for the frame's update");
+    tick(registry);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Paused, "and a pause from the third");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+static void testTheEmitterBlocksCallsAreInNoHash() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 60.0f);
+    registry.emplace<TagComponent>(entity, "E");
+    const SupersonicScriptEmitter e = ScriptEngine::MakeBlocks(registry).emitter;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    const uint64_t before = StateHash::Compute(registry);
+    e.play(e.opaque, token);
+    e.burst(e.opaque, token, 9);
+    for (int i = 0; i < 30; ++i) ParticleSystem::Update(registry, 1.0f / 60.0f);
+    e.pause(e.opaque, token);
+    e.clear(e.opaque, token);
+    e.stop(e.opaque, token);
+    CHECK_MSG(registry.get<ParticleEmitterComponent>(entity).spawnCount > 0u, "particles were thrown");
+    CHECK_MSG(StateHash::Compute(registry) == before, "and the hash did not move");
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -3486,6 +3692,12 @@ static void runTests() {
     testDestroyOrderGivesTheSameEntityIndicesInTwoRuns();
     testRaycastAllAndOverlapThroughTheScriptAbi();
     testShapeCastThroughTheScriptAbi();
+    testTheEmitterBlockRunsAnEmittersPlayControl();
+    testTheEmitterBlocksBurstAddsUpAndRefusesWhatIsNotPositive();
+    testTheEmitterBlockRefusesATokenThatNamesNothingAndAnEntityWithNoEmitter();
+    testTheEmitterBlockToleratesAnOpaqueOfNull();
+    testAScriptRunThroughTheEnginePassIsHandedTheEmitterBlockAndItsCallsLand();
+    testTheEmitterBlocksCallsAreInNoHash();
 }
 
-TEST_MAIN("test_scriptabi", 994)
+TEST_MAIN("test_scriptabi", 1037)

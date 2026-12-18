@@ -18,6 +18,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/Input.hpp"
 #include "core/ScriptEngine.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/SceneManager.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RandomService.hpp"
@@ -246,7 +247,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 11);   // 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 13);   // 14.13: X6's emitter block (S18's 14.12 is not in this tree), after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -269,6 +270,8 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
     // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
     CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
+    // The emitter block (14.13): the opaque and five slots (play, pause, stop, clear, burst), a block of its own after the widgets block.
+    CHECK_EQ(sizeof(SupersonicScriptEmitter), 6 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
     // total moves with padding on a different platform, while an offset that
@@ -1928,6 +1931,83 @@ static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample EmitterDemoScript (X6, ABI 14.13), loaded for real: it plays its own entity's emitter on its first tick, asks for a burst every `interval` ticks, pauses and plays again at
+// the ticks it is told, and stops and clears at the last. The frame's particle update is run beside it (as the app does after the ticks), which is what spends the bursts: the script only
+// asks, and what it reads back is its own state.
+static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EmitterDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the emitter demo script");
+        return;
+    }
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 256;
+    emitter.emitRate = 0.0f;   // the only particles are the script's bursts
+    emitter.particleLifetime = 1000.0f;
+    emitter.playOnAwake = false;
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "EmitterDemoScript";
+    script.isEnabled = true;
+    script.parameters.emplace_back("interval", 10.0f);
+    script.parameters.emplace_back("count", 5.0f);
+    script.parameters.emplace_back("pauseAt", 15.0f);
+    script.parameters.emplace_back("resumeAt", 20.0f);
+    script.parameters.emplace_back("stopAt", 25.0f);
+
+    const auto stateOf = [&](const char* name, float fallback) {
+        const auto& state = registry.get<ScriptComponent>(entity).state;
+        const auto found = std::find_if(state.begin(), state.end(), [&](const auto& entry) { return entry.first == name; });
+        return found == state.end() ? fallback : found->second;
+    };
+    const auto live = [&] {
+        size_t count = 0;
+        for (const Particle& particle : emitter.particles) count += particle.active ? 1u : 0u;
+        return count;
+    };
+    const auto tick = [&] {
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ParticleSystem::Update(registry, 1.0f / 60.0f);
+    };
+
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "the premise: an emitter with playOnAwake off waits");
+    tick();   // ticks 0
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "the first tick plays the emitter");
+    for (int i = 1; i <= 9; ++i) tick();   // ticks 1 to 9
+    CHECK_MSG(live() == 0u && stateOf("bursts", 0.0f) == 0.0f, "and nothing is thrown before the first interval has passed");
+    tick();   // ticks 10: the first burst, spent by the frame's update that follows it
+    CHECK_MSG(stateOf("bursts", 0.0f) == 1.0f && live() == 5u, "the tick that is the interval asks for five and the frame's update throws them");
+    for (int i = 11; i <= 14; ++i) tick();
+    tick();   // ticks 15: pauses
+    CHECK_MSG(emitter.playState == EmitterPlayState::Paused && live() == 5u, "at pauseAt it pauses, and the five particles are still there");
+    for (int i = 16; i <= 19; ++i) tick();
+    tick();   // ticks 20: a burst (interval) is asked of the paused emitter, and play resumes it in the same tick
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "at resumeAt it plays again");
+    CHECK_MSG(stateOf("bursts", 0.0f) == 2.0f && live() == 10u, "and the burst the paused emitter had been waiting for is thrown");
+    for (int i = 21; i <= 24; ++i) tick();
+    tick();   // ticks 25: stops and clears
+    CHECK_MSG(emitter.playState == EmitterPlayState::Stopped && live() == 0u, "at stopAt it stops and clears");
+    CHECK_MSG(stateOf("ticks", 0.0f) == 26.0f, "and it has run twenty-six ticks");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// A context an older engine would give it (no emitter block, no data): the script returns and does nothing, where the guard's absence is a null dereference.
+static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EmitterDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the emitter demo script");
+        return;
+    }
+    const auto* entry = ScriptRegistry::Get().Find("EmitterDemoScript");
+    SupersonicScriptContext ctx{};
+    entry->update(&ctx);
+    CHECK_MSG(ctx.emitter == nullptr && ctx.data == nullptr, "a context with no emitter block and no data is returned from without a crash, and left as it was given");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -1939,6 +2019,8 @@ static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
 static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {}
 static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {}
 static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {}
+static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {}
+static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {}
 #endif
 
 // ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
@@ -2020,6 +2102,8 @@ static void runTests() {
     testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract();
     testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit();
     testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets();
+    testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock();
+    testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -2041,11 +2125,11 @@ static void runTests() {
 }
 
 // THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (308 checks, S11's audio script, S12's pad script and S14's settings-menu cases included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 228 checks (measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF; with the plugin it is 308): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 228 checks (measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF; with the plugin it is 319): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 308)
+TEST_MAIN("test_scripts", 319)
 #else
 TEST_MAIN("test_scripts", 228)
 #endif

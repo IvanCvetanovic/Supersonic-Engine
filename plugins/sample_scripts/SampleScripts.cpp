@@ -20,6 +20,8 @@
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
  *  - Widgets (14.11): ctx->widgets reads and writes toggles and sliders by token, enables and focuses elements, switches focus navigation on and sets the player's UI scale;
  *    SettingsMenuScript below is the sample, and the header's note at the block says which of its reads a recording reproduces and which are live pointer state.
+ *  - Particle emitters are run through ctx->emitter (14.13): play, pause, stop, clear and burst, by the token of the entity that carries the emitter. They are writes of
+ *    presentation state with nothing to read back, so a script can not let the frame rate into simulation state; EmitterDemoScript below is the sample.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
@@ -718,6 +720,45 @@ void settingsMenuScript(SupersonicScriptContext* ctx) {
     if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));
 }
 
+// An emitter run from a script (X6, ABI 14.13): ctx->emitter starts, pauses, stops and clears the emitter the script's own entity carries, and asks for a burst of
+// particles. Assign it to an entity that has a Particle Emitter (give that emitter "Play On Awake" off, or the engine has already started it).
+//
+// What it shows, and what a game copies:
+//  - The calls are WRITES of presentation state: the pool, the run's clock and the play state are advanced by the FRAME after the ticks, in no hash and no recording, and there
+//    is no read to branch on (no isPlaying, no live count), so a script cannot let the frame rate into simulation state. The script's own state (`ticks`, `bursts`) is
+//    what a replay compares, and it counts what the script asked, not what was drawn.
+//  - The first tick plays the emitter; every `interval` ticks after that it asks for `count` particles at once (a burst waits if the emitter is paused); at `pauseAt` it
+//    pauses, at `resumeAt` it plays again (a pause freezes the pool where it is), and at `stopAt` it stops and clears. A value of 0 leaves that step out.
+//
+// Parameters: interval 60 (ticks between bursts), count 12, pauseAt 0, resumeAt 0, stopAt 0 (ticks from the first).
+// State: `ticks` (ticks it has run) and `bursts` (bursts it has asked for).
+void emitterDemoScript(SupersonicScriptContext* ctx) {
+    if (!ctx->emitter || !ctx->data) return;
+    const SupersonicScriptEmitter* emitter = ctx->emitter;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    const float interval = data->param(data->opaque, self, "interval", 60.0f);
+    const float count = data->param(data->opaque, self, "count", 12.0f);
+    const float pauseAt = data->param(data->opaque, self, "pauseAt", 0.0f);
+    const float resumeAt = data->param(data->opaque, self, "resumeAt", 0.0f);
+    const float stopAt = data->param(data->opaque, self, "stopAt", 0.0f);
+
+    if (ticks == 0.0f) emitter->play(emitter->opaque, self);
+    if (interval >= 1.0f && ticks > 0.0f && std::fmod(ticks, std::floor(interval)) == 0.0f) {
+        emitter->burst(emitter->opaque, self, static_cast<int>(count));
+        data->setState(data->opaque, self, "bursts", data->getState(data->opaque, self, "bursts", 0.0f) + 1.0f);
+    }
+    if (pauseAt > 0.0f && ticks == std::floor(pauseAt)) emitter->pause(emitter->opaque, self);
+    if (resumeAt > 0.0f && ticks == std::floor(resumeAt)) emitter->play(emitter->opaque, self);
+    if (stopAt > 0.0f && ticks == std::floor(stopAt)) {
+        emitter->stop(emitter->opaque, self);
+        emitter->clear(emitter->opaque, self);
+    }
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -750,6 +791,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "AudioDemoScript", &audioDemoScript);
     host->registerScript(host->opaque, "PadPresenceScript", &padPresenceScript);
     host->registerScript(host->opaque, "SettingsMenuScript", &settingsMenuScript);
+    host->registerScript(host->opaque, "EmitterDemoScript", &emitterDemoScript);
 }
 
 } // extern "C"

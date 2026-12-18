@@ -96,6 +96,22 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.13 (X6; the wave's table gave S18 14.12, X6 14.13, S16 14.14 and S27 14.15, so a tree that has not merged S18 has no 14.12 and its context ends one pointer
+ *       earlier than the merged one's) - the emitter block (X6): one new BLOCK, SupersonicScriptEmitter, after the last pointer of the context (`emitter`), with the five
+ *       calls a script needs to run a particle emitter that a scene placed: play, pause, stop, clear and burst. Every call names the emitter by the SupersonicEntity
+ *       token of the entity that carries it, and does nothing for 0, for a token of an entity that is gone and for an entity with no ParticleEmitterComponent.
+ *       WRITES ONLY, AND PRESENTATION. Particles are drawn, never simulated: the pool, the run's clock and the play state are updated by the FRAME's delta after the
+ *       tick loop, are in no state hash and no recording, and a replay or a headless run (which has no particles) that makes these calls changes nothing it holds. So
+ *       there is deliberately NO read (no isPlaying, no liveCount): an answer that depends on the frame rate must not be able to reach simulation state. A script that
+ *       needs to know a burst happened knows it because it asked for it. Frame scope, like setText.
+ *       What the calls mean (the same ParticleSystem calls the editor's preview row makes): play starts an idle or stopped emitter from the start of its run, and
+ *       resumes a paused one; pause freezes emission AND the motion of what is alive; stop ends emission and lets the live particles finish; clear removes every live
+ *       particle at once; burst(count) asks for `count` particles on the emitter's next update (a paused emitter keeps them waiting, a stopped or idle one throws them
+ *       without starting; the requests add up and saturate; a count of 0 or less is nothing). An emitter whose `playOnAwake` is true starts itself in Play without any
+ *       call, as every emitter did before this block; `playOnAwake` false waits for play.
+ *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct.
+ *       A plugin built against an earlier minor loads in an engine of 14.13 and never sees the block; one built against 14.13 is refused by an older engine, so its
+ *       ctx->emitter is the engine's and is not null (a script that tests it anyway, as the samples do, is only careful).
  *  14.11 (S14; see the 14.10 entry for how the Wave 2 merge numbered the lanes' minors, audio 14.9, input 14.10, ui 14.11) - the widgets block (S14): one
  *       new BLOCK, SupersonicScriptWidgets, after the last pointer of the context (`widgets`), and the event kind SUPERSONIC_EVENT_UI_VALUE_CHANGED (3). The
  *       value widgets are the toggle (a checkbox, or one of a radio group) and the slider; their VALUES are read and written here (isChecked, setChecked,
@@ -264,7 +280,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls) and 14.11 (S14's widgets block); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block) and 14.13 (X6's emitter block); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -308,11 +324,13 @@
  *                       it takes the next free minor when it lands.)
  *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
+ *  14.13 [X6]  LANDED   the emitter block (play, pause, stop, clear, burst by the token of the entity that carries the emitter), one block of its own after the last
+ *                       pointer of the context. Wave 3's table gave 14.12 to S18, 14.13 to X6, 14.14 to S16 and 14.15 to S27, which uses this block.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
- * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
+ * S18 animation events (event kinds), sockets and tween; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 11
+#define SUPERSONIC_SCRIPT_API_MINOR 13
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -1310,6 +1328,32 @@ typedef struct SupersonicScriptWidgets {
     void (*setImage)(void* opaque, SupersonicEntity entity, const char* path);
 } SupersonicScriptWidgets;
 
+/* The emitter block, appended in 14.13, see the history: the control of a particle emitter a scene placed. An emitter is the entity that carries a
+ * ParticleEmitterComponent, named by the same SupersonicEntity token as everything else; every call does nothing for the token 0, for a token of an entity that is
+ * gone and for an entity that has no emitter. All five are WRITES of presentation state, which the frame's delta advances after the tick loop: nothing here is in a
+ * hash or a recording, nothing here can be read back (a script must not branch on what the frame rate decides), and a replay or a headless run that makes these
+ * calls changes nothing it holds. Frame scope. */
+typedef struct SupersonicScriptEmitter {
+    void* opaque;
+
+    /* Starts the emitter: an idle or stopped one begins a run from its start (the run's clock at 0, a prewarmed pool when the emitter asks for one; the fountain's
+     * sequence goes on where it was, so a second run throws other particles than the first), a paused one resumes where it was, a playing one is left alone. */
+    void (*play)(void* opaque, SupersonicEntity entity);
+
+    /* Freezes a playing emitter: no new particles, and what is alive stays where it is (it is still drawn). Play resumes it. Does nothing to an emitter that is not playing. */
+    void (*pause)(void* opaque, SupersonicEntity entity);
+
+    /* Ends emission. The particles that are alive finish their lives. Play starts a new run. */
+    void (*stop)(void* opaque, SupersonicEntity entity);
+
+    /* Removes every live particle at once and changes nothing else: a playing emitter goes on emitting. */
+    void (*clear)(void* opaque, SupersonicEntity entity);
+
+    /* Asks for `count` particles on the emitter's next update, over and above what it emits itself. A paused emitter keeps them waiting; an idle or stopped one throws
+     * them without starting a run. Requests add up and saturate; a count of 0 or less asks for nothing. */
+    void (*burst)(void* opaque, SupersonicEntity entity, int count);
+} SupersonicScriptEmitter;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1352,6 +1396,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptCharacter* character;   /* appended in 14.8 */
     const SupersonicScriptAudio* audio;   /* appended in 14.9 */
     const SupersonicScriptWidgets* widgets;   /* appended in 14.11 */
+    const SupersonicScriptEmitter* emitter;   /* appended in 14.13 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1473,6 +1518,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
     "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
     "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEmitter) == 6 * sizeof(void*),
+    "SupersonicScriptEmitter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1603,11 +1650,19 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, character) == 56 + 11 * sizeof(void*), "14.8 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, audio)     == 56 + 12 * sizeof(void*), "14.9 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, widgets)   == 56 + 13 * sizeof(void*), "14.11 context layout changed");
+/* 14.13, frozen: the emitter block (X6), every slot, and the context pointer that carries it. In a tree that has merged S18's 14.12 block the `emitter` pointer is one
+ * further on (14.12 puts its own block between `widgets` and it); this tree has not, and the merge moves this pin and the total below together. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, play)  == 1 * sizeof(void*), "14.13 emitter layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, pause) == 2 * sizeof(void*), "14.13 emitter layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, stop)  == 3 * sizeof(void*), "14.13 emitter layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, clear) == 4 * sizeof(void*), "14.13 emitter layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, burst) == 5 * sizeof(void*), "14.13 emitter layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, emitter)   == 56 + 14 * sizeof(void*), "14.13 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 14 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 15 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus
