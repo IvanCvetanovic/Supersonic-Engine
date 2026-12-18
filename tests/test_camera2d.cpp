@@ -7,6 +7,7 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/Application.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraPresentation.hpp"
@@ -795,6 +796,322 @@ static void testWorldPosition() {
 }
 
 
+// ---- What the statement sweep asked for ---------------------------------------------------------------------------------
+//
+// A one-statement-at-a-time sweep of the rig's functions (docs/planning/2026-12-18-s16-mutants/README.md) left these statements alive after every suite had run. Each
+// case below was written for one or two of them and fails, against the mutant, on the line that holds it. The state hash reads the BITS of a float, so where a case says
+// "exactly +0" a negative zero is a different hash and not a rounding.
+
+static void testSmoothStepsGuardsAreEachHeld() {
+    // A value that is not a number is put on the goal with a velocity of +0, whatever the model and even for a step of none.
+    for (const Model model : {Model::Instant, Model::Lag, Model::Damped}) {
+        for (const float dt : {kDt, 0.0f, -1.0f}) {
+            float velocity = 3.0f;
+            CHECK_EQ(CameraFollow::SmoothStep(model, kNaN, 9.0f, velocity, 1.0f, dt), 9.0f);
+            CHECK(sameBits(velocity, 0.0f));
+            velocity = 3.0f;
+            CHECK_EQ(CameraFollow::SmoothStep(model, -kInf, 9.0f, velocity, 1.0f, dt), 9.0f);
+            CHECK(sameBits(velocity, 0.0f));
+        }
+    }
+
+    // A velocity that is not a number is no velocity: the step is the one from rest, and not a jump to the goal.
+    float rest = 0.0f;
+    const float fromRest = CameraFollow::SmoothStep(Model::Damped, 0.0f, 10.0f, rest, 0.5f, kDt);
+    CHECK(fromRest > 0.0f && fromRest < 10.0f);
+    for (const float bad : {kNaN, kInf, -kInf}) {
+        float velocity = bad;
+        const float result = CameraFollow::SmoothStep(Model::Damped, 0.0f, 10.0f, velocity, 0.5f, kDt);
+        CHECK(sameBits(result, fromRest));
+        CHECK(sameBits(velocity, rest));
+    }
+
+    // A step so long that the spring has spent itself arrives exactly and with a velocity of exactly +0, from below the goal and from above it
+    // (from above, the closed form's own product is a negative zero).
+    for (const float start : {4.0f, 15.0f}) {
+        for (const float given : {2.0f, 0.0f}) {
+            float velocity = given;
+            CHECK_EQ(CameraFollow::SmoothStep(Model::Damped, start, 9.0f, velocity, 0.25f, 1.0e6f), 9.0f);
+            CHECK(sameBits(velocity, 0.0f));
+        }
+    }
+
+    // A step that overflows the arithmetic is put on the goal and stopped, not handed on as an infinity.
+    float velocity = 1.0f;
+    CHECK_EQ(CameraFollow::SmoothStep(Model::Damped, 3.0e38f, -3.0e38f, velocity, 1.0f, kDt), -3.0e38f);
+    CHECK(sameBits(velocity, 0.0f));
+}
+
+static void testTheDeadZoneAndTheLookAheadGuardsAreEachHeld() {
+    // A camera that is not a number is put on the target; a target that is not a number leaves the camera where it is (an infinity too).
+    CHECK_EQ(CameraFollow::DeadZoneGoal(kNaN, 3.0f, 1.0f), 3.0f);
+    CHECK_EQ(CameraFollow::DeadZoneGoal(kInf, 3.0f, 1.0f), 3.0f);
+    CHECK_EQ(CameraFollow::DeadZoneGoal(-kInf, 3.0f, 1.0f), 3.0f);
+    CHECK_EQ(CameraFollow::DeadZoneGoal(2.0f, kNaN, 1.0f), 2.0f);
+    CHECK_EQ(CameraFollow::DeadZoneGoal(2.0f, kInf, 1.0f), 2.0f);
+    CHECK_EQ(CameraFollow::DeadZoneGoal(2.0f, -kInf, 1.0f), 2.0f);
+
+    // A time that is not positive looks along nothing (a negative one would look BEHIND the target).
+    const glm::vec2 negativeTime = CameraFollow::LookAheadGoal(LookAheadSource::Velocity, glm::vec2(2.0f, 0.0f), 0.0f, 5.0f, -1.0f);
+    CHECK(negativeTime.x == 0.0f && negativeTime.y == 0.0f);
+    const glm::vec2 noTime = CameraFollow::LookAheadGoal(LookAheadSource::Velocity, glm::vec2(2.0f, 0.0f), 0.0f, 5.0f, 0.0f);
+    CHECK(noTime.x == 0.0f && noTime.y == 0.0f);
+    // An infinite facing is not a facing, either way.
+    CHECK_EQ(CameraFollow::LookAheadGoal(LookAheadSource::Facing, glm::vec2(0.0f), kInf, 3.0f, 0.5f).x, 0.0f);
+    CHECK_EQ(CameraFollow::LookAheadGoal(LookAheadSource::Facing, glm::vec2(0.0f), -kInf, 3.0f, 0.5f).x, 0.0f);
+    // A velocity whose length overflows when it is squared is the zero vector, with no sign on its zeros (a negative zero is another hash).
+    const glm::vec2 overflow = CameraFollow::LookAheadGoal(LookAheadSource::Velocity, glm::vec2(-1.0e30f, 0.0f), 0.0f, 5.0f, 1.0f);
+    CHECK(sameBits(overflow.x, 0.0f) && sameBits(overflow.y, 0.0f));
+}
+
+static void testTheClampsReportAndPassWhatTheyShould() {
+    // Each axis says for itself whether it moved: y can move while x does not, and the flags are written, not merely left as they were.
+    glm::bvec2 flags(true);
+    const glm::vec2 out = CameraFollow::ClampToBounds(glm::vec2(4.0f, -50.0f), glm::vec2(0.0f), glm::vec2(10.0f), glm::vec2(2.0f, 3.0f), &flags);
+    CHECK_EQ(out.x, 4.0f);
+    CHECK_EQ(out.y, 3.0f);
+    CHECK(!flags.x);
+    CHECK(flags.y);
+    glm::bvec2 none(true);
+    CameraFollow::ClampToBounds(glm::vec2(kNaN, kNaN), glm::vec2(0.0f), glm::vec2(10.0f), glm::vec2(2.0f), &none);
+    CHECK(!none.x && !none.y);   // a position that is not a number moved nowhere
+
+    // A height that is not finite is the caller's to decide: the clamp does not turn an infinity into a limit.
+    CHECK(CameraFollow::ClampZoom(kInf, 2.0f, 8.0f) == kInf);
+    CHECK(CameraFollow::ClampZoom(-kInf, 2.0f, 8.0f) == -kInf);
+}
+
+static void testWorldPositionWalksEveryGenerationAndRefusesADeadParent() {
+    entt::registry registry;
+    // Three generations: G at (10, 0, 0) scaled 2, P at local (1, 0, 0) scaled 3, C at local (1, 1, 0): P's point is (4, 3, 0), G's is (18, 6, 0).
+    const entt::entity grand = registry.create();
+    auto& grandTransform = registry.emplace<TransformComponent>(grand);
+    grandTransform.position = glm::vec3(10.0f, 0.0f, 0.0f);
+    grandTransform.scale = glm::vec3(2.0f);
+    const entt::entity parent = registry.create();
+    auto& parentTransform = registry.emplace<TransformComponent>(parent);
+    parentTransform.position = glm::vec3(1.0f, 0.0f, 0.0f);
+    parentTransform.scale = glm::vec3(3.0f);
+    registry.emplace<HierarchyComponent>(parent).parent = grand;
+    const entt::entity child = registry.create();
+    registry.emplace<TransformComponent>(child).position = glm::vec3(1.0f, 1.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+    glm::vec3 out(-1.0f);
+    CHECK(CameraFollowSystem::WorldPosition(registry, child, out));
+    CHECK(near(out.x, 18.0f, 1e-4f) && near(out.y, 6.0f, 1e-4f) && near(out.z, 0.0f, 1e-4f));
+
+    // A parent that is gone is not a root: there is no answer, and not the position the walk had got to.
+    const entt::entity orphan = registry.create();
+    const entt::entity dead = registry.create();
+    registry.emplace<TransformComponent>(orphan).position = glm::vec3(1.0f, 1.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(orphan).parent = dead;
+    registry.destroy(dead);
+    out = glm::vec3(-1.0f);
+    CHECK(!CameraFollowSystem::WorldPosition(registry, orphan, out));
+    CHECK(out == glm::vec3(-1.0f));   // and nothing was written
+    // The same for a grandparent that is gone, one generation up.
+    registry.destroy(grand);
+    CHECK(!CameraFollowSystem::WorldPosition(registry, child, out));
+    CHECK(out == glm::vec3(-1.0f));
+}
+
+static void testAStepThatCannotBeTakenDecidesNothing() {
+    // Not positive, not a number, infinite: not even a rig's first tick is taken (nothing is put on its goal, initialised or decayed).
+    for (const float dt : {0.0f, -1.0f, kNaN, kInf}) {
+        Rig rig;
+        rig.follow().trauma = 0.5f;
+        CameraFollowSystem::Update(rig.registry, dt);
+        CHECK(!rig.follow().initialised);
+        CHECK(!rig.follow().zoomInitialised);
+        CHECK(rig.view().position.x == 0.0f && rig.view().position.y == 0.0f);
+        CHECK_EQ(rig.follow().trauma, 0.5f);
+    }
+}
+
+static void testASwitchedOffCameraIsNotMoved() {
+    Rig rig;
+    Activation::SetActive(rig.registry, rig.camera, false);
+    rig.tick(3);
+    CHECK(!rig.follow().initialised);
+    CHECK(rig.view().position.x == 0.0f && rig.view().position.y == 0.0f);
+    Activation::SetActive(rig.registry, rig.camera, true);
+    rig.tick();
+    CHECK(rig.follow().initialised);
+    CHECK(rig.view().position.x == 5.0f && rig.view().position.y == 3.0f);
+
+    // One that hangs from a switched-off parent is off with it, and an entity that is off elsewhere in the world does not stop a camera that is on.
+    Rig child;
+    const entt::entity parent = child.registry.create();
+    child.registry.emplace<HierarchyComponent>(child.camera).parent = parent;
+    Activation::SetActive(child.registry, parent, false);
+    child.tick(3);
+    CHECK(!child.follow().initialised);
+    Rig other;
+    const entt::entity unrelated = other.registry.create();
+    Activation::SetActive(other.registry, unrelated, false);
+    other.tick();
+    CHECK(other.follow().initialised);
+}
+
+static void testALostTargetIsForgottenAndAReacquiredOneIsACut() {
+    Rig rig(glm::vec3(0.0f), Model::Damped);
+    rig.follow().lookAheadSource = LookAheadSource::Facing;
+    rig.follow().lookAheadDistance = 3.0f;
+    rig.follow().lookAheadHalfLife = 0.0f;
+    rig.tick();
+    rig.moveTarget(glm::vec3(10.0f, 0.0f, 0.0f));
+    rig.tick(3);
+    CHECK_MSG(rig.follow().velocity.x != 0.0f && rig.follow().lookAheadValue.x == 3.0f && rig.follow().hasLastTarget, "the premise: the camera is moving, looking ahead and has seen the target");
+
+    // A script clears the target: the camera is left alone and the rig forgets that it ever saw one.
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, entt::null));
+    const glm::vec3 held = rig.view().position;
+    rig.tick();
+    CHECK(rig.view().position == held);
+    CHECK(!rig.follow().initialised);
+    CHECK(!rig.follow().hasLastTarget);
+
+    // The target comes back, far away: a first tick, so the camera is put ON its goal, with none of the old motion or look-ahead.
+    rig.moveTarget(glm::vec3(-20.0f, 4.0f, 0.0f));
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, rig.target));
+    rig.tick();
+    CHECK(rig.view().position.x == -20.0f && rig.view().position.y == 4.0f);
+    CHECK(rig.follow().velocity == glm::vec2(0.0f));
+    CHECK(rig.follow().lookAheadValue == glm::vec2(0.0f));
+    CHECK(rig.follow().initialised && rig.follow().hasLastTarget);
+}
+
+static void testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly() {
+    // Three units a second for 0.2 s is 0.6, well inside the cap of 2; a target whose last place was never kept would be seen to travel the whole way from the origin.
+    Rig rig(glm::vec3(5.0f, 3.0f, 0.0f), Model::Instant);
+    rig.follow().lookAheadSource = LookAheadSource::Velocity;
+    rig.follow().lookAheadDistance = 2.0f;
+    rig.follow().lookAheadTime = 0.2f;
+    rig.follow().lookAheadHalfLife = 0.0f;
+    rig.tick();
+    float x = 5.0f;
+    for (int i = 0; i < 3; ++i) {
+        x += 0.05f;
+        rig.moveTarget(glm::vec3(x, 3.0f, 0.0f));
+        rig.tick();
+    }
+    CHECK_MSG(near(rig.follow().lookAheadValue.x, 0.6f, 1e-3f), "look-ahead: " + std::to_string(rig.follow().lookAheadValue.x));
+    CHECK_MSG(near(rig.view().position.x, x + 0.6f, 1e-3f), "camera: " + std::to_string(rig.view().position.x));
+
+    // A target that was lost and a different one that is far away: the second is not seen to FLY there (its velocity is not known, so there is none).
+    rig.registry.destroy(rig.target);
+    rig.tick();
+    CHECK(!rig.follow().hasLastTarget);
+    const entt::entity other = rig.registry.create();
+    rig.registry.emplace<TransformComponent>(other).position = glm::vec3(105.0f, 3.0f, 0.0f);
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, other));
+    rig.tick();
+    CHECK_EQ(rig.follow().lookAheadValue.x, 0.0f);
+    CHECK_EQ(rig.view().position.x, 105.0f);
+}
+
+static void testTheZoomStartsFromRestAndKeepsItsLimitsWhateverTheSpringDoes() {
+    // A first tick starts the zoom from rest whatever velocity the component was handed, and stays on its own height with nothing to head for.
+    Rig rig;
+    rig.follow().zoomVelocity = 5.0f;
+    rig.tick();
+    CHECK_EQ(rig.follow().zoom, 10.0f);
+    CHECK(sameBits(rig.follow().zoomVelocity, 0.0f));
+
+    // A spring that is already moving carries the zoom past its limit; the limit is held after the step as well as before it.
+    Rig limited;
+    limited.view().orthoHeight = 11.9f;
+    limited.follow().maxOrthoHeight = 12.0f;
+    limited.follow().zoomTarget = 12.0f;
+    limited.follow().zoomSmoothTime = 0.25f;
+    limited.tick();
+    limited.follow().zoomVelocity = 50.0f;
+    limited.tick();
+    CHECK_EQ(limited.follow().zoom, 12.0f);
+    CHECK_EQ(limited.view().orthoHeight, 12.0f);
+}
+
+static void testBoundsThatAreOffClampNothingAndAWallStopsTheVelocityOnEachAxis() {
+    // The rect is there and the switch is off: the camera goes where the target does.
+    Rig off(glm::vec3(50.0f, 30.0f, 0.0f), Model::Instant);
+    off.follow().useBounds = false;
+    off.follow().boundsMin = glm::vec2(0.0f);
+    off.follow().boundsMax = glm::vec2(1.0f);
+    off.publishViewport(160.0f, 90.0f);
+    off.tick(3);
+    CHECK(off.view().position.x == 50.0f && off.view().position.y == 30.0f);
+
+    // A ceiling takes the vertical velocity of a camera that was thrown at it, and leaves the horizontal one alone (a wall does the same on x: testAClampedAxisLosesItsVelocity).
+    Rig rig(glm::vec3(0.0f), Model::Damped);
+    rig.follow().useBounds = true;
+    rig.follow().boundsMin = glm::vec2(-1000.0f, -100.0f);
+    rig.follow().boundsMax = glm::vec2(1000.0f, 3.0f);
+    rig.view().orthoHeight = 2.0f;   // half a view high: the centre may go no higher than 2
+    rig.publishViewport(100.0f, 100.0f);
+    rig.tick();
+    rig.follow().velocity = glm::vec2(1.5f, 600.0f);
+    rig.moveTarget(glm::vec3(0.0f, 50.0f, 0.0f));
+    rig.tick();
+    CHECK_EQ(rig.view().position.y, 2.0f);
+    CHECK_EQ(rig.follow().velocity.y, 0.0f);
+    CHECK(rig.follow().velocity.x != 0.0f);
+}
+
+static void testTheGoalIsKeptInsideTheWallsBeforeTheCameraHeadsForIt() {
+    // A damped camera, a target far beyond the right wall: the camera heads for the WALL (9), not for the target, and so is still on its way after ten ticks
+    // (9 - 8 (1 + wt) e^-wt with w = 4 and t = 1/6 s) where a camera heading for the target would have reached the wall and stopped on it.
+    Rig rig(glm::vec3(1.0f, 0.0f, 0.0f), Model::Damped);
+    rig.follow().smoothTime = 0.5f;
+    rig.follow().useBounds = true;
+    rig.follow().boundsMin = glm::vec2(0.0f, -100.0f);
+    rig.follow().boundsMax = glm::vec2(10.0f, 100.0f);
+    rig.view().orthoHeight = 2.0f;
+    rig.publishViewport(100.0f, 100.0f);
+    rig.tick();
+    CHECK_EQ(rig.view().position.x, 1.0f);
+    rig.moveTarget(glm::vec3(100.0f, 0.0f, 0.0f));
+    rig.tick(10);
+    const float wt = 4.0f * 10.0f * kDt;
+    const float expected = 9.0f - 8.0f * (1.0f + wt) * std::exp(-wt);
+    CHECK_MSG(near(rig.view().position.x, expected, 1e-3f), "x: " + std::to_string(rig.view().position.x) + " against " + std::to_string(expected));
+    CHECK(rig.follow().velocity.x > 0.0f);
+}
+
+static void testACutThatSetsTheZoomIsNotUndoneByTheFirstTick() {
+    Rig rig;   // never ticked, a camera 10 high
+    CHECK(CameraFollowSystem::SetZoom(rig.registry, rig.camera, 6.0f));
+    CHECK(CameraFollowSystem::Cut(rig.registry, rig.camera));
+    CHECK_EQ(rig.follow().zoom, 6.0f);
+    rig.tick();
+    CHECK_EQ(rig.follow().zoom, 6.0f);   // not the 10 the camera had, set off for 6
+    CHECK_EQ(rig.view().orthoHeight, 6.0f);
+}
+
+static void testACameraThatIsNullOrGoneIsRefusedByEveryCall() {
+    // The guards at the head of the four calls are redundant with the lookups after them (a missing component is an answer of no), so a statement sweep cannot tell them
+    // from their absence (README of the mutants, "equivalent"); what they promise is held here: nothing is written and the answer is no.
+    Rig rig;
+    const entt::entity gone = rig.registry.create();
+    rig.registry.emplace<CameraFollowComponent>(gone);
+    rig.registry.destroy(gone);
+    for (const entt::entity camera : {entt::entity(entt::null), gone}) {
+        CHECK(!CameraFollowSystem::Cut(rig.registry, camera));
+        CHECK(!CameraFollowSystem::AddTrauma(rig.registry, camera, 0.5f));
+        CHECK(!CameraFollowSystem::SetTarget(rig.registry, camera, rig.target));
+        CHECK(!CameraFollowSystem::SetZoom(rig.registry, camera, 5.0f));
+    }
+    glm::vec3 out(-1.0f);
+    CHECK(!CameraFollowSystem::WorldPosition(rig.registry, gone, out));
+    CHECK(!CameraFollowSystem::WorldPosition(rig.registry, entt::null, out));
+    CHECK(out == glm::vec3(-1.0f));
+    // A target that is gone is no target: the call says yes and the rig has none.
+    const entt::entity other = rig.registry.create();
+    rig.registry.emplace<TransformComponent>(other);
+    rig.registry.destroy(other);
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, other));
+    CHECK(rig.follow().target.id == EntityIds::kNone);
+}
+
 // ---- The state hash -----------------------------------------------------------------------------------------------------
 
 static void testTheHashFoldsTheRigOnlyWhenItExistsAndOnlyItsState() {
@@ -1364,6 +1681,19 @@ static void runTests() {
     testTheLookAheadNeverPushesTheTargetOutOfTheDeadZone();
     testSetTargetAndSetZoom();
     testWorldPosition();
+    testSmoothStepsGuardsAreEachHeld();
+    testTheDeadZoneAndTheLookAheadGuardsAreEachHeld();
+    testTheClampsReportAndPassWhatTheyShould();
+    testWorldPositionWalksEveryGenerationAndRefusesADeadParent();
+    testAStepThatCannotBeTakenDecidesNothing();
+    testASwitchedOffCameraIsNotMoved();
+    testALostTargetIsForgottenAndAReacquiredOneIsACut();
+    testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly();
+    testTheZoomStartsFromRestAndKeepsItsLimitsWhateverTheSpringDoes();
+    testBoundsThatAreOffClampNothingAndAWallStopsTheVelocityOnEachAxis();
+    testTheGoalIsKeptInsideTheWallsBeforeTheCameraHeadsForIt();
+    testACutThatSetsTheZoomIsNotUndoneByTheFirstTick();
+    testACameraThatIsNullOrGoneIsRefusedByEveryCall();
     testTheHashFoldsTheRigOnlyWhenItExistsAndOnlyItsState();
     testTheRigRunsAfterTheLayersInTheSameTick();
     testAHeldTickMovesNoCamera();
@@ -1380,4 +1710,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 402)
+TEST_MAIN("test_camera2d", 546)
