@@ -618,8 +618,8 @@ tools/verify-headless-exit-table.sh build-check/release --engine     # 31 rows (
 
 It needs no display, no Vulkan device and no window, which is the point of it: it is the one claim of HU17 that survives a box where `replay` says NOT CHECKED. Four legs, in this order:
 
-1. **The pins through `SupersonicHeadless`.** `tools/verify-replay.sh --headless` over MainScene, TimeStutter, RandomWalk and SignalDemo with the four pin sets `replay` uses (the values are written
-   once, as `PIN_MAINSCENE`, `PIN_TIMESTUTTER`, `PIN_RANDOMWALK` and `PIN_SIGNALDEMO` at the top of `tools/check.sh`, and both steps read them), each plain and as a packaged game, and over K9 to K12 of the
+1. **The pins through `SupersonicHeadless`.** `tools/verify-replay.sh --headless` over MainScene, TimeStutter, RandomWalk, SignalDemo and (S18) AnimationDemo with the five pin sets `replay` uses (the values are written
+   once, as `PIN_MAINSCENE`, `PIN_TIMESTUTTER`, `PIN_RANDOMWALK`, `PIN_SIGNALDEMO` and `PIN_ANIMATIONDEMO` at the top of `tools/check.sh`, and both steps read them), each plain and as a packaged game, and over K9 to K12 of the
    corpus (the parented collider, the interpolated worlds) through `sim_trace_headless` (`tests/sim_trace_headless.cpp`) with the pins `replay` gives the windowed trace host (`verify_corpus_pins`). Each run is the script's three
    steps plus BOTH corrupted-checkpoint controls (the last checkpoint, and tick 60), which must fail at their tick; a pin that moved is a bug and never a value to re-pin.
 2. **Two processes beside one plugin** (`tools/verify-headless-two-process.sh`). Two copies of one MainScene run of 1,000,000 frames (about five seconds each) are started at once beside one
@@ -901,7 +901,7 @@ tools/verify-replay.sh --headless --exe build/SupersonicHeadless --scene assets/
 ```
 
 It runs `"$EXE" --headless ...` with no runner and no `--hidden`, keeps both corrupted-checkpoint controls (the last, and tick 60), and maps a headless refusal of an unregistered
-script to NOT CHECKED. The four pinned recordings (MainScene, TimeStutter, RandomWalk, SignalDemo) are reproduced by `SupersonicHeadless` exactly as by the app, with both controls caught at their ticks.
+script to NOT CHECKED. The five pinned recordings (MainScene, TimeStutter, RandomWalk, SignalDemo, and S18's AnimationDemo) are reproduced by `SupersonicHeadless` exactly as by the app, with both controls caught at their ticks.
 
 A replay that reproduces its own recording says the run is self-consistent and nothing more: a build whose
 tick loop was wired wrong (physics running while the world is held, say) records and replays itself cleanly
@@ -1008,7 +1008,8 @@ that reseeds mid-run does it from simulation state, which a replay reproduces.
   `tools/verify-replay.ps1` has it, written and not run.
 
 `tools/check.sh replay` also pins SignalDemo's four checkpoints (`0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573`,
-recorded in the S6 handoff) and the parented and interpolated worlds of the simulation corpus (K9 to K12, below); adding a pin is not
+recorded in the S6 handoff), AnimationDemo's (S18: `0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,180:ae041befe60bf23f`, recorded at the commit that added the scene by
+`SupersonicHeadless` and the windowed app, plain and as a packaged game, with its two controls caught: a scene whose scripts tween, read sprite events and restart a flipbook) and the parented and interpolated worlds of the simulation corpus (K9 to K12, below); adding a pin is not
 re-pinning one, and the values are what the app recorded BEFORE its tick loop moved. **A step that has nowhere to open a window now
 says NOT CHECKED, not "skipping"**, and `SUPERSONIC_REQUIRE_DISPLAY=1` (the same idea as `SUPERSONIC_REQUIRE_DEVICE`) makes that a
 FAILURE of `replay`, `frames`, `device`, `fixtures` and `speed`: every HU17 gate runs with it set, so a gate that could not run cannot

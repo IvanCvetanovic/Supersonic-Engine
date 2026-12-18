@@ -13,6 +13,10 @@
 #include <cstdio>
 #include "editor/EditorIcons.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/Easing.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/SpriteEvents.hpp"
+#include "core/TweenComponent.hpp"
 #include "core/MaterialSystem.hpp"
 #include "editor/Theme.hpp"
 #include "core/ScriptRegistry.hpp"
@@ -541,6 +545,24 @@ bool InspectorPanel::removableHeader(const char* label, entt::registry& registry
 
 namespace {
 
+// A text box on a std::string that grows with the text (ImGui's own CallbackResize pattern, as its imgui_stdlib does): a fixed
+// buffer showed a long string cut at its size and the first keystroke then wrote the cut version back, for good. A NUL inside a
+// value still ends the text for the box, which is a C string; the first edit of such a value cuts it there.
+int ResizeStdString(ImGuiInputTextCallbackData* data) {
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        auto* text = static_cast<std::string*>(data->UserData);
+        text->resize(static_cast<size_t>(data->BufTextLen));
+        data->Buf = text->data();
+    }
+    return 0;
+}
+
+// Whether the text was edited this frame.
+bool InputStdString(const char* label, std::string& value) {
+    return ImGui::InputText(label, value.data(), value.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
+                            &ResizeStdString, &value);
+}
+
 // The inspector's side of ComponentFields: one ImGui widget per field type. A
 // field that is changed is the component edited - the visitor is handed a reference
 // to the live value - so nothing is copied back.
@@ -562,15 +584,8 @@ public:
     void Float(const char* name, float& value) override {
         ImGui::DragFloat(name, &value, 0.05f, -kLimit, kLimit, "%.3f", kClamp);
     }
-    // The box grows with the text (ImGui's own CallbackResize pattern, as its
-    // imgui_stdlib does): a fixed buffer showed a long string cut at 511 bytes and the
-    // first keystroke then wrote the cut version back, for good. A NUL inside a value
-    // still ends the text for the box, which is a C string; the first edit of such a
-    // value cuts it there.
-    void String(const char* name, std::string& value) override {
-        ImGui::InputText(name, value.data(), value.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
-                         &ImGuiFieldVisitor::resizeText, &value);
-    }
+    // The box grows with the text: see InputStdString.
+    void String(const char* name, std::string& value) override { InputStdString(name, value); }
     void Vec2(const char* name, glm::vec2& value) override {
         ImGui::DragFloat2(name, &value.x, 0.05f, -kLimit, kLimit, "%.3f", kClamp);
     }
@@ -596,15 +611,6 @@ public:
 
 private:
     const entt::registry& m_registry;
-
-    static int resizeText(ImGuiInputTextCallbackData* data) {
-        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-            auto* text = static_cast<std::string*>(data->UserData);
-            text->resize(static_cast<size_t>(data->BufTextLen));
-            data->Buf = text->data();
-        }
-        return 0;
-    }
 };
 
 }  // namespace
@@ -1698,6 +1704,53 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             // looks wrong.
             ImGui::Text("Frame %u of %u", sprite.frame, sprite.resolvedFrameCount());
             ImGui::TextDisabled("Advances on the simulation tick, so it is in the replay.");
+
+            // S18: the cells that name an event. `frame` is counted from the run's first frame, as the line above is. The list is
+            // its own component (SpriteEventsComponent), made by the first key and removed with the last, so a flipbook that names
+            // nothing carries nothing and its scene text is as it was. A script reads what fires through the animation block's
+            // spriteEventAt, one entry on the tick the run enters the cell.
+            ImGui::Separator();
+            ImGui::TextDisabled("EVENTS");
+            if (auto* track = registry.try_get<SpriteEventsComponent>(entity)) {
+                int removeKey = -1;
+                for (size_t i = 0; i < track->events.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    int keyFrame = static_cast<int>(track->events[i].frame);
+                    ImGui::SetNextItemWidth(80.0f);
+                    if (ImGui::DragInt("##eventFrame", &keyFrame, 0.2f, 0, 65535)) {
+                        track->events[i].frame = static_cast<uint32_t>(keyFrame < 0 ? 0 : keyFrame);
+                    }
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(-60.0f);
+                    InputStdString("##eventName", track->events[i].name);
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Remove")) removeKey = static_cast<int>(i);
+                    // A key past the run is kept, not clamped (the run's length can change under it), and said so: it never fires.
+                    if (track->events[i].frame >= sprite.resolvedFrameCount()) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f),
+                                           "Frame %u is past the run's %u cells: it never fires.",
+                                           track->events[i].frame, sprite.resolvedFrameCount());
+                    }
+                    ImGui::PopID();
+                }
+                if (removeKey >= 0) {
+                    track->events.erase(track->events.begin() + removeKey);
+                    if (track->events.empty()) {
+                        m_pendingRemoval = [&registry, entity]() {
+                            if (!registry.valid(entity)) return;
+                            const auto* left = registry.try_get<SpriteEventsComponent>(entity);
+                            if (left != nullptr && left->events.empty()) registry.remove<SpriteEventsComponent>(entity);
+                        };
+                    }
+                }
+            }
+            if (ImGui::Button("Add Event##sprite")) {
+                auto& track = registry.get_or_emplace<SpriteEventsComponent>(entity);
+                if (track.events.size() < kMaxSpriteEventKeys) {
+                    track.events.push_back(SpriteEventKey{sprite.frame, "event"});
+                }
+            }
+            ImGui::TextDisabled("Fires on the tick the run enters that cell; a looping run fires it each lap.");
         }
     }
 
@@ -2084,6 +2137,87 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             } else {
                 ImGui::TextDisabled("No rig: this mesh has no glTF skin.");
             }
+        }
+    }
+
+    ImGui::Spacing();
+
+    // 8c. BoneAttachComponent (S18): a socket. The prop rides a named joint of a skinned entity's skeleton, on the PRESENTATION
+    // side only (core/SocketSystem.hpp): where the model's hand is drawn, never where the simulation puts it.
+    if (registry.all_of<BoneAttachComponent>(entity)) {
+        if (removableHeader<BoneAttachComponent>("Bone Attach", registry, entity)) {
+            auto& attach = registry.get<BoneAttachComponent>(entity);
+
+            ImGuiFieldVisitor visitor(registry);
+            visitor.Entity("Skinned Entity", attach.skinned);
+            ImGui::TextDisabled("Empty follows this entity's parent in the hierarchy (the form for a prefab).");
+
+            // The same target SocketSystem::Apply resolves, so the list below is the skeleton the joint will be looked up in.
+            entt::entity target = entt::null;
+            if (attach.skinned.id != EntityIds::kNone) {
+                target = attach.skinned.Resolve(registry);
+            } else if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
+                target = hierarchy->parent;
+            }
+            const Skeleton* skeleton = nullptr;
+            if (target != entt::null && registry.valid(target) && m_animationLibrary) {
+                if (const auto* skin = registry.try_get<SkinnedMeshComponent>(target)) {
+                    skeleton = m_animationLibrary->GetSkeleton(skin->skeletonID);
+                }
+            }
+
+            if (skeleton != nullptr && !skeleton->joints.empty()) {
+                // The preview names what is SET, not what resolves, so a joint the rig does not have stays on screen and is flagged,
+                // rather than being quietly shown as another (the rig can arrive a frame or two after the scene is read).
+                const char* preview = attach.joint.empty() ? "(none)" : attach.joint.c_str();
+                if (ImGui::BeginCombo("Joint", preview)) {
+                    for (const Joint& joint : skeleton->joints) {
+                        const bool selected = attach.joint == joint.name;
+                        if (ImGui::Selectable(joint.name.c_str(), selected)) attach.joint = joint.name;
+                        if (selected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                if (SocketSystem::FindJoint(*skeleton, attach.joint) < 0) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), "'%s' is not a joint of this skeleton: the prop stays where its transform puts it.",
+                                       attach.joint.c_str());
+                }
+            } else {
+                // Nothing to pick from (no target, no rig yet): the text box stays, because naming a joint BEFORE the rig arrives is the
+                // only way to set one on an entity whose mesh has not loaded.
+                InputStdString("Joint", attach.joint);
+                ImGui::TextDisabled(target == entt::null || !registry.valid(target) ? "No skinned entity to follow yet."
+                                                                                      : "No rig loaded on the entity it follows, so there is nothing to pick from yet.");
+            }
+
+            Theme::DrawVec3Control("Offset Position", attach.offsetPosition, 0.0f);
+            // Written back only when edited, for the reason the Transform's rotation is (degrees and back every frame is a rounding error that records as an edit).
+            glm::vec3 offsetDegrees = glm::degrees(attach.offsetRotation);
+            if (Theme::DrawVec3Control("Offset Rotation", offsetDegrees, 0.0f)) attach.offsetRotation = glm::radians(offsetDegrees);
+            Theme::DrawVec3Control("Offset Scale", attach.offsetScale, 1.0f);
+            ImGui::TextDisabled("In the joint's space. This entity's Transform is not read while it is attached.");
+            ImGui::TextDisabled("Presentation only: it is where the model's joint is DRAWN this frame, so nothing simulated may read it.");
+        }
+    }
+
+    ImGui::Spacing();
+
+    // 8d. TweenComponent (S18), read only. A tween is something a script or a layer STARTED (ctx->animationEx, TweenSystem::Start),
+    // not something a scene authors: it is not saved, not in a prefab and not in undo, and a Stop or a scene load discards it. So this
+    // is a window onto what is running, and a tween you want gone is stopped by the code that started it. Drawn only while one runs.
+    if (const auto* tweens = registry.try_get<TweenComponent>(entity); tweens != nullptr && !tweens->tweens.empty()) {
+        if (ImGui::CollapsingHeader("Tweens (running)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            static const char* const kTargets[kTweenTargetCount] = {"Position", "Rotation", "Scale", "Material tint", "Ortho height", "State value"};
+            static const char* const kLoops[kTweenLoopCount] = {"once", "loop", "ping-pong"};
+            for (const Tween& tween : tweens->tweens) {
+                const uint32_t target = static_cast<uint32_t>(tween.target);
+                const uint32_t loop = static_cast<uint32_t>(tween.loop);
+                ImGui::Text("#%u  %s%s%s", tween.id, target < kTweenTargetCount ? kTargets[target] : "?",
+                            tween.target == TweenTarget::StateValue ? " '" : "", tween.target == TweenTarget::StateValue ? tween.name.c_str() : "");
+                ImGui::TextDisabled("%s, %s, %.2f of %.2f s%s", Easing::Name(tween.easing), loop < kTweenLoopCount ? kLoops[loop] : "?",
+                                    static_cast<double>(tween.elapsed), static_cast<double>(tween.duration), tween.finished ? ", finished" : "");
+            }
+            ImGui::TextDisabled("Started by a script or a layer, on the simulation tick. Not saved with the scene.");
         }
     }
 
@@ -2691,6 +2825,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<AnimatorComponent>(entity) && ImGui::MenuItem("Animator")) {
             registry.emplace<AnimatorComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<BoneAttachComponent>(entity) && ImGui::MenuItem("Bone Attach")) {
+            registry.emplace<BoneAttachComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<ParticleEmitterComponent>(entity) && ImGui::MenuItem("Particle Emitter")) {

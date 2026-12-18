@@ -28,8 +28,12 @@
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/SpriteEvents.hpp"
+#include "core/TweenComponent.hpp"
+#include "editor/InspectorPanel.hpp"
 
 #include <glm/gtc/epsilon.hpp>
+#include <imgui.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1932,6 +1936,150 @@ static void testTheFrameRunsTheSocketsAfterThePosesAndPutsThemBackBeforeTheTick(
     CHECK_MSG(app.find("SocketSystem::Apply(m_registry", apply + 1) == std::string::npos && app.find("SocketSystem::Restore(m_registry", restore + 1) == std::string::npos, "each once");
 }
 
+
+// ---- The inspector's S18 sections, through a headless ImGui frame ----
+//
+// A frame of the real InspectorPanel over entities that carry the new components, with no window and no device. What can be read
+// from outside the panel is what it drew (the vertices of the frame) and what it did to the entity: so the checks are that a section
+// that is there makes more picture than the entity without it, that the warnings appear for what cannot work (a joint the skeleton
+// does not have, a key past the run) and not for what can, and that a frame in which nobody touched anything leaves every number
+// of every component as it was to the bit (the degrees-and-back of the offset rotation would not). Clicking its buttons needs a
+// pointer on a real window: docs/planning/2026-12-18-s18-local-handoff.md.
+
+struct HeadlessInspectorContext {
+    HeadlessInspectorContext() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f); // tall, so that no section of one entity is scrolled out of the picture
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessInspectorContext() { ImGui::DestroyContext(); }
+    HeadlessInspectorContext(const HeadlessInspectorContext&) = delete;
+    HeadlessInspectorContext& operator=(const HeadlessInspectorContext&) = delete;
+};
+
+// The vertices of the third frame of the inspector over `selected` (the first frames of a window are sized and hidden).
+static size_t inspectorPicture(InspectorPanel& panel, entt::registry& registry, entt::entity selected) {
+    size_t vertices = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, selected);
+        ImGui::Render();
+        const ImDrawData* data = ImGui::GetDrawData();
+        vertices = 0;
+        for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) vertices += static_cast<size_t>(data->CmdLists[list]->VtxBuffer.Size);
+    }
+    return vertices;
+}
+
+static void testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens() {
+    HeadlessInspectorContext context;
+    SocketWorld w;
+    InspectorPanel panel;
+    panel.SetAnimationLibrary(&w.library);
+
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    AnimationSystem::SyncSkeletons(w.registry, w.library);
+    CHECK_MSG(w.registry.all_of<SkinnedMeshComponent>(character), "the character has its rig");
+
+    // --- A socket ---
+    const auto bare = w.registry.create();
+    w.registry.emplace<TagComponent>(bare, "Prop");
+    w.registry.emplace<TransformComponent>(bare);
+    const size_t withoutSocket = inspectorPicture(panel, w.registry, bare);
+    CHECK_MSG(withoutSocket > 0, "the inspector drew the entity");
+
+    auto& attach = w.registry.emplace<BoneAttachComponent>(bare);
+    attach.joint = "Upper";
+    attach.offsetPosition = glm::vec3(0.1f, 0.2f, 0.3f);
+    attach.offsetRotation = glm::vec3(0.3f, 1.1f, -0.7f); // not a number that comes back from degrees as itself
+    attach.offsetScale = glm::vec3(1.0f, 2.0f, 0.5f);
+    w.registry.emplace<HierarchyComponent>(bare, character);
+    const BoneAttachComponent before = attach;
+    const size_t withSocket = inspectorPicture(panel, w.registry, bare);
+    CHECK_MSG(withSocket > withoutSocket + 100, "a Bone Attach section is drawn (" + std::to_string(withSocket) + " vertices against " + std::to_string(withoutSocket) + ")");
+    {
+        const auto& after = w.registry.get<BoneAttachComponent>(bare);
+        CHECK_MSG(after.joint == before.joint && after.skinned.id == before.skinned.id, "a frame nobody touched leaves the joint and the target as they were");
+        CHECK_MSG(std::memcmp(&after.offsetPosition, &before.offsetPosition, sizeof(glm::vec3)) == 0 &&
+                      std::memcmp(&after.offsetRotation, &before.offsetRotation, sizeof(glm::vec3)) == 0 &&
+                      std::memcmp(&after.offsetScale, &before.offsetScale, sizeof(glm::vec3)) == 0,
+                  "and the three offsets to the bit (the rotation goes through degrees on the screen and is written back only when edited)");
+    }
+    // A joint the skeleton does not have is said so; one it has is not.
+    w.registry.get<BoneAttachComponent>(bare).joint = "Nowhere";
+    const size_t unknownJoint = inspectorPicture(panel, w.registry, bare);
+    CHECK_MSG(unknownJoint > withSocket, "a joint the rig does not have draws a warning the real one does not (" + std::to_string(unknownJoint) + " against " + std::to_string(withSocket) + ")");
+    CHECK_MSG(w.registry.get<BoneAttachComponent>(bare).joint == "Nowhere", "and the name is kept, not snapped to another");
+    // With no target at all the combo is a text box and a line saying so: still a section, still not an edit.
+    w.registry.remove<HierarchyComponent>(bare);
+    w.registry.get<BoneAttachComponent>(bare).joint = "Upper";
+    const size_t noTarget = inspectorPicture(panel, w.registry, bare);
+    CHECK_MSG(noTarget > withoutSocket && w.registry.get<BoneAttachComponent>(bare).joint == "Upper", "with no skinned entity to follow the section still draws, and keeps the joint name");
+    // An id that names nothing is said so and is kept.
+    w.registry.get<BoneAttachComponent>(bare).skinned.id = 7777;
+    const size_t byId = inspectorPicture(panel, w.registry, bare);
+    CHECK_MSG(byId > withoutSocket && w.registry.get<BoneAttachComponent>(bare).skinned.id == 7777, "an id that names no entity draws, and stays as typed");
+
+    // --- A flipbook's events ---
+    const auto sprite = w.registry.create();
+    w.registry.emplace<TagComponent>(sprite, "Strip");
+    w.registry.emplace<TransformComponent>(sprite);
+    w.registry.emplace<MaterialComponent>(sprite);
+    auto& flip = w.registry.emplace<SpriteAnimationComponent>(sprite);
+    flip.columns = 4;
+    flip.rows = 1;
+    const size_t noTrack = inspectorPicture(panel, w.registry, sprite);
+    CHECK_MSG(!w.registry.all_of<SpriteEventsComponent>(sprite), "drawing a flipbook makes no event list");
+    auto& track = w.registry.emplace<SpriteEventsComponent>(sprite);
+    track.events = {SpriteEventKey{1, "step"}, SpriteEventKey{3, "land"}};
+    const size_t twoKeys = inspectorPicture(panel, w.registry, sprite);
+    CHECK_MSG(twoKeys > noTrack + 50, "two keys draw two rows (" + std::to_string(twoKeys) + " against " + std::to_string(noTrack) + ")");
+    w.registry.get<SpriteEventsComponent>(sprite).events[1].frame = 9; // past a run of four cells
+    const size_t pastTheRun = inspectorPicture(panel, w.registry, sprite);
+    CHECK_MSG(pastTheRun > twoKeys, "a key past the run draws its warning (" + std::to_string(pastTheRun) + " against " + std::to_string(twoKeys) + ")");
+    {
+        const auto& kept = w.registry.get<SpriteEventsComponent>(sprite).events;
+        CHECK_MSG(kept.size() == 2 && kept[0].frame == 1 && kept[0].name == "step" && kept[1].frame == 9 && kept[1].name == "land", "a frame nobody touched leaves the keys as they were, the one past the run unclamped");
+    }
+
+    // --- Tweens that are running ---
+    const auto tweened = w.registry.create();
+    w.registry.emplace<TagComponent>(tweened, "Mover");
+    w.registry.emplace<TransformComponent>(tweened);
+    const size_t noTween = inspectorPicture(panel, w.registry, tweened);
+    w.registry.emplace<TweenComponent>(tweened);
+    CHECK_MSG(inspectorPicture(panel, w.registry, tweened) == noTween, "an empty tween list draws nothing");
+    auto& tweens = w.registry.get<TweenComponent>(tweened);
+    Tween first;
+    first.id = 1;
+    first.target = TweenTarget::Position;
+    first.easing = 23;
+    first.loop = TweenLoop::PingPong;
+    first.duration = 2.0f;
+    first.elapsed = 0.75f;
+    Tween second;
+    second.id = 2;
+    second.target = TweenTarget::StateValue;
+    second.name = "phase";
+    second.duration = 1.0f;
+    tweens.tweens = {first, second};
+    tweens.nextId = 3;
+    const size_t running = inspectorPicture(panel, w.registry, tweened);
+    CHECK_MSG(running > noTween + 100, "two running tweens are listed (" + std::to_string(running) + " against " + std::to_string(noTween) + ")");
+    CHECK_MSG(tweens.tweens.size() == 2 && tweens.tweens[0].elapsed == 0.75f && tweens.nextId == 3 && tweens.tweens[1].name == "phase", "and listing them changes none");
+    // A tween whose numbers are out of range of the tables is shown, not indexed past them.
+    tweens.tweens[0].target = static_cast<TweenTarget>(200);
+    tweens.tweens[0].loop = static_cast<TweenLoop>(200);
+    tweens.tweens[0].easing = 4000000000u;
+    CHECK_MSG(inspectorPicture(panel, w.registry, tweened) > noTween, "a tween with numbers no table has still draws");
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -1985,7 +2133,8 @@ static void runTests() {
     testAReloadedRigMeansTheJointNamesAreLookedUpAgain();
     testTheBoneAttachRoundTripsAndABadOneIsDropped();
     testTheFrameRunsTheSocketsAfterThePosesAndPutsThemBackBeforeTheTick();
+    testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens();
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 360)
+TEST_MAIN("test_skeletal", 395)
