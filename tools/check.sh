@@ -30,7 +30,7 @@
 #                                 tick); a replay a pause stopped must fail; what a layer is
 #                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
 #                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
-#   tools/check.sh headless       the engine's window-less run (HU17): the four pinned worlds and the corpus's seven (K9 to K12) through SupersonicHeadless and
+#   tools/check.sh headless       the engine's window-less run (HU17): the five pinned worlds (the four of HU17 and S18's AnimationDemo) and the corpus's seven (K9 to K12) through SupersonicHeadless and
 #                                 sim_trace_headless with both corrupted-checkpoint controls, two processes beside one plugin writing nothing there, the exit-code
 #                                 table read off real processes (the mains included), and the link check (no Vulkan loader, ALSA or window in the headless
 #                                 programs, four sub-checks, each with a control that must fail on SupersonicEngine). Needs NO display, except one control of the two-process
@@ -119,7 +119,7 @@
 # headless (HU17, C7) is the claim that the window-less run reproduces the pins and is what it says it is, and it needs no display, no Vulkan device and no
 # window: that is the point of it, and the one claim of the card's that survives a box where `replay` says NOT CHECKED. It builds SupersonicHeadless, the
 # headless trace host (tests/sim_trace_headless.cpp), headless_probe_host, test_simdriver, SupersonicEngine and the sample plugin in the Release tree, then runs
-# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk and SignalDemo with the pins of `replay`, plain and as a packaged game, and over K9 to
+# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk, SignalDemo and AnimationDemo with the pins of `replay`, plain and as a packaged game, and over K9 to
 # K12 through sim_trace_headless with theirs, each with the last-checkpoint and the mid-run controls the script carries; (2) tools/verify-headless-two-process.sh
 # (two runs started together beside one plugin: both exit 0 with one hash and no *.loaded* file appears at any poll, with its controls); (3)
 # tools/verify-headless-exit-table.sh (the status and the stderr line of every row of the exit-code table, SupersonicEngine --headless's included, read off real
@@ -183,13 +183,16 @@ fail_msg() {
 
 step() { printf '\n==== %s ====\n' "$1"; }
 
-# The pinned checkpoints of the four scenes every replay gate runs, written ONCE: `replay` (the windowed engine) and `headless` (SupersonicHeadless) check the
-# same four values, and a pin that is re-pinned in one place and not the other would be a gate that disagrees with itself. A value that moved on purpose is
+# The pinned checkpoints of the five scenes every replay gate runs, written ONCE: `replay` (the windowed engine) and `headless` (SupersonicHeadless) check the
+# same five values, and a pin that is re-pinned in one place and not the other would be a gate that disagrees with itself. A value that moved on purpose is
 # re-pinned HERE, in the commit that carries its UPGRADING entry with the old and the new; never to get green.
 PIN_MAINSCENE=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
 PIN_TIMESTUTTER=0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
 PIN_RANDOMWALK=0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
 PIN_SIGNALDEMO=0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573
+# S18 (script ABI 14.12): AnimationDemo, a conductor that starts tweens and reads a flipbook's events by query. Recorded at the commit that added the scene and the script, by the
+# headless host and the windowed engine, plain and packaged, which agree: ADDING a pin is not re-pinning one.
+PIN_ANIMATIONDEMO=0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,180:ae041befe60bf23f
 
 # The seven pinned worlds of HU17's corpus (K9 to K12 of tests/trace/corpus.txt) through ONE program: the windowed trace host or the headless one. The parented
 # collider under a moving parent, the interpolated worlds and the final hash of the drawn pose: what no pinned scene above reaches (see check_replay). Every
@@ -1270,6 +1273,11 @@ check_replay() {
     #   four values are what the unmodified app recorded, in editor mode and again as a packaged game.
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/SignalDemo.scene --window 320x180 \
         --expect-checkpoints "$PIN_SIGNALDEMO"
+    #   AnimationDemo, 180 frames (S18): a conductor starts a position, a scale, a tint, a rotation and a state tween and restarts the spin each time it completes, counts a
+    #   flipbook's authored events by query and restarts the flipbook each time it finishes. Tweens are in the hash while they exist, so a replay that did not reproduce the
+    #   tween step, the event list or the script's state diverges here; the first checkpoint (before any tick) is the only one that does not depend on them.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/AnimationDemo.scene --window 320x180 \
+        --expect-checkpoints "$PIN_ANIMATIONDEMO"
     #   THE PARENT CACHE AND THE DRAWN POSE (HU17 H1 and H3), which no pinned scene above reaches: a parented collider under a
     #   moving parent reads the world matrix the PREVIOUS FRAME left, and a final checkpoint of an interpolated world hashes the
     #   DRAWN pose. Recorded through the trace host (tests/sim_trace_host.cpp, which adds the runtime-only interpolation
@@ -1315,6 +1323,7 @@ check_headless() {
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/TimeStutter.scene --expect-checkpoints "$PIN_TIMESTUTTER"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/RandomWalk.scene --expect-checkpoints "$PIN_RANDOMWALK"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/SignalDemo.scene --expect-checkpoints "$PIN_SIGNALDEMO"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/AnimationDemo.scene --expect-checkpoints "$PIN_ANIMATIONDEMO"
     done
     # The corpus's seven pinned worlds (K9 to K12): the parented collider and the interpolated worlds, through the headless trace host.
     verify_corpus_pins "$tree/tests/sim_trace_headless" --headless

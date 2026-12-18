@@ -96,6 +96,25 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.12 (S18) - the animation gameplay block: one new BLOCK, SupersonicScriptAnimationEx, after the last pointer of the context (`animationEx`), and the struct
+ *       SupersonicAnimationEvent it reads events into. It holds FIVE things, each documented where the block is declared:
+ *         - TWEENS (tweenStart, tweenStop, tweenIsActive, tweenIsFinished): a value moved from `from` to `to` over a duration of SIMULATION seconds through one of the 31
+ *           easing curves of core/Easing.hpp (kind 0 is linear, then 1 + 3 * family + mode: the numbers are the ABI's and never change), on a position, rotation, scale, material
+ *           tint, camera ortho height or one named script state value. The tween runs on the tick, so a replay reproduces it and it is in the state hash while it exists (a
+ *           scene that never starts one hashes as before). Scope: tick.
+ *         - SPRITE CONTROL (spritePlay, spriteStop, spriteRestart, spriteSetFrame, spriteIsFinished): the flipbook's own hashed state, written on the tick as any script write is.
+ *           Sprite animation was not in the ABI at all. Scope: tick.
+ *         - SPRITE EVENTS (spriteEventCount, spriteEventAt): the cells the tick's flipbook step ENTERED that the scene authored an event on, and the tick a non-looping run stopped
+ *           on its last cell, read BY QUERY as contacts are (not a callback, not through the event queue: see core/AnimationEvents.hpp for why). Derived from hashed state, so a
+ *           replay produces the same list from any checkpoint. Scope: tick.
+ *         - SKELETAL EVENTS (skeletalEventCount, skeletalEventAt) and animatorIsFinished: the keys of a clip a frame's animation step crossed (from the model's `.events.json`
+ *           sidecar) and the end of a non-looping clip. SKELETAL ANIMATION RUNS ON THE FRAME CLOCK AND IS NOT IN THE REPLAY, so these are PRESENTATION: a footstep sound, a dust
+ *           puff. A script must not let one decide simulation state; a tick reads the list of the PREVIOUS frame (the frame's ticks run before its animation step), a hidden or
+ *           headless run has none, and two machines at different frame rates see different lists. Scope: frame.
+ *       Sockets (BoneAttachComponent) need no script call: they are a scene component the engine resolves after the frame's poses.
+ *       Appended as a block of its own, as the audio and widgets blocks were, so that the lanes of a wave that add to other blocks do not meet in one struct. NO existing slot
+ *       changed signature or meaning. A plugin built against an earlier minor loads in an engine of 14.12 and has no animationEx block; one built against 14.12 is refused by an
+ *       older engine.
  *  14.11 (S14; see the 14.10 entry for how the Wave 2 merge numbered the lanes' minors, audio 14.9, input 14.10, ui 14.11) - the widgets block (S14): one
  *       new BLOCK, SupersonicScriptWidgets, after the last pointer of the context (`widgets`), and the event kind SUPERSONIC_EVENT_UI_VALUE_CHANGED (3). The
  *       value widgets are the toggle (a checkbox, or one of a radio group) and the slider; their VALUES are read and written here (isChecked, setChecked,
@@ -264,7 +283,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls) and 14.11 (S14's widgets block); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block) and 14.12 (S18's animation block); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -306,13 +325,17 @@
  *                       kind (3), one block of its own after the audio block. S13 added no ABI.
  *  (S6's remainder, world append setParent (queued) and lookup appends parentOf and childrenOf, held 14.9 in this table until S11's audio block took the number;
  *                       it takes the next free minor when it lands.)
- *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
- *                       requests.
+ *  14.12 [S18] LANDED   the animation gameplay block (tween start and stop, sprite play, stop, restart and set-frame, sprite and skeletal events read by query, and
+ *                       `finished` for a flipbook and a clip), a new block after the widgets block (the 14.12 entry above). The plan filed S18's animation events, sockets
+ *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6, S16 and S27, which take the next free minors when they land. The event
+ *                       KINDS for animation events are not event-queue kinds: an animation event is read by query, not delivered through events->at.
+ *  next [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
+ *                       requests (they take the next free minor when they land).
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
- * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
+ * S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 11
+#define SUPERSONIC_SCRIPT_API_MINOR 12
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -1310,6 +1333,124 @@ typedef struct SupersonicScriptWidgets {
     void (*setImage)(void* opaque, SupersonicEntity entity, const char* path);
 } SupersonicScriptWidgets;
 
+/* Tweens, flipbook control and animation events (14.12, S18). The block's `opaque` is the registry, as the widgets block's is. Every entity parameter is a token; a token that names
+ * nothing, an entity that lacks the component a call needs, and a null pointer where one is needed are REFUSED without a write, and read as 0.
+ *
+ * THE TWO CLOCKS, which decide what a script may do with each call. The engine animates on two:
+ *   the TICK  - tweens and sprite flipbooks. Their state is in the state hash (a tween only while one exists), they advance by the fixed tick length, and a recording replays them
+ *               exactly. Every call about them below is TICK scope: it may decide simulation state.
+ *   the FRAME - skeletal animation. The animator is not in the hash and advances by the frame's delta, once per frame. Its events and its `finished` are FRAME scope: they are
+ *               PRESENTATION (a footstep sound, a puff of dust, a "reload done" flourish). A script must not let one decide a hit, a score or anything a replay has to reproduce:
+ *               a recording does not hold them, a replay at another frame rate sees other lists, a headless run sees none, and the tick reads the list of the PREVIOUS frame.
+ * Tick-driven skeletal animation (a skeleton in the hash) is a separate decision the engine has not taken.
+ *
+ * TWEENS. tweenStart moves a value from `from` to `to` over `duration` seconds of SIMULATION time (the tick's fixed step, so a hit-stop delays it and a time scale of one half halves
+ * its speed; there is no unscaled variant) through the easing curve `easing`: 0 is linear, then 1 + 3 * family + mode with the families Quad 0, Cubic 1, Quart 2, Quint 3, Sine 4,
+ * Expo 5, Circ 6, Back 7, Elastic 8 and Bounce 9 and the modes In 0, Out 1 and InOut 2 (so 1 is InQuad and 30 is InOutBounce); a number past 30 is a straight line. The first value
+ * is written at once, and a completed Once tween lands on `to` exactly. `target` is what is written, on the entity named:
+ *   SUPERSONIC_TWEEN_POSITION 0       the transform's position, three values (from[0..2], to[0..2])
+ *   SUPERSONIC_TWEEN_ROTATION 1       the transform's Euler rotation in RADIANS, three values
+ *   SUPERSONIC_TWEEN_SCALE 2          the transform's scale, three values
+ *   SUPERSONIC_TWEEN_MATERIAL_TINT 3  the material's albedo colour, four values (r, g, b, a)
+ *   SUPERSONIC_TWEEN_ORTHO_HEIGHT 4   the camera's orthographic height, one value
+ *   SUPERSONIC_TWEEN_STATE_VALUE 5    one entry of the entity's ScriptComponent state, named by `stateName`, one value (the entry is made if it is absent)
+ * The unused values of from and to are ignored. `loop` is SUPERSONIC_TWEEN_ONCE 0 (runs to `to` and finishes), SUPERSONIC_TWEEN_LOOP 1 (from..to, jumps back, never finishes) or
+ * SUPERSONIC_TWEEN_PING_PONG 2 (from..to..from). A tween whose component is missing finishes without writing. An entity that is switched off (setActive 0) does not advance its
+ * tweens and resumes where it was. Starting a second tween on the same target of the same entity does NOT replace the first: both run and the later writes last, so stop the old
+ * one (tweenStop) first. A tween on the position, rotation or scale of an entity THAT HAS A SCRIPT races that script's write-back (after the last script of the pass the engine
+ * writes every scripted entity's context values to its transform), so the first value of a tween started in a pass lands one tick late for such an entity, and a script that
+ * tweens a channel of itself must not also assign that channel. Tween an entity with no script, or a channel the context does not carry (the tint, a state value).
+ *
+ * SPRITE CONTROL acts on an entity's SpriteAnimationComponent. A frame number is counted from the run's first frame, as the component's is.
+ *
+ * ANIMATION EVENTS are read by QUERY, as contacts are: the list is the tick's (sprite) or the last frame's (skeletal), and a script walks it with count and at. A sprite event comes
+ * from an authored track (the scene's "SpriteEvents" key: which cell of the run names an event) and fires when a flipbook step ENTERS that cell; a skeletal event comes from the
+ * model's sidecar file `<model path>.events.json` and fires when a frame's animation crosses its time. Both carry the name as the same 32-bit FNV-1a id events->nameId gives, so
+ * a script compares numbers.
+ *
+ * Scope: tick for the tween calls, the sprite control calls and spriteEventCount, spriteEventAt, spriteIsFinished; frame for skeletalEventCount, skeletalEventAt and
+ * animatorIsFinished (PRESENTATION ONLY, see above). */
+#define SUPERSONIC_TWEEN_POSITION 0
+#define SUPERSONIC_TWEEN_ROTATION 1
+#define SUPERSONIC_TWEEN_SCALE 2
+#define SUPERSONIC_TWEEN_MATERIAL_TINT 3
+#define SUPERSONIC_TWEEN_ORTHO_HEIGHT 4
+#define SUPERSONIC_TWEEN_STATE_VALUE 5
+
+#define SUPERSONIC_TWEEN_ONCE 0
+#define SUPERSONIC_TWEEN_LOOP 1
+#define SUPERSONIC_TWEEN_PING_PONG 2
+
+/* The kinds of SupersonicAnimationEvent::kind. Not event-queue kinds: an animation event is read by query and is not delivered through events->at. */
+#define SUPERSONIC_ANIM_EVENT_SPRITE_FRAME 0         /* a flipbook step entered a cell an authored event names; `frame` is the cell */
+#define SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED 1      /* a non-looping flipbook stopped on its last cell this tick */
+#define SUPERSONIC_ANIM_EVENT_SKELETAL_KEY 2         /* an authored key of a clip was crossed; `time` is the key's time in the clip, `clip` the clip's name id */
+#define SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED 3    /* a non-looping clip reached its end this frame */
+
+/* One animation event, as a script reads it: 32 bytes on every ABI. `name` and `clip` are the 32-bit FNV-1a of the UTF-8 name (the id events->nameId answers), 0 for a Finished
+ * entry (and for the clip of a sprite entry). `frame` is the cell of a sprite entry, counted from the run's first frame, and 0 for a skeletal one; `time` is a skeletal entry's key
+ * time in seconds and 0 for a sprite one. `entity` is the token of the entity that owns the sprite or the animator, 0 when it is gone. `reserved` is zero. */
+typedef struct SupersonicAnimationEvent {
+    SupersonicEntity entity;
+    unsigned int kind;
+    unsigned int name;
+    unsigned int clip;
+    unsigned int frame;
+    float time;
+    unsigned int reserved;
+} SupersonicAnimationEvent;
+
+typedef struct SupersonicScriptAnimationEx {
+    void* opaque;
+
+    /* Starts a tween on `entity` and writes its first value at once. Returns the tween's id (from 1, unique on the entity), or 0 when refused: a token that names nothing, an unknown
+     * target or loop, a null `from` or `to`, a value that is not finite (of the channels the target uses), a duration that is negative or not finite (a duration of 0 completes
+     * at once, and only a Once tween may have it), a STATE_VALUE with no `stateName` (ignored for the other targets), an entity that lacks what the target writes (a transform,
+     * a material, a camera, a script), or sixteen tweens already running on the entity. */
+    unsigned int (*tweenStart)(void* opaque, SupersonicEntity entity, int target, int easing, int loop,
+                               const float* from, const float* to, float duration, const char* stateName);
+
+    /* Stops tween `id` of `entity`, or every tween of it for id 0, leaving each value where it is. Returns how many stopped. */
+    unsigned int (*tweenStop)(void* opaque, SupersonicEntity entity, unsigned int id);
+
+    /* 1 while the tween runs (a Once tween that has completed is not running), else 0. id 0 asks whether ANY tween of the entity runs. */
+    int (*tweenIsActive)(void* opaque, SupersonicEntity entity, unsigned int id);
+
+    /* 1 on the tick a Once tween completed, from its last update to the start of the next tick's, and no later: a script that runs on a tick after the tween step of the tick
+     * that completed it reads 1 once. 0 for a looping tween, which never finishes, and for an id that is not there. id 0 asks whether ANY tween of the entity completed. */
+    int (*tweenIsFinished)(void* opaque, SupersonicEntity entity, unsigned int id);
+
+    /* Sets the flipbook playing. A non-looping run that has stopped on its last cell starts again from its first; otherwise the frame and the carried time are kept. */
+    void (*spritePlay)(void* opaque, SupersonicEntity entity);
+
+    /* Stops it where it stands: the frame and the carried time are kept, and a later spritePlay goes on from there. */
+    void (*spriteStop)(void* opaque, SupersonicEntity entity);
+
+    /* Back to the first cell with no carried time, playing. */
+    void (*spriteRestart)(void* opaque, SupersonicEntity entity);
+
+    /* Shows cell `frame` of the run (clamped to the run, counted from its first frame) and clears the carried time. Does not change whether it plays. Jumping fires no event:
+     * an event fires when a step ENTERS a cell. */
+    void (*spriteSetFrame)(void* opaque, SupersonicEntity entity, unsigned int frame);
+
+    /* 1 when a non-looping run of more than one cell is stopped on its last cell, and stays 1 for as long as it stands there; else 0 (a looping run, a run still going, a single
+     * cell and an entity with no flipbook read 0). */
+    int (*spriteIsFinished)(void* opaque, SupersonicEntity entity);
+
+    /* How many sprite events this tick's flipbook step produced, and the index'th of them (0 <= index < count) in the order they fired. at returns 1 and fills `out`, or 0 for an
+     * index out of range or a null out. The list is rebuilt every tick (and is empty on a tick the world is held), so a script reads it on the tick it fired. */
+    int (*spriteEventCount)(void* opaque);
+    int (*spriteEventAt)(void* opaque, int index, SupersonicAnimationEvent* out);
+
+    /* The skeletal events of the last frame's animation step, as above. FRAME scope: presentation only. A tick reads the list of the frame BEFORE the one it runs in. */
+    int (*skeletalEventCount)(void* opaque);
+    int (*skeletalEventAt)(void* opaque, int index, SupersonicAnimationEvent* out);
+
+    /* 1 when `entity`'s animator is a non-looping clip that has reached its end (its last pose, or its first when it plays backward), else 0, including for an entity with no
+     * animator and a clip that is looping. FRAME scope: presentation only. This is what isPlaying could not say: a one-shot clip clamps at its last pose and `playing` stays set. */
+    int (*animatorIsFinished)(void* opaque, SupersonicEntity entity);
+} SupersonicScriptAnimationEx;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1352,6 +1493,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptCharacter* character;   /* appended in 14.8 */
     const SupersonicScriptAudio* audio;   /* appended in 14.9 */
     const SupersonicScriptWidgets* widgets;   /* appended in 14.11 */
+    const SupersonicScriptAnimationEx* animationEx;   /* appended in 14.12 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1473,6 +1615,10 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
     "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
     "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationEx) == 15 * sizeof(void*),
+    "SupersonicScriptAnimationEx changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicAnimationEvent) == 32,
+    "SupersonicAnimationEvent changed; it is 32 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1577,6 +1723,28 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setNavigation) == 8 * si
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, uiScale) == 9 * sizeof(void*), "14.11 widgets layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setUiScale) == 10 * sizeof(void*), "14.11 widgets layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setImage) == 11 * sizeof(void*), "14.11 widgets layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, tweenStart) == 1 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, tweenStop) == 2 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, tweenIsActive) == 3 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, tweenIsFinished) == 4 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spritePlay) == 5 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteStop) == 6 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteRestart) == 7 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteSetFrame) == 8 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteIsFinished) == 9 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteEventCount) == 10 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteEventAt) == 11 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, skeletalEventCount) == 12 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, skeletalEventAt) == 13 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, animatorIsFinished) == 14 * sizeof(void*), "14.12 animationEx layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, entity) == 0, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, kind) == 8, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, name) == 12, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, clip) == 16, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, frame) == 20, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, time) == 24, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, reserved) == 28, "14.12 animation event layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED == 3, "the animation event kinds are numbers 0 to 3");
 SUPERSONIC_ABI_ASSERT(SUPERSONIC_EVENT_UI_VALUE_CHANGED == 3, "the UI_VALUE_CHANGED event kind is number 3");
 
 /* The context is pinned member by member, not just by total size: reordering
@@ -1603,11 +1771,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, character) == 56 + 11 * sizeof(void*), "14.8 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, audio)     == 56 + 12 * sizeof(void*), "14.9 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, widgets)   == 56 + 13 * sizeof(void*), "14.11 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, animationEx) == 56 + 14 * sizeof(void*), "14.12 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 14 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 15 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus
