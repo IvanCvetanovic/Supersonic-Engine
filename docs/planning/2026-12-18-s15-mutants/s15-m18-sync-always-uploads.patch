@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index aea8fc5..8ca2abd 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -178,7 +178,7 @@ public:
+                 renderable.localBoundsMin = fresh.localBoundsMin;
+                 renderable.localBoundsMax = fresh.localBoundsMax;
+             } else {
+-                if (existing == NineSliceComponent::kNoMesh) {
++                if (true) {
+                     slice.meshID = meshes.Upload(key, data);
+                 } else {
+                     // Replace bumps the registry's generation, so every entity re-resolves next frame and the shadow cache rebuilds: right, the

@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index 4ff323e..dd5a3a5 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -203,7 +203,6 @@ public:
+                     // Replace bumps the registry's generation, so every entity re-resolves next frame and the shadow cache rebuilds: right, the
+                     // silhouette changed, and paid only on the frames a slice changes. The slot is kept (the registry never recycles an id).
+                     meshes.Replace(existing, data);
+-                    slice.meshID = existing;
+                 }
+ 
+                 // Written here and not left to the resource loop's refresh: that loop runs BEFORE this and has already passed, so for the frame

@@ -1,0 +1,13 @@
+diff --git a/src/editor/TextureImportPanel.cpp b/src/editor/TextureImportPanel.cpp
+index 75088ca..050955a 100644
+--- a/src/editor/TextureImportPanel.cpp
++++ b/src/editor/TextureImportPanel.cpp
+@@ -45,7 +45,7 @@ std::string TextureImportPanel::Apply(bool& error) {
+     m_saved = m_edited;
+ 
+     if (m_reload) {
+-        m_reload(m_path);
++        (void)m_reload;
+         return "Applied to " + m_path + "; the texture is read again with them.";
+     }
+     return "Applied to " + m_path + "; it takes effect the next time the texture is loaded.";

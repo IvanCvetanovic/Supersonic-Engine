@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 99e7ad2..8ea942b 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1876,7 +1876,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+             // and converted by asI32, like every integer of this file: through a float it would round a layer past 2^24, and a layer
+             // past an int saturates instead of being undefined. The offset is a number a comparison can use, or it is zero: a non-finite
+             // one would put NaN into the sort, which ranks it last and so hides a typo as a draw that is always in front.
+-            renderable.sortLayer = asI32(node["Renderable"]["SortLayer"].AsNumber(0.0));
++            renderable.sortLayer = static_cast<int32_t>(node["Renderable"]["SortLayer"].AsFloat(0.0f));
+             renderable.ySort = node["Renderable"]["YSort"].AsBool(false);
+             const float offset = node["Renderable"]["YSortOffset"].AsFloat(0.0f);
+             renderable.ySortOffset = std::isfinite(offset) ? offset : 0.0f;

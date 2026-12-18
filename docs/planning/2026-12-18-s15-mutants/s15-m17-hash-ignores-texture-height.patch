@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 710ad55..f28b8a1 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -127,7 +127,7 @@ uint64_t NineSliceSystem::ContentHash(const NineSliceComponent& slice, uint32_t
+     mix(&slice.pivot.x, sizeof(float));
+     mix(&slice.pivot.y, sizeof(float));
+     mix(&textureWidth, sizeof(uint32_t));
+-    mix(&textureHeight, sizeof(uint32_t));
++    (void)textureHeight;
+ 
+     // Zero means "never baked", which is what a fresh component's bakedHash holds.
+     return hash == 0 ? 1 : hash;

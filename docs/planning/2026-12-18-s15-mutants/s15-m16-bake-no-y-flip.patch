@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 710ad55..6861773 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -57,7 +57,7 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
+     const float originX = pivotX * size.x;
+     const float originY = (1.0f - pivotY) * size.y;
+     const auto toMeshX = [originX](float x) { return x - originX; };
+-    const auto toMeshY = [originY](float y) { return originY - y; };
++    const auto toMeshY = [originY](float y) { return y - originY; };
+ 
+     const bool sizeKnown = textureWidth > 0 && textureHeight > 0;
+     const bool borderAsked = sizeKnown && slice.border.any();

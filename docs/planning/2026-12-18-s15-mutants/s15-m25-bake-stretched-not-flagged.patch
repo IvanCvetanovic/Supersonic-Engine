@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 710ad55..24f04a8 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -91,7 +91,6 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
+             out.computeTangents();
+             return true;
+         }
+-        result.stretched = true;
+     }
+ 
+     // One quad over the whole box showing the whole picture: no border was asked for, the texture's size is not known yet, or the border

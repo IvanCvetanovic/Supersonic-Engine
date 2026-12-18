@@ -1,0 +1,14 @@
+diff --git a/src/renderer/MaterialSetLedger.hpp b/src/renderer/MaterialSetLedger.hpp
+index 21f6e3d..2553a2e 100644
+--- a/src/renderer/MaterialSetLedger.hpp
++++ b/src/renderer/MaterialSetLedger.hpp
+@@ -77,7 +77,8 @@ struct Key {
+     std::array<uint32_t, N> ids{};
+     bool clampToEdge{false};
+ 
+-    auto operator<=>(const Key&) const = default;
++    auto operator<=>(const Key& other) const { return ids <=> other.ids; }
++    bool operator==(const Key& other) const { return ids == other.ids; }
+ };
+ 
+ // The ids a key names, whichever of the two shapes it has: TakeNaming searches

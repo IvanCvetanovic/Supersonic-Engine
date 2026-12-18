@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index d817413..998cee1 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1059,7 +1059,7 @@ bool RenderSystem::SortOpaqueDraws(std::vector<OpaqueDraw>& draws) {
+     // comparison below must see it.
+     bool anyOpinion = false;
+     for (const OpaqueDraw& draw : draws) {
+-        if (draw.sortLayer != 0 || draw.sortKey != 0 || draw.yRank != kNoYRank) {
++        if (draw.sortLayer != 0 || draw.sortKey != 0) {
+             anyOpinion = true;
+             break;
+         }

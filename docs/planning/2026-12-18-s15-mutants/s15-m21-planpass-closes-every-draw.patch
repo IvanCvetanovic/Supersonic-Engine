@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index d817413..147d579 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1145,7 +1145,7 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
+         // gap in it to check for. A version of this asked anyway; a mutation
+         // that deleted the question changed no answer, which is how a
+         // condition that cannot be false announces itself.
+-        const bool joins = open != nullptr && !pendingMeshBind && !pendingMaterialBind &&
++        const bool joins = false && open != nullptr && !pendingMeshBind && !pendingMaterialBind &&
+                            open->meshKey == draw.meshKey &&
+                            open->firstIndex == draw.firstIndex &&
+                            open->indexCount == draw.indexCount &&

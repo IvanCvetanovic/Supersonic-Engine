@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index 4ff323e..395cd3e 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -136,7 +136,6 @@ public:
+ 
+         glm::vec2 Frame(entt::entity who, const glm::vec2& currentSize, const glm::vec3& scaleBefore, const glm::vec3& scaleAfter);
+         void End() {
+-            active = false;
+             entity = entt::null;
+         }
+     };

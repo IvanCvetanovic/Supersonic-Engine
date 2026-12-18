@@ -1,0 +1,13 @@
+diff --git a/src/renderer/MaterialSetLedger.hpp b/src/renderer/MaterialSetLedger.hpp
+index 21f6e3d..099d552 100644
+--- a/src/renderer/MaterialSetLedger.hpp
++++ b/src/renderer/MaterialSetLedger.hpp
+@@ -107,7 +107,7 @@ class Ledger {
+ public:
+     explicit Ledger(uint32_t capacity) : m_capacity(capacity) {}
+ 
+-    bool HasRoom() const { return m_live < m_capacity; }
++    bool HasRoom() const { return true; }
+ 
+     void Taken() { ++m_live; }
+ 

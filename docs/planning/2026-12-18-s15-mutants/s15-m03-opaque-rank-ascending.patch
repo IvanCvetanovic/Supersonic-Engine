@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index d817413..b43b164 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1074,7 +1074,7 @@ bool RenderSystem::SortOpaqueDraws(std::vector<OpaqueDraw>& draws) {
+                      [](const OpaqueDraw& left, const OpaqueDraw& right) {
+                          if (left.sortLayer != right.sortLayer) return left.sortLayer < right.sortLayer;
+                          if (left.sortKey != right.sortKey) return left.sortKey < right.sortKey;
+-                         return DescendingNaNLast(left.yRank, right.yRank);
++                         return DescendingNaNLast(right.yRank, left.yRank);
+                      });
+     return true;
+ }

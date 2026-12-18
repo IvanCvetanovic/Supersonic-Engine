@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 4b9aa03..f3e872c 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1080,7 +1080,7 @@ bool RenderSystem::SortOpaqueDraws(std::vector<OpaqueDraw>& draws) {
+                          if (left.sortKey != right.sortKey) return left.sortKey < right.sortKey;
+                          return DescendingNaNLast(left.yRank, right.yRank);
+                      });
+-    return true;
++    return false;
+ }
+ 
+ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws,

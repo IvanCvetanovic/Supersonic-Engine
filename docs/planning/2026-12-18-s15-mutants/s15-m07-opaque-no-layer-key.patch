@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index d817413..8a7782d 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1072,7 +1072,6 @@ bool RenderSystem::SortOpaqueDraws(std::vector<OpaqueDraw>& draws) {
+     // layer here is no more than the first key. The inspector says so.
+     std::stable_sort(draws.begin(), draws.end(),
+                      [](const OpaqueDraw& left, const OpaqueDraw& right) {
+-                         if (left.sortLayer != right.sortLayer) return left.sortLayer < right.sortLayer;
+                          if (left.sortKey != right.sortKey) return left.sortKey < right.sortKey;
+                          return DescendingNaNLast(left.yRank, right.yRank);
+                      });

@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 5b75c6b..6b05344 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -100,7 +100,6 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
+             glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 1.0f));
+     result.patches = 1;
+     out.computeBounds();
+-    out.computeTangents();
+     return true;
+ }
+ 

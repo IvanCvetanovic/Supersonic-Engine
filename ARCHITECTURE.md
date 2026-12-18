@@ -1249,6 +1249,61 @@ imported - the branch they used to fall into joined them onto the model's
 directory, producing a "texture path" several kilobytes long that could only
 ever fail to open.
 
+### 5b. 2D draw order, texture import settings and the world nine-slice (S15)
+
+Four small things that make a 2D scene authorable without a script writing `sortKey` every frame and without a text editor on a `.meta`.
+
+**Draw order: a sorting layer, then the old keys, then a y rank.** `RenderableComponent` has `sortLayer` (an `int32_t`, default 0), `ySort` (default off) and `ySortOffset` (world units, default 0). The two lists
+the gather builds carry them as the LAST fields of `OpaqueDraw` and `TransparentDraw`, `sortLayer` and `yRank`, so the positional `{...}` of the gather and of a test that predates them still means what it meant.
+`RenderSystem::YRankFor(ySort, worldY, offset)` is `ySort ? worldY + offset : kNoYRank`, with `kNoYRank` `+infinity`; the gather calls it with `world.matrix[3].y`, the entity's WORLD origin, so a parented
+sprite ranks by where it is and no system writes a key. The orders, in the order they are compared:
+
+| Pass | Key 1 | Key 2 | Key 3 | Key 4 | Key 5 |
+|---|---|---|---|---|---|
+| Blended (`SortTransparentDraws`, a total order) | `sortLayer` ascending | `viewDepth` descending, NaN last | `sortKey` ascending | `yRank` descending, NaN last | gather order |
+| Opaque (`SortOpaqueDraws`, stable) | `sortLayer` ascending | `sortKey` ascending | `yRank` descending, NaN last | gather order (stability) | none |
+
+"Descending" puts the highest rank first, so a draw LOWER in the world (a smaller y) is drawn LATER, which is to say on top: a character walking down the screen passes in front of the tree it was behind. A draw that
+did not ask for a y-sort has rank `+infinity` and so is the farthest of those that tie on everything before it. **A layer overrules depth in the blended pass** (Unity's and Godot's rule): a blended draw writes no depth,
+so its order is the picture, and a HUD strip or a foreground fringe sits over a sprite that is nearer the camera. **The limit in the opaque pass**, which the inspector's tooltip also says: an opaque draw writes depth,
+so for two opaque surfaces that overlap the depth buffer decides what is in front, and a layer or a rank only reorders the draw calls (overdraw, and which of two coplanar surfaces wins a tie); an opaque cut-out in front
+still hides a blended sprite whatever its layer. The opaque sort's early-out (the list is left untouched, so a scene that sets no key is recorded in gather order, never in whatever `std::sort` felt like) now needs
+every draw to have layer 0, key 0 and rank `kNoYRank`; a NaN rank counts as an opinion. With every layer 0 and no y-sort both comparators reduce to what they were, which `test_draworder` holds with the longhand
+reference orders and the fixtures diff holds in pictures. Not built: Unity's sorting group (a part of an actor, a hat or a held item, ranks as its own sprite: give it the actor's `sortKey` and a `ySortOffset` that puts
+its rank at the actor's), a named layer table, and billboards (step 6 of the card).
+
+**A sprite sheet is one batch; separate pictures are not** (`test_renderplan`, device free). A sprite is a quad mesh whose picture is the material's uv window, so the cell a sprite shows is not part of what a
+batch closes on (mesh, index range, material set), and the picture it is cut from is. `PlanPass` over draws whose material key is what `TextureRegistry::AcquireMaterialSet` would hand back (the `MaterialSets`
+pieces and a twelve-line model of its cache in the test): a sheet of 64 cells is **1 draw call, 1 mesh bind, 1 material bind, 64 instances and 1 descriptor set**; 64 separate PNGs are **64 calls, 1 mesh bind, 64
+material binds and 64 sets**; two sheets drawn alternately close a batch on every draw (64 calls) and grouped are 2; any permutation of one sheet's sprites is 1 call; the `clampToEdge` flag is a set of its own
+(`a`, `a` clamped, `a` is 3 calls); and with the pool at its cap of 1,024 sets the 1,064 pictures of a scene get 1,023 sets of their own plus 41 on the fallback white set, 1,024 calls for 1,064 sprites, 41
+refusals. What this does not say: what the descriptor sets cost on a device (a laptop's number), and nothing is changed by it: no atlas asset or packer is built, and these numbers are what a later item decides
+that on. **What a layer costs a batch:** a layer groups by itself, and two sheets alternating across layers pay the interleaved number, so author a sheet's sprites in as few layers as the picture allows.
+
+**Import settings are written, not only read.** `AssetDatabase::SetTextureSettings(path, settings)` rewrites the four keys (`Filter`, `Wrap`, `Mipmaps`, `FixAlphaBorder`) in the `.meta` beside a texture
+through the same private `ReadMeta`/`WriteMeta` pair `Import` uses, so the `Guid` and the `Hash` are kept and the file is replaced atomically (`AtomicFile`: a temporary beside it, then a rename). It never mints
+a `.meta` (that is `Import`'s, because `Import` adopts a renamed texture's orphan by content), refuses a path that is not a texture or a file that is not there, and writes nothing, not even a file time, when the
+settings are already the ones asked. `ReadTextureSettings` says whether there was an identity to edit; `PixelArtPreset()` is nearest, clamp, one mip level, no border fix. The editor's `TextureImportPanel`
+(Window menu, or a click on a texture tile in the Content Browser, which reports the click and the editor opens the panel, as it does for an input map) edits a working copy, and Apply writes it and hands the
+path to the app's asset-reload function (the watcher's callback, which `SupersonicApp` now gives the editor), because the `.meta` is not watched and the texture's own bytes did not change: the texture registry
+forgets the path and the next draw reads it, and its `.meta`, again. `UploadRGBA`'s signature, the registry's cache key and the defaults of a texture with no `.meta` are untouched.
+`TextureRegistry::PixelSize(id, width, height)` answers the size a texture was uploaded or replaced at (false for an id out of range or a texture the registry has forgotten).
+
+**The world nine-slice** follows `TilemapSystem`'s shape: `NineSliceComponent` (`size` in world units, `border` as four numbers in texture pixels, `pixelsPerUnit` default 16, `pivot`) is authored data; a pure
+`NineSliceSystem::Bake` turns it and the texture's pixel size into ONE mesh of up to nine quads; a content hash (over every input of the bake) decides whether the mesh is rebuilt; a key by entity index
+(`nineslice:<index>`) names the mesh in the registry, so a resize REPLACES the mesh behind one id; and `Sync` is a template over the thing that owns the buffers, so `test_sprite` hands it a fake mesh registry
+and a fake texture registry (neither can be built without a device). The picture is the entity's `MaterialComponent` albedo; the entity needs a `RenderableComponent` and no `MeshComponent`.
+`RenderSystem::SyncResources` calls `NineSliceSystem::Sync` after its resolve loop, which leaves a nine-slice entity's mesh alone (it would otherwise hand it the built-in cube), because `Sync` reads the albedo id
+that loop resolves; run before it, a slice's first frame would bake against the white texture's 1x1. The patches come from `UICanvas::SliceNine` (the HUD's own, in y-down space, so the two nine-slices cut
+the same way) flipped into the mesh's y-up space about the pivot; a patch that shares an edge with its neighbour shares it exactly (the seams are computed once per line, not per patch). A box too small for
+its own corners, or a border wider than the texture, is ONE stretched quad with `stretched` set (the inspector warns), a texture whose size is not known yet or an all-zero border is a plain quad, and a size that
+is not finite and positive draws nothing; no NaN or infinity reaches a vertex. **Size is the box and scale is not**: the entity's scale multiplies the whole mesh, corners included, so the scale gizmo
+(`InspectorPanel::RenderGizmo`) writes `size` for an entity that has the component (`NineSliceSystem::SizeAfterScale`: per axis the ratio of the absolute lengths of the world axes before and after, a zero or
+non-finite scale keeping the size) and puts the local scale back exactly. ImGuizmo reports a scale cumulative since the mouse went down, so the ratio is applied to the size the box had when the drag began
+(`NineSliceSystem::ScaleDrag`, one per inspector, ended on every frame the tool is not in use) and not to the size of the last frame, which compounds; the drag is one undo step, since the history commits a
+snapshot once the drag settles. A `Replace` bumps the mesh registry's generation, which makes every entity re-resolve next frame and the shadow cache rebuild: paid only
+on the frames a slice changes, which is every frame for one a tween resizes (not measured). None of it is in the state hash or a recording.
+
 ### 6. Scripting & hot reload
 
 Scripts are looked up by name in `ScriptRegistry`. Built-ins and plugin scripts

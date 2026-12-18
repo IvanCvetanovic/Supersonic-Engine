@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 710ad55..35aff4f 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -142,7 +142,7 @@ glm::vec2 NineSliceSystem::SizeAfterScale(const glm::vec2& size, const glm::vec3
+     // nothing to divide by; after: the box would collapse for good, and a scale dragged through zero is not a request for that) or not finite.
+     const auto axis = [](float length, float before, float after) {
+         if (!std::isfinite(before) || !std::isfinite(after) || before == 0.0f || after == 0.0f) return length;
+-        return length * (std::fabs(after) / std::fabs(before));
++        return length * (after / before);
+     };
+     return glm::vec2(axis(size.x, scaleBefore.x, scaleAfter.x), axis(size.y, scaleBefore.y, scaleAfter.y));
+ }

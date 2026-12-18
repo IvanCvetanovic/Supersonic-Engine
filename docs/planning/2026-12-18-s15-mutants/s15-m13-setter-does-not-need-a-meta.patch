@@ -1,0 +1,13 @@
+diff --git a/src/core/AssetDatabase.cpp b/src/core/AssetDatabase.cpp
+index 2ea2071..6318ced 100644
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -228,7 +228,7 @@ bool AssetDatabase::SetTextureSettings(const std::string& assetPath, const Textu
+     // setter that made one would give a file about to be adopted as somebody's rename a second identity.
+     const std::string metaPath = MetaPathFor(assetPath);
+     Entry entry;
+-    if (!ReadMeta(metaPath, entry)) return false;
++    ReadMeta(metaPath, entry);
+ 
+     // Already what was asked: nothing is written, so the file's time and its bytes stay, and a click on Apply with nothing changed is
+     // not a change to commit.

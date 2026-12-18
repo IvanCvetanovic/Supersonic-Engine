@@ -1,0 +1,15 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index d817413..9edd880 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -191,8 +191,8 @@ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
+                   // farthest of its group, and a NaN is last (FloatOrdering.hpp, for the
+                   // reason the depth above has it). After the key, so an authored key
+                   // keeps its meaning and y orders only the draws that share one.
+-                  if (DescendingNaNLast(lhs.yRank, rhs.yRank)) return true;
+-                  if (DescendingNaNLast(rhs.yRank, lhs.yRank)) return false;
++                  if (lhs.yRank > rhs.yRank || (std::isnan(lhs.yRank) && !std::isnan(rhs.yRank))) return true;
++                  if (rhs.yRank > lhs.yRank || (std::isnan(rhs.yRank) && !std::isnan(lhs.yRank))) return false;
+ 
+                   // Gather order, which makes this a TOTAL order. Without it
+                   // two draws agreeing on both keys are left to std::sort, and

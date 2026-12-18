@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 5b75c6b..1aeb5d5 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -149,7 +149,7 @@ glm::vec2 NineSliceSystem::SizeAfterScale(const glm::vec2& size, const glm::vec3
+ 
+ glm::vec2 NineSliceSystem::ScaleDrag::Frame(entt::entity who, const glm::vec2& currentSize, const glm::vec3& scaleBefore, const glm::vec3& scaleAfter) {
+     // A drag begins at the first frame, and again when the tool is on another entity than the drag began on (a selection that changed under it).
+-    if (!active || entity != who) {
++    if (true) {
+         active = true;
+         entity = who;
+         startSize = currentSize;
