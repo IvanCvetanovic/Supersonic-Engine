@@ -1393,6 +1393,42 @@ static void testACopiedComponentIsBakedForItsOwnEntityAndNeverSharesTheMeshItWas
     CHECK_MSG(meshes.calls.size() == 3, "and a settled pair is left alone");
 }
 
+static void testALostSliceHandsTheRenderableBackToTheResourceLoopWithoutADevice() {
+    // The device suite runs the real resolve loop over this (RenderSystem::SyncResources); this is the half that needs no device: what the listener leaves on the
+    // renderable when the component goes, however it goes.
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;
+    textures.sizes[5] = {32, 32};
+    const entt::entity removed = makeSlice(registry, frame(4.0f, 2.0f));
+    const entt::entity destroyed = makeSlice(registry, frame(4.0f, 2.0f));
+    const entt::entity kept = makeSlice(registry, frame(4.0f, 2.0f));
+    NineSliceSystem::Sync(registry, meshes, textures);
+    for (const entt::entity e : {removed, destroyed, kept}) {
+        registry.get<RenderableComponent>(e).resourceSignature = 77;
+        CHECK_MSG(registry.get<RenderableComponent>(e).meshID != RenderableComponent{}.meshID, "each is baked and holds a mesh of its own");
+    }
+
+    registry.remove<NineSliceComponent>(removed);
+    const auto& gone = registry.get<RenderableComponent>(removed);
+    CHECK_MSG(gone.meshID == NineSliceComponent::kNoMesh && gone.resourceSignature == 0,
+              "a removed component leaves the renderable with no mesh and nothing resolved, so the resource loop resolves it again");
+    CHECK_MSG(registry.get<RenderableComponent>(kept).resourceSignature == 77 && registry.get<RenderableComponent>(kept).meshID != NineSliceComponent::kNoMesh,
+              "and nothing of it reaches an entity that kept its slice");
+
+    registry.destroy(destroyed);
+    registry.clear();
+    CHECK_MSG(registry.storage<NineSliceComponent>().empty(), "destroying an entity and clearing the registry with slices in them are survived");
+
+    // A cleared registry still answers a removal: the listener lives on the registry, not on what was in it.
+    const entt::entity again = makeSlice(registry, frame(4.0f, 2.0f));
+    NineSliceSystem::Sync(registry, meshes, textures);
+    NineSliceSystem::Sync(registry, meshes, textures);
+    registry.get<RenderableComponent>(again).resourceSignature = 9;
+    registry.remove<NineSliceComponent>(again);
+    CHECK_MSG(registry.get<RenderableComponent>(again).resourceSignature == 0, "a cleared registry still answers a removal");
+}
+
 static void runTests() {
     testTheFirstCellIsTheTopLeftCornerScaledToTheGrid();
     testCellsRunAcrossBeforeTheyRunDown();
@@ -1455,6 +1491,7 @@ static void runTests() {
     testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot();
     testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked();
     testACopiedComponentIsBakedForItsOwnEntityAndNeverSharesTheMeshItWasCopiedFrom();
+    testALostSliceHandsTheRenderableBackToTheResourceLoopWithoutADevice();
 }
 
-TEST_MAIN("test_sprite", 246)
+TEST_MAIN("test_sprite", 253)

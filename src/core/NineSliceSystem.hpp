@@ -149,6 +149,12 @@ public:
         }
     };
 
+    // Connects, once per registry, the listener that hands a renderable back to the resource loop when its nine-slice component goes (removed in the Inspector, or by
+    // code). Without it the renderable keeps the mesh of the box that was there: the resource signature does not see a nine-slice, so nothing would re-resolve the entity
+    // until some other upload moved the mesh generation. The listener drops the entity's mesh id and its resolved signature, so the next resolve gives it what it would
+    // draw had it never had the component (its MeshComponent's mesh, or the built-in cube). `Sync` calls it, so a registry that has a slice has the listener.
+    static void WatchRemovals(entt::registry& registry);
+
     // Brings every nine-slice's mesh up to date. `Meshes` has Find(key) -> id or
     // kNoMesh, Upload(key, data) -> id and Replace(id, data); `Textures` has
     // PixelSize(id, width, height) -> bool.
@@ -166,6 +172,8 @@ public:
     // an id).
     template <class Meshes, class Textures>
     static void Sync(entt::registry& registry, Meshes& meshes, const Textures& textures) {
+        WatchRemovals(registry);
+
         // A switched-off slice is not drawn (the draw gather skips it), so it is not baked or uploaded either; the first frame it is drawn pays for it.
         const bool anyInactive = Activation::Any(registry);
 

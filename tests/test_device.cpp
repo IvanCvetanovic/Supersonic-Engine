@@ -272,6 +272,70 @@ static void testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(Devi
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
+static void testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(DeviceFixture& f) {
+    // The Inspector's "Remove Component" (and any code that removes the component) left the renderable holding the nine-slice's last mesh: the resource signature does
+    // not see a nine-slice, so nothing re-resolved the entity until some other upload moved the mesh generation, and the panel kept drawing on an entity that no longer
+    // had one. The entity goes back to what it would draw if it had never had the component: the built-in cube for a renderable with no MeshComponent, and the mesh its
+    // MeshComponent names for one with.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        const std::vector<uint8_t> pixels(16 * 16 * 4, 255);
+        textures.UploadRGBA("srgb:device-test:nine-gone", pixels.data(), 16, 16, false);
+
+        entt::registry registry;
+        const auto makeSlice = [&](const char* primitive) {
+            const entt::entity entity = registry.create();
+            registry.emplace<RenderableComponent>(entity);
+            registry.emplace<MaterialComponent>(entity).albedoTexturePath = "device-test:nine-gone";
+            auto& slice = registry.emplace<NineSliceComponent>(entity);
+            slice.size = glm::vec2(4.0f, 2.0f);
+            slice.border = NineSliceComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+            if (primitive != nullptr) registry.emplace<MeshComponent>(entity).primitiveType = primitive;
+            return entity;
+        };
+        const entt::entity bare = makeSlice(nullptr);
+        const entt::entity withMesh = makeSlice("Sphere");
+
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const uint32_t bareSliceMesh = registry.get<RenderableComponent>(bare).meshID;
+        const uint32_t withSliceMesh = registry.get<RenderableComponent>(withMesh).meshID;
+        CHECK_MSG(bareSliceMesh != MeshRegistry::kInvalidMesh && bareSliceMesh != meshes.GetCubeMesh() && bareSliceMesh == meshes.Find(NineSliceSystem::MeshKey(bare)),
+                  "before the removal the bare entity draws its nine-slice's mesh");
+        CHECK_MSG(withSliceMesh == meshes.Find(NineSliceSystem::MeshKey(withMesh)), "and so does the one with a MeshComponent, which the slice outranks");
+
+        registry.remove<NineSliceComponent>(bare);
+        registry.remove<NineSliceComponent>(withMesh);
+        RenderSystem::SyncResources(registry, meshes, textures);
+
+        const auto& bareRenderable = registry.get<RenderableComponent>(bare);
+        CHECK_MSG(bareRenderable.meshID == meshes.GetCubeMesh(), "a renderable with no MeshComponent that lost its nine-slice draws the built-in cube, as it would have without one");
+        const GpuMesh* cube = meshes.Get(meshes.GetCubeMesh());
+        CHECK_MSG(cube != nullptr && bareRenderable.localBoundsMin == cube->boundsMin && bareRenderable.localBoundsMax == cube->boundsMax,
+                  "with the cube's bounds, not the panel's");
+
+        const uint32_t sphere = meshes.Acquire("Sphere", "");
+        CHECK_MSG(registry.get<RenderableComponent>(withMesh).meshID == sphere, "and one with a MeshComponent draws the mesh it names, which the slice had been outranking");
+
+        // Nothing else moved: a settled frame is as cheap as it was.
+        const uint32_t before = bareRenderable.meshID;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(registry.get<RenderableComponent>(bare).meshID == before, "a second frame leaves the entity where it is");
+
+        // A slice that is destroyed WITH its entity, or a registry cleared with slices in it, is not a removal anybody needs to answer: nothing throws and nothing dangles.
+        registry.emplace<NineSliceComponent>(bare).size = glm::vec2(2.0f, 2.0f);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        registry.destroy(bare);
+        registry.clear();
+        CHECK_MSG(registry.storage<NineSliceComponent>().empty(), "an entity destroyed with its slice, and a cleared registry, are survived");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 static void testARefusedUploadDoesNotStealTheFallbackImage(DeviceFixture& f) {
     // An image larger than the device can make is refused, and UploadRGBA answers a
     // refusal with the CHECKERBOARD's id. ReplaceRGBA took that answer for its
@@ -725,6 +789,7 @@ int main() {
     testAReplacedTextureLeavesTheTableTheSizeItWas(*fixture);
     testAPixelSizeIsTheSizeATextureWasUploadedAt(*fixture);
     testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(*fixture);
+    testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
@@ -742,5 +807,5 @@ int main() {
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
 
-    return ::test::summary("test_device", 111);
+    return ::test::summary("test_device", 118);
 }

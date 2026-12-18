@@ -52,7 +52,27 @@ bool meshIsFinite(const MeshData& mesh) {
     return true;
 }
 
+// In the registry's context once the listener is connected, so that connecting it is one lookup a frame and a registry is never connected twice.
+struct RemovalWatch {};
+
+// EnTT calls this BEFORE the component goes, for a remove, a destroy of the entity and a clear of the registry alike. In the last two the renderable may already be
+// gone or is about to be: try_get answers either way, and what is written to one that is about to go is never read.
+void onSliceDestroyed(entt::registry& registry, entt::entity entity) {
+    if (auto* renderable = registry.try_get<RenderableComponent>(entity)) {
+        renderable->meshID = MeshRegistry::kInvalidMesh;
+        // Zero is what "never resolved" means, so the next SyncResources resolves the entity again: a MeshComponent's mesh, a game's own geometry, or (for a renderable
+        // that holds the invalid id and has none of those) the built-in cube.
+        renderable->resourceSignature = 0;
+    }
+}
+
 } // namespace
+
+void NineSliceSystem::WatchRemovals(entt::registry& registry) {
+    if (registry.ctx().contains<RemovalWatch>()) return;
+    registry.ctx().emplace<RemovalWatch>();
+    registry.on_destroy<NineSliceComponent>().connect<&onSliceDestroyed>();
+}
 
 bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidth, uint32_t textureHeight,
                            MeshData& out, BakeReport* report) {
