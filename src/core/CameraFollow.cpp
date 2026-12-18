@@ -303,6 +303,11 @@ void step(entt::registry& registry, entt::entity entity, CameraFollowComponent& 
             follow.lookAheadValue = glm::vec2(0.0f);
             follow.initialised = true;
             clampToBounds(follow.position);
+            // A JUMP IS NOT DRAWN AS A SLIDE. The frames until the next tick are drawn between the interpolated camera's last two poses, and the older of them is where the
+            // camera was before this jump: left as it is, a cut streaks across the whole distance in the frames after it (at 144 Hz over 60 ticks, two or three of them). Clearing
+            // `captured` makes this tick's EndTick take the new pose as both ends (the first tick of any interpolated entity does the same), so the picture is on the goal at once.
+            // Interpolation state is neither hashed nor saved, so nothing a replay reads moves.
+            if (auto* interpolated = registry.try_get<InterpolatedCameraComponent>(entity)) interpolated->captured = false;
         } else {
             const glm::vec2 targetVelocity = follow.hasLastTarget ? (targetXY - follow.lastTarget) / dt : glm::vec2(0.0f);
             const glm::vec2 lookGoal = CameraFollow::LookAheadGoal(follow.lookAheadSource, targetVelocity, facing,

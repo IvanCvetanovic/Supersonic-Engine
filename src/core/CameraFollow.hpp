@@ -186,8 +186,9 @@ public:
     // CameraComponent::aspect, which the UI rewrites after the ticks.
     static void Update(entt::registry& registry, float dt);
 
-    // The camera's next tick puts it on its goal exactly (position, velocity and look-ahead cleared, the zoom on its target).
-    // False for an entity that is not a rig camera.
+    // The camera's next tick puts it on its goal exactly (position, velocity and look-ahead cleared, the zoom on its target), and
+    // the picture with it: that tick drops the interpolated camera's older pose, so the frames after the jump are drawn on the new
+    // spot and not as a slide across it. False for an entity that is not a rig camera.
     static bool Cut(entt::registry& registry, entt::entity camera);
 
     // More trauma, held to 1. False for an entity that is not a rig camera.

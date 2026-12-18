@@ -16,6 +16,7 @@
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
+#include "core/InterpolationSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
@@ -995,6 +996,66 @@ static void testALostTargetIsForgottenAndAReacquiredOneIsACut() {
     CHECK(rig.follow().initialised && rig.follow().hasLastTarget);
 }
 
+// A CUT IS NOT A SLIDE (the review of S16). The rig puts the camera on its goal in one tick, but the picture between two ticks is drawn from the InterpolatedCameraComponent's
+// last two poses (InterpolationSystem::Apply), and a camera that had run ticks kept its `previous` at the OLD place: the frames until the next tick lerped across the whole
+// jump (handoff V3, "the camera is on the runner in one frame, with no sweep", was not so). These cases run the driver's own order for a tick (BeginTick, the rig, EndTick) and
+// then draw at several alphas, as the frame does.
+namespace {
+
+void interpolatedTick(Rig& rig) {
+    InterpolationSystem::BeginTick(rig.registry);
+    CameraFollowSystem::Update(rig.registry, kDt);
+    InterpolationSystem::EndTick(rig.registry);
+}
+
+// What the frame draws at `alpha`, and the simulation's pose put back after it (the next BeginTick does the same).
+glm::vec3 drawnPositionAt(Rig& rig, float alpha) {
+    InterpolationSystem::Apply(rig.registry, alpha);
+    return rig.view().position;
+}
+
+} // namespace
+
+static void testACutIsDrawnOnTheNewSpotAtEveryAlpha() {
+    Rig rig(glm::vec3(0.0f), Model::Damped);
+    rig.follow().zoomTarget = 0.0f;
+    interpolatedTick(rig);
+    interpolatedTick(rig);
+    interpolatedTick(rig);
+    CHECK_MSG(rig.registry.all_of<InterpolatedCameraComponent>(rig.camera) && rig.registry.get<InterpolatedCameraComponent>(rig.camera).captured, "the premise: a camera that has run ticks is drawn between its last two poses");
+    CHECK(drawnPositionAt(rig, 0.5f).x == 0.0f);
+
+    rig.moveTarget(glm::vec3(50.0f, 0.0f, 0.0f));
+    rig.follow().zoomTarget = 20.0f;
+    CHECK(CameraFollowSystem::Cut(rig.registry, rig.camera));
+    interpolatedTick(rig);
+    for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f, 0.99f}) {
+        const glm::vec3 drawn = drawnPositionAt(rig, alpha);
+        CHECK_MSG(drawn.x == 50.0f && drawn.y == 0.0f, "a cut is drawn on the new spot at alpha " + std::to_string(alpha) + ": " + std::to_string(drawn.x));
+        CHECK_MSG(rig.view().orthoHeight == 20.0f, "and at the new zoom: " + std::to_string(rig.view().orthoHeight));
+    }
+    // The tick after it moves on from there: a smooth follow again, drawn between the cut's pose and the next one.
+    rig.moveTarget(glm::vec3(51.0f, 0.0f, 0.0f));
+    interpolatedTick(rig);
+    const float middle = drawnPositionAt(rig, 0.5f).x;
+    CHECK_MSG(middle >= 50.0f && middle <= 51.0f, "after the cut the camera is drawn smoothly again: " + std::to_string(middle));
+}
+
+static void testAReacquiredTargetIsDrawnOnItsGoalAtEveryAlpha() {
+    Rig rig(glm::vec3(0.0f), Model::Damped);
+    interpolatedTick(rig);
+    interpolatedTick(rig);
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, entt::null));
+    interpolatedTick(rig);   // the camera is left where it was and the rig forgets it ever saw a target
+    rig.moveTarget(glm::vec3(-20.0f, 4.0f, 0.0f));
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, rig.target));
+    interpolatedTick(rig);   // a first tick again: the camera is put ON the target
+    for (const float alpha : {0.0f, 0.5f, 0.99f}) {
+        const glm::vec3 drawn = drawnPositionAt(rig, alpha);
+        CHECK_MSG(drawn.x == -20.0f && drawn.y == 4.0f, "a camera put on a target it had not seen is drawn there at alpha " + std::to_string(alpha) + ": " + std::to_string(drawn.x));
+    }
+}
+
 static void testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly() {
     // Three units a second for 0.2 s is 0.6, well inside the cap of 2; a target whose last place was never kept would be seen to travel the whole way from the origin.
     Rig rig(glm::vec3(5.0f, 3.0f, 0.0f), Model::Instant);
@@ -1702,6 +1763,8 @@ static void runTests() {
     testAStepThatCannotBeTakenDecidesNothing();
     testASwitchedOffCameraIsNotMoved();
     testALostTargetIsForgottenAndAReacquiredOneIsACut();
+    testACutIsDrawnOnTheNewSpotAtEveryAlpha();
+    testAReacquiredTargetIsDrawnOnItsGoalAtEveryAlpha();
     testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly();
     testTheZoomStartsFromRestAndKeepsItsLimitsWhateverTheSpringDoes();
     testBoundsThatAreOffClampNothingAndAWallStopsTheVelocityOnEachAxis();
@@ -1724,4 +1787,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 550)
+TEST_MAIN("test_camera2d", 569)
