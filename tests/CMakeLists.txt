@@ -53,6 +53,10 @@ add_engine_test(test_draworder)
 add_engine_test(test_nav)
 add_engine_test(test_renderplan)
 add_engine_test(test_sprite)
+# Tween and easing (S18): the 31 curves held to a Python transcription bit for bit (tools/easing_ref.py), the tween step, its targets and refusals, and its place in the state hash.
+# WORKING_DIRECTORY: it reads src/core/Easing.cpp to prove the curves call nothing from the C runtime but sqrt and fmod.
+add_engine_test(test_tween)
+set_tests_properties(test_tween PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_tilemap)
 # Tile collision, one-way platforms and moving platforms (S35): the shape table and the seam rule, a body on, across and against a grid of cells held to the
 # same colliders made of boxes, hulls and slopes, the queries and the shape cast over the cells, one-way contacts, and a platform that carries what stands on it.

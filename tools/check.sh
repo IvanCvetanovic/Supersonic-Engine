@@ -398,9 +398,15 @@ EXTERNAL
             fail_msg tests/test_random.cpp "a golden block differs from tools/random_ref.py, or a file lost one (regenerate with: python3 tools/random_ref.py --write tests/test_random.cpp tests/test_particles.cpp)"
             fail=1
         fi
+        # The easing curves' table is the same arrangement (S18): tools/easing_ref.py transcribes src/core/Easing.cpp and the three DetMath functions
+        # it calls in Python, and the table in tests/test_tween.cpp is what it prints, never what the C++ printed.
+        if ! "$py" -I tools/easing_ref.py --check tests/test_tween.cpp; then
+            fail_msg tests/test_tween.cpp "a golden block differs from tools/easing_ref.py, or the file lost one (regenerate with: python3 tools/easing_ref.py --write tests/test_tween.cpp)"
+            fail=1
+        fi
         golden_checked=1
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py or tools/easing_ref.py."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place

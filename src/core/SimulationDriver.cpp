@@ -18,6 +18,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteAnimationSystem.hpp"
+#include "core/TweenSystem.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TransformSystem.hpp"
@@ -211,9 +212,14 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // its own FixedUpdate reads this tick's rather than the last
         // one's - the same ordering argument that puts the layers after
         // physics.
+        //
+        // The tweens (S18) step in the same block, after the flipbooks: they run exactly when the flipbooks do (never
+        // under a world hold) and before the layers and scripts, so a tween started on tick k writes its value on
+        // k + 1 and the layer of k + 1 reads that tick's value, the flipbooks' own rule.
         if (tickPlan.runSprites) {
             SUPERSONIC_PROFILE(Sprites);
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
+            TweenSystem::Update(m_p.registry, gameTick);
         }
 
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());
