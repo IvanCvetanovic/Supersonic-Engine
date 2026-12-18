@@ -1,17 +1,17 @@
 # X6 mutants and statement sweeps
 
-Written for [card X6](../2026-11-27-plan/cards/X6.md), 18 December 2026, by the cloud session that built it (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`). **62 hand-made mutants** (one defect each, kept as the patch that makes it) and **statement-deletion sweeps** over the code the card added to `ParticleSystem.cpp`, `ScriptEmitterBlock.cpp`, `TransformSystem.cpp`, `RenderSystem.cpp`, `ComponentCodec.cpp` and `EmitterInspector.cpp`. They were run against a scratch worktree of the branch (`git worktree add /tmp/w3-mut-x6`, its own build tree), never against the branch itself, and the worktree was removed afterwards. Nothing in this folder is built by CMake.
+Written for [card X6](../2026-11-27-plan/cards/X6.md), 18 December 2026, by the cloud session that built it (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`). **78 hand-made mutants** (one defect each, kept as the patch that makes it: 62 from the build, 16 from the review pass, section "The review pass" below) and **statement-deletion sweeps** over the code the card added to `ParticleSystem.cpp`, `ScriptEmitterBlock.cpp`, `TransformSystem.cpp`, `RenderSystem.cpp`, `ComponentCodec.cpp` and `EmitterInspector.cpp`. They were run against a scratch worktree of the branch (`git worktree add /tmp/w3-mut-x6`, its own build tree), never against the branch itself, and the worktree was removed afterwards. Nothing in this folder is built by CMake.
 
 The point of both is the one `AGENTS.md` makes about the replay checks: a gate that cannot fail is the failure this repository has shipped before. A mutant no suite notices is a missing test, and that is what the first pass found, four times; the sweeps found more. Each is in its own section below with the case that now kills it.
 
 ## How to read it
 
-- `<id>.patch`: the one-defect change, as `git diff` of the scratch tree against the commit it was made at (the first pass at `8aad9a1`, the second at `9e0b67a`). `git apply` it to a checkout of that commit to reproduce.
+- `<id>.patch`: the one-defect change, as `git diff` of the scratch tree against the commit it was made at (the first pass at `8aad9a1`, the second at `9e0b67a`, the review pass at `3c0472b`, which is also the commit the five that had stopped applying were re-made at: `rs02` and `rs03` after `CountRefusedParticles` existed, `sw01`, `sw03` and `sw06` after the review pass moved the prewarm's arithmetic into `PlanPrewarm`). `git apply` it to a checkout of that commit to reproduce. **Every one of the 78 passes `git apply --check` at the tip of the review pass** (`for p in *.patch; do git apply --check $p; done` from the repository root), which the build's own 62 did not: the reviewers found `rs02` and `rs03` already stale.
 - `harness/mutate.py` and the `mutants*.json` specs (`id`, `file`, `old`, `new`, the suites to run first and the ones to run if those pass) are the harness: it applies a mutant (the old text must occur exactly once), builds the suites, runs them, records the first one that failed and reverts. The statement sweep (`harness/sweep.py`) deletes one complete statement at a time from a range of lines (a statement is the lines up to the next `;`, comments and blank lines are skipped), builds, and runs the suites with `timeout -s KILL 90`: **killed** is a suite that failed, **alive** is a build that every suite passed, **nobuild** is a deletion that does not compile (a declaration whose name is used later: not a mutant, and not counted as one). Both scripts have the paths of the box they ran on at the top (`/tmp/w3-mut-x6`, `/home/user/w3-evidence/X6/`); the evidence logs are not in git.
 - The suites a mutant is held to, in order: `test_emitters` and `test_particles` first (the emitter's behaviour), then `test_emitterui`, `test_serialize`, `test_undo`, `test_scriptabi`, `test_scripts` and `GameScripts`, `test_draworder`, `test_speed`, and `test_activation` for the one that asked it.
 - A suite run by `ctest` has a 300-second limit that `--timeout` does not shorten, which is how one sweep sat on a statement (`return draws;` deleted: an endless loop) for five minutes; the sweep runs the binary under `timeout -s KILL` instead.
 
-## The 62 mutants
+## The first 62 mutants
 
 First pass: 48 mutants, **44 caught at once, 4 survived** (`pm26`, `ei01`, `ei04`, `ei05`) and one spec error (`ts01`, whose text occurs twice). Second pass: the 4 survivors, the mutants the sweeps asked for (`sw01` to `sw07`, `tr01` to `tr03`, `ts01`), `rs03` and `rs04` (what `CountRefusedParticles` is for) and `ac01`: **all caught**. The "caught by" column is the first suite that failed.
 
@@ -80,6 +80,33 @@ First pass: 48 mutants, **44 caught at once, 4 survived** (`pm26`, `ei01`, `ei04
 | rs04-refused-not-counted-apart | RenderSystem.cpp | refused particles are not counted in particlesDropped | test_emitters |
 | ac01-switched-off-emitter-runs | ParticleSystem.cpp | a switched-off emitter (`Active` false on it or an ancestor) is still updated | test_activation |
 
+
+## The review pass (a second reading of steps 1 to 5, 18 December 2026)
+
+Two independent reviewers read the card's steps 1 to 5 and reported 12 findings; the ones that were behaviour got a failing case first (see the card's "review and fix pass") and then these mutants, one defect at a time, against the scratch worktree at `3c0472b`. **16 new mutants: 15 caught at once, 1 equivalent.** One of them (`pw04`) SURVIVED when it was first run, at `cb518d1` (the commit before the case that kills it), and the case was written for it: that is the order in which it was run, and `3c0472b` is the commit with the case. The five patches re-made at `3c0472b` (above) were caught as before.
+
+| Mutant | File | What it breaks | Caught by |
+|---|---|---|---|
+| pw01-prewarm-span-uncapped | ParticleSystem.cpp | a lifetime past ten minutes is played whole: steps of 1e27 seconds throw every particle to infinity | test_emitters |
+| pw02-prewarm-work-uncapped | ParticleSystem.cpp | the steps are not cut by the work budget: a million-slot pool is played in 600 steps (three seconds) | test_emitters (its first spelling did not build, an unused variable under `-Werror`; the kept patch is the compiling one) |
+| pw03-prewarm-pool-size-ignored | ParticleSystem.cpp | the budget is divided by one slot whatever the pool | test_emitters (first spelling did not build either) |
+| pw04-prewarm-no-minimum-step | ParticleSystem.cpp | a pool whose slots alone pass the budget is played in no steps | test_emitters, **after** `3c0472b`; at `cb518d1` it SURVIVED (a pool of 2^26 slots is unreachable through the system, whose pool is held to 2^20, and `PlanPrewarm` is public) |
+| pw05-prewarm-budget-doubled | ParticleSystem.hpp | the work budget is 2^26, not 2^25 | test_emitters |
+| pv01-preview-ignores-activation | ParticleSystem.cpp | a switched-off emitter is previewed | test_emitters |
+| pv02-preview-checks-self-only | ParticleSystem.cpp | an emitter under a switched-off parent is previewed (`IsActiveSelf`) | test_emitters |
+| dr01-dropped-spawn-counted | ParticleSystem.cpp | a spawn that finds the pool full is counted as made (the fountain's sequence runs ahead of its particles) | test_emitters (the dropped-spawn case and the pool cases that count spawns) |
+| cn01-count-wraps | ComponentCodec.cpp | a burst's Count of -5 is four billion again | test_serialize |
+| cn02-cycles-wraps | ComponentCodec.cpp | a burst's Cycles of -1 is four billion again | test_serialize |
+| cn03-count-saturates-late | JsonInts.hpp | exactly 2^32 reaches the out-of-range conversion (0 on x86) | test_serialize |
+| cn04-count-never-saturates | JsonInts.hpp | 1e10 is 1410065408 | test_serialize |
+| cn05-count-negative-reaches-cast | JsonInts.hpp | a negative count is converted, not none | test_serialize |
+| cn06-count-boundary-equivalent | JsonInts.hpp | **equivalent**: the saturation boundary moved from 2^32 - 1 to 2^32; between the two the conversion gives 4294967295 either way, so no input tells them apart (it was the first spelling of `cn03`, which survived for that reason and was re-made one unit further out) | none, by construction |
+| sp01-sample-count-unclamped | SampleScripts.cpp | the sample's count is converted to an int unchecked | test_scripts (through the real plugin) |
+| sp02-sample-count-nan | SampleScripts.cpp | a NaN count becomes the ceiling (`fmin` returns the number) | test_scripts |
+
+**Statement sweeps over what the review pass added** (the harness's `sweep.py`, one statement deleted at a time): `PlanPrewarm` and `Prewarm` (the two statements that build are killed by `test_emitters`; the six that do not build are declarations whose names are used below, and the behaviour of each is a mutant above), the head of `Preview` (all three that build are killed by `test_emitters`: the frame guard, the activation guard, the missing-component guard) and `asCount` (both statements that build are killed by `test_serialize`). Nothing was left alive. The `Count` and `Cycles` lines of the reader and the sample's cast are `cn01`, `cn02`, `sp01` and `sp02`.
+
+**The review pass's other findings need no mutant** (wording, a floor, the stale patches, a documentation sentence); the floor of `test_emitterui` is checked by the suite itself (`TEST_MAIN` fails if it runs fewer checks than the floor).
 
 ## The mutants the first pass did not kill, and what killed them
 
@@ -272,9 +299,11 @@ The words of Box, Circle, Rectangle and Edge, and the reader's end colour and ve
 
 No defect in the shipped code beyond the one `test_emitterui`'s first run found (a destroyed selection stayed "previewed"; fixed in step 5). Everything else they found was a missing case, each listed above, and one place that could not be tested at all (the inline count of refused particles, now a function).
 
+The review pass's reading (not the mutants) found five defects in the shipped code, each fixed with a case that failed first: a prewarm that cost seconds on a large pool and threw particles to infinity for a lifetime past ten minutes, a burst's `Count` and `Cycles` that wrapped as bit patterns, a preview that ignored `Activation`, a float-to-int cast in the sample plugin, and a tooltip that described recycling the pool does not do. The mutants of the review pass above are what holds those fixes.
+
 ## What none of this covers
 
 - Deleting a statement from a test, and a mutation of the shaders (nobody changed one: `git status -- assets/shaders` is empty).
-- Statements of the edits to files other X6 commits touched in small places: the one-line call in `InspectorPanel.cpp`, the `Drive` call in `EditorLayer::BuildUI`, `PlayMode::Play`'s reset (mutant `pl01` holds it), the wiring lines in `ScriptEngine.cpp` (held by `checkEverySlotIsWired` and the real-plugin case) and `EmitterDemoScript` in `SampleScripts.cpp` (run through the real pass by `test_scripts`).
+- Statements of the edits to files other X6 commits touched in small places: the one-line call in `InspectorPanel.cpp`, the `Drive` call in `EditorLayer::BuildUI` (which no suite constructs an editor layer to run: it is the handoff's V3, by eye), `PlayMode::Play`'s reset (mutant `pl01` holds it), the wiring lines in `ScriptEngine.cpp` (held by `checkEverySlotIsWired` and the real-plugin case) and `EmitterDemoScript` in `SampleScripts.cpp` (run through the real pass by `test_scripts`).
 - Concurrency: `JobSystem::Wait()` in `Update`. A ThreadSanitizer run would see it; none was run (the orchestrator's gate), and no AddressSanitizer tree was built.
 - MSVC, other CPUs, and any picture: the handoff.

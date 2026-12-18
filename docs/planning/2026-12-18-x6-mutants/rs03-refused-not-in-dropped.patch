@@ -1,25 +1,12 @@
 diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
-index 8f0934b..912f497 100644
+index b88b6d8..912f497 100644
 --- a/src/core/RenderSystem.cpp
 +++ b/src/core/RenderSystem.cpp
-@@ -1139,6 +1139,10 @@ RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered,
-     return {static_cast<uint32_t>(fit), static_cast<uint32_t>(gathered - fit)};
+@@ -1140,7 +1140,6 @@ RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered,
  }
  
-+void RenderSystem::CountRefusedParticles(Stats& stats, const ParticleRecordFit& fit) {
-+    stats.particlesDropped += fit.refused;
-+}
-+
- void RenderSystem::Render(
-     entt::registry& registry,
-     VulkanPipeline& pipeline,
-@@ -1725,8 +1729,7 @@ void RenderSystem::Render(
-     // asked to refuse a particle and its own message stays about drawables.
-     const ParticleRecordFit room = ParticlesThatFit(particles.size(), instances.size(), maxInstances);
-     if (room.refused > 0) {
--        stats.dropped += room.refused;
--        stats.particlesDropped += room.refused;
-+        CountRefusedParticles(stats, room);
-         static bool warnedParticleOverflow = false;
-         if (!warnedParticleOverflow) {
-             warnedParticleOverflow = true;
+ void RenderSystem::CountRefusedParticles(Stats& stats, const ParticleRecordFit& fit) {
+-    stats.dropped += fit.refused;
+     stats.particlesDropped += fit.refused;
+ }
+ 

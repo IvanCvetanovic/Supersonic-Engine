@@ -1,0 +1,13 @@
+diff --git a/plugins/sample_scripts/SampleScripts.cpp b/plugins/sample_scripts/SampleScripts.cpp
+index ad4a815..e3f52d1 100644
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -750,7 +750,7 @@ void emitterDemoScript(SupersonicScriptContext* ctx) {
+         // `count` is a float parameter and `burst` takes an int: a float past an int, or one that is not a number, converted without a check is
+         // undefined behaviour (and a different number on x86 and on ARM). fmax returns its other operand for a NaN, so NaN is 0; the ceiling is far
+         // above any pool and far under an int.
+-        emitter->burst(emitter->opaque, self, static_cast<int>(std::fmin(std::fmax(count, 0.0f), 100000.0f)));
++        emitter->burst(emitter->opaque, self, static_cast<int>(std::fmin(count, 100000.0f)));
+         data->setState(data->opaque, self, "bursts", data->getState(data->opaque, self, "bursts", 0.0f) + 1.0f);
+     }
+     if (pauseAt > 0.0f && ticks == std::floor(pauseAt)) emitter->pause(emitter->opaque, self);

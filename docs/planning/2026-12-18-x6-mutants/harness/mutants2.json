@@ -17,8 +17,8 @@
  {
   "id": "sw01-prewarm-no-integration",
   "file": "src/core/ParticleSystem.cpp",
-  "old": "        SpawnInto(context, emitter, StepPlaying(emitter, stepTime));\n        IntegrateSerially(emitter, stepTime);",
-  "new": "        SpawnInto(context, emitter, StepPlaying(emitter, stepTime));",
+  "old": "        SpawnInto(context, emitter, StepPlaying(emitter, plan.stepTime));\n        IntegrateSerially(emitter, plan.stepTime);",
+  "new": "        SpawnInto(context, emitter, StepPlaying(emitter, plan.stepTime));",
   "what": "a prewarm throws its particles and ages none of them (found alive by the sweep)",
   "first": [
    "test_emitters"
@@ -47,7 +47,7 @@
  {
   "id": "sw03-prewarm-any-lifetime",
   "file": "src/core/ParticleSystem.cpp",
-  "old": "    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return;\n",
+  "old": "    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return {};\n",
   "new": "",
   "what": "a NaN, infinite or negative lifetime is prewarmed, and sets the run's clock to it (found alive by the sweep)",
   "first": [
@@ -92,8 +92,8 @@
  {
   "id": "sw06-preview-bad-frame",
   "file": "src/core/ParticleSystem.cpp",
-  "old": "    if (!(deltaTime > 0.0f)) return;\n    auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);",
-  "new": "    auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);",
+  "old": "    if (!(deltaTime > 0.0f)) return;\n    // The same rule",
+  "new": "    // The same rule",
   "what": "a preview of NaN or negative seconds steps the emitter (found alive by the sweep)",
   "first": [
    "test_emitters"

@@ -1,12 +1,12 @@
 diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
-index 63937a4..65681ce 100644
+index c8b698a..9a787a7 100644
 --- a/src/core/ParticleSystem.cpp
 +++ b/src/core/ParticleSystem.cpp
-@@ -434,7 +434,6 @@ void Prewarm(EmitterContext& context, ParticleEmitterComponent& emitter) {
-     const float stepTime = lifetime / static_cast<float>(steps);
-     for (int i = 0; i < steps; ++i) {
-         SpawnInto(context, emitter, StepPlaying(emitter, stepTime));
--        IntegrateSerially(emitter, stepTime);
+@@ -431,7 +431,6 @@ void Prewarm(EmitterContext& context, ParticleEmitterComponent& emitter) {
+     const ParticleSystem::PrewarmPlan plan = ParticleSystem::PlanPrewarm(emitter.particleLifetime, emitter.particles.size());
+     for (int i = 0; i < plan.steps; ++i) {
+         SpawnInto(context, emitter, StepPlaying(emitter, plan.stepTime));
+-        IntegrateSerially(emitter, plan.stepTime);
      }
  }
  

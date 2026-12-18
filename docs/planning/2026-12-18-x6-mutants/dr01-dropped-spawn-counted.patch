@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index c8b698a..0950ac8 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -315,7 +315,7 @@ struct EmitterContext {
+ void SpawnInto(EmitterContext& context, ParticleEmitterComponent& emitter, uint64_t count) {
+     for (auto& particle : emitter.particles) {
+         if (count == 0) break;
+-        if (particle.active) continue;
++        if (particle.active) { ++emitter.spawnCount; --count; continue; }
+ 
+         if (!context.ready) {
+             // The key is the emitter's identity for the draws (its stable id when it has one, its slot when it has none), unless it has

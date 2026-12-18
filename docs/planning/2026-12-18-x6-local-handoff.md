@@ -24,6 +24,7 @@ below that says "look" is the part that is yours.**
 | `7d263cb` | a preview that is not editing steps nothing, on every frame (the inspector sweep's survivor in `EmitterPreview::Drive`) |
 | `9aff62d` | every shape and direction word, and the older emitter fields, held by `test_serialize` (the codec sweep's survivors) |
 | the closing commit | the mutants' folder (62 mutants, the sweeps' tables, the harness), the card's As built, the tracker row, the plans index, UPGRADING, this file |
+| `0c5e670` to `3c0472b`, and the review pass's closing commit | the review pass (12 findings from two readers, the card's "Review and fix pass"): the claim of one seed one fountain says what was measured; the sample plugin's count is clamped before the int cast; a burst's `Count` and `Cycles` are counts (`asCount`); a prewarm is bounded in span and work (`PlanPrewarm`); a switched-off emitter is not previewed; the tooltip; two UPGRADING sentences; `test_emitterui`'s floor; 16 more mutants (78 patches, all applying at the tip) |
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Like the other records in this directory this is a dated snapshot: append your results to the
 Outcome at the foot, on a branch, and do not edit the sections above it.
@@ -46,6 +47,8 @@ Outcome at the foot, on a branch, and do not edit the sections above it.
 
 GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb unless a line says otherwise. Every log is in `/home/user/w3-evidence/X6/` on the cloud box and is not in git.
 
+The table is the run at the end of the implementation (tip `9aff62d` and its documents); the review pass changed code afterwards and every gate was run again, in the table under "Re-run after the review pass" below, which supersedes it where the two differ in a count.
+
 | Gate | What it showed |
 |---|---|
 | A WERROR build of every target, GCC 13.3, Release | exit 0, 120 steps, no warning |
@@ -56,7 +59,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 | `tools/check.sh frames` | exit 0 |
 | `tools/check.sh docs` | exit 0 (run on the closing commit's tree) |
 | `tools/check.sh speed` | its selftest 117 checks; the `[Counts]` and `[Sim]` blocks of the four scenes equal `tools/speed/counts.json` exactly (milliseconds not compared: no machine id; no scene carries an emitter) |
-| Clang 18.1.3, own tree, `SUPERSONIC_WERROR=ON` | the changed targets and the touched suites build with 0 warnings; `test_emitters` 448, `test_particles` 84, `test_emitterui` 220, `test_serialize` 1245, `test_undo` 427, `test_scriptabi` 1037, `test_scripts` 319, `test_draworder` 119, `test_activation` 268, `test_simdriver` 1957 pass; `test_speed` 465 (no allocation ceiling is recorded for `linux-clang18-libstdcxx`: NOT CHECKED, as before this card) |
+| Clang 18.1.3, own tree, `SUPERSONIC_WERROR=ON` | the changed targets and the touched suites build with 0 warnings; `test_emitters` 474, `test_particles` 84, `test_emitterui` 220, `test_serialize` 1287, `test_undo` 427, `test_scriptabi` 1037, `test_scripts` 324, `test_draworder` 119, `test_activation` 268, `test_simdriver` 1957 pass; `test_speed` 465 (no allocation ceiling is recorded for `linux-clang18-libstdcxx`: NOT CHECKED, as before this card) |
 | `git status -- assets/shaders` | empty (no GLSL touched, no blob written) |
 | An engine scene with 100,000 live particles from one emitter (`--hidden --frames 120`, a copy of MainScene with `MaxParticles` and `EmitRate` raised) | one `[RenderSystem] 32807 of 98334 particles had no record left in the frame's 65536 ...` line, `Dropped draws: 34473`, `Particles: 65526`, exit 0 |
 | The mutation pass and the statement sweep | [2026-12-18-x6-mutants/README.md](2026-12-18-x6-mutants/README.md) |
@@ -79,9 +82,28 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 | What | Expected | Why |
 |---|---|---|
 | ctest on MSVC, Debug and Release | 94 entries (92 suites, `test_reporttext`, `test_shaderlock`) pass; `test_hotreload` RUNS for a user who cannot write into the plugin folder; `test_inputmap` may Skip | X6 adds two suites (`test_emitters`, `test_emitterui`) |
-| the last line of each touched suite | `test_emitters` 448, `test_emitterui` 220, `test_particles` 84, `test_serialize` 1245, `test_undo` 427, `test_scriptabi` 1037, `test_scripts` 319 (228 if `GameScripts` was not built); GCC and Clang agree on all of them; a different count on MSVC is a finding | no platform-conditional code in the new cases |
+| the last line of each touched suite | `test_emitters` 474, `test_emitterui` 220, `test_particles` 84, `test_serialize` 1287, `test_undo` 427, `test_scriptabi` 1037, `test_scripts` 324 (228 if `GameScripts` was not built); GCC and Clang agree on all of them; a different count on MSVC is a finding | no platform-conditional code in the new cases |
 | `MainScene`, `TimeStutter`, `RandomWalk`, `SignalDemo` replays | the checkpoints in AGENTS.md, unchanged, on MSVC and on both CPUs | particles are presentation: frame delta, outside the hash and the replay file |
 | the fixtures and the two reference scenes on each GPU | each picture byte for byte what the Wave 2 engine drew on the same machine | a default emitter's first update is today's arithmetic, and the default emitter is the only one in them |
+
+### Re-run after the review pass (tip `3c0472b` plus documents; 18 December 2026; logs `review-gate-*.log` beside the others)
+
+The pass changed code in `ParticleSystem` (the prewarm's plan, the preview's activation guard), `JsonInts.hpp` and `ComponentCodec.cpp` (a burst's counts), `SampleScripts.cpp` and the inspector's tooltip, so the gates a particle or a scene read could touch were run again, on the same box as above:
+
+| Gate | What it showed |
+|---|---|
+| A WERROR build of every target, GCC 13.3, Release | exit 0, 0 warnings (the tree already held every unchanged object, so the log has 110 steps) |
+| `ctest` over the whole tree, `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` under `xvfb-run -a` | 94 of 94 entries ran, 92 passed outright; `test_hotreload` and `test_inputmap` Skipped by design, no failure |
+| `tools/check.sh docs` | exit 0 |
+| `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0, every pin as recorded, both corrupted-checkpoint controls caught, the seed, stall and hold probes (11 min 58 s) |
+| `tools/verify-sim-corpus.sh compare` against the Wave 1 base, `--files trace,recording.replay,exit` | 29 of 29 lines, 70 files, identical |
+| `tools/fixtures.py diff` against the Wave 2 engine | 11 of 11 identical |
+| `tools/check.sh frames` | exit 0 |
+| `tools/check.sh speed` | selftest 117 checks, 0 failed; the four scenes' `[Counts]` and `[Sim]` equal `counts.json` exactly |
+| Clang 18.1.3, own tree, `SUPERSONIC_WERROR=ON` | the touched targets and the suites build with 0 warnings; `test_emitters` 474, `test_particles` 84, `test_emitterui` 220, `test_serialize` 1287, `test_undo` 427, `test_scriptabi` 1037, `test_scripts` 324, `test_draworder` 119, `test_activation` 268, `test_simdriver` 1957 pass |
+| `git status -- assets/shaders` | empty |
+
+Not run in the pass: `tools/check.sh bench` (no physics or transform-pass code changed), `options` (no CMake change), `headless`, `device` and `validation` (no pass of the renderer and no headless code changed), AddressSanitizer and ThreadSanitizer (the orchestrator's gates), MSVC, a real GPU.
 
 ## The checklist
 
@@ -120,11 +142,13 @@ In the editor (`build\Release\SupersonicEngine.exe`), make a new entity, Add Com
 5. **Seed** 7 on two entities with the same shape: the two fountains are identical to the eye (and to the bit: they throw one sequence from the entity's own position). Seed 0 on two: different sequences.
 6. Select another entity: the previewed emitter's particles vanish (the preview ended). Select it again: it is idle, with nothing in the air. Enter Play (the editor's button): every emitter with Play On Awake on (the default) starts its run from the beginning; one with it off waits for a script.
 
+7. **The call site.** The one line in `EditorLayer` that drives the preview (`m_emitterPreview.Drive(...)`, after the inspector) is held by no suite: nothing constructs an editor layer. Steps 1 and 6 above are its test: the fountain appears for the SELECTED emitter and only while editing. Then untick the entity's Active checkbox with the fountain running: the fountain disappears from the viewport and stops (a switched-off emitter is not previewed; before the review pass it kept filling a pool nobody saw); tick it again and it carries on from where it was. Put the emitter under a parent and switch the PARENT off: the same.
+
 Expect no flicker, no particle at the world origin when the emitter is not there (a NaN or an unset origin would put one there), and no hitch when a hundred particles are in the air. Record, per machine, the shapes that look wrong and the frame time with 1,000 live particles (`[Profiler]`: `Particles`).
 
 ### V4: The inspector, hands on (both laptops)
 
-Open the Particle Emitter section. Expect every field of V3 plus Max Particles, the start and end colours, the legacy velocity range and the size. Type 500 into **Emit Rate** and 30 into **Lifetime**: they stay (the old widgets pulled them back to 100 and 10). Type -5: it goes to 0. The **Angle** field shows only while the shape is Cone or the direction is Spread. The burst list's trash can removes the row you clicked, not the first. **Undo** (Ctrl+Z) after each edit gives the previous value back; a prefab with an emitter saved and instantiated keeps the shape, the bursts and the seed (open the saved `.scene` in a text editor: only the keys you changed are there).
+Open the Particle Emitter section. Expect every field of V3 plus Max Particles, the start and end colours, the legacy velocity range and the size. Type 500 into **Emit Rate** and 30 into **Lifetime**: they stay (the old widgets pulled them back to 100 and 10). Type -5: it goes to 0. The **Angle** field shows only while the shape is Cone or the direction is Spread. Hover **Max Particles**: the tooltip says a spawn that finds no free slot is not made until a particle dies (it used to say "recycles the oldest", which was never true). Set Max Particles to 20 and Emit Rate to 200: the live count in the status line climbs to 20 and never passes it (the spawns that find no slot are dropped). The burst list's trash can removes the row you clicked, not the first. **Undo** (Ctrl+Z) after each edit gives the previous value back; a prefab with an emitter saved and instantiated keeps the shape, the bursts and the seed (open the saved `.scene` in a text editor: only the keys you changed are there).
 
 ### V5: A plugin built by MSVC against the 176-byte context, and the Windows hot-reload leg (the PC)
 
@@ -148,6 +172,8 @@ build\Release\SupersonicEngine.exe --hidden --fixed-step --frames 120 --window 1
 ```
 
 Expect one `[RenderSystem] N of M particles had no record left in the frame's 65536 ...` line (the number is the device's `maxInstances`, which is 65,536 unless the driver reports less), `Dropped draws: <N>` in `[Counts]`, and exit 0. The frame time is the readback and the pool's, not a finding.
+
+A second, short run for the review pass's prewarm bound (any machine, the editor): a Particle Emitter with Max Particles 1048576, Lifetime 5, Emit Rate 1000 and **Prewarm** on. Press **Play** in its preview row and watch the clock. Expect the fountain to start within about a second (a reviewer's probe of the old code on the cloud box, under a load average of about 9, took about 3.1 s for two frames of such an emitter, which is the freeze this bound removes; with the bound a million slots are 32 coarse steps; the cloud's own timing of the new code, a throwaway probe on the same box under a load average of 5 to 8, was 135 to 193 ms for two updates of a prewarmed emitter with 1,048,576 slots and a lifetime of 2 or 5 seconds, and 165 ms for a lifetime of 1e30 with 600,033 particles alive and every position a number) and the editor to stay responsive; the fountain is fuller than a one-second run, not empty. Set Lifetime to 1000000000: Play still starts at once and the particles are somewhere (no particle at the world's far corner or flickering). Neither is a pin, only a number to write in the Outcome.
 
 ### V8: What is not built, for the owner to rank
 
