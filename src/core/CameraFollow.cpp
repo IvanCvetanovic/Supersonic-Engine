@@ -231,7 +231,8 @@ float FitOrthoHeight(CameraFollowComponent::Fit fit, const glm::vec2& designSize
 glm::vec2 ParallaxShift(const glm::vec2& cameraXY, const glm::vec2& anchor, const glm::vec2& factor) {
     auto axis = [](float camera, float from, float f) {
         if (!finite(camera) || !finite(from) || !finite(f)) return 0.0f;
-        return (camera - from) * (1.0f - f);
+        const float shift = (camera - from) * (1.0f - f);
+        return finite(shift) ? shift : 0.0f;   // a finite factor can still overflow the product (-1e38): that axis shifts nothing and not infinity
     };
     return glm::vec2(axis(cameraXY.x, anchor.x, factor.x), axis(cameraXY.y, anchor.y, factor.y));
 }

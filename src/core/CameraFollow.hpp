@@ -169,7 +169,7 @@ glm::vec3 SnapCameraPosition(const glm::vec3& position, const glm::vec3& right, 
 float FitOrthoHeight(CameraFollowComponent::Fit fit, const glm::vec2& designSize, float pixelsPerUnit, uint32_t targetWidth,
                      uint32_t targetHeight, float* scaleOut = nullptr);
 
-// (camera - anchor) * (1 - factor), per axis; a factor that is not finite shifts nothing on its axis.
+// (camera - anchor) * (1 - factor), per axis; a factor that is not finite, or a product that overflows a float, shifts nothing on its axis.
 glm::vec2 ParallaxShift(const glm::vec2& cameraXY, const glm::vec2& anchor, const glm::vec2& factor);
 
 } // namespace CameraFollow

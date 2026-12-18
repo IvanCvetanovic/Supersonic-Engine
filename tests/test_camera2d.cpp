@@ -1710,6 +1710,130 @@ static void testParallaxShiftsALayerAndRestoresItBitForBit() {
     CHECK(registry.get<WorldTransformComponent>(root).matrix == rootBefore);
 }
 
+// A layer is never drawn at a shift that is not a number (the review of S16): a factor that is finite but huge (-1e38 is a layer that moves against the camera at 1e38 times its
+// speed) overflowed the shift to infinity and so the layer's matrix to infinity for the frame it was drawn in. It is a frame's glitch and not state (RestoreParallax puts the
+// saved bits back), but a layer at infinity is a frame of NaN vertices. An axis whose shift overflows shifts nothing, as a factor that is not finite already did.
+static void testAShiftThatOverflowsShiftsNothing() {
+    const glm::vec2 shift = CameraFollow::ParallaxShift(glm::vec2(10.0f, 3.0f), glm::vec2(0.0f), glm::vec2(-1e38f, 0.5f));
+    CHECK_MSG(shift.x == 0.0f, "(10 - 0) * (1 + 1e38) is more than a float holds: no shift on that axis, not infinity: " + std::to_string(shift.x));
+    CHECK_EQ(shift.y, 1.5f);                                                                                       // the other axis is its own
+    CHECK(CameraFollow::ParallaxShift(glm::vec2(3.0f, 0.0f), glm::vec2(0.0f), glm::vec2(-1e38f, 0.0f)).x == 3.0e38f);   // 3 * (1 + 1e38) still fits: it is shifted
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 0.0f));
+    registry.emplace<ParallaxComponent>(entity).factor = glm::vec2(-1e38f, 0.5f);
+    const glm::mat4 before = registry.get<WorldTransformComponent>(entity).matrix;
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    CameraPresentation::ApplyParallax(registry, glm::vec2(10.0f, 3.0f), 0.0f, saved);
+    const glm::mat4& now = registry.get<WorldTransformComponent>(entity).matrix;
+    CHECK_MSG(std::isfinite(now[3].x) && std::isfinite(now[3].y), "the matrix the frame is drawn from is finite");
+    CHECK(now[3].x == 1.0f && now[3].y == 3.5f);   // x unmoved, y shifted by its own 1.5
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK(registry.get<WorldTransformComponent>(entity).matrix == before);
+
+    // A shift that fits, added to a translation that is already at the edge of what a float holds, would overflow the SUM: that layer is left where it is, not drawn at infinity.
+    registry.get<WorldTransformComponent>(entity).matrix[3].x = 3.0e38f;
+    registry.get<ParallaxComponent>(entity).factor = glm::vec2(-1e38f, 0.5f);
+    CameraPresentation::ApplyParallax(registry, glm::vec2(3.0f, 0.0f), 0.0f, saved);   // x shift 3e38: 3e38 + 3e38 is not a float
+    CHECK_MSG(std::isfinite(registry.get<WorldTransformComponent>(entity).matrix[3].x), "a sum that overflows is not written");
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK(registry.get<WorldTransformComponent>(entity).matrix[3].x == 3.0e38f);
+}
+
+// The cases of the statement sweep over CameraPresentation that no case held (the review of S16): the snap rounds the y shift as well as the x one; two layers that are not nested
+// each take their own shift; a layer's descendant with no world matrix yet (a child made this frame, before the second transform pass) is passed over and the rest are shifted;
+// and an entity destroyed between the shift and the restore is passed over by the restore.
+static void testTheSnapStepRoundsTheYShiftToo() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<WorldTransformComponent>(entity).matrix = glm::mat4(1.0f);
+    auto& layer = registry.emplace<ParallaxComponent>(entity);
+    layer.factor = glm::vec2(0.5f, 0.25f);
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    // (4.2 - 0) * 0.75 = 3.15 on y; on a 0.25 grid that is 3.25 (3.15 / 0.25 = 12.6, rounded to 13). x: (8 - 0) * 0.5 = 4, already on the grid.
+    CameraPresentation::ApplyParallax(registry, glm::vec2(8.0f, 4.2f), 0.25f, saved);
+    CHECK_NEAR(registry.get<WorldTransformComponent>(entity).matrix[3].y, 3.25f);
+    CHECK_NEAR(registry.get<WorldTransformComponent>(entity).matrix[3].x, 4.0f);
+    CameraPresentation::RestoreParallax(registry, saved);
+    CameraPresentation::ApplyParallax(registry, glm::vec2(8.0f, 4.2f), 0.0f, saved);   // and without a step the shift stays as it is
+    CHECK_NEAR(registry.get<WorldTransformComponent>(entity).matrix[3].y, 3.15f);
+    CameraPresentation::RestoreParallax(registry, saved);
+}
+
+static void testTwoLayersThatAreNotNestedEachTakeTheirOwnShift() {
+    entt::registry registry;
+    const auto layer = [&](float x, float factor) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+        registry.emplace<ParallaxComponent>(entity).factor = glm::vec2(factor, 1.0f);
+        return entity;
+    };
+    const entt::entity far = layer(10.0f, 0.5f);      // shifted by (8 - 0) * 0.5 = 4
+    const entt::entity glued = layer(20.0f, 0.0f);    // shifted by 8: it moves with the camera
+    const entt::entity near = layer(30.0f, 1.0f);     // the world itself: no shift
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    CameraPresentation::ApplyParallax(registry, glm::vec2(8.0f, 0.0f), 0.0f, saved);
+    CHECK_EQ(registry.get<WorldTransformComponent>(far).matrix[3].x, 14.0f);
+    CHECK_EQ(registry.get<WorldTransformComponent>(glued).matrix[3].x, 28.0f);
+    CHECK_EQ(registry.get<WorldTransformComponent>(near).matrix[3].x, 30.0f);
+    CHECK_EQ(saved.size(), static_cast<size_t>(2));   // one entry for each entity that was moved, and none for the one that was not
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK_EQ(registry.get<WorldTransformComponent>(far).matrix[3].x, 10.0f);
+    CHECK_EQ(registry.get<WorldTransformComponent>(glued).matrix[3].x, 20.0f);
+}
+
+static void testAChildWithNoWorldMatrixIsPassedOverAndTheRestAreShifted() {
+    entt::registry registry;
+    const entt::entity root = registry.create();
+    registry.emplace<TransformComponent>(root);
+    registry.emplace<WorldTransformComponent>(root).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f));
+    registry.emplace<ParallaxComponent>(root).factor = glm::vec2(0.5f);
+    const entt::entity young = registry.create();   // made since the last transform pass: it has a transform and no world matrix yet
+    registry.emplace<TransformComponent>(young);
+    registry.emplace<HierarchyComponent>(young).parent = root;
+    const entt::entity grown = registry.create();
+    registry.emplace<TransformComponent>(grown);
+    registry.emplace<WorldTransformComponent>(grown).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(6.0f, 0.0f, 0.0f));
+    registry.emplace<HierarchyComponent>(grown).parent = young;   // below the one with no matrix: still part of the layer
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    CameraPresentation::ApplyParallax(registry, glm::vec2(4.0f, 0.0f), 0.0f, saved);   // (4 - 0) * 0.5 = 2
+    CHECK_EQ(registry.get<WorldTransformComponent>(root).matrix[3].x, 7.0f);
+    CHECK_EQ(registry.get<WorldTransformComponent>(grown).matrix[3].x, 8.0f);
+    CHECK_MSG(!registry.all_of<WorldTransformComponent>(young), "a matrix the pass never had is not made");
+    CHECK_EQ(saved.size(), static_cast<size_t>(2));
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK_EQ(registry.get<WorldTransformComponent>(root).matrix[3].x, 5.0f);
+    CHECK_EQ(registry.get<WorldTransformComponent>(grown).matrix[3].x, 6.0f);
+}
+
+static void testAnEntityDestroyedSinceTheShiftIsPassedOverByTheRestore() {
+    entt::registry registry;
+    const entt::entity root = registry.create();
+    registry.emplace<TransformComponent>(root);
+    registry.emplace<WorldTransformComponent>(root).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f));
+    registry.emplace<ParallaxComponent>(root).factor = glm::vec2(0.5f);
+    const entt::entity child = registry.create();
+    registry.emplace<TransformComponent>(child);
+    registry.emplace<WorldTransformComponent>(child).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(6.0f, 0.0f, 0.0f));
+    registry.emplace<HierarchyComponent>(child).parent = root;
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    CameraPresentation::ApplyParallax(registry, glm::vec2(4.0f, 0.0f), 0.0f, saved);
+    registry.destroy(child);   // a debug-view pass or a layer between the shift and the restore may remove it
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK_EQ(registry.get<WorldTransformComponent>(root).matrix[3].x, 5.0f);
+    CHECK(saved.empty());
+    // A handle whose slot was taken by another entity is not the entity that was shifted: its matrix is not written to.
+    const entt::entity again = registry.create();   // reuses the destroyed child's slot with a new version
+    registry.emplace<WorldTransformComponent>(again).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(99.0f, 0.0f, 0.0f));
+    saved.push_back(CameraPresentation::SavedTranslation{child, glm::vec4(1.0f, 2.0f, 3.0f, 1.0f)});
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK_EQ(registry.get<WorldTransformComponent>(again).matrix[3].x, 99.0f);
+}
+
 static void testThePixelStepIsOneTargetPixel() {
     Rig rig;
     rig.tick();
@@ -1817,8 +1941,13 @@ static void runTests() {
     testTheSnapIsTheLastWordAndLandsOnThePixelGrid();
     testPickingGoesThroughTheShakeOnlyWhenAsked();
     testParallaxShiftsALayerAndRestoresItBitForBit();
+    testAShiftThatOverflowsShiftsNothing();
+    testTheSnapStepRoundsTheYShiftToo();
+    testTwoLayersThatAreNotNestedEachTakeTheirOwnShift();
+    testAChildWithNoWorldMatrixIsPassedOverAndTheRestAreShifted();
+    testAnEntityDestroyedSinceTheShiftIsPassedOverByTheRestore();
     testThePixelStepIsOneTargetPixel();
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 597)
+TEST_MAIN("test_camera2d", 623)

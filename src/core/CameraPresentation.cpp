@@ -83,14 +83,18 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
         }
         if (shift.x == 0.0f && shift.y == 0.0f) continue;
 
-        subtree.clear();
+        // CollectSubtree replaces `subtree` (it clears its output first), so a layer never carries the last layer's entities.
         TransformSystem::CollectSubtree(registry, root, subtree);
         for (const entt::entity entity : subtree) {
             auto* world = registry.try_get<WorldTransformComponent>(entity);
             if (world == nullptr) continue;
+            // A shift that fits can still overflow the SUM with a translation at the edge of a float: that entity is left where it is, and not drawn at infinity.
+            const float x = world->matrix[3].x + shift.x;
+            const float y = world->matrix[3].y + shift.y;
+            if (!std::isfinite(x) || !std::isfinite(y)) continue;
             saved.push_back(SavedTranslation{entity, world->matrix[3]});
-            world->matrix[3].x += shift.x;
-            world->matrix[3].y += shift.y;
+            world->matrix[3].x = x;
+            world->matrix[3].y = y;
         }
     }
 }
