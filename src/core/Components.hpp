@@ -653,6 +653,15 @@ struct InterpolatedTransformComponent {
     // (the switch is what is saved), so a scene written while the switch is on carries no per-entity key for them. A component added
     // by hand, or authored in a scene, is not automatic and is never removed by the switch.
     bool automatic{false};
+
+    // What Apply last drew, for the engine's own components only (card S17, review pass). The drawn pose sits in TransformComponent between ticks, and so does
+    // anything written to it since: a gizmo or an inspector nudge, a reparent, the time-travel debugger's rewind. BeginTick compares the transform with this, bit
+    // for bit, to tell the picture (put the world's pose back over it) from a write (keep it, as the world does with the switch off). Components made by hand
+    // never read or write these, so they restore over whatever the frame left, as they always did.
+    glm::vec3 drawnPosition{0.0f};
+    glm::vec3 drawnRotation{0.0f};
+    glm::vec3 drawnScale{1.0f};
+    bool drawn{false};
 };
 
 // The camera's counterpart, for a game that moves its camera on the TICK.

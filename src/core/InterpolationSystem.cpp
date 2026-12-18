@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <unordered_set>
 #include <vector>
 
@@ -77,6 +78,52 @@ void applyPose(CameraComponent& camera, const InterpolatedCameraComponent::Pose&
     camera.updateCameraVectors();
 }
 
+// The bits of two poses, not their values: a -0.0 or a NaN somebody wrote is a different pose from the one that was drawn.
+bool sameBits(const glm::vec3& a, const glm::vec3& b) {
+    return std::memcmp(&a, &b, sizeof(glm::vec3)) == 0;
+}
+
+// Has anything written the transform of an engine-made component since Apply drew it? (A component made by hand never says: it restores over whatever the frame left.)
+bool writtenSinceDrawn(const InterpolatedTransformComponent& interp, const TransformComponent& transform) {
+    return interp.automatic && interp.drawn &&
+           !(sameBits(transform.position, interp.drawnPosition) && sameBits(transform.rotation, interp.drawnRotation) && sameBits(transform.scale, interp.drawnScale));
+}
+
+// Puts the world's pose back over the drawn one at the start of a tick (or when the switch lets go of a body), the way BeginTick always has, with one
+// difference for the components the SWITCH made (card S17, review pass): they are presentation and nothing else, so they must neither lose a write nor let a
+// tick read the picture.
+//
+//  - A write made since Apply drew the frame (the transform no longer equals what was drawn) is the world's value, exactly as it is with the switch off: it is
+//    kept, and becomes the pose the slide starts from. The inspector's nudges, the gizmo, a reparent and the time-travel debugger's rewind all write this way.
+//  - A drawn pose nobody touched is put back, and then the body's cached world matrix is made what the world's pose resolves to. The cache is the one thing a
+//    tick can read that holds the picture: SetParent, SetWorldMatrix and a layer's own reads take it, and the child they place is hashed, so the hash would
+//    depend on the frame's alpha. Written only on the first tick after a frame was drawn: the cache a later tick of the same frame reads is, with the switch
+//    off, the one the frame resolved, and it is left alone. A body that has a parent is left alone too (its matrix is a world composed from the parent, which
+//    nothing here knows), and so is one with no matrix yet.
+//
+// A component made by hand restores whatever the frame left, unchanged, so a game that has one is as it was.
+void putTheWorldsPoseBack(entt::registry& registry, entt::entity entity, InterpolatedTransformComponent& interp, TransformComponent& transform) {
+    const bool wasDrawn = interp.drawn;
+    const bool written = writtenSinceDrawn(interp, transform);
+    interp.drawn = false;
+    if (!interp.captured) return;
+
+    if (written) {
+        interp.currentPosition = transform.position;
+        interp.currentRotation = transform.rotation;
+        interp.currentScale = transform.scale;
+        return;
+    }
+
+    transform.position = interp.currentPosition;
+    transform.rotation = interp.currentRotation;
+    transform.scale = interp.currentScale;
+
+    if (interp.automatic && wasDrawn && !registry.all_of<HierarchyComponent>(entity)) {
+        if (auto* world = registry.try_get<WorldTransformComponent>(entity)) world->matrix = transform.getModelMatrix();
+    }
+}
+
 // PhysicsSettings::interpolateDynamicBodies (card S17, step 4): which bodies the switch interpolates, and the components it made.
 //
 // Eligible: a non-kinematic body with a transform, no parent and no children. A parent's transform is local (the drawn pose of a child is
@@ -114,14 +161,8 @@ void syncAutomaticComponents(entt::registry& registry) {
         }
     }
     for (const entt::entity entity : remove) {
-        const auto& interp = registry.get<InterpolatedTransformComponent>(entity);
-        if (interp.captured) {
-            if (auto* transform = registry.try_get<TransformComponent>(entity)) {
-                transform->position = interp.currentPosition;
-                transform->rotation = interp.currentRotation;
-                transform->scale = interp.currentScale;
-            }
-        }
+        auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+        if (auto* transform = registry.try_get<TransformComponent>(entity)) putTheWorldsPoseBack(registry, entity, interp, *transform);
         registry.remove<InterpolatedTransformComponent>(entity);
     }
 
@@ -146,11 +187,7 @@ void InterpolationSystem::BeginTick(entt::registry& registry) {
         // this tick reads the world rather than the picture of it. Skipped on
         // the first tick an entity ever runs, when there is nothing to restore
         // and the transform IS the authority.
-        if (interp.captured) {
-            transform.position = interp.currentPosition;
-            transform.rotation = interp.currentRotation;
-            transform.scale = interp.currentScale;
-        }
+        putTheWorldsPoseBack(registry, entity, interp, transform);
 
         interp.previousPosition = transform.position;
         interp.previousRotation = transform.rotation;
@@ -233,15 +270,37 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
     const float t = std::clamp(alpha, 0.0f, 1.0f);
 
     for (auto entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {
-        const auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+        auto& interp = registry.get<InterpolatedTransformComponent>(entity);
         if (!interp.captured) continue;
 
         auto& transform = registry.get<TransformComponent>(entity);
+
+        // Something wrote the transform since the last draw, and no tick has run to take it up (BeginTick does): this frame is one of the ones that run none. The write is the
+        // world's value, as it is with the switch off, so nothing is drawn over it and the slide starts from it, at rest. Only the engine's own components ask (a hand-made one
+        // is drawn over whatever the frame left, as it always was).
+        if (writtenSinceDrawn(interp, transform)) {
+            interp.currentPosition = interp.previousPosition = transform.position;
+            interp.currentRotation = interp.previousRotation = transform.rotation;
+            interp.currentScale = interp.previousScale = transform.scale;
+            interp.drawnPosition = transform.position;
+            interp.drawnRotation = transform.rotation;
+            interp.drawnScale = transform.scale;
+            continue;
+        }
+
         transform.position = interp.previousPosition
                            + (interp.currentPosition - interp.previousPosition) * t;
         transform.rotation = lerpEuler(interp.previousRotation, interp.currentRotation, t);
         transform.scale = interp.previousScale
                         + (interp.currentScale - interp.previousScale) * t;
+
+        // What was just drawn, for the next BeginTick to tell the picture from a write made after it (the engine's own components only).
+        if (interp.automatic) {
+            interp.drawnPosition = transform.position;
+            interp.drawnRotation = transform.rotation;
+            interp.drawnScale = transform.scale;
+            interp.drawn = true;
+        }
     }
 
     for (auto entity : registry.view<InterpolatedCameraComponent, CameraComponent>()) {

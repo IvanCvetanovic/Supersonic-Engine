@@ -31,6 +31,7 @@
 #include "core/EventQueue.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/TimeTravelDebugger.hpp"
 
 #include <array>
 #include <functional>
@@ -2728,6 +2729,197 @@ static void testTheSwitchIsOffWithNoSettingsAndChangesNothingTheSimulationHashes
     CHECK_MSG(off.second != on.second, "and the control: what is drawn is not (a switch that did nothing would pass the line above)");
 }
 
+// ---- S17, review pass: the switch is presentation only, including for what a tick reads and what is written between ticks ------------------
+
+// One frame as the app runs it, ending in a tick that READS the body's world matrix the way a layer's OnFixedUpdate or a script does: the previous frame was
+// drawn at `alpha` and resolved (the frame's transform pass), `ticksBefore` ticks move the body on, then a tick attaches a child that sits at x = 10, and
+// SetParent keeps its place by reading the body's cached world matrix. Returns the child's local x. Found by the reviewers: the cache holds the DRAWN pose
+// for a body the switch interpolates, so the child's local transform, which IS hashed, depended on the frame's alpha.
+static float childLocalAfterATickThatReadsTheBodysMatrix(bool switchOn, float alpha, int ticksBefore) {
+    entt::registry registry;
+    setSwitch(registry, switchOn);
+    const entt::entity body = addBody(registry, 0.0f);
+    const entt::entity child = registry.create();
+    registry.emplace<TransformComponent>(child).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    tickEachTo(registry, {{body, 1.0f}});
+    tickEachTo(registry, {{body, 2.0f}});
+    InterpolationSystem::Apply(registry, alpha);
+    TransformSystem::UpdateWorldTransforms(registry);
+    for (int tick = 0; tick < ticksBefore; ++tick) tickEachTo(registry, {{body, 3.0f + static_cast<float>(tick)}});
+    InterpolationSystem::BeginTick(registry);
+    TransformSystem::SetParent(registry, child, body);
+    InterpolationSystem::EndTick(registry);
+    return registry.get<TransformComponent>(child).position.x;
+}
+
+static void testATickThatReadsABodysWorldMatrixReadsTheSameWithTheSwitchOnAtAnyAlpha() {
+    for (const int ticksBefore : {0, 1, 2}) {
+        const float off = childLocalAfterATickThatReadsTheBodysMatrix(false, 0.5f, ticksBefore);
+        CHECK_MSG(off == 8.0f, "the control: with the switch off the child is placed against the matrix the frame resolved, the world at x = 2");
+        for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+            CHECK_MSG(childLocalAfterATickThatReadsTheBodysMatrix(true, alpha, ticksBefore) == off,
+                      "a tick reads the same matrix of a switched body whatever the last frame's alpha was, and the one the switch off would have read");
+        }
+    }
+}
+
+// A body that gains a child BETWEEN ticks stops being eligible at the next tick; its cached matrix must not keep the picture of the frame for the child's first tick to read.
+static void testABodyThatGainsAChildBetweenTicksIsPutBackOnTheWorldsMatrix() {
+    for (const float alpha : {0.25f, 0.75f}) {
+        entt::registry registry;
+        setSwitch(registry, true);
+        const entt::entity body = addBody(registry, 0.0f);
+        const entt::entity part = registry.create();
+        registry.emplace<TransformComponent>(part);
+        tickEachTo(registry, {{body, 0.0f}});
+        tickEachTo(registry, {{body, 10.0f}});
+        InterpolationSystem::Apply(registry, alpha);
+        TransformSystem::UpdateWorldTransforms(registry);
+        CHECK_MSG(registry.get<WorldTransformComponent>(body).matrix[3][0] != 10.0f, "the frame was drawn between the ticks (vacuity guard)");
+        registry.emplace<HierarchyComponent>(part, body);
+        InterpolationSystem::BeginTick(registry);
+        CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "a body with a child is no longer the switch's");
+        CHECK_MSG(registry.get<TransformComponent>(body).position.x == 10.0f, "and the tick starts from the world's value");
+        CHECK_MSG(registry.get<WorldTransformComponent>(body).matrix[3][0] == 10.0f, "and the matrix its child's collider is placed by is the world's, not the picture's");
+        InterpolationSystem::EndTick(registry);
+    }
+}
+
+// What the switch must not take from a person: a write made to a switched body since the frame was drawn (the gizmo, the inspector, a reparent) is the world's value, as with the
+// switch off, and is not put back over by the pose the last tick left.
+static void testAWriteToASwitchedBodyBetweenTicksIsKeptAndTheSlideStartsFromIt() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    tickEachTo(registry, {{body, 1.0f}});
+    tickEachTo(registry, {{body, 2.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    registry.get<TransformComponent>(body).position.x = 50.0f;               // a nudge outside any tick
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 50.0f, "the tick starts from what was written, as it does with the switch off");
+    InterpolationSystem::EndTick(registry);                                   // the tick moved nothing
+    CHECK_NEAR(drawnX(registry, body, 0.5f), 50.0f);                          // not a slide in from the old pose
+    CHECK_NEAR(drawnX(registry, body, 0.0f), 50.0f);
+
+    // And a body nobody touched still gets the world's pose back over the drawn one (the rule the switch exists for).
+    tickEachTo(registry, {{body, 60.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(body).position.x, 55.0f);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 60.0f, "a drawn pose nobody wrote to is put back");
+    InterpolationSystem::EndTick(registry);
+}
+
+// The same write, but to a component somebody authored: unchanged (the card keeps what a game already has).
+static void testAWriteToAnAuthoredInterpolatedBodyIsStillPutBack() {
+    entt::registry registry;
+    setSwitch(registry, false);
+    const entt::entity body = addBody(registry, 0.0f);
+    registry.emplace<InterpolatedTransformComponent>(body);
+    tickEachTo(registry, {{body, 1.0f}});
+    tickEachTo(registry, {{body, 2.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    registry.get<TransformComponent>(body).position.x = 50.0f;
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 2.0f, "an authored component restores over whatever the frame left, as it always did");
+    InterpolationSystem::EndTick(registry);
+
+    // And a frame that runs no tick draws over the write, as it always did (the card keeps what a game already has).
+    registry.get<TransformComponent>(body).position.x = 70.0f;
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x != 70.0f, "an authored component is drawn over a write on a frame with no tick");
+}
+
+// A frame with NO tick is the other place a write made since the last draw could be lost: Apply draws the slide over whatever the transform holds. At 144 frames a second
+// and 60 ticks, most frames are like that, and a layer's per-frame write (made after the draw, in OnUpdate) or a gizmo's would have lasted only until the next one.
+static void testAWriteToASwitchedBodyIsKeptByAFrameThatRunsNoTick() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    tickEachTo(registry, {{body, 1.0f}});
+    tickEachTo(registry, {{body, 2.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(body).position.x, 1.5f);
+    registry.get<TransformComponent>(body).position.x = 50.0f;               // after the draw, before the next one
+    InterpolationSystem::Apply(registry, 0.75f);                              // a frame that ran no tick
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 50.0f, "the frame does not draw the old slide over what was written");
+    InterpolationSystem::Apply(registry, 0.9f);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 50.0f, "nor the next one");
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 50.0f, "and the tick that follows starts from it");
+    InterpolationSystem::EndTick(registry);
+    CHECK_NEAR(drawnX(registry, body, 0.5f), 50.0f);                          // nothing slides in from the old pose
+
+    // A frame that was not written to still draws the slide, to the end: the adoption must not stop a body being drawn.
+    tickEachTo(registry, {{body, 60.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(body).position.x, 55.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(body).position.x, 55.0f);     // drawn twice with nothing written between: the same picture
+    InterpolationSystem::Apply(registry, 1.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(body).position.x, 60.0f);
+}
+
+// The time-travel debugger writes the pose it recorded (the drawn one) and, once the scrub ends, the world resumes from it; with the switch on the next tick used to put
+// the pre-scrub pose back over it.
+static void testAScrubbedBackSwitchedBodyResumesFromWhereTheScrubberLeftIt() {
+    TimeTravelDebugger::Clear();
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    std::vector<float> drawn;
+    for (int frame = 0; frame < 5; ++frame) {
+        tickEachTo(registry, {{body, 10.0f * static_cast<float>(frame)}});
+        InterpolationSystem::Apply(registry, 0.5f);
+        TimeTravelDebugger::RecordFrame(registry, static_cast<float>(frame));
+        drawn.push_back(registry.get<TransformComponent>(body).position.x);
+    }
+    CHECK_MSG(drawn[3] != 30.0f && drawn[3] != 20.0f, "the recorder holds the picture, between two ticks (vacuity guard)");
+    TimeTravelDebugger::SetRewinding(true);
+    CHECK(TimeTravelDebugger::RestoreFrame(registry, 3) == 1);
+    TimeTravelDebugger::SetRewinding(false);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == drawn[3], "the first tick after a scrub starts where the scrubber left the body");
+    InterpolationSystem::EndTick(registry);
+    TimeTravelDebugger::Clear();
+}
+
+// A body that is reparented or switched off after a write keeps the write: taking the component back must not put the pre-write pose over it.
+static void testTakingTheComponentBackKeepsAWriteMadeSinceTheFrameWasDrawn() {
+    {
+        entt::registry registry;
+        setSwitch(registry, true);
+        const entt::entity body = addBody(registry, 0.0f);
+        const entt::entity holder = registry.create();
+        registry.emplace<TransformComponent>(holder).position = glm::vec3(100.0f, 0.0f, 0.0f);
+        tickEachTo(registry, {{body, 0.0f}});
+        tickEachTo(registry, {{body, 10.0f}});
+        InterpolationSystem::Apply(registry, 0.5f);                          // drawn at 5
+        TransformSystem::UpdateWorldTransforms(registry);
+        TransformSystem::SetParent(registry, body, holder);                  // the editor drops it under `holder`: its local is written
+        const float local = registry.get<TransformComponent>(body).position.x;
+        CHECK_NEAR(local, -95.0f);
+        InterpolationSystem::BeginTick(registry);
+        CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "a parented body is not the switch's");
+        CHECK_MSG(registry.get<TransformComponent>(body).position.x == local, "and the local transform the reparent wrote is not replaced by the world pose the last tick left");
+        InterpolationSystem::EndTick(registry);
+    }
+    {
+        entt::registry registry;
+        setSwitch(registry, true);
+        const entt::entity body = addBody(registry, 0.0f);
+        tickEachTo(registry, {{body, 0.0f}});
+        tickEachTo(registry, {{body, 10.0f}});
+        InterpolationSystem::Apply(registry, 0.5f);
+        registry.get<TransformComponent>(body).position.x = 50.0f;
+        setSwitch(registry, false);
+        InterpolationSystem::BeginTick(registry);
+        CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "turned off, the component is taken back");
+        CHECK_MSG(registry.get<TransformComponent>(body).position.x == 50.0f, "with the write that was made since the frame was drawn");
+        InterpolationSystem::EndTick(registry);
+    }
+}
+
 // ---- S32: the solver's settings are in the hash only when they are not the defaults ------------------------------------------------------
 
 // Each of the thirteen fields moved off its default to a value that is in range, so that Sanitised() leaves it alone.
@@ -3213,6 +3405,13 @@ static void runTests() {
     testACameraSlidesFromWhereTheLastTickLeftItOnTheThirdTick();
     testABodyThatStopsBeingEligibleLosesItsAutomaticComponent();
     testTheSwitchIsOffWithNoSettingsAndChangesNothingTheSimulationHashes();
+    testATickThatReadsABodysWorldMatrixReadsTheSameWithTheSwitchOnAtAnyAlpha();
+    testABodyThatGainsAChildBetweenTicksIsPutBackOnTheWorldsMatrix();
+    testAWriteToASwitchedBodyBetweenTicksIsKeptAndTheSlideStartsFromIt();
+    testAWriteToAnAuthoredInterpolatedBodyIsStillPutBack();
+    testAWriteToASwitchedBodyIsKeptByAFrameThatRunsNoTick();
+    testAScrubbedBackSwitchedBodyResumesFromWhereTheScrubberLeftIt();
+    testTakingTheComponentBackKeepsAWriteMadeSinceTheFrameWasDrawn();
     testACameraTurnsTheShortWayRound();
     testACameraWithoutTheComponentIsLeftAlone();
     testAFrameIsDrawnBetweenTheLastTwoTicks();
@@ -3268,4 +3467,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 471)
+TEST_MAIN("test_determinism", 520)
