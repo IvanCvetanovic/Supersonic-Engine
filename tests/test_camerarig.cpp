@@ -348,6 +348,76 @@ static void testAComponentThatIsNotFiniteIsWrittenAsItsDefault() {
     CHECK(sameBits(loaded.follow()->designSize, defaults.designSize));
 }
 
+// WHAT IS WRITTEN IS WHAT THE READER WOULD MAKE OF IT (the review of S16). The reader takes a time or an extent below zero, and a frequency, a design size or a pixels-per-unit at
+// or below zero, as the field's default; the writer wrote a zero (or a negative number) a live component can hold by code or by a script plugin (the inspector clamps them)
+// as it stood, so a write and a read changed the field (0 became the default) and Stop, undo and a save did not give back what Play had. A value the reader refuses is
+// written as the default, as a value that is not finite always was; a value it accepts (zero for a time) is written as it is.
+static void testAValueTheReaderRefusesIsWrittenAsItsDefault() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    auto& rig = registry.emplace<CameraFollowComponent>(entity);
+    rig.shakeFrequency = 0.0f;                    // positive: a frequency of nothing
+    rig.pixelsPerUnit = 0.0f;
+    rig.designSize = glm::vec2(0.0f, -90.0f);     // positive on each axis
+    rig.smoothTime = -1.0f;                       // not negative
+    rig.deadZone = glm::vec2(-2.0f, 3.0f);
+    rig.lookAheadDistance = -1.0f;
+    rig.lookAheadTime = -0.5f;
+    rig.lookAheadHalfLife = -0.1f;
+    rig.zoomTarget = -4.0f;
+    rig.zoomSmoothTime = -1.0f;
+    rig.minOrthoHeight = -3.0f;
+    rig.maxOrthoHeight = -9.0f;
+    rig.shakeMaxOffset = -1.0f;
+    rig.traumaDecay = -2.0f;
+    const std::string text = writeRig(registry, entity);
+    // The text itself names the defaults (the reader's answer is the same whatever the writer wrote, so only the text can show the writer).
+    CHECK_MSG(contains(text, "\"ShakeFrequency\": 12,") && contains(text, "\"PixelsPerUnit\": 16,") && contains(text, "\"DesignSize\": [320, 180],"), "a value the reader refuses is written as the default\n" + text);
+    CHECK_MSG(contains(text, "\"SmoothTime\": 0.25,") && contains(text, "\"DeadZone\": [0, 3],") && contains(text, "\"MaxOrthoHeight\": 0,"), "and so is a time or an extent below zero\n" + text);
+    Loaded loaded(text);
+    const CameraFollowComponent d;
+    CHECK(loaded.follow() != nullptr);
+    if (loaded.follow() == nullptr) return;
+    const CameraFollowComponent& r = *loaded.follow();
+    CHECK(sameBits(r.shakeFrequency, d.shakeFrequency));
+    CHECK(sameBits(r.pixelsPerUnit, d.pixelsPerUnit));
+    CHECK(sameBits(r.designSize, glm::vec2(d.designSize.x, d.designSize.y)));
+    CHECK(sameBits(r.smoothTime, d.smoothTime));
+    CHECK(sameBits(r.deadZone, glm::vec2(d.deadZone.x, 3.0f)));   // an axis on its own
+    CHECK(sameBits(r.lookAheadDistance, d.lookAheadDistance) && sameBits(r.lookAheadTime, d.lookAheadTime) && sameBits(r.lookAheadHalfLife, d.lookAheadHalfLife));
+    CHECK(sameBits(r.zoomTarget, d.zoomTarget) && sameBits(r.zoomSmoothTime, d.zoomSmoothTime));
+    CHECK(sameBits(r.minOrthoHeight, d.minOrthoHeight) && sameBits(r.maxOrthoHeight, d.maxOrthoHeight));
+    CHECK(sameBits(r.shakeMaxOffset, d.shakeMaxOffset) && sameBits(r.traumaDecay, d.traumaDecay));
+    // The file says what the reader makes of it, so a second write of what was read is the same text.
+    registry.emplace_or_replace<CameraFollowComponent>(entity, r);
+    CHECK_MSG(writeRig(registry, entity) == text, "write, read, write is a fixed point\n" + text);
+
+    // A value the reader accepts is written as it stands: zero is a time of nothing, an extent of nothing and a zoom that lets go.
+    entt::registry second;
+    const entt::entity zeros = second.create();
+    auto& z = second.emplace<CameraFollowComponent>(zeros);
+    z.smoothTime = 0.0f;
+    z.deadZone = glm::vec2(0.0f, 0.5f);
+    z.lookAheadDistance = 0.0f;
+    z.zoomTarget = 0.0f;
+    z.zoomSmoothTime = 0.0f;
+    z.shakeMaxOffset = 0.0f;
+    z.traumaDecay = 0.0f;
+    z.shakeFrequency = 0.001f;
+    z.designSize = glm::vec2(1.0f, 1.0f);
+    Loaded zeroed(writeRig(second, zeros));
+    CHECK(zeroed.follow() != nullptr && sameAuthored(*zeroed.follow(), z));
+
+    // The same for the layer: its factor and anchor are any finite number, and a number that is not is the default (as before).
+    entt::registry third;
+    const entt::entity layer = third.create();
+    auto& parallax = third.emplace<ParallaxComponent>(layer);
+    parallax.factor = glm::vec2(0.0f, -2.0f);
+    parallax.anchor = glm::vec2(0.0f, 0.0f);
+    Loaded layerLoaded(writeRig(third, layer));
+    CHECK(layerLoaded.parallax() != nullptr && sameBits(layerLoaded.parallax()->factor, parallax.factor));
+}
+
 static void testParallaxRoundTripsAndReadsHostileValuesAsItsDefaults() {
     entt::registry registry;
     const entt::entity entity = registry.create();
@@ -804,6 +874,7 @@ static void runTests() {
     testTheEnumsAreWordsAndAnUnknownWordIsTheDefault();
     testAHostileFileLoadsEveryBadFieldAsItsDefault();
     testAComponentThatIsNotFiniteIsWrittenAsItsDefault();
+    testAValueTheReaderRefusesIsWrittenAsItsDefault();
     testParallaxRoundTripsAndReadsHostileValuesAsItsDefaults();
     testTheComponentCodecCarriesTheRigAndAPlainEntityIsUnchanged();
     testASceneKeepsTheTargetAndTheRigStartsFromNothing();
@@ -818,4 +889,4 @@ static void runTests() {
     testAddingARigGivesACameraOnlyWhereThereIsNone();
 }
 
-TEST_MAIN("test_camerarig", 245)
+TEST_MAIN("test_camerarig", 263)

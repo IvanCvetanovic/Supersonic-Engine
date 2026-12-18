@@ -107,13 +107,19 @@ glm::vec2 vec2Or(const Json::Value& value, const glm::vec2& fallback, Axis&& axi
 // ---- Writing ------------------------------------------------------------------------------------------------------------------
 //
 // ComponentCodec::Write has put a stream on every number it writes that cannot name a non-finite one; these are written straight
-// to the stream like the rest of it, but also correct when this is called on its own: a value that is not finite is written as
-// the default of its field, which is what the reader would have made of it.
+// to the stream like the rest of it, but also correct when this is called on its own: a value the reader would refuse is written
+// as the default of its field, which is what the reader would have made of it. So a write and a read give back the same
+// component, whatever a script or a line of code left in the live one (the review of S16: a frequency or a pixels-per-unit of 0, and
+// a time below zero, were written as they stood and read back as the default, so Stop, undo and a save did not give back what Play
+// had). Each rule is the reader's own (finiteOr, nonNegativeOr, positiveOr above), field for field.
 
 float safe(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
+float nonNegative(float value, float fallback) { return (std::isfinite(value) && value >= 0.0f) ? value : fallback; }
+float positive(float value, float fallback) { return (std::isfinite(value) && value > 0.0f) ? value : fallback; }
 
-void writeVec2(std::ostream& out, const glm::vec2& value, const glm::vec2& fallback) {
-    out << "[" << safe(value.x, fallback.x) << ", " << safe(value.y, fallback.y) << "]";
+template <class Axis>
+void writeVec2(std::ostream& out, const glm::vec2& value, const glm::vec2& fallback, Axis&& axis) {
+    out << "[" << axis(value.x, fallback.x) << ", " << axis(value.y, fallback.y) << "]";
 }
 
 const char* flag(bool value) { return value ? "true" : "false"; }
@@ -128,29 +134,29 @@ void Write(const entt::registry& registry, entt::entity entity, std::ostream& ou
         out << indent << "\"CameraFollow\": {\n";
         // The id of a target is an integer and never a float, and it is written only when there is one.
         if (rig->target.id != EntityIds::kNone) out << member << "\"Target\": " << rig->target.id << ",\n";
-        out << member << "\"Offset\": "; writeVec2(out, rig->offset, d.offset); out << ",\n";
+        out << member << "\"Offset\": "; writeVec2(out, rig->offset, d.offset, safe); out << ",\n";
         out << member << "\"Model\": \"" << modelWord(rig->model) << "\",\n";
-        out << member << "\"SmoothTime\": " << safe(rig->smoothTime, d.smoothTime) << ",\n";
-        out << member << "\"DeadZone\": "; writeVec2(out, rig->deadZone, d.deadZone); out << ",\n";
+        out << member << "\"SmoothTime\": " << nonNegative(rig->smoothTime, d.smoothTime) << ",\n";
+        out << member << "\"DeadZone\": "; writeVec2(out, rig->deadZone, d.deadZone, nonNegative); out << ",\n";
         out << member << "\"LookAhead\": \"" << lookAheadWord(rig->lookAheadSource) << "\",\n";
-        out << member << "\"LookAheadDistance\": " << safe(rig->lookAheadDistance, d.lookAheadDistance) << ",\n";
-        out << member << "\"LookAheadTime\": " << safe(rig->lookAheadTime, d.lookAheadTime) << ",\n";
-        out << member << "\"LookAheadHalfLife\": " << safe(rig->lookAheadHalfLife, d.lookAheadHalfLife) << ",\n";
-        out << member << "\"ZoomTarget\": " << safe(rig->zoomTarget, d.zoomTarget) << ",\n";
-        out << member << "\"ZoomSmoothTime\": " << safe(rig->zoomSmoothTime, d.zoomSmoothTime) << ",\n";
-        out << member << "\"MinOrthoHeight\": " << safe(rig->minOrthoHeight, d.minOrthoHeight) << ",\n";
-        out << member << "\"MaxOrthoHeight\": " << safe(rig->maxOrthoHeight, d.maxOrthoHeight) << ",\n";
+        out << member << "\"LookAheadDistance\": " << nonNegative(rig->lookAheadDistance, d.lookAheadDistance) << ",\n";
+        out << member << "\"LookAheadTime\": " << nonNegative(rig->lookAheadTime, d.lookAheadTime) << ",\n";
+        out << member << "\"LookAheadHalfLife\": " << nonNegative(rig->lookAheadHalfLife, d.lookAheadHalfLife) << ",\n";
+        out << member << "\"ZoomTarget\": " << nonNegative(rig->zoomTarget, d.zoomTarget) << ",\n";
+        out << member << "\"ZoomSmoothTime\": " << nonNegative(rig->zoomSmoothTime, d.zoomSmoothTime) << ",\n";
+        out << member << "\"MinOrthoHeight\": " << nonNegative(rig->minOrthoHeight, d.minOrthoHeight) << ",\n";
+        out << member << "\"MaxOrthoHeight\": " << nonNegative(rig->maxOrthoHeight, d.maxOrthoHeight) << ",\n";
         out << member << "\"UseBounds\": " << flag(rig->useBounds) << ",\n";
-        out << member << "\"BoundsMin\": "; writeVec2(out, rig->boundsMin, d.boundsMin); out << ",\n";
-        out << member << "\"BoundsMax\": "; writeVec2(out, rig->boundsMax, d.boundsMax); out << ",\n";
-        out << member << "\"ShakeMaxOffset\": " << safe(rig->shakeMaxOffset, d.shakeMaxOffset) << ",\n";
-        out << member << "\"TraumaDecay\": " << safe(rig->traumaDecay, d.traumaDecay) << ",\n";
-        out << member << "\"ShakeFrequency\": " << safe(rig->shakeFrequency, d.shakeFrequency) << ",\n";
+        out << member << "\"BoundsMin\": "; writeVec2(out, rig->boundsMin, d.boundsMin, safe); out << ",\n";
+        out << member << "\"BoundsMax\": "; writeVec2(out, rig->boundsMax, d.boundsMax, safe); out << ",\n";
+        out << member << "\"ShakeMaxOffset\": " << nonNegative(rig->shakeMaxOffset, d.shakeMaxOffset) << ",\n";
+        out << member << "\"TraumaDecay\": " << nonNegative(rig->traumaDecay, d.traumaDecay) << ",\n";
+        out << member << "\"ShakeFrequency\": " << positive(rig->shakeFrequency, d.shakeFrequency) << ",\n";
         out << member << "\"ShakeSeed\": " << rig->shakeSeed << ",\n";
         out << member << "\"ShakeAffectsPicking\": " << flag(rig->shakeAffectsPicking) << ",\n";
         out << member << "\"Fit\": \"" << fitWord(rig->fit) << "\",\n";
-        out << member << "\"DesignSize\": "; writeVec2(out, rig->designSize, d.designSize); out << ",\n";
-        out << member << "\"PixelsPerUnit\": " << safe(rig->pixelsPerUnit, d.pixelsPerUnit) << ",\n";
+        out << member << "\"DesignSize\": "; writeVec2(out, rig->designSize, d.designSize, positive); out << ",\n";
+        out << member << "\"PixelsPerUnit\": " << positive(rig->pixelsPerUnit, d.pixelsPerUnit) << ",\n";
         out << member << "\"PixelSnap\": " << flag(rig->pixelSnap) << "\n";
         out << indent << "},\n";
     }
@@ -158,8 +164,8 @@ void Write(const entt::registry& registry, entt::entity entity, std::ostream& ou
     if (const auto* layer = registry.try_get<ParallaxComponent>(entity)) {
         const ParallaxComponent d;
         out << indent << "\"Parallax\": {\n";
-        out << member << "\"Factor\": "; writeVec2(out, layer->factor, d.factor); out << ",\n";
-        out << member << "\"Anchor\": "; writeVec2(out, layer->anchor, d.anchor); out << "\n";
+        out << member << "\"Factor\": "; writeVec2(out, layer->factor, d.factor, safe); out << ",\n";
+        out << member << "\"Anchor\": "; writeVec2(out, layer->anchor, d.anchor, safe); out << "\n";
         out << indent << "},\n";
     }
 }
