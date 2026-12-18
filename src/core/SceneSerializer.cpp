@@ -182,6 +182,7 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
         // committed scene file do not move; a reader treats an absent key as off.
         if (physics.stableContactOrder) file << ", \"StableContactOrder\": true";
         if (physics.sortedContactExits) file << ", \"SortedContactExits\": true";
+        if (physics.interpolateDynamicBodies) file << ", \"InterpolateDynamicBodies\": true";
         writeSolverSettings(file, physics.solver);
         writeLayerNames(file, physics.layerNames);
         file << " },\n";
@@ -458,6 +459,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         physics.groundPlaneY = node["GroundPlaneY"].AsFloat(0.0f);
         physics.stableContactOrder = node["StableContactOrder"].AsBool(false);
         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
+        physics.interpolateDynamicBodies = node["InterpolateDynamicBodies"].AsBool(false);
         physics.solver = readSolverSettings(node);
         physics.layerNames = readLayerNames(node);
     }

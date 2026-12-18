@@ -2512,6 +2512,111 @@ static void testTheOldPokesAndTheOldFieldsStillMeanWhatTheyMeant() {
     CHECK_NEAR(drawnX(registry, entity, 0.5f), 50.0f);
 }
 
+// ---- S17, step 4: the switch that draws dynamic bodies between ticks ---------------------------------------------------------------------
+
+static entt::entity addBody(entt::registry& registry, float x, bool kinematic = false) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(x, 0.0f, 0.0f);
+    registry.emplace<RigidBodyComponent>(entity).isKinematic = kinematic;
+    return entity;
+}
+
+static void setSwitch(entt::registry& registry, bool on) {
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    registry.ctx().get<PhysicsSettings>().interpolateDynamicBodies = on;
+}
+
+static void testTheSwitchInterpolatesEveryDynamicBodyAndNothingElse() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity dynamic = addBody(registry, 0.0f);
+    const entt::entity kinematic = addBody(registry, 0.0f, true);
+    const entt::entity scenery = registry.create();                          // a collider with no body
+    registry.emplace<TransformComponent>(scenery);
+    const entt::entity parented = addBody(registry, 0.0f);                    // a body under something: its transform is local
+    registry.emplace<HierarchyComponent>(parented, scenery);
+    const entt::entity compound = addBody(registry, 0.0f);                    // a body with a child: the child would read its drawn pose (H1 x H3)
+    const entt::entity part = registry.create();
+    registry.emplace<TransformComponent>(part);
+    registry.emplace<HierarchyComponent>(part, compound);
+    const entt::entity authored = addBody(registry, 0.0f, true);              // by hand: not the switch's to touch
+    registry.emplace<InterpolatedTransformComponent>(authored);
+
+    tickEachTo(registry, {{dynamic, 0.0f}});
+    CHECK_MSG(registry.all_of<InterpolatedTransformComponent>(dynamic) && registry.get<InterpolatedTransformComponent>(dynamic).automatic, "a dynamic body is made interpolated, marked as the engine's");
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(kinematic), "a kinematic body is not");
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(scenery) && !registry.all_of<InterpolatedTransformComponent>(part), "nor are entities with no body");
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(parented), "nor a body under a parent");
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(compound), "nor a body with children");
+    CHECK_MSG(registry.all_of<InterpolatedTransformComponent>(authored) && !registry.get<InterpolatedTransformComponent>(authored).automatic, "and a component made by hand is left as it is");
+
+    // It really is drawn between ticks from the second tick on.
+    tickEachTo(registry, {{dynamic, 10.0f}});
+    CHECK_NEAR(drawnX(registry, dynamic, 0.5f), 5.0f);
+    CHECK_NEAR(drawnX(registry, dynamic, 1.0f), 10.0f);
+}
+
+static void testTheSwitchOffTakesBackOnlyWhatItMadeAndLeavesTheAuthoritativeValue() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity dynamic = addBody(registry, 0.0f);
+    const entt::entity authored = addBody(registry, 0.0f);
+    registry.emplace<InterpolatedTransformComponent>(authored);
+    for (const float x : {0.0f, 10.0f}) tickEachTo(registry, {{dynamic, x}, {authored, x}});
+    CHECK_NEAR(drawnX(registry, dynamic, 0.5f), 5.0f);        // the frame draws 5; the world is at 10
+
+    setSwitch(registry, false);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(dynamic), "turned off, the engine's components are taken back");
+    CHECK_MSG(registry.all_of<InterpolatedTransformComponent>(authored), "and the one made by hand is not");
+    CHECK_MSG(registry.get<TransformComponent>(dynamic).position.x == 10.0f, "after the world's own value is put back over the drawn one, so the tick reads the simulation");
+    InterpolationSystem::EndTick(registry);
+}
+
+static void testABodyThatStopsBeingEligibleLosesItsAutomaticComponent() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    tickEachTo(registry, {{body, 0.0f}});
+    CHECK(registry.all_of<InterpolatedTransformComponent>(body));
+    registry.get<RigidBodyComponent>(body).isKinematic = true;
+    tickEachTo(registry, {{body, 1.0f}});
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "a body that became kinematic is not interpolated by the switch any more");
+    registry.get<RigidBodyComponent>(body).isKinematic = false;
+    registry.emplace<HierarchyComponent>(body, registry.create());
+    tickEachTo(registry, {{body, 2.0f}});
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "nor one that was given a parent");
+}
+
+static void testTheSwitchIsOffWithNoSettingsAndChangesNothingTheSimulationHashes() {
+    // No PhysicsSettings in the registry (a game that never made one): nothing is added. And with the switch on or off, a scripted motion hashes the same at every tick.
+    entt::registry none;
+    const entt::entity lone = addBody(none, 0.0f);
+    tickEachTo(none, {{lone, 1.0f}});
+    CHECK(!none.all_of<InterpolatedTransformComponent>(lone));
+
+    const auto run = [](bool on) {
+        entt::registry registry;
+        setSwitch(registry, on);
+        const entt::entity body = addBody(registry, 0.0f);
+        std::vector<uint64_t> hashes;
+        float drawn = 0.0f;
+        for (int tick = 0; tick < 10; ++tick) {
+            InterpolationSystem::BeginTick(registry);
+            hashes.push_back(StateHash::Compute(registry));
+            registry.get<TransformComponent>(body).position.x = static_cast<float>(tick * 2);
+            InterpolationSystem::EndTick(registry);
+            InterpolationSystem::Apply(registry, 0.5f);
+            drawn += registry.get<TransformComponent>(body).position.x;
+        }
+        return std::make_pair(hashes, drawn);
+    };
+    const auto off = run(false);
+    const auto on = run(true);
+    CHECK_MSG(off.first == on.first, "the state hash, taken where a recording takes it, is the same with the switch on");
+    CHECK_MSG(off.second != on.second, "and the control: what is drawn is not (a switch that did nothing would pass the line above)");
+}
+
 // ---- S32: the solver's settings are in the hash only when they are not the defaults ------------------------------------------------------
 
 // Each of the thirteen fields moved off its default to a value that is in range, so that Sanitised() leaves it alone.
@@ -2989,6 +3094,10 @@ static void runTests() {
     testACameraSnapAndTeleportDistanceCutLikeAnEntity();
     testARunWithSnapCallsHashesLikeTheRunWithoutThem();
     testTheOldPokesAndTheOldFieldsStillMeanWhatTheyMeant();
+    testTheSwitchInterpolatesEveryDynamicBodyAndNothingElse();
+    testTheSwitchOffTakesBackOnlyWhatItMadeAndLeavesTheAuthoritativeValue();
+    testABodyThatStopsBeingEligibleLosesItsAutomaticComponent();
+    testTheSwitchIsOffWithNoSettingsAndChangesNothingTheSimulationHashes();
     testACameraTurnsTheShortWayRound();
     testACameraWithoutTheComponentIsLeftAlone();
     testAFrameIsDrawnBetweenTheLastTwoTicks();
@@ -3044,4 +3153,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 423)
+TEST_MAIN("test_determinism", 441)

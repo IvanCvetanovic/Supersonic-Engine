@@ -993,6 +993,18 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    if (const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(entity); interpolated && !interpolated->automatic) {
+        // The opt-in is the key (card S17, step 4); its one authored number is written only when it is not the default. The pose
+        // the component holds (previous, current, captured, a pending snap) is runtime state: a saved half-finished slide would
+        // restore a motion between two ticks that no longer exist, and the first tick of a loaded entity seeds it. A component the
+        // ENGINE made for PhysicsSettings::interpolateDynamicBodies is not the scene's: the switch is what is saved.
+        out << indent << "\"Interpolated\": {";
+        if (interpolated->teleportDistance != 0.0f) {
+            out << " \"TeleportDistance\": " << jsonSafe(interpolated->teleportDistance, "an interpolated entity's teleport distance") << " ";
+        }
+        out << "},\n";
+    }
+
     if (const auto* tilemap = registry.try_get<TilemapComponent>(entity)) {
         // The cells are written ONE MAP ROW PER LINE, so the scene file shows
         // the map the way the screen does and a diff of one changed tile is
@@ -1827,6 +1839,18 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             sprite.playing = s["Playing"].AsBool(true);
             sprite.frame = asU32(s["Frame"].AsNumber(0.0));
             sprite.elapsed = s["Elapsed"].AsFloat(0.0f);
+        }
+    }
+
+    if (node.Has("Interpolated")) {
+        // Present means opted in, whatever it holds. Fresh runtime state, `automatic` off: this is the scene's component and the world switch
+        // never takes it back. A distance that is not a finite positive number (a negative, text, 1e999) is no limit, not a limit of the
+        // wrong sign: the same rule EndTick applies, applied where the file is read.
+        auto& interpolated = registry.emplace_or_replace<InterpolatedTransformComponent>(entity);
+        const auto& i = node["Interpolated"];
+        if (i.IsObject()) {
+            const float distance = i["TeleportDistance"].AsFloat(0.0f);
+            interpolated.teleportDistance = (std::isfinite(distance) && distance > 0.0f) ? distance : 0.0f;
         }
     }
 

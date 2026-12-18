@@ -790,6 +790,65 @@ static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
               "Stop restores the settings the scene had at Play, and discards the ones tuned during it");
 }
 
+static void testInterpolationIsOneUndoStepAndSurvivesPlayAndStop() {
+    // Card S17, step 4: an entity made interpolated, its teleport distance and the world's "interpolate dynamic bodies" switch are scene state the
+    // Inspector edits in place; undo, redo and Play/Stop all work by serialising the registry, so what is held is that each IS carried and each is ONE step.
+    entt::registry registry;
+    const auto crate = addEntity(registry, "Crate");
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+
+    // The entity and its component as the registry holds them NOW. An undo, a redo and a Stop reload the scene, so a handle taken before
+    // them is not the entity: it is found again by its name. FAILS by name when it is not there (a `get` of a missing component is UB).
+    const auto crateNow = [&]() {
+        for (const auto entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == "Crate") return entity;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto interpolated = [&]() -> InterpolatedTransformComponent& {
+        static InterpolatedTransformComponent none;
+        const entt::entity entity = crateNow();
+        auto* found = entity == entt::null ? nullptr : registry.try_get<InterpolatedTransformComponent>(entity);
+        CHECK_MSG(found != nullptr, "the entity is interpolated");
+        return found != nullptr ? *found : none;
+    };
+
+    EditHistory history;
+    history.Reset(registry);
+
+    registry.emplace<InterpolatedTransformComponent>(crate);   // the handle is good until the first undo   // "Add Component > Interpolated"
+    CHECK_MSG(history.CommitIfChanged(registry), "adding the component is a step");
+    interpolated().teleportDistance = 12.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is its distance");
+    CHECK_MSG(!history.CommitIfChanged(registry), "once");
+    registry.ctx().get<PhysicsSettings>().interpolateDynamicBodies = true;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is the world switch");
+    // The runtime fields move on every tick and are not an edit.
+    interpolated().captured = true;
+    interpolated().currentPosition = glm::vec3(4.0f);
+    CHECK_MSG(!history.CommitIfChanged(registry), "a tick of interpolation is not an edit");
+    CHECK_EQ(history.UndoDepth(), size_t{3});
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(!registry.ctx().get<PhysicsSettings>().interpolateDynamicBodies, "undo turns the switch back off");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(crateNow() != entt::null && registry.all_of<InterpolatedTransformComponent>(crateNow()) && interpolated().teleportDistance == 0.0f,
+              "undo gives the distance back");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(crateNow()), "and the last undo takes the component away");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(interpolated().teleportDistance == 12.5f, "redo puts the distance back, to the bit");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    interpolated().teleportDistance = 99.0f;
+    registry.ctx().get<PhysicsSettings>().interpolateDynamicBodies = false;
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(interpolated().teleportDistance == 12.5f, "Stop restores the authored distance and discards the tuned one");
+    CHECK_MSG(!interpolated().captured, "and the interpolation starts over, as a loaded entity does");
+}
+
 // S2: the RigidBody's three opt-in fields and the character controller's authored fields survive an undo, a redo and a Play/Stop (which all work by serialising the registry), and the
 // controller's runtime State does not: it is reset by each, like a sleeping flag, because a scene saved with a character "grounded on" an entity that no longer exists would be wrong.
 static void testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop() {
@@ -1199,6 +1258,7 @@ static void runTests() {
     testLabelsDescribeTheStep();
     testCommitBeforeResetSelfInitialises();
     testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
+    testInterpolationIsOneUndoStepAndSurvivesPlayAndStop();
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
     testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
@@ -1207,4 +1267,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 427)
+TEST_MAIN("test_undo", 454)

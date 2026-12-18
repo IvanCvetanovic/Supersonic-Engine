@@ -562,6 +562,13 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
 
+    // Interpolated (card S17, step 4): the opt-in and its one authored number. The runtime fields are set too, to show they are not carried.
+    auto& interpolated = registry.emplace<InterpolatedTransformComponent>(entity);
+    interpolated.teleportDistance = 7.5f;
+    interpolated.captured = true;
+    interpolated.snapPending = true;
+    interpolated.previousPosition = glm::vec3(9.0f, 9.0f, 9.0f);
+
     return entity;
 }
 
@@ -868,6 +875,14 @@ static void testPrefabRoundTripsEveryField() {
         if (transform) CHECK_NEAR(transform->scale.x, 2.0f);
 
         CHECK_MSG(registry.all_of<InactiveComponent>(clone), "an instance of a prefab saved from a switched-off entity starts switched off");
+
+        const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(clone);
+        CHECK_MSG(interpolated != nullptr, "an interpolated entity's prefab instance is interpolated");
+        if (interpolated) {
+            CHECK_MSG(interpolated->teleportDistance == 7.5f, "with its teleport distance");
+            CHECK_MSG(!interpolated->captured && !interpolated->snapPending && interpolated->previousPosition == glm::vec3(0.0f),
+                      "and none of the runtime pose, which the first tick makes");
+        }
 
         const auto* material = registry.try_get<MaterialComponent>(clone);
         CHECK(material != nullptr);
@@ -1913,6 +1928,85 @@ static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
     const auto& cleared = loaded.ctx().get<PhysicsSettings>();
     CHECK_MSG(!cleared.stableContactOrder && !cleared.sortedContactExits,
               "a scene that does not ask for the switches does not inherit them");
+}
+
+static void testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved() {
+    // Card S17, step 4: the opt-in is the component's presence ("Interpolated": {}), its one authored number is written only when it is not
+    // zero, and none of the runtime pose is ever written (a saved slide between two ticks that no longer exist would be wrong).
+    entt::registry registry;
+    const auto plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    const std::string without = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(without.find("Interpolated") == std::string::npos, "an entity that is not interpolated writes no key: the scene is the bytes it was");
+
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& interpolated = registry.emplace<InterpolatedTransformComponent>(entity);
+    interpolated.captured = true;
+    interpolated.currentPosition = glm::vec3(5.0f);
+    interpolated.snapPending = true;
+    std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"Interpolated\": {}") != std::string::npos, "the opt-in with no distance is an empty object");
+    CHECK_MSG(text.find("TeleportDistance") == std::string::npos, "and a zero distance is not written");
+    CHECK_MSG(text.find("captured") == std::string::npos && text.find("Captured") == std::string::npos && text.find("Previous") == std::string::npos &&
+                  text.find("SnapPending") == std::string::npos,
+              "and no runtime field is");
+
+    interpolated.teleportDistance = 3.25f;
+    text = SceneSerializer::SerializeToString(registry);
+    CHECK(text.find("\"TeleportDistance\": 3.25") != std::string::npos);
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int found = 0;
+    for (const auto e : loaded.view<InterpolatedTransformComponent>()) {
+        const auto& read = loaded.get<InterpolatedTransformComponent>(e);
+        ++found;
+        CHECK_MSG(read.teleportDistance == 3.25f && !read.captured && !read.snapPending && !read.automatic && read.currentPosition == glm::vec3(0.0f),
+                  "it loads as a fresh component with its distance: the first tick seeds it");
+    }
+    CHECK_MSG(found == 1, "and only the entity that asked");
+
+    // What the engine makes for itself is not the scene's: the switch is what is saved.
+    registry.get<InterpolatedTransformComponent>(entity).automatic = true;
+    CHECK_MSG(SceneSerializer::SerializeToString(registry).find("Interpolated") == std::string::npos, "an automatic component is not written");
+    registry.get<InterpolatedTransformComponent>(entity).automatic = false;
+
+    // A hand-edited file: a negative, a text, and a value that is not an object are all an opt-in with no distance, not an error and not a limit.
+    for (const char* hostile : {"{\"TeleportDistance\": -4}", "{\"TeleportDistance\": \"far\"}", "true", "{\"TeleportDistance\": 1e999}"}) {
+        entt::registry odd;
+        std::string edited = text;
+        const size_t at = edited.find("\"Interpolated\": {");
+        const size_t end = edited.find('}', at);
+        CHECK_MSG(at != std::string::npos && end != std::string::npos, "the hostile cases start from a scene that has the key");
+        if (at == std::string::npos || end == std::string::npos) continue;
+        edited.replace(at, end - at + 1, std::string("\"Interpolated\": ") + hostile);
+        CHECK_MSG(SceneSerializer::DeserializeFromString(odd, edited).ok, std::string("a scene with Interpolated = ") + hostile + " loads");
+        for (const auto e : odd.view<InterpolatedTransformComponent>()) {
+            CHECK_MSG(odd.get<InterpolatedTransformComponent>(e).teleportDistance == 0.0f, std::string("and reads as no limit: ") + hostile);
+        }
+    }
+}
+
+static void testTheDynamicBodySwitchIsWrittenOnlyWhenOn() {
+    // Card S17, step 4: PhysicsSettings::interpolateDynamicBodies, as the other opt-in switches: written only when on, absent is off, never inherited.
+    entt::registry plain;
+    plain.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const std::string off = SceneSerializer::SerializeToString(plain);
+    CHECK_MSG(off.find("InterpolateDynamicBodies") == std::string::npos, "with it off the scene text carries no key");
+
+    entt::registry on;
+    PhysicsSettings settings;
+    settings.interpolateDynamicBodies = true;
+    on.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const std::string text = SceneSerializer::SerializeToString(on);
+    CHECK_MSG(text.find("\"InterpolateDynamicBodies\": true") != std::string::npos, "with it on the key is written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    CHECK(loaded.ctx().get<PhysicsSettings>().interpolateDynamicBodies);
+    CHECK(SceneSerializer::DeserializeFromString(loaded, off).ok);
+    CHECK_MSG(!loaded.ctx().get<PhysicsSettings>().interpolateDynamicBodies, "a scene that does not ask does not inherit it");
 }
 
 // ---------------------------------------------------------------------------
@@ -4686,6 +4780,8 @@ static void runTests() {
     testLayerNamesRoundTripAndDefaultsWriteNothing();
     testASceneIsWrittenTheSameWhateverTheProgramsLocaleIs();
     testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn();
+    testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved();
+    testTheDynamicBodySwitchIsWrittenOnlyWhenOn();
     testASnapshotKeepsEveryFloatAndAFileKeepsItsSixDigits();
     testSavedScenesCarryVersion3AndPrefabsAndMaterialsStayAt2();
     testARegistryWithNoIdsSerialisesAsItAlwaysDidExceptTheVersion();
@@ -4763,4 +4859,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1287)
+TEST_MAIN("test_serialize", 1318)

@@ -647,6 +647,12 @@ struct InterpolatedTransformComponent {
 
     // InterpolationSystem::Snap asks for the cut here; the next EndTick makes it and clears it. Runtime state like the rest.
     bool snapPending{false};
+
+    // Made by the engine, not by a person or a game (card S17, step 4): PhysicsSettings::interpolateDynamicBodies gives every dynamic
+    // body one, marked here, and takes back the ones it made when the switch goes off or the body stops being eligible. Never saved
+    // (the switch is what is saved), so a scene written while the switch is on carries no per-entity key for them. A component added
+    // by hand, or authored in a scene, is not automatic and is never removed by the switch.
+    bool automatic{false};
 };
 
 // The camera's counterpart, for a game that moves its camera on the TICK.
