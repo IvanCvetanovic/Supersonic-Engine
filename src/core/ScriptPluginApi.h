@@ -103,8 +103,9 @@
  *       refused without a write and answer 0. Every call answers 1 when it reached a rig and wrote, else 0.
  *       WHAT A CALL DOES. The writes are applied at once and are tick state: the rig's own update runs in the `commands` step, after every script of the tick, so a shake asked for in
  *       tick T is in the picture of tick T, and setTarget, setZoom and cut take effect in the same tick's follow. They are in the state hash (the rig's trauma, target and zoom target
- *       are folded while the component exists), so a replay that makes the same calls on the same ticks agrees and one that does not diverges. shake ADDS trauma (held to 1: two
- *       shakes in one tick are the same as one of their sum, in either order); setTarget, setZoom and cut REPLACE, so two scripts that disagree about one camera in one tick leave
+ *       are folded while the component exists), so a replay that makes the same calls on the same ticks agrees and one that does not diverges. shake ADDS trauma (held to 1 at each
+ *       step: shakes are folded one after the other in the order the scripts ran in, which is deterministic, so a replay folds them alike; float addition is not associative, so
+ *       from a trauma that is not zero two orders can differ in the last bit); setTarget, setZoom and cut REPLACE, so two scripts that disagree about one camera in one tick leave
  *       the result to the order the scripts ran in (the pool order, which the header says depends on how components were added): keep one writer per camera.
  *       WHAT IT DOES NOT DO. It moves no camera by itself, writes no transform and no CameraComponent: the rig does, on its tick. The shake offset is presentation (the render copy of
  *       the camera, never a pointer ray unless the rig's shakeAffectsPicking is set), so what a script reads of the camera does not shake.
@@ -1336,7 +1337,8 @@ typedef struct SupersonicScriptCamera {
 
     /* Adds `amount` of trauma, 0 to 1, to the rig (held to 1 in all). The picture shakes by shakeMaxOffset * trauma^2 along the camera's own right and up and the trauma
      * decays by the rig's traumaDecay a second of tick time, so a hit is a shake(0.4) and an explosion a shake(1). An amount that is not above zero, or not finite, adds nothing
-     * and answers 0. Two calls in one tick add, in either order. */
+     * and answers 0. Two calls in one tick add, in the order the scripts ran in (a fold, each step held to 1: the same bits in every run and every replay, though from a trauma
+     * that is not zero the other order can land one bit away). */
     int (*shake)(void* opaque, SupersonicEntity camera, float amount);
 
     /* Points the rig at `target`, a token of an entity (its stable id is what the rig keeps, so it survives a save). The token 0 CLEARS the target: the rig then leaves the camera

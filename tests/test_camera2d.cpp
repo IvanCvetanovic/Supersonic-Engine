@@ -264,6 +264,20 @@ static void testTrauma() {
     CHECK_EQ(CameraFollow::AddTrauma(0.5f, kInf), 0.5f);
     CHECK_EQ(CameraFollow::AddTrauma(kNaN, 0.5f), 0.5f);                // a trauma that is not a number is 0
     CHECK_EQ(CameraFollow::AddTrauma(7.0f, 0.0f), 1.0f);                // and one above 1 is held to it
+    // Two shakes ADD in the order they are made in, and float addition is not associative (the review of S16: the header said "in either order, with the same bits"). From zero a + b
+    // is b + a, but from 0.02 the two orders of 0.2 and 0.3 land one ulp apart; what a rig holds is the sequential fold, never an order-free sum.
+    const float zeroAB = CameraFollow::AddTrauma(CameraFollow::AddTrauma(0.0f, 0.2f), 0.3f);
+    const float zeroBA = CameraFollow::AddTrauma(CameraFollow::AddTrauma(0.0f, 0.3f), 0.2f);
+    CHECK(sameBits(zeroAB, zeroBA));
+    const float aThenB = CameraFollow::AddTrauma(CameraFollow::AddTrauma(0.02f, 0.2f), 0.3f);
+    const float bThenA = CameraFollow::AddTrauma(CameraFollow::AddTrauma(0.02f, 0.3f), 0.2f);
+    uint32_t aThenBBits = 0;
+    uint32_t bThenABits = 0;
+    std::memcpy(&aThenBBits, &aThenB, sizeof(float));
+    std::memcpy(&bThenABits, &bThenA, sizeof(float));
+    CHECK_EQ(aThenBBits, 0x3f051eb8u);
+    CHECK_EQ(bThenABits, 0x3f051eb9u);
+    CHECK_MSG(aThenBBits != bThenABits, "the two orders of two shakes from a trauma that is not zero are two bit patterns");
     CHECK_NEAR(CameraFollow::DecayTrauma(0.5f, 1.0f, 0.25f), 0.25f);
     CHECK_EQ(CameraFollow::DecayTrauma(0.1f, 1.0f, 5.0f), 0.0f);        // never below 0
     CHECK_EQ(CameraFollow::DecayTrauma(0.5f, -1.0f, 1.0f), 0.5f);       // no decay for a decay or a step that is not positive
@@ -1710,4 +1724,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 546)
+TEST_MAIN("test_camera2d", 550)

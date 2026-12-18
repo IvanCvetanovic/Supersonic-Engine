@@ -3709,7 +3709,32 @@ static void testACameraCallInAScriptIsInTheCameraOfTheSameTick() {
             traumaOf[order] = world.rig(world.camera).trauma;
         }
         CHECK_NEAR(traumaOf[0], 0.5f);
-        CHECK_MSG(std::memcmp(&traumaOf[0], &traumaOf[1], sizeof(float)) == 0, "two shakes in one pass add to the same bits in either order");
+        CHECK_MSG(std::memcmp(&traumaOf[0], &traumaOf[1], sizeof(float)) == 0, "two shakes in one pass from a trauma of zero add to the same bits in either order (a + b == b + a)");
+    }
+    {
+        // The same two scripts from a trauma that is NOT zero. Float addition is not associative, so (t + a) + b and (t + b) + a can differ in the last bit: what the rig
+        // holds is the shakes folded one after the other IN THE ORDER THE SCRIPTS RAN IN, which is the pool's order and so the same in every run and every replay, and not
+        // an order-free sum (the review of S16: the header and UPGRADING said "in either order, with the same bits", which only a start from zero makes true).
+        float traumaOf[2] = {-1.0f, -1.0f};
+        for (int order = 0; order < 2; ++order) {
+            CameraWorld world;
+            world.rig(world.camera).traumaDecay = 0.0f;
+            world.rig(world.camera).trauma = 0.02f;
+            addScripted(world.registry, order == 0 ? "AbiCameraScript" : "AbiSecondCameraScript", glm::vec3(0.0f));
+            addScripted(world.registry, order == 0 ? "AbiSecondCameraScript" : "AbiCameraScript", glm::vec3(0.0f));
+            g_cameraAsk = CameraAsk{};
+            g_cameraAsk.shake = 0.2f;
+            tick(world.registry);
+            traumaOf[order] = world.rig(world.camera).trauma;
+        }
+        const float aThenB = CameraFollow::AddTrauma(CameraFollow::AddTrauma(0.02f, 0.2f), 0.3f);   // 0x3f051eb8
+        const float bThenA = CameraFollow::AddTrauma(CameraFollow::AddTrauma(0.02f, 0.3f), 0.2f);   // 0x3f051eb9
+        CHECK_MSG(std::memcmp(&aThenB, &bThenA, sizeof(float)) != 0, "the premise: from 0.02 the two orders of 0.2 and 0.3 differ in the last bit");
+        for (int order = 0; order < 2; ++order) {
+            CHECK_NEAR(traumaOf[order], 0.52f);
+            CHECK_MSG(std::memcmp(&traumaOf[order], &aThenB, sizeof(float)) == 0 || std::memcmp(&traumaOf[order], &bThenA, sizeof(float)) == 0,
+                      "the trauma is the shakes folded in the order they ran in, one of the two sequential results and never another number");
+        }
     }
     forgetProbes();
 }
@@ -3760,4 +3785,4 @@ static void runTests() {
     testACameraCallInAScriptIsInTheCameraOfTheSameTick();
 }
 
-TEST_MAIN("test_scriptabi", 1109)
+TEST_MAIN("test_scriptabi", 1114)
