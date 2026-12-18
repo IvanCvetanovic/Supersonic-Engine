@@ -143,6 +143,23 @@ UIAnchor readAnchor(const Json::Value& value, UIAnchor fallback) {
     return static_cast<UIAnchor>(std::clamp(raw, 0, static_cast<int>(UIAnchor::BottomRight)));
 }
 
+// Does a scene's "Interpolated" value opt the entity in (card S17, review pass)? An object does, whatever it holds (it carries the distance), and so does the literal
+// true. false and null are the two ways a person says no, so they do not; neither does a number, a text or an array, which nobody can have meant as either answer, and
+// those are logged, so that a file that says "Interpolated": 1 is not silently the opposite of what it was written to be. (Until the review pass the KEY opted in and
+// its value was not read, so "Interpolated": false switched it ON.)
+bool InterpolatedKeyOptsIn(const Json::Value& value) {
+    switch (value.GetType()) {
+    case Json::Type::Object: return true;
+    case Json::Type::Bool: return value.AsBool(false);
+    case Json::Type::Null: return false;
+    case Json::Type::Number:
+    case Json::Type::String:
+    case Json::Type::Array: break;
+    }
+    SUPERSONIC_LOG_WARN("ComponentCodec") << "A scene's \"Interpolated\" is neither an object nor true or false: the entity is not interpolated." << std::endl;
+    return false;
+}
+
 // S10. The spelled-out words of the audio enums: a scene file is read by people, and a number would mean something else the
 // day an enumerator moved. A word this build does not know is the default (the behaviour before the key existed), not an error.
 const char* rolloffWord(AudioRolloff rolloff) {
@@ -1842,10 +1859,10 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
     }
 
-    if (node.Has("Interpolated")) {
-        // Present means opted in, whatever it holds. Fresh runtime state, `automatic` off: this is the scene's component and the world switch
-        // never takes it back. A distance that is not a finite positive number (a negative, text, 1e999) is no limit, not a limit of the
-        // wrong sign: the same rule EndTick applies, applied where the file is read.
+    if (node.Has("Interpolated") && InterpolatedKeyOptsIn(node["Interpolated"])) {
+        // An object (whatever it holds) or the literal true opts in; false and null say no, and so does a shape nobody could mean by it (see InterpolatedKeyOptsIn).
+        // Fresh runtime state, `automatic` off: this is the scene's component and the world switch never takes it back. A distance that is not a finite
+        // positive number (a negative, text, 1e999) is no limit, not a limit of the wrong sign: the same rule EndTick applies, applied where the file is read.
         auto& interpolated = registry.emplace_or_replace<InterpolatedTransformComponent>(entity);
         const auto& i = node["Interpolated"];
         if (i.IsObject()) {
