@@ -5,7 +5,7 @@
 // A tween runs on the simulation tick and is in the state hash while it exists (core/TweenSystem.hpp), so the curve
 // it reads is part of what a replay reproduces: it may not call libm. Every curve here is + - * / and sqrt (exactly
 // rounded) plus DetMath::sin, cos and pow, all evaluated in double and rounded to float ONCE at the end, so any
-// conforming build computes the same bits. tests/test_tween.cpp pins the bits of every curve at twenty inputs
+// conforming build computes the same bits. tests/test_tween.cpp pins the bits of every curve at 22 inputs
 // against tools/easing_ref.py, a transcription of the same operations in Python (regenerate with
 // `python3 tools/easing_ref.py --write tests/test_tween.cpp`; tools/check.sh docs runs `--check`).
 //

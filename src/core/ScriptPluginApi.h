@@ -1404,7 +1404,7 @@ typedef struct SupersonicAnimationEvent {
 typedef struct SupersonicScriptAnimationEx {
     void* opaque;
 
-    /* Starts a tween on `entity` and writes its first value at once. Returns the tween's id (from 1, unique on the entity), or 0 when refused: a token that names nothing, an unknown
+    /* Starts a tween on `entity` and writes its first value at once. Returns the tween's id (from 1, unique among the tweens the entity holds now; the count restarts once the entity has none, so an id of a tween that is gone can come back), or 0 when refused: a token that names nothing, an unknown
      * target or loop, a null `from` or `to`, a value that is not finite (of the channels the target uses), a duration that is negative or not finite (a duration of 0 completes
      * at once, and only a Once tween may have it), a STATE_VALUE with no `stateName` (ignored for the other targets), an entity that lacks what the target writes (a transform,
      * a material, a camera, a script), or sixteen tweens already running on the entity. */
@@ -1417,8 +1417,9 @@ typedef struct SupersonicScriptAnimationEx {
     /* 1 while the tween runs (a Once tween that has completed is not running), else 0. id 0 asks whether ANY tween of the entity runs. */
     int (*tweenIsActive)(void* opaque, SupersonicEntity entity, unsigned int id);
 
-    /* 1 on the tick a Once tween completed, from its last update to the start of the next tick's, and no later: a script that runs on a tick after the tween step of the tick
-     * that completed it reads 1 once. 0 for a looping tween, which never finishes, and for an id that is not there. id 0 asks whether ANY tween of the entity completed. */
+    /* 1 on the tick a Once tween completed, from its last update to the start of the next tick's that runs the entity: a script that runs on a tick after the tween step of the
+     * tick that completed it reads 1 once, unless the entity is switched off, which the step skips, so it reads 1 until the first tick after the entity is switched on.
+     * 0 for a looping tween, which never finishes, and for an id that is not there. id 0 asks whether ANY tween of the entity completed. */
     int (*tweenIsFinished)(void* opaque, SupersonicEntity entity, unsigned int id);
 
     /* Sets the flipbook playing. A non-looping run that has stopped on its last cell starts again from its first; otherwise the frame and the carried time are kept. */

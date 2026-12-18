@@ -437,6 +437,38 @@ static void testAnEntityThatLostItsTargetEndsItsTweenAndASwitchedOffOneDoesNotAd
     CHECK_MSG(off.transform().position.x == 5.0f, "and resumes where it was: " + std::to_string(off.transform().position.x));
 }
 
+static void testAnIdRestartsFromOneOnceTheEntityHasNoTweenAndAFinishedTweenWaitsForASwitchedOffEntity() {
+    // The header said an id was "unique on the entity" and a finish was visible "no later" than the next tick. Neither is
+    // the whole truth: the count of ids lives on the component, which goes with the last tween, and the step does not
+    // look at a switched-off entity, finished tweens included. The ABI says what is true; this pins it.
+    {
+        World w;
+        const uint32_t first = startPosition(w, 10.0f);
+        const uint32_t second = startPosition(w, 20.0f);
+        CHECK_MSG(first == 1u && second == 2u, "ids count up from 1");
+        CHECK_MSG(TweenSystem::Stop(w.registry, w.entity, 0u) == 2u && !w.registry.all_of<TweenComponent>(w.entity), "stopping the last takes the component");
+        const uint32_t again = startPosition(w, 5.0f);
+        CHECK_MSG(again == 1u, "so the next tween is #1 again: an id is unique among the tweens held now, not for the entity's life");
+        CHECK_MSG(!TweenSystem::IsActive(w.registry, w.entity, 2u), "(and an id that is not held is not running)");
+        // A tween that is left running keeps the count going, which is the case the ABI text names.
+        const uint32_t next = startPosition(w, 5.0f);
+        CHECK_MSG(next == 2u, "while a tween is held the count goes on");
+    }
+    {
+        World w;
+        const uint32_t id = startPosition(w, 8.0f, Easing::kLinear, 0.5f);
+        for (int tick = 1; tick <= 32; ++tick) TweenSystem::Update(w.registry, kStep);
+        CHECK_MSG(TweenSystem::IsFinished(w.registry, w.entity, id), "finished on tick 32");
+        Activation::SetActive(w.registry, w.entity, false);
+        for (int tick = 0; tick < 5; ++tick) TweenSystem::Update(w.registry, kStep);
+        CHECK_MSG(TweenSystem::IsFinished(w.registry, w.entity, id) && w.registry.all_of<TweenComponent>(w.entity), "switched off, the step skips the entity: it is still finished five ticks later");
+        Activation::SetActive(w.registry, w.entity, true);
+        CHECK_MSG(TweenSystem::IsFinished(w.registry, w.entity, id), "switching it on does not by itself take the tween away");
+        TweenSystem::Update(w.registry, kStep);
+        CHECK_MSG(!TweenSystem::IsFinished(w.registry, w.entity, id) && !w.registry.all_of<TweenComponent>(w.entity), "the first tick after it is on removes it, and the component");
+    }
+}
+
 // --- in the hash ---------------------------------------------------------------------------------------------------
 
 static void testATweenIsInTheHashExactlyWhileItExists() {
@@ -733,6 +765,7 @@ void runTests() {
     testAFinishedTweenIsSeenForOneTickAndThenGoesAndTakesItsComponentWithIt();
     testStopLeavesTheValueAndAnIdIsOnlyThatTween();
     testAnEntityThatLostItsTargetEndsItsTweenAndASwitchedOffOneDoesNotAdvance();
+    testAnIdRestartsFromOneOnceTheEntityHasNoTweenAndAFinishedTweenWaitsForASwitchedOffEntity();
     testATweenIsInTheHashExactlyWhileItExists();
     testTheNameOfAStateValueAndAFinishedFlagAreStateToo();
     testEveryKindHasItsOwnNameAndNoTwoShareOne();

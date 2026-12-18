@@ -33,7 +33,7 @@ enum class TweenLoop : uint8_t {
 constexpr uint32_t kTweenLoopCount = 3;
 
 struct Tween {
-    uint32_t id{0}; // unique on its entity for the life of the component, from 1
+    uint32_t id{0}; // unique among the tweens the entity holds, from 1; the count restarts when the component is removed (its last tween gone), so an id is not unique for the entity's life
     TweenTarget target{TweenTarget::Position};
     uint32_t easing{0}; // Easing::Kind
     TweenLoop loop{TweenLoop::Once};
@@ -43,8 +43,10 @@ struct Tween {
     // Simulation seconds into the run, accumulated one tick at a time. For Loop it is kept in [0, duration) and
     // for PingPong in [0, 2 * duration): the position in the cycle, not the age.
     float elapsed{0.0f};
-    // True from the tick the run completed (Once only) until the start of the next tick's update, which removes it.
-    // A script or layer running after the tween step of THAT tick sees it; no later tick does.
+    // True from the tick the run completed (Once only) until the next tick's update that RUNS this entity removes it.
+    // A script or layer running after the tween step of THAT tick sees it; no later tick does, unless the entity is
+    // switched off (the step skips an inactive entity, finished tweens included), when it stays visible until the
+    // first tick after the entity is switched on.
     bool finished{false};
     std::string name; // StateValue's entry
 };

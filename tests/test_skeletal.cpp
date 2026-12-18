@@ -1293,6 +1293,30 @@ static void testAModelWithNoEventsMakesNoList() {
     CHECK_MSG(FindAnimationEvents(registry) == nullptr, "no sidecar, no context");
 }
 
+static void testAClipThatPlaysOnceReportsItsFinishWithNoSidecarAtAll() {
+    // What the engine's text said until the review pass was "no sidecar, no list, no context". That holds for a clip that
+    // LOOPS (AnimationSystem::Advance skips a clip with no keys when it loops) and not for one that plays once: its finish
+    // is a list entry whether or not the model has a sidecar, so the context is made on the frame it arrives. Nothing
+    // reads it, it is outside the hash, and the pose and the clock are as they were; this pins that and says it plainly.
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = makeAnimated(registry, library);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    animator.blendDuration = 0.0f;
+    animator.loop = false;
+    for (int i = 0; i < 3; ++i) AnimationSystem::Advance(registry, library, 0.25f);
+    CHECK_MSG(!animator.finished && FindAnimationEvents(registry) == nullptr, "before the end a once clip with no sidecar has made nothing");
+    for (int i = 0; i < 40 && !animator.finished; ++i) AnimationSystem::Advance(registry, library, 0.25f);
+    CHECK_MSG(animator.finished, "the clip arrived at its end");
+    const auto& list = skeletalList(registry);
+    CHECK_MSG(FindAnimationEvents(registry) != nullptr, "and the context exists now, with no sidecar");
+    CHECK_EQ(list.size(), size_t{1});
+    if (list.size() == 1) CHECK_MSG(list[0].kind == AnimationEvent::SkeletalFinished && list[0].entity == entity && list[0].clip == "Bend", "one SkeletalFinished, of this entity and its clip");
+    AnimationSystem::Advance(registry, library, 0.25f);
+    CHECK_MSG(skeletalList(registry).empty(), "parked at the end it reports nothing again");
+}
+
 static void testTheOutgoingClipOfACrossFadeFiresNothing() {
     clearReloadDir();
     installRig(kFixture, "assets/models/bender.bin");
@@ -2457,6 +2481,7 @@ static void runTests() {
     testAdvanceListsTheKeysThisFramesClockCrossed();
     testTwoAnimatorsOnOneClipEachReportTheirOwnKeysAndAFullListCountsWhatItRefuses();
     testAModelWithNoEventsMakesNoList();
+    testAClipThatPlaysOnceReportsItsFinishWithNoSidecarAtAll();
     testTheOutgoingClipOfACrossFadeFiresNothing();
     testAClipThatPlaysOnceFinishes();
     testTheTwoListsAreIndependentAndALoadEmptiesBoth();

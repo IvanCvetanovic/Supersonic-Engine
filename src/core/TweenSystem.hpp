@@ -38,6 +38,11 @@ void Sample(const Tween& tween, float e, float out[4]);
 // The value now: the eased fraction of the tween as it stands, Sample'd.
 void Current(const Tween& tween, float out[4]);
 
+// CALL IT FROM A TICK: a layer's OnFixedUpdate, or a script (the tick's ABI calls). The tween is in the state hash and
+// its clock is the tick's, so a Start from OnUpdate (a frame, not a tick) begins on whichever tick follows the frame
+// that made it, which a run at another frame rate does not reproduce, and a replay cannot see the call at all. The
+// engine does not refuse a call made elsewhere (a test, an editor tool and a tween made before Play are all fine).
+//
 // Starts a tween on `entity` and writes its first value (`from`, at once: the entity is not left at its old value
 // for a tick). Returns the tween's id (from 1), or 0 when refused: no such entity, an unknown target or loop, a
 // non-finite value, a negative or non-finite duration, a StateValue with no name, or kMaxTweensPerEntity running.
@@ -51,8 +56,9 @@ uint32_t Stop(entt::registry& registry, entt::entity entity, uint32_t id);
 // Running now (finished and not yet removed does not count).
 bool IsActive(const entt::registry& registry, entt::entity entity, uint32_t id);
 
-// Completed on the last tick that ran the tween step, and still visible: true from the tween's final update to the
-// start of the next one.
+// Completed on the last tick that ran the tween step for this entity, and still visible: true from the tween's final
+// update to the start of the next update that runs the entity. An inactive entity is skipped by the step, so a
+// finished tween on one stays finished until the first tick after it is switched on.
 bool IsFinished(const entt::registry& registry, entt::entity entity, uint32_t id);
 
 // The tick's step: removes the tweens that finished on the previous one, advances every other by `gameTick` and

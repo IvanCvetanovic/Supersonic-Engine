@@ -15,7 +15,10 @@
 // WHEN, AND WHY IT IS PRESENTATION. The pose a joint has comes from AnimationSystem::EvaluatePoses, which runs once a frame
 // on the FRAME clock after the frame's ticks and its two transform passes, and (by an order the frame keeps, see
 // SupersonicApp::Run) after RenderSystem::SyncResources. Apply runs immediately after it, rewrites the world matrices of the
-// attached entities and their descendants, and the renderer, the debug view and the editor's picture read them from there.
+// attached entities and their descendants, and the renderer and the debug view read them from there. The editor's gizmo and its picking read earlier in the frame
+// (BuildUI, between the two transform passes, before the poses exist), so they see the prop where the transform pass put it, not in the hand; and the debug
+// view's collider outline is a collider's matrix as Apply left it, that is the prop in the hand, which is not where the solver collides it (the solver
+// used the restored matrix).
 // Nothing that is simulated may depend on them: the tick reads the world matrices the LAST transform pass left (a parented
 // collider reads its parent's, the H1 cache), and a matrix the pose changed would make the tick a function of the frame clock.
 // So Apply remembers what each matrix was before it wrote, and Restore, called at the top of the next frame before anything
