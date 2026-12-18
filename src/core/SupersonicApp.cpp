@@ -2113,7 +2113,10 @@ void SupersonicApp::Run() {
         }
 
         // Whichever camera the viewport is showing - the same choice the
-        // editor makes for picking and the gizmo, so all three agree.
+        // editor makes for picking and the gizmo, so all three agree on WHICH
+        // camera it is. (The picture is drawn from a copy of it, made below;
+        // the editor's picking and its handles go through the same copy without
+        // the shake unless the rig asks for it: CameraPresentation::PickingCamera.)
         const CameraComponent* renderCamera = &m_editorLayer->GetEditorCamera().Get();
         entt::entity renderCameraEntity = entt::null;
         if (!m_playMode.IsEditing()) {

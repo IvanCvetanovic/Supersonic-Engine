@@ -243,8 +243,10 @@ const CameraComponent& EditorLayer::viewportCamera(entt::registry& registry) con
 CameraComponent EditorLayer::pickingCamera(entt::registry& registry) {
     if (m_playMode && !m_playMode->IsEditing()) {
         if (const auto entity = FindPrimaryCamera(registry); entity != entt::null) {
-            return CameraPresentation::PickingCamera(registry, entity, registry.get<CameraComponent>(entity),
-                                                     m_offscreenPass->GetWidth(), m_offscreenPass->GetHeight());
+            // Without a target the fit and the snap have nothing to fit to and are skipped (0 by 0 is "not known").
+            const uint32_t width = m_offscreenPass ? m_offscreenPass->GetWidth() : 0;
+            const uint32_t height = m_offscreenPass ? m_offscreenPass->GetHeight() : 0;
+            return CameraPresentation::PickingCamera(registry, entity, registry.get<CameraComponent>(entity), width, height);
         }
     }
     return m_editorCamera.Get();
@@ -1139,8 +1141,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         bool colliderOwnsClick = false;
         if (m_tool == ViewportTool::Collider) {
             const bool editingNow = !m_playMode || m_playMode->IsEditing();
-            m_colliderGizmo.Draw(registry, selectedEntity, viewportCamera(registry), viewportPos, viewportPanelSize, editingNow,
-                                 imageHovered);
+            // The handles are projected through the camera a click is (pickingCamera), so they sit on what the picture shows (the review of S16: through the raw
+            // camera a rig's fit and snap put them off the drawn object).
+            const CameraComponent handleCamera = pickingCamera(registry);
+            m_colliderGizmo.Draw(registry, selectedEntity, handleCamera, viewportPos, viewportPanelSize, editingNow, imageHovered);
             colliderOwnsClick = m_colliderGizmo.OwnsPointer();
         } else {
             m_colliderGizmo.Cancel();
@@ -1148,7 +1152,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
         // The 2D camera rig's overlay (S16): for a selected camera that has one, the dead zone, the bounds, the view and the target. It draws into the
         // same draw list and submits no item, and draws nothing for any other selection.
-        CameraRigGizmo::Draw(registry, selectedEntity, viewportCamera(registry), viewportPos, viewportPanelSize);
+        CameraRigGizmo::Draw(registry, selectedEntity, pickingCamera(registry), viewportPos, viewportPanelSize);
 
         // The tilemap brush takes the click when it is on. Dragging keeps
         // painting, one cell per frame the pointer is over a new one, and the
@@ -1185,7 +1189,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
         // The transform gizmo, unless the collider tool is the tool: that removes any arbitration between two sets of handles.
         if (ViewportToolRules::DrawsTransformGizmo(m_tool)) {
-            const CameraComponent& camera = viewportCamera(registry);
+            const CameraComponent camera = pickingCamera(registry);
             m_inspectorPanel.RenderGizmo(registry, selectedEntity, camera, viewportPos, viewportPanelSize);
         } else {
             // Not called, so ImGuizmo would never see the button of a drag it was in the middle of let go of (C pressed with it down).

@@ -262,11 +262,16 @@ private:
 
     // The camera the viewport is currently looking through: the editor's in
     // edit mode, the scene's primary in play mode. Picking, the gizmo and the
-    // renderer all go through this so they cannot disagree.
+    // renderer all choose THEIR camera by this, so they cannot disagree about
+    // which one it is. (What the renderer draws is a copy of it, made where
+    // SupersonicApp picks the render camera: pickingCamera below is the copy a
+    // click and the handles go through.) Its own uses are what needs the
+    // simulation's camera as it is: whether the view is 2D.
     const CameraComponent& viewportCamera(entt::registry& registry) const;
 
-    // The camera a pointer ray goes through (S16): viewportCamera as the picture is drawn, which for a scene camera with a 2D rig is its
-    // fit and snap, and its shake only when the rig's shakeAffectsPicking is set (CameraPresentation::PickingCamera). By value: it is a copy.
+    // The camera a pointer ray goes through, and the transform gizmo, the collider tool and the camera rig's overlay are projected through (S16): viewportCamera as
+    // the picture is drawn, which for a scene camera with a 2D rig is its fit and snap, and its shake only when the rig's shakeAffectsPicking is set
+    // (CameraPresentation::PickingCamera), so that a handle sits on the object the picture shows and a click lands on it. By value: it is a copy.
     CameraComponent pickingCamera(entt::registry& registry);
 
     // Paints a cell of the selected tilemap under the pointer while the
