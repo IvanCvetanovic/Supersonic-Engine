@@ -184,6 +184,13 @@ public:
     // One tick of every camera that has a CameraFollowComponent, `dt` seconds long. Reads ViewportInfo from the registry's
     // context for the aspect (the recording's, so a replay sees the shape the recorded run did) and never
     // CameraComponent::aspect, which the UI rewrites after the ticks.
+    //
+    // THE TICKS BEFORE THE FIRST VIEWPORT. A frame publishes its ViewportInfo after its ticks, so the ticks of the first frame
+    // run with none and read the view as having no width (the weakest clamp). How many that is depends on the frame rate of a
+    // live run: two ticks at frames of 1/30 s, one at 1/60 s, none at 1/120 s or shorter. A recording keeps the viewport per
+    // tick, so a replay is the recorded run's. Where a wall presses on the camera the difference is gone at the first tick that
+    // has a viewport (the position is clamped and its velocity zeroed); where it does not, it is the spring's own and dies away
+    // with it (about a second at a smooth time of a quarter of one). Held by test_camera2d.
     static void Update(entt::registry& registry, float dt);
 
     // The camera's next tick puts it on its goal exactly (position, velocity and look-ahead cleared, the zoom on its target), and

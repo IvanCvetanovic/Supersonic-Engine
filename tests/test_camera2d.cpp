@@ -1319,6 +1319,7 @@ struct RigLayer final : EngineLayer {
     entt::entity camera{entt::null};
     uint64_t holdAtTick{0};     // 0: never. The tick on which the layer asks for a counted hold (a hold can only be asked for inside a tick)
     uint32_t holdTicks{0};
+    std::vector<bool> hadViewport;   // for each tick, in order: whether a ViewportInfo was in the registry's context when the tick's layers ran (the rig reads it a step later, the same)
 
     const char* Name() const override { return "CameraRigProbe"; }
 
@@ -1339,6 +1340,7 @@ struct RigLayer final : EngineLayer {
     void OnFixedUpdate(entt::registry& registry, float) override {
         const auto* clock = registry.ctx().find<SimulationClock>();
         const float tick = clock != nullptr ? static_cast<float>(clock->tick) : 0.0f;
+        hadViewport.push_back(registry.ctx().find<ViewportInfo>() != nullptr);
         auto& transform = registry.get<TransformComponent>(target);
         transform.position.x = 4.0f * DetMath::sin(0.05f * tick);
         transform.position.y = 1.5f * DetMath::sin(0.03f * tick);
@@ -1455,6 +1457,85 @@ static void testTheRigIsTheSameAtEveryFrameRate() {
         CHECK(sameBits(other.velocity.x, at60.velocity.x) && sameBits(other.velocity.y, at60.velocity.y) && sameBits(other.zoom, at60.zoom));
         CHECK_MSG(other.hash == at60.hash, "and so is the hash");
     }
+}
+
+// THE TICKS BEFORE THE FIRST VIEWPORT (the review of S16). The window's shape reaches the rig through ViewportInfo, which a frame publishes AFTER its ticks, so the ticks of the
+// first frame run with none and read the view as having no width (the weakest clamp). How many ticks that is depends on the frame rate of a LIVE run: the first frame of 1/30 s
+// runs two ticks, one of 1/60 s runs one, and one of 1/120 s or shorter runs none (its first tick comes with the second frame). A recording keeps the viewport per tick, so a replay
+// is the recorded run's and never this. The card said "a tick before the first frame's UI is the only such tick", which holds for 60 Hz and no other rate.
+static void testHowManyTicksRunBeforeTheFirstViewportDependsOnTheFrameRate() {
+    struct Expect { float frame; int leading; };
+    for (const Expect expect : {Expect{1.0f / 30.0f, 2}, Expect{1.0f / 60.0f, 1}, Expect{1.0f / 120.0f, 0}, Expect{1.0f / 144.0f, 0}}) {
+        restProcess();
+        SimulationHost host(headlessOptions(100000));
+        auto layer = std::make_unique<RigLayer>();
+        layer->config = damped();
+        RigLayer* probe = layer.get();
+        host.PushLayer(std::move(layer));
+        int guard = 0;
+        while (host.Tick() < 20 && guard++ < 10000) host.RunFrame(expect.frame);
+        int leading = 0;
+        while (static_cast<size_t>(leading) < probe->hadViewport.size() && !probe->hadViewport[static_cast<size_t>(leading)]) ++leading;
+        CHECK_MSG(leading == expect.leading, "frames of " + std::to_string(expect.frame) + " s: ticks with no viewport " + std::to_string(leading) + ", expected " + std::to_string(expect.leading));
+        bool afterwards = probe->hadViewport.size() >= 20;
+        for (size_t i = static_cast<size_t>(leading); i < probe->hadViewport.size(); ++i) afterwards = afterwards && probe->hadViewport[i];
+        CHECK_MSG(afterwards, "and every tick after them has one");
+        restProcess();
+    }
+}
+
+// What those ticks leave behind (the same review): only the clamp differs between them. Where a wall presses on the camera it is clamped and its velocity zeroed, so nothing of
+// the bare ticks is left from the first tick that has a viewport and the cadences are the same bits. Where no wall presses at first, the camera has headed for a goal the missing
+// width let through, and the difference is the spring's own: it can even grow for a while (the camera that ran bare ticks went on toward the weak wall) and dies away as both
+// settle on the wall, over about a second at a smooth time of a quarter of one. Driven by hand: the viewport is published after `bare` ticks, as a frame of that rate would.
+namespace {
+
+struct BareOutcome {
+    glm::vec2 position{0.0f};
+    glm::vec2 velocity{0.0f};
+};
+
+BareOutcome afterBareTicks(int bare, int ticks, float startX, float jumpTo) {
+    Rig rig(glm::vec3(startX, 0.0f, 0.0f), Model::Damped);
+    rig.follow().useBounds = true;
+    rig.follow().boundsMin = glm::vec2(-20.0f, -50.0f);
+    rig.follow().boundsMax = glm::vec2(20.0f, 50.0f);
+    rig.follow().smoothTime = 0.25f;
+    for (int tick = 1; tick <= ticks; ++tick) {
+        if (tick == bare + 1) rig.publishViewport(1280.0f, 720.0f);   // 16:9 at an orthoHeight of 10: the view is 17.78 wide, so the walls close in by 8.89 on each side
+        if (tick == 2 && jumpTo != startX) rig.moveTarget(glm::vec3(jumpTo, 0.0f, 0.0f));
+        rig.tick();
+    }
+    return BareOutcome{rig.follow().position, rig.follow().velocity};
+}
+
+bool sameOutcome(const BareOutcome& a, const BareOutcome& b) {
+    return sameBits(a.position.x, b.position.x) && sameBits(a.position.y, b.position.y) && sameBits(a.velocity.x, b.velocity.x) && sameBits(a.velocity.y, b.velocity.y);
+}
+
+} // namespace
+
+static void testWhatTheTicksBeforeTheFirstViewportLeaveBehindIsGoneOrDecays() {
+    // A wall pressing from the first tick (the target is 100 away): the same bits in the three cadences from the first tick that has a viewport, the third for two bare ticks.
+    for (const int ticks : {3, 4, 10, 60}) {
+        const BareOutcome two = afterBareTicks(2, ticks, 100.0f, 100.0f);
+        const BareOutcome one = afterBareTicks(1, ticks, 100.0f, 100.0f);
+        const BareOutcome none = afterBareTicks(0, ticks, 100.0f, 100.0f);
+        CHECK_MSG(sameOutcome(two, one) && sameOutcome(one, none), "a wall pressing on the camera leaves nothing of the bare ticks, after tick " + std::to_string(ticks));
+        CHECK_NEAR(two.position.x, 20.0f - 5.0f * 16.0f / 9.0f);
+    }
+    // Before the third tick the cadences are not the same camera (the premise of the sentence above): after the second tick two bare ticks sit at the weak wall and none sits at the
+    // strong one.
+    CHECK_MSG(!sameOutcome(afterBareTicks(2, 2, 100.0f, 100.0f), afterBareTicks(0, 2, 100.0f, 100.0f)), "the premise: two bare ticks and none differ until the viewport has been read");
+
+    // No wall pressing at first: the target jumps to 15 on the second tick, a goal the full width (11.11) holds back and the missing width lets through.
+    const BareOutcome earlyTwo = afterBareTicks(2, 3, 0.0f, 15.0f);
+    const BareOutcome earlyNone = afterBareTicks(0, 3, 0.0f, 15.0f);
+    CHECK_MSG(!sameOutcome(earlyTwo, earlyNone), "the premise: with no wall pressing the cadences are not the same camera on the third tick: " + std::to_string(earlyTwo.position.x) + " against " + std::to_string(earlyNone.position.x));
+    CHECK_MSG(std::fabs(earlyTwo.position.x - earlyNone.position.x) > 1e-3f, "and by more than a rounding error");
+    const BareOutcome lateTwo = afterBareTicks(2, 150, 0.0f, 15.0f);
+    const BareOutcome lateNone = afterBareTicks(0, 150, 0.0f, 15.0f);
+    CHECK_MSG(std::fabs(lateTwo.position.x - lateNone.position.x) < 1e-4f, "and it dies away with the spring (both settle on the strong wall's 11.11): " + std::to_string(lateTwo.position.x) + " against " + std::to_string(lateNone.position.x));
 }
 
 static void testBoundsFollowTheShapeOfTheWindow() {
@@ -1933,6 +2014,8 @@ static void runTests() {
     testTheRigRunsAfterTheLayersInTheSameTick();
     testAHeldTickMovesNoCamera();
     testTheRigIsTheSameAtEveryFrameRate();
+    testHowManyTicksRunBeforeTheFirstViewportDependsOnTheFrameRate();
+    testWhatTheTicksBeforeTheFirstViewportLeaveBehindIsGoneOrDecays();
     testBoundsFollowTheShapeOfTheWindow();
     testAReplayRestoresTheViewportTheBoundsWereReadThrough();
     testACameraWithNoRigIsDrawnAsItIs();
@@ -1950,4 +2033,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 623)
+TEST_MAIN("test_camera2d", 643)
