@@ -1,5 +1,7 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "editor/CameraRigInspector.hpp"
 #include "core/Activation.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -1871,6 +1873,17 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 7c3. CameraFollowComponent and ParallaxComponent (S16): the 2D camera rig and a layer that moves less than the camera. The bodies are in
+    // editor/CameraRigInspector.cpp, which a headless frame can run.
+    if (registry.all_of<CameraFollowComponent>(entity)) {
+        if (removableHeader<CameraFollowComponent>("Camera Follow", registry, entity)) CameraRigInspector::DrawFollow(registry, entity);
+    }
+    if (registry.all_of<ParallaxComponent>(entity)) {
+        if (removableHeader<ParallaxComponent>("Parallax", registry, entity)) CameraRigInspector::DrawParallax(registry, entity);
+    }
+
+    ImGui::Spacing();
+
     // 7d. TilemapColliderComponent (S35): makes the map beside it solid.
     if (registry.all_of<TilemapColliderComponent>(entity)) {
         if (removableHeader<TilemapColliderComponent>("Tilemap Collider", registry, entity)) {
@@ -2858,6 +2871,15 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
             auto& camera = registry.emplace<CameraComponent>(entity);
             camera.isPrimary = !anotherIsPrimary;
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<CameraFollowComponent>(entity) && ImGui::MenuItem("Camera Follow")) {
+            // The 2D camera rig (S16). An entity with no camera is given an orthographic one, which the rig needs to have anything to move.
+            CameraRigInspector::AddFollow(registry, entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<ParallaxComponent>(entity) && ImGui::MenuItem("Parallax")) {
+            registry.emplace<ParallaxComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<UITextComponent>(entity) && ImGui::MenuItem("HUD Text")) {

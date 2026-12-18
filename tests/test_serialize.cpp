@@ -15,6 +15,7 @@
 #include "core/AtomicFile.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/Log.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/EntityIds.hpp"
@@ -4520,6 +4521,72 @@ static void testAHandEditedNineSliceLoadsWithDefaults() {
     CHECK_MSG(huge.border.left == 0.0f, "a negative border is none");
 }
 
+// S16: the 2D camera rig's authored fields are scene data and its runtime half is not; a scene with no rig writes neither key.
+static void testACameraRigSurvivesASaveAndALoadAndASceneWithNoneWritesNoKey() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity hero = addNamed(registry, "Hero");
+    EntityIds::Assign(registry, hero);
+    const entt::entity camera = addNamed(registry, "Camera");
+    EntityIds::Assign(registry, camera);
+    registry.emplace<CameraComponent>(camera);
+    auto& rig = registry.emplace<CameraFollowComponent>(camera);
+    rig.target.id = EntityIds::Of(registry, hero);
+    rig.model = CameraFollowComponent::Model::Lag;
+    rig.smoothTime = 0.6f;
+    rig.deadZone = glm::vec2(1.5f, 0.5f);
+    rig.useBounds = true;
+    rig.boundsMin = glm::vec2(-20.0f, -10.0f);
+    rig.boundsMax = glm::vec2(80.0f, 30.0f);
+    rig.fit = CameraFollowComponent::Fit::Integer;
+    rig.pixelSnap = true;
+    rig.initialised = true;     // runtime: never written
+    rig.position = glm::vec2(7.0f, 7.0f);
+    rig.trauma = 0.5f;
+    const entt::entity layer = addNamed(registry, "Hills");
+    EntityIds::Assign(registry, layer);
+    registry.emplace<ParallaxComponent>(layer).factor = glm::vec2(0.25f, 0.5f);
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"CameraFollow\"") != std::string::npos && text.find("\"Parallax\"") != std::string::npos, "both members are written: " + text);
+    CHECK_MSG(text.find("Trauma\"") == std::string::npos && text.find("\"Position\": [7") == std::string::npos, "no runtime state is written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    const entt::entity again = findNamed(loaded, "Camera");
+    const auto* back = again == entt::null ? nullptr : loaded.try_get<CameraFollowComponent>(again);
+    CHECK(back != nullptr);
+    if (back == nullptr) return;
+    CHECK(back->model == CameraFollowComponent::Model::Lag);
+    CHECK_NEAR(back->smoothTime, 0.6f);
+    CHECK_NEAR(back->deadZone.x, 1.5f);
+    CHECK(back->useBounds && back->pixelSnap && back->fit == CameraFollowComponent::Fit::Integer);
+    CHECK_NEAR(back->boundsMax.y, 30.0f);
+    CHECK_MSG(back->target.Resolve(loaded) == findNamed(loaded, "Hero"), "the target names the same entity after a load");
+    CHECK_MSG(!back->initialised && back->trauma == 0.0f && back->position == glm::vec2(0.0f), "a loaded rig starts from nothing");
+    const entt::entity hills = findNamed(loaded, "Hills");
+    CHECK(hills != entt::null && loaded.try_get<ParallaxComponent>(hills) != nullptr);
+
+    // A scene with no rig has neither key.
+    entt::registry none;
+    none.emplace<CameraComponent>(addNamed(none, "Plain"));
+    const std::string plain = SceneSerializer::SerializeToString(none);
+    CHECK_MSG(plain.find("CameraFollow") == std::string::npos && plain.find("Parallax") == std::string::npos, "no component, no member");
+
+    // A hostile member loads as defaults and the scene loads.
+    entt::registry hostile;
+    const std::string odd = "{\"Entities\": [{\"Tag\": \"C\", \"Transform\": {}, \"CameraFollow\": {\"SmoothTime\": -3, \"ShakeFrequency\": 0, "
+                            "\"DesignSize\": [0, 0], \"Model\": \"warp\"}, \"Parallax\": \"far\", \"HasRenderable\": false}]}";
+    CHECK(SceneSerializer::DeserializeFromString(hostile, odd).ok);
+    for (const entt::entity e : hostile.view<CameraFollowComponent>()) {
+        const CameraFollowComponent defaults;
+        const auto& r = hostile.get<CameraFollowComponent>(e);
+        CHECK(r.smoothTime == defaults.smoothTime && r.shakeFrequency == defaults.shakeFrequency && r.designSize == defaults.designSize);
+        CHECK(r.model == defaults.model);
+    }
+    CHECK_EQ(hostile.view<ParallaxComponent>().size(), size_t(1));
+}
+
 void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -4608,7 +4675,9 @@ void runTests() {
     testAHandEditedRenderableLoadsClampedOrDefaulted();
     testANineSliceSurvivesASaveAndALoad();
     testAHandEditedNineSliceLoadsWithDefaults();
+    // S16.
+    testACameraRigSurvivesASaveAndALoadAndASceneWithNoneWritesNoKey();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1200)
+TEST_MAIN("test_serialize", 1217)

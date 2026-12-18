@@ -7,6 +7,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRepointer.hpp"
 #include "core/Log.hpp"
+#include "editor/CameraRigGizmo.hpp"
 #include "editor/EditorIcons.hpp"
 #include "editor/Theme.hpp"
 #include "core/MaterialSystem.hpp"
@@ -1144,6 +1145,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         } else {
             m_colliderGizmo.Cancel();
         }
+
+        // The 2D camera rig's overlay (S16): for a selected camera that has one, the dead zone, the bounds, the view and the target. It draws into the
+        // same draw list and submits no item, and draws nothing for any other selection.
+        CameraRigGizmo::Draw(registry, selectedEntity, viewportCamera(registry), viewportPos, viewportPanelSize);
 
         // The tilemap brush takes the click when it is on. Dragging keeps
         // painting, one cell per frame the pointer is over a new one, and the

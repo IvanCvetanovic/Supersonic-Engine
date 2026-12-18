@@ -1344,4 +1344,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 300)
+TEST_MAIN("test_camera2d", 392)

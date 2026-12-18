@@ -7,6 +7,7 @@
 #include <limits>
 #include <cmath>
 
+#include "core/CameraRigCodec.hpp"
 #include "core/Components.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/AssetDatabase.hpp"
@@ -1000,6 +1001,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
+    CameraRigCodec::Write(registry, entity, out, indent);
+
     if (const auto* animator = registry.try_get<AnimatorComponent>(entity)) {
         // SkinnedMeshComponent is deliberately NOT persisted: it is entirely
         // derived from the mesh path and rebuilt every frame, so persisting
@@ -1851,6 +1855,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         platform.pingPong = m["PingPong"].AsBool(true);
         platform.pauseTicks = asI32(m["PauseTicks"].AsNumber(0.0));
     }
+
+    CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`
 
     if (node.Has("Animator")) {
         const auto& a = node["Animator"];

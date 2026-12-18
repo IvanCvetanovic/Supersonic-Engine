@@ -119,6 +119,9 @@ add_engine_test(test_camera)
 add_engine_test(test_camera2d)
 # WORKING_DIRECTORY: its driver cases load assets/scenes/MainScene.scene, which resolves against the repository root.
 set_tests_properties(test_camera2d PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Its authoring (core/CameraRigCodec.hpp, core/CameraRigOverlay.hpp, editor/CameraRigGizmo.hpp, editor/CameraRigInspector.hpp): the
+# scene's words, hostile values, the overlay's rectangles and the two inspector sections through a headless ImGui frame.
+add_engine_test(test_camerarig)
 add_engine_test(test_codecextension)
 # A game component described once - codec and inspector from one list of fields (core/ComponentFields.hpp).
 add_engine_test(test_componentfields)

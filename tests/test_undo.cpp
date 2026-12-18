@@ -8,6 +8,7 @@
 #include "TestHarness.hpp"
 #include "editor/EditHistory.hpp"
 #include "core/Activation.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
@@ -1164,6 +1165,91 @@ static void testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop() {
     check("after Play and Stop");
 }
 
+// S16: the 2D camera rig's authored fields survive an undo, a redo and a Play/Stop and an edit of one is a step of its own; what a tick leaves in it is
+// not part of the scene, so it is never a step and a restored rig starts from nothing.
+static void testTheCameraRigSurvivesAnUndoAndPlayStopAndItsRuntimeIsNotAStep() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto hero = addEntity(registry, "Hero", glm::vec3(5.0f, 3.0f, 0.0f));
+    EntityIds::Assign(registry, hero);
+    const auto camera = addEntity(registry, "Camera");
+    EntityIds::Assign(registry, camera);
+    registry.emplace<CameraComponent>(camera);
+    {
+        auto& rig = registry.emplace<CameraFollowComponent>(camera);
+        rig.target.id = EntityIds::Of(registry, hero);
+        rig.model = CameraFollowComponent::Model::Lag;
+        rig.smoothTime = 0.7f;
+        rig.deadZone = glm::vec2(1.1f, 0.3f);
+        rig.useBounds = true;
+        rig.boundsMax = glm::vec2(60.7f, 22.2f);
+        rig.shakeSeed = 4000000007u;
+        rig.pixelSnap = true;
+    }
+    const auto layer = addEntity(registry, "Hills");
+    EntityIds::Assign(registry, layer);
+    registry.emplace<ParallaxComponent>(layer).factor = glm::vec2(0.1f, 0.6f);
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when) {
+        const auto* rig = registry.try_get<CameraFollowComponent>(find("Camera"));
+        CHECK_MSG(rig != nullptr, when + ": the rig is there");
+        if (rig == nullptr) return;
+        CHECK_MSG(rig->target.id == EntityIds::Of(registry, find("Hero")), when + ": the target is the same entity");
+        CHECK_MSG(rig->model == CameraFollowComponent::Model::Lag && rig->smoothTime == 0.7f && rig->deadZone == glm::vec2(1.1f, 0.3f) && rig->useBounds &&
+                      rig->boundsMax == glm::vec2(60.7f, 22.2f) && rig->shakeSeed == 4000000007u && rig->pixelSnap,
+                  when + ": the authored fields survive, to the bit");
+        CHECK_MSG(!rig->initialised && rig->trauma == 0.0f && rig->position == glm::vec2(0.0f), when + ": a restored rig starts from nothing");
+        const auto* parallax = registry.try_get<ParallaxComponent>(find("Hills"));
+        CHECK_MSG(parallax != nullptr && parallax->factor == glm::vec2(0.1f, 0.6f), when + ": the layer's factor survives, to the bit");
+    };
+
+    // What a tick leaves in the rig is not an edit of the scene.
+    {
+        auto& rig = registry.get<CameraFollowComponent>(find("Camera"));
+        rig.initialised = true;
+        rig.position = glm::vec2(9.0f, 9.0f);
+        rig.velocity = glm::vec2(1.0f, 1.0f);
+        rig.trauma = 1.0f;
+    }
+    CHECK_MSG(!history.CommitIfChanged(registry), "the rig's runtime state is never a step");
+    CHECK(history.Undo(registry));
+    check("after undo");
+    CHECK(history.Redo(registry));
+    check("after redo");
+
+    auto* rig = registry.try_get<CameraFollowComponent>(find("Camera"));
+    auto* parallax = registry.try_get<ParallaxComponent>(find("Hills"));
+    CHECK_MSG(rig != nullptr && parallax != nullptr, "both are there to be edited");
+    if (rig == nullptr || parallax == nullptr) return;
+    rig->smoothTime = 0.9f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of the smooth time is a step");
+    parallax->factor.x = 0.3f;
+    CHECK_MSG(history.CommitIfChanged(registry), "so is a parallax factor");
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    check("after two undos");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    if (auto* playing = registry.try_get<CameraFollowComponent>(find("Camera"))) {
+        playing->smoothTime = 5.0f;
+        playing->initialised = true;
+    }
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1198,7 +1284,9 @@ static void runTests() {
     testUiComponentsSurviveUndoAndPlayStop();
     // S15.
     testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
+    // S16.
+    testTheCameraRigSurvivesAnUndoAndPlayStopAndItsRuntimeIsNotAStep();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 379)
+TEST_MAIN("test_undo", 410)
