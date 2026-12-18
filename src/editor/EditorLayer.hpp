@@ -15,6 +15,7 @@
 #include "editor/InspectorPanel.hpp"
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/InputMapPanel.hpp"
+#include "editor/TextureImportPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditHistory.hpp"
@@ -157,6 +158,10 @@ public:
     void SetAssetWatcher(AssetWatcher* watcher) { m_inputMapPanel.SetAssetWatcher(watcher); }
     void NotifyAssetChanged(const std::string& path) { m_inputMapPanel.OnFileChanged(path); }
     InputMapPanel& GetInputMapPanel() { return m_inputMapPanel; }
+
+    // S15: what the Texture Import panel does with a texture it has just rewritten the settings of: the app's asset-reload function.
+    void SetAssetReloadHook(TextureImportPanel::ReloadHook hook) { m_textureImportPanel.SetReloadHook(std::move(hook)); }
+    TextureImportPanel& GetTextureImportPanel() { return m_textureImportPanel; }
     void SetAnimationLibrary(AnimationLibrary* library);
 
     // Last frame's culling counters, shown in the statistics panel.
@@ -231,6 +236,7 @@ private:
     InspectorPanel m_inspectorPanel;
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
+    TextureImportPanel m_textureImportPanel;
 
     bool m_gameMode{false};
     float m_renderScale{1.0f};

@@ -1,4 +1,6 @@
 #include "editor/ContentBrowserPanel.hpp"
+
+#include "core/AssetDatabase.hpp"
 #include "editor/EditorIcons.hpp"
 
 #include <algorithm>
@@ -91,6 +93,12 @@ std::string ContentBrowserPanel::ConsumeSceneClick() {
 std::string ContentBrowserPanel::ConsumeInputMapClick() {
     std::string out;
     out.swap(m_clickedInputMap);
+    return out;
+}
+
+std::string ContentBrowserPanel::ConsumeTextureClick() {
+    std::string out;
+    out.swap(m_clickedTexture);
     return out;
 }
 
@@ -224,14 +232,17 @@ std::string ContentBrowserPanel::OnImGuiRender() {
                         m_thumbnails ? m_thumbnails->Get(path) : ImTextureID{0};
 
                     ImGui::PushStyleColor(ImGuiCol_Button, Brand::Bg2);
+                    // Whether the TILE was pressed and hovered, read at the button: by the time the code below runs, the last item is the caption.
+                    bool tilePressed = false;
                     if (preview != 0) {
                         const float inset = 12.0f;
-                        ImGui::ImageButton("##thumb", preview,
-                                           ImVec2(thumbnailSize - inset, thumbnailSize - inset));
+                        tilePressed = ImGui::ImageButton("##thumb", preview,
+                                                         ImVec2(thumbnailSize - inset, thumbnailSize - inset));
                     } else {
-                        ImGui::Button((std::string(iconForFile(path)) + "\n\n" + filenameString).c_str(),
-                                      ImVec2(thumbnailSize, thumbnailSize));
+                        tilePressed = ImGui::Button((std::string(iconForFile(path)) + "\n\n" + filenameString).c_str(),
+                                                    ImVec2(thumbnailSize, thumbnailSize));
                     }
+                    const bool tileHovered = ImGui::IsItemHovered();
                     ImGui::PopStyleColor();
 
                     // Drag source on the tile, so an asset can be assigned by
@@ -281,6 +292,13 @@ std::string ContentBrowserPanel::OnImGuiRender() {
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
                             m_clickedScene = path.string();
                         }
+                    }
+
+                    // A texture opens in the Texture Import panel (S15), which the editor owns, on a single click: it opens a window and changes
+                    // nothing until the panel's Apply. A click that was a drag start (the tile is a drag source for a material's slot) is not one.
+                    if (AssetDatabase::IsTexturePath(path.string())) {
+                        if (tilePressed) m_clickedTexture = path.string();
+                        if (tileHovered) ImGui::SetTooltip("Click to edit this texture's import settings");
                     }
 
                     // An input map opens in the Input Map panel, which the editor owns.

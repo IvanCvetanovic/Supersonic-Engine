@@ -680,6 +680,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 if (m_inputMapPanel.IsOpen()) m_inputMapPanel.Close();
                 else OpenInputMap("assets/input/default.inputmap");
             }
+            if (ImGui::MenuItem("Texture Import", nullptr, m_textureImportPanel.IsOpen())) {
+                if (m_textureImportPanel.IsOpen()) m_textureImportPanel.Close();
+                else SetStatus("Click a texture in the Content Browser to edit its import settings.");
+            }
             ImGui::MenuItem("ImGui Demo Window", nullptr, &m_showDemoWindow);
             ImGui::EndMenu();
         }
@@ -937,6 +941,16 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     {
         bool inputMapError = false;
         if (const std::string said = m_inputMapPanel.OnImGuiRender(inputMapError); !said.empty()) SetStatus(said, inputMapError);
+    }
+
+    // A texture clicked in the browser opens in the Texture Import panel (S15), which writes the .meta beside it on Apply.
+    if (const std::string texture = m_contentBrowserPanel.ConsumeTextureClick(); !texture.empty()) {
+        std::string openError;
+        if (!m_textureImportPanel.Open(texture, openError)) SetStatus(openError, true);
+    }
+    {
+        bool importError = false;
+        if (const std::string said = m_textureImportPanel.OnImGuiRender(importError); !said.empty()) SetStatus(said, importError);
     }
 
     // Clicking a material in the browser assigns it to whatever is selected.

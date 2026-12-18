@@ -16,16 +16,20 @@
 #include "core/Components.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "core/UIImageFiles.hpp"
+#include "editor/TextureImportPanel.hpp"
 #include "TestHarness.hpp"
 
 #include <entt/entt.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include <imgui.h>
 #include <stb_image_write.h>
 
 namespace fs = std::filesystem;
@@ -902,6 +906,391 @@ static void testAUiImageFileIsLoadedAsItsMetaAsks() {
     CHECK_MSG(wideOut.rgba.size() == 24 && wideOut.rgba[23] == 200, "and every texel of it arrives, the last one included");
 }
 
+// --- S15: the texture import settings, written back ---------------------------
+//
+// Before this the only way to say "nearest" was a text editor on the .meta. The setter is the editor's Texture Import panel's one write, and what it has to
+// hold is the identity: a rewrite that lost the Guid or the Hash would orphan every scene that names the texture, which is what the atomic write exists to prevent.
+
+static std::string guidLine(const std::string& guid) { return "\"Guid\": \"" + guid + "\""; }
+
+static void testTheSetterKeepsTheIdentityAndWritesWhatItWasGiven() {
+    const fs::path root = freshRoot();
+    const std::string guid = "7a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const std::string asset = write(root / "textures/hero.png", "pixels");
+    writeMeta(root / "textures/hero.png.meta", guid, "00000000deadbeef", "nearest");
+
+    AssetDatabase::TextureSettings wanted;
+    wanted.filter = AssetDatabase::TextureFilter::Linear;
+    wanted.wrap = AssetDatabase::TextureWrap::Clamp;
+    wanted.mipmaps = false;
+    wanted.fixAlphaBorder = true;
+    CHECK_MSG(AssetDatabase::SetTextureSettings(asset, wanted), "a texture with a .meta takes its settings");
+
+    const std::string text = readAll(root / "textures/hero.png.meta");
+    CHECK_MSG(text.find(guidLine(guid)) != std::string::npos, "the Guid is still the one it had: " + text);
+    CHECK_MSG(text.find("\"Hash\": \"00000000deadbeef\"") != std::string::npos, "and so is the Hash: " + text);
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset) == wanted, "and the reader sees every setting as it was written");
+    CHECK_MSG(text.find("Filter") == std::string::npos, "the filter went back to linear, which a .meta says by saying nothing: " + text);
+
+    AssetDatabase database;
+    database.Scan(root.generic_string());
+    CHECK_MSG(database.GuidForPath(asset) == guid, "a scan finds the identity where it was");
+}
+
+static void testTheSetterRoundTripsEverySetting() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/all.png", "pixels");
+    writeMeta(root / "textures/all.png.meta", "8a1b2c3d4e5f60718293a4b5c6d7e8f9", "0000000000000abc", "");
+
+    int combinations = 0;
+    int wrote = 0;
+    for (int bits = 0; bits < 16; ++bits) {
+        AssetDatabase::TextureSettings settings;
+        settings.filter = (bits & 1) ? AssetDatabase::TextureFilter::Nearest : AssetDatabase::TextureFilter::Linear;
+        settings.wrap = (bits & 2) ? AssetDatabase::TextureWrap::Clamp : AssetDatabase::TextureWrap::Repeat;
+        settings.mipmaps = (bits & 4) == 0;
+        settings.fixAlphaBorder = (bits & 8) != 0;
+        if (AssetDatabase::SetTextureSettings(asset, settings)) ++wrote;
+        if (AssetDatabase::TextureSettingsForAsset(asset) == settings) ++combinations;
+    }
+    CHECK_MSG(wrote == 16, "every one of the sixteen settings is accepted, one after another");
+    CHECK_MSG(combinations == 16, "and each reads back as written, no key leaking into the next");
+    CHECK_MSG(AssetDatabase::IsTexturePath(asset), "the path was a texture all along");
+}
+
+static void testTheDefaultsAreWrittenAsNoKeysAtAll() {
+    const fs::path root = freshRoot();
+    const std::string guid = "9a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const std::string asset = write(root / "textures/back.png", "pixels");
+    writeMeta(root / "textures/back.png.meta", guid, "00000000000000aa", "nearest");
+    CHECK(AssetDatabase::SetTextureSettings(asset, AssetDatabase::TextureSettings{}));
+    const std::string text = readAll(root / "textures/back.png.meta");
+    CHECK_MSG(text == "{\n  " + guidLine(guid) + ",\n  \"Hash\": \"00000000000000aa\"\n}\n",
+              "going back to the defaults leaves the file Import would have written for a plain texture: " + text);
+}
+
+static void testTheSetterWritesNothingWhenNothingChanged() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/same.png", "pixels");
+    // A hand-formatted file, which a rewrite would normalise: its bytes are the proof that nothing was rewritten.
+    const std::string handWritten = "{ \"Guid\": \"aa1b2c3d4e5f60718293a4b5c6d7e8f9\",   \"Hash\": \"0\",\n \"Filter\": \"nearest\" }";
+    write(root / "textures/same.png.meta", handWritten);
+    const fs::path meta = root / "textures/same.png.meta";
+    std::error_code ec;
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(48);
+    fs::last_write_time(meta, old, ec);
+    CHECK_MSG(!ec, "the file's time could be set back");
+
+    AssetDatabase::TextureSettings same;
+    same.filter = AssetDatabase::TextureFilter::Nearest;
+    CHECK_MSG(AssetDatabase::SetTextureSettings(asset, same), "the settings it already has are accepted");
+    CHECK_MSG(readAll(meta) == handWritten, "and the file is not touched, by one byte");
+    CHECK_MSG(fs::last_write_time(meta, ec) == old, "or by its time");
+
+    AssetDatabase::TextureSettings other = same;
+    other.wrap = AssetDatabase::TextureWrap::Clamp;
+    CHECK(AssetDatabase::SetTextureSettings(asset, other));
+    CHECK_MSG(fs::last_write_time(meta, ec) != old, "a change is written");
+    CHECK_MSG(readAll(meta) != handWritten, "and the file is the normalised one");
+}
+
+static void testTheSetterReplacesTheFileAndLeavesNoTemporary() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/atomic.png", "pixels");
+    const fs::path meta = root / "textures/atomic.png.meta";
+    writeMeta(meta, "ba1b2c3d4e5f60718293a4b5c6d7e8f9", "0000000000000001", "");
+    const std::string before = readAll(meta);
+
+    // A second name for the file's contents: written in place, it changes with the file; replaced by a rename, it keeps the old bytes. Only the second is a save a crash cannot truncate.
+    const fs::path link = root / "textures/atomic.keep";
+    std::error_code ec;
+    fs::create_hard_link(meta, link, ec);
+    CHECK_MSG(!ec, "a second name for the .meta could be made here: " + ec.message());
+
+    AssetDatabase::TextureSettings settings;
+    settings.filter = AssetDatabase::TextureFilter::Nearest;
+    CHECK(AssetDatabase::SetTextureSettings(asset, settings));
+    CHECK_MSG(readAll(meta) != before, "the .meta changed");
+    CHECK_MSG(readAll(link) == before, "and it was REPLACED, not rewritten in place: the file's old name still holds the old bytes");
+    CHECK_MSG(!exists(meta.string() + ".tmp"), "no temporary is left beside it");
+}
+
+static void testTheSetterRefusesWhatItCannotRewriteSafely() {
+    const fs::path root = freshRoot();
+    AssetDatabase::TextureSettings nearest;
+    nearest.filter = AssetDatabase::TextureFilter::Nearest;
+
+    // No .meta: minting is Import's, which adopts a renamed file's orphan by its contents first.
+    const std::string bare = write(root / "textures/bare.png", "pixels");
+    CHECK_MSG(!AssetDatabase::SetTextureSettings(bare, nearest), "a texture that was never imported is refused");
+    CHECK_MSG(!exists((root / "textures/bare.png.meta").string()), "and no identity is minted behind the importer's back");
+
+    // A .meta that has no usable Guid is not an identity to keep.
+    const std::string broken = write(root / "textures/broken.png", "pixels");
+    write(root / "textures/broken.png.meta", "{ not json");
+    CHECK_MSG(!AssetDatabase::SetTextureSettings(broken, nearest), "a .meta that does not parse is refused");
+    CHECK_MSG(readAll(root / "textures/broken.png.meta") == "{ not json", "and left exactly as it was");
+    const std::string noGuid = write(root / "textures/noguid.png", "pixels");
+    write(root / "textures/noguid.png.meta", "{ \"Hash\": \"0\" }");
+    CHECK_MSG(!AssetDatabase::SetTextureSettings(noGuid, nearest), "a .meta with no Guid is refused");
+    CHECK_MSG(readAll(root / "textures/noguid.png.meta") == "{ \"Hash\": \"0\" }", "and left exactly as it was");
+    const std::string shortGuid = write(root / "textures/short.png", "pixels");
+    write(root / "textures/short.png.meta", "{ \"Guid\": \"abc\", \"Hash\": \"0\" }");
+    CHECK_MSG(!AssetDatabase::SetTextureSettings(shortGuid, nearest), "and so is one whose Guid is not a Guid");
+
+    // The file itself missing: a .meta with nothing beside it is an orphan, and an orphan is adoption's.
+    const std::string gone = (root / "textures/gone.png").generic_string();
+    writeMeta(root / "textures/gone.png.meta", "ca1b2c3d4e5f60718293a4b5c6d7e8f9", "0000000000000002", "");
+    const std::string orphanBefore = readAll(root / "textures/gone.png.meta");
+    CHECK_MSG(!AssetDatabase::SetTextureSettings(gone, nearest), "a .meta whose texture is not there is refused");
+    CHECK_MSG(readAll(root / "textures/gone.png.meta") == orphanBefore, "and not rewritten");
+
+    // Not a texture: a model, a sound and a material have identities and no texture settings to give them.
+    for (const char* name : {"model.glb", "hum.wav", "stone.material", "notes.txt", "noextension"}) {
+        const std::string path = write(root / "textures" / name, "bytes");
+        writeMeta(root / "textures" / (std::string(name) + ".meta"), "da1b2c3d4e5f60718293a4b5c6d7e8f9", "0000000000000003", "");
+        const std::string was = readAll(root / "textures" / (std::string(name) + ".meta"));
+        CHECK_MSG(!AssetDatabase::SetTextureSettings(path, nearest), std::string(name) + " is not a texture and is refused");
+        CHECK_MSG(readAll(root / "textures" / (std::string(name) + ".meta")) == was, std::string(name) + "'s .meta is left alone");
+    }
+
+    CHECK_MSG(!AssetDatabase::SetTextureSettings("", nearest), "an empty path is refused");
+}
+
+static void testTheSetterDropsAKeyThisBuildCannotReadAsImportDoes() {
+    // The rule Import's own rewrite has always had: a .meta is rewritten from what this build knows. Stated here so a change to it is a change to a test.
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/future.png", "pixels");
+    writeMetaWith(root / "textures/future.png.meta", "ea1b2c3d4e5f60718293a4b5c6d7e8f9",
+                  "\"Filter\": \"nearest\",\n  \"Future\": 7");
+    AssetDatabase::TextureSettings linear;
+    CHECK(AssetDatabase::SetTextureSettings(asset, linear));
+    const std::string text = readAll(root / "textures/future.png.meta");
+    CHECK_MSG(text.find("Future") == std::string::npos, "a key this build does not know is gone after the rewrite, as it is after an Import: " + text);
+    CHECK_MSG(text.find("ea1b2c3d4e5f60718293a4b5c6d7e8f9") != std::string::npos, "the identity is not");
+}
+
+static void testTheSetterSurvivesAnImportAndAnEditOfTheTexture() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/worker.png", "version one");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    CHECK_MSG(guid.size() == 32, "the importer minted an identity");
+
+    CHECK(AssetDatabase::SetTextureSettings(asset, AssetDatabase::PixelArtPreset()));
+    write(root / "textures/worker.png", "version two, and longer than the first");
+    database.Import(root.generic_string());
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset) == AssetDatabase::PixelArtPreset(), "the settings the panel wrote survive the artist saving the file again");
+    CHECK_MSG(database.GuidForPath(asset) == guid, "with the identity");
+
+    AssetDatabase fresh;
+    fresh.Scan(root.generic_string());
+    CHECK_MSG(fresh.GuidForPath(asset) == guid, "a later scan of the folder finds the same one");
+}
+
+static void testThePixelArtPresetIsNearestClampedOneLevel() {
+    const auto preset = AssetDatabase::PixelArtPreset();
+    CHECK_MSG(preset.filter == AssetDatabase::TextureFilter::Nearest, "nearest, so a texel stays a square");
+    CHECK_MSG(preset.wrap == AssetDatabase::TextureWrap::Clamp, "clamped, so a sprite's edge does not wrap in the other side's colour");
+    CHECK_MSG(!preset.mipmaps, "one level, so a minified sprite is its own texels and a sheet's cells do not bleed");
+    CHECK_MSG(!preset.fixAlphaBorder, "and no alpha-border fix: nearest has no bleed for it to hide");
+    CHECK_MSG(!(preset == AssetDatabase::TextureSettings{}), "which is not what a texture with no .meta gets");
+}
+
+static void testWhatCountsAsATexturePath() {
+    for (const char* path : {"assets/a.png", "assets/a.PNG", "assets/a.Jpg", "assets/a.jpeg", "assets/a.tga", "assets/a.bmp", "./assets/a.png", "assets\\sprites\\a.PNG", "a.png", "x.y.z.png"}) {
+        CHECK_MSG(AssetDatabase::IsTexturePath(path), std::string("a texture: ") + path);
+    }
+    for (const char* path : {"assets/a.obj", "assets/a.glb", "assets/a.wav", "assets/a.material", "assets/a.png.meta", "assets/a.scene", "assets/png", "assets/a", "", ".", "assets/a.png/b", "assets/a.pngx"}) {
+        CHECK_MSG(!AssetDatabase::IsTexturePath(path), std::string("not a texture: ") + path);
+    }
+}
+
+static void testTheReaderSaysWhetherThereIsAnIdentityToEdit() {
+    const fs::path root = freshRoot();
+    AssetDatabase::TextureSettings out;
+    out.filter = AssetDatabase::TextureFilter::Nearest;   // a value the answer must not touch when it is "no"
+    const std::string bare = write(root / "textures/bare.png", "pixels");
+    CHECK_MSG(!AssetDatabase::ReadTextureSettings(bare, out), "a texture with no .meta has nothing to read");
+    CHECK_MSG(out.filter == AssetDatabase::TextureFilter::Nearest, "and the output is left as it was");
+
+    write(root / "textures/broken.png", "pixels");
+    write(root / "textures/broken.png.meta", "{ this is not json");
+    CHECK_MSG(!AssetDatabase::ReadTextureSettings((root / "textures/broken.png").generic_string(), out), "a .meta that does not parse says no");
+    write(root / "textures/anon.png", "pixels");
+    write(root / "textures/anon.png.meta", "{ \"Hash\": \"0\", \"Filter\": \"nearest\" }");
+    CHECK_MSG(!AssetDatabase::ReadTextureSettings((root / "textures/anon.png").generic_string(), out), "a .meta with no identity says no, whatever else it holds");
+    CHECK_MSG(out.filter == AssetDatabase::TextureFilter::Nearest, "and still leaves the output alone");
+
+    const std::string good = write(root / "textures/good.png", "pixels");
+    write(root / "textures/good.png.meta",
+          "{ \"Guid\": \"cc1b2c3d4e5f60718293a4b5c6d7e8f9\", \"Hash\": \"0\", \"Wrap\": \"clamp\", \"Mipmaps\": false, \"FixAlphaBorder\": true }");
+    AssetDatabase::TextureSettings read;
+    CHECK_MSG(AssetDatabase::ReadTextureSettings(good, read), "a .meta with an identity reads");
+    CHECK_MSG(read.filter == AssetDatabase::TextureFilter::Linear && read.wrap == AssetDatabase::TextureWrap::Clamp && !read.mipmaps && read.fixAlphaBorder,
+              "every setting as it was written, the one it did not mention as the default");
+}
+
+// The panel's model: what a click on a texture opens, and what Apply does and refuses. No window; the ImGui layer is the one test below.
+static void testTheImportPanelOpensWhatItCanEdit() {
+    const fs::path root = freshRoot();
+    TextureImportPanel panel;
+    std::string error;
+    CHECK_MSG(!panel.IsOpen(), "a panel nobody opened is closed");
+
+    CHECK_MSG(!panel.Open((root / "textures/model.obj").generic_string(), error) && error.find("not a texture") != std::string::npos,
+              "a file that is not a texture is refused, and the sentence says why: " + error);
+    CHECK_MSG(!panel.IsOpen(), "and nothing opened");
+    error.clear();
+    CHECK_MSG(!panel.Open((root / "textures/missing.png").generic_string(), error) && error.find("no file") != std::string::npos,
+              "a texture that is not there is refused, and the sentence says so: " + error);
+    CHECK_MSG(!panel.IsOpen(), "and nothing opened");
+
+    const fs::path file = root / "textures/hero.png";
+    write(file, "pixels");
+    write(root / "textures/hero.png.meta",
+          "{ \"Guid\": \"dd1b2c3d4e5f60718293a4b5c6d7e8f9\", \"Hash\": \"0\", \"Filter\": \"nearest\", \"Wrap\": \"clamp\" }");
+    error.clear();
+    CHECK_MSG(panel.Open(file.generic_string(), error), "a texture with a .meta opens: " + error);
+    CHECK_MSG(panel.IsOpen() && panel.Path() == file.generic_string(), "the panel names it");
+    CHECK_MSG(panel.Imported(), "it has an identity, so it can be edited");
+    CHECK_MSG(panel.Edited().filter == AssetDatabase::TextureFilter::Nearest && panel.Edited().wrap == AssetDatabase::TextureWrap::Clamp && panel.Edited().mipmaps,
+              "the controls start as the file says");
+    CHECK_MSG(panel.Saved() == panel.Edited() && !panel.Dirty(), "and nothing is waiting to be applied");
+
+    // A leading "./" is the same file as the others and one string of it: the database's own spelling.
+    TextureImportPanel other;
+    CHECK_MSG(other.Open("./" + file.generic_string(), error), "a path with a leading ./ opens: " + error);
+    CHECK_MSG(other.Path() == AssetDatabase::NormalisePath("./" + file.generic_string()) && other.Imported(), "and is held in the database's one spelling");
+
+    // Not imported yet: opens, shows the defaults, and is not editable until there is an identity.
+    write(root / "textures/fresh.png", "pixels");
+    TextureImportPanel fresh;
+    CHECK_MSG(fresh.Open((root / "textures/fresh.png").generic_string(), error), "a texture with no .meta opens too: " + error);
+    CHECK_MSG(!fresh.Imported() && fresh.Saved() == AssetDatabase::TextureSettings{} && fresh.Edited() == fresh.Saved(), "as not imported, with the defaults an upload asks for");
+}
+
+static void testTheImportPanelAppliesRevertsAndRefusesWithASentence() {
+    const fs::path root = freshRoot();
+    const std::string guid = "ee1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const std::string asset = write(root / "textures/sheet.png", "pixels");
+    writeMeta(root / "textures/sheet.png.meta", guid, "00000000000000bb", "");
+
+    std::vector<std::string> reloaded;
+    TextureImportPanel panel;
+    panel.SetReloadHook([&](const std::string& path) { reloaded.push_back(path); });
+    std::string error;
+    CHECK(panel.Open(asset, error));
+    bool failed = true;
+
+    CHECK_MSG(panel.Apply(failed).find("Nothing to apply") != std::string::npos && !failed, "applying what is already there is not a failure, and says so");
+    CHECK_MSG(reloaded.empty(), "and reloads nothing");
+
+    panel.UsePixelArtPreset();
+    CHECK_MSG(panel.Edited() == AssetDatabase::PixelArtPreset() && panel.Dirty(), "the preset sets the controls and is waiting to be applied");
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset) == AssetDatabase::TextureSettings{}, "and has written nothing");
+    panel.Revert();
+    CHECK_MSG(!panel.Dirty() && panel.Edited() == panel.Saved(), "revert goes back to what the file holds");
+
+    panel.UsePixelArtPreset();
+    const std::string said = panel.Apply(failed);
+    CHECK_MSG(!failed && said.find("Applied to " + asset) != std::string::npos, "apply says it applied: " + said);
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset) == AssetDatabase::PixelArtPreset(), "the file holds the preset");
+    CHECK_MSG(readAll(root / "textures/sheet.png.meta").find(guidLine(guid)) != std::string::npos, "with the identity it had");
+    CHECK_MSG(reloaded.size() == 1 && reloaded[0] == asset, "the texture was handed to the reload hook once, by its path");
+    CHECK_MSG(!panel.Dirty() && panel.Saved() == AssetDatabase::PixelArtPreset(), "and nothing is waiting any more");
+
+    // Without a hook the file is written and the sentence says when it takes hold.
+    TextureImportPanel hookless;
+    CHECK(hookless.Open(asset, error));
+    hookless.Edited().wrap = AssetDatabase::TextureWrap::Repeat;
+    const std::string quiet = hookless.Apply(failed);
+    CHECK_MSG(!failed && quiet.find("next time") != std::string::npos, "with no hook it says the settings wait for the next load: " + quiet);
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset).wrap == AssetDatabase::TextureWrap::Repeat, "and the file was written all the same");
+
+    // A .meta that went away under the panel: a failure, naming it, with nothing reloaded and the panel still dirty.
+    fs::remove(root / "textures/sheet.png.meta");
+    hookless.Edited().mipmaps = true;   // the preset (and so the file) has one level
+    const size_t before = reloaded.size();
+    const std::string lost = hookless.Apply(failed);
+    CHECK_MSG(failed && lost.find("Could not write the .meta of " + asset) != std::string::npos, "a write that fails says so, by name: " + lost);
+    CHECK_MSG(hookless.Dirty() && reloaded.size() == before, "the work is kept and nothing was reloaded");
+    CHECK_MSG(!exists((root / "textures/sheet.png.meta").string()), "and no .meta was made up");
+
+    // Never imported: Apply is refused and says what makes it possible, and writes nothing.
+    write(root / "textures/never.png", "pixels");
+    TextureImportPanel never;
+    never.SetReloadHook([&](const std::string& path) { reloaded.push_back(path); });
+    CHECK(never.Open((root / "textures/never.png").generic_string(), error));
+    never.UsePixelArtPreset();
+    const std::string refused = never.Apply(failed);
+    CHECK_MSG(failed && refused.find("no .meta yet") != std::string::npos && refused.find("Import") != std::string::npos, "a texture that was never imported is told how to get a .meta: " + refused);
+    CHECK_MSG(!exists((root / "textures/never.png.meta").string()) && reloaded.size() == before, "and nothing was written or reloaded");
+
+    TextureImportPanel closed;
+    CHECK_MSG(closed.Apply(failed).find("No texture is open") != std::string::npos && failed, "a panel with nothing open refuses");
+}
+
+namespace {
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+int drawnVertices() {
+    int total = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) total += data->CmdLists[n]->VtxBuffer.Size;
+    return total;
+}
+}
+
+static void testTheImportPanelDrawsAndSaysNothingUntilSomethingHappens() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/drawn.png", "pixels");
+    writeMeta(root / "textures/drawn.png.meta", "ff1b2c3d4e5f60718293a4b5c6d7e8f9", "0000000000000001", "");
+
+    HeadlessImGui imgui;
+    bool failed = true;
+    TextureImportPanel panel;
+    ImGui::NewFrame();
+    CHECK_MSG(panel.OnImGuiRender(failed).empty() && !failed, "a closed panel says nothing");
+    ImGui::Render();
+    CHECK_MSG(drawnVertices() == 0, "and draws nothing");
+
+    std::string error;
+    CHECK(panel.Open(asset, error));
+    for (int frame = 0; frame < 3; ++frame) {
+        ImGui::NewFrame();
+        const std::string said = panel.OnImGuiRender(failed);
+        ImGui::Render();
+        CHECK_MSG(said.empty() && !failed, "an idle frame says nothing: " + said);
+        CHECK_MSG(drawnVertices() > 100, "an open panel draws its controls: " + std::to_string(drawnVertices()));
+    }
+    panel.UsePixelArtPreset();
+    ImGui::NewFrame();
+    panel.OnImGuiRender(failed);
+    ImGui::Render();
+    const int dirty = drawnVertices();
+    panel.Revert();
+    ImGui::NewFrame();
+    panel.OnImGuiRender(failed);
+    ImGui::Render();
+    CHECK_MSG(dirty != drawnVertices(), "a panel with work waiting draws differently from one without: " + std::to_string(dirty) + " against " + std::to_string(drawnVertices()));
+    CHECK_MSG(panel.IsOpen(), "and stays open");
+}
+
 void runTests() {
     testWhatCountsAsAnAsset();
     testPathsHaveOneSpelling();
@@ -948,9 +1337,25 @@ void runTests() {
 
     // S14.
     testRepointAlsoMovesWidgetImagePaths();
+
+    // S15.
+    testTheSetterKeepsTheIdentityAndWritesWhatItWasGiven();
+    testTheSetterRoundTripsEverySetting();
+    testTheDefaultsAreWrittenAsNoKeysAtAll();
+    testTheSetterWritesNothingWhenNothingChanged();
+    testTheSetterReplacesTheFileAndLeavesNoTemporary();
+    testTheSetterRefusesWhatItCannotRewriteSafely();
+    testTheSetterDropsAKeyThisBuildCannotReadAsImportDoes();
+    testTheSetterSurvivesAnImportAndAnEditOfTheTexture();
+    testThePixelArtPresetIsNearestClampedOneLevel();
+    testWhatCountsAsATexturePath();
+    testTheReaderSaysWhetherThereIsAnIdentityToEdit();
+    testTheImportPanelOpensWhatItCanEdit();
+    testTheImportPanelAppliesRevertsAndRefusesWithASentence();
+    testTheImportPanelDrawsAndSaysNothingUntilSomethingHappens();
 }
 
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 167)
+TEST_MAIN("test_assetdatabase", 298)

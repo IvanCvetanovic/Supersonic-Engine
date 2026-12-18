@@ -37,6 +37,10 @@ public:
     // And for a double-clicked .inputmap, which the editor opens in its Input Map panel.
     std::string ConsumeInputMapClick();
 
+    // And for a clicked texture (S15), which the editor shows in its Texture Import panel. One click, not two: it only opens a window of
+    // settings, as a click on a material only assigns one, and nothing is changed until Apply.
+    std::string ConsumeTextureClick();
+
     // Returns a non-empty status message when something went wrong, so the
     // editor can show it rather than throwing out of the render loop.
     std::string OnImGuiRender();
@@ -57,6 +61,7 @@ private:
     std::string m_clickedPrefab;
     std::string m_clickedScene;
     std::string m_clickedInputMap;
+    std::string m_clickedTexture;
 };
 
 } // namespace Supersonic

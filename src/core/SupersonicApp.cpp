@@ -551,7 +551,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // Art hot reload. The plugin has been watched since hot reload shipped;
     // textures and meshes could not be, because nothing could un-cache them.
-    m_assetWatcher.SetCallback([this](const std::string& path) {
+    // One function for both ways a file changes: the watcher saw it change on disk, or the editor's Texture Import panel rewrote the .meta
+    // beside a texture (S15; the .meta is not watched, and the texture's own bytes did not change). Either way the caches forget the path
+    // and the next draw reads the file, and its .meta, again.
+    auto reloadAsset = [this](const std::string& path) {
         // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
         if (m_editorLayer) m_editorLayer->NotifyAssetChanged(path);
         bool reloaded = false;
@@ -601,7 +604,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             // re-reads the file and hands back a fresh id.
             SUPERSONIC_LOG_INFO("AssetWatcher") << path << " changed on disk; reloading.";
         }
-    });
+    };
+    m_assetWatcher.SetCallback(reloadAsset);
+    if (m_editorLayer) m_editorLayer->SetAssetReloadHook(reloadAsset);
 
     // The contact tracker and the scene manager, published through the registry
     // context for the layers and the script ABI (SimulationDriver::PublishContext,
