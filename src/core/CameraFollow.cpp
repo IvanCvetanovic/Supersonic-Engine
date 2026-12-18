@@ -401,12 +401,15 @@ bool CameraFollowSystem::SetTarget(entt::registry& registry, entt::entity camera
     if (camera == entt::null || !registry.valid(camera)) return false;
     auto* follow = registry.try_get<CameraFollowComponent>(camera);
     if (follow == nullptr) return false;
-    if (target == entt::null || !registry.valid(target)) {
-        follow->target.id = EntityIds::kNone;
-        return true;
+    EntityIds::Id id = EntityIds::kNone;
+    if (target != entt::null && registry.valid(target)) {
+        id = EntityIds::Of(registry, target);
+        if (id == EntityIds::kNone) id = EntityIds::AssignIfInUse(registry, target);
     }
-    EntityIds::Id id = EntityIds::Of(registry, target);
-    if (id == EntityIds::kNone) id = EntityIds::AssignIfInUse(registry, target);
+    // A DIFFERENT target forgets where the last one was. The target's velocity is its move since the last tick, and the last tick's place was the old target's: kept, the first
+    // tick on a target thirty units away read as a walk of thirty units in one tick and kicked the look-ahead for a tick (the review of S16). The same target named again (a
+    // script that says setTarget in every pass) is no change, and its velocity is still measured.
+    if (id != follow->target.id) follow->hasLastTarget = false;
     follow->target.id = id;
     return true;
 }

@@ -1056,6 +1056,38 @@ static void testAReacquiredTargetIsDrawnOnItsGoalAtEveryAlpha() {
     }
 }
 
+// A NEW TARGET IS NOT A VELOCITY (the review of S16). The target's velocity is its move since the last tick, and the last tick's place was the OLD target's: switching to a target
+// thirty units away read as a walk of thirty units in one tick and kicked the look-ahead for a tick before it decayed (0.0903 at the defaults, more for a longer look-ahead).
+static void testSwitchingTargetsDoesNotMeasureAVelocityAcrossThem() {
+    Rig rig(glm::vec3(0.0f), Model::Damped);
+    rig.follow().lookAheadSource = LookAheadSource::Velocity;   // distance 2, time 0.5, half-life 0.25
+    rig.tick(6);
+    CHECK_MSG(rig.follow().initialised && rig.follow().hasLastTarget && rig.follow().lookAheadValue == glm::vec2(0.0f), "the premise: a target at rest, a camera on it, no look-ahead");
+    const entt::entity other = rig.registry.create();
+    rig.registry.emplace<TransformComponent>(other).position = glm::vec3(30.0f, 0.0f, 0.0f);
+    CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, other));
+    CHECK_MSG(!rig.follow().hasLastTarget, "the old target's place is forgotten with the target");
+    rig.tick();
+    CHECK_MSG(rig.follow().lookAheadValue == glm::vec2(0.0f), "the first tick on the new target measures no velocity: " + std::to_string(rig.follow().lookAheadValue.x));
+    CHECK(rig.follow().initialised && rig.follow().hasLastTarget);   // it is no cut: the camera follows across by its own smoothing
+    CHECK(rig.view().position.x > 0.0f && rig.view().position.x < 30.0f);
+    rig.tick();
+    CHECK_MSG(rig.follow().lookAheadValue == glm::vec2(0.0f), "and the next one measures the new target's own motion, which is none: " + std::to_string(rig.follow().lookAheadValue.x));
+}
+
+// The same target named again every tick (a script that says setTarget in each pass) is not a new one: its velocity is still measured, so its look-ahead still grows.
+static void testNamingTheSameTargetAgainKeepsItsVelocity() {
+    Rig rig(glm::vec3(0.0f), Model::Damped);
+    rig.follow().lookAheadSource = LookAheadSource::Velocity;
+    rig.tick();
+    for (int i = 1; i <= 20; ++i) {
+        rig.moveTarget(glm::vec3(0.1f * static_cast<float>(i), 0.0f, 0.0f));
+        CHECK(CameraFollowSystem::SetTarget(rig.registry, rig.camera, rig.target));
+        rig.tick();
+    }
+    CHECK_MSG(rig.follow().lookAheadValue.x > 0.5f, "a target that moves six units a second is looked ahead of although it is named every tick: " + std::to_string(rig.follow().lookAheadValue.x));
+}
+
 static void testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly() {
     // Three units a second for 0.2 s is 0.6, well inside the cap of 2; a target whose last place was never kept would be seen to travel the whole way from the origin.
     Rig rig(glm::vec3(5.0f, 3.0f, 0.0f), Model::Instant);
@@ -1765,6 +1797,8 @@ static void runTests() {
     testALostTargetIsForgottenAndAReacquiredOneIsACut();
     testACutIsDrawnOnTheNewSpotAtEveryAlpha();
     testAReacquiredTargetIsDrawnOnItsGoalAtEveryAlpha();
+    testSwitchingTargetsDoesNotMeasureAVelocityAcrossThem();
+    testNamingTheSameTargetAgainKeepsItsVelocity();
     testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly();
     testTheZoomStartsFromRestAndKeepsItsLimitsWhateverTheSpringDoes();
     testBoundsThatAreOffClampNothingAndAWallStopsTheVelocityOnEachAxis();
@@ -1787,4 +1821,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 569)
+TEST_MAIN("test_camera2d", 597)
