@@ -582,7 +582,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 15 * kPointer);
     // 14.14 puts the context at 56 plus sixteen pointers (the animation block's 14.12 and the camera block's 14.14, with X6's 14.13 not in this tree yet), rounded to its own alignment: 184 bytes on a 64-bit
     // build (176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 120 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 16 * 4 = 120).
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 15 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 16 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
