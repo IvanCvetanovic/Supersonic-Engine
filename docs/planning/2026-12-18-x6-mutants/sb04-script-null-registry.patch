@@ -1,0 +1,12 @@
+diff --git a/src/core/ScriptEmitterBlock.cpp b/src/core/ScriptEmitterBlock.cpp
+index b57c0f7..4232604 100644
+--- a/src/core/ScriptEmitterBlock.cpp
++++ b/src/core/ScriptEmitterBlock.cpp
+@@ -15,7 +15,6 @@ namespace {
+ // "nothing to do".
+ ParticleEmitterComponent* emitterOf(void* opaque, SupersonicEntity entityId) {
+     auto* registry = static_cast<entt::registry*>(opaque);
+-    if (registry == nullptr) return nullptr;
+     const entt::entity entity = ScriptEngine::EntityOf(*registry, entityId);
+     if (entity == entt::null) return nullptr;
+     return registry->try_get<ParticleEmitterComponent>(entity);

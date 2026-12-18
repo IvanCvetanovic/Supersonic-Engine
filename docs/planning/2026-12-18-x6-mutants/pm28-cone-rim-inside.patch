@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..c79b12c 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -128,7 +128,7 @@ ShapeSample SampleShape(const ParticleEmitterComponent& emitter, const std::arra
+     case EmitterShape::Cone: {
+         // A disc in XZ (uniform by area: the root of the draw), and the direction from a point of it tilts from +Y by the cone's
+         // angle scaled by how far from the centre it is, so the rim leaves along the wall and the centre straight up.
+-        const float rho = shell ? 1.0f : std::sqrt(u[0]);
++        const float rho = shell ? 0.5f : std::sqrt(u[0]);
+         const float phi = kTwoPi * u[1];
+         float sinPhi = 0.0f, cosPhi = 1.0f;
+         DetMath::sincos(phi, sinPhi, cosPhi);

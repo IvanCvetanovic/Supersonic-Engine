@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..1530db8 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -455,7 +455,7 @@ bool Emit(EmitterContext& context, ParticleEmitterComponent& emitter, float delt
+     }
+ 
+     if (autoStart && emitter.playState == EmitterPlayState::Idle && emitter.playOnAwake) BeginRun(emitter);
+-    if (emitter.playState == EmitterPlayState::Paused) return false;
++    if (emitter.playState == EmitterPlayState::Paused) return true;
+ 
+     uint64_t toSpawn = 0;
+     if (emitter.playState == EmitterPlayState::Playing) {

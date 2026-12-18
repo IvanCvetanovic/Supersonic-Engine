@@ -1,0 +1,1 @@
+[{"id": "rs04-refused-not-counted-apart", "file": "src/core/RenderSystem.cpp", "old": "    stats.particlesDropped += fit.refused;\n", "new": "", "what": "refused particles are not counted in particlesDropped", "first": ["test_emitters"], "rest": []}]

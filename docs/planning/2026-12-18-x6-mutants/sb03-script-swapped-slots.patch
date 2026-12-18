@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEmitterBlock.cpp b/src/core/ScriptEmitterBlock.cpp
+index b57c0f7..580b187 100644
+--- a/src/core/ScriptEmitterBlock.cpp
++++ b/src/core/ScriptEmitterBlock.cpp
+@@ -45,7 +45,7 @@ void scriptEmitterBurst(void* opaque, SupersonicEntity entityId, int count) {
+ } // namespace
+ 
+ SupersonicScriptEmitter Make(entt::registry& registry) {
+-    return SupersonicScriptEmitter{&registry, scriptEmitterPlay, scriptEmitterPause, scriptEmitterStop, scriptEmitterClear, scriptEmitterBurst};
++    return SupersonicScriptEmitter{&registry, scriptEmitterPlay, scriptEmitterPause, scriptEmitterClear, scriptEmitterStop, scriptEmitterBurst};
+ }
+ 
+ } // namespace ScriptEmitterBlock

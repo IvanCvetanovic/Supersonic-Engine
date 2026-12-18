@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index ec1207d..b99f289 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -963,7 +963,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+                 key("Bursts") << "[";
+                 for (size_t i = 0; i < emitter->bursts.size(); ++i) {
+                     const EmitterBurst& burst = emitter->bursts[i];
+-                    out << (i > 0 ? ", " : "") << "{\"Time\": " << jsonSafe(burst.time, "a burst's time") << ", \"Count\": " << burst.count
++                    out << ", " << "{\"Time\": " << jsonSafe(burst.time, "a burst's time") << ", \"Count\": " << burst.count
+                         << ", \"Cycles\": " << burst.cycles << ", \"Interval\": " << jsonSafe(burst.interval, "a burst's interval") << "}";
+                 }
+                 out << "]";

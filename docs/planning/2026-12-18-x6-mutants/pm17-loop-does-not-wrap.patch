@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..28aa175 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -408,7 +408,6 @@ uint64_t StepPlaying(ParticleEmitterComponent& emitter, float deltaTime) {
+                     emitter.playState = EmitterPlayState::Stopped;
+                     break;
+                 }
+-                time = 0.0f;
+             }
+         }
+     }

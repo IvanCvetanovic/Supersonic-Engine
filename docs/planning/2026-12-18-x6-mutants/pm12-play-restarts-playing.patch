@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..05f8409 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -479,7 +479,7 @@ void ParticleSystem::Play(ParticleEmitterComponent& emitter) {
+     case EmitterPlayState::Paused: emitter.playState = EmitterPlayState::Playing; break;
+     case EmitterPlayState::Idle:
+     case EmitterPlayState::Stopped: BeginRun(emitter); break;
+-    case EmitterPlayState::Playing: break;
++    case EmitterPlayState::Playing: BeginRun(emitter); break;
+     }
+ }
+ 

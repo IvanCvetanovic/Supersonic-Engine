@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..e37640c 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -332,7 +332,7 @@ void SpawnInto(EmitterContext& context, ParticleEmitterComponent& emitter, uint6
+             if (parented || oriented) {
+                 const glm::mat4 world = parented ? TransformSystem::CurrentWorldMatrix(context.registry, context.entity)
+                                                  : context.transform.getModelMatrix();
+-                if (parented) context.placement.origin = glm::vec3(world[3]);
++                
+                 if (oriented) context.placement.orientation = OrientationOf(world);
+             }
+             context.ready = true;

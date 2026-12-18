@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..799d8de 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -489,7 +489,6 @@ void ParticleSystem::Pause(ParticleEmitterComponent& emitter) {
+ 
+ void ParticleSystem::Stop(ParticleEmitterComponent& emitter) {
+     emitter.playState = EmitterPlayState::Stopped;
+-    emitter.prewarmPending = false;
+ }
+ 
+ void ParticleSystem::Clear(ParticleEmitterComponent& emitter) {

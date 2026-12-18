@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index ec1207d..bf2f80c 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -959,7 +959,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+             if (emitter->loop != defaults.loop) key("Loop") << (emitter->loop ? "true" : "false");
+             if (emitter->prewarm != defaults.prewarm) key("Prewarm") << (emitter->prewarm ? "true" : "false");
+             if (emitter->playOnAwake != defaults.playOnAwake) key("PlayOnAwake") << (emitter->playOnAwake ? "true" : "false");
+-            if (!emitter->bursts.empty()) {
++            if (true) {
+                 key("Bursts") << "[";
+                 for (size_t i = 0; i < emitter->bursts.size(); ++i) {
+                     const EmitterBurst& burst = emitter->bursts[i];

@@ -1,0 +1,12 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 8f5f475..aa9fa13 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -175,7 +175,6 @@ glm::mat4 TransformSystem::CurrentWorldMatrix(const entt::registry& registry, en
+     for (entt::entity current = entity; chain.size() < kMaxChain;) {
+         const entt::entity parent = registry.get<HierarchyComponent>(current).parent;
+         if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;
+-        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;
+         chain.push_back(parent);
+         if (!registry.all_of<HierarchyComponent>(parent)) break;
+         current = parent;

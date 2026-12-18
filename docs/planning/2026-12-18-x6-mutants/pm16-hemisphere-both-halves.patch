@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..140e470 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -117,7 +117,7 @@ ShapeSample SampleShape(const ParticleEmitterComponent& emitter, const std::arra
+     case EmitterShape::Hemisphere: {
+         // The polar cosine is uniform on [-1, 1] (a hemisphere: [0, 1)), which is uniform by AREA on the sphere; a filled one
+         // takes the cube root of its radius draw, which is uniform by VOLUME.
+-        const float c = emitter.shape == EmitterShape::Sphere ? 2.0f * u[0] - 1.0f : u[0];
++        const float c = 2.0f * u[0] - 1.0f;
+         const glm::vec3 unit = unitAbout(c, kTwoPi * u[1]);
+         const float radius = shell ? size.x : size.x * DetMath::pow(u[2], 1.0f / 3.0f);
+         sample.position = unit * radius;

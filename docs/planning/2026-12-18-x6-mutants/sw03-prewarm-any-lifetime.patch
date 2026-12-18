@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..be426cc 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -429,7 +429,6 @@ uint64_t StepPlaying(ParticleEmitterComponent& emitter, float deltaTime) {
+ // played serially over `particleLifetime` seconds in at most 600 equal steps, ahead of the update that asked for it.
+ void Prewarm(EmitterContext& context, ParticleEmitterComponent& emitter) {
+     const float lifetime = emitter.particleLifetime;
+-    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return;
+     const int steps = static_cast<int>(std::min(600.0f, std::max(1.0f, std::ceil(std::min(lifetime, 600.0f) * 60.0f))));
+     const float stepTime = lifetime / static_cast<float>(steps);
+     for (int i = 0; i < steps; ++i) {

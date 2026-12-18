@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEmitterBlock.cpp b/src/core/ScriptEmitterBlock.cpp
+index b57c0f7..a7627cd 100644
+--- a/src/core/ScriptEmitterBlock.cpp
++++ b/src/core/ScriptEmitterBlock.cpp
+@@ -26,7 +26,7 @@ void scriptEmitterPlay(void* opaque, SupersonicEntity entityId) {
+ }
+ 
+ void scriptEmitterPause(void* opaque, SupersonicEntity entityId) {
+-    if (ParticleEmitterComponent* emitter = emitterOf(opaque, entityId)) ParticleSystem::Pause(*emitter);
++    if (ParticleEmitterComponent* emitter = emitterOf(opaque, entityId)) ParticleSystem::Stop(*emitter);
+ }
+ 
+ void scriptEmitterStop(void* opaque, SupersonicEntity entityId) {

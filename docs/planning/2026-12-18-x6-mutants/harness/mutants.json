@@ -1,0 +1,885 @@
+[
+ {
+  "id": "pm01-burst-window-closed",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "if (at >= from && at < to) total += burst.count;",
+  "new": "if (at >= from && at <= to) total += burst.count;",
+  "what": "a burst at a window's end also fires in the next window (twice)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm02-burst-window-open-late",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "if (at >= from && at < to) total += burst.count;",
+  "new": "if (at > from && at < to) total += burst.count;",
+  "what": "a burst at exactly the start of a window (time 0) never fires",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm03-burst-zero-cycles",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "std::min(std::max(burst.cycles, 1u), ParticleSystem::kMaxBurstCycles)",
+  "new": "std::min(burst.cycles, ParticleSystem::kMaxBurstCycles)",
+  "what": "a burst with zero cycles fires nothing (it must be one)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm04-accumulator-debt",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": " || emitter.emitAccumulator < 0.0f) emitter.emitAccumulator = 0.0f;",
+  "new": ") emitter.emitAccumulator = 0.0f;",
+  "what": "a negative rate leaves a debt the next positive rate repays before its first spawn",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm05-accumulator-nan",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "if (!std::isfinite(emitter.emitAccumulator) || emitter.emitAccumulator < 0.0f)",
+  "new": "if (emitter.emitAccumulator < 0.0f)",
+  "what": "a NaN accumulator reaches a float-to-int conversion",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm06-sphere-fill-by-radius",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "size.x * DetMath::pow(u[2], 1.0f / 3.0f)",
+  "new": "size.x * u[2]",
+  "what": "a filled sphere is uniform in radius, not in volume (clusters at the centre)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm07-box-face-pick",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "int axis = t < areaX ? 0 : (t < areaX + areaY ? 1 : 2);",
+  "new": "int axis = t < areaX ? 0 : (t < areaX + areaY ? 2 : 1);",
+  "what": "a box shell picks the wrong face for a draw (faces get another share of the area)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm08-shape-not-rotated",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "placement.origin + placement.orientation * sample.position",
+  "new": "placement.origin + sample.position",
+  "what": "a shape ignores the emitter's rotation",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm09-velocity-not-rotated",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "spawn.velocity = placement.orientation * (direction * speed);",
+  "new": "spawn.velocity = direction * speed;",
+  "what": "a direction ignores the emitter's rotation",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm10-seed-reads-run-seed",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "RandomService::Mix64(uint64_t{emitter.seed} ^ RandomService::NameKey(\"particles.seed\"))",
+  "new": "RandomService::Mix64(rootSeed ^ uint64_t{emitter.seed} ^ RandomService::NameKey(\"particles.seed\"))",
+  "what": "a seeded emitter's fountain depends on the run seed again",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm11-parented-origin-local",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "if (parented) context.placement.origin = glm::vec3(world[3]);",
+  "new": "",
+  "what": "a parented emitter is born at its local position (the step 1 defect)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm12-play-restarts-playing",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "case EmitterPlayState::Playing: break;",
+  "new": "case EmitterPlayState::Playing: BeginRun(emitter); break;",
+  "what": "Play on a playing emitter restarts the run (a script calling it every tick)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm13-stop-clears-air",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "emitter.playState = EmitterPlayState::Stopped;\n    emitter.prewarmPending = false;\n}",
+  "new": "emitter.playState = EmitterPlayState::Stopped;\n    emitter.prewarmPending = false;\n    Clear(emitter);\n}",
+  "what": "Stop kills the live particles instead of letting them finish",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm14-burst-wraps",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "emitter.pendingBurst = total > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(total);",
+  "new": "emitter.pendingBurst = static_cast<uint32_t>(total);",
+  "what": "pending bursts wrap around at 2^32 instead of saturating",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm15-circle-in-xz",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "sample.position = glm::vec3(size.x * rho * cosPhi, size.x * rho * sinPhi, 0.0f);",
+  "new": "sample.position = glm::vec3(size.x * rho * cosPhi, 0.0f, size.x * rho * sinPhi);",
+  "what": "a circle lies in XZ, not the XY plane the card and the header say",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm16-hemisphere-both-halves",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "emitter.shape == EmitterShape::Sphere ? 2.0f * u[0] - 1.0f : u[0]",
+  "new": "2.0f * u[0] - 1.0f",
+  "what": "a hemisphere is a whole sphere",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm17-loop-does-not-wrap",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "                time = 0.0f;\n            }\n        }\n    }\n    emitter.systemTime = time;",
+  "new": "            }\n        }\n    }\n    emitter.systemTime = time;",
+  "what": "a looping emitter does not go back to time 0 at the end of its run",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm18-prewarm-non-looping",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "emitter.prewarmPending = emitter.prewarm && (RunLength(emitter) <= 0.0f || emitter.loop);",
+  "new": "emitter.prewarmPending = emitter.prewarm;",
+  "what": "a one-shot emitter is prewarmed (it has nothing to be warm for)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm19-paused-keeps-moving",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "if (emitter.playState == EmitterPlayState::Paused) return false;",
+  "new": "if (emitter.playState == EmitterPlayState::Paused) return true;",
+  "what": "a paused emitter's live particles keep moving",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm20-reset-keeps-spawn-count",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    emitter.spawnCount = 0;\n    emitter.playState = EmitterPlayState::Idle;",
+  "new": "    emitter.playState = EmitterPlayState::Idle;",
+  "what": "a runtime reset keeps the fountain's position in its sequence",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm21-spread-ignores-angle",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "const float c = 1.0f - u[3] * (1.0f - DetMath::cos(half));",
+  "new": "const float c = 1.0f - u[3] * 0.5f;",
+  "what": "Spread's cap does not depend on the angle",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm22-orientation-unguarded",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-24f) orientation[column] = axis / std::sqrt(lengthSquared);",
+  "new": "orientation[column] = axis / std::sqrt(lengthSquared);",
+  "what": "a zero-scale or NaN matrix gives a NaN orientation",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm23-shape-counter-aliases",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "RandomService::Hash(shapeKey, 8u * spawnIndex + i)",
+  "new": "RandomService::Hash(shapeKey, 3u * spawnIndex + i)",
+  "what": "the shape stream's counters overlap between spawns",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm24-spawn-counter-stuck",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "context.key, emitter.spawnCount++);",
+  "new": "context.key, emitter.spawnCount);",
+  "what": "every particle of a frame is the same spawn (one particle, copied)",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm25-pending-burst-needs-playing",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    toSpawn += emitter.pendingBurst;\n    emitter.pendingBurst = 0;",
+  "new": "    if (emitter.playState == EmitterPlayState::Playing) { toSpawn += emitter.pendingBurst; emitter.pendingBurst = 0; }",
+  "what": "a burst asked of an idle or stopped emitter is never thrown",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm26-stop-keeps-prewarm",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    emitter.playState = EmitterPlayState::Stopped;\n    emitter.prewarmPending = false;\n}",
+  "new": "    emitter.playState = EmitterPlayState::Stopped;\n}",
+  "what": "a prewarm owed by a run that was stopped before its first update still runs",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm27-legacy-counter",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "RandomService::Hash(key, 3u * spawnIndex + 1u)",
+  "new": "RandomService::Hash(key, 3u * spawnIndex + 0u)",
+  "what": "the Legacy velocity's y draw is the x draw's",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm28-cone-rim-inside",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "const float rho = shell ? 1.0f : std::sqrt(u[0]);\n        const float phi = kTwoPi * u[1];",
+  "new": "const float rho = shell ? 0.5f : std::sqrt(u[0]);\n        const float phi = kTwoPi * u[1];",
+  "what": "a cone shell is half way to the rim",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm29-burst-first-cycle-interval",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "const float at = c == 0 ? burst.time : burst.time + static_cast<float>(c) * burst.interval;",
+  "new": "const float at = burst.time + static_cast<float>(c) * burst.interval;",
+  "what": "a burst whose interval is NaN loses its first cycle",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "pm30-rectangle-shell-sides",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "sample.position = glm::vec3((within < 0.5f ? -1.0f : 1.0f) * size.x, (2.0f * u[1] - 1.0f) * size.y, 0.0f);",
+  "new": "sample.position = glm::vec3(size.x, (2.0f * u[1] - 1.0f) * size.y, 0.0f);",
+  "what": "a rectangle's perimeter has only its +X side",
+  "first": [
+   "test_emitters",
+   "test_particles"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "rs01-fit-off-by-one",
+  "file": "src/core/RenderSystem.cpp",
+  "old": "static_cast<size_t>(maxInstances) - recordsUsed;",
+  "new": "static_cast<size_t>(maxInstances) - recordsUsed + 1;",
+  "what": "the record buffer is asked for one more particle than it has room for",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_draworder"
+  ]
+ },
+ {
+  "id": "rs02-refused-miscounted",
+  "file": "src/core/RenderSystem.cpp",
+  "old": "static_cast<uint32_t>(gathered - fit)}",
+  "new": "static_cast<uint32_t>(gathered)}",
+  "what": "every gathered particle is reported as refused",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_draworder"
+  ]
+ },
+ {
+  "id": "ts01-chain-order",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "world = world * registry.get<TransformComponent>(*it).getModelMatrix();",
+  "new": "world = registry.get<TransformComponent>(*it).getModelMatrix() * world;",
+  "what": "the parent chain is composed child-first",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_draworder"
+  ]
+ },
+ {
+  "id": "sb01-script-burst-negative",
+  "file": "src/core/ScriptEmitterBlock.cpp",
+  "old": "    if (count <= 0) return;",
+  "new": "",
+  "what": "a script's burst of -1 asks for four billion particles",
+  "first": [
+   "test_scriptabi"
+  ],
+  "rest": [
+   "test_scripts",
+   "GameScripts"
+  ]
+ },
+ {
+  "id": "sb02-script-pause-is-stop",
+  "file": "src/core/ScriptEmitterBlock.cpp",
+  "old": "ParticleSystem::Pause(*emitter);",
+  "new": "ParticleSystem::Stop(*emitter);",
+  "what": "a script's pause stops the emitter",
+  "first": [
+   "test_scriptabi"
+  ],
+  "rest": [
+   "test_scripts",
+   "GameScripts"
+  ]
+ },
+ {
+  "id": "sb03-script-swapped-slots",
+  "file": "src/core/ScriptEmitterBlock.cpp",
+  "old": "scriptEmitterStop, scriptEmitterClear, scriptEmitterBurst}",
+  "new": "scriptEmitterClear, scriptEmitterStop, scriptEmitterBurst}",
+  "what": "stop and clear are in each other's slots",
+  "first": [
+   "test_scriptabi"
+  ],
+  "rest": [
+   "test_scripts",
+   "GameScripts"
+  ]
+ },
+ {
+  "id": "sb04-script-null-registry",
+  "file": "src/core/ScriptEmitterBlock.cpp",
+  "old": "    if (registry == nullptr) return nullptr;\n",
+  "new": "",
+  "what": "a null opaque is dereferenced",
+  "first": [
+   "test_scriptabi"
+  ],
+  "rest": [
+   "test_scripts",
+   "GameScripts"
+  ]
+ },
+ {
+  "id": "pl01-play-keeps-preview",
+  "file": "src/core/PlayMode.cpp",
+  "old": "        ParticleSystem::ResetRuntime(registry.get<ParticleEmitterComponent>(entity));\n",
+  "new": "",
+  "what": "a pool built by the Edit-mode preview reaches Play",
+  "first": [
+   "test_particles",
+   "test_emitters"
+  ],
+  "rest": [
+   "test_emitterui",
+   "test_serialize",
+   "test_undo",
+   "test_scriptabi",
+   "test_scripts",
+   "GameScripts",
+   "test_draworder",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "cc01-bursts-always-written",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "if (!emitter->bursts.empty()) {\n                key(\"Bursts\")",
+  "new": "if (true) {\n                key(\"Bursts\")",
+  "what": "a default emitter saves an empty \"Bursts\" array (new bytes)",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_emitters",
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cc02-burst-separator",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "out << (i > 0 ? \", \" : \"\") << \"{\\\"Time\\\": \"",
+  "new": "out << \", \" << \"{\\\"Time\\\": \"",
+  "what": "a burst list starts with a comma (not JSON)",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_emitters",
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cc03-seed-always-written",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "if (emitter->seed != defaults.seed) key(\"Seed\")",
+  "new": "if (true) key(\"Seed\")",
+  "what": "a default emitter saves \"Seed\": 0",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_emitters",
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cc04-burst-cap-off-by-one",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "i < list.size() && i < kMaxBurstsPerEmitter; ++i",
+  "new": "i < list.size() && i <= kMaxBurstsPerEmitter; ++i",
+  "what": "a scene with too many bursts keeps one more than the cap",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_emitters",
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cc05-shell-default-wrong",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "e[\"ShapeShell\"].AsBool(defaults.shapeShell)",
+  "new": "e[\"ShapeShell\"].AsBool(true)",
+  "what": "a scene without \"ShapeShell\" loads with the shell on",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_emitters",
+   "test_undo"
+  ]
+ },
+ {
+  "id": "ei01-drag-not-clamped",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "return ImGui::DragFloat(label, value, speed, floor, FLT_MAX, format, ImGuiSliderFlags_AlwaysClamp);",
+  "new": "return ImGui::DragFloat(label, value, speed, floor, FLT_MAX, format, 0);",
+  "what": "a typed negative rate or lifetime is accepted",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei02-rate-ceiling-100",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "changed |= dragFloor(\"Emit Rate\", &emitter.emitRate, 0.5f, kEmitRateFloor, \"%.2f / s\");",
+  "new": "changed |= ImGui::DragFloat(\"Emit Rate\", &emitter.emitRate, 0.5f, kEmitRateFloor, 100.0f, \"%.2f / s\", ImGuiSliderFlags_AlwaysClamp);",
+  "what": "Emit Rate is held to 100 again",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei03-drive-stale-selection",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "    if (emitter == nullptr) {\n        End(registry);\n        return;\n    }",
+  "new": "    if (emitter == nullptr) {\n        return;\n    }",
+  "what": "a destroyed or emptied selection stays \"previewed\" (the defect the first run of test_emitterui found)",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei04-add-burst-past-cap",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "ImGui::BeginDisabled(emitter.bursts.size() >= kMaxBurstsPerEmitter);",
+  "new": "ImGui::BeginDisabled(emitter.bursts.size() > kMaxBurstsPerEmitter);",
+  "what": "the Add button offers one burst more than the scene reader keeps",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei05-remove-first",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "emitter.bursts.erase(emitter.bursts.begin() + removeAt);",
+  "new": "emitter.bursts.erase(emitter.bursts.begin());",
+  "what": "the trash can removes the first burst, not the one clicked",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei06-end-keeps-preview",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "if (auto* emitter = registry.try_get<ParticleEmitterComponent>(m_previewed)) ParticleSystem::EndPreview(*emitter);",
+  "new": "",
+  "what": "ending a preview leaves the pool and the play state in the component",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ }
+]

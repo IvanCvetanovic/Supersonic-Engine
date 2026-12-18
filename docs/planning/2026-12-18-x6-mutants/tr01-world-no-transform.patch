@@ -1,0 +1,12 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 8f5f475..a23367e 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -167,7 +167,6 @@ glm::mat4 TransformSystem::GetWorldMatrix(const entt::registry& registry, entt::
+ 
+ glm::mat4 TransformSystem::CurrentWorldMatrix(const entt::registry& registry, entt::entity entity) {
+     const auto* local = registry.try_get<TransformComponent>(entity);
+-    if (!local) return GetWorldMatrix(registry, entity);
+     if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();
+ 
+     constexpr size_t kMaxChain = 256;

@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 8f0934b..141e700 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1136,7 +1136,7 @@ RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered,
+                                                                uint32_t maxInstances) {
+     const size_t room = recordsUsed >= maxInstances ? 0 : static_cast<size_t>(maxInstances) - recordsUsed;
+     const size_t fit = gathered < room ? gathered : room;
+-    return {static_cast<uint32_t>(fit), static_cast<uint32_t>(gathered - fit)};
++    return {static_cast<uint32_t>(fit), static_cast<uint32_t>(gathered)};
+ }
+ 
+ void RenderSystem::Render(

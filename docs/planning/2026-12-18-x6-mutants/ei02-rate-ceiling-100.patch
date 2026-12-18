@@ -1,0 +1,13 @@
+diff --git a/src/editor/EmitterInspector.cpp b/src/editor/EmitterInspector.cpp
+index 3610597..565ae74 100644
+--- a/src/editor/EmitterInspector.cpp
++++ b/src/editor/EmitterInspector.cpp
+@@ -127,7 +127,7 @@ bool Draw(ParticleEmitterComponent& emitter) {
+     bool changed = false;
+ 
+     // The pool and its feel.
+-    changed |= dragFloor("Emit Rate", &emitter.emitRate, 0.5f, kEmitRateFloor, "%.2f / s");
++    changed |= ImGui::DragFloat("Emit Rate", &emitter.emitRate, 0.5f, kEmitRateFloor, 100.0f, "%.2f / s", ImGuiSliderFlags_AlwaysClamp);
+     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Particles per second. 0 emits none (bursts still fire).");
+     changed |= dragFloor("Lifetime", &emitter.particleLifetime, 0.05f, kLifetimeFloor, "%.2f s");
+     changed |= dragCount("Max Particles", &emitter.maxParticles, 1, ParticleSystem::kMaxParticlesPerEmitter);

@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index ec1207d..10624bb 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -946,7 +946,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         {
+             const ParticleEmitterComponent defaults;
+             const auto key = [&](const char* name) -> std::ostream& { return out << ",\n" << indent << "  \"" << name << "\": "; };
+-            if (emitter->seed != defaults.seed) key("Seed") << emitter->seed;
++            if (true) key("Seed") << emitter->seed;
+             if (emitter->shape != defaults.shape) key("Shape") << "\"" << emitterShapeWord(emitter->shape) << "\"";
+             if (emitter->shapeSize != defaults.shapeSize) { key("ShapeSize"); writeVec3(out, emitter->shapeSize); }
+             if (emitter->shapeShell != defaults.shapeShell) key("ShapeShell") << (emitter->shapeShell ? "true" : "false");

@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..cee17bf 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -292,7 +292,7 @@ uint64_t BurstSpawns(const std::vector<EmitterBurst>& bursts, float from, float
+         const uint32_t cycles = std::min(std::max(burst.cycles, 1u), ParticleSystem::kMaxBurstCycles);
+         for (uint32_t c = 0; c < cycles; ++c) {
+             const float at = c == 0 ? burst.time : burst.time + static_cast<float>(c) * burst.interval;
+-            if (at >= from && at < to) total += burst.count;
++            if (at >= from && at <= to) total += burst.count;
+         }
+     }
+     return total;

@@ -1,0 +1,237 @@
+[
+ {
+  "id": "pm26-stop-keeps-prewarm",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    emitter.playState = EmitterPlayState::Stopped;\n    emitter.prewarmPending = false;\n}",
+  "new": "    emitter.playState = EmitterPlayState::Stopped;\n}",
+  "what": "a prewarm owed by a run that was stopped before its first update stays owed (found alive by the first pass)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw01-prewarm-no-integration",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "        SpawnInto(context, emitter, StepPlaying(emitter, stepTime));\n        IntegrateSerially(emitter, stepTime);",
+  "new": "        SpawnInto(context, emitter, StepPlaying(emitter, stepTime));",
+  "what": "a prewarm throws its particles and ages none of them (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw02-prewarm-every-frame",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "            emitter.prewarmPending = false;\n            Prewarm(context, emitter);",
+  "new": "            Prewarm(context, emitter);",
+  "what": "a prewarm is played again at every frame, two more seconds each time (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw03-prewarm-any-lifetime",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return;\n",
+  "new": "",
+  "what": "a NaN, infinite or negative lifetime is prewarmed, and sets the run's clock to it (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw04-reset-keeps-accumulator",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    emitter.particles.clear();\n    emitter.emitAccumulator = 0.0f;\n",
+  "new": "    emitter.particles.clear();\n",
+  "what": "a reset keeps the fraction of a particle the accumulator held (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw05-reset-keeps-prewarm-owed",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    emitter.pendingBurst = 0;\n    emitter.prewarmPending = false;\n}",
+  "new": "    emitter.pendingBurst = 0;\n}",
+  "what": "a reset keeps the prewarm a run was owed (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw06-preview-bad-frame",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    if (!(deltaTime > 0.0f)) return;\n    auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);",
+  "new": "    auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);",
+  "what": "a preview of NaN or negative seconds steps the emitter (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "sw07-update-bad-frame",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    if (!(deltaTime > 0.0f)) return;\n\n    // Split into a serial pass",
+  "new": "    // Split into a serial pass",
+  "what": "an update of NaN or negative seconds steps every emitter (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "tr01-world-no-transform",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "    if (!local) return GetWorldMatrix(registry, entity);\n",
+  "new": "",
+  "what": "CurrentWorldMatrix of an entity with no transform dereferences null (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "tr02-world-unparented-composes",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "    if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();\n",
+  "new": "",
+  "what": "an unparented entity is the identity times its model matrix (a negative zero becomes a positive one; found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "tr03-world-loop-runs-on",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;\n",
+  "new": "",
+  "what": "a loop in the hierarchy is composed round to the chain's limit (found alive by the sweep)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "ts01-chain-order",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "    for (auto it = chain.rbegin(); it != chain.rend(); ++it) world = world * registry.get<TransformComponent>(*it).getModelMatrix();\n    return world;\n}\n\nbool TransformSystem::IsDescendantOf",
+  "new": "    for (auto it = chain.rbegin(); it != chain.rend(); ++it) world = registry.get<TransformComponent>(*it).getModelMatrix() * world;\n    return world;\n}\n\nbool TransformSystem::IsDescendantOf",
+  "what": "the parent chain is composed child-first",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "rs03-refused-not-in-dropped",
+  "file": "src/core/RenderSystem.cpp",
+  "old": "    stats.dropped += fit.refused;\n",
+  "new": "",
+  "what": "refused particles are not added to Dropped draws (the row the speed gate holds at zero; found alive by the first pass)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": []
+ },
+ {
+  "id": "rs04-refused-not-counted-apart",
+  "file": "src/core/RenderSystem.cpp",
+  "old": "    stats.particlesDropped += fit.refused;\n",
+  "new": "",
+  "what": "refused particles are not counted in particlesDropped",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei01-drag-not-clamped",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "return ImGui::DragFloat(label, value, speed, floor, FLT_MAX, format, ImGuiSliderFlags_AlwaysClamp);",
+  "new": "return ImGui::DragFloat(label, value, speed, floor, FLT_MAX, format, 0);",
+  "what": "a typed negative rate or lifetime is accepted (found alive by the first pass)",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei04-add-burst-past-cap",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "ImGui::BeginDisabled(emitter.bursts.size() >= kMaxBurstsPerEmitter);",
+  "new": "ImGui::BeginDisabled(emitter.bursts.size() > kMaxBurstsPerEmitter);",
+  "what": "the Add button offers one burst more than the scene reader keeps (found alive by the first pass)",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ },
+ {
+  "id": "ei05-remove-first",
+  "file": "src/editor/EmitterInspector.cpp",
+  "old": "emitter.bursts.erase(emitter.bursts.begin() + removeAt);",
+  "new": "emitter.bursts.erase(emitter.bursts.begin());",
+  "what": "the trash can removes the first burst, not the one clicked (found alive by the first pass)",
+  "first": [
+   "test_emitterui"
+  ],
+  "rest": []
+ }
+]

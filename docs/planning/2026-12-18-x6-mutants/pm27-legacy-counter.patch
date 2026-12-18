@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..8208ef6 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -49,7 +49,7 @@ namespace {
+ // compilers before the draws were ever different.
+ glm::vec3 LegacyVelocity(const ParticleEmitterComponent& emitter, uint64_t key, uint64_t spawnIndex) {
+     const float ux = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 0u));
+-    const float uy = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 1u));
++    const float uy = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 0u));
+     const float uz = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 2u));
+     return glm::vec3((ux - 0.5f) * emitter.velocityRange.x,
+                      uy * emitter.velocityRange.y + 0.5f,

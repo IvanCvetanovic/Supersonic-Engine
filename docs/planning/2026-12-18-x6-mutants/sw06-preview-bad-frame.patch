@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..a314f1e 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -512,7 +512,6 @@ void ParticleSystem::ResetRuntime(ParticleEmitterComponent& emitter) {
+ }
+ 
+ void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, float deltaTime) {
+-    if (!(deltaTime > 0.0f)) return;
+     auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);
+     const auto* transform = registry.try_get<TransformComponent>(entity);
+     if (emitter == nullptr || transform == nullptr) return;

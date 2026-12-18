@@ -1,0 +1,14 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..d750a8c 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -466,8 +466,7 @@ bool Emit(EmitterContext& context, ParticleEmitterComponent& emitter, float delt
+         toSpawn += StepPlaying(emitter, deltaTime);
+     }
+     // Asked for, not emitted: spent by whatever is not paused, whether or not the emitter is playing.
+-    toSpawn += emitter.pendingBurst;
+-    emitter.pendingBurst = 0;
++    if (emitter.playState == EmitterPlayState::Playing) { toSpawn += emitter.pendingBurst; emitter.pendingBurst = 0; }
+     SpawnInto(context, emitter, toSpawn);
+     return true;
+ }

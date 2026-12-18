@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..849f414 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -184,7 +184,7 @@ ShapeSample SampleShape(const ParticleEmitterComponent& emitter, const std::arra
+                 sample.position = glm::vec3((2.0f * u[0] - 1.0f) * size.x, (within < 0.5f ? -1.0f : 1.0f) * size.y, 0.0f);
+             } else {
+                 const float within = size.y > 0.0f ? std::min(1.0f, (t - size.x) / size.y) : 0.5f;
+-                sample.position = glm::vec3((within < 0.5f ? -1.0f : 1.0f) * size.x, (2.0f * u[1] - 1.0f) * size.y, 0.0f);
++                sample.position = glm::vec3(size.x, (2.0f * u[1] - 1.0f) * size.y, 0.0f);
+             }
+         }
+         sample.outward = normalisedOr(sample.position, glm::vec3(0.0f));
