@@ -9,6 +9,8 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationEvents.hpp"
+#include "core/AnimationFeedback.hpp"
 #include "core/AssetRepointer.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioLedger.hpp"
@@ -24,6 +26,8 @@
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SpriteAnimationSystem.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/StateHash.hpp"
 
 #include <algorithm>
@@ -1606,6 +1610,370 @@ void testTheQueuedStopEndsTheEffectAndTwoStopsAreOneInEveryOrder() {
     CHECK_MSG(root != entt::null && same.registry.get<ParticleEmitterComponent>(root).playState == EmitterPlayState::Stopped, "an effect made and stopped on one tick is stopped");
 }
 
+
+// ---- S27 step 4: the glue from an animation event to a cue or an effect -----------------------------------------------------------------
+
+// A world with one flipbook that enters cell 1 on its first tick and carries one authored event there, `eventName`, and whose position is
+// `where` (its parent's position added when `parented`).
+struct SpriteWorld {
+    entt::registry registry;
+    entt::entity sprite{entt::null};
+    entt::entity parent{entt::null};
+    uint64_t tickNumber{0};
+
+    SpriteWorld(const std::string& eventName, const glm::vec3& where, bool parented = false) {
+        registerBuiltIns();
+        EntityIds::Attach(registry);
+        const entt::entity anchor = registry.create();
+        registry.emplace<TransformComponent>(anchor);
+        EntityIds::Assign(registry, anchor);
+        sprite = registry.create();
+        registry.emplace<TransformComponent>(sprite).position = where;
+        if (parented) {
+            parent = registry.create();
+            registry.emplace<TransformComponent>(parent).position = glm::vec3(10.0f, 0.0f, 0.0f);
+            EntityIds::Assign(registry, parent);
+            registry.emplace<HierarchyComponent>(sprite, parent);
+        }
+        auto& animation = registry.emplace<SpriteAnimationComponent>(sprite);
+        animation.columns = 4;
+        animation.framesPerSecond = 60.0f;
+        animation.loop = false;
+        SpriteEventsComponent track;
+        track.events = {{1, eventName}};
+        registry.emplace<SpriteEventsComponent>(sprite, std::move(track));
+        EntityIds::Assign(registry, sprite);
+    }
+
+    // One tick as the driver runs it up to the commands: the clock, the sprites step (the flipbooks, then the glue when `glue`), the scripts, the commands.
+    void tick(bool glue = true) {
+        ++tickNumber;
+        SpriteEvents::Collect(registry, kStep);
+        SpriteAnimationSystem::Update(registry, kStep);
+        if (glue) AnimationFeedback::DispatchSprite(registry, tickNumber);
+        ScriptEngine::Update(registry, kStep);
+        ScriptEngine::ApplyPendingCommands(registry);
+    }
+
+    size_t entityCount() const {
+        const auto* storage = registry.storage<entt::entity>();
+        return storage ? static_cast<size_t>(storage->free_list()) : 0;
+    }
+};
+
+void testAnEventNameIsAPrefixAndAPathOrNothing() {
+    using AnimationFeedback::Classify;
+    using AnimationFeedback::Kind;
+    const auto cue = Classify("cue:assets/audio/step.cue");
+    CHECK_MSG(cue.kind == Kind::Cue && cue.path == "assets/audio/step.cue", "cue: names a cue, and the path is what follows");
+    const auto fx = Classify("fx:assets/prefabs/SparkBurst.prefab");
+    CHECK_MSG(fx.kind == Kind::Effect && fx.path == "assets/prefabs/SparkBurst.prefab", "fx: names a prefab, and the path is what follows");
+    CHECK_MSG(Classify("cue:a").kind == Kind::Cue && Classify("fx:a").kind == Kind::Effect, "one character is a path");
+    for (const char* none : {"", "step", "footstep", "cue", "fx", "cue:", "fx:", "Cue:a", "CUE:a", "FX:a", " cue:a", " fx:a", "cue :a", "xcue:a", "cues:a", "fx", "fxx:a", "cue;a", "e:cue:a"}) {
+        CHECK_MSG(Classify(none).kind == Kind::None && Classify(none).path.empty(), std::string("'") + none + "' names nothing");
+    }
+    CHECK_MSG(Classify("cue:fx:a").kind == Kind::Cue && Classify("cue:fx:a").path == "fx:a", "the first prefix wins and the rest is the path");
+}
+
+void testAnEventWithNoPrefixAndAnEmptyListDoNothingAtAll() {
+    // Names with no prefix, and the lists that are empty or absent: the pass makes nothing (no queue, no pending command, no id reserved) and the hash
+    // of every tick is the hash of a world that never called it.
+    SpriteWorld with("footstep", glm::vec3(1.0f, 2.0f, 3.0f));
+    SpriteWorld without("footstep", glm::vec3(1.0f, 2.0f, 3.0f));
+    for (int i = 0; i < 6; ++i) {
+        with.tick(true);
+        without.tick(false);
+        CHECK_MSG(StateHash::Compute(with.registry) == StateHash::Compute(without.registry), "a plain event name: the hash is that of a world that never ran the pass, tick " + std::to_string(i + 1));
+    }
+    CHECK_MSG(with.registry.ctx().find<AnimationEvents>() != nullptr, "(premise: the flipbook's event list exists)");
+    CHECK_MSG(PresentationCueQueue::Find(with.registry) == nullptr, "no queue was made");
+    CHECK_MSG(with.registry.ctx().find<ScriptEngine::PendingCommands>() == nullptr, "no command was queued");
+    CHECK_MSG(EntityIds::NextToAllocate(with.registry) == EntityIds::NextToAllocate(without.registry), "and no id was reserved");
+
+    entt::registry bare;
+    AnimationFeedback::DispatchSprite(bare, 1);
+    AnimationFeedback::DispatchSkeletal(bare);
+    CHECK_MSG(bare.ctx().find<AnimationEvents>() == nullptr && PresentationCueQueue::Find(bare) == nullptr, "a registry with no event list is left as it was");
+    bare.ctx().emplace<AnimationEvents>();
+    AnimationFeedback::DispatchSprite(bare, 1);
+    AnimationFeedback::DispatchSkeletal(bare);
+    CHECK_MSG(PresentationCueQueue::Find(bare) == nullptr, "and so is one with an empty list");
+}
+
+void testASpriteFxEventMakesTheEffectOnTheTickItFiresAtTheEntitysWorldPosition() {
+    TempFile file("test_feedback_glue_fx.prefab");
+    writeSparkPrefab(file.path, RootScript::TimedDestroy);
+    SpriteWorld world("fx:" + file.path, glm::vec3(4.0f, 5.0f, 6.0f), true);
+    const size_t before = world.entityCount();
+    world.tick();   // tick 1 enters cell 1: the event fires and the spawn is applied in the same tick's commands
+    CHECK_MSG(world.entityCount() == before + 2, "the effect (a root and a child) exists at the end of the tick the event fired on");
+    const Spark spark = findSpark(world.registry);
+    CHECK_MSG(spark.root != entt::null && world.registry.get<TransformComponent>(spark.root).position == glm::vec3(14.0f, 5.0f, 6.0f), "at the entity's WORLD position (its parent's x added)");
+    CHECK_MSG(PresentationCueQueue::Find(world.registry) == nullptr, "an effect pushes no cue request");
+    for (int i = 0; i < 20; ++i) world.tick();
+    CHECK_MSG(world.entityCount() == before + 2, "and it was made once: the flipbook entered its cell once");
+
+    // Twice from one recording is one state: the id the effect took, its lifetime script and every tick's hash.
+    SpriteWorld again("fx:" + file.path, glm::vec3(4.0f, 5.0f, 6.0f), true);
+    SpriteWorld control("fx:" + file.path, glm::vec3(4.0f, 5.0f, 6.0f), true);
+    for (int i = 0; i < 12; ++i) {
+        again.tick();
+        control.tick();
+        CHECK_MSG(StateHash::Compute(again.registry) == StateHash::Compute(control.registry), "two identical worlds hash alike on tick " + std::to_string(i + 1));
+    }
+    // The effect IS simulation state: a world whose event names no prefix has fewer entities, and does not hash the same.
+    SpriteWorld plain("fx_not_a_prefix", glm::vec3(4.0f, 5.0f, 6.0f), true);
+    for (int i = 0; i < 12; ++i) plain.tick();
+    CHECK_MSG(plain.entityCount() == again.entityCount() - 2, "an event with no prefix made no effect");
+    CHECK_MSG(StateHash::Compute(plain.registry) != StateHash::Compute(again.registry), "and the effect is in the hash");
+}
+
+void testASpriteFxEventInAHeldTickAndAMissingPrefabMakeNothing() {
+    // A prefab that is not there: the spawn is queued and fails in the commands step (a log line), nothing is made and nothing breaks.
+    SpriteWorld missing("fx:tests/no/such/effect.prefab", glm::vec3(0.0f));
+    const size_t before = missing.entityCount();
+    for (int i = 0; i < 4; ++i) missing.tick();
+    CHECK_MSG(missing.entityCount() == before, "a prefab that is not there is no entity");
+
+    // A held tick runs no sprites step: the driver clears the list (SpriteEvents::Clear) and does not call the glue, so a list that was left from a
+    // tick before the hold fires nothing twice. Here: the pass over a list that Clear emptied.
+    TempFile file("test_feedback_glue_held.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    SpriteWorld world("fx:" + file.path, glm::vec3(0.0f));
+    world.tick();
+    const size_t made = world.entityCount();
+    SpriteEvents::Clear(world.registry);
+    AnimationFeedback::DispatchSprite(world.registry, 2);
+    ScriptEngine::ApplyPendingCommands(world.registry);
+    CHECK_MSG(world.entityCount() == made, "a cleared list makes nothing, however often the pass is called");
+}
+
+void testASpriteCueEventQueuesARequestWithTheTickTheKeyAndTheWorldPosition() {
+    SpriteWorld world("cue:assets/audio/step.cue", glm::vec3(4.0f, 5.0f, 6.0f), true);
+    SpriteWorld control("cue:assets/audio/step.cue", glm::vec3(4.0f, 5.0f, 6.0f), true);
+    world.tick();
+    control.tick(false);
+    PresentationCueQueue* queue = PresentationCueQueue::Find(world.registry);
+    CHECK_MSG(queue != nullptr && queue->requests.size() == 1u, "one request");
+    if (queue == nullptr || queue->requests.size() != 1u) return;
+    const PresentationCueRequest& request = queue->requests.front();
+    CHECK_MSG(request.cue == "assets/audio/step.cue" && !request.frameCounter && request.counter == 1u, "the cue's path, the tick as the counter");
+    CHECK_MSG(request.key == RandomService::EntitySalt(world.registry, world.sprite), "the entity's salt as the key (its stable id)");
+    CHECK_MSG(request.position == glm::vec3(14.0f, 5.0f, 6.0f), "and the entity's world position");
+    CHECK_MSG(world.registry.ctx().find<ScriptEngine::PendingCommands>() == nullptr && EntityIds::NextToAllocate(world.registry) == EntityIds::NextToAllocate(control.registry),
+              "a cue queues no spawn and reserves no id");
+    CHECK_MSG(world.registry.ctx().find<AudioLedger>() == nullptr, "and enters no ledger");
+    for (int i = 0; i < 6; ++i) {
+        world.tick();
+        control.tick(false);
+        CHECK_MSG(StateHash::Compute(world.registry) == StateHash::Compute(control.registry), "the hash is that of a world that never ran the pass, tick " + std::to_string(i + 2));
+    }
+    CHECK_MSG(PresentationCueQueue::Find(world.registry)->requests.size() == 1u, "and the event fired once");
+}
+
+void testTheQueueIsBoundedAndRefusesWhatItCannotHold() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    EntityIds::Assign(registry, entity);
+    auto& events = registry.ctx().emplace<AnimationEvents>();
+    for (int i = 0; i < 300; ++i) {
+        AnimationEvent event;
+        event.entity = entity;
+        event.kind = AnimationEvent::SpriteFrame;
+        event.name = "cue:a.cue";
+        events.sprite.push_back(event);
+    }
+    AnimationFeedback::DispatchSprite(registry, 9);
+    PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    CHECK_MSG(queue != nullptr && queue->requests.size() == kMaxPresentationCues && queue->dropped == 300u - kMaxPresentationCues, "256 are held and the rest are counted");
+    if (queue == nullptr) return;
+
+    // An event on an entity that is gone is skipped, and so is a Finished entry (it names nothing).
+    registry.ctx().find<PresentationCueQueue>()->requests.clear();
+    registry.ctx().find<PresentationCueQueue>()->dropped = 0;
+    events.sprite.clear();
+    AnimationEvent gone;
+    gone.entity = registry.create();
+    registry.destroy(gone.entity);
+    gone.kind = AnimationEvent::SpriteFrame;
+    gone.name = "cue:a.cue";
+    events.sprite.push_back(gone);
+    AnimationEvent finished;
+    finished.entity = entity;
+    finished.kind = AnimationEvent::SpriteFinished;
+    events.sprite.push_back(finished);
+    AnimationFeedback::DispatchSprite(registry, 10);
+    CHECK_MSG(queue->requests.empty() && queue->dropped == 0u, "an entity that is gone, and a Finished entry, queue nothing");
+}
+
+void testASkeletalCueIsAFrameRequestAndASkeletalEffectIsRefusedOnce() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    EntityIds::Assign(registry, entity);
+    const uint64_t hashBefore = StateHash::Compute(registry);
+    const uint32_t nextBefore = EntityIds::NextToAllocate(registry);
+    auto& events = registry.ctx().emplace<AnimationEvents>();
+    const auto skeletal = [&](const char* name, uint8_t kind = AnimationEvent::SkeletalKey) {
+        AnimationEvent event;
+        event.entity = entity;
+        event.kind = kind;
+        event.name = name;
+        events.skeletal.push_back(event);
+    };
+    skeletal("cue:assets/audio/step.cue");
+    skeletal("fx:assets/prefabs/Dust.prefab");
+    skeletal("fx:assets/prefabs/Dust.prefab");
+    skeletal("footstep");
+    skeletal("", AnimationEvent::SkeletalFinished);
+    skeletal("fx:assets/prefabs/Dust.prefab");
+    AnimationFeedback::DispatchSkeletal(registry);
+    PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    CHECK_MSG(queue != nullptr && queue->requests.size() == 1u, "one cue request from the clip's events");
+    if (queue == nullptr || queue->requests.size() != 1u) return;
+    CHECK_MSG(queue->requests[0].frameCounter && queue->requests[0].cue == "assets/audio/step.cue" && queue->requests[0].position == glm::vec3(1.0f, 2.0f, 3.0f),
+              "marked as a frame-clock request, with the path and the position");
+    CHECK_MSG(queue->refusedEffects == 3u && queue->warnedSkeletalEffect, "the three effects are refused and counted, and the log line is the first and only");
+    CHECK_MSG(registry.ctx().find<ScriptEngine::PendingCommands>() == nullptr && EntityIds::NextToAllocate(registry) == nextBefore, "no spawn is queued and no id reserved");
+    CHECK_MSG(StateHash::Compute(registry) == hashBefore, "the hash did not move");
+    AnimationFeedback::DispatchSkeletal(registry);
+    CHECK_MSG(queue->refusedEffects == 6u && queue->requests.size() == 2u, "a second frame counts again and queues again (the list is the frame's, cleared by Advance)");
+}
+
+// What a cue says for a request, from a fresh history: the oracle of the drain's choice (the drain uses the library's own cue and the histories').
+int expectedClip(const SoundCue& cue, SoundCueHistory history, uint64_t counter, uint64_t key, uint64_t ordinal, double now) {
+    SoundCueRequest request;
+    request.counter = counter;
+    request.key = key;
+    request.ordinal = ordinal;
+    request.now = now;
+    const SoundCueResult result = cue.Resolve(history, request);
+    return result.Plays() ? result.clip : -1;
+}
+
+void testTheAudioSystemPlaysAQueuedCueFromWhereItFiredAndTouchesNoHashOrLedger() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    CHECK(engine.AddClip("generated:b", sawClip(4800)) != nullptr);
+    CHECK(engine.AddClip("generated:c", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    EntityIds::Assign(registry, entity);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("three.cue", R"({"Mode": "Random", "Clips": ["generated:a", "generated:b", "generated:c"], "Volume": [0.5, 0.75], "Pitch": [0.9, 1.1]})");
+    const SoundCue* cue = library.Acquire("three.cue");
+    CHECK(cue != nullptr);
+    if (cue == nullptr) return;
+    const uint64_t key = RandomService::EntitySalt(registry, entity);
+    const uint64_t hashBefore = StateHash::Compute(registry);
+
+    // Eight sprite-clock requests of eight ticks, drained by one update each: the clip each drain chose is the cue's own choice for (tick, key, ordinal 0, now 0).
+    std::vector<std::string> heard;
+    for (uint64_t tick = 1; tick <= 8; ++tick) {
+        PresentationCueQueue::For(registry).requests.push_back({"three.cue", glm::vec3(0.0f, 0.0f, 0.5f), tick, key, false});
+        AudioSystem::Update(registry, engine, 0.0f);
+        PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+        CHECK_MSG(queue != nullptr && queue->requests.empty() && queue->played.size() == 1u, "the request is spent by the update that follows it, and one sound starts");
+        if (queue == nullptr || queue->played.size() != 1u) return;
+        const int want = expectedClip(*cue, SoundCueHistory{}, tick, key, 0, 0.0);
+        CHECK_MSG(want >= 0 && queue->played[0].clip == cue->clips[static_cast<size_t>(want)].path && queue->played[0].counter == tick,
+                  "tick " + std::to_string(tick) + " sounds the clip the cue's draw for that tick says: " + queue->played[0].clip);
+        CHECK_MSG(queue->played[0].voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(queue->played[0].voice), "on a live voice");
+        CHECK_MSG(queue->played[0].volume >= 0.5f - 1.0e-6f && queue->played[0].volume <= 0.75f + 1.0e-6f && queue->played[0].pitch >= 0.9f && queue->played[0].pitch <= 1.1f, "at the cue's volume and pitch");
+        heard.push_back(queue->played[0].clip);
+    }
+    CHECK_MSG(std::find(heard.begin(), heard.end(), heard.front()) != heard.end() && std::any_of(heard.begin(), heard.end(), [&](const std::string& s) { return s != heard.front(); }),
+              "and the eight do not all sound alike");
+    CHECK_MSG(StateHash::Compute(registry) == hashBefore && registry.ctx().find<AudioLedger>() == nullptr, "no hash moved and no ledger was made");
+
+    // A request for a cue that is not there, and one whose cue has nothing that can play, make no sound and no trouble.
+    library.Insert("silent.cue", R"({"Clips": [{"Path": "generated:a", "Weight": 0}]})");
+    PresentationCueQueue::For(registry).requests.push_back({"tests/no/such.cue", glm::vec3(0.0f), 1, key, false});
+    PresentationCueQueue::For(registry).requests.push_back({"silent.cue", glm::vec3(0.0f), 1, key, false});
+    AudioSystem::Update(registry, engine, 0.0f);
+    CHECK_MSG(PresentationCueQueue::Find(registry)->requests.empty() && PresentationCueQueue::Find(registry)->played.empty(), "a cue that is missing or empty sounds nothing");
+}
+
+void testAQueuedCueFromAClipUsesTheAudioSystemsFrameCountAndTwoInOneTickDiffer() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    CHECK(engine.AddClip("generated:b", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("two.cue", R"({"Clips": ["generated:a", "generated:b"]})");
+    const SoundCue* cue = library.Acquire("two.cue");
+    CHECK(cue != nullptr);
+    if (cue == nullptr) return;
+
+    // The histories begin with the first drain; from then each update counts a frame. A frame request carries no counter of its own: the drain's.
+    PresentationCueQueue::For(registry).requests.push_back({"two.cue", glm::vec3(0.0f), 0, 5, true});
+    AudioSystem::Update(registry, engine, 0.0f);   // makes the histories (frames 0) and plays the first
+    CHECK_MSG(PresentationCueQueue::Find(registry)->played.size() == 1u && PresentationCueQueue::Find(registry)->played[0].counter == 0u, "the first drain is frame 0");
+    for (int i = 0; i < 6; ++i) AudioSystem::Update(registry, engine, 0.0f);
+    PresentationCueQueue::For(registry).requests.push_back({"two.cue", glm::vec3(0.0f), 123456, 5, true});
+    AudioSystem::Update(registry, engine, 0.0f);
+    const SoundCueHistories* histories = SoundCueHistories::Find(registry);
+    CHECK_MSG(histories != nullptr && PresentationCueQueue::Find(registry)->played.size() == 1u, "a frame request sounds");
+    if (histories == nullptr || PresentationCueQueue::Find(registry)->played.size() != 1u) return;
+    CHECK_MSG(PresentationCueQueue::Find(registry)->played[0].counter == histories->frames && histories->frames == 7u, "and its counter is the audio system's frame count (7), not the one the request carried");
+
+    // Two requests of one cue and one key in one drain are the cue's first and second sounds of that moment: their ordinals differ, so the draws can.
+    const uint64_t frames = histories->frames;
+    PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+    for (int i = 0; i < 2; ++i) queue.requests.push_back({"two.cue", glm::vec3(0.0f), 0, 9, true});
+    AudioSystem::Update(registry, engine, 0.0f);
+    CHECK_MSG(queue.played.size() == 2u && queue.played[0].counter == frames + 1 && queue.played[1].counter == frames + 1, "two sounds, both of the same frame");
+    if (queue.played.size() != 2u) return;
+    const int first = expectedClip(*cue, SoundCueHistory{}, frames + 1, 9, 0, 0.0);
+    const int second = expectedClip(*cue, SoundCueHistory{}, frames + 1, 9, 1, 0.0);
+    CHECK_MSG(first >= 0 && second >= 0 && queue.played[0].clip == cue->clips[static_cast<size_t>(first)].path && queue.played[1].clip == cue->clips[static_cast<size_t>(second)].path,
+              "the first is the cue's draw for ordinal 0 and the second for ordinal 1");
+}
+
+void testAQueuedCueIsHeardFromWhereItFiredAndACooldownKeepsTheSecondQuiet() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("step.cue", R"({"Clips": ["generated:a"], "Cooldown": 1.0})");
+    SoundCueLibrary::For(registry).Insert("loud.cue", R"({"Clips": ["generated:a"]})");
+
+    // Near and far: a sound 1000 units from the listener (the origin, no camera) is past the source defaults' maximum distance and starts no voice, and the
+    // cue counts it all the same (its variation does not depend on where the listener stands).
+    PresentationCueQueue::For(registry).requests.push_back({"loud.cue", glm::vec3(0.0f, 0.0f, 1.0f), 1, 1, false});
+    PresentationCueQueue::For(registry).requests.push_back({"loud.cue", glm::vec3(1000.0f, 0.0f, 0.0f), 1, 2, false});
+    PresentationCueQueue::For(registry).requests.push_back({"loud.cue", glm::vec3(10.0f, 0.0f, 0.0f), 1, 3, false});
+    AudioSystem::Update(registry, engine, 0.0f);
+    const auto& played = PresentationCueQueue::Find(registry)->played;
+    CHECK_MSG(played.size() == 2u, "the near one and the one ten units away start a voice, the one past the range does not");
+    if (played.size() != 2u) return;
+    CHECK_MSG(played[0].volume == 1.0f && played[1].volume > 0.0f && played[1].volume < played[0].volume, "the near one is at the cue's volume, the one ten units away quieter");
+    CHECK_MSG(played[0].pan == 0.0f && played[1].pan > 0.0f, "and a sound to the listener's right is panned right");
+    const SoundCue* loud = SoundCueLibrary::For(registry).Acquire("loud.cue");
+    CHECK_MSG(loud != nullptr && SoundCueHistories::For(registry).byCue[loud->id].plays == 3u, "the cue's history counts all three");
+
+    // The cooldown is the cue's memory in the drain's seconds: the second request in the same drain is refused, one a second later is not.
+    PresentationCueQueue::For(registry).requests.push_back({"step.cue", glm::vec3(0.0f), 1, 1, false});
+    PresentationCueQueue::For(registry).requests.push_back({"step.cue", glm::vec3(0.0f), 1, 2, false});
+    AudioSystem::Update(registry, engine, 0.5f);
+    CHECK_MSG(PresentationCueQueue::Find(registry)->played.size() == 1u, "two requests of a cue with a cooldown: one sounds");
+    PresentationCueQueue::For(registry).requests.push_back({"step.cue", glm::vec3(0.0f), 2, 1, false});
+    AudioSystem::Update(registry, engine, 0.25f);
+    CHECK_MSG(PresentationCueQueue::Find(registry)->played.empty(), "and one 0.25 s later is still inside it");
+    PresentationCueQueue::For(registry).requests.push_back({"step.cue", glm::vec3(0.0f), 3, 1, false});
+    AudioSystem::Update(registry, engine, 1.0f);
+    CHECK_MSG(PresentationCueQueue::Find(registry)->played.size() == 1u, "and one after the second is heard");
+}
+
 } // namespace
 
 void runTests() {
@@ -1643,6 +2011,16 @@ void runTests() {
     testStopEndsAnEffectAfterItsLongestParticleLifetimeAndStopsItsEmitters();
     testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt();
     testTheQueuedStopEndsTheEffectAndTwoStopsAreOneInEveryOrder();
+    testAnEventNameIsAPrefixAndAPathOrNothing();
+    testAnEventWithNoPrefixAndAnEmptyListDoNothingAtAll();
+    testASpriteFxEventMakesTheEffectOnTheTickItFiresAtTheEntitysWorldPosition();
+    testASpriteFxEventInAHeldTickAndAMissingPrefabMakeNothing();
+    testASpriteCueEventQueuesARequestWithTheTickTheKeyAndTheWorldPosition();
+    testTheQueueIsBoundedAndRefusesWhatItCannotHold();
+    testASkeletalCueIsAFrameRequestAndASkeletalEffectIsRefusedOnce();
+    testTheAudioSystemPlaysAQueuedCueFromWhereItFiredAndTouchesNoHashOrLedger();
+    testAQueuedCueFromAClipUsesTheAudioSystemsFrameCountAndTwoInOneTickDiffer();
+    testAQueuedCueIsHeardFromWhereItFiredAndACooldownKeepsTheSecondQuiet();
     testLifetimeTicksRoundsToTheNearestTickAndHasAFloorOfOne();
     testLifetimeTicksReadsNonsenseAsOneTickAndCapsTheLongest();
     testTheScriptIsRegisteredWithTheOtherBuiltIns();
@@ -1654,4 +2032,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 19953)
+TEST_MAIN("test_feedback", 20086)

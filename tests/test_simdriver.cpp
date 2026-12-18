@@ -99,6 +99,8 @@
 #include "core/SimulationDriver.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/AnimationEvents.hpp"
+#include "core/AnimationFeedback.hpp"
+#include "core/PrefabSerializer.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/StartupWorld.hpp"
@@ -2867,6 +2869,71 @@ void testSpriteEventsAreThisTicksAndAHeldTickHasNone() {
     CHECK_MSG(probe->rows[0] == "one," && probe->rows[1].empty() && probe->rows[2].empty() && probe->rows[3].empty() && probe->rows[4] == "two,",
               "tick 1 entered cell 1; the three held ticks have none; tick 5 enters cell 2");
     CHECK_MSG(probe->rows[5] == "three," && probe->rows[6] == "END,", "then 3, and the tick after the last cell's period the run finishes");
+}
+
+// What a layer sees of the effects an animation event made: how many entities tagged "Spark" exist when it runs, each tick.
+struct SparkCountProbe final : EngineLayer {
+    std::vector<int> rows;
+    const char* Name() const override { return "SparkCountProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        int count = 0;
+        for (const auto entity : registry.view<TagComponent>()) count += registry.get<TagComponent>(entity).tag == "Spark" ? 1 : 0;
+        rows.push_back(count);
+    }
+};
+
+void testASpriteEventNamedFxMakesItsEffectInTheTicksCommandsAndAHeldTickMakesNone() {
+    // S27, step 4. The glue is the sprites block's last statement: an event `fx:<prefab>` of tick k queues a spawn that tick k's `commands` step applies, so the
+    // layer of tick k + 1 sees the effect and the layer of tick k does not; and a held tick runs none of the block, so it makes nothing. The flipbook enters cell 1
+    // on tick 1 and cell 2 on tick 5 (ticks 2 to 4 are held), each cell naming the effect once.
+    const std::string prefabPath = "test_simdriver_glue_spark.prefab";
+    std::remove(prefabPath.c_str());
+    {
+        entt::registry source;
+        const entt::entity root = source.create();
+        source.emplace<TagComponent>(root, "Spark");
+        source.emplace<TransformComponent>(root);
+        CHECK_MSG(PrefabSerializer::SavePrefab(source, root, prefabPath).ok, "the effect's prefab is written");
+    }
+    restInput();
+    DriverWorld w;
+    const entt::entity sprite = w.registry.create();
+    w.registry.emplace<TransformComponent>(sprite).position = glm::vec3(3.0f, 0.0f, 0.0f);
+    {
+        auto& animation = w.registry.emplace<SpriteAnimationComponent>(sprite);
+        animation.columns = 4;
+        animation.framesPerSecond = 60.0f;
+        animation.loop = false;
+        SpriteEventsComponent track;
+        track.events = {{1, "fx:" + prefabPath}, {2, "fx:" + prefabPath}, {3, "fx_not_a_prefix"}};
+        w.registry.emplace<SpriteEventsComponent>(sprite, std::move(track));
+    }
+    auto holder = std::make_unique<HoldAsker>();
+    holder->atTick = 1;
+    holder->ticks = 3;
+    w.layers.Push(std::move(holder), w.registry);
+    auto probeOwner = std::make_unique<SparkCountProbe>();
+    SparkCountProbe* probe = probeOwner.get();
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 9; ++frame) appFrame(w, in);
+    restInput();
+    std::remove(prefabPath.c_str());
+
+    CHECK_MSG(probe->rows.size() == 9, "the layer ran in each of nine ticks");
+    if (probe->rows.size() != 9) return;
+    const std::vector<int> expected = {0, 1, 1, 1, 1, 2, 2, 2, 2};
+    CHECK_MSG(probe->rows == expected, "tick 1's layer sees none, tick 2's sees the effect tick 1 made, the held ticks add none, tick 5 enters cell 2 and tick 6's layer sees two");
+    int effects = 0;
+    glm::vec3 where(0.0f);
+    for (const auto entity : w.registry.view<TagComponent>()) {
+        if (w.registry.get<TagComponent>(entity).tag != "Spark") continue;
+        ++effects;
+        where = w.registry.get<TransformComponent>(entity).position;
+    }
+    CHECK_MSG(effects == 2 && where == glm::vec3(3.0f, 0.0f, 0.0f), "two effects, at the flipbook entity's position");
 }
 
 struct OrderProbe final : EngineLayer {
@@ -6239,6 +6306,43 @@ void testTheTweenStepIsInsideTheSpritesBlockAfterTheFlipbooksAndBeforeTheLayers(
     CHECK_MSG(simulate.find("TweenSystem::Update(") < simulate.find("m_p.layers.FixedUpdate("), "and before the layers");
 }
 
+void testTheSpriteGlueIsTheSpritesBlocksLastStatementAndTheSkeletalOneFollowsTheAnimationAdvance() {
+    // SOURCE TEXT (S27, step 4). `AnimationFeedback::DispatchSprite` is a statement inside the sprites step's block, after the tween and before the layers, once, and not
+    // in the else branch that clears the list for a held tick; `DispatchSkeletal` follows `AnimationSystem::Advance` in the frame and comes before the particles.
+    const std::string driverSource = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    const std::string simulate = textOfSimulate(driverSource);
+    CHECK_MSG(!simulate.empty(), "SimulationDriver::Simulate is found");
+    const size_t open = simulate.find(squeezed("if (tickPlan.runSprites) {"));
+    CHECK_MSG(open != std::string::npos, "the sprites step's block is found");
+    if (open == std::string::npos) return;
+    const size_t close = simulate.find('}', open);
+    const std::string inside = simulate.substr(open, close - open);
+    const size_t tween = inside.find(squeezed("TweenSystem::Update(m_p.registry, gameTick);"));
+    const size_t glue = inside.find(squeezed("AnimationFeedback::DispatchSprite(m_p.registry, clock.tick);"));
+    CHECK_MSG(tween != std::string::npos && glue != std::string::npos && tween < glue, "the glue stands inside the sprites block, after the tween");
+    CHECK_MSG(inside.find("AnimationFeedback::DispatchSprite(", glue + 1) == std::string::npos, "once in the block");
+    const size_t elseEnd = simulate.find('}', close + 1);
+    const std::string elseBranch = simulate.substr(close, elseEnd == std::string::npos ? std::string::npos : elseEnd - close);
+    CHECK_MSG(elseBranch.find("SpriteEvents::Clear(") != std::string::npos && elseBranch.find("DispatchSprite") == std::string::npos, "the held tick's branch clears the list and dispatches nothing");
+    size_t count = 0;
+    for (size_t at = simulate.find("DispatchSprite("); at != std::string::npos; at = simulate.find("DispatchSprite(", at + 1)) ++count;
+    CHECK_EQ(static_cast<int>(count), 1);
+    CHECK_MSG(simulate.find("DispatchSprite(") < simulate.find("m_p.layers.FixedUpdate("), "and before the layers");
+
+    const std::string appSource = withoutComments(textOfRun(readFile("src/core/SupersonicApp.cpp")));
+    CHECK_MSG(!appSource.empty(), "SupersonicApp::Run is found");
+    const size_t advance = appSource.find("AnimationSystem::Advance(");
+    const size_t skeletal = appSource.find(squeezed("AnimationFeedback::DispatchSkeletal(m_registry);"));
+    const size_t particles = appSource.find("ParticleSystem::Update(");
+    const size_t audio = appSource.find("AudioSystem::Update(");
+    CHECK_MSG(audio != std::string::npos && advance != std::string::npos && skeletal != std::string::npos && particles != std::string::npos &&
+                  audio < advance && advance < skeletal && skeletal < particles,
+              "the frame is the audio update, the animation advance, the skeletal glue, the particles");
+    size_t skeletalCount = 0;
+    for (size_t at = appSource.find("DispatchSkeletal("); at != std::string::npos; at = appSource.find("DispatchSkeletal(", at + 1)) ++skeletalCount;
+    CHECK_EQ(static_cast<int>(skeletalCount), 1);
+}
+
 void testRunAndRunFrameCallThePhasesInOneOrder() {
     // SOURCE TEXT. The order of the frame's phase calls in SupersonicApp::Run (the tick is one call of the driver since C3) and of the
     // tick's twenty named steps inside SimulationDriver::Simulate, as the text has them. Written in C0 against Run alone, with the tick
@@ -8305,7 +8409,9 @@ static void runTests() {
     testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick();
     testATweenStepsOnceATickWithTheFlipbooksAndStandsStillInAHeldTick();
     testSpriteEventsAreThisTicksAndAHeldTickHasNone();
+    testASpriteEventNamedFxMakesItsEffectInTheTicksCommandsAndAHeldTickMakesNone();
     testTheTweenStepIsInsideTheSpritesBlockAfterTheFlipbooksAndBeforeTheLayers();
+    testTheSpriteGlueIsTheSpritesBlocksLastStatementAndTheSkeletalOneFollowsTheAnimationAdvance();
     testTheInputLatchesHandOneTickEachEdge();
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
@@ -8403,4 +8509,4 @@ static void runTests() {
 // 1959 with no plugin beside the binary and 1973 where there is one (measured both ways at the review pass of S18, by copying the binary to a folder of its own), and the floor is the first. It was left at
 // 1943, the count before them, until then: sixteen checks could have fallen out of runTests() and stayed green.
 // And the Wave 3 merge (S15, S16, S17 and X6 on top of S18): 1966 with no plugin beside the binary and 1980 where there is one (measured both ways at the merge, by copying the binary to a folder of its own), and the floor is the first.
-TEST_MAIN("test_simdriver", 1966)
+TEST_MAIN("test_simdriver", 1980)

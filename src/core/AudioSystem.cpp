@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AnimationFeedback.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/AudioMixer.hpp"
@@ -58,6 +59,89 @@ AudioSpatialResult positionalSpatial(const AudioListenerPose& listener, const gl
     static const AudioSourceComponent defaults;
     return AudioSystem::ComputeSpatial(listener, position, defaults.spatialBlend, defaults.rolloff, defaults.rolloffFactor,
                                        defaults.referenceDistance, defaults.maxDistance);
+}
+
+// THE CUE REQUESTS OF THE ANIMATION GLUE (core/AnimationFeedback.hpp), once per frame: each request names a cue, a place and the counter and key its
+// variation is drawn for; the cue chooses a clip, a volume and a pitch (SoundCue::Resolve, the pure function a cue source calls), and the sound is
+// started from where the event fired, as a one-shot with the source defaults' distance model. A sprite request carries the TICK it fired on as its
+// counter, a skeletal one is given this update's frame count (the histories' own); the key is the entity's, and the ordinal says which of the
+// frame's sounds of that cue and key and clock this is, so two footsteps of one frame differ.
+//
+// PRESENTATION: nothing here enters AudioLedger or reaches a hash. A sound from sprite-clock state is a reaction to hashed state, heard and
+// read by nothing a tick can branch on; the request queue is filled whether or not there is an engine, so the simulation does not know. A
+// request whose cue is missing or has nothing that can play, or whose sound the cue refuses for its Cooldown, is dropped; a sound the engine
+// does not start (no device, no clip, a full voice cap) puts the cue's memory back, as a cue source's does, so a sound nobody heard is not
+// one the cue remembers. A sound from past the source defaults' maximum distance starts no voice, and the cue counts it all the same: the
+// variation does not depend on where the listener stands.
+void drainCueRequests(entt::registry& registry, AudioEngine& audio, const AudioListenerPose& listener) {
+    PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    if (!queue) return;
+    queue->played.clear();
+    if (queue->requests.empty()) return;
+
+    std::vector<PresentationCueRequest> requests;
+    requests.swap(queue->requests);
+
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    SoundCueHistories& histories = SoundCueHistories::For(registry);
+    // How many sounds of (cue, key, clock) this drain has already asked for: the n-th gets ordinal n.
+    struct Seen {
+        uint64_t cue;
+        uint64_t key;
+        bool frameCounter;
+        uint64_t count;
+    };
+    std::vector<Seen> seen;
+
+    for (const PresentationCueRequest& request : requests) {
+        const SoundCue* cue = library.Acquire(request.cue);
+        if (!cue) continue;
+
+        uint64_t ordinal = 0;
+        bool found = false;
+        for (Seen& entry : seen) {
+            if (entry.cue == cue->id && entry.key == request.key && entry.frameCounter == request.frameCounter) {
+                ordinal = entry.count++;
+                found = true;
+                break;
+            }
+        }
+        if (!found) seen.push_back({cue->id, request.key, request.frameCounter, 1});
+
+        SoundCueHistory& history = histories.byCue[cue->id];
+        const SoundCueHistory before = history;
+        SoundCueRequest resolve;
+        resolve.counter = request.frameCounter ? histories.frames : request.counter;
+        resolve.key = request.key;
+        resolve.ordinal = ordinal;
+        resolve.now = histories.now;
+        const SoundCueResult chosen = cue->Resolve(history, resolve);
+        if (!chosen.Plays()) continue;
+
+        const AudioSpatialResult spatial = positionalSpatial(listener, request.position);
+        if (!(spatial.gain > 0.0f)) continue;
+
+        AudioPlayParams params;
+        params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);
+        params.pitch = chosen.pitch;
+        params.pan = spatial.pan;
+        params.group = AudioGroups::Sfx;
+        params.priority = 128;
+        const std::string& clip = cue->clips[static_cast<size_t>(chosen.clip)].path;
+        const AudioEngine::VoiceId voice = audio.Play(clip, params);
+        if (voice == AudioEngine::kInvalidVoice) {
+            history = before;
+            continue;
+        }
+        PresentationCuePlayed played;
+        played.clip = clip;
+        played.voice = voice;
+        played.volume = params.volume;
+        played.pitch = params.pitch;
+        played.pan = params.pan;
+        played.counter = resolve.counter;
+        queue->played.push_back(std::move(played));
+    }
 }
 
 // THE ENGINE'S HALF OF THE AUDIO LEDGER (core/AudioLedger.hpp), once per frame: what the simulation asked of audio since the last
@@ -562,6 +646,9 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
 
     // What the simulation asked of audio through the ledger, as engine calls (a no-op for a registry with no ledger).
     driveLedger(registry, audio, listener);
+
+    // What the animation events asked for (S27): cues played from where they fired (a no-op for a registry with no queue).
+    drainCueRequests(registry, audio, listener);
 
     // AFTER the component pass, and this is the engine's only per-frame audio
     // housekeeping, so it is the only place a fire-and-forget voice can be
