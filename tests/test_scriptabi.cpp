@@ -548,13 +548,13 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_TWEEN_PING_PONG, 2);
     CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);
     CHECK_EQ(static_cast<unsigned int>(EventQueue::kUiValueChanged), 3u);
-    // 14.13's (X6): the emitter block, a block of its own after the widgets block. Every slot, in the header's order.
+    // 14.13's (X6): the emitter block, a block of its own after the animation block. Every slot, in the header's order.
     CHECK_EQ(offsetof(SupersonicScriptEmitter, play), size_t{1} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEmitter, pause), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEmitter, stop), size_t{3} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEmitter, clear), size_t{4} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEmitter, burst), size_t{5} * kPointer);
-    // 14.14's (S16): the camera block, a block of its own after the widgets block. Every slot, in the header's order.
+    // 14.14's (S16): the camera block, a block of its own after the emitter block. Every slot, in the header's order.
     CHECK_EQ(offsetof(SupersonicScriptCamera, shake), size_t{1} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptCamera, setTarget), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptCamera, setZoom), size_t{3} * kPointer);

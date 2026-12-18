@@ -279,9 +279,9 @@ static void testApiVersionIsPinned() {
     // block of its own, and the 32-byte event it reads into.
     CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 12 * sizeof(void*));
     CHECK_EQ(sizeof(SupersonicAnimationEvent), size_t{32});
-    // The emitter block (14.13): the opaque and five slots (play, pause, stop, clear, burst), a block of its own after the widgets block.
+    // The emitter block (14.13): the opaque and five slots (play, pause, stop, clear, burst), a block of its own after the animation block.
     CHECK_EQ(sizeof(SupersonicScriptEmitter), 6 * sizeof(void*));
-    // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the widgets block.
+    // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the emitter block.
     CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the

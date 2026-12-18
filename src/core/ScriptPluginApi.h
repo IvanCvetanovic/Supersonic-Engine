@@ -358,11 +358,11 @@
  *                       it takes the next free minor when it lands.)
  *  14.12 [S18] LANDED   the animation gameplay block (tween start and stop, sprite play, stop, restart and set-frame, sprite events read by query, and
  *                       `finished` for a flipbook; no skeletal read, see the 14.12 entry above), a new block after the widgets block. The plan filed S18's animation events, sockets
- *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6, S16 and S27, which take the next free minors when they land. The event
+ *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6's 14.13 and S16's 14.14 (the merge kept all three) and of S27, which takes the next free minor when it lands. The event
  *                       KINDS for animation events are not event-queue kinds: an animation event is read by query, not delivered through events->at.
  *  14.13 [X6]  LANDED   the emitter block (play, pause, stop, clear, burst by the token of the entity that carries the emitter), one block of its own after the animation
  *                       block. Wave 3's table gave 14.12 to S18, 14.13 to X6, 14.14 to S16 and 14.15 to S27, which drives this block from animation events.
- *  14.14 [S16] LANDED   the camera block (shake, setTarget, setZoom and cut on a 2D camera rig; token 0 is the primary camera), a new block after the widgets block; see the 14.14 entry above.
+ *  14.14 [S16] LANDED   the camera block (shake, setTarget, setZoom and cut on a 2D camera rig; token 0 is the primary camera), a new block after the emitter block; see the 14.14 entry above.
  *  next [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
  *                       requests (they take the next free minor when they land).
  * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
