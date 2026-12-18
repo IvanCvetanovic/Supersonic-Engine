@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..29b03a2 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -278,7 +278,7 @@ void BeginRun(ParticleEmitterComponent& emitter) {
+     emitter.playState = EmitterPlayState::Playing;
+     emitter.systemTime = 0.0f;
+     emitter.emitAccumulator = 0.0f;
+-    emitter.prewarmPending = emitter.prewarm && (RunLength(emitter) <= 0.0f || emitter.loop);
++    emitter.prewarmPending = emitter.prewarm;
+ }
+ 
+ // The particles the bursts spawn in the half-open window [from, to) of the run's time. Each cycle's time is evaluated, as `time + c *

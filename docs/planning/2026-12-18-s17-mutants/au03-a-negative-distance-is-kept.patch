@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 460d2c5..4e218fe 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1850,7 +1850,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         const auto& i = node["Interpolated"];
+         if (i.IsObject()) {
+             const float distance = i["TeleportDistance"].AsFloat(0.0f);
+-            interpolated.teleportDistance = (std::isfinite(distance) && distance > 0.0f) ? distance : 0.0f;
++            interpolated.teleportDistance = std::isfinite(distance) ? distance : 0.0f;
+         }
+     }
+ 

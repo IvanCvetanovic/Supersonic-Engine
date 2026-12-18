@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..2730156 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -225,7 +225,7 @@ void InterpolationSystem::SnapAll(entt::registry& registry) {
+         registry.get<InterpolatedTransformComponent>(entity).snapPending = true;
+     }
+     for (auto entity : registry.view<InterpolatedCameraComponent>()) {
+-        registry.get<InterpolatedCameraComponent>(entity).snapPending = true;
++        (void)entity;
+     }
+ }
+ 

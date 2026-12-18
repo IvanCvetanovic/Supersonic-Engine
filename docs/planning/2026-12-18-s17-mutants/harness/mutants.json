@@ -1,0 +1,648 @@
+[
+ {
+  "id": "mm01-holds-ignores-the-left-operand",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "return leftNow == nullptr || std::memcmp(&left, leftNow, sizeof(glm::mat4)) == 0;",
+  "new": "return true;",
+  "what": "a child whose parent moved keeps the matrix it was computed from before",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm02-holds-ignores-the-kind",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        if (kind != wanted) return false;\n",
+  "new": "",
+  "what": "a root answered with a composed step's result and the other way round (the -0.0 of I * M)",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm03-holds-reads-only-the-position",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "std::memcmp(local, now, sizeof(local)) != 0",
+  "new": "std::memcmp(local, now, 3 * sizeof(float)) != 0",
+  "what": "a rotation or a scale edit is not seen by the memo",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm04-store-forgets-the-left-operand",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        if (leftNow) left = *leftNow;\n",
+  "new": "",
+  "what": "a composed step is remembered against whatever left the memo held before",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm05-store-forgets-the-result",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        result = produced;\n",
+  "new": "",
+  "what": "the memo answers with the identity, or with the last thing it kept",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm06-store-keeps-the-old-local",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        std::memcpy(local, now, sizeof(local));\n",
+  "new": "",
+  "what": "the memo never learns the nine floats it computed from",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm07-a-hit-is-not-written-to-the-matrix",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "        if (memo.holds(TransformMemoComponent::Kind::Root, local, nullptr)) {\n            world.matrix = memo.result;\n",
+  "new": "        if (memo.holds(TransformMemoComponent::Kind::Root, local, nullptr)) {\n",
+  "what": "a socket or parallax layer that wrote WorldTransformComponent::matrix keeps its write through a hit",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm08-a-composed-hit-is-not-taken",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "                world = memo.result;\n                ++memoHits;",
+  "new": "                ++memoHits;",
+  "what": "a composed hit leaves the left operand where it was: the child's matrix is its parent's",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm09-a-root-hit-is-not-counted-as-resolved",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "        world.resolvedStamp = stamp;\n        ++composed;\n    }",
+  "new": "        world.resolvedStamp = stamp;\n        if (!memo.holds(TransformMemoComponent::Kind::Root, local, nullptr)) ++composed;\n    }",
+  "what": "a root the memo answered is not counted in transformsResolved (the speed gate's number)",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm10-pack-local-scale-z-is-scale-y",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "out[6] = transform.scale.x;    out[7] = transform.scale.y;    out[8] = transform.scale.z;",
+  "new": "out[6] = transform.scale.x;    out[7] = transform.scale.y;    out[8] = transform.scale.y;",
+  "what": "an edit of scale.z alone is not seen",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm11-the-memo-stores-the-right-operand-for-left",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "memo.store(TransformMemoComponent::Kind::Composed, local, &left, world);",
+  "new": "memo.store(TransformMemoComponent::Kind::Composed, local, &world, world);",
+  "what": "the left operand stored is the result: a composed step almost never hits again",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm12-the-stats-are-never-written",
+  "file": "src/core/TransformSystem.cpp",
+  "old": "        stats->memoHits += memoHits;\n        stats->memoMisses += memoMisses;\n",
+  "new": "        stats->memoMisses += memoMisses;\n",
+  "what": "the hit counter a test or the bench reads stays 0",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn01-snap-pending-is-not-a-cut",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "bool cut = !interp.captured || interp.snapPending;\n        if (!cut && interp.teleportDistance > 0.0f) {\n            cut = glm::distance(interp.currentPosition",
+  "new": "bool cut = !interp.captured;\n        if (!cut && interp.teleportDistance > 0.0f) {\n            cut = glm::distance(interp.currentPosition",
+  "what": "InterpolationSystem::Snap on an entity asks for nothing",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn02-snap-pending-is-never-cleared",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "            interp.captured = true;\n            interp.snapPending = false;\n        }\n    }\n\n    for (auto entity : registry.view<InterpolatedCameraComponent",
+  "new": "            interp.captured = true;\n        }\n    }\n\n    for (auto entity : registry.view<InterpolatedCameraComponent",
+  "what": "one Snap cuts every tick after it",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn03-teleport-limit-is-inclusive",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "cut = glm::distance(interp.currentPosition, interp.previousPosition) > interp.teleportDistance;",
+  "new": "cut = glm::distance(interp.currentPosition, interp.previousPosition) >= interp.teleportDistance;",
+  "what": "a move of exactly the limit is a cut",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn04-zero-limit-is-not-off",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (!cut && interp.teleportDistance > 0.0f) {\n            cut = glm::distance(interp.currentPosition",
+  "new": "        if (!cut) {\n            cut = glm::distance(interp.currentPosition",
+  "what": "a limit of 0 cuts every move",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn05-teleport-reads-the-whole-pose-not-the-position",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "cut = glm::distance(interp.currentPosition, interp.previousPosition) > interp.teleportDistance;",
+  "new": "cut = glm::distance(interp.currentRotation, interp.previousRotation) > interp.teleportDistance;",
+  "what": "a half turn is a jump and a long walk is not",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn06-camera-teleport-removed",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "cut = glm::distance(interp.current.position, interp.previous.position) > interp.teleportDistance;",
+  "new": "cut = false;",
+  "what": "a camera that jumps further than its limit slides",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn07-snap-ignores-a-camera",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    if (auto* camera = registry.try_get<InterpolatedCameraComponent>(entity)) camera->snapPending = true;\n",
+  "new": "",
+  "what": "Snap on an entity that is a camera asks for nothing",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn08-snap-all-skips-the-cameras",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        registry.get<InterpolatedCameraComponent>(entity).snapPending = true;",
+  "new": "        (void)entity;",
+  "what": "SnapAll leaves a camera sliding across a scene change",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn09-snap-accepts-a-dead-handle",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "    if (entity == entt::null || !registry.valid(entity)) return;\n",
+  "new": "",
+  "what": "Snap on a null or destroyed handle is undefined",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn10-a-cut-does-not-reseed-the-previous-pose",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (cut) {\n            interp.previousPosition = transform.position;\n            interp.previousRotation = transform.rotation;\n            interp.previousScale = transform.scale;\n            interp.captured = true;",
+  "new": "        if (cut) {\n            interp.previousPosition = transform.position;\n            interp.previousRotation = transform.rotation;\n            interp.captured = true;",
+  "what": "a cut keeps the old scale as the start of the slide",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw01-kinematic-bodies-are-eligible",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "return body && !body->isKinematic && registry",
+  "new": "return body && registry",
+  "what": "the switch interpolates kinematic bodies, whose script already moves them on the tick",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw02-a-parent-is-eligible",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": " &&\n           parents.find(entity) == parents.end();",
+  "new": ";",
+  "what": "a body with children is interpolated and its children read the drawn pose (H1 x H3)",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw03-a-child-is-eligible",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "!registry.all_of<HierarchyComponent>(entity) &&\n",
+  "new": "",
+  "what": "a child body is interpolated against its local transform",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw04-switch-off-keeps-the-drawn-pose",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "                transform->position = interp.currentPosition;\n                transform->rotation = interp.currentRotation;\n                transform->scale = interp.currentScale;\n            }\n        }\n        registry.remove<InterpolatedTransformComponent>(entity);",
+  "new": "            }\n        }\n        registry.remove<InterpolatedTransformComponent>(entity);",
+  "what": "the body is left where the last frame drew it, off the simulated value",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw05-switch-off-takes-a-hand-made-component",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "if (registry.get<InterpolatedTransformComponent>(entity).automatic && !(wanted && eligibleForTheSwitch(registry, entity, parents))) {",
+  "new": "if (!(wanted && eligibleForTheSwitch(registry, entity, parents))) {",
+  "what": "turning the switch off removes an authored or hand-made interpolated component",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw06-the-made-component-is-not-marked",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "registry.emplace<InterpolatedTransformComponent>(entity).automatic = true;",
+  "new": "registry.emplace<InterpolatedTransformComponent>(entity).automatic = false;",
+  "what": "the engine's component is taken for a person's, so it is never taken back and is saved",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw07-the-cheap-exit-forgets-the-automatic",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "if (!wanted && !anyAutomatic) return;",
+  "new": "if (!wanted) return;",
+  "what": "turning the switch off takes nothing back",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw08-the-switch-is-read-inverted",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "const bool wanted = physics && physics->interpolateDynamicBodies;",
+  "new": "const bool wanted = physics && !physics->interpolateDynamicBodies;",
+  "what": "the switch means the opposite",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au01-an-automatic-component-is-saved",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "interpolated && !interpolated->automatic) {",
+  "new": "interpolated) {",
+  "what": "a scene saved with the switch on carries a key per body",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au02-the-distance-is-always-written",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "        if (interpolated->teleportDistance != 0.0f) {\n            out << \" \\\"TeleportDistance\\\": \"",
+  "new": "        if (true) {\n            out << \" \\\"TeleportDistance\\\": \"",
+  "what": "an opted-in entity with no limit writes a limit of 0",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au03-a-negative-distance-is-kept",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "(std::isfinite(distance) && distance > 0.0f) ? distance : 0.0f;",
+  "new": "std::isfinite(distance) ? distance : 0.0f;",
+  "what": "a hand-edited negative limit is kept",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au04-an-infinite-distance-is-kept",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "(std::isfinite(distance) && distance > 0.0f) ? distance : 0.0f;",
+  "new": "(distance > 0.0f) ? distance : 0.0f;",
+  "what": "1e999 reads as infinity and the entity never cuts",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au05-a-non-object-key-is-no-opt-in",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "    if (node.Has(\"Interpolated\")) {",
+  "new": "    if (node.Has(\"Interpolated\") && node[\"Interpolated\"].IsObject()) {",
+  "what": "\"Interpolated\": true opts in nothing",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au06-the-read-component-keeps-nothing-fresh",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "auto& interpolated = registry.emplace_or_replace<InterpolatedTransformComponent>(entity);",
+  "new": "auto& interpolated = registry.get_or_emplace<InterpolatedTransformComponent>(entity);",
+  "what": "a component that exists is read into, so its pose survives a load",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au07-the-switch-is-always-written",
+  "file": "src/core/SceneSerializer.cpp",
+  "old": "if (physics.interpolateDynamicBodies) file << \", \\\"InterpolateDynamicBodies\\\": true\";",
+  "new": "file << \", \\\"InterpolateDynamicBodies\\\": true\";",
+  "what": "every scene ever saved carries the key",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "au08-the-switch-reads-as-on-by-default",
+  "file": "src/core/SceneSerializer.cpp",
+  "old": "node[\"InterpolateDynamicBodies\"].AsBool(false)",
+  "new": "node[\"InterpolateDynamicBodies\"].AsBool(true)",
+  "what": "every scene without the key interpolates every dynamic body",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ }
+]

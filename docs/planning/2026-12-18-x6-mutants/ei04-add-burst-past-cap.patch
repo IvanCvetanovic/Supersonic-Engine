@@ -1,0 +1,13 @@
+diff --git a/src/editor/EmitterInspector.cpp b/src/editor/EmitterInspector.cpp
+index 3610597..93fcbd0 100644
+--- a/src/editor/EmitterInspector.cpp
++++ b/src/editor/EmitterInspector.cpp
+@@ -69,7 +69,7 @@ bool drawBursts(ParticleEmitterComponent& emitter) {
+         emitter.bursts.erase(emitter.bursts.begin() + removeAt);
+         changed = true;
+     }
+-    ImGui::BeginDisabled(emitter.bursts.size() >= kMaxBurstsPerEmitter);
++    ImGui::BeginDisabled(emitter.bursts.size() > kMaxBurstsPerEmitter);
+     if (ImGui::SmallButton(ICON_FA_PLUS "  Add Burst")) {
+         emitter.bursts.push_back(EmitterBurst{});
+         changed = true;

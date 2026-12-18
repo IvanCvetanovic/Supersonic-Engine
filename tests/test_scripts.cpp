@@ -19,6 +19,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/Input.hpp"
 #include "core/ScriptEngine.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/SceneManager.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RandomService.hpp"
@@ -251,7 +252,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);   // 14.14: S16's camera block (14.12 is S18's animation gameplay block, 14.13 is X6's and is not in this tree yet), after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);   // 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -278,6 +279,8 @@ static void testApiVersionIsPinned() {
     // block of its own, and the 32-byte event it reads into.
     CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 12 * sizeof(void*));
     CHECK_EQ(sizeof(SupersonicAnimationEvent), size_t{32});
+    // The emitter block (14.13): the opaque and five slots (play, pause, stop, clear, burst), a block of its own after the widgets block.
+    CHECK_EQ(sizeof(SupersonicScriptEmitter), 6 * sizeof(void*));
     // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the widgets block.
     CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
 
@@ -2187,6 +2190,129 @@ static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample EmitterDemoScript (X6, ABI 14.13), loaded for real: it plays its own entity's emitter on its first tick, asks for a burst every `interval` ticks, pauses and plays again at
+// the ticks it is told, and stops and clears at the last. The frame's particle update is run beside it (as the app does after the ticks), which is what spends the bursts: the script only
+// asks, and what it reads back is its own state.
+static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EmitterDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the emitter demo script");
+        return;
+    }
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 256;
+    emitter.emitRate = 0.0f;   // the only particles are the script's bursts
+    emitter.particleLifetime = 1000.0f;
+    emitter.playOnAwake = false;
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "EmitterDemoScript";
+    script.isEnabled = true;
+    script.parameters.emplace_back("interval", 10.0f);
+    script.parameters.emplace_back("count", 5.0f);
+    script.parameters.emplace_back("pauseAt", 15.0f);
+    script.parameters.emplace_back("resumeAt", 20.0f);
+    script.parameters.emplace_back("stopAt", 25.0f);
+
+    const auto stateOf = [&](const char* name, float fallback) {
+        const auto& state = registry.get<ScriptComponent>(entity).state;
+        const auto found = std::find_if(state.begin(), state.end(), [&](const auto& entry) { return entry.first == name; });
+        return found == state.end() ? fallback : found->second;
+    };
+    const auto live = [&] {
+        size_t count = 0;
+        for (const Particle& particle : emitter.particles) count += particle.active ? 1u : 0u;
+        return count;
+    };
+    const auto tick = [&] {
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ParticleSystem::Update(registry, 1.0f / 60.0f);
+    };
+
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "the premise: an emitter with playOnAwake off waits");
+    tick();   // ticks 0
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "the first tick plays the emitter");
+    for (int i = 1; i <= 9; ++i) tick();   // ticks 1 to 9
+    CHECK_MSG(live() == 0u && stateOf("bursts", 0.0f) == 0.0f, "and nothing is thrown before the first interval has passed");
+    tick();   // ticks 10: the first burst, spent by the frame's update that follows it
+    CHECK_MSG(stateOf("bursts", 0.0f) == 1.0f && live() == 5u, "the tick that is the interval asks for five and the frame's update throws them");
+    for (int i = 11; i <= 14; ++i) tick();
+    tick();   // ticks 15: pauses
+    CHECK_MSG(emitter.playState == EmitterPlayState::Paused && live() == 5u, "at pauseAt it pauses, and the five particles are still there");
+    for (int i = 16; i <= 19; ++i) tick();
+    tick();   // ticks 20: a burst (interval) is asked of the paused emitter, and play resumes it in the same tick
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "at resumeAt it plays again");
+    CHECK_MSG(stateOf("bursts", 0.0f) == 2.0f && live() == 10u, "and the burst the paused emitter had been waiting for is thrown");
+    for (int i = 21; i <= 24; ++i) tick();
+    tick();   // ticks 25: stops and clears
+    CHECK_MSG(emitter.playState == EmitterPlayState::Stopped && live() == 0u, "at stopAt it stops and clears");
+    CHECK_MSG(stateOf("ticks", 0.0f) == 26.0f, "and it has run twenty-six ticks");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// The sample's `count` is a float parameter and `burst` takes an int: a count past what an int holds, or one that is not a number, was converted without a check (undefined
+// behaviour; on x86 it came out as INT_MIN, which the block refuses, and on an ARM CPU as INT_MAX), in the sample plugin games copy. It is clamped before the
+// conversion now: a huge count is a burst as large as the pool, and a count that is not a number, or is negative, asks for nothing.
+static void testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EmitterDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the emitter demo script");
+        return;
+    }
+    struct Row {
+        float count;
+        size_t want;
+        const char* name;
+    };
+    const Row rows[] = {
+        {12.0f, 12u, "an ordinary count"},
+        {1.0e10f, 256u, "a count past an int is as large as the pool"},
+        {std::numeric_limits<float>::infinity(), 256u, "an infinite count too"},
+        {-5.0f, 0u, "a negative count asks for nothing"},
+        {std::nanf(""), 0u, "a count that is not a number asks for nothing"},
+    };
+    for (const Row& row : rows) {
+        entt::registry registry;
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+        emitter.maxParticles = 256;
+        emitter.emitRate = 0.0f;
+        emitter.particleLifetime = 1000.0f;
+        emitter.playOnAwake = false;
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = "EmitterDemoScript";
+        script.isEnabled = true;
+        script.parameters.emplace_back("interval", 1.0f);
+        script.parameters.emplace_back("count", row.count);
+        for (int i = 0; i < 2; ++i) {   // tick 0 plays, tick 1 is the first burst
+            ScriptEngine::Update(registry, 1.0f / 60.0f);
+            ParticleSystem::Update(registry, 1.0f / 60.0f);
+        }
+        size_t live = 0;
+        for (const Particle& particle : emitter.particles) live += particle.active ? 1u : 0u;
+        CHECK_MSG(live == row.want, std::string(row.name) + ": " + std::to_string(row.want) + " particles, got " + std::to_string(live));
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// A context an older engine would give it (no emitter block, no data): the script returns and does nothing, where the guard's absence is a null dereference.
+static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EmitterDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the emitter demo script");
+        return;
+    }
+    const auto* entry = ScriptRegistry::Get().Find("EmitterDemoScript");
+    SupersonicScriptContext ctx{};
+    entry->update(&ctx);
+    CHECK_MSG(ctx.emitter == nullptr && ctx.data == nullptr, "a context with no emitter block and no data is returned from without a crash, and left as it was given");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -2202,6 +2328,9 @@ static void testTheSampleAnimationDemoStartsTweensAndCountsTheFlipbooksEvents() 
 static void testTheSampleAnimationDemoRunsTheSameTwiceToTheHash() {}
 static void testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock() {}
 static void testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook() {}
+static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {}
+static void testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt() {}
+static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {}
 static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
 #endif
 
@@ -2288,6 +2417,9 @@ static void runTests() {
     testTheSampleAnimationDemoRunsTheSameTwiceToTheHash();
     testTheSampleAnimationDemoDoesNothingWithAContextThatHasNoAnimationBlock();
     testTheSampleAnimationDemoTurnsBackAndCountsOnlyItsOwnFlipbook();
+    testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock();
+    testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt();
+    testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock();
     testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();

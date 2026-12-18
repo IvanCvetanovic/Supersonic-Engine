@@ -2,7 +2,9 @@
 #include "core/AudioLedger.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
+#include "core/Components.hpp"
 #include "core/Log.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/TimeTravelDebugger.hpp"
 #include "core/UIInput.hpp"
 
@@ -44,6 +46,12 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     AudioLedger::Reset(registry);
     // A play session starts with nothing focused (S14, stage 4).
     UIInput::ResetNavigation(registry);
+
+    // And with every emitter as a scene load makes it (X6): the editor previews an emitter in Edit mode, and a preview's pool, spawn counter and play
+    // state live in the component, which the snapshot does not hold and Play restores nothing of. Only entering Play does it; a resume returned above.
+    for (const entt::entity entity : registry.view<ParticleEmitterComponent>()) {
+        ParticleSystem::ResetRuntime(registry.get<ParticleEmitterComponent>(entity));
+    }
 
     // And ends with the display settings it began with. A script's setNavigation and setUiScale write the registry's context, which the snapshot does not hold, so without
     // this the editor (and the next Play, and a recording made in it) would carry the last run's navigation switch and scale. Absent stays absent.

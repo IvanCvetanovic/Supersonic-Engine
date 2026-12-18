@@ -37,6 +37,7 @@
 #include "core/HotReloadEngine.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PlayMode.hpp"
 #include "core/RandomService.hpp"
@@ -120,7 +121,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->camera;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -250,6 +251,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("widgets", blocks.widgets, &registry);
     // 14.12: the animation gameplay block S18 appended. Its opaque is the registry.
     checkEverySlotIsWired("animationEx", blocks.animationEx, &registry);
+    // 14.13: the emitter block X6 appended. Its opaque is the registry.
+    checkEverySlotIsWired("emitter", blocks.emitter, &registry);
     // 14.14: the camera block S16 appended. Its opaque is the registry.
     checkEverySlotIsWired("camera", blocks.camera, &registry);
 
@@ -269,23 +272,23 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, camera; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
-    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
-    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
-    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0}, // PLACEHOLDER: X6's (lane C) block is not on this tree yet; the merge of lane C fills the row in
-    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 5}, // S16: the camera block, a new block after the animation block: opaque and four calls
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
+    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5}, // S16: the camera block, a new block after the emitter block: opaque and four calls
 };
 
 std::string readFile(const char* path) {
@@ -365,7 +368,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.camera <= after.camera,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -386,6 +389,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptAudio), now.audio * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptWidgets), now.widgets * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptAnimationEx), now.animationEx * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptEmitter), now.emitter * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptCamera), now.camera * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
@@ -544,6 +548,12 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_TWEEN_PING_PONG, 2);
     CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);
     CHECK_EQ(static_cast<unsigned int>(EventQueue::kUiValueChanged), 3u);
+    // 14.13's (X6): the emitter block, a block of its own after the widgets block. Every slot, in the header's order.
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, play), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, pause), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, stop), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, clear), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEmitter, burst), size_t{5} * kPointer);
     // 14.14's (S16): the camera block, a block of its own after the widgets block. Every slot, in the header's order.
     CHECK_EQ(offsetof(SupersonicScriptCamera, shake), size_t{1} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptCamera, setTarget), size_t{2} * kPointer);
@@ -579,10 +589,11 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, audio), size_t{56} + 12 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, widgets), size_t{56} + 13 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, animationEx), size_t{56} + 14 * kPointer);
-    CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 15 * kPointer);
-    // 14.14 puts the context at 56 plus sixteen pointers (the animation block's 14.12 and the camera block's 14.14, with X6's 14.13 not in this tree yet), rounded to its own alignment: 184 bytes on a 64-bit
-    // build (176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 120 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 16 * 4 = 120).
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 16 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(offsetof(SupersonicScriptContext, emitter), size_t{56} + 15 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 16 * kPointer);
+    // 14.14 puts the context at 56 plus seventeen pointers (the animation block's 14.12, the emitter block's 14.13 and the camera block's 14.14), rounded to its own alignment: 192 bytes on a 64-bit
+    // build (184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 128 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 17 * 4 = 124, rounded up).
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 17 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -3542,6 +3553,33 @@ entt::entity addFlipbook(entt::registry& registry, std::initializer_list<SpriteE
 
 }  // namespace
 
+// --- the emitter block (14.13) ----------------------------------------------
+//
+// Five writes of presentation state, by the token of the entity that carries the emitter: what each does to an emitter, that a count that is not positive asks for nothing
+// and a huge one saturates, what every call does with a token that names nothing or an entity with no emitter, that a null opaque is survived, that a script run through
+// ScriptEngine::Update is handed the block and its calls land, and that nothing a call writes is in the state hash.
+
+namespace {
+
+entt::entity addEmitterEntity(entt::registry& registry, float rate) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 256;
+    emitter.emitRate = rate;
+    emitter.particleLifetime = 1000.0f;
+    emitter.playOnAwake = false;
+    return entity;
+}
+
+size_t liveParticles(const ParticleEmitterComponent& emitter) {
+    size_t live = 0;
+    for (const Particle& particle : emitter.particles) live += particle.active ? 1u : 0u;
+    return live;
+}
+
+}  // namespace
+
 static void testTheAnimationExBlockStartsRunsAndStopsATween() {
     entt::registry registry;
     const entt::entity entity = addTweenable(registry);
@@ -4008,6 +4046,118 @@ static void testTheAnimationExBlockToleratesAnOpaqueOfNull() {
     CHECK_EQ(a.spriteEventCount(blocks.animationEx.opaque), 1);   // and the one the real opaque reads is still there
 }
 
+static void testTheEmitterBlockRunsAnEmittersPlayControl() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 30.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "the premise: an emitter with playOnAwake off waits");
+    ParticleSystem::Update(registry, 1.0f);
+    CHECK_MSG(emitter.spawnCount == 0u, "and throws nothing until it is told to");
+
+    e.play(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "play starts it");
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(emitter.spawnCount == 15u && liveParticles(emitter) == 15u, "and the frame's update throws what the rate says (30 a second for half a second)");
+
+    e.pause(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Paused, "pause freezes it");
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(emitter.spawnCount == 15u, "a paused emitter throws nothing");
+    e.play(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing && emitter.spawnCount == 15u && liveParticles(emitter) == 15u, "play resumes it where it was, and keeps the pool");
+
+    e.clear(e.opaque, token);
+    CHECK_MSG(liveParticles(emitter) == 0u && emitter.playState == EmitterPlayState::Playing, "clear removes what is alive and leaves a playing emitter playing");
+
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(liveParticles(emitter) > 0u, "the control: it goes on emitting");
+    e.stop(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Stopped, "stop ends emission");
+    const uint64_t counted = emitter.spawnCount;
+    ParticleSystem::Update(registry, 0.5f);
+    CHECK_MSG(emitter.spawnCount == counted && liveParticles(emitter) > 0u, "nothing new is thrown and the live ones are still there to finish");
+
+    e.play(e.opaque, token);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing && emitter.systemTime == 0.0f && emitter.spawnCount == counted,
+              "play after a stop begins a new run (the run's clock at 0) and the fountain's sequence goes on");
+}
+
+static void testTheEmitterBlocksBurstAddsUpAndRefusesWhatIsNotPositive() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 0.0f);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+
+    e.burst(e.opaque, token, 5);
+    e.burst(e.opaque, token, 3);
+    CHECK_MSG(emitter.pendingBurst == 8u, "bursts add up");
+    e.burst(e.opaque, token, 0);
+    e.burst(e.opaque, token, -4);
+    e.burst(e.opaque, token, std::numeric_limits<int>::min());
+    CHECK_MSG(emitter.pendingBurst == 8u, "a count of 0 or less asks for nothing (and does not become four billion)");
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "and a burst does not start an idle emitter");
+
+    ParticleSystem::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(emitter.pendingBurst == 0u && emitter.spawnCount == 8u && liveParticles(emitter) == 8u, "the next update throws all eight");
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle, "still idle: the burst was the script's, not a run's");
+
+    for (int i = 0; i < 3; ++i) e.burst(e.opaque, token, std::numeric_limits<int>::max());
+    CHECK_MSG(emitter.pendingBurst == 0xFFFFFFFFu, "the requests saturate and do not wrap");
+}
+
+static void testTheEmitterBlockRefusesATokenThatNamesNothingAndAnEntityWithNoEmitter() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 30.0f);
+    const entt::entity plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    const entt::entity doomed = addEmitterEntity(registry, 30.0f);
+    const SupersonicEntity entityToken = ScriptEngine::TokenOf(registry, entity);
+    const SupersonicEntity plainToken = ScriptEngine::TokenOf(registry, plain);
+    const SupersonicEntity stale = ScriptEngine::TokenOf(registry, doomed);
+    registry.destroy(doomed);
+    CHECK_MSG(ScriptEngine::EntityOf(registry, stale) == entt::null, "the premise: the stale token names nothing");
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    for (const SupersonicEntity token : {SupersonicEntity{0}, stale, plainToken}) {
+        e.play(e.opaque, token);
+        e.pause(e.opaque, token);
+        e.stop(e.opaque, token);
+        e.clear(e.opaque, token);
+        e.burst(e.opaque, token, 10);
+    }
+    const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.pendingBurst == 0u && emitter.spawnCount == 0u,
+              "a token that names nothing, one of a destroyed entity and one of an entity with no emitter write nothing to the emitter that is there");
+    CHECK_MSG(!registry.all_of<ParticleEmitterComponent>(plain), "and make no emitter on the entity that has none");
+
+    e.play(e.opaque, entityToken);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Playing, "the control: the live token is acted on");
+}
+
+static void testTheEmitterBlockToleratesAnOpaqueOfNull() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 30.0f);
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEmitter& e = blocks.emitter;
+    for (const SupersonicEntity t : {SupersonicEntity{0}, token}) {
+        e.play(nullptr, t);
+        e.pause(nullptr, t);
+        e.stop(nullptr, t);
+        e.clear(nullptr, t);
+        e.burst(nullptr, t, 10);
+    }
+    const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.pendingBurst == 0u, "a null opaque is the answer of a token that names nothing, and no crash");
+}
+
 namespace {
 
 // What a registered script saw through ctx->animationEx on each call, and the tween and flipbook it was pointed at.
@@ -4042,6 +4192,19 @@ void animationExScript(SupersonicScriptContext* ctx) {
         if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FRAME) ++g_animSeen.spriteEvents;
         if (event.kind == SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED) ++g_animSeen.spriteFinishedKinds;
     }
+}
+
+SupersonicEntity g_emitterTarget = 0;
+int g_emitterScriptRuns = 0;
+int g_emitterBlockWasNull = 0;
+
+void emitterDriverScript(SupersonicScriptContext* ctx) {
+    ++g_emitterScriptRuns;
+    if (ctx->emitter == nullptr) { ++g_emitterBlockWasNull; return; }
+    const SupersonicScriptEmitter* e = ctx->emitter;
+    if (g_emitterScriptRuns == 1) e->play(e->opaque, g_emitterTarget);
+    if (g_emitterScriptRuns == 2) e->burst(e->opaque, g_emitterTarget, 6);
+    if (g_emitterScriptRuns == 3) e->pause(e->opaque, g_emitterTarget);
 }
 
 }  // namespace
@@ -4358,6 +4521,42 @@ static void testACameraCallInAScriptIsInTheCameraOfTheSameTick() {
     forgetProbes();
 }
 
+static void testAScriptRunThroughTheEnginePassIsHandedTheEmitterBlockAndItsCallsLand() {
+    entt::registry registry;
+    const entt::entity target = addEmitterEntity(registry, 0.0f);
+    g_emitterTarget = ScriptEngine::TokenOf(registry, target);
+    g_emitterScriptRuns = 0;
+    g_emitterBlockWasNull = 0;
+    ScriptRegistry::Get().Register("AbiEmitterDriver", &emitterDriverScript, ScriptRegistry::Origin::Plugin);
+    addScripted(registry, "AbiEmitterDriver", glm::vec3(0.0f));
+
+    const auto& emitter = registry.get<ParticleEmitterComponent>(target);
+    tick(registry);
+    CHECK_MSG(g_emitterBlockWasNull == 0 && emitter.playState == EmitterPlayState::Playing, "the pass hands a script the block, and play from the first tick lands");
+    tick(registry);
+    CHECK_MSG(emitter.pendingBurst == 6u, "a burst from the second tick is pending for the frame's update");
+    tick(registry);
+    CHECK_MSG(emitter.playState == EmitterPlayState::Paused, "and a pause from the third");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+static void testTheEmitterBlocksCallsAreInNoHash() {
+    entt::registry registry;
+    const entt::entity entity = addEmitterEntity(registry, 60.0f);
+    registry.emplace<TagComponent>(entity, "E");
+    const SupersonicScriptEmitter e = ScriptEngine::MakeBlocks(registry).emitter;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
+    const uint64_t before = StateHash::Compute(registry);
+    e.play(e.opaque, token);
+    e.burst(e.opaque, token, 9);
+    for (int i = 0; i < 30; ++i) ParticleSystem::Update(registry, 1.0f / 60.0f);
+    e.pause(e.opaque, token);
+    e.clear(e.opaque, token);
+    e.stop(e.opaque, token);
+    CHECK_MSG(registry.get<ParticleEmitterComponent>(entity).spawnCount > 0u, "particles were thrown");
+    CHECK_MSG(StateHash::Compute(registry) == before, "and the hash did not move");
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -4412,6 +4611,12 @@ static void runTests() {
     testTheCameraBlockToleratesNoCameraAndANullOpaque();
     testTheTokenZeroFollowsTheCameraThePictureIsMadeFrom();
     testACameraCallInAScriptIsInTheCameraOfTheSameTick();
+    testTheEmitterBlockRunsAnEmittersPlayControl();
+    testTheEmitterBlocksBurstAddsUpAndRefusesWhatIsNotPositive();
+    testTheEmitterBlockRefusesATokenThatNamesNothingAndAnEntityWithNoEmitter();
+    testTheEmitterBlockToleratesAnOpaqueOfNull();
+    testAScriptRunThroughTheEnginePassIsHandedTheEmitterBlockAndItsCallsLand();
+    testTheEmitterBlocksCallsAreInNoHash();
 }
 
-TEST_MAIN("test_scriptabi", 1227)
+TEST_MAIN("test_scriptabi", 1)

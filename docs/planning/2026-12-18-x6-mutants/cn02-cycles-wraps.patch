@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 054dbdc..5d67e4d 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1801,7 +1801,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+                     // Counts, not bit patterns: a negative number is none (as the script block's burst refuses a count of 0 or less) and
+                     // a large one stays large, where `asU32`'s wrap made -5 four billion particles.
+                     burst.count = asCount(list[i]["Count"].AsNumber(double(burst.count)));
+-                    burst.cycles = asCount(list[i]["Cycles"].AsNumber(double(burst.cycles)));
++                    burst.cycles = asU32(list[i]["Cycles"].AsNumber(double(burst.cycles)));
+                     burst.interval = list[i]["Interval"].AsFloat(burst.interval);
+                     emitter.bursts.push_back(burst);
+                 }

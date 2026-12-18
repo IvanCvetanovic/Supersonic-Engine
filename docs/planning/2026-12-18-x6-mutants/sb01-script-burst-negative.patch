@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEmitterBlock.cpp b/src/core/ScriptEmitterBlock.cpp
+index b57c0f7..e832c8a 100644
+--- a/src/core/ScriptEmitterBlock.cpp
++++ b/src/core/ScriptEmitterBlock.cpp
+@@ -38,7 +38,7 @@ void scriptEmitterClear(void* opaque, SupersonicEntity entityId) {
+ }
+ 
+ void scriptEmitterBurst(void* opaque, SupersonicEntity entityId, int count) {
+-    if (count <= 0) return;   // a count of 0 or less asks for nothing, and an unsigned conversion of a negative one would ask for four billion
++   // a count of 0 or less asks for nothing, and an unsigned conversion of a negative one would ask for four billion
+     if (ParticleEmitterComponent* emitter = emitterOf(opaque, entityId)) ParticleSystem::Burst(*emitter, static_cast<uint32_t>(count));
+ }
+ 

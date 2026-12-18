@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..251914c 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -149,7 +149,7 @@ ShapeSample SampleShape(const ParticleEmitterComponent& emitter, const std::arra
+             // position inside the face's segment of [0, total) is spread over [0, 1) and the lower half is the negative side.
+             const float areaX = size.y * size.z, areaY = size.x * size.z, areaZ = size.x * size.y;
+             const float t = u[2] * total;
+-            int axis = t < areaX ? 0 : (t < areaX + areaY ? 1 : 2);
++            int axis = t < areaX ? 0 : (t < areaX + areaY ? 2 : 1);
+             if (axis == 2 && !(areaZ > 0.0f)) axis = areaY > 0.0f ? 1 : 0;
+             const float start = axis == 0 ? 0.0f : (axis == 1 ? areaX : areaX + areaY);
+             const float length = axis == 0 ? areaX : (axis == 1 ? areaY : areaZ);

@@ -6,7 +6,10 @@
 // state back.
 
 #include "TestHarness.hpp"
+#include "LegacyTransform.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/TransformMemo.hpp"
+#include "core/SimCounts.hpp"
 #include "core/PlayMode.hpp"
 #include "core/TimeTravelDebugger.hpp"
 #include "core/SceneSerializer.hpp"
@@ -16,6 +19,8 @@
 #include "core/StateHash.hpp"
 #include "editor/SceneHierarchyPanel.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <unordered_map>
 #include <vector>
@@ -774,6 +779,316 @@ static void testTheIndexIsRebuiltNotAppended() {
                                      std::to_string(roots.size()));
 }
 
+
+// ---- S17 step 2: the transform memo is the old pass, bit for bit ----------------------------------------------------------------
+//
+// legacy_transform::UpdateWorldTransforms (tests/LegacyTransform.hpp) is the pass as it was at a07d68b. Both run on ONE registry, the
+// old one first, and every world matrix is compared with memcmp, so a -0.0 is not a 0.0 and a NaN has to be the same NaN.
+
+namespace {
+
+struct Bits {
+    uint64_t state;
+    explicit Bits(uint64_t seed) : state(seed) {}
+    uint32_t next() {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<uint32_t>(state >> 33);
+    }
+    uint32_t below(uint32_t n) { return next() % n; }
+};
+
+float floatFromBits(uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+// Mostly ordinary values, a third of them from a small set so that a moved entity often lands on bits it has had (the memo has
+// to answer those too), and every kind of float a comparison by == would get wrong in the mix: both zeros, a denormal, the largest
+// finite value, both infinities and two NaNs.
+float randomComponent(Bits& rng, float range) {
+    const uint32_t kind = rng.below(100);
+    if (kind < 8) {
+        static const uint32_t special[] = {0x00000000u, 0x80000000u, 0x3F800000u, 0xBF800000u, 0x00000001u,
+                                           0x7F7FFFFFu, 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0x7FC12345u};
+        return floatFromBits(special[rng.below(10)]);
+    }
+    if (kind < 40) {
+        static const float small[] = {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f, 3.0f, 0.25f};
+        return small[rng.below(8)] * range * 0.25f;
+    }
+    return (static_cast<float>(rng.next() & 0xFFFFF) / 524288.0f - 1.0f) * range;
+}
+
+TransformComponent randomTransform(Bits& rng) {
+    TransformComponent transform;
+    transform.position = glm::vec3(randomComponent(rng, 100.0f), randomComponent(rng, 100.0f), randomComponent(rng, 100.0f));
+    transform.rotation = glm::vec3(randomComponent(rng, 7.0f), randomComponent(rng, 7.0f), randomComponent(rng, 7.0f));
+    transform.scale = glm::vec3(randomComponent(rng, 3.0f), randomComponent(rng, 3.0f), randomComponent(rng, 3.0f));
+    return transform;
+}
+
+std::vector<glm::mat4> matricesOf(entt::registry& registry) {
+    std::vector<glm::mat4> out;
+    for (const auto entity : registry.view<WorldTransformComponent>()) out.push_back(registry.get<WorldTransformComponent>(entity).matrix);
+    return out;
+}
+
+bool sameBits(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(glm::mat4)) == 0);
+}
+
+// Every float equal in its bits (so -0.0 is not 0.0), except that a NaN is equal to any NaN. The sign and the payload of a NaN
+// that comes out of a multiply by an infinity or a NaN are chosen by the order the compiler happened to give the operands of THAT
+// copy of the product, and the oracle is a second copy in another translation unit: measured, 1306 of 1440 rounds differ in the
+// sign of a quiet NaN against the UNMODIFIED pass, before there was a memo (evidence/S17/step2_failing_first_test_hierarchy.txt).
+// The memo is held to its own code exactly, NaN included, by `sameBits` against a pass with an empty memo.
+bool sameUpToNaN(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        for (int k = 0; k < 16; ++k) {
+            const float x = a[i][k / 4][k % 4], y = b[i][k / 4][k % 4];
+            if (std::isnan(x) && std::isnan(y)) continue;
+            if (std::memcmp(&x, &y, sizeof(float)) != 0) return false;
+        }
+    }
+    return true;
+}
+
+// The old pass, a scribble over every world matrix (what a socket or a parallax layer does after a pass), then the shipped pass:
+// true when every matrix is the old pass's bit for bit (a NaN is any NaN) and the pass counted what the old one composed; and then
+// the shipped pass once more over the same world with the memo thrown away, which must give EXACTLY the matrices it gave with it.
+// SimCounts and the pass's stats are left as that first shipped pass made them.
+bool shippedMatchesOld(entt::registry& registry, Bits& rng, bool scribble) {
+    const uint32_t composedOld = legacy_transform::UpdateWorldTransforms(registry);
+    const std::vector<glm::mat4> expected = matricesOf(registry);
+    if (scribble) {
+        for (const auto entity : registry.view<TransformComponent, WorldTransformComponent>()) {
+            if (rng.below(3) == 0) {
+                auto& matrix = registry.get<WorldTransformComponent>(entity).matrix;
+                for (int i = 0; i < 16; ++i) matrix[i / 4][i % 4] = floatFromBits(rng.next());
+            }
+        }
+    }
+    if (auto* sim = registry.ctx().find<SimCounts>()) *sim = SimCounts{};
+    TransformSystem::UpdateWorldTransforms(registry);
+    const auto* sim = registry.ctx().find<SimCounts>();
+    const std::vector<glm::mat4> shipped = matricesOf(registry);
+    const bool counted = sim && sim->transformsResolved == composedOld && sim->transformPasses == 1;
+
+    const SimCounts keptSim = sim ? *sim : SimCounts{};
+    TransformPassStats* stats = registry.ctx().find<TransformPassStats>();
+    const TransformPassStats keptStats = stats ? *stats : TransformPassStats{};
+    registry.clear<TransformMemoComponent>();
+    TransformSystem::UpdateWorldTransforms(registry);
+    const bool memoIsInvisible = sameBits(matricesOf(registry), shipped);
+    if (auto* simAgain = registry.ctx().find<SimCounts>()) *simAgain = keptSim;
+    if (stats) *stats = keptStats;
+
+    return sameUpToNaN(shipped, expected) && counted && memoIsInvisible;
+}
+
+} // namespace
+
+static void testTheMemoIsTheOldPassBitForBitOverRandomHierarchies() {
+    uint64_t hits = 0, misses = 0;
+    int unequalRounds = 0, quietSecondPasses = 0, rounds = 0;
+
+    for (uint32_t seed = 1; seed <= 6; ++seed) {
+        Bits rng(seed * 7919u);
+        entt::registry registry;
+        registry.ctx().emplace<SimCounts>();
+        registry.ctx().emplace<TransformPassStats>();
+        std::vector<entt::entity> live;
+
+        const auto spawn = [&]() {
+            const auto entity = registry.create();
+            registry.emplace<TransformComponent>(entity, randomTransform(rng));
+            if (!live.empty() && rng.below(100) < 75) registry.emplace<HierarchyComponent>(entity, live[rng.below(static_cast<uint32_t>(live.size()))]);
+            live.push_back(entity);
+        };
+        const auto anyLive = [&]() { return live[rng.below(static_cast<uint32_t>(live.size()))]; };
+        for (int i = 0; i < 40; ++i) spawn();
+
+        for (int round = 0; round < 120; ++round) {
+            const uint32_t operations = 1 + rng.below(4);
+            for (uint32_t op = 0; op < operations && !live.empty(); ++op) {
+                const entt::entity entity = anyLive();
+                const uint32_t pick = rng.below(100);
+                if (pick < 38) {                                   // move one field, sometimes to the value it had
+                    if (!registry.all_of<TransformComponent>(entity)) continue;
+                    auto& transform = registry.get<TransformComponent>(entity);
+                    glm::vec3& vector = rng.below(3) == 0 ? transform.position : rng.below(2) == 0 ? transform.rotation : transform.scale;
+                    vector[static_cast<int>(rng.below(3))] = rng.below(5) == 0 ? vector[0] : randomComponent(rng, 10.0f);
+                } else if (pick < 46) {                            // a whole new transform
+                    if (registry.all_of<TransformComponent>(entity)) registry.get<TransformComponent>(entity) = randomTransform(rng);
+                } else if (pick < 58) {                            // reparent, as the editor does (a cycle is refused)
+                    (void)TransformSystem::SetParent(registry, entity, rng.below(6) == 0 ? entt::null : anyLive());
+                } else if (pick < 66) {                            // reparent by hand: to a handle that is gone, to something with no transform, or to a live one
+                    const uint32_t how = rng.below(3);
+                    entt::entity parent = entt::null;
+                    if (how == 0) {
+                        const auto gone = registry.create();
+                        registry.destroy(gone);
+                        parent = gone;
+                    } else if (how == 1) {
+                        parent = registry.create();
+                    } else {
+                        parent = anyLive();
+                        if (parent == entity || TransformSystem::IsDescendantOf(registry, parent, entity)) continue;
+                    }
+                    registry.emplace_or_replace<HierarchyComponent>(entity, parent);
+                } else if (pick < 72) {                            // destroy a subtree
+                    (void)TransformSystem::DestroySubtree(registry, entity);
+                } else if (pick < 76) {                            // destroy one entity and leave its children pointing at it
+                    registry.destroy(entity);
+                } else if (pick < 82) {                            // lose and regain the transform (a parent without one resolves its children from the identity)
+                    if (registry.all_of<TransformComponent>(entity)) registry.remove<TransformComponent>(entity);
+                    else registry.emplace<TransformComponent>(entity, randomTransform(rng));
+                } else if (pick < 87) {                            // become a root
+                    registry.remove<HierarchyComponent>(entity);
+                } else {
+                    spawn();
+                }
+                live.erase(std::remove_if(live.begin(), live.end(), [&](entt::entity e) { return !registry.valid(e); }), live.end());
+            }
+            if (live.empty()) spawn();
+
+            const auto* stats = registry.ctx().find<TransformPassStats>();
+            const uint64_t hitsBefore = stats->memoHits, missesBefore = stats->memoMisses;
+            ++rounds;
+            if (!shippedMatchesOld(registry, rng, true)) ++unequalRounds;
+            // The same world again, nothing changed: the old pass again, then the shipped pass, which has nothing left to compute.
+            const uint64_t missesAfterFirst = stats->memoMisses;
+            if (!shippedMatchesOld(registry, rng, false)) ++unequalRounds;
+            if (stats->memoMisses == missesAfterFirst) ++quietSecondPasses;
+            hits += stats->memoHits - hitsBefore;
+            misses += stats->memoMisses - missesBefore;
+        }
+    }
+
+    CHECK_MSG(unequalRounds == 0, std::to_string(unequalRounds) + " of the passes gave a matrix that is not the old pass's, bit for bit");
+    // Without these the equality above would be true of a memo that is never used.
+    CHECK_MSG(hits > 5000, "the memo must be answering: " + std::to_string(hits) + " hits");
+    CHECK_MSG(misses > 2000, "and computing: " + std::to_string(misses) + " misses");
+    CHECK_MSG(quietSecondPasses == rounds, "a second pass over a world nothing touched must compute nothing: " + std::to_string(quietSecondPasses) + " of " +
+                                               std::to_string(rounds));
+}
+
+static void testTheMemoKeepsARootAndAStepFromTheIdentityApart() {
+    // `I * M` is not always `M`: the product turns a -0.0 entry into +0.0. A child whose parent has no transform composes from the
+    // identity; with its hierarchy removed it is a root. The same transform therefore has two different correct answers, and the memo
+    // must give each the one for the way it is resolved NOW.
+    entt::registry registry;
+    registry.ctx().emplace<SimCounts>();
+    registry.ctx().emplace<TransformPassStats>();
+    Bits rng(99);
+    const auto bare = registry.create();                       // no transform: the chain head's base is the identity
+    const auto entity = registry.create();
+    TransformComponent transform;
+    transform.position = glm::vec3(-0.0f, -0.0f, 0.0f);
+    registry.emplace<TransformComponent>(entity, transform);
+    registry.emplace<HierarchyComponent>(entity, bare);
+
+    CHECK(shippedMatchesOld(registry, rng, false));
+    const glm::mat4 composed = registry.get<WorldTransformComponent>(entity).matrix;
+    registry.remove<HierarchyComponent>(entity);
+    CHECK(shippedMatchesOld(registry, rng, false));
+    const glm::mat4 root = registry.get<WorldTransformComponent>(entity).matrix;
+    CHECK_MSG(std::memcmp(&composed, &root, sizeof(glm::mat4)) != 0, "the control: the two resolutions of this transform must differ in a bit, or this case is blind");
+    registry.emplace<HierarchyComponent>(entity, bare);
+    CHECK(shippedMatchesOld(registry, rng, false));
+    CHECK(std::memcmp(&registry.get<WorldTransformComponent>(entity).matrix, &composed, sizeof(glm::mat4)) == 0);
+    registry.remove<HierarchyComponent>(entity);
+    CHECK(shippedMatchesOld(registry, rng, false));
+    CHECK(std::memcmp(&registry.get<WorldTransformComponent>(entity).matrix, &root, sizeof(glm::mat4)) == 0);
+}
+
+static void testTheMemoCountsWhatItSavesAndSimCountsCountsWhatItAlwaysDid() {
+    entt::registry registry;
+    registry.ctx().emplace<SimCounts>();
+    auto& stats = registry.ctx().emplace<TransformPassStats>();
+
+    // A chain of four, and three loose roots.
+    std::vector<entt::entity> chain;
+    for (int i = 0; i < 4; ++i) {
+        chain.push_back(makeEntity(registry, "link" + std::to_string(i), glm::vec3(1.0f + static_cast<float>(i), 0.5f, 0.0f)));
+        if (i > 0) registry.emplace<HierarchyComponent>(chain.back(), chain[static_cast<size_t>(i) - 1]);
+    }
+    std::vector<entt::entity> roots;
+    for (int i = 0; i < 3; ++i) roots.push_back(makeEntity(registry, "root" + std::to_string(i), glm::vec3(static_cast<float>(i), 0.0f, 0.0f)));
+
+    const auto pass = [&](uint64_t wantHits, uint64_t wantMisses, const char* what) {
+        registry.ctx().get<SimCounts>() = SimCounts{};
+        stats = TransformPassStats{};
+        TransformSystem::UpdateWorldTransforms(registry);
+        CHECK_MSG(stats.memoHits == wantHits && stats.memoMisses == wantMisses,
+                  std::string(what) + ": hits " + std::to_string(stats.memoHits) + " misses " + std::to_string(stats.memoMisses));
+        // Flows, held exactly by tools/speed/counts.json: a hit still counts as a resolved matrix.
+        CHECK_MSG(registry.ctx().get<SimCounts>().transformsResolved == 7 && registry.ctx().get<SimCounts>().transformPasses == 1,
+                  std::string(what) + ": SimCounts");
+    };
+    pass(0, 7, "a first pass computes everything");
+    pass(7, 0, "a second pass over an untouched world computes nothing");
+    registry.get<TransformComponent>(chain[0]).position.y += 1.0f;
+    pass(3, 4, "moving the head of the chain recomputes the chain (each step's left operand moved) and nothing else");
+    registry.get<TransformComponent>(chain[2]).rotation.z += 0.5f;
+    pass(5, 2, "moving the third link recomputes it and its child");
+    registry.get<TransformComponent>(chain[3]).scale.x *= 2.0f;
+    pass(6, 1, "moving a leaf recomputes the leaf");
+    registry.get<TransformComponent>(roots[1]).position.x += 4.0f;
+    pass(6, 1, "moving a loose root recomputes it");
+
+    // A write to the matrix is overwritten on a hit, as it was on every pass before the memo.
+    const glm::mat4 right = registry.get<WorldTransformComponent>(chain[2]).matrix;
+    registry.get<WorldTransformComponent>(chain[2]).matrix = glm::mat4(7.0f);
+    registry.get<WorldTransformComponent>(roots[0]).matrix = glm::mat4(7.0f);
+    pass(7, 0, "a scribbled matrix is put back from the memo");
+    CHECK(std::memcmp(&registry.get<WorldTransformComponent>(chain[2]).matrix, &right, sizeof(glm::mat4)) == 0);
+    CHECK(glm::vec3(registry.get<WorldTransformComponent>(roots[0]).matrix[3]) == glm::vec3(0.0f) && registry.get<WorldTransformComponent>(roots[0]).matrix[0][0] == 1.0f);
+
+    // Two parents with the same matrix: a child moved from one to the other has the same inputs, so the memo answers, and rightly.
+    const auto a = makeEntity(registry, "a", glm::vec3(2.0f, 3.0f, 4.0f));
+    const auto b = makeEntity(registry, "b", glm::vec3(2.0f, 3.0f, 4.0f));
+    const auto child = makeEntity(registry, "child", glm::vec3(0.0f, 1.0f, 0.0f));
+    registry.emplace<HierarchyComponent>(child, a);
+    TransformSystem::UpdateWorldTransforms(registry);
+    registry.get<HierarchyComponent>(child).parent = b;
+    registry.ctx().get<SimCounts>() = SimCounts{};
+    stats = TransformPassStats{};
+    Bits again(5);
+    CHECK(shippedMatchesOld(registry, again, false));
+    CHECK_MSG(stats.memoMisses == 0 && stats.memoHits == 10, "the child's inputs are the same bits under either parent: hits " + std::to_string(stats.memoHits) +
+                                                                " misses " + std::to_string(stats.memoMisses));
+
+    // No stats object, no SimCounts: the pass neither needs nor makes them.
+    entt::registry bare;
+    makeEntity(bare, "x", glm::vec3(1.0f));
+    TransformSystem::UpdateWorldTransforms(bare);
+    TransformSystem::UpdateWorldTransforms(bare);
+    CHECK(bare.ctx().find<TransformPassStats>() == nullptr && bare.ctx().find<SimCounts>() == nullptr);
+}
+
+static void testAMalformedCycleResolvesAsTheOldPassDid() {
+    entt::registry registry;
+    registry.ctx().emplace<SimCounts>();
+    registry.ctx().emplace<TransformPassStats>();
+    Bits rng(7);
+    const auto a = makeEntity(registry, "a", glm::vec3(1.0f, 0.0f, 0.0f));
+    const auto b = makeEntity(registry, "b", glm::vec3(0.0f, 2.0f, 0.0f));
+    const auto c = makeEntity(registry, "c", glm::vec3(0.0f, 0.0f, 3.0f));
+    const auto tail = makeEntity(registry, "tail", glm::vec3(4.0f, 4.0f, 4.0f));
+    registry.emplace<HierarchyComponent>(a, b);       // a 3-cycle a -> b -> c -> a, written by hand (SetParent refuses it)
+    registry.emplace<HierarchyComponent>(b, c);
+    registry.emplace<HierarchyComponent>(c, a);
+    registry.emplace<HierarchyComponent>(tail, c);    // and something hanging from it
+    for (int pass = 0; pass < 3; ++pass) CHECK(shippedMatchesOld(registry, rng, pass == 1));
+    registry.get<TransformComponent>(b).position.x = 9.0f;
+    for (int pass = 0; pass < 2; ++pass) CHECK(shippedMatchesOld(registry, rng, false));
+    registry.emplace_or_replace<HierarchyComponent>(a, a);    // and an entity its own parent
+    for (int pass = 0; pass < 2; ++pass) CHECK(shippedMatchesOld(registry, rng, false));
+}
+
 static void runTests() {
     testEveryEntityIsEitherARootOrSomebodysChild();
     testAChildOfADestroyedParentBecomesARoot();
@@ -800,6 +1115,10 @@ static void runTests() {
     testInvalidSnapshotLeavesSceneIntact();
     testStopWithoutPlayIsHarmless();
     testDeleteTakesTheSubtreeAndDeleteKeepChildrenPromotes();
+    testTheMemoIsTheOldPassBitForBitOverRandomHierarchies();
+    testTheMemoKeepsARootAndAStepFromTheIdentityApart();
+    testTheMemoCountsWhatItSavesAndSimCountsCountsWhatItAlwaysDid();
+    testAMalformedCycleResolvesAsTheOldPassDid();
 }
 
-TEST_MAIN("test_hierarchy", 84)
+TEST_MAIN("test_hierarchy", 173)

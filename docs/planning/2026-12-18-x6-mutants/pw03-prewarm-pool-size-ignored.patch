@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index c8b698a..73b7c1b 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -479,7 +479,7 @@ ParticleSystem::PrewarmPlan ParticleSystem::PlanPrewarm(float lifetime, size_t c
+     int steps = static_cast<int>(std::min(600.0f, std::max(1.0f, std::ceil(span * 60.0f))));
+     // The work: every step walks the whole pool, so steps times slots is what a prewarm costs. A pool the budget cannot give 600 steps (it
+     // can for up to 55,924 slots) gets as many as it can, and at least one (the pool alone may be over the budget; that is one walk).
+-    const uint64_t slots = std::max<uint64_t>(1u, capacity);
++    const uint64_t slots = std::max<uint64_t>(1u, capacity * 0u);
+     const uint64_t affordable = std::max<uint64_t>(1u, kMaxPrewarmWork / slots);
+     if (static_cast<uint64_t>(steps) > affordable) steps = static_cast<int>(affordable);
+     return {steps, span / static_cast<float>(steps)};

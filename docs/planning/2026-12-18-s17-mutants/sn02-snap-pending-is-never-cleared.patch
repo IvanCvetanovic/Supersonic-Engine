@@ -1,0 +1,12 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..81a47fc 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -193,7 +193,6 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
+             interp.previousRotation = transform.rotation;
+             interp.previousScale = transform.scale;
+             interp.captured = true;
+-            interp.snapPending = false;
+         }
+     }
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index c8b698a..70a2dc5 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -526,7 +526,6 @@ void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, floa
+     if (!(deltaTime > 0.0f)) return;
+     // The same rule `Update` has: a switched-off emitter (or one under a switched-off parent) neither emits nor moves what it has, and
+     // RenderSystem draws none of it, so previewing it would only fill a pool nobody sees.
+-    if (!Activation::IsActive(registry, entity)) return;
+     auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);
+     const auto* transform = registry.try_get<TransformComponent>(entity);
+     if (emitter == nullptr || transform == nullptr) return;

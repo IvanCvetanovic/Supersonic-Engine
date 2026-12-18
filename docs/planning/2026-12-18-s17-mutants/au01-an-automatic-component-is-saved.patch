@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 460d2c5..9362e2b 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -993,7 +993,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         out << indent << "},\n";
+     }
+ 
+-    if (const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(entity); interpolated && !interpolated->automatic) {
++    if (const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(entity); interpolated) {
+         // The opt-in is the key (card S17, step 4); its one authored number is written only when it is not the default. The pose
+         // the component holds (previous, current, captured, a pending snap) is runtime state: a saved half-finished slide would
+         // restore a motion between two ticks that no longer exist, and the first tick of a loaded entity seeds it. A component the

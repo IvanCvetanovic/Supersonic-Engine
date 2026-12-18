@@ -1,0 +1,12 @@
+diff --git a/src/core/JsonInts.hpp b/src/core/JsonInts.hpp
+index 4552178..607fd06 100644
+--- a/src/core/JsonInts.hpp
++++ b/src/core/JsonInts.hpp
+@@ -34,7 +34,6 @@ inline uint32_t asU32(double value) {
+ // value or NaN is 0 ("none"; `asU32` would read -5 as four billion, the bit pattern a layer mask wants), a value past what a uint32 holds is
+ // the most it holds (`asU32` would wrap 1e10 to 1410065408 and exactly 2^32 to 0), and a fraction is cut toward zero as it always was.
+ inline uint32_t asCount(double value) {
+-    if (!(value > 0.0)) return 0u;   // false for NaN as well
+     if (value >= 4294967295.0) return std::numeric_limits<uint32_t>::max();
+     return static_cast<uint32_t>(value);
+ }

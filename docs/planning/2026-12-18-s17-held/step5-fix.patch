@@ -1,0 +1,59 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..ac01412 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -220,6 +220,21 @@ void InterpolationSystem::Snap(entt::registry& registry, entt::entity entity) {
+     if (auto* camera = registry.try_get<InterpolatedCameraComponent>(entity)) camera->snapPending = true;
+ }
+ 
++void InterpolationSystem::RestoreAuthoritative(entt::registry& registry) {
++    for (auto entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {
++        const auto& interp = registry.get<InterpolatedTransformComponent>(entity);
++        if (!interp.captured) continue;
++        auto& transform = registry.get<TransformComponent>(entity);
++        transform.position = interp.currentPosition;
++        transform.rotation = interp.currentRotation;
++        transform.scale = interp.currentScale;
++    }
++    for (auto entity : registry.view<InterpolatedCameraComponent, CameraComponent>()) {
++        const auto& interp = registry.get<InterpolatedCameraComponent>(entity);
++        if (interp.captured) applyPose(registry.get<CameraComponent>(entity), interp.current);
++    }
++}
++
+ void InterpolationSystem::SnapAll(entt::registry& registry) {
+     for (auto entity : registry.view<InterpolatedTransformComponent>()) {
+         registry.get<InterpolatedTransformComponent>(entity).snapPending = true;
+diff --git a/src/core/InterpolationSystem.hpp b/src/core/InterpolationSystem.hpp
+index dcf4e84..a53a7ba 100644
+--- a/src/core/InterpolationSystem.hpp
++++ b/src/core/InterpolationSystem.hpp
+@@ -71,6 +71,9 @@ public:
+ 
+     // Snap for every interpolated entity and camera: a scene change, a level load, a respawn of the whole party.
+     static void SnapAll(entt::registry& registry);
++
++    // The authoritative value back over the drawn one, for everything interpolated: BeginTick's restore without its other work.
++    static void RestoreAuthoritative(entt::registry& registry);
+ };
+ 
+ } // namespace Supersonic
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index f53940c..f0f1b83 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -1,4 +1,5 @@
+ #include "core/RecordingSession.hpp"
++#include "core/InterpolationSystem.hpp"
+ 
+ #include "core/AudioLedger.hpp"
+ #include "core/Input.hpp"
+@@ -182,6 +183,8 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+ // still be truncated if the process died, which is the case the end marker
+ // already refuses to read.
+ bool RecordingSession::Finish(entt::registry& registry, const std::string& recordPath, std::ostream& out) {
++    // EXPERIMENT (card S17, step 5): the final checkpoint from the authoritative pose, not the drawn one.
++    InterpolationSystem::RestoreAuthoritative(registry);
+     if (m_recording) {
+         // A final checkpoint at whatever tick the run stopped on, so the end of
+         // the session is checked even when it does not land on the interval.

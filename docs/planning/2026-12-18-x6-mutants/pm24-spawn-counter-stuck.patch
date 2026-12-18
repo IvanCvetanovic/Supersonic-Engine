@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..3d9bfc2 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -337,7 +337,7 @@ void SpawnInto(EmitterContext& context, ParticleEmitterComponent& emitter, uint6
+             }
+             context.ready = true;
+         }
+-        const ParticleSystem::Spawn born = ParticleSystem::SpawnParticle(emitter, context.placement, context.key, emitter.spawnCount++);
++        const ParticleSystem::Spawn born = ParticleSystem::SpawnParticle(emitter, context.placement, context.key, emitter.spawnCount);
+         particle.position = born.position;
+         particle.velocity = born.velocity;
+         particle.color = emitter.startColor;

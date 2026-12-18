@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index c8b698a..379d657 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -475,7 +475,7 @@ ParticleSystem::PrewarmPlan ParticleSystem::PlanPrewarm(float lifetime, size_t c
+     if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return {};
+     // The span: a lifetime past ten minutes plays ten minutes. Before the cap a step was lifetime / 600 seconds whatever the lifetime, so one
+     // of 1e30 integrated every particle for 1.6e27 seconds and left a pool of infinities.
+-    const float span = std::min(lifetime, kMaxPrewarmSeconds);
++    const float span = lifetime;
+     int steps = static_cast<int>(std::min(600.0f, std::max(1.0f, std::ceil(span * 60.0f))));
+     // The work: every step walks the whole pool, so steps times slots is what a prewarm costs. A pool the budget cannot give 600 steps (it
+     // can for up to 55,924 slots) gets as many as it can, and at least one (the pool alone may be over the budget; that is one walk).

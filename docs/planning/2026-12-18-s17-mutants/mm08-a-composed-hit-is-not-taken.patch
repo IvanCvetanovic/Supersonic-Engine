@@ -1,0 +1,12 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 1b1e44e..3df9cd9 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -173,7 +173,6 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
+             // The step is `world * getModelMatrix()`, a function of the nine floats and of the matrix it multiplies; the memo
+             // answers only when both are the bits it computed from, the left operand included (the parent moved: a miss).
+             if (memo.holds(TransformMemoComponent::Kind::Composed, local, &world)) {
+-                world = memo.result;
+                 ++memoHits;
+             } else {
+                 const glm::mat4 left = world;

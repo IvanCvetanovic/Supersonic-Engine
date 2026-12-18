@@ -1,0 +1,12 @@
+diff --git a/src/editor/EmitterInspector.cpp b/src/editor/EmitterInspector.cpp
+index 3610597..9189f3e 100644
+--- a/src/editor/EmitterInspector.cpp
++++ b/src/editor/EmitterInspector.cpp
+@@ -229,7 +229,6 @@ void EmitterPreview::Drive(entt::registry& registry, entt::entity selected, bool
+     // has since recycled from being found "still previewed" by the next frame.
+     auto* emitter = (selected != entt::null && registry.valid(selected)) ? registry.try_get<ParticleEmitterComponent>(selected) : nullptr;
+     if (emitter == nullptr) {
+-        End(registry);
+         return;
+     }
+ 

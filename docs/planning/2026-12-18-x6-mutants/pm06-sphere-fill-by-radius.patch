@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..ef426ec 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -119,7 +119,7 @@ ShapeSample SampleShape(const ParticleEmitterComponent& emitter, const std::arra
+         // takes the cube root of its radius draw, which is uniform by VOLUME.
+         const float c = emitter.shape == EmitterShape::Sphere ? 2.0f * u[0] - 1.0f : u[0];
+         const glm::vec3 unit = unitAbout(c, kTwoPi * u[1]);
+-        const float radius = shell ? size.x : size.x * DetMath::pow(u[2], 1.0f / 3.0f);
++        const float radius = shell ? size.x : size.x * u[2];
+         sample.position = unit * radius;
+         sample.outward = unit;
+         break;

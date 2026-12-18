@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..2b8bb58 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -168,7 +168,7 @@ ShapeSample SampleShape(const ParticleEmitterComponent& emitter, const std::arra
+         const float rho = shell ? 1.0f : std::sqrt(u[0]);
+         float sinPhi = 0.0f, cosPhi = 1.0f;
+         DetMath::sincos(kTwoPi * u[1], sinPhi, cosPhi);
+-        sample.position = glm::vec3(size.x * rho * cosPhi, size.x * rho * sinPhi, 0.0f);
++        sample.position = glm::vec3(size.x * rho * cosPhi, 0.0f, size.x * rho * sinPhi);
+         sample.outward = glm::vec3(cosPhi, sinPhi, 0.0f);
+         break;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..4de78bf 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -419,7 +419,7 @@ uint64_t StepPlaying(ParticleEmitterComponent& emitter, float deltaTime) {
+     // The arithmetic is what it always was for every finite, non-negative value. What it was not safe for: a NaN rate or an infinite
+     // delta (a NaN or an infinity, converted to an int: undefined), a negative rate (a debt that the next positive rate had to repay
+     // before the first spawn) and a backlog past an int (the same conversion). Each is now no spawn, no debt, and a bounded count.
+-    if (!std::isfinite(emitter.emitAccumulator) || emitter.emitAccumulator < 0.0f) emitter.emitAccumulator = 0.0f;
++    if (!std::isfinite(emitter.emitAccumulator)) emitter.emitAccumulator = 0.0f;
+     const int whole = static_cast<int>(std::min(emitter.emitAccumulator, 2.0e9f));
+     emitter.emitAccumulator -= static_cast<float>(whole);
+     return static_cast<uint64_t>(whole) + bursts;

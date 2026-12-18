@@ -2,6 +2,7 @@
 #include "core/CameraFollow.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
+#include "editor/EmitterInspector.hpp"
 #include "core/Activation.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -331,6 +332,11 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                         "unexpectedly.");
 
     ImGui::Spacing();
+    ImGui::Checkbox("Interpolate Dynamic Bodies", &physics.interpolateDynamicBodies);
+    ImGui::TextDisabled("Draws each dynamic body between its last two ticks instead of on them. Bodies with a parent or children, and kinematic "
+                        "ones, are left alone; add Interpolated by hand to those. Presentation only: not in the state hash. Off by default.");
+
+    ImGui::Spacing();
     drawSolverGroup(registry, physics.solver);
 
     ImGui::Spacing();
@@ -538,6 +544,18 @@ bool InspectorPanel::removableHeader(const char* label, entt::registry& registry
                 // A platform whose component is taken away is no longer driven, and a kinematic body that nobody moves stands still: its last move's velocity is zeroed first, or what
                 // stands on it is carried at that speed from a platform that does not move.
                 if constexpr (std::is_same_v<Component, MovingPlatformComponent>) MovingPlatformSystem::Halt(registry, entity);
+                // An interpolated entity's transform holds the DRAWN pose between ticks; take the component away and nothing would put the
+                // simulated one back, so the world would carry the picture's value from here on (card S17).
+                if constexpr (std::is_same_v<Component, InterpolatedTransformComponent>) {
+                    const auto& interpolated = registry.get<InterpolatedTransformComponent>(entity);
+                    if (interpolated.captured) {
+                        if (auto* transform = registry.try_get<TransformComponent>(entity)) {
+                            transform->position = interpolated.currentPosition;
+                            transform->rotation = interpolated.currentRotation;
+                            transform->scale = interpolated.currentScale;
+                        }
+                    }
+                }
                 registry.remove<Component>(entity);
             };
         }
@@ -1698,12 +1716,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     // 7. ParticleEmitterComponent
     if (registry.all_of<ParticleEmitterComponent>(entity)) {
         if (removableHeader<ParticleEmitterComponent>("Particle Emitter", registry, entity)) {
-            auto& emitter = registry.get<ParticleEmitterComponent>(entity);
-
-            ImGui::DragFloat("Emit Rate", &emitter.emitRate, 1.0f, 1.0f, 100.0f);
-            ImGui::DragFloat("Lifetime", &emitter.particleLifetime, 0.1f, 0.1f, 10.0f);
-            ImGui::ColorEdit4("Start Color", glm::value_ptr(emitter.startColor));
-            ImGui::ColorEdit4("End Color", glm::value_ptr(emitter.endColor));
+            // Every field, the burst list and the preview row (editor/EmitterInspector.cpp). Emit Rate and Lifetime are no longer clamped to
+            // 1..100 and 0.1..10 here; the undo history takes the edit from the scene text as it does for any field.
+            EmitterInspector::Draw(registry.get<ParticleEmitterComponent>(entity));
         }
     }
 
@@ -1794,6 +1809,24 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 }
             }
             ImGui::TextDisabled("Fires on the tick the run enters that cell; a looping run fires it each lap.");
+        }
+    }
+
+    // 7c. InterpolatedTransformComponent (card S17, step 4): the opt-in to being drawn between two ticks.
+    if (registry.all_of<InterpolatedTransformComponent>(entity)) {
+        if (removableHeader<InterpolatedTransformComponent>("Interpolated", registry, entity)) {
+            auto& interpolated = registry.get<InterpolatedTransformComponent>(entity);
+            if (interpolated.automatic) {
+                ImGui::TextWrapped("Made by World Physics > Interpolate Dynamic Bodies. It is not saved with the entity; the switch is.");
+                if (ImGui::Button("Keep On This Entity")) interpolated.automatic = false;
+                ImGui::TextDisabled("Makes it this entity's own: saved with it, and kept when the switch goes off.");
+            } else {
+                // Floored at zero (off): a negative distance is no limit, and the reader says so too.
+                ImGui::DragFloat("Teleport Distance", &interpolated.teleportDistance, 0.1f, 0.0f, 1000000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextDisabled("A move longer than this in one tick is drawn as a jump, not a slide. 0 is off.");
+            }
+            ImGui::TextDisabled("Drawn between its last two ticks; the simulation reads the ticked value, so the hash does not change.");
+            ImGui::TextDisabled("Replays: a recording's FINAL checkpoint reads the drawn pose of an interpolated entity (H3), so replay at the cadence you recorded.");
         }
     }
 
@@ -2947,6 +2980,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (!registry.all_of<MaterialComponent>(entity)) {
                 registry.emplace<MaterialComponent>(entity);
             }
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<TransformComponent>(entity) && !registry.all_of<InterpolatedTransformComponent>(entity) &&
+            ImGui::MenuItem("Interpolated")) {
+            registry.emplace<InterpolatedTransformComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<TilemapComponent>(entity) && ImGui::MenuItem("Tilemap")) {

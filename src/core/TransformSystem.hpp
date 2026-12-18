@@ -26,6 +26,15 @@ public:
     // not been resolved yet.
     static glm::mat4 GetWorldMatrix(const entt::registry& registry, entt::entity entity);
 
+    // Where an entity IS NOW: composed from the LOCAL transforms of it and its ancestors as they stand, not read from the
+    // resolved cache, which is the previous frame's whenever the caller runs before this frame's UpdateWorldTransforms (the
+    // audio update and the particle update both do: the tick has already moved things, the transform pass has not run). An entity
+    // with no HierarchyComponent is its own model matrix, so the last column is its local position bit for bit; a parented one is
+    // the chain composed the way UpdateWorldTransforms composes it (the same malformed-cycle rule: stop at an ancestor already in the
+    // chain), capped at 256 links so a hierarchy no scene is built with costs a bounded climb. An entity with no TransformComponent
+    // has only its resolved matrix to read (GetWorldMatrix). Moved here from AudioSystem.cpp (S10) when the particle system needed it.
+    static glm::mat4 CurrentWorldMatrix(const entt::registry& registry, entt::entity entity);
+
     // Reparents while preserving the entity's current world placement, which is
     // what makes dragging something onto a parent in the hierarchy not teleport
     // it. Rejects cycles.

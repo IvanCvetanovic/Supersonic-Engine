@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..b724d50 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -68,7 +68,7 @@ std::array<float, 8> ParticleSystem::ShapeDraws(uint64_t key, uint64_t spawnInde
+     const uint64_t shapeKey = RandomService::Mix64(key ^ kShapeName);
+     std::array<float, 8> draws{};
+     for (uint64_t i = 0; i < 8; ++i) {
+-        draws[i] = RandomService::UnitFloat(RandomService::Hash(shapeKey, 8u * spawnIndex + i));
++        draws[i] = RandomService::UnitFloat(RandomService::Hash(shapeKey, 3u * spawnIndex + i));
+     }
+     return draws;
+ }

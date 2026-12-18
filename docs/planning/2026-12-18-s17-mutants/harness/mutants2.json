@@ -1,0 +1,138 @@
+[
+ {
+  "id": "mm01-holds-ignores-the-left-operand",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "return leftNow == nullptr || std::memcmp(&left, leftNow, sizeof(glm::mat4)) == 0;",
+  "new": "return (void)leftNow, true;",
+  "what": "a child whose parent moved keeps the matrix it was computed from before",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm02-holds-ignores-the-kind",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        if (kind != wanted) return false;\n",
+  "new": "        (void)wanted;\n",
+  "what": "a root answered with a composed step's result and the other way round (the -0.0 of I * M)",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm04-store-forgets-the-left-operand",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        if (leftNow) left = *leftNow;\n",
+  "new": "        (void)leftNow;\n",
+  "what": "a composed step is remembered against whatever left the memo held before",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm05-store-forgets-the-result",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        result = produced;\n",
+  "new": "        (void)produced;\n",
+  "what": "the memo answers with the identity, or with the last thing it kept",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "mm06-store-keeps-the-old-local",
+  "file": "src/core/TransformMemo.hpp",
+  "old": "        std::memcpy(local, now, sizeof(local));\n",
+  "new": "        (void)now;\n",
+  "what": "the memo never learns the nine floats it computed from",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw02-a-parent-is-eligible",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": " &&\n           parents.find(entity) == parents.end();",
+  "new": " && (parents.empty() || true);",
+  "what": "a body with children is interpolated and its children read the drawn pose (H1 x H3)",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw04-switch-off-keeps-the-drawn-pose",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (interp.captured) {\n            if (auto* transform = registry.try_get<TransformComponent>(entity)) {",
+  "new": "        if (false && interp.captured) {\n            if (auto* transform = registry.try_get<TransformComponent>(entity)) {",
+  "what": "the body is left where the last frame drew it, off the simulated value",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sw07-the-cheap-exit-forgets-the-automatic",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "if (!wanted && !anyAutomatic) return;",
+  "new": "if (!wanted && !(anyAutomatic && false)) return;",
+  "what": "turning the switch off takes nothing back",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ }
+]

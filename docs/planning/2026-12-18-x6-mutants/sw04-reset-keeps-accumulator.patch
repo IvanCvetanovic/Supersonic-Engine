@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..1367f62 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -503,7 +503,6 @@ void ParticleSystem::Burst(ParticleEmitterComponent& emitter, uint32_t count) {
+ 
+ void ParticleSystem::ResetRuntime(ParticleEmitterComponent& emitter) {
+     emitter.particles.clear();
+-    emitter.emitAccumulator = 0.0f;
+     emitter.spawnCount = 0;
+     emitter.playState = EmitterPlayState::Idle;
+     emitter.systemTime = 0.0f;

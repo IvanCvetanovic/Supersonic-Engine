@@ -3,6 +3,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
+#include "core/ScriptEmitterBlock.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/SimCounts.hpp"
@@ -1729,6 +1730,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         SupersonicScriptAnimationEx{&registry, scriptAnimExTweenStart, scriptAnimExTweenStop, scriptAnimExTweenIsActive, scriptAnimExTweenIsFinished,
                                     scriptAnimExSpritePlay, scriptAnimExSpriteStop, scriptAnimExSpriteRestart, scriptAnimExSpriteSetFrame, scriptAnimExSpriteIsFinished,
                                     scriptAnimExSpriteEventCount, scriptAnimExSpriteEventAt},
+        ScriptEmitterBlock::Make(registry),
         ScriptCameraBlock::Make(registry),   // 14.14
     };
 }
@@ -1923,6 +1925,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.audio = &blocks.audio;
         ctx.widgets = &blocks.widgets;
         ctx.animationEx = &blocks.animationEx;
+        ctx.emitter = &blocks.emitter;
         ctx.camera = &blocks.camera;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.

@@ -636,6 +636,23 @@ struct InterpolatedTransformComponent {
     // previous state to come from, and interpolating out of an uninitialised
     // one streaks the entity in from wherever that memory happened to point.
     bool captured{false};
+
+    // TELEPORT AND CUT (card S17, step 3). Both are appended and both are off by default, so a game that sets neither is as it was;
+    // every field above keeps its name and meaning (a game pokes `captured` and `previous*` directly).
+    //
+    // The distance, in world units, that one tick may move the entity before the move is a CUT and not a slide: when this is above
+    // zero and the tick ended further from where it began than this, the entity is drawn at its new place from the frame after the
+    // tick, with nothing in between. 0 is off. Measured on the position only (a half turn is not a jump), strictly greater than.
+    float teleportDistance{0.0f};
+
+    // InterpolationSystem::Snap asks for the cut here; the next EndTick makes it and clears it. Runtime state like the rest.
+    bool snapPending{false};
+
+    // Made by the engine, not by a person or a game (card S17, step 4): PhysicsSettings::interpolateDynamicBodies gives every dynamic
+    // body one, marked here, and takes back the ones it made when the switch goes off or the body stops being eligible. Never saved
+    // (the switch is what is saved), so a scene written while the switch is on carries no per-entity key for them. A component added
+    // by hand, or authored in a scene, is not automatic and is never removed by the switch.
+    bool automatic{false};
 };
 
 // The camera's counterpart, for a game that moves its camera on the TICK.
@@ -665,6 +682,11 @@ struct InterpolatedCameraComponent {
     // False until the camera has run one whole tick, for the reason the
     // transform's flag gives: there is no previous pose to come from yet.
     bool captured{false};
+
+    // Teleport and cut, as on InterpolatedTransformComponent (card S17, step 3): appended, off by default. The distance is measured
+    // on the pose's position; yaw, pitch and the projection are not a jump.
+    float teleportDistance{0.0f};
+    bool snapPending{false};
 };
 
 struct MaterialComponent {
@@ -2151,6 +2173,53 @@ struct SpriteAnimationComponent {
     }
 };
 
+// Where an emitter's particles are born, in the emitter's own frame (X6). Point is every emitter that existed before this field did:
+// the particle starts at the emitter's position and nothing is drawn to place it. `ParticleEmitterComponent::shapeSize` says how big a
+// shape is and which of its components each shape reads; `shapeShell` puts the particle on the shape's boundary instead of inside it.
+enum class EmitterShape : uint8_t {
+    Point,       // the emitter's position
+    Sphere,      // radius shapeSize.x
+    Hemisphere,  // the +Y half of a sphere of radius shapeSize.x
+    Cone,        // a base disc of radius shapeSize.x in the XZ plane, widening about +Y at coneAngle (the rim is the shell)
+    Box,         // half-extents shapeSize (the faces are the shell)
+    Circle,      // a disc of radius shapeSize.x in the XY plane (the circumference is the shell)
+    Rectangle,   // half-extents shapeSize.x and .y in the XY plane (the perimeter is the shell)
+    Edge,        // half-length shapeSize.x along X (no shell)
+};
+
+// How a newborn's velocity is chosen. Legacy is every emitter that existed before this field did: `velocityRange`, in WORLD axes, with a
+// slight upward bias, whatever the emitter's orientation. The other three take a direction and a speed in [speedMin, speedMax], in the
+// emitter's own frame rotated by its world orientation (scale is not applied).
+enum class EmitterDirection : uint8_t {
+    Legacy,
+    Outward,  // from the shape's centre through the spawn point (the cone's wall for a Cone; a drawn direction where the shape has none)
+    Axis,     // directionAxis, normalised (a zero axis is +Y)
+    Spread,   // uniform inside the cap of half-angle coneAngle about directionAxis
+};
+
+// `count` particles at `time` seconds into the emitter's run, then `cycles - 1` more at `interval` spacing. At least one cycle.
+struct EmitterBurst {
+    float time{0.0f};
+    uint32_t count{10};
+    uint32_t cycles{1};
+    float interval{0.1f};
+
+    bool operator==(const EmitterBurst&) const = default;
+};
+
+// The most bursts one emitter may carry. A burst is four numbers and the system walks the list every frame, so a hand-edited file with a
+// million of them would be a slow emitter and not a refusal: the scene reader keeps this many and says so, and the inspector offers no more.
+inline constexpr size_t kMaxBurstsPerEmitter = 256;
+
+// What an emitter is doing, which a person (the inspector's preview row) or a script (the emitter block, script ABI 14.13) changes and the
+// frame's delta advances. Presentation: not saved, not hashed, not in an undo step.
+enum class EmitterPlayState : uint8_t {
+    Idle,     // not started: the first update starts it when playOnAwake, and a Play call starts it whatever playOnAwake says
+    Playing,
+    Paused,   // emission AND motion frozen: the pool is drawn where it is
+    Stopped,  // emission ended, live particles finish (an explicit Burst still spawns: it is not the emitter's own emission)
+};
+
 struct ParticleEmitterComponent {
     uint32_t maxParticles{100};
     float emitRate{10.0f};
@@ -2159,6 +2228,35 @@ struct ParticleEmitterComponent {
     glm::vec4 endColor{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec3 velocityRange{0.5f, 2.0f, 0.5f};
     float particleSize{0.08f};
+
+    // ---- X6: authored (saved when not at the value below) -------------------------------------------------------------------------
+
+    // 0 is the engine's fountain: the draws are keyed by the run seed and this emitter's identity, as they always were. Any other value
+    // makes the fountain THIS number's, whatever the run seed and whatever entity carries it: one seed is one fountain anywhere, and two
+    // emitters given one seed throw one fountain. (`ParticleSystem::DrawKey`.)
+    uint32_t seed{0};
+
+    EmitterShape shape{EmitterShape::Point};
+    glm::vec3 shapeSize{0.5f, 0.5f, 0.5f};
+    bool shapeShell{false};
+    float coneAngle{25.0f};  // degrees: the Cone shape's wall and the Spread direction's half-angle
+
+    EmitterDirection direction{EmitterDirection::Legacy};
+    glm::vec3 directionAxis{0.0f, 1.0f, 0.0f};
+    float speedMin{1.0f};    // Outward, Axis and Spread only; Legacy has its own speed in velocityRange
+    float speedMax{2.0f};
+
+    // Seconds the emitter runs for, 0 for for ever (every emitter before this field). `loop` says whether it starts again when the
+    // duration is over (and the bursts with it) or stops. `prewarm` starts a run with a pool already as full as it would be
+    // `particleLifetime` seconds in (looping or endless emitters only). `playOnAwake` false waits for a Play call (or a Burst).
+    // A burst whose time is at or past a non-zero duration never fires.
+    float duration{0.0f};
+    bool loop{true};
+    bool prewarm{false};
+    bool playOnAwake{true};
+    std::vector<EmitterBurst> bursts;
+
+    // ---- the pool and what drives it ---------------------------------------------------------------------------------------------
 
     // Each emitter owns its particles. They used to share one 200-entry static
     // pool, so two emitters silently halved each other's throughput and
@@ -2173,6 +2271,23 @@ struct ParticleEmitterComponent {
     // the standard library does. Runtime only, like emitAccumulator: not persisted, not in the hash, no codec
     // or undo entry.
     uint64_t spawnCount{0};
+
+    // ---- X6: runtime only, like the pool: not saved, not hashed, no undo entry ---------------------------------------------------
+    //
+    // Seconds this emitter has been playing, for the duration and the bursts. A burst fires in the half-open window [t0, t1) of
+    // `systemTime` the frame carries, so one float is a window's end and the next one's start and each fires exactly once however the
+    // frames fall; there is no separate cursor to drift. Set back to 0 when a run starts (Play on an Idle or Stopped emitter, `EndPreview`,
+    // `ResetRuntime`), and carried across a loop's wrap (the duration is subtracted so the remainder is the next run's first moments).
+    EmitterPlayState playState{EmitterPlayState::Idle};
+    float systemTime{0.0f};
+
+    // Spawns asked for by `ParticleSystem::Burst` (a script, the inspector) and not yet made: spent by the next update that is not
+    // paused or stopped.
+    uint32_t pendingBurst{0};
+
+    // A run has been started (by Play, on an emitter whose `prewarm` is set) and its prewarm has not yet been spent: the update that
+    // finds it runs the prewarm first, at the emitter's place, which a call that has only the component cannot know.
+    bool prewarmPending{false};
 };
 
 // A grid of atlas cells, drawn as ONE mesh.

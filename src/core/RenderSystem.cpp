@@ -1257,6 +1257,18 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
     SortTransparentDraws(transparent);
 }
 
+RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered, size_t recordsUsed,
+                                                               uint32_t maxInstances) {
+    const size_t room = recordsUsed >= maxInstances ? 0 : static_cast<size_t>(maxInstances) - recordsUsed;
+    const size_t fit = gathered < room ? gathered : room;
+    return {static_cast<uint32_t>(fit), static_cast<uint32_t>(gathered - fit)};
+}
+
+void RenderSystem::CountRefusedParticles(Stats& stats, const ParticleRecordFit& fit) {
+    stats.dropped += fit.refused;
+    stats.particlesDropped += fit.refused;
+}
+
 void RenderSystem::Render(
     entt::registry& registry,
     VulkanPipeline& pipeline,
@@ -1768,7 +1780,30 @@ void RenderSystem::Render(
     int32_t batchFirst = -1;
     uint32_t batchCount = 0;
 
-    for (const auto& draw : particles) {
+    // WHAT THE BUFFER HAS ROOM FOR IS DECIDED BEFORE THE LOOP, and what it has not is counted.
+    // A particle takes a record like a drawable, and every drawable of the frame has taken
+    // its own already, so a scene whose emitters outgrew the rest of the 65,536 loses the
+    // particles sorted nearest the camera last. That used to be a `break` that counted
+    // nothing, under a log that said "drawables": the frame was the same as one that drew
+    // everything in every counter the engine has. The refused are folded into `dropped`
+    // (the `Dropped draws` row, which `tools/speed.py` holds at zero) and counted apart in
+    // `particlesDropped`, and the loop below is bounded by what fits, so `record` is never
+    // asked to refuse a particle and its own message stays about drawables.
+    const ParticleRecordFit room = ParticlesThatFit(particles.size(), instances.size(), maxInstances);
+    if (room.refused > 0) {
+        CountRefusedParticles(stats, room);
+        static bool warnedParticleOverflow = false;
+        if (!warnedParticleOverflow) {
+            warnedParticleOverflow = true;
+            SUPERSONIC_LOG_ERROR("RenderSystem")
+                << room.refused << " of " << particles.size() << " particles had no record left in the frame's "
+                << maxInstances << "; the rest are not drawn (reported as 'Dropped draws'; this is logged once)."
+                << std::endl;
+        }
+    }
+
+    for (size_t drawn = 0; drawn < room.fit; ++drawn) {
+        const auto& draw = particles[drawn];
         PushConstantData push{};
         push.model = glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
         push.albedoColor = draw.color;
@@ -1776,10 +1811,12 @@ void RenderSystem::Render(
 
         const int32_t slot = record(push);
 
-        // BREAK, not continue. `record` refuses only when the frame's instance
-        // buffer is full, and it never empties again inside a frame - so every
-        // later particle would be refused too, and carrying on would build the
-        // same batch out of the same nothing while pretending to try.
+        // BREAK, not continue, and not reachable while the fit above holds: it
+        // is the defence for a `record` that disagrees with `ParticlesThatFit`.
+        // `record` refuses only when the frame's instance buffer is full, and it
+        // never empties again inside a frame - so every later particle would be
+        // refused too, and carrying on would build the same batch out of the
+        // same nothing while pretending to try.
         if (slot < 0) break;
 
         // Contiguity is the invariant this batch rests on, and it holds because

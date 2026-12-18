@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..81434e6 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -524,8 +524,6 @@ void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, floa
+ 
+ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
+     // `!(x > 0)` and not `x <= 0`: a NaN delta is no time either, and used to run (a NaN accumulator, then a NaN converted to an int).
+-    if (!(deltaTime > 0.0f)) return;
+-
+     // Split into a serial pass and a parallel one.
+     //
+     // Spawning cannot be spread across threads: it resizes the particle vector (and it used to draw

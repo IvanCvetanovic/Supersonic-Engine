@@ -1,0 +1,13 @@
+diff --git a/src/editor/EmitterInspector.cpp b/src/editor/EmitterInspector.cpp
+index 3610597..ac86a40 100644
+--- a/src/editor/EmitterInspector.cpp
++++ b/src/editor/EmitterInspector.cpp
+@@ -213,7 +213,7 @@ bool Draw(ParticleEmitterComponent& emitter) {
+ 
+ void EmitterPreview::End(entt::registry& registry) {
+     if (m_previewed != entt::null && registry.valid(m_previewed)) {
+-        if (auto* emitter = registry.try_get<ParticleEmitterComponent>(m_previewed)) ParticleSystem::EndPreview(*emitter);
++        
+     }
+     m_previewed = entt::null;
+ }

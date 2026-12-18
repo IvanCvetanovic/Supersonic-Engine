@@ -30,6 +30,15 @@ inline uint32_t asU32(double value) {
     return static_cast<uint32_t>(static_cast<int64_t>(value));
 }
 
+// A COUNT out of a JSON number (a burst's particles, its cycles): the number of things, which is never negative and never wraps. A negative
+// value or NaN is 0 ("none"; `asU32` would read -5 as four billion, the bit pattern a layer mask wants), a value past what a uint32 holds is
+// the most it holds (`asU32` would wrap 1e10 to 1410065408 and exactly 2^32 to 0), and a fraction is cut toward zero as it always was.
+inline uint32_t asCount(double value) {
+    if (!(value > 0.0)) return 0u;   // false for NaN as well
+    if (value >= 4294967295.0) return std::numeric_limits<uint32_t>::max();
+    return static_cast<uint32_t>(value);
+}
+
 inline int32_t asI32(double value) {
     if (value != value) return 0;
     if (value >= 2147483647.0) return std::numeric_limits<int32_t>::max();

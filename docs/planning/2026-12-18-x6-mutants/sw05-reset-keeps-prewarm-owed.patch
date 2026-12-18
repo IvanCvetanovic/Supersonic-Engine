@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..170c876 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -508,7 +508,6 @@ void ParticleSystem::ResetRuntime(ParticleEmitterComponent& emitter) {
+     emitter.playState = EmitterPlayState::Idle;
+     emitter.systemTime = 0.0f;
+     emitter.pendingBurst = 0;
+-    emitter.prewarmPending = false;
+ }
+ 
+ void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, float deltaTime) {

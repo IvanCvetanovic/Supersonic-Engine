@@ -1,0 +1,36 @@
+[
+ {
+  "id": "sw09-the-switch-adds-nothing",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        if (eligibleForTheSwitch(registry, entity, parents)) add.push_back(entity);",
+  "new": "        if (eligibleForTheSwitch(registry, entity, parents)) (void)add;",
+  "what": "turning the switch on gives no body a component",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ },
+ {
+  "id": "sn11-snap-all-skips-the-transforms",
+  "file": "src/core/InterpolationSystem.cpp",
+  "old": "        registry.get<InterpolatedTransformComponent>(entity).snapPending = true;\n    }\n    for (auto entity : registry.view<InterpolatedCameraComponent>()) {",
+  "new": "        (void)entity;\n    }\n    for (auto entity : registry.view<InterpolatedCameraComponent>()) {",
+  "what": "SnapAll leaves every entity sliding across a scene change and cuts only the cameras",
+  "first": [
+   "test_hierarchy",
+   "test_determinism",
+   "test_serialize",
+   "test_undo"
+  ],
+  "rest": [
+   "test_simdriver",
+   "test_speed"
+  ]
+ }
+]

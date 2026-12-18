@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index ec1207d..ebab6fe 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1778,7 +1778,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+             emitter.seed = asU32(e["Seed"].AsNumber(double(defaults.seed)));
+             emitter.shape = readEmitterShape(e["Shape"]);
+             emitter.shapeSize = readVec3(e["ShapeSize"], defaults.shapeSize);
+-            emitter.shapeShell = e["ShapeShell"].AsBool(defaults.shapeShell);
++            emitter.shapeShell = e["ShapeShell"].AsBool(true);
+             emitter.coneAngle = e["ConeAngle"].AsFloat(defaults.coneAngle);
+             emitter.direction = readEmitterDirection(e["Direction"]);
+             emitter.directionAxis = readVec3(e["DirectionAxis"], defaults.directionAxis);

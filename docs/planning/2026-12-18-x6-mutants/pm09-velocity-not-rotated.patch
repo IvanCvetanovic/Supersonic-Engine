@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..9f00a94 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -260,7 +260,7 @@ ParticleSystem::Spawn ParticleSystem::SpawnParticle(const ParticleEmitterCompone
+     const float low = finiteOr(emitter.speedMin, 0.0f);
+     const float high = finiteOr(emitter.speedMax, 0.0f);
+     const float speed = low + u[6] * (high - low);
+-    spawn.velocity = placement.orientation * (direction * speed);
++    spawn.velocity = direction * speed;
+     return spawn;
+ }
+ 

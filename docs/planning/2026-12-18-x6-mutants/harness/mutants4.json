@@ -1,0 +1,1 @@
+[{"id": "ac01-switched-off-emitter-runs", "file": "src/core/ParticleSystem.cpp", "old": "        if (anyInactive && !Activation::IsActive(registry, entity)) continue;\n", "new": "", "what": "a switched-off emitter (Active false on it or an ancestor) is still updated", "first": ["test_emitters", "test_particles"], "rest": ["test_activation"]}]

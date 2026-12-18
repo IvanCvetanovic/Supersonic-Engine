@@ -1,0 +1,13 @@
+diff --git a/src/editor/EmitterInspector.cpp b/src/editor/EmitterInspector.cpp
+index 3610597..103553d 100644
+--- a/src/editor/EmitterInspector.cpp
++++ b/src/editor/EmitterInspector.cpp
+@@ -21,7 +21,7 @@ constexpr const char* kDirectionNames[] = {"Legacy (velocity range)", "Outward f
+ // ImGuiSliderFlags_AlwaysClamp makes a typed value obey the floor too (a typed -5 is a negative rate, which the system survives and a
+ // person did not mean).
+ bool dragFloor(const char* label, float* value, float speed, float floor, const char* format = "%.2f") {
+-    return ImGui::DragFloat(label, value, speed, floor, FLT_MAX, format, ImGuiSliderFlags_AlwaysClamp);
++    return ImGui::DragFloat(label, value, speed, floor, FLT_MAX, format, 0);
+ }
+ 
+ bool dragCount(const char* label, uint32_t* value, uint32_t floor, uint32_t ceiling, float speed = 1.0f) {

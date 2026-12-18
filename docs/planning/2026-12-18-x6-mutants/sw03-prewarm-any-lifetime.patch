@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index c8b698a..3309d8c 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -472,7 +472,6 @@ bool Emit(EmitterContext& context, ParticleEmitterComponent& emitter, float delt
+ } // namespace
+ 
+ ParticleSystem::PrewarmPlan ParticleSystem::PlanPrewarm(float lifetime, size_t capacity) {
+-    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return {};
+     // The span: a lifetime past ten minutes plays ten minutes. Before the cap a step was lifetime / 600 seconds whatever the lifetime, so one
+     // of 1e30 integrated every particle for 1.6e27 seconds and left a pool of infinities.
+     const float span = std::min(lifetime, kMaxPrewarmSeconds);

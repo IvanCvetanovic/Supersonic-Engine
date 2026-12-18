@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..3d0cccf 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -498,7 +498,7 @@ void ParticleSystem::Clear(ParticleEmitterComponent& emitter) {
+ 
+ void ParticleSystem::Burst(ParticleEmitterComponent& emitter, uint32_t count) {
+     const uint64_t total = uint64_t{emitter.pendingBurst} + count;
+-    emitter.pendingBurst = total > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(total);
++    emitter.pendingBurst = static_cast<uint32_t>(total);
+ }
+ 
+ void ParticleSystem::ResetRuntime(ParticleEmitterComponent& emitter) {

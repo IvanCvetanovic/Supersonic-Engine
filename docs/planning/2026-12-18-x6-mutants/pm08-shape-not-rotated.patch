@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..93c9d5f 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -214,7 +214,7 @@ ParticleSystem::Spawn ParticleSystem::SpawnParticle(const ParticleEmitterCompone
+ 
+     const std::array<float, 8> u = ShapeDraws(key, spawnIndex);
+     const ShapeSample sample = SampleShape(emitter, u);
+-    spawn.position = emitter.shape == EmitterShape::Point ? placement.origin : placement.origin + placement.orientation * sample.position;
++    spawn.position = emitter.shape == EmitterShape::Point ? placement.origin : placement.origin + sample.position;
+     if (legacy) {
+         spawn.velocity = LegacyVelocity(emitter, key, spawnIndex);
+         return spawn;

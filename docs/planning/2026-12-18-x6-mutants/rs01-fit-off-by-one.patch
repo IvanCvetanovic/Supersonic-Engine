@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 8f0934b..c916428 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1134,7 +1134,7 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
+ 
+ RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered, size_t recordsUsed,
+                                                                uint32_t maxInstances) {
+-    const size_t room = recordsUsed >= maxInstances ? 0 : static_cast<size_t>(maxInstances) - recordsUsed;
++    const size_t room = recordsUsed >= maxInstances ? 0 : static_cast<size_t>(maxInstances) - recordsUsed + 1;
+     const size_t fit = gathered < room ? gathered : room;
+     return {static_cast<uint32_t>(fit), static_cast<uint32_t>(gathered - fit)};
+ }

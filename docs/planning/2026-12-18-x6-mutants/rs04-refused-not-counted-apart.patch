@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index b88b6d8..647714b 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1141,7 +1141,6 @@ RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered,
+ 
+ void RenderSystem::CountRefusedParticles(Stats& stats, const ParticleRecordFit& fit) {
+     stats.dropped += fit.refused;
+-    stats.particlesDropped += fit.refused;
+ }
+ 
+ void RenderSystem::Render(

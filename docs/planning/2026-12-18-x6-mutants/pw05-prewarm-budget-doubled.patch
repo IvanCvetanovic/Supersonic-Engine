@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.hpp b/src/core/ParticleSystem.hpp
+index 32e0eb9..d9d8853 100644
+--- a/src/core/ParticleSystem.hpp
++++ b/src/core/ParticleSystem.hpp
+@@ -125,7 +125,7 @@ public:
+     };
+     static PrewarmPlan PlanPrewarm(float lifetime, size_t capacity);
+     static constexpr float kMaxPrewarmSeconds = 600.0f;
+-    static constexpr uint64_t kMaxPrewarmWork = uint64_t{1} << 25;
++    static constexpr uint64_t kMaxPrewarmWork = uint64_t{1} << 26;
+ 
+     // The most cycles of one burst that are counted: a burst's cycle times are each evaluated, so the count is bounded.
+     static constexpr uint32_t kMaxBurstCycles = 1024;

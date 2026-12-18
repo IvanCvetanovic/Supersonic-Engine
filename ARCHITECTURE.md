@@ -140,6 +140,23 @@ the editor, so the gizmo and picking see current matrices, and after it, so rend
 reflects the edit just made. A scene loaded in the frame has a cache by the end of it
 only because the second pass is after the load.
 
+**The pass remembers what it computed (S17).** Every entity with a transform also carries a `TransformMemoComponent`
+(`core/TransformMemo.hpp`; runtime only, in no scene, snapshot, hash or recording): the nine floats of its local transform, the
+matrix they were multiplied into (the parent's finished matrix, for a child) and the result. A call whose inputs are equal byte
+for byte takes the stored result instead of calling `getModelMatrix`, so the second pass of a frame, and every pass over a world
+that did not move, costs a compare and a copy per entity. It changes no bit: `WorldTransformComponent::matrix` is written on a hit
+exactly as on a miss (a socket's or a parallax layer's write to it between two passes is still overwritten, as it always was), a
+hit still counts as resolved (`transformPasses` and `transformsResolved`, and so the speed gate's rows, did not move), and a root
+and a composed step are remembered apart because `I * M` is not always `M` (a -0.0 entry comes out +0.0 through the product).
+`tests/test_hierarchy.cpp` holds it to a verbatim copy of the old pass (`tests/LegacyTransform.hpp`) over 720 rounds of random
+hierarchies, matrix by matrix, bit for bit, with one finding written into the test: two compilations of the same product do not
+agree on the SIGN of a quiet NaN (0xffc00000 against 0x7fc00000, from the compiler's operand order), so the oracle compares a NaN
+as any NaN and everything else exactly, and the memo is held exactly, NaN included, to the shipped pass with the memo cleared.
+`tools/bench/transform_bench.cpp` (a benchmark, not a suite) measures it: a world nothing moved resolves 1.9 to 2.9 times faster, the
+second pass of a frame 1.9 to 2.9 times faster at every share moved, and the first pass after EVERYTHING moved is 7 to 22 percent
+slower (the memo is written and never read); per frame, which is two passes, it is never slower and 1.2 to 1.4 times faster at
+100 percent moved (UPGRADING, S17 step 2, and the card's "As built" for the numbers, and for the decision rule read per frame).
+
 Two invariants:
 
 - **Reparenting preserves world placement.** `SetParent` recomputes the local
@@ -259,6 +276,31 @@ restore, and `EndTick` snaps the previous value to the current one, so the entit
 free list of the game's own, which is what both games do. A `PrefabPool` was measured (`tools/bench/spawn_bench.cpp`) and not
 built: re-applying a prefab's document to a reused instance is 1.21x faster than instantiating and destroying one, and the plan's
 gate for building a pool is 2x.
+
+**Interpolation is authored, can be cut, and can be switched on for every dynamic body (S17).** Until S17 the component was added by
+a game's code and nothing could say "this one jumped". Now:
+
+- **Authored.** A scene key `"Interpolated": { "TeleportDistance": d }` opts an entity in (the key's presence is the opt-in; the
+  distance is written only when it is not 0; the pose, `captured` and a pending snap are runtime state and never saved, because a
+  saved half-finished slide would restore a motion between two ticks that no longer exist). Read, it makes a FRESH component with
+  `automatic` off, and a distance that is not a finite positive number (negative, text, 1e999) is read as 0, the rule `EndTick`
+  applies. The inspector has an "Interpolated" section (Teleport Distance, and for an engine-made one a note and a "Keep On This
+  Entity" button), an Add Component entry and the usual one-step undo; removing the component first gives the authoritative
+  value back over the drawn one.
+- **Cut.** `InterpolationSystem::Snap(registry, entity)` and `SnapAll(registry)` ask for the next tick's move to be a cut, not a
+  slide: a REQUEST (`snapPending`), made by the next `EndTick` once the tick has said where the entity ended up, so nothing the
+  simulation can see is written and a run with Snap calls hashes like the run without them. `teleportDistance` (per component,
+  0 = off, appended after every existing field) makes the same cut by itself when one tick moved the position strictly further
+  than it; a NaN or negative limit never cuts. A camera cuts on its pose's position by the same rules.
+- **The switch.** `PhysicsSettings::interpolateDynamicBodies` (default OFF; the scene key `"InterpolateDynamicBodies": true`, written
+  only when on) makes `InterpolationSystem::BeginTick` give every eligible body a component marked `automatic`, and take those back
+  (after restoring the authoritative pose) when the switch goes off or the body stops being eligible. Eligible: a non-kinematic
+  body with a transform, no parent and no children. A parent is excluded because a child reads its parent's WORLD matrix from the
+  previous frame's resolve, which for an interpolated parent holds the DRAWN pose (H1 x H3, K12); a body with children is left to be
+  authored by hand, where that is somebody's decision. A hand-made or authored component is never touched, and an automatic one is
+  never saved (the switch is what is saved). The switch is presentation: it is not in `StateHash` and in no recording, so a run
+  hashes the same with it on or off at every PERIODIC checkpoint. The FINAL checkpoint is the exception that step 5 would have
+  repaired, below (H3).
 
 **What the picture checks.** Most of the render sites above need a renderer to reach (the draw gather, the shadow casters, the
 bounds, the probe slots, the primary camera), so `tools/verify-activation.sh` renders `tests/smoke/activation_inactive.scene` (a
@@ -1400,7 +1442,7 @@ than the include guard; it is held against a dozen spellings of the mistake, so 
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11, 14.10 is S12's pad calls, 14.11 is S14's widgets block (section 10j) and 14.14 is S16's camera block (`ctx->camera`, section 5c: `shake`, `setTarget`, `setZoom` and `cut` on the 2D camera rig; Wave 3's lanes took 14.12 (S18), 14.13 (X6) and 14.14 on their own branches, and a branch that has not got the other two carries placeholder rows for them); the minors that are planned after them, by owning card, are
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11, 14.10 is S12's pad calls, 14.11 is S14's widgets block (section 10j), 14.12 is S18's animation block (`ctx->animationEx`: tweens, sprite control and sprite events by query, no skeletal read, section 8g), 14.13 is X6's emitter block (`SupersonicScriptEmitter`, `ctx->emitter`: `play`, `pause`, `stop`, `clear` and `burst` on the entity that carries a `ParticleEmitterComponent`, writes only, §8c) and 14.14 is S16's camera block (`ctx->camera`, section 5c: `shake`, `setTarget`, `setZoom` and `cut` on the 2D camera rig); Wave 3's lanes took those three minors in advance and the merge kept them; the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
@@ -3886,7 +3928,9 @@ the spot.
   this is a hard constraint rather than a preference.
 - **The transform hierarchy.** `UpdateWorldTransforms` resolves iteratively and
   memoises up the parent chain — a child's world matrix is only correct once its
-  ancestors are resolved, which makes iteration order a data dependency.
+  ancestors are resolved, which makes iteration order a data dependency. Since S17
+  each entity also remembers its own last computation (`TransformMemoComponent`),
+  per entity and keyed by the bits it was computed from, so it adds no order.
 - **Scripts.** `ScriptEngine::Update` iterates the `ScriptComponent` view and
   hands every script raycast, animation and UI function tables that each carry
   the registry pointer, so a script can query the physics world and mutate
@@ -4480,6 +4524,8 @@ seed, the emitter's `EntitySalt`, k) - three hashes, in the order x, y, z, which
 arguments of one constructor call) - and the emitter counts spawns in a runtime-only `spawnCount` that a scene load restarts. The
 seed is read from the service if a game made one and never created. Particles stay cosmetic and out of the hash.
 
+**An emitter since X6: a shape, a direction, bursts, a run, a seed.** `ParticleEmitterComponent` carries what a particle's birth is (`shape`: Point, Sphere, Hemisphere, Cone, Box, Circle in the XY plane, Rectangle, Edge, with `shapeSize` and `shapeShell`; `direction`: Legacy, Outward, Axis or Spread, with `directionAxis`, `coneAngle` and a speed in `[speedMin, speedMax]`), when it happens (`emitRate` over the run's time, and a list of `EmitterBurst {time, count, cycles, interval}`; a `duration` of seconds with `loop`; `prewarm`; `playOnAwake`) and which fountain it is (`seed`: 0 is the engine's, keyed by the run seed and the entity as it always was; any other number is that number's fountain in any scene on any entity). **Spawning is a pure function** (`ParticleSystem::SpawnParticle`): of the integer key `DrawKey` made, the spawn's number, the emitter's authored fields and its world placement (the origin and the orientation of its world matrix, scale not applied; `TransformSystem::CurrentWorldMatrix`, which is why a parented emitter's particles are now born at its WORLD position and not its local one). A Point shape with the Legacy direction draws exactly the three `3k + j` draws it always did; anything else draws eight counters a spawn from a second key (`ShapeDraws`), so no existing emitter's fountain moved. The arithmetic is integers, the keyed hash, IEEE `+ - * / sqrt` and `DetMath`, with floating-point contraction off, so one seed is one fountain on every compiler and machine BY CONSTRUCTION; measured on GCC 13.3 and Clang 18.1.3 on x86-64 only (a fuzz of 300 random emitters gave identical pools from the two compilers' libraries), with MSVC, arm64 and the laptops' CPUs not yet run (rows V1 and V2 of `docs/planning/2026-12-18-x6-local-handoff.md`). **What an emitter is doing** is `playState` (Idle, Playing, Paused, Stopped), `systemTime` and `pendingBurst`: runtime, unhashed, unsaved and in no undo step, advanced by the FRAME's delta after the tick loop like the pool. A burst fires in the half-open window `[t0, t1)` of the run's time that a frame carries, so it is spent once however the frames fall; `Play`, `Pause`, `Stop`, `Clear` and `Burst` write those fields and nothing else, which is why they may be called by the inspector's preview row, by a script (the emitter block of script ABI 14.13, writes only: nothing a script could read back lets the frame rate into simulation state) and by a game, and none of them can move a hash or a recording. `PlayMode::Play` starts every emitter over (`ResetRuntime`), so what the Edit-mode preview left in a pool never reaches a run. The editor previews the SELECTED emitter that has been started (`ParticleSystem::Preview`, `EmitterInspector::EmitterPreview`); an emitter nobody started is never stepped, and a switched-off one (or one under a switched-off parent) is not either, as `Update` skips it (the call site in `EditorLayer` is eye-only: no suite constructs an editor layer, so the handoff's V3 holds it). A seed-0 emitter's preview is the fountain of the editor's registry (its run seed, 0 when there is no `RandomService`), which is not necessarily the run's; set a `seed` to see the run's. `prewarm` plays the first `particleLifetime` seconds of a run at once, serially (`ParticleSystem::PlanPrewarm`: at most ten minutes, in at most 600 steps, cut to fewer when steps times the pool's slots would pass 2^25, so a million-slot pool is 32 coarse steps and not a frozen editor). A frame that has no record left for a particle (`RenderSystem::ParticlesThatFit`) counts it in `Dropped draws` and `Stats::particlesDropped` and says so once.
+
 ### 8e. Replay
 
 Determinism on its own is a property nobody can spend. §8c can prove one scene
@@ -4750,8 +4796,19 @@ is a recorded one and not an accident; each is a Behaviour card's, not HU17's).
 
 The cases that hold them are `test_simdriver`'s `testTheParentMatrixThePhysicsReadsIsTheOneTheLastFrameLeft`, `testTheFinalHashIsOfTheDrawnPose` and
 `testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame`, the K9 to K12 pins of `tools/check.sh replay` and `headless`, and the corpus lines K16a and K16b.
-Nothing here says the behaviour is right. `InterpolatedTransformComponent` is added at run time and no scene holds it; Magic Portals adds it in code, which is why the
-findings are reported to the owner (UPGRADING, the HU17 entries) and not left to be found.
+Nothing here says the behaviour is right. Until S17 `InterpolatedTransformComponent` was added at run time and no scene held it (Magic Portals adds it in code, which is why the
+findings were reported to the owner: UPGRADING, the HU17 entries); since S17 a scene can opt an entity in and `PhysicsSettings::interpolateDynamicBodies` can interpolate every dynamic
+body, so H3 and H7 are reachable from authoring, not only from a game's code.
+
+**S17 step 5, the repair of H3 and H7, is written and HELD, because it moves pinned values the item did not list.** Making the final checkpoint authoritative takes eleven lines
+(`InterpolationSystem::RestoreAuthoritative` called at the top of `RecordingSession::Finish`, so both the record and the replay side hash the authoritative pose), and a test that fails
+today without them: an interpolated MainScene recorded at a frame time that changes every frame (1/60, 1/45, 1/90, 1/30, 1/144, 1/22, 1/75, 1/50 s) and replayed under `--fixed-step`
+diverges at its final checkpoint (`Replay diverged at tick 190`), and reproduces with the repair. With the repair applied, five corpus recordings and traces move at their LAST line only
+(K11a `5ad917664ecb9e2a` to `f53110626d660e0e`, K11b `dc4a67859e950593` to `a2a03d74d31e2069`, K11c `f15c249421da6486` to `0cf8dd6dbe44e09b`, K11d `5cc1cf55bf80b724` to `9aeeb8985b0e3984`,
+K12 `6bebd6f7cb43fb22` to `90d01406ccc295e8`), K16a and K16b exit 0 instead of 1 (H7 gone), the interpolated pin of `tools/check.sh replay` moves, and `test_simdriver` has 27 failures
+(the K11a, K11b and K12 pins, the frozen `LegacyFrame` oracle's interpolated worlds, the headless H7 case). No periodic checkpoint and no non-interpolated line moves. The rule for the step was not to land it
+if it moved any of those, so the test, the fix and the old and new values are kept in `docs/planning/2026-12-18-s17-held/` (`README.md`, `step5-failing-test.patch`, `step5-fix.patch`)
+for the owner's decision; landing it re-pins frozen files.
 
 ### 8d. Saving a game's own components
 

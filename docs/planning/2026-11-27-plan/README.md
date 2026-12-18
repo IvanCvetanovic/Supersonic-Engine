@@ -44,7 +44,7 @@ Each card was written from the engine code by one agent and attacked by a second
 | [S17](items-wave-3.md) | Hierarchy hints and interpolation residual | Wave 3 | 1.8-3.8 | additive | none |
 | [S18](items-wave-3.md) | Animation gameplay set (sockets, tween and easing, animation events) | Wave 3 | 4.7-8.3 | additive | S4, S6 |
 | [S27](items-wave-3.md) | Feedback and juice (effect lifecycle, variation, emitter control) | Wave 3 | 2.7-6 | additive | E0, S4, S5, S8, S11, S18, X2, X6 |
-| [X6](items-wave-3.md) | Emitter shapes, bursts, play control | Wave 3 | 1.7-3.7 | additive | E0, S4, S8, F13 |
+| [X6](cards/X6.md) | Emitter shapes, bursts, play control | Wave 3 | 1.7-3.7 | additive | E0, S4, S8, F13 |
 | [S21](items-wave-3.md) | Post-stack, HDR, bloom, anti-aliasing, IBL | Wave 3 | 6.8-13.7 | additive | E0, F3, F8, F13, S28 |
 | [S19](items-wave-4.md) | Scene switching with persistent state | Wave 4 | 2-4.5 | additive | S4, HU17 |
 | [X4](items-wave-4.md) | Async and additive scene loading | Wave 4 | 3-6.5 | additive | S19, S31 |

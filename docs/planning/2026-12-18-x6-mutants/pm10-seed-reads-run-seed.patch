@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..54d08d1 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -35,7 +35,7 @@ uint64_t ParticleSystem::DrawKey(const ParticleEmitterComponent& emitter, uint64
+     // scene under another run seed, or the same emitter on another entity, throws the same particles. The counter slot is 0 because
+     // `Hash` wants one; nothing else is drawn from this key (the draws hang from it by their own counters).
+     if (emitter.seed != 0u) {
+-        return RandomService::Hash(RandomService::Mix64(uint64_t{emitter.seed} ^ RandomService::NameKey("particles.seed")), 0u);
++        return RandomService::Hash(RandomService::Mix64(rootSeed ^ uint64_t{emitter.seed} ^ RandomService::NameKey("particles.seed")), 0u);
+     }
+     return RandomService::Hash(RandomService::Mix64(rootSeed ^ RandomService::NameKey("particles")), emitterSalt);
+ }

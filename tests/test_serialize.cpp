@@ -18,6 +18,7 @@
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -286,6 +287,10 @@ static void testPrefabRoundTrip() {
 
     std::remove(kPrefab.c_str());
 }
+// The two bursts of the fully loaded emitter (a braced list has commas a macro argument cannot hold).
+static const EmitterBurst kLoadedBurstA{0.5f, 20u, 3u, 0.25f};
+static const EmitterBurst kLoadedBurstB{2.0f, 5u, 1u, 0.1f};
+
 
 
 // Builds one entity carrying every component the engine serialises.
@@ -540,9 +545,31 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.maxParticles = 512u;
     emitter.emitRate = 33.0f;
     emitter.particleSize = 0.5f;
+    // X6: every authored key off its default, so the scene, the prefab and the undo step have each to carry all of them.
+    emitter.seed = 424242u;
+    emitter.shape = EmitterShape::Cone;
+    emitter.shapeSize = glm::vec3(1.5f, 2.5f, 3.5f);
+    emitter.shapeShell = true;
+    emitter.coneAngle = 33.0f;
+    emitter.direction = EmitterDirection::Spread;
+    emitter.directionAxis = glm::vec3(1.0f, 0.0f, 0.0f);
+    emitter.speedMin = 0.5f;
+    emitter.speedMax = 4.5f;
+    emitter.duration = 3.5f;
+    emitter.loop = false;
+    emitter.prewarm = true;
+    emitter.playOnAwake = false;
+    emitter.bursts = {kLoadedBurstA, kLoadedBurstB};
 
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
+
+    // Interpolated (card S17, step 4): the opt-in and its one authored number. The runtime fields are set too, to show they are not carried.
+    auto& interpolated = registry.emplace<InterpolatedTransformComponent>(entity);
+    interpolated.teleportDistance = 7.5f;
+    interpolated.captured = true;
+    interpolated.snapPending = true;
+    interpolated.previousPosition = glm::vec3(9.0f, 9.0f, 9.0f);
 
     return entity;
 }
@@ -851,6 +878,14 @@ static void testPrefabRoundTripsEveryField() {
 
         CHECK_MSG(registry.all_of<InactiveComponent>(clone), "an instance of a prefab saved from a switched-off entity starts switched off");
 
+        const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(clone);
+        CHECK_MSG(interpolated != nullptr, "an interpolated entity's prefab instance is interpolated");
+        if (interpolated) {
+            CHECK_MSG(interpolated->teleportDistance == 7.5f, "with its teleport distance");
+            CHECK_MSG(!interpolated->captured && !interpolated->snapPending && interpolated->previousPosition == glm::vec3(0.0f),
+                      "and none of the runtime pose, which the first tick makes");
+        }
+
         const auto* material = registry.try_get<MaterialComponent>(clone);
         CHECK(material != nullptr);
         if (material) {
@@ -1149,6 +1184,17 @@ static void testPrefabRoundTripsEveryField() {
         const auto* emitter = registry.try_get<ParticleEmitterComponent>(clone);
         CHECK_MSG(emitter != nullptr, "prefab lost its ParticleEmitterComponent");
         if (emitter) CHECK(emitter->maxParticles == 512u);
+        if (emitter) {
+            CHECK_MSG(emitter->seed == 424242u && emitter->shape == EmitterShape::Cone && emitter->shapeSize == glm::vec3(1.5f, 2.5f, 3.5f) &&
+                          emitter->shapeShell && emitter->coneAngle == 33.0f && emitter->direction == EmitterDirection::Spread &&
+                          emitter->directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter->speedMin == 0.5f && emitter->speedMax == 4.5f,
+                      "prefab lost an emitter's seed, shape or direction");
+            CHECK_MSG(emitter->duration == 3.5f && !emitter->loop && emitter->prewarm && !emitter->playOnAwake && emitter->bursts.size() == 2 &&
+                          emitter->bursts[0] == kLoadedBurstA && emitter->bursts[1] == kLoadedBurstB,
+                      "prefab lost an emitter's duration, loop, prewarm, play-on-awake or bursts");
+            CHECK_MSG(emitter->playState == EmitterPlayState::Idle && emitter->pendingBurst == 0 && emitter->systemTime == 0.0f,
+                      "an emitter's play state is not in a prefab");
+        }
     }
 
     std::remove(kPrefab.c_str());
@@ -1884,6 +1930,105 @@ static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
     const auto& cleared = loaded.ctx().get<PhysicsSettings>();
     CHECK_MSG(!cleared.stableContactOrder && !cleared.sortedContactExits,
               "a scene that does not ask for the switches does not inherit them");
+}
+
+static void testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved() {
+    // Card S17, step 4: the opt-in is the component's presence ("Interpolated": {}), its one authored number is written only when it is not
+    // zero, and none of the runtime pose is ever written (a saved slide between two ticks that no longer exist would be wrong).
+    entt::registry registry;
+    const auto plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    const std::string without = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(without.find("Interpolated") == std::string::npos, "an entity that is not interpolated writes no key: the scene is the bytes it was");
+
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& interpolated = registry.emplace<InterpolatedTransformComponent>(entity);
+    interpolated.captured = true;
+    interpolated.currentPosition = glm::vec3(5.0f);
+    interpolated.snapPending = true;
+    std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"Interpolated\": {}") != std::string::npos, "the opt-in with no distance is an empty object");
+    CHECK_MSG(text.find("TeleportDistance") == std::string::npos, "and a zero distance is not written");
+    CHECK_MSG(text.find("captured") == std::string::npos && text.find("Captured") == std::string::npos && text.find("Previous") == std::string::npos &&
+                  text.find("SnapPending") == std::string::npos,
+              "and no runtime field is");
+
+    interpolated.teleportDistance = 3.25f;
+    text = SceneSerializer::SerializeToString(registry);
+    CHECK(text.find("\"TeleportDistance\": 3.25") != std::string::npos);
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int found = 0;
+    for (const auto e : loaded.view<InterpolatedTransformComponent>()) {
+        const auto& read = loaded.get<InterpolatedTransformComponent>(e);
+        ++found;
+        CHECK_MSG(read.teleportDistance == 3.25f && !read.captured && !read.snapPending && !read.automatic && read.currentPosition == glm::vec3(0.0f),
+                  "it loads as a fresh component with its distance: the first tick seeds it");
+    }
+    CHECK_MSG(found == 1, "and only the entity that asked");
+
+    // What the engine makes for itself is not the scene's: the switch is what is saved.
+    registry.get<InterpolatedTransformComponent>(entity).automatic = true;
+    CHECK_MSG(SceneSerializer::SerializeToString(registry).find("Interpolated") == std::string::npos, "an automatic component is not written");
+    registry.get<InterpolatedTransformComponent>(entity).automatic = false;
+
+    // A hand-edited file: a negative, a text, and a value that is not an object are all an opt-in with no distance, not an error and not a limit.
+    for (const char* hostile : {"{\"TeleportDistance\": -4}", "{\"TeleportDistance\": \"far\"}", "true", "{\"TeleportDistance\": 1e999}"}) {
+        entt::registry odd;
+        std::string edited = text;
+        const size_t at = edited.find("\"Interpolated\": {");
+        const size_t end = edited.find('}', at);
+        CHECK_MSG(at != std::string::npos && end != std::string::npos, "the hostile cases start from a scene that has the key");
+        if (at == std::string::npos || end == std::string::npos) continue;
+        edited.replace(at, end - at + 1, std::string("\"Interpolated\": ") + hostile);
+        CHECK_MSG(SceneSerializer::DeserializeFromString(odd, edited).ok, std::string("a scene with Interpolated = ") + hostile + " loads");
+        for (const auto e : odd.view<InterpolatedTransformComponent>()) {
+            CHECK_MSG(odd.get<InterpolatedTransformComponent>(e).teleportDistance == 0.0f, std::string("and reads as no limit: ") + hostile);
+        }
+    }
+
+    // Read applies onto an entity that may already have the component (a prefab applied to a reused instance): the scene's component is a FRESH one, so
+    // a pose the instance was holding, a pending snap and the engine's `automatic` mark are not carried into it. (Found by the mutation pass: a read
+    // into the existing component passed every case that started from an empty entity.)
+    entt::registry reused;
+    const auto instance = reused.create();
+    reused.emplace<TransformComponent>(instance);
+    auto& held = reused.emplace<InterpolatedTransformComponent>(instance);
+    held.captured = true;
+    held.automatic = true;
+    held.snapPending = true;
+    held.teleportDistance = 9.0f;
+    held.currentPosition = glm::vec3(7.0f);
+    Json::Value node;
+    std::string error;
+    CHECK(Json::Parse(R"({"Interpolated": {"TeleportDistance": 2}})", node, error));
+    ComponentCodec::Read(reused, instance, node);
+    const auto& fresh = reused.get<InterpolatedTransformComponent>(instance);
+    CHECK_MSG(fresh.teleportDistance == 2.0f && !fresh.captured && !fresh.automatic && !fresh.snapPending && fresh.currentPosition == glm::vec3(0.0f),
+              "a read over an existing component leaves a fresh one with the scene's distance");
+}
+
+static void testTheDynamicBodySwitchIsWrittenOnlyWhenOn() {
+    // Card S17, step 4: PhysicsSettings::interpolateDynamicBodies, as the other opt-in switches: written only when on, absent is off, never inherited.
+    entt::registry plain;
+    plain.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const std::string off = SceneSerializer::SerializeToString(plain);
+    CHECK_MSG(off.find("InterpolateDynamicBodies") == std::string::npos, "with it off the scene text carries no key");
+
+    entt::registry on;
+    PhysicsSettings settings;
+    settings.interpolateDynamicBodies = true;
+    on.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const std::string text = SceneSerializer::SerializeToString(on);
+    CHECK_MSG(text.find("\"InterpolateDynamicBodies\": true") != std::string::npos, "with it on the key is written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    CHECK(loaded.ctx().get<PhysicsSettings>().interpolateDynamicBodies);
+    CHECK(SceneSerializer::DeserializeFromString(loaded, off).ok);
+    CHECK_MSG(!loaded.ctx().get<PhysicsSettings>().interpolateDynamicBodies, "a scene that does not ask does not inherit it");
 }
 
 // ---------------------------------------------------------------------------
@@ -4587,7 +4732,304 @@ static void testACameraRigSurvivesASaveAndALoadAndASceneWithNoneWritesNoKey() {
     CHECK_EQ(hostile.view<ParallaxComponent>().size(), size_t(1));
 }
 
-void runTests() {
+
+// ---- X6: the emitter's new keys ------------------------------------------------------------------------------------------------------------
+
+// The block `ComponentCodec::Write` writes for an entity's emitter: from its opening line to its closing one.
+static std::string emitterBlockOf(entt::registry& registry, entt::entity entity) {
+    std::ostringstream out;
+    ComponentCodec::Write(registry, entity, out, "    ", nullptr);
+    const std::string text = out.str();
+    const size_t begin = text.find("    \"ParticleEmitter\": {");
+    const size_t end = text.find("    },\n", begin);
+    return begin == std::string::npos || end == std::string::npos ? std::string() : text.substr(begin, end + 7 - begin);
+}
+
+static void testAnEmitterThatUsesNoX6KeyIsSavedAsItAlwaysWas() {
+    // The literals are what the writer of the Wave 2 tip (58e2008) wrote for these two emitters, made by a scratch program linked against
+    // that tree's library (/home/user/w3-evidence/X6/base-emitter-bytes.txt), not by this code.
+    entt::registry registry;
+    const auto plain = registry.create();
+    registry.emplace<ParticleEmitterComponent>(plain);
+    CHECK_MSG(emitterBlockOf(registry, plain) ==
+                  "    \"ParticleEmitter\": {\n"
+                  "      \"MaxParticles\": 100,\n"
+                  "      \"EmitRate\": 10,\n"
+                  "      \"ParticleLifetime\": 2,\n"
+                  "      \"StartColor\": [1, 0.6, 0.1, 1],\n"
+                  "      \"EndColor\": [1, 0, 0, 0],\n"
+                  "      \"VelocityRange\": [0.5, 2, 0.5],\n"
+                  "      \"ParticleSize\": 0.08\n"
+                  "    },\n",
+              "a default emitter writes the bytes it wrote before X6");
+
+    const auto authored = registry.create();
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(authored);
+    emitter.maxParticles = 321; emitter.emitRate = 33.5f; emitter.particleLifetime = 1.25f;
+    emitter.startColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f); emitter.endColor = glm::vec4(0.0f, 0.125f, 0.5f, 0.25f);
+    emitter.velocityRange = glm::vec3(1.5f, 2.5f, 3.5f); emitter.particleSize = 0.2f;
+    CHECK_MSG(emitterBlockOf(registry, authored) ==
+                  "    \"ParticleEmitter\": {\n"
+                  "      \"MaxParticles\": 321,\n"
+                  "      \"EmitRate\": 33.5,\n"
+                  "      \"ParticleLifetime\": 1.25,\n"
+                  "      \"StartColor\": [0.25, 0.5, 0.75, 1],\n"
+                  "      \"EndColor\": [0, 0.125, 0.5, 0.25],\n"
+                  "      \"VelocityRange\": [1.5, 2.5, 3.5],\n"
+                  "      \"ParticleSize\": 0.2\n"
+                  "    },\n",
+              "an emitter authored with the old fields only writes the bytes it wrote before X6");
+
+    // Runtime state is not a key: a playing, bursting emitter with a live pool writes the same bytes.
+    emitter.playState = EmitterPlayState::Playing;
+    emitter.systemTime = 1.5f;
+    emitter.pendingBurst = 7;
+    emitter.spawnCount = 99;
+    emitter.particles.resize(10);
+    CHECK_MSG(emitterBlockOf(registry, authored).find("Play") == std::string::npos &&
+                  emitterBlockOf(registry, authored).find("SystemTime") == std::string::npos &&
+                  emitterBlockOf(registry, authored).find("Pending") == std::string::npos,
+              "play state is runtime: it is not written");
+    CHECK_MSG(emitterBlockOf(registry, authored).find("\"ParticleSize\": 0.2\n    },\n") != std::string::npos,
+              "and the block still ends where it did");
+}
+
+static void testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers() {
+    struct Case {
+        const char* key;
+        void (*set)(ParticleEmitterComponent&);
+    };
+    const Case cases[] = {
+        {"\"Seed\": 5", [](ParticleEmitterComponent& e) { e.seed = 5u; }},
+        {"\"Shape\": \"sphere\"", [](ParticleEmitterComponent& e) { e.shape = EmitterShape::Sphere; }},
+        {"\"ShapeSize\": [1, 2, 3]", [](ParticleEmitterComponent& e) { e.shapeSize = glm::vec3(1.0f, 2.0f, 3.0f); }},
+        {"\"ShapeShell\": true", [](ParticleEmitterComponent& e) { e.shapeShell = true; }},
+        {"\"ConeAngle\": 40", [](ParticleEmitterComponent& e) { e.coneAngle = 40.0f; }},
+        {"\"Direction\": \"outward\"", [](ParticleEmitterComponent& e) { e.direction = EmitterDirection::Outward; }},
+        {"\"DirectionAxis\": [0, 0, 1]", [](ParticleEmitterComponent& e) { e.directionAxis = glm::vec3(0.0f, 0.0f, 1.0f); }},
+        {"\"SpeedMin\": 0.25", [](ParticleEmitterComponent& e) { e.speedMin = 0.25f; }},
+        {"\"SpeedMax\": 9", [](ParticleEmitterComponent& e) { e.speedMax = 9.0f; }},
+        {"\"Duration\": 2.5", [](ParticleEmitterComponent& e) { e.duration = 2.5f; }},
+        {"\"Loop\": false", [](ParticleEmitterComponent& e) { e.loop = false; }},
+        {"\"Prewarm\": true", [](ParticleEmitterComponent& e) { e.prewarm = true; }},
+        {"\"PlayOnAwake\": false", [](ParticleEmitterComponent& e) { e.playOnAwake = false; }},
+        {"\"Bursts\": [{\"Time\": 1, \"Count\": 10, \"Cycles\": 2, \"Interval\": 0.5}]",
+         [](ParticleEmitterComponent& e) { e.bursts.push_back(EmitterBurst{1.0f, 10u, 2u, 0.5f}); }},
+    };
+    const char* const allKeys[] = {"\"Seed\"", "\"Shape\"", "\"ShapeSize\"", "\"ShapeShell\"", "\"ConeAngle\"", "\"Direction\"", "\"DirectionAxis\"",
+                                   "\"SpeedMin\"", "\"SpeedMax\"", "\"Duration\"", "\"Loop\"", "\"Prewarm\"", "\"PlayOnAwake\"", "\"Bursts\""};
+    for (const Case& c : cases) {
+        entt::registry registry;
+        const auto entity = registry.create();
+        c.set(registry.emplace<ParticleEmitterComponent>(entity));
+        const std::string block = emitterBlockOf(registry, entity);
+        CHECK_MSG(block.find(c.key) != std::string::npos, std::string("written when it differs: ") + c.key);
+        int keysSeen = 0;
+        for (const char* key : allKeys) keysSeen += block.find(key) != std::string::npos ? 1 : 0;
+        CHECK_MSG(keysSeen == 1, std::string("and no other new key beside it: ") + c.key);
+        CHECK_MSG(block.find(",\n    },") == std::string::npos && block.find("\n\n") == std::string::npos &&
+                      block.rfind("\n    },\n") == block.size() - 8,
+                  std::string("with no stray comma or blank line: ") + c.key);
+
+        // And it reads back into that one field, the rest at their defaults.
+        entt::registry loaded;
+        const auto into = loaded.create();
+        Json::Value node;
+        std::string error;
+        CHECK_MSG(Json::Parse("{" + block.substr(0, block.size() - 2) + "}", node, error), "the block parses: " + error);
+        ComponentCodec::Read(loaded, into, node);
+        entt::registry expected;
+        const auto other = expected.create();
+        c.set(expected.emplace<ParticleEmitterComponent>(other));
+        const auto& a = loaded.get<ParticleEmitterComponent>(into);
+        const auto& b = expected.get<ParticleEmitterComponent>(other);
+        CHECK_MSG(a.seed == b.seed && a.shape == b.shape && a.shapeSize == b.shapeSize && a.shapeShell == b.shapeShell &&
+                      a.coneAngle == b.coneAngle && a.direction == b.direction && a.directionAxis == b.directionAxis && a.speedMin == b.speedMin &&
+                      a.speedMax == b.speedMax && a.duration == b.duration && a.loop == b.loop && a.prewarm == b.prewarm &&
+                      a.playOnAwake == b.playOnAwake && a.bursts == b.bursts,
+                  std::string("reads back: ") + c.key);
+    }
+}
+
+static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
+    entt::registry source;
+    const auto entity = makeFullyLoadedEntity(source);
+    const std::string text = SceneSerializer::SerializeToString(source);
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    (void)entity;
+    int seen = 0;
+    for (const auto e : loaded.view<ParticleEmitterComponent>()) {
+        const auto& emitter = loaded.get<ParticleEmitterComponent>(e);
+        ++seen;
+        CHECK_MSG(emitter.seed == 424242u && emitter.shape == EmitterShape::Cone && emitter.shapeSize == glm::vec3(1.5f, 2.5f, 3.5f) &&
+                      emitter.shapeShell && emitter.coneAngle == 33.0f && emitter.direction == EmitterDirection::Spread &&
+                      emitter.directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter.speedMin == 0.5f && emitter.speedMax == 4.5f &&
+                      emitter.duration == 3.5f && !emitter.loop && emitter.prewarm && !emitter.playOnAwake && emitter.bursts.size() == 2 &&
+                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB,
+                  "every key of a fully set emitter comes back");
+        CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.systemTime == 0.0f && emitter.pendingBurst == 0 && emitter.spawnCount == 0,
+                  "and the runtime state is a fresh one");
+    }
+    CHECK_EQ(seen, 1);
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "saved again it is the same text");
+}
+
+static void testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan() {
+    // A scene written before X6 holds no new key: every field is its default.
+    const std::string older = R"({"Version": 2, "Entities": [{"Tag": "Old", "ParticleEmitter": {"MaxParticles": 50, "EmitRate": 5}}]})";
+    // A scene from a build that knows more: shapes and directions this one lacks, a burst that is not an object, and more bursts than it keeps.
+    std::string many = R"({"Version": 2, "Entities": [{"Tag": "New", "ParticleEmitter": {"Shape": "torus", "Direction": "swirl", "Bursts": [3, {"Count": 4}, {"Time": 2.0, "Cycles": 0})";
+    for (int i = 0; i < 300; ++i) many += R"(, {"Time": 1.0})";
+    many += "]}}]}";
+    const std::vector<const std::string*> texts{&older, &many};
+    for (const std::string* text : texts) {
+        entt::registry registry;
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, *text);
+        CHECK_MSG(result.ok, result.message);
+        for (const auto e : registry.view<ParticleEmitterComponent>()) {
+            const auto& emitter = registry.get<ParticleEmitterComponent>(e);
+            const ParticleEmitterComponent defaults;
+            CHECK_MSG(emitter.seed == 0 && emitter.shape == EmitterShape::Point && emitter.direction == EmitterDirection::Legacy &&
+                          emitter.shapeSize == defaults.shapeSize && emitter.coneAngle == defaults.coneAngle && emitter.speedMin == defaults.speedMin &&
+                          emitter.speedMax == defaults.speedMax && emitter.duration == 0.0f && emitter.loop && !emitter.prewarm && emitter.playOnAwake,
+                      "a missing key, or a word this build does not know, is the default");
+            if (text == &older) CHECK_MSG(emitter.maxParticles == 50 && emitter.bursts.empty(), "an older emitter keeps what it had and has no bursts");
+            if (text == &many) {
+                CHECK_MSG(emitter.bursts.size() == 255, "the first 256 entries of a list are read (one of them was not an object), and no more");
+                const EmitterBurst expectedFirst{0.0f, 4u, 1u, 0.1f};
+                CHECK_MSG(emitter.bursts.size() >= 2 && emitter.bursts[0] == expectedFirst && emitter.bursts[1].time == 2.0f &&
+                              emitter.bursts[1].cycles == 0u,
+                          "a burst that is not an object is skipped, a burst with missing keys has the defaults, and a cycle count is kept as written");
+            }
+        }
+    }
+}
+
+// A burst's Count and Cycles are counts, and a scene can write any number: a negative one was read through the bit-pattern conversion the layer masks use, so
+// `"Count": -5` was four billion and filled the pool, where the script block refuses a count of zero or less. A count never wraps either way: below zero it is
+// none, past what a uint32 holds it is the most (the pool is what limits it), and a fraction is cut as it always was.
+static void testABurstsCountAndCyclesNeverWrapAroundTheWrongWay() {
+    struct Row {
+        const char* count;
+        const char* cycles;
+        uint32_t wantCount;
+        uint32_t wantCycles;
+    };
+    const Row rows[] = {
+        {"-5", "1", 0u, 1u},                       // refused, as the script block's burst of 0 or less is
+        {"-1", "-1", 0u, 0u},                      // a negative number of cycles is none (a run reads zero cycles as one)
+        {"1e10", "1e10", 4294967295u, 4294967295u},// past a uint32: the most, not 1410065408
+        {"4294967296", "4294967296", 4294967295u, 4294967295u},   // exactly 2^32 was 0
+        {"4294967295", "4294967295", 4294967295u, 4294967295u},
+        {"7.9", "2.9", 7u, 2u},                    // a fraction is cut toward zero as before
+        {"0", "0", 0u, 0u},
+        {"12", "3", 12u, 3u},
+    };
+    for (const Row& row : rows) {
+        const std::string text = std::string(R"({"Version": 2, "Entities": [{"Tag": "B", "ParticleEmitter": {"Bursts": [{"Time": 1, "Count": )") + row.count +
+                                 ", \"Cycles\": " + row.cycles + "}]}}]}";
+        entt::registry registry;
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+        CHECK_MSG(result.ok, result.message);
+        int seen = 0;
+        for (const auto e : registry.view<ParticleEmitterComponent>()) {
+            ++seen;
+            const auto& emitter = registry.get<ParticleEmitterComponent>(e);
+            CHECK_MSG(emitter.bursts.size() == 1u, std::string("the burst of Count ") + row.count + " is kept");
+            if (emitter.bursts.size() != 1u) continue;
+            CHECK_MSG(emitter.bursts[0].count == row.wantCount,
+                      std::string("Count ") + row.count + " reads as " + std::to_string(row.wantCount) + ", got " + std::to_string(emitter.bursts[0].count));
+            CHECK_MSG(emitter.bursts[0].cycles == row.wantCycles,
+                      std::string("Cycles ") + row.cycles + " reads as " + std::to_string(row.wantCycles) + ", got " + std::to_string(emitter.bursts[0].cycles));
+        }
+        CHECK_EQ(seen, 1);
+    }
+
+    // The same through a frame: a negative count asks for nothing, and does not fill a pool of 500 slots.
+    entt::registry registry;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(
+        registry, R"({"Version": 2, "Entities": [{"Tag": "B", "Transform": {"Position": [0, 0, 0]}, "ParticleEmitter": {"MaxParticles": 500, "EmitRate": 0, "Bursts": [{"Time": 0, "Count": -5}]}}]})");
+    CHECK_MSG(result.ok, result.message);
+    ParticleSystem::Update(registry, 1.0f / 60.0f);
+    size_t live = 0;
+    for (const auto e : registry.view<ParticleEmitterComponent>()) {
+        for (const Particle& particle : registry.get<ParticleEmitterComponent>(e).particles) live += particle.active ? 1u : 0u;
+    }
+    CHECK_MSG(live == 0u, "a burst of Count -5 throws no particle (it threw " + std::to_string(live) + ")");
+}
+
+static void testEveryShapeAndEveryDirectionIsTheWordTheFileCarries() {
+    // The statement sweep over the codec found the words of Box, Circle, Rectangle and Edge deleted without a suite noticing: the full case uses one
+    // shape and one direction. Every pair is written, read back, and its word is the file's (an older build reads these words).
+    const char* shapeWords[] = {"point", "sphere", "hemisphere", "cone", "box", "circle", "rectangle", "edge"};
+    const char* directionWords[] = {"legacy", "outward", "axis", "spread"};
+    int pairs = 0;
+    int wrongWord = 0;
+    int wrongRoundTrip = 0;
+    for (int shape = 0; shape <= static_cast<int>(EmitterShape::Edge); ++shape) {
+        for (int direction = 0; direction <= static_cast<int>(EmitterDirection::Spread); ++direction) {
+            entt::registry registry;
+            const auto entity = registry.create();
+            registry.emplace<TagComponent>(entity).tag = "Emitter";
+            auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+            emitter.shape = static_cast<EmitterShape>(shape);
+            emitter.direction = static_cast<EmitterDirection>(direction);
+            const std::string block = emitterBlockOf(registry, entity);
+            const std::string shapeKey = std::string("\"Shape\": \"") + shapeWords[shape] + "\"";
+            const std::string directionKey = std::string("\"Direction\": \"") + directionWords[direction] + "\"";
+            // The default of each is not written; every other value is, as its word.
+            const bool shapeOk = shape == 0 ? block.find("\"Shape\"") == std::string::npos : block.find(shapeKey) != std::string::npos;
+            const bool directionOk = direction == 0 ? block.find("\"Direction\"") == std::string::npos : block.find(directionKey) != std::string::npos;
+            if (!shapeOk || !directionOk) ++wrongWord;
+            entt::registry loaded;
+            const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeToString(registry));
+            bool same = result.ok;
+            int seen = 0;
+            for (const auto e : loaded.view<ParticleEmitterComponent>()) {
+                ++seen;
+                const auto& back = loaded.get<ParticleEmitterComponent>(e);
+                same = same && back.shape == emitter.shape && back.direction == emitter.direction;
+            }
+            if (!same || seen != 1) ++wrongRoundTrip;
+            ++pairs;
+        }
+    }
+    CHECK_MSG(pairs == 8 * 4, "every shape against every direction was written");
+    CHECK_MSG(wrongWord == 0, "and none was written as another word (or the default was written at all)");
+    CHECK_MSG(wrongRoundTrip == 0, "and every pair came back the same");
+}
+
+static void testTheFieldsAnEmitterHadBeforeX6RoundTripToo() {
+    // Found by the same sweep: nothing loaded an emitter's end colour or its velocity range back (the writer's bytes were held, the reader's values were not).
+    entt::registry source;
+    const auto entity = source.create();
+    source.emplace<TagComponent>(entity).tag = "Old fields";
+    auto& emitter = source.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 321;
+    emitter.emitRate = 33.5f;
+    emitter.particleLifetime = 1.25f;
+    emitter.startColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+    emitter.endColor = glm::vec4(0.0f, 0.125f, 0.5f, 0.25f);
+    emitter.velocityRange = glm::vec3(1.5f, 2.5f, 3.5f);
+    emitter.particleSize = 0.2f;
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeToString(source));
+    CHECK_MSG(result.ok, result.message);
+    int seen = 0;
+    for (const auto e : loaded.view<ParticleEmitterComponent>()) {
+        ++seen;
+        const auto& back = loaded.get<ParticleEmitterComponent>(e);
+        CHECK_MSG(back.maxParticles == 321u && back.emitRate == 33.5f && back.particleLifetime == 1.25f && back.particleSize == 0.2f, "the pool, the rate, the lifetime and the size come back");
+        CHECK_MSG(back.startColor == emitter.startColor, "the start colour comes back");
+        CHECK_MSG(back.endColor == emitter.endColor, "the end colour comes back");
+        CHECK_MSG(back.velocityRange == emitter.velocityRange, "the velocity range comes back");
+    }
+    CHECK_EQ(seen, 1);
+}
+
+static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
     testTheOptInBodyKeysAndTheControllerBlockRoundTrip();
@@ -4603,6 +5045,8 @@ void runTests() {
     testLayerNamesRoundTripAndDefaultsWriteNothing();
     testASceneIsWrittenTheSameWhateverTheProgramsLocaleIs();
     testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn();
+    testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved();
+    testTheDynamicBodySwitchIsWrittenOnlyWhenOn();
     testASnapshotKeepsEveryFloatAndAFileKeepsItsSixDigits();
     testSavedScenesCarryVersion3AndPrefabsAndMaterialsStayAt2();
     testARegistryWithNoIdsSerialisesAsItAlwaysDidExceptTheVersion();
@@ -4677,7 +5121,15 @@ void runTests() {
     testAHandEditedNineSliceLoadsWithDefaults();
     // S16.
     testACameraRigSurvivesASaveAndALoadAndASceneWithNoneWritesNoKey();
+    // X6.
+    testAnEmitterThatUsesNoX6KeyIsSavedAsItAlwaysWas();
+    testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers();
+    testAnEmittersFullSetOfKeysRoundTripsThroughAScene();
+    testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan();
+    testABurstsCountAndCyclesNeverWrapAroundTheWrongWay();
+    testEveryShapeAndEveryDirectionIsTheWordTheFileCarries();
+    testTheFieldsAnEmitterHadBeforeX6RoundTripToo();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1217)
+TEST_MAIN("test_serialize", 1320)

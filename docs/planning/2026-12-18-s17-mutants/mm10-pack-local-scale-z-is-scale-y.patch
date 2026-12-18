@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 1b1e44e..f1147aa 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -59,7 +59,7 @@ void decomposeToLocal(const glm::mat4& m, TransformComponent& out) {
+ void packLocal(const TransformComponent& transform, float (&out)[9]) {
+     out[0] = transform.position.x; out[1] = transform.position.y; out[2] = transform.position.z;
+     out[3] = transform.rotation.x; out[4] = transform.rotation.y; out[5] = transform.rotation.z;
+-    out[6] = transform.scale.x;    out[7] = transform.scale.y;    out[8] = transform.scale.z;
++    out[6] = transform.scale.x;    out[7] = transform.scale.y;    out[8] = transform.scale.y;
+ }
+ 
+ } // namespace

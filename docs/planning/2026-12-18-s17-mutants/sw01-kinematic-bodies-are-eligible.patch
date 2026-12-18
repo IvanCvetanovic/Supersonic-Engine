@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..45e45a6 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -89,7 +89,7 @@ void applyPose(CameraComponent& camera, const InterpolatedCameraComponent::Pose&
+ // off, or the body stopped being eligible) is first given the authoritative value back over the drawn one.
+ bool eligibleForTheSwitch(const entt::registry& registry, entt::entity entity, const std::unordered_set<entt::entity>& parents) {
+     const auto* body = registry.try_get<RigidBodyComponent>(entity);
+-    return body && !body->isKinematic && registry.all_of<TransformComponent>(entity) && !registry.all_of<HierarchyComponent>(entity) &&
++    return body && registry.all_of<TransformComponent>(entity) && !registry.all_of<HierarchyComponent>(entity) &&
+            parents.find(entity) == parents.end();
+ }
+ 

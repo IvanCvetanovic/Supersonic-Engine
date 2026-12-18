@@ -1,0 +1,12 @@
+diff --git a/src/core/PlayMode.cpp b/src/core/PlayMode.cpp
+index 4f45018..28861e5 100644
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -50,7 +50,6 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
+     // And with every emitter as a scene load makes it (X6): the editor previews an emitter in Edit mode, and a preview's pool, spawn counter and play
+     // state live in the component, which the snapshot does not hold and Play restores nothing of. Only entering Play does it; a resume returned above.
+     for (const entt::entity entity : registry.view<ParticleEmitterComponent>()) {
+-        ParticleSystem::ResetRuntime(registry.get<ParticleEmitterComponent>(entity));
+     }
+ 
+     // And ends with the display settings it began with. A script's setNavigation and setUiScale write the registry's context, which the snapshot does not hold, so without

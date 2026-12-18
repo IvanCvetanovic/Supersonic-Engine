@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..b3a448c 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -23,7 +23,7 @@ glm::mat3 OrientationOf(const glm::mat4& world) {
+     for (int column = 0; column < 3; ++column) {
+         const glm::vec3 axis(world[column]);
+         const float lengthSquared = axis.x * axis.x + axis.y * axis.y + axis.z * axis.z;
+-        if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-24f) orientation[column] = axis / std::sqrt(lengthSquared);
++        orientation[column] = axis / std::sqrt(lengthSquared);
+     }
+     return orientation;
+ }

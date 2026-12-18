@@ -1,0 +1,216 @@
+[
+ {
+  "id": "pw01-prewarm-span-uncapped",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    const float span = std::min(lifetime, kMaxPrewarmSeconds);",
+  "new": "    const float span = lifetime;",
+  "what": "a lifetime past ten minutes is played whole: steps of 1e27 seconds throw every particle to infinity",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles"
+  ]
+ },
+ {
+  "id": "pw02-prewarm-work-uncapped",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    if (static_cast<uint64_t>(steps) > affordable) steps = static_cast<int>(affordable);\n",
+  "new": "    (void)affordable;\n",
+  "what": "a pool of a million slots is played in 600 steps (three seconds of a frozen editor)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles"
+  ]
+ },
+ {
+  "id": "pw03-prewarm-pool-size-ignored",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    const uint64_t slots = std::max<uint64_t>(1u, capacity);",
+  "new": "    const uint64_t slots = std::max<uint64_t>(1u, capacity * 0u);",
+  "what": "the work budget is divided by one slot, whatever the pool",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles"
+  ]
+ },
+ {
+  "id": "pw04-prewarm-no-minimum-step",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    const uint64_t affordable = std::max<uint64_t>(1u, kMaxPrewarmWork / slots);",
+  "new": "    const uint64_t affordable = kMaxPrewarmWork / slots;",
+  "what": "a pool past the budget is played in no steps at all (found alive until the case for a pool of 2^26 slots was written)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles"
+  ]
+ },
+ {
+  "id": "pw05-prewarm-budget-doubled",
+  "file": "src/core/ParticleSystem.hpp",
+  "old": "kMaxPrewarmWork = uint64_t{1} << 25;",
+  "new": "kMaxPrewarmWork = uint64_t{1} << 26;",
+  "what": "the work budget is twice what the card says (a million slots is 64 steps, not 32)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles"
+  ]
+ },
+ {
+  "id": "pv01-preview-ignores-activation",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    if (!Activation::IsActive(registry, entity)) return;\n",
+  "new": "",
+  "what": "a switched-off emitter is previewed (the pool fills where nothing is drawn)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "pv02-preview-checks-self-only",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "    if (!Activation::IsActive(registry, entity)) return;",
+  "new": "    if (!Activation::IsActiveSelf(registry, entity)) return;",
+  "what": "an emitter under a switched-off parent is previewed (only its own tag is asked)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles",
+   "test_emitterui",
+   "test_activation"
+  ]
+ },
+ {
+  "id": "cn01-count-wraps",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "burst.count = asCount(",
+  "new": "burst.count = asU32(",
+  "what": "a burst's Count of -5 is four billion particles again",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cn02-cycles-wraps",
+  "file": "src/core/ComponentCodec.cpp",
+  "old": "burst.cycles = asCount(",
+  "new": "burst.cycles = asU32(",
+  "what": "a burst's Cycles of -1 is four billion again",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cn03-count-saturates-late",
+  "file": "src/core/JsonInts.hpp",
+  "old": "    if (value >= 4294967295.0) return std::numeric_limits<uint32_t>::max();",
+  "new": "    if (value >= 4294967297.0) return std::numeric_limits<uint32_t>::max();",
+  "what": "exactly 2^32 reaches the out-of-range conversion (0 on x86) instead of saturating",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cn04-count-never-saturates",
+  "file": "src/core/JsonInts.hpp",
+  "old": "    if (value >= 4294967295.0) return std::numeric_limits<uint32_t>::max();\n",
+  "new": "",
+  "what": "a count past a uint32 is the out-of-range conversion again (1e10 is 1410065408 on x86)",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_undo"
+  ]
+ },
+ {
+  "id": "cn05-count-negative-reaches-cast",
+  "file": "src/core/JsonInts.hpp",
+  "old": "    if (!(value > 0.0)) return 0u;   // false for NaN as well\n",
+  "new": "",
+  "what": "a negative count is converted (to four billion or more) instead of none",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_undo"
+  ]
+ },
+ {
+  "id": "sp01-sample-count-unclamped",
+  "file": "plugins/sample_scripts/SampleScripts.cpp",
+  "old": "static_cast<int>(std::fmin(std::fmax(count, 0.0f), 100000.0f))",
+  "new": "static_cast<int>(count)",
+  "what": "the sample's count is converted to an int unchecked (undefined past an int; INT_MIN on x86 refuses a huge burst)",
+  "first": [
+   "GameScripts",
+   "test_scripts"
+  ],
+  "rest": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "id": "sp02-sample-count-nan",
+  "file": "plugins/sample_scripts/SampleScripts.cpp",
+  "old": "std::fmin(std::fmax(count, 0.0f), 100000.0f)",
+  "new": "std::fmin(count, 100000.0f)",
+  "what": "a NaN count becomes the ceiling (fmin returns the number), a burst of 100000 where none was asked",
+  "first": [
+   "GameScripts",
+   "test_scripts"
+  ],
+  "rest": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "id": "dr01-dropped-spawn-counted",
+  "file": "src/core/ParticleSystem.cpp",
+  "old": "        if (particle.active) continue;\n\n        if (!context.ready) {",
+  "new": "        if (particle.active) { ++emitter.spawnCount; --count; continue; }\n\n        if (!context.ready) {",
+  "what": "a spawn that finds the pool full is counted as made (the fountain's sequence runs ahead of its particles)",
+  "first": [
+   "test_emitters"
+  ],
+  "rest": [
+   "test_particles"
+  ]
+ },
+ {
+  "id": "cn06-count-boundary-equivalent",
+  "file": "src/core/JsonInts.hpp",
+  "old": "    if (value >= 4294967295.0) return std::numeric_limits<uint32_t>::max();",
+  "new": "    if (value >= 4294967296.0) return std::numeric_limits<uint32_t>::max();",
+  "what": "EQUIVALENT: the saturation boundary moved from 2^32 - 1 to 2^32; between them the conversion gives the same number (4294967295), so no input tells the two apart",
+  "first": [
+   "test_serialize"
+  ],
+  "rest": [
+   "test_undo"
+  ]
+ }
+]

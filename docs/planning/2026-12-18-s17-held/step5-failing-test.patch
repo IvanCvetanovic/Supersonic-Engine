@@ -1,0 +1,52 @@
+diff --git a/tests/test_simdriver.cpp b/tests/test_simdriver.cpp
+index 34f633f..9280cca 100644
+--- a/tests/test_simdriver.cpp
++++ b/tests/test_simdriver.cpp
+@@ -6785,6 +6785,39 @@ void testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds() {
+     restHeadlessProcess();
+ }
+ 
++// S17 STEP 5 (held, see docs/planning/2026-12-18-s17-held/): the final checkpoint of an interpolated world is a hash of the DRAWN pose, which depends on the last
++// frame's alpha, so a recording made at a varied frame rate does not reproduce when it is replayed at a fixed one. The periodic checkpoints do (they are taken after
++// BeginTick has put the authoritative pose back); the final one is taken after the last frame's Apply.
++void testTheFinalCheckpointOfAnInterpolatedWorldDoesNotDependOnTheLastFramesAlpha() {
++    restHeadlessProcess();
++    const fs::path file = scratchDirectory() / "s17_final_checkpoint_varied.replay";
++    std::error_code ec;
++    fs::remove(file, ec);
++    const HeadlessAttach interpolate = [](SimulationHost& host) { host.PushLayer(std::make_unique<Trace::InterpolateExtra>("*")); };
++
++    // Recorded at a frame rate that varies from frame to frame (about 22 to 144 frames a second), so that the last frame ends part way through a tick.
++    {
++        LaunchOptions options = headlessOptions(kMainScene, 1);
++        options.recordPath = file.string();
++        const GameManifest manifest = editorManifest();
++        SimulationHost host(options, &manifest);
++        interpolate(host);
++        static const float kFrames[] = {1.0f / 60.0f, 1.0f / 45.0f, 1.0f / 90.0f, 1.0f / 30.0f, 1.0f / 144.0f, 1.0f / 22.0f, 1.0f / 75.0f, 1.0f / 50.0f};
++        for (int frame = 0; frame < 150; ++frame) host.RunFrame(kFrames[frame % 8]);
++        std::ostringstream verdict;
++        CHECK(host.Finish(verdict));
++        host.Detach();
++    }
++    restHeadlessProcess();
++
++    // Replayed at a fixed 1/60: the same ticks, so the same periodic checkpoints, and a final checkpoint that must be the same.
++    const HeadlessOutcome replay = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, interpolate);
++    CHECK_MSG(replay.code == 0 && headlessField(replay.out, "result") == "ok",
++              "the final checkpoint of a recording made at a varied frame rate reproduces under --fixed-step\n    stdout: " + replay.out + "\n    stderr: " + replay.err +
++                  "\n    recorded: " + checkpointsOfFile(file));
++    restHeadlessProcess();
++}
++
+ void testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun() {
+     restHeadlessProcess();
+     const fs::path file = recordHeadless(kMainScene, 180, "headless_prefix");
+@@ -8081,6 +8114,7 @@ static void runTests() {
+     testHeadlessReproducesMainSceneCheckpoints();
+     testHeadlessCatchesACorruptedCheckpoint();
+     testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds();
++    testTheFinalCheckpointOfAnInterpolatedWorldDoesNotDependOnTheLastFramesAlpha();
+     testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun();
+     testHeadlessRefusesWhatItCannotRun();
+     testHeadlessInputIsAwayAndTheWindowIsUnfocused();

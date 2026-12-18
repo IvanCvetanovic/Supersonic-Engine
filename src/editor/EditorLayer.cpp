@@ -945,6 +945,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     m_inspectorPanel.SetViewIs2D(viewportCamera(registry).isOrthographic());
     m_inspectorPanel.OnImGuiRender(registry, selectedEntity);
 
+    // The selected emitter's preview (X6): after the inspector, so a Play pressed this frame is stepped this frame, and by the selection as it
+    // is NOW (the inspector may have deleted or deselected). Edit mode only; entering Play ends it (PlayMode::Play also resets every emitter).
+    m_emitterPreview.Drive(registry, m_hierarchyPanel.GetSelectedEntity(), !m_playMode || m_playMode->IsEditing(), ImGui::GetIO().DeltaTime);
+
     if (const auto browserStatus = m_contentBrowserPanel.OnImGuiRender(); !browserStatus.empty()) {
         SetStatus(browserStatus, true);
     }

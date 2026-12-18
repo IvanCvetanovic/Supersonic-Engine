@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index ec1207d..abbe976 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1794,7 +1794,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+                     SUPERSONIC_LOG_WARN("ComponentCodec") << "An emitter lists " << list.size() << " bursts; keeping the first "
+                                                           << kMaxBurstsPerEmitter << "." << std::endl;
+                 }
+-                for (size_t i = 0; i < list.size() && i < kMaxBurstsPerEmitter; ++i) {
++                for (size_t i = 0; i < list.size() && i <= kMaxBurstsPerEmitter; ++i) {
+                     if (!list[i].IsObject()) continue;
+                     EmitterBurst burst;
+                     burst.time = list[i]["Time"].AsFloat(burst.time);

@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..e004d8e 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -202,7 +202,7 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
+         interp.current = poseOf(registry.get<CameraComponent>(entity));
+         bool cut = !interp.captured || interp.snapPending;
+         if (!cut && interp.teleportDistance > 0.0f) {
+-            cut = glm::distance(interp.current.position, interp.previous.position) > interp.teleportDistance;
++            cut = false;
+         }
+         if (cut) {
+             interp.previous = interp.current;

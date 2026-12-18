@@ -44,6 +44,7 @@ public:
         SupersonicScriptAudio audio;   // 14.9
         SupersonicScriptWidgets widgets;   // 14.11
         SupersonicScriptAnimationEx animationEx;   // 14.12
+        SupersonicScriptEmitter emitter;   // 14.13
         SupersonicScriptCamera camera;   // 14.14
     };
 

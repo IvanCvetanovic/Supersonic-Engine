@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..770529d 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -102,7 +102,7 @@ void syncAutomaticComponents(entt::registry& registry) {
+     for (auto entity : registry.view<InterpolatedTransformComponent>()) {
+         if (registry.get<InterpolatedTransformComponent>(entity).automatic) { anyAutomatic = true; break; }
+     }
+-    if (!wanted && !anyAutomatic) return;
++    if (!wanted && !(anyAutomatic && false)) return;
+ 
+     std::unordered_set<entt::entity> parents;
+     for (auto entity : registry.view<HierarchyComponent>()) parents.insert(registry.get<HierarchyComponent>(entity).parent);

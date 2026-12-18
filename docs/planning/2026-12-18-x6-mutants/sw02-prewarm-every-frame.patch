@@ -1,0 +1,12 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 63937a4..e47d2fa 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -460,7 +460,6 @@ bool Emit(EmitterContext& context, ParticleEmitterComponent& emitter, float delt
+     uint64_t toSpawn = 0;
+     if (emitter.playState == EmitterPlayState::Playing) {
+         if (emitter.prewarmPending) {
+-            emitter.prewarmPending = false;
+             Prewarm(context, emitter);
+         }
+         toSpawn += StepPlaying(emitter, deltaTime);
