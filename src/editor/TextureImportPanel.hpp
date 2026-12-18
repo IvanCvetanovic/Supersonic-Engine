@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -27,6 +28,10 @@ public:
 
     // Shows the panel for `assetPath`, loading what its `.meta` holds. False, with `error`, for a path that is not a texture file; a texture
     // with no `.meta` yet (it was never imported) opens too, as "not imported", and Apply is refused until the importer has made one.
+    //
+    // EDITS ARE KEPT PER TEXTURE until they are applied or reverted: opening another texture sets the current one's unapplied edits aside, and opening it
+    // again (a click on its tile, the same tile that is already open, or the window closed and opened) takes them back, as the working copy, beside what
+    // the file holds NOW. Before this a click on another tile dropped the edits without a word.
     bool Open(const std::string& assetPath, std::string& error);
     void Close() { m_open = false; }
     bool IsOpen() const { return m_open; }
@@ -60,6 +65,10 @@ private:
     AssetDatabase::TextureSettings m_saved;
     AssetDatabase::TextureSettings m_edited;
     ReloadHook m_reload;
+
+    // The unapplied edits of the textures that are NOT the one open, by path. An entry is made when another texture is opened over a dirty working copy and is taken
+    // (and dropped) when its texture is opened again; edits that equal the file by then are not kept.
+    std::map<std::string, AssetDatabase::TextureSettings> m_pending;
 };
 
 } // namespace Supersonic

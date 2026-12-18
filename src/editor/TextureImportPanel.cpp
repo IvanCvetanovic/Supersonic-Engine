@@ -18,11 +18,21 @@ bool TextureImportPanel::Open(const std::string& assetPath, std::string& error) 
         return false;
     }
 
+    // What the texture that was open leaves behind: its unapplied edits, set aside under its path (the same path included: it comes straight back below).
+    if (!m_path.empty() && Dirty()) m_pending[m_path] = m_edited;
+
     AssetDatabase::TextureSettings read;
     m_imported = AssetDatabase::ReadTextureSettings(path, read);
     // Not imported: the defaults, which are what an upload of it asks for.
     m_saved = m_imported ? read : AssetDatabase::TextureSettings{};
     m_edited = m_saved;
+
+    // The edits this texture was left with, if it was: the working copy again, beside what the file holds now. Taken out of the set either way, so an apply or a revert
+    // cannot leave a stale copy behind it.
+    if (const auto kept = m_pending.find(path); kept != m_pending.end()) {
+        m_edited = kept->second;
+        m_pending.erase(kept);
+    }
     m_path = path;
     m_open = true;
     return true;

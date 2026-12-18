@@ -997,6 +997,28 @@ static void testTheSetterWritesNothingWhenNothingChanged() {
     CHECK_MSG(readAll(meta) != handWritten, "and the file is the normalised one");
 }
 
+static void testTheSetterWritesInPlaceWhereNoTemporaryCanBeMade() {
+    // The card planned "a read-only directory leaves the old file and returns false". That is not what the write does, by design: AtomicFile, when it cannot make its sibling
+    // temporary, falls back to the in-place write the code did before it ("refusing to save where it used to work would be a regression"), so a directory that cannot be written
+    // beside a .meta that can still saves, and only a .meta that cannot be opened either is a refusal. As root (the cloud) and on Windows a read-only directory stops nothing, so the
+    // refusal itself cannot be built here; what can is the fallback: the temporary's name taken by a directory, so that it cannot be created.
+    const fs::path root = freshRoot();
+    const std::string guid = "1a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const std::string asset = write(root / "textures/inplace.png", "pixels");
+    const fs::path meta = root / "textures/inplace.png.meta";
+    writeMeta(meta, guid, "00000000000000c1", "");
+    std::error_code ec;
+    fs::create_directories(root / "textures/inplace.png.meta.tmp", ec);
+    CHECK_MSG(!ec, "the temporary's name could be taken by a directory here: " + ec.message());
+
+    AssetDatabase::TextureSettings settings;
+    settings.filter = AssetDatabase::TextureFilter::Nearest;
+    CHECK_MSG(AssetDatabase::SetTextureSettings(asset, settings), "with no temporary to make, the settings are still saved");
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset).filter == AssetDatabase::TextureFilter::Nearest, "in place, and the file holds them");
+    CHECK_MSG(readAll(meta).find(guidLine(guid)) != std::string::npos, "with the identity it had");
+    CHECK_MSG(fs::is_directory(root / "textures/inplace.png.meta.tmp", ec), "and what held the temporary's name is left as it was");
+}
+
 static void testTheSetterReplacesTheFileAndLeavesNoTemporary() {
     const fs::path root = freshRoot();
     const std::string asset = write(root / "textures/atomic.png", "pixels");
@@ -1236,6 +1258,63 @@ static void testTheImportPanelAppliesRevertsAndRefusesWithASentence() {
     CHECK_MSG(closed.Apply(failed).find("No texture is open") != std::string::npos && failed, "a panel with nothing open refuses");
 }
 
+static void testTheImportPanelKeepsUnappliedEditsWhenAnotherTextureIsClicked() {
+    // Clicking another texture in the Content Browser opened it with Open, which replaced the working copy: the first texture's unapplied edits were dropped without a word.
+    // Edits are now kept per texture until they are applied or reverted, so that a click elsewhere and a click back find them where they were.
+    const fs::path root = freshRoot();
+    const std::string guidA = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const std::string guidB = "0b1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const std::string a = write(root / "textures/a.png", "pixels");
+    const std::string b = write(root / "textures/b.png", "pixels");
+    writeMeta(root / "textures/a.png.meta", guidA, "00000000000000a1", "");
+    writeMeta(root / "textures/b.png.meta", guidB, "00000000000000b1", "");
+
+    TextureImportPanel panel;
+    std::string error;
+    bool failed = true;
+    CHECK(panel.Open(a, error));
+    panel.UsePixelArtPreset();
+    CHECK_MSG(panel.Dirty(), "an edit is waiting on a");
+
+    CHECK(panel.Open(b, error));
+    CHECK_MSG(panel.Path() == b && !panel.Dirty() && panel.Edited() == AssetDatabase::TextureSettings{}, "another texture opens as the file holds it, not with a's edits on it");
+    panel.Edited().wrap = AssetDatabase::TextureWrap::Clamp;
+
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(panel.Dirty() && panel.Edited() == AssetDatabase::PixelArtPreset(), "going back to a finds its edits, kept");
+    CHECK_MSG(panel.Saved() == AssetDatabase::TextureSettings{}, "beside what its file still holds");
+
+    CHECK(panel.Open(b, error));
+    CHECK_MSG(panel.Dirty() && panel.Edited().wrap == AssetDatabase::TextureWrap::Clamp, "and b's are kept the same way");
+    panel.Apply(failed);
+    CHECK_MSG(!failed && AssetDatabase::TextureSettingsForAsset(b).wrap == AssetDatabase::TextureWrap::Clamp, "applying b writes b");
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(a) == AssetDatabase::TextureSettings{}, "and not a, whose edits were only kept");
+
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(panel.Dirty() && panel.Edited() == AssetDatabase::PixelArtPreset(), "an apply of b leaves a's edits where they were");
+    panel.Revert();
+    CHECK(panel.Open(b, error));
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(!panel.Dirty(), "a reverted edit is not kept: it does not come back");
+    CHECK(panel.Open(b, error));
+    CHECK_MSG(!panel.Dirty() && panel.Saved().wrap == AssetDatabase::TextureWrap::Clamp, "and an applied one is not kept either: b is as its file says");
+
+    // A click on the texture that is already open is not a discard (the Revert button is), and neither is closing the window.
+    CHECK(panel.Open(a, error));
+    panel.UsePixelArtPreset();
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(panel.Dirty() && panel.Edited() == AssetDatabase::PixelArtPreset(), "a click on the open texture keeps the edits");
+    panel.Close();
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(panel.Dirty() && panel.Edited() == AssetDatabase::PixelArtPreset(), "and so does closing the window and opening it again");
+
+    // The file changed under the kept edits: the file's settings are what is Saved, the edits are still the person's, and edits that now equal the file are not edits.
+    CHECK(panel.Open(b, error));
+    CHECK(AssetDatabase::SetTextureSettings(a, AssetDatabase::PixelArtPreset()));
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(!panel.Dirty() && panel.Saved() == AssetDatabase::PixelArtPreset(), "edits that the file has since caught up with are not waiting to be applied");
+}
+
 namespace {
 struct HeadlessImGui {
     HeadlessImGui() {
@@ -1347,6 +1426,7 @@ void runTests() {
     testTheSetterRoundTripsEverySetting();
     testTheDefaultsAreWrittenAsNoKeysAtAll();
     testTheSetterWritesNothingWhenNothingChanged();
+    testTheSetterWritesInPlaceWhereNoTemporaryCanBeMade();
     testTheSetterReplacesTheFileAndLeavesNoTemporary();
     testTheSetterRefusesWhatItCannotRewriteSafely();
     testTheSetterDropsAKeyThisBuildCannotReadAsImportDoes();
@@ -1356,10 +1436,11 @@ void runTests() {
     testTheReaderSaysWhetherThereIsAnIdentityToEdit();
     testTheImportPanelOpensWhatItCanEdit();
     testTheImportPanelAppliesRevertsAndRefusesWithASentence();
+    testTheImportPanelKeepsUnappliedEditsWhenAnotherTextureIsClicked();
     testTheImportPanelDrawsAndSaysNothingUntilSomethingHappens();
 }
 
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 300)
+TEST_MAIN("test_assetdatabase", 332)
