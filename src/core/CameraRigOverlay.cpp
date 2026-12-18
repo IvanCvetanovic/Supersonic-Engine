@@ -14,9 +14,14 @@ float extentOrZero(float halfExtent) { return std::isfinite(halfExtent) && halfE
 
 } // namespace
 
-Rect DeadZoneRect(const glm::vec2& camera, const glm::vec2& halfExtent) {
+glm::vec2 DeadZoneCentre(const glm::vec2& cameraPosition, const glm::vec2& lookAhead) {
+    return glm::vec2(cameraPosition.x - (std::isfinite(lookAhead.x) ? lookAhead.x : 0.0f),
+                     cameraPosition.y - (std::isfinite(lookAhead.y) ? lookAhead.y : 0.0f));
+}
+
+Rect DeadZoneRect(const glm::vec2& centre, const glm::vec2& halfExtent) {
     const glm::vec2 half(extentOrZero(halfExtent.x), extentOrZero(halfExtent.y));
-    return Rect{camera - half, camera + half};
+    return Rect{centre - half, centre + half};
 }
 
 bool BoundsRect(const glm::vec2& a, const glm::vec2& b, Rect& out) {

@@ -476,6 +476,38 @@ static void testTheDeadZoneIsABoxAboutTheCamera() {
     CHECK(inf.max == glm::vec2(0.0f, 2.0f));
 }
 
+// The box is about the camera LESS its look-ahead (the review of S16). By hand: a camera at (0.5, 1) that looks (2, -3) ahead keeps its dead zone about (-1.5, 4); a look-ahead
+// that is not a number is none on that axis. And against the system itself: a target standing still, faced +x, under a look-ahead of 3 and a dead zone of 2, ends with the camera
+// 3 - 2 = 1 ahead of it, and the box the overlay draws has the target on its right edge.
+static void testTheDeadZoneCentreIsTheCameraLessItsLookAhead() {
+    CHECK(CameraRigOverlay::DeadZoneCentre(glm::vec2(0.5f, 1.0f), glm::vec2(2.0f, -3.0f)) == glm::vec2(-1.5f, 4.0f));
+    CHECK(CameraRigOverlay::DeadZoneCentre(glm::vec2(0.5f, 1.0f), glm::vec2(0.0f)) == glm::vec2(0.5f, 1.0f));
+    CHECK(CameraRigOverlay::DeadZoneCentre(glm::vec2(0.5f, 1.0f), glm::vec2(kNaN, kInf)) == glm::vec2(0.5f, 1.0f));
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity target = registry.create();
+    registry.emplace<TransformComponent>(target);   // at the origin, scale 1: facing +x
+    EntityIds::Assign(registry, target);
+    const entt::entity camera = registry.create();
+    auto& view = registry.emplace<CameraComponent>(camera);
+    view.projection = CameraComponent::Projection::Orthographic;
+    view.orthoHeight = 10.0f;
+    auto& rig = registry.emplace<CameraFollowComponent>(camera);
+    rig.target.id = EntityIds::Of(registry, target);
+    rig.model = Model::Instant;
+    rig.deadZone = glm::vec2(2.0f, 2.0f);
+    rig.lookAheadSource = LookAheadSource::Facing;
+    rig.lookAheadDistance = 3.0f;
+    rig.lookAheadHalfLife = 0.1f;
+    for (int tick = 0; tick < 150; ++tick) CameraFollowSystem::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(std::fabs(view.position.x - 1.0f) < 1e-3f && std::fabs(rig.lookAheadValue.x - 3.0f) < 1e-3f, "the premise: the camera settles 1 ahead of the target, looking 3 ahead");
+    const CameraRigOverlay::Rect box = CameraRigOverlay::DeadZoneRect(CameraRigOverlay::DeadZoneCentre(glm::vec2(view.position.x, view.position.y), rig.lookAheadValue), rig.deadZone);
+    CHECK_MSG(std::fabs(box.max.x - 0.0f) < 1e-3f && std::fabs(box.min.x + 4.0f) < 1e-3f, "the box is -4 to 0: the target stands on its right edge");
+    const CameraRigOverlay::Rect aboutThePosition = CameraRigOverlay::DeadZoneRect(glm::vec2(view.position.x, view.position.y), rig.deadZone);
+    CHECK_MSG(aboutThePosition.max.x > 2.5f, "(control) a box about the position itself would reach 3, past the target by the look-ahead less the box");
+}
+
 static void testTheBoundsAreNormalisedAndARefusedOneLeavesTheRectAlone() {
     CameraRigOverlay::Rect rect{glm::vec2(7.0f), glm::vec2(8.0f)};
     CHECK(CameraRigOverlay::BoundsRect(glm::vec2(10.0f, 5.0f), glm::vec2(-2.0f, 7.0f), rect));
@@ -563,6 +595,7 @@ struct DrawnLines {
     size_t vertices{0};
     bool allInside{true};
     bool allFinite{true};
+    std::vector<ImVec2> points;   // every vertex, in the order they were drawn
 };
 
 // One frame in which `draw` runs inside a window that covers the viewport, and what it put in the window's draw list.
@@ -583,6 +616,7 @@ DrawnLines frame(F&& draw) {
     result.vertices = static_cast<size_t>(list->VtxBuffer.Size - verticesBefore);
     for (int i = verticesBefore; i < list->VtxBuffer.Size; ++i) {
         const ImVec2 p = list->VtxBuffer[i].pos;
+        result.points.push_back(p);
         if (!std::isfinite(p.x) || !std::isfinite(p.y)) result.allFinite = false;
         // Lines have a thickness and a half pixel of antialiasing fringe: a pixel of slack.
         if (p.x < kViewPos.x - 1.5f || p.y < kViewPos.y - 1.5f || p.x > kViewPos.x + kViewSize.x + 1.5f || p.y > kViewPos.y + kViewSize.y + 1.5f) {
@@ -645,6 +679,38 @@ static void testTheGizmoDrawsOnlyForASelectedRigCamera() {
     const DrawnLines odd = frame([&] { CameraRigGizmo::Draw(registry, camera, editor, kViewPos, kViewSize); });
     CHECK(odd.allFinite);
     CHECK(odd.allInside);
+}
+
+// The dead zone is drawn about the camera WITHOUT its look-ahead, where the system keeps it (the review of S16: the overlay took the box about the camera's position with the
+// look-ahead in it, so in Play with a look-ahead it sat that far off the box the system uses, and the target stood outside the rectangle meant to be its own rest edge).
+// A camera at 0.5 whose look-ahead is 2 keeps its box about -1.5; one standing at -1.5 with no look-ahead keeps the same, so the two draw the same picture.
+static void testTheDeadZoneIsDrawnWhereTheSystemKeepsIt() {
+    HeadlessImGui imgui;
+    const CameraComponent editor = editorCamera();
+    const auto drawn = [&](const glm::vec2& position, const glm::vec2& lookAhead) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity camera = registry.create();
+        auto& view = registry.emplace<CameraComponent>(camera);
+        view.projection = CameraComponent::Projection::Orthographic;
+        view.orthoHeight = kNaN;   // no view rectangle: the dead zone is all there is to draw
+        view.position = glm::vec3(position.x, position.y, 20.0f);
+        auto& rig = registry.emplace<CameraFollowComponent>(camera);
+        rig.deadZone = glm::vec2(1.5f, 0.75f);
+        rig.lookAheadValue = lookAhead;
+        return frame([&] { CameraRigGizmo::Draw(registry, camera, editor, kViewPos, kViewSize); });
+    };
+    const DrawnLines withLookAhead = drawn(glm::vec2(0.5f, 0.0f), glm::vec2(2.0f, 0.0f));
+    const DrawnLines without = drawn(glm::vec2(-1.5f, 0.0f), glm::vec2(0.0f));
+    CHECK_MSG(withLookAhead.vertices > 0 && withLookAhead.vertices == without.vertices, "the dead zone is drawn in both");
+    bool same = withLookAhead.points.size() == without.points.size();
+    for (size_t i = 0; same && i < withLookAhead.points.size(); ++i) same = withLookAhead.points[i].x == without.points[i].x && withLookAhead.points[i].y == without.points[i].y;
+    CHECK_MSG(same, "a camera at 0.5 with 2 of look-ahead keeps its dead zone about -1.5, so it is drawn where a camera standing at -1.5 draws it");
+    // The control: the same camera with no look-ahead keeps its box about 0.5 and so draws it somewhere else.
+    const DrawnLines about = drawn(glm::vec2(0.5f, 0.0f), glm::vec2(0.0f));
+    bool moved = about.points.size() != without.points.size();
+    for (size_t i = 0; !moved && i < about.points.size(); ++i) moved = about.points[i].x != without.points[i].x || about.points[i].y != without.points[i].y;
+    CHECK_MSG(moved, "(control) the box follows the camera's own position, so it is not the same picture from another one");
 }
 
 static void testTheInspectorsBodiesChangeNothingWhenNothingIsTouched() {
@@ -742,12 +808,14 @@ static void runTests() {
     testTheComponentCodecCarriesTheRigAndAPlainEntityIsUnchanged();
     testASceneKeepsTheTargetAndTheRigStartsFromNothing();
     testTheDeadZoneIsABoxAboutTheCamera();
+    testTheDeadZoneCentreIsTheCameraLessItsLookAhead();
     testTheBoundsAreNormalisedAndARefusedOneLeavesTheRectAlone();
     testTheViewRectIsWhatTheRigReadsAsTheViewsExtent();
     testContainsCountsTheEdgesAndNotAnythingPast();
     testTheGizmoDrawsOnlyForASelectedRigCamera();
+    testTheDeadZoneIsDrawnWhereTheSystemKeepsIt();
     testTheInspectorsBodiesChangeNothingWhenNothingIsTouched();
     testAddingARigGivesACameraOnlyWhereThereIsNone();
 }
 
-TEST_MAIN("test_camerarig", 233)
+TEST_MAIN("test_camerarig", 245)

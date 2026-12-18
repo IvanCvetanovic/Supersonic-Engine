@@ -73,8 +73,9 @@ void Draw(entt::registry& registry, entt::entity selected, const CameraComponent
         rect(list, viewProj, pos, size, bounds, colour(Brand::Warn), 1.5f * ui);
     }
 
-    // The dead zone about the camera.
-    rect(list, viewProj, pos, size, CameraRigOverlay::DeadZoneRect(centre, rig->deadZone), colour(Brand::Amber), 1.5f * ui);
+    // The dead zone where the system keeps it: about the camera WITHOUT its look-ahead (the target of a camera that has settled stands on this box's edge). About the
+    // camera's position itself it sat the look-ahead off in Play.
+    rect(list, viewProj, pos, size, CameraRigOverlay::DeadZoneRect(CameraRigOverlay::DeadZoneCentre(centre, rig->lookAheadValue), rig->deadZone), colour(Brand::Amber), 1.5f * ui);
 
     // The target, with the offset the camera aims at it by: a cross where the picture is headed, and a line to it from the camera.
     glm::vec3 targetPosition(0.0f);

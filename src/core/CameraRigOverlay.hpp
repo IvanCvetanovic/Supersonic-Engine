@@ -14,9 +14,15 @@ struct Rect {
     glm::vec2 max{0.0f};
 };
 
-// The dead zone about the camera's own position: it is a box of half extents `halfExtent` (a negative or non-finite one is zero)
-// whose centre is `camera`, never the look-ahead's goal.
-Rect DeadZoneRect(const glm::vec2& camera, const glm::vec2& halfExtent);
+// The centre of the box the system keeps the target inside: the camera's position LESS its look-ahead (a look-ahead that is not
+// finite is none on that axis). The system takes the dead zone about the camera without the look-ahead (CameraFollow.cpp), so that
+// the look-ahead shifts the picture and never pushes the target out of the box; an overlay drawn about the position itself sits
+// that far off the box the system uses (the review of S16).
+glm::vec2 DeadZoneCentre(const glm::vec2& cameraPosition, const glm::vec2& lookAhead);
+
+// The dead zone: a box of half extents `halfExtent` (a negative or non-finite one is zero) about `centre`, which is
+// DeadZoneCentre of the camera and never the look-ahead's goal.
+Rect DeadZoneRect(const glm::vec2& centre, const glm::vec2& halfExtent);
 
 // The bounds as the system reads them: `a` and `b` in either order, normalised so that min is below max. False (and `out`
 // untouched) when any of the four numbers is not finite.
