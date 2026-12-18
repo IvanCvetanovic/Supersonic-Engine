@@ -165,6 +165,26 @@ glm::mat4 TransformSystem::GetWorldMatrix(const entt::registry& registry, entt::
     return glm::mat4(1.0f);
 }
 
+glm::mat4 TransformSystem::CurrentWorldMatrix(const entt::registry& registry, entt::entity entity) {
+    const auto* local = registry.try_get<TransformComponent>(entity);
+    if (!local) return GetWorldMatrix(registry, entity);
+    if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();
+
+    constexpr size_t kMaxChain = 256;
+    std::vector<entt::entity> chain{entity};
+    for (entt::entity current = entity; chain.size() < kMaxChain;) {
+        const entt::entity parent = registry.get<HierarchyComponent>(current).parent;
+        if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;
+        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;
+        chain.push_back(parent);
+        if (!registry.all_of<HierarchyComponent>(parent)) break;
+        current = parent;
+    }
+    glm::mat4 world(1.0f);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) world = world * registry.get<TransformComponent>(*it).getModelMatrix();
+    return world;
+}
+
 bool TransformSystem::IsDescendantOf(const entt::registry& registry, entt::entity candidate, entt::entity entity) {
     if (candidate == entt::null || entity == entt::null) return false;
     if (candidate == entity) return true;

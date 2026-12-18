@@ -22,34 +22,13 @@ glm::vec3 unitAxis(const glm::vec3& column, const glm::vec3& fallback) {
     return column / length;
 }
 
-// Where an entity IS, composed from the LOCAL transforms of it and its ancestors, and not read from the resolved cache.
-//
-// AudioSystem::Update runs before the frame's transform passes (SupersonicApp.cpp: the Audio zone, then the layers, then
-// ResolveWorldTransforms), so the cache is the previous frame's: a pooled source that is placed and switched on in a frame
-// started with the volume of where it was parked, and one that was teleported was a frame behind a camera that is read live.
-// The old code read the entity's own local position, which the tick had already moved. An entity with no parent is that
-// local transform, exactly (its model matrix's last column IS its position, bit for bit); a parented one is the chain
-// composed the way TransformSystem::UpdateWorldTransforms composes it (the same malformed-cycle rule: stop at an ancestor
-// already in the chain), and the chain is capped, so a hierarchy no scene is built with costs a bounded climb per source.
-// An entity that has only a resolved matrix (a listener made of nothing else) has nothing but the cache to read.
+// Where an entity IS, composed from the LOCAL transforms of it and its ancestors, and not read from the resolved cache, which is the
+// previous frame's here: AudioSystem::Update runs before the frame's transform passes (SupersonicApp.cpp: the Audio zone, then the layers,
+// then ResolveWorldTransforms). A pooled source that is placed and switched on in a frame started with the volume of where it was
+// parked, and one that was teleported was a frame behind a camera that is read live. The function is TransformSystem::CurrentWorldMatrix
+// since X6, which the particle system needed too; it is the code that lived here, moved and not changed.
 glm::mat4 currentWorldMatrix(const entt::registry& registry, entt::entity entity) {
-    const auto* local = registry.try_get<TransformComponent>(entity);
-    if (!local) return TransformSystem::GetWorldMatrix(registry, entity);
-    if (!registry.all_of<HierarchyComponent>(entity)) return local->getModelMatrix();
-
-    constexpr size_t kMaxChain = 256;
-    std::vector<entt::entity> chain{entity};
-    for (entt::entity current = entity; chain.size() < kMaxChain;) {
-        const entt::entity parent = registry.get<HierarchyComponent>(current).parent;
-        if (parent == entt::null || !registry.valid(parent) || !registry.all_of<TransformComponent>(parent)) break;
-        if (std::find(chain.begin(), chain.end(), parent) != chain.end()) break;
-        chain.push_back(parent);
-        if (!registry.all_of<HierarchyComponent>(parent)) break;
-        current = parent;
-    }
-    glm::mat4 world(1.0f);
-    for (auto it = chain.rbegin(); it != chain.rend(); ++it) world = world * registry.get<TransformComponent>(*it).getModelMatrix();
-    return world;
+    return TransformSystem::CurrentWorldMatrix(registry, entity);
 }
 
 // How long a LOOPING source the voice cap refused (only possible at the 256-voice ceiling, where nothing can be silenced

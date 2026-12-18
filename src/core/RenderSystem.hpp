@@ -94,7 +94,33 @@ public:
         // "things disappear sometimes", and it should never have been the one
         // outcome nothing could see.
         uint32_t dropped{0};
+
+        // Of `dropped`, the particles. Particles take a record each from the same
+        // frame buffer as every drawable, and the particle loop used to stop at the
+        // first refusal and count nothing: an emitter that outgrew the buffer lost
+        // its newest-sorted particles and no counter, in any build, said so. They
+        // are folded into `dropped` as well, so the `Dropped draws` row and the
+        // speed gate that holds it at zero read them with no new row to record
+        // (`tools/speed/counts.json` is exact, and a row it lacks is an error);
+        // this field says how many of those were particles, as `transparentDrawn`
+        // says how many of the drawn were blended. Written by `Render`, which is
+        // the only place the refusal is known.
+        uint32_t particlesDropped{0};
     };
+
+    // How many of a frame's gathered particles the instance buffer has room for
+    // after `recordsUsed` records already written, and how many it must refuse.
+    // Pure, so the arithmetic that decides what a frame draws is a number a
+    // suite can set to three; the loop that records the particles takes `fit`
+    // and never asks `record` to refuse, and `refused` is what the frame
+    // reports. `recordsUsed` above `maxInstances` (a buffer already over) is
+    // no room, not a wrap.
+    struct ParticleRecordFit {
+        uint32_t fit{0};
+        uint32_t refused{0};
+    };
+    static ParticleRecordFit ParticlesThatFit(size_t gathered, size_t recordsUsed,
+                                              uint32_t maxInstances);
 
     // Draws every visible entity using its own MeshComponent geometry,
     // MaterialComponent parameters and its own albedo texture, rather than one

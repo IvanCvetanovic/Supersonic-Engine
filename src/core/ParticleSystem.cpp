@@ -4,6 +4,7 @@
 #include "core/Log.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimCounts.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -76,9 +77,15 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
         int toSpawn = static_cast<int>(emitter.emitAccumulator);
         emitter.emitAccumulator -= static_cast<float>(toSpawn);
 
-        // This emitter's identity for the draws: its stable id when it has one, its slot when it has none. Taken
-        // once and only when there is something to spawn.
+        // This emitter's identity for the draws: its stable id when it has one, its slot when it has none, and where it
+        // IS. Taken once and only when there is something to spawn.
+        //
+        // WHERE IT IS is a world position (X6): a parented emitter's TransformComponent is local to its parent, and
+        // used to be read as if it were world space. An emitter with no parent is its own local position, read directly
+        // (no matrix, no resolved cache: that is last frame's here, the transform pass runs after this one), which is
+        // what it always did, to the bit; a parented one is its chain composed as it stands now.
         uint64_t salt = 0;
+        glm::vec3 origin = transform.position;
         bool haveSalt = false;
 
         for (auto& particle : emitter.particles) {
@@ -87,9 +94,12 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
 
             if (!haveSalt) {
                 salt = RandomService::EntitySalt(registry, entity);
+                if (registry.all_of<HierarchyComponent>(entity)) {
+                    origin = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, entity)[3]);
+                }
                 haveSalt = true;
             }
-            particle.position = transform.position;
+            particle.position = origin;
             particle.velocity = InitialVelocity(emitter, rootSeed, salt, emitter.spawnCount++);
             particle.color = emitter.startColor;
             particle.lifetime = emitter.particleLifetime;

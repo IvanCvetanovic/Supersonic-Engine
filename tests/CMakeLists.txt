@@ -206,6 +206,8 @@ add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
 add_engine_test(test_particles)
+# Emitters (X6): the spawn origin in world space, shapes and directions, the per-emitter seed, bursts, play control, the Edit-mode preview.
+add_engine_test(test_emitters)
 # The engine's random numbers: SplitMix64 streams, the golden vectors tools/random_ref.py generates, the
 # service's seeds and its place in the state hash (the determinism suites carry the rest of the proof). Reads
 # assets/scenes/RandomWalk.scene, so it runs from the repository root (below).
