@@ -1497,6 +1497,11 @@ static void testAPrewarmIsBoundedInSpanAndInWork() {
     const ParticleSystem::PrewarmPlan huge = ParticleSystem::PlanPrewarm(2.0f, size_t{1} << 20);
     CHECK_MSG(huge.steps == 32 && bitsOf(huge.stepTime) == bitsOf(2.0f / 32.0f), "a million slots is 32 coarse steps, not 120 fine ones");
 
+    // A pool that alone is past the budget (a caller of the function: the system's own pool is held to 2^20 slots) still gets its one step, and a pool of no
+    // slots is a pool of one.
+    CHECK_MSG(ParticleSystem::PlanPrewarm(2.0f, size_t{1} << 26).steps == 1 && ParticleSystem::PlanPrewarm(2.0f, 0u).steps == 120,
+              "a pool past the budget is one step, an empty one is as a pool of one slot");
+
     // A lifetime that is not a length of time has nothing to play.
     for (const float lifetime : {std::nanf(""), std::numeric_limits<float>::infinity(), 0.0f, -3.0f}) {
         CHECK_MSG(ParticleSystem::PlanPrewarm(lifetime, 256u).steps == 0, "a lifetime of " + std::to_string(lifetime) + " plays nothing");
@@ -1598,4 +1603,4 @@ static void runTests() {
     testAPreviewOfASwitchedOffEmitterIsNothing();
 }
 
-TEST_MAIN("test_emitters", 473)
+TEST_MAIN("test_emitters", 474)
