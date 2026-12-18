@@ -1,4 +1,5 @@
 #include "core/SupersonicApp.hpp"
+#include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
 #include "core/EntityIds.hpp"
@@ -2114,10 +2115,26 @@ void SupersonicApp::Run() {
         // Whichever camera the viewport is showing - the same choice the
         // editor makes for picking and the gizmo, so all three agree.
         const CameraComponent* renderCamera = &m_editorLayer->GetEditorCamera().Get();
+        entt::entity renderCameraEntity = entt::null;
         if (!m_playMode.IsEditing()) {
             if (const auto camEntity = FindPrimaryCamera(m_registry); camEntity != entt::null) {
                 renderCamera = &m_registry.get<CameraComponent>(camEntity);
+                renderCameraEntity = camEntity;
             }
+        }
+
+        // THE 2D CAMERA RIG's picture (S16, core/CameraPresentation.hpp): the copy of the camera the renderer draws (fit, shake, snap), and
+        // the parallax shift on the world matrices of the layers that have one. Presentation only: the camera the simulation reads is not
+        // written, and the matrices are put back after DrawFrame below. A camera with no rig is drawn as it is (the copy is the camera), and
+        // the editor's own camera is never a game camera, so none of this runs in edit mode.
+        CameraComponent presentedCamera;
+        std::vector<CameraPresentation::SavedTranslation> parallaxSaved;
+        if (renderCameraEntity != entt::null) {
+            const VulkanOffscreen& target = m_editorLayer->GetOffscreen();
+            presentedCamera = CameraPresentation::Make(m_registry, renderCameraEntity, *renderCamera, target.GetWidth(), target.GetHeight());
+            const float parallaxStep = CameraPresentation::PixelStep(m_registry, renderCameraEntity, presentedCamera, target.GetHeight());
+            CameraPresentation::ApplyParallax(m_registry, glm::vec2(renderCamera->position.x, renderCamera->position.y), parallaxStep, parallaxSaved);
+            renderCamera = &presentedCamera;
         }
 
         // --screenshot-ui reads the swapchain image, which is only readable
@@ -2146,6 +2163,7 @@ void SupersonicApp::Run() {
                               m_editorLayer->GetOffscreen(),
                               ImGui::GetDrawData(),
                               *renderCamera);
+        CameraPresentation::RestoreParallax(m_registry, parallaxSaved);
         if (!loggedFirstFrame) {
             loggedFirstFrame = true;
             SUPERSONIC_LOG_INFO("SupersonicApp") << "First DrawFrame returned.";

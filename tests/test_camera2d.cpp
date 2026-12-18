@@ -9,6 +9,7 @@
 
 #include "core/Application.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraPresentation.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EngineLayer.hpp"
@@ -1075,6 +1076,220 @@ static void testAReplayRestoresTheViewportTheBoundsWereReadThrough() {
     fs::remove(file, ec);
 }
 
+// ---- The render copy ----------------------------------------------------------------------------------------------------
+
+namespace {
+
+bool sameCamera(const CameraComponent& a, const CameraComponent& b) {
+    return a.position == b.position && a.orthoHeight == b.orthoHeight && a.fov == b.fov && a.aspect == b.aspect && a.yaw == b.yaw &&
+           a.pitch == b.pitch && a.projection == b.projection && a.right == b.right && a.up == b.up && a.front == b.front;
+}
+
+void setClock(entt::registry& registry, uint64_t tick, float alpha) {
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.tick = tick;
+    clock.alpha = alpha;
+}
+
+} // namespace
+
+static void testACameraWithNoRigIsDrawnAsItIs() {
+    entt::registry registry;
+    const entt::entity bare = registry.create();
+    auto& camera = registry.emplace<CameraComponent>(bare);
+    camera.projection = CameraComponent::Projection::Orthographic;
+    camera.position = glm::vec3(1.2f, 3.4f, 20.0f);
+    setClock(registry, 10, 0.5f);
+    CHECK(sameCamera(CameraPresentation::Make(registry, bare, camera, 1920, 1080), camera));
+    CHECK(sameCamera(CameraPresentation::Make(registry, entt::null, camera, 1920, 1080), camera));
+    CHECK(sameCamera(CameraPresentation::PickingCamera(registry, bare, camera, 1920, 1080), camera));
+}
+
+static void testTheFitIsInTheCopyAndNeverInTheCamera() {
+    Rig rig;
+    rig.follow().fit = Fit::Integer;
+    rig.follow().designSize = glm::vec2(320.0f, 180.0f);
+    rig.follow().pixelsPerUnit = 16.0f;
+    rig.tick();
+    const CameraComponent source = rig.view();
+    const CameraComponent drawn = CameraPresentation::Make(rig.registry, rig.camera, source, 1280, 720);
+    CHECK_NEAR(drawn.orthoHeight, 11.25f);
+    CHECK_EQ(source.orthoHeight, 10.0f);
+    CHECK(rig.view().orthoHeight == source.orthoHeight);   // the copy is a copy
+    // Nothing without a target size, and nothing for a perspective camera.
+    CHECK(CameraPresentation::Make(rig.registry, rig.camera, source, 0, 0).orthoHeight == source.orthoHeight);
+    CameraComponent perspective = source;
+    perspective.projection = CameraComponent::Projection::Perspective;
+    CHECK(sameCamera(CameraPresentation::Make(rig.registry, rig.camera, perspective, 1280, 720), perspective));
+    // Contain.
+    rig.follow().fit = Fit::Contain;
+    CHECK_NEAR(CameraPresentation::Make(rig.registry, rig.camera, source, 800, 800).orthoHeight, 20.0f);
+}
+
+static void testTheShakeIsAlongTheCamerasOwnAxes() {
+    Rig rig;
+    rig.follow().shakeMaxOffset = 2.0f;
+    rig.follow().shakeFrequency = 9.0f;
+    rig.follow().shakeSeed = 41u;
+    rig.tick();
+    CameraFollowSystem::AddTrauma(rig.registry, rig.camera, 0.8f);
+    setClock(rig.registry, 10, 0.5f);
+    const CameraComponent source = rig.view();
+    const double t = (10.0 - 1.0 + 0.5) * static_cast<double>(1.0f / 60.0f);
+    const glm::vec2 offset = CameraFollow::ShakeOffset(41u, 0.8f - 0.0f, 2.0f, 9.0f, t);
+    const CameraComponent drawn = CameraPresentation::Make(rig.registry, rig.camera, source, 0, 0);
+    const glm::vec3 expected = source.position + source.right * offset.x + source.up * offset.y;
+    CHECK(offset.x != 0.0f || offset.y != 0.0f);
+    CHECK_MSG(near(drawn.position.x, expected.x, 1e-6f) && near(drawn.position.y, expected.y, 1e-6f) && near(drawn.position.z, expected.z, 1e-6f),
+              "the shake is along right and up");
+    CHECK(rig.view().position == source.position);    // and never in the camera
+    // Between ticks it moves with the frame's alpha, and with no trauma it is not there at all.
+    setClock(rig.registry, 10, 0.9f);
+    CHECK(CameraPresentation::Make(rig.registry, rig.camera, source, 0, 0).position != drawn.position);
+    rig.follow().trauma = 0.0f;
+    CHECK(CameraPresentation::Make(rig.registry, rig.camera, source, 0, 0).position == source.position);
+}
+
+static void testTheSnapIsTheLastWordAndLandsOnThePixelGrid() {
+    Rig rig;
+    rig.follow().pixelSnap = true;
+    rig.follow().fit = Fit::Integer;
+    rig.follow().designSize = glm::vec2(320.0f, 180.0f);
+    rig.follow().pixelsPerUnit = 16.0f;
+    rig.follow().shakeMaxOffset = 1.0f;
+    rig.tick();
+    CameraFollowSystem::AddTrauma(rig.registry, rig.camera, 1.0f);
+    setClock(rig.registry, 7, 0.25f);
+    CameraComponent source = rig.view();
+    source.position = glm::vec3(1.234f, 5.678f, 20.0f);
+    const CameraComponent drawn = CameraPresentation::Make(rig.registry, rig.camera, source, 1920, 1080);
+    // Fit gives 1080 / (6 * 16) = 11.25 high, so a target pixel is 11.25 / 1080 of a unit.
+    const float texel = 11.25f / 1080.0f;
+    const float cellsX = drawn.position.x / texel;
+    const float cellsY = drawn.position.y / texel;
+    CHECK_MSG(near(cellsX, std::round(cellsX), 1e-3f) && near(cellsY, std::round(cellsY), 1e-3f), "on the grid after the shake: " + std::to_string(cellsX) + ", " + std::to_string(cellsY));
+    CHECK_EQ(drawn.position.z, 20.0f);   // the depth is not on the view plane
+    // The shake is in it (the unshaken copy is somewhere else), so snap came AFTER shake.
+    rig.follow().trauma = 0.0f;
+    const CameraComponent steady = CameraPresentation::Make(rig.registry, rig.camera, source, 1920, 1080);
+    CHECK(steady.position.x != drawn.position.x || steady.position.y != drawn.position.y);
+    CHECK(near(steady.position.x, source.position.x, texel) && near(steady.position.y, source.position.y, texel));   // within one pixel of where it was
+    // No target size, no snap: the position is the source's.
+    CHECK(CameraPresentation::Make(rig.registry, rig.camera, source, 0, 0).position == source.position);
+    // A perspective camera has no pixel grid.
+    CameraComponent perspective = source;
+    perspective.projection = CameraComponent::Projection::Perspective;
+    CHECK(CameraPresentation::Make(rig.registry, rig.camera, perspective, 1920, 1080).position == perspective.position);
+}
+
+static void testPickingGoesThroughTheShakeOnlyWhenAsked() {
+    Rig rig;
+    rig.follow().fit = Fit::Integer;
+    rig.follow().shakeMaxOffset = 2.0f;
+    rig.tick();
+    CameraFollowSystem::AddTrauma(rig.registry, rig.camera, 1.0f);
+    setClock(rig.registry, 12, 0.3f);
+    const CameraComponent source = rig.view();
+    const CameraComponent drawn = CameraPresentation::Make(rig.registry, rig.camera, source, 1280, 720);
+    const CameraComponent steady = CameraPresentation::PickingCamera(rig.registry, rig.camera, source, 1280, 720);
+    CHECK(drawn.position != steady.position);                 // the picture is shaken, the ray's camera is not
+    CHECK(steady.position == source.position);                // (no snap here: it is the steady view's own position)
+    CHECK_NEAR(steady.orthoHeight, drawn.orthoHeight);        // but the fit is in both: a ray must go through the picture's own projection
+    CHECK(steady.orthoHeight != source.orthoHeight);
+    rig.follow().shakeAffectsPicking = true;
+    CHECK(sameCamera(CameraPresentation::PickingCamera(rig.registry, rig.camera, source, 1280, 720), drawn));
+}
+
+static void testParallaxShiftsALayerAndRestoresItBitForBit() {
+    entt::registry registry;
+    const auto layer = [&](const glm::vec3& at) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = at;
+        registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), at);
+        return entity;
+    };
+    const entt::entity root = layer(glm::vec3(10.0f, 1.0f, -5.0f));
+    const entt::entity child = layer(glm::vec3(11.0f, 2.0f, -5.0f));
+    registry.emplace<HierarchyComponent>(child).parent = root;
+    const entt::entity world = layer(glm::vec3(3.0f, 3.0f, 0.0f));   // not on a layer
+    auto& parallax = registry.emplace<ParallaxComponent>(root);
+    parallax.factor = glm::vec2(0.5f, 0.25f);
+    parallax.anchor = glm::vec2(2.0f, 0.0f);
+    const glm::mat4 rootBefore = registry.get<WorldTransformComponent>(root).matrix;
+    const glm::mat4 childBefore = registry.get<WorldTransformComponent>(child).matrix;
+    const glm::mat4 worldBefore = registry.get<WorldTransformComponent>(world).matrix;
+
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    CameraPresentation::ApplyParallax(registry, glm::vec2(8.0f, 4.0f), 0.0f, saved);
+    // (8 - 2) * 0.5 = 3 on x, (4 - 0) * 0.75 = 3 on y.
+    const glm::mat4& rootNow = registry.get<WorldTransformComponent>(root).matrix;
+    CHECK(rootNow[3].x == 13.0f && rootNow[3].y == 4.0f && rootNow[3].z == -5.0f && rootNow[3].w == 1.0f);
+    const glm::mat4& childNow = registry.get<WorldTransformComponent>(child).matrix;
+    CHECK(childNow[3].x == 14.0f && childNow[3].y == 5.0f);
+    CHECK(registry.get<WorldTransformComponent>(world).matrix == worldBefore);
+    CHECK_EQ(saved.size(), static_cast<size_t>(2));
+    // The rotation and scale columns are not touched.
+    CHECK(rootNow[0] == rootBefore[0] && rootNow[1] == rootBefore[1] && rootNow[2] == rootBefore[2]);
+
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK(registry.get<WorldTransformComponent>(root).matrix == rootBefore);
+    CHECK(registry.get<WorldTransformComponent>(child).matrix == childBefore);
+    CHECK(saved.empty());
+
+    // A camera on the anchor shifts nothing and saves nothing; so does a camera that is not a number.
+    CameraPresentation::ApplyParallax(registry, glm::vec2(2.0f, 0.0f), 0.0f, saved);
+    CHECK(saved.empty());
+    CameraPresentation::ApplyParallax(registry, glm::vec2(kNaN, 0.0f), 0.0f, saved);
+    CHECK(saved.empty());
+    CHECK(registry.get<WorldTransformComponent>(root).matrix == rootBefore);
+
+    // A snap step rounds the shift itself: 3.1 and 3.0 on a 0.25 grid are 3.0 and 3.0.
+    CameraPresentation::ApplyParallax(registry, glm::vec2(8.2f, 4.0f), 0.25f, saved);
+    CHECK_NEAR(registry.get<WorldTransformComponent>(root).matrix[3].x, 13.0f);
+    CHECK_NEAR(registry.get<WorldTransformComponent>(root).matrix[3].y, 4.0f);
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK(registry.get<WorldTransformComponent>(root).matrix == rootBefore);
+}
+
+static void testThePixelStepIsOneTargetPixel() {
+    Rig rig;
+    rig.tick();
+    const CameraComponent source = rig.view();
+    CHECK_EQ(CameraPresentation::PixelStep(rig.registry, rig.camera, source, 1080), 0.0f);   // the rig does not snap
+    rig.follow().pixelSnap = true;
+    CHECK_NEAR(CameraPresentation::PixelStep(rig.registry, rig.camera, source, 1000), 0.01f);   // 10 / 1000
+    CHECK_EQ(CameraPresentation::PixelStep(rig.registry, rig.camera, source, 0), 0.0f);
+    CameraComponent perspective = source;
+    perspective.projection = CameraComponent::Projection::Perspective;
+    CHECK_EQ(CameraPresentation::PixelStep(rig.registry, rig.camera, perspective, 1000), 0.0f);
+    CHECK_EQ(CameraPresentation::PixelStep(rig.registry, entt::null, source, 1000), 0.0f);
+    rig.registry.remove<CameraFollowComponent>(rig.camera);
+    CHECK_EQ(CameraPresentation::PixelStep(rig.registry, rig.camera, source, 1000), 0.0f);
+}
+
+static void testNestedLayersAddAndComeBackInTheRightOrder() {
+    entt::registry registry;
+    const entt::entity outer = registry.create();
+    registry.emplace<TransformComponent>(outer);
+    registry.emplace<WorldTransformComponent>(outer).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    registry.emplace<ParallaxComponent>(outer).factor = glm::vec2(0.5f);
+    const entt::entity inner = registry.create();
+    registry.emplace<TransformComponent>(inner);
+    registry.emplace<WorldTransformComponent>(inner).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f));
+    registry.emplace<HierarchyComponent>(inner).parent = outer;
+    registry.emplace<ParallaxComponent>(inner).factor = glm::vec2(0.5f);
+    const glm::mat4 outerBefore = registry.get<WorldTransformComponent>(outer).matrix;
+    const glm::mat4 innerBefore = registry.get<WorldTransformComponent>(inner).matrix;
+
+    std::vector<CameraPresentation::SavedTranslation> saved;
+    CameraPresentation::ApplyParallax(registry, glm::vec2(4.0f, 0.0f), 0.0f, saved);
+    CHECK_EQ(registry.get<WorldTransformComponent>(outer).matrix[3].x, 3.0f);   // 1 + 2
+    CHECK_EQ(registry.get<WorldTransformComponent>(inner).matrix[3].x, 6.0f);   // 2 + 2 (its own layer) + 2 (the outer one)
+    CameraPresentation::RestoreParallax(registry, saved);
+    CHECK(registry.get<WorldTransformComponent>(outer).matrix == outerBefore);
+    CHECK(registry.get<WorldTransformComponent>(inner).matrix == innerBefore);
+}
+
 static void runTests() {
     testInstantIsTheGoal();
     testLagHalvesTheRemainderEveryHalfLife();
@@ -1119,6 +1334,14 @@ static void runTests() {
     testTheRigIsTheSameAtEveryFrameRate();
     testBoundsFollowTheShapeOfTheWindow();
     testAReplayRestoresTheViewportTheBoundsWereReadThrough();
+    testACameraWithNoRigIsDrawnAsItIs();
+    testTheFitIsInTheCopyAndNeverInTheCamera();
+    testTheShakeIsAlongTheCamerasOwnAxes();
+    testTheSnapIsTheLastWordAndLandsOnThePixelGrid();
+    testPickingGoesThroughTheShakeOnlyWhenAsked();
+    testParallaxShiftsALayerAndRestoresItBitForBit();
+    testThePixelStepIsOneTargetPixel();
+    testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
 TEST_MAIN("test_camera2d", 300)

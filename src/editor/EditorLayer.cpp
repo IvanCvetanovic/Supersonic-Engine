@@ -1,4 +1,5 @@
 #include "editor/EditorLayer.hpp"
+#include "core/CameraPresentation.hpp"
 #include "core/EntityListCodec.hpp"
 #include "core/Activation.hpp"
 #include "core/DebugDraw.hpp"
@@ -238,6 +239,16 @@ const CameraComponent& EditorLayer::viewportCamera(entt::registry& registry) con
     return m_editorCamera.Get();
 }
 
+CameraComponent EditorLayer::pickingCamera(entt::registry& registry) {
+    if (m_playMode && !m_playMode->IsEditing()) {
+        if (const auto entity = FindPrimaryCamera(registry); entity != entt::null) {
+            return CameraPresentation::PickingCamera(registry, entity, registry.get<CameraComponent>(entity),
+                                                     m_offscreenPass->GetWidth(), m_offscreenPass->GetHeight());
+        }
+    }
+    return m_editorCamera.Get();
+}
+
 bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered,
                              const ImVec2& viewportPos, const ImVec2& viewportSize) {
     const InspectorPanel::TileBrush& brush = m_inspectorPanel.GetTileBrush();
@@ -253,7 +264,7 @@ bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bo
 
     const ImVec2 mousePos = ImGui::GetMousePos();
     const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
-    const CameraComponent& camera = viewportCamera(registry);
+    const CameraComponent camera = pickingCamera(registry);
     const Ray ray = Raycast::ScreenPointToRay(
         localMouse, glm::vec2(viewportSize.x, viewportSize.y), camera);
 
@@ -1153,7 +1164,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 
             {
-                const CameraComponent& camera = viewportCamera(registry);
+                const CameraComponent camera = pickingCamera(registry);
                 const Ray ray = Raycast::ScreenPointToRay(
                     localMouse, glm::vec2(viewportPanelSize.x, viewportPanelSize.y), camera);
                 // An invisible trigger volume is selectable exactly when it is visible: while Debug Draw > Colliders is on.

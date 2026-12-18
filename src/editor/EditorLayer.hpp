@@ -265,6 +265,10 @@ private:
     // renderer all go through this so they cannot disagree.
     const CameraComponent& viewportCamera(entt::registry& registry) const;
 
+    // The camera a pointer ray goes through (S16): viewportCamera as the picture is drawn, which for a scene camera with a 2D rig is its
+    // fit and snap, and its shake only when the rig's shakeAffectsPicking is set (CameraPresentation::PickingCamera). By value: it is a copy.
+    CameraComponent pickingCamera(entt::registry& registry);
+
     // Paints a cell of the selected tilemap under the pointer while the
     // inspector's brush is on and the left button is down. Returns true
     // whenever the brush OWNS the click - whether or not a cell was hit - so
