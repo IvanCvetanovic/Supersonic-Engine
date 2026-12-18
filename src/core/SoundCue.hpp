@@ -137,6 +137,7 @@ private:
 // The memory of every cue, and the clock Cooldown reads. One per registry, made when the first cue source starts a sound.
 struct SoundCueHistories {
     double now{0.0};   // presentation seconds: the sum of the frames' deltas the audio system has seen
+    uint64_t frames{0};   // presentation frames: how many updates the audio system has made since the histories began (the variation's counter)
     std::unordered_map<uint64_t, SoundCueHistory> byCue;
     static SoundCueHistories& For(entt::registry& registry);
     static SoundCueHistories* Find(entt::registry& registry);

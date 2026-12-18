@@ -1292,6 +1292,7 @@ static void testListenerSpaceSurvivesUndo() {
     audio.rolloffFactor = 1.5f;
     audio.group = "Music";
     audio.priority = 220;
+    audio.cue = "assets/audio/step.cue";   // S27
 
     EditHistory history;
     history.Reset(registry);
@@ -1318,6 +1319,7 @@ static void testListenerSpaceSurvivesUndo() {
                 CHECK_MSG(restored->spatialBlend == 0.25f && restored->rolloff == AudioRolloff::Linear && restored->rolloffFactor == 1.5f &&
                               restored->group == "Music" && restored->priority == 220,
                           "with its blend, rolloff, factor, group and priority");
+                CHECK_MSG(restored->cue == "assets/audio/step.cue", "and its cue (S27)");
             }
         }
     }
@@ -1532,4 +1534,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 552)
+TEST_MAIN("test_undo", 553)

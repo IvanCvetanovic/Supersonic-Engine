@@ -1930,6 +1930,11 @@ struct AudioSourceComponent {
     std::string group{"Sfx"};
     uint8_t priority{128};
 
+    // S27. A sound cue (core/SoundCue.hpp: a `.cue` file naming several clips and how they vary), or empty. With a cue the source
+    // plays the clip the cue chooses each time it starts a sound, at the cue's volume and pitch multiplied into its own, and
+    // `soundFile` is not read; with none it is the source it always was. Written to a scene only when set.
+    std::string cue;
+
     // Runtime state owned by AudioSystem. 0xFFFFFFFF is AudioEngine::kInvalidVoice;
     // spelled out here so Components.hpp stays free of renderer/audio includes.
     uint32_t voice{0xFFFFFFFFu};
@@ -1942,6 +1947,18 @@ struct AudioSourceComponent {
     // the cap refused tries again, counted down by Update's delta.
     std::string finishedFile;
     float retryAfter{0.0f};
+
+    // The same, for a source with a cue (S27); none of it is serialised or hashed, and none of it is read when `cue` is empty.
+    // cueResolved: the cue `cueClip` was chosen from (a source pointed at another cue chooses again), cueClip: the clip of the
+    // sound it is playing or has played, cueVolume and cuePitch: the multipliers that sound was given, cueStarts: how many sounds
+    // this source has asked its cue for (the ordinal that keeps two sounds of one frame apart), finishedCue: the cue a NON-looping
+    // source has played its one sound of, as finishedFile is for a clip.
+    std::string cueClip;
+    std::string cueResolved;
+    std::string finishedCue;
+    float cueVolume{1.0f};
+    float cuePitch{1.0f};
+    uint32_t cueStarts{0};
 };
 
 struct AudioListenerComponent {

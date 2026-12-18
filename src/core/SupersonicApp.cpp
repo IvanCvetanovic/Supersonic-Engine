@@ -25,6 +25,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SoundCue.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/JobSystem.hpp"
 #include "core/AnimationSystem.hpp"
@@ -2068,6 +2069,15 @@ void SupersonicApp::Run() {
             // for exactly the same reason a material did.
             for (auto [entity, source] : m_registry.view<AudioSourceComponent>().each()) {
                 if (!source.soundFile.empty()) m_assetWatcher.Watch(source.soundFile);
+                // A sound cue (S27): the cue file, and the clips it names, which the source plays instead of its own `soundFile`.
+                if (!source.cue.empty()) {
+                    m_assetWatcher.Watch(source.cue);
+                    if (const SoundCue* cue = SoundCueLibrary::For(m_registry).Acquire(source.cue)) {
+                        for (const SoundCueClip& clip : cue->clips) {
+                            if (!clip.path.empty()) m_assetWatcher.Watch(clip.path);
+                        }
+                    }
+                }
             }
 
             // A HUD image by path (S13), so an edited PNG reloads in the HUD like a texture on a mesh.

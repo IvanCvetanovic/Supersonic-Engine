@@ -19,6 +19,7 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/Easing.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SoundCue.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenComponent.hpp"
 #include "core/MaterialSystem.hpp"
@@ -1589,6 +1590,13 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             int priority = audio.priority;
             if (ImGui::SliderInt("Priority", &priority, 0, 255)) audio.priority = static_cast<uint8_t>(priority);
             ImGui::TextDisabled("Decided when a sound starts: with 64 already playing, a new one replaces a lower priority one or is left out.");
+            // S27. A sound cue: a .cue file naming several clips and how they vary. With one set the source starts the clip the
+            // cue chooses each time, at the cue's volume and pitch, and the Clip below is not played.
+            if (ImGui::InputText("Cue", audio.cue.data(), audio.cue.capacity() + 1, ImGuiInputTextFlags_CallbackResize, &resizeLayerName,
+                                 &audio.cue)) {
+                audio.failedToLoad = false;
+            }
+            ImGui::TextDisabled("A .cue file (assets/audio/step.cue): a different clip, volume and pitch each time a sound starts. Empty plays the Clip.");
             if (audio.soundFile.empty()) {
                 ImGui::TextDisabled("Clip: <none>   (drop a .wav here)");
             } else {
@@ -1599,8 +1607,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 audio.soundFile = droppedClip;
             }
             if (audio.failedToLoad) {
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), "Clip failed to load.");
-                if (ImGui::Button("Retry Load")) { audio.failedToLoad = false; }
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), audio.cue.empty() ? "Clip failed to load." : "Cue failed to load, or has nothing it can play.");
+                if (ImGui::Button("Retry Load")) {
+                    audio.failedToLoad = false;
+                    // A cue that could not be read is remembered as such; this is the one that makes it be read again.
+                    if (!audio.cue.empty()) {
+                        if (SoundCueLibrary* library = SoundCueLibrary::Find(registry)) library->Forget(audio.cue);
+                    }
+                }
             }
         }
     }

@@ -9,6 +9,10 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AssetRepointer.hpp"
+#include "core/AudioEngine.hpp"
+#include "core/AudioLedger.hpp"
+#include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
 #include "core/PresentationRandom.hpp"
 #include "core/RandomService.hpp"
@@ -807,10 +811,359 @@ void testTheLibraryReadsACueOnceRemembersAFailureAndReadsAgainWhenForgotten() {
 
     SoundCueHistories& histories = SoundCueHistories::For(registry);
     CHECK_MSG(&histories == &SoundCueHistories::For(registry) && SoundCueHistories::Find(registry) == &histories, "one set of histories to a registry");
-    CHECK_MSG(histories.now == 0.0 && histories.byCue.empty(), "which starts empty");
+    CHECK_MSG(histories.now == 0.0 && histories.frames == 0 && histories.byCue.empty(), "which starts empty");
     entt::registry untouched;
     CHECK_MSG(SoundCueLibrary::Find(untouched) == nullptr && SoundCueHistories::Find(untouched) == nullptr, "a registry that never used a cue has neither");
     fs::remove_all(dir);
+}
+
+
+// ---- S27 step 2b: a source with a Cue ---------------------------------------------------------------------------------------
+
+// A mono 16-bit clip of `frames` frames: a saw of small integers, so that every frame differs from its neighbours.
+AudioClip sawClip(size_t frames, uint32_t rate = 48000) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = rate;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * sizeof(int16_t));
+    for (size_t i = 0; i < frames; ++i) {
+        const int16_t v = static_cast<int16_t>(static_cast<int>(i * 37u % 2001u) - 1000);
+        std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &v, sizeof(v));
+    }
+    return clip;
+}
+
+AudioEngineOptions headlessOptions() {
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = 48000;
+    options.autoPump = false;
+    return options;
+}
+
+entt::entity addCueSource(entt::registry& registry, const std::string& cue, bool loop, const char* file = "generated:unused") {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& source = registry.emplace<AudioSourceComponent>(entity);
+    source.soundFile = file;
+    source.cue = cue;
+    source.loop = loop;
+    source.isPlaying = true;
+    source.spatialBlend = 0.0f;
+    return entity;
+}
+
+std::string pathOfVoice(AudioEngine& engine, const AudioSourceComponent& source) {
+    return source.voice == AudioEngine::kInvalidVoice ? std::string("<none>") : engine.PathOf(source.voice);
+}
+
+void testACueSourcePlaysTheClipItsCueChoosesAndNotItsOwnFile() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("memory.cue", R"({"Clips": ["generated:a"]})");
+
+    const entt::entity cued = addCueSource(registry, "memory.cue", true, "generated:there_is_no_such_clip");
+    AudioSystem::Update(registry, engine, 0.016f);
+    const AudioSourceComponent& source = registry.get<AudioSourceComponent>(cued);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && !source.failedToLoad, "a source with a cue starts a voice");
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:a", "on the clip the cue chose, not the file the source names: " + pathOfVoice(engine, source));
+    CHECK_MSG(source.cueClip == "generated:a" && source.cueResolved == "memory.cue" && source.cueStarts == 1, "and it remembers which, and how many sounds");
+
+    // The control: the same source with no cue names a clip that is not there, and has no voice.
+    const entt::entity plain = addCueSource(registry, "", true, "generated:there_is_no_such_clip");
+    AudioSystem::Update(registry, engine, 0.016f);
+    const AudioSourceComponent& control = registry.get<AudioSourceComponent>(plain);
+    CHECK_MSG(control.voice == AudioEngine::kInvalidVoice && control.failedToLoad, "without the cue the same source has nothing to play");
+    CHECK_MSG(control.cueStarts == 0 && control.cueResolved.empty() && control.cueClip.empty(), "and keeps nothing of a cue");
+    AudioSystem::Detach(registry);
+}
+
+void testALoopingCueSourceKeepsItsVoiceAndAChangedCueStartsAnother() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    CHECK(engine.AddClip("generated:b", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("a.cue", R"({"Clips": ["generated:a"]})");
+    library.Insert("b.cue", R"({"Clips": ["generated:b"]})");
+    library.Insert("empty.cue", R"({"Clips": [{"Path": "generated:a", "Weight": 0}]})");
+
+    const entt::entity entity = addCueSource(registry, "a.cue", true);
+    AudioSystem::Update(registry, engine, 0.016f);
+    const AudioEngine::VoiceId first = registry.get<AudioSourceComponent>(entity).voice;
+    CHECK(first != AudioEngine::kInvalidVoice);
+    for (int i = 0; i < 5; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+    CHECK_MSG(source.voice == first && source.cueStarts == 1, "a loop is one sound: the cue is asked once, not every frame");
+
+    source.cue = "b.cue";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && source.voice != first, "pointed at another cue it starts another voice");
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:b" && source.cueResolved == "b.cue" && source.cueStarts == 2, "from that cue");
+
+    source.cue = "no/such/file.cue";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.failedToLoad, "a cue that is not there stops the old sound and fails the source");
+    source.failedToLoad = false;
+    source.cue = "empty.cue";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.failedToLoad, "and so does a cue with nothing in it that can play");
+
+    // Taking the cue away hands the source back to its own file.
+    source.failedToLoad = false;
+    source.cue.clear();
+    source.soundFile = "generated:a";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:a" && source.cueResolved.empty() && source.cueClip.empty(), "without a cue it is the source it was, and forgets the cue");
+    AudioSystem::Detach(registry);
+}
+
+void testAOneShotCueSourcePlaysOnceAndAgainWhenToldTo() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("a.cue", R"({"Clips": ["generated:a"]})");
+    const entt::entity entity = addCueSource(registry, "a.cue", false);
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(source.voice), "the sound starts");
+    engine.PumpHeadless(5000);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.finishedCue == "a.cue", "and when it has played through the source is over");
+    for (int i = 0; i < 5; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.cueStarts == 1, "and does not start again, as a clip that played does not");
+
+    source.isPlaying = false;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.finishedCue.empty(), "turned off, it forgets that it played");
+    source.isPlaying = true;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && source.cueStarts == 2, "and on again it sounds a second time");
+
+    // A one-shot pointed at another cue, after it played, plays that one.
+    engine.PumpHeadless(5000);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.finishedCue == "a.cue", "played through again");
+    SoundCueLibrary::For(registry).Insert("b.cue", R"({"Clips": ["generated:a"]})");
+    source.cue = "b.cue";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && source.cueResolved == "b.cue", "another cue is another sound");
+    AudioSystem::Detach(registry);
+}
+
+void testTheCuesVariationIsSpreadOverSourcesAndOverRestartsAndIsTheSameEveryRun() {
+    const auto run = [](std::string& clips, std::string& restarts) {
+        AudioEngine engine(headlessOptions());
+        CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+        CHECK(engine.AddClip("generated:b", sawClip(4800)) != nullptr);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        SoundCueLibrary::For(registry).Insert("two.cue", R"({"Mode": "Random", "Clips": ["generated:a", "generated:b"]})");
+        std::vector<entt::entity> entities;
+        for (int i = 0; i < 48; ++i) entities.push_back(addCueSource(registry, "two.cue", false));
+        AudioSystem::Update(registry, engine, 0.016f);
+        for (const entt::entity entity : entities) {
+            clips += pathOfVoice(engine, registry.get<AudioSourceComponent>(entity)) == "generated:a" ? 'a' : 'b';
+        }
+        // One source, restarted on 40 different frames: its n-th sound is its own draw.
+        const entt::entity lone = entities.front();
+        for (int i = 0; i < 40; ++i) {
+            AudioSourceComponent& source = registry.get<AudioSourceComponent>(lone);
+            source.isPlaying = false;
+            AudioSystem::Update(registry, engine, 0.016f);
+            source.isPlaying = true;
+            AudioSystem::Update(registry, engine, 0.016f);
+            restarts += pathOfVoice(engine, source) == "generated:a" ? 'a' : 'b';
+        }
+        AudioSystem::Detach(registry);
+    };
+    std::string clipsOne, restartsOne, clipsTwo, restartsTwo;
+    run(clipsOne, restartsOne);
+    run(clipsTwo, restartsTwo);
+    const auto count = [](const std::string& text, char c) { return static_cast<int>(std::count(text.begin(), text.end(), c)); };
+    CHECK_MSG(count(clipsOne, 'a') >= 8 && count(clipsOne, 'b') >= 8, "forty-eight sources of one cue, on one frame, do not all sound alike: " + clipsOne);
+    CHECK_MSG(count(restartsOne, 'a') >= 8 && count(restartsOne, 'b') >= 8, "nor does one source restarted forty times: " + restartsOne);
+    CHECK_MSG(clipsOne == clipsTwo && restartsOne == restartsTwo, "and two runs sound the same, to the clip: nothing of it is a clock or an address");
+}
+
+void testACooldownKeepsASecondSourceQuietUntilItsSecondsPass() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(48000)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("step.cue", R"({"Clips": ["generated:a"], "Cooldown": 1.0})");
+
+    // One-shots: the second of the same frame is over before it began, as one the cap took the place of is.
+    const entt::entity first = addCueSource(registry, "step.cue", false);
+    const entt::entity second = addCueSource(registry, "step.cue", false);
+    AudioSystem::Update(registry, engine, 0.016f);
+    const AudioSourceComponent& a = registry.get<AudioSourceComponent>(first);
+    const AudioSourceComponent& b = registry.get<AudioSourceComponent>(second);
+    CHECK_MSG((a.voice != AudioEngine::kInvalidVoice) != (b.voice != AudioEngine::kInvalidVoice), "of two one-shots of one cue on one frame exactly one sounds");
+    const AudioSourceComponent& quiet = a.voice == AudioEngine::kInvalidVoice ? a : b;
+    CHECK_MSG(quiet.finishedCue == "step.cue" && quiet.cueStarts == 0, "the other is over, and did not count as a sound");
+
+    // Loops wait and ask again: it sounds when the second is up, measured on the frames' own deltas.
+    entt::registry registry2;
+    AudioSystem::Attach(registry2, engine);
+    SoundCueLibrary::For(registry2).Insert("step.cue", R"({"Clips": ["generated:a"], "Cooldown": 1.0})");
+    const entt::entity loopA = addCueSource(registry2, "step.cue", true);
+    const entt::entity loopB = addCueSource(registry2, "step.cue", true);
+    AudioSystem::Update(registry2, engine, 0.016f);
+    const AudioSourceComponent& la = registry2.get<AudioSourceComponent>(loopA);
+    const AudioSourceComponent& lb = registry2.get<AudioSourceComponent>(loopB);
+    const AudioSourceComponent& waiting = la.voice == AudioEngine::kInvalidVoice ? la : lb;
+    CHECK_MSG((la.voice == AudioEngine::kInvalidVoice) != (lb.voice == AudioEngine::kInvalidVoice), "of two loops one sounds and one waits");
+    CHECK_MSG(waiting.retryAfter > 0.0f, "the waiting one will ask again");
+    AudioSystem::Update(registry2, engine, 0.3f);
+    CHECK_MSG(waiting.voice == AudioEngine::kInvalidVoice, "0.3 seconds on, the cue is still resting");
+    AudioSystem::Update(registry2, engine, 0.8f);
+    CHECK_MSG(waiting.voice != AudioEngine::kInvalidVoice && waiting.cueStarts == 1, "1.1 seconds on, it sounds");
+    AudioSystem::Detach(registry2);
+    AudioSystem::Detach(registry);
+}
+
+void testACueSourceIsHeardAtTheCuesVolumeAndPitchTimesItsOwn() {
+    // A cue source with source volume 0.5 and a cue volume of 0.5 is heard as a plain source with volume 0.25, sample for sample,
+    // and the same for pitch (1 x 1.5 against 1.5), from the first frame and after the source's own values are edited.
+    const auto render = [](bool cued, float sourceVolume, float sourcePitch, float editedVolume, float editedPitch, std::vector<float>& first,
+                           std::vector<float>& second) {
+        AudioEngine engine(headlessOptions());
+        CHECK(engine.AddClip("generated:a", sawClip(48000)) != nullptr);
+        entt::registry registry;
+        AudioSystem::Attach(registry, engine);
+        SoundCueLibrary::For(registry).Insert("loud.cue", R"({"Clips": ["generated:a"], "Volume": 0.5, "Pitch": 1.5})");
+        const entt::entity entity = addCueSource(registry, cued ? "loud.cue" : "", true, "generated:a");
+        AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+        source.volume = sourceVolume;
+        source.pitch = sourcePitch;
+        AudioSystem::Update(registry, engine, 0.016f);
+        first.assign(2 * 64, 0.0f);
+        engine.PumpHeadless(64, first.data());
+        source.volume = editedVolume;
+        source.pitch = editedPitch;
+        AudioSystem::Update(registry, engine, 0.016f);
+        engine.PumpHeadless(600);   // the ramp to the new values is 128 frames
+        second.assign(2 * 64, 0.0f);
+        engine.PumpHeadless(64, second.data());
+        AudioSystem::Detach(registry);
+    };
+    std::vector<float> cuedFirst, cuedSecond, plainFirst, plainSecond, wrongFirst, wrongSecond;
+    render(true, 0.5f, 1.0f, 1.0f, 0.5f, cuedFirst, cuedSecond);
+    render(false, 0.25f, 1.5f, 0.5f, 0.75f, plainFirst, plainSecond);
+    CHECK_MSG(cuedFirst == plainFirst, "the first frames: the cue's 0.5 and 1.5 are in the voice's first volume and pitch");
+    CHECK_MSG(cuedSecond == plainSecond, "and after the source's own values are edited, the multipliers are still in");
+    render(false, 0.5f, 1.0f, 1.0f, 0.5f, wrongFirst, wrongSecond);
+    CHECK_MSG(cuedFirst != wrongFirst && cuedSecond != wrongSecond, "against the same source with no cue, which is heard differently");
+    float peak = 0.0f;
+    for (const float sample : cuedFirst) peak = std::max(peak, std::abs(sample));
+    CHECK_MSG(peak > 0.0f, "(and it is heard at all)");
+}
+
+void testACueSourceNeverTouchesTheHashTheLedgerOrASimulationStream() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("a.cue", R"({"Mode": "Shuffle", "Clips": ["generated:a", "generated:a"], "Volume": [0.5, 1], "Pitch": [0.9, 1.1]})");
+    for (int i = 0; i < 6; ++i) {
+        const entt::entity entity = addCueSource(registry, "a.cue", i % 2 == 0);
+        registry.emplace<TagComponent>(entity, "Source" + std::to_string(i));
+    }
+    const uint64_t before = StateHash::Compute(registry);
+    CHECK(RandomService::Find(registry) == nullptr);
+    for (int i = 0; i < 20; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    size_t voices = 0;
+    for (const auto entity : registry.view<AudioSourceComponent>()) voices += registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice ? 1 : 0;
+    CHECK_MSG(voices >= 3, "(the sources are sounding)");
+    CHECK_MSG(StateHash::Compute(registry) == before, "twenty frames of cue sounds leave the state hash where it was");
+    CHECK_MSG(RandomService::Find(registry) == nullptr, "no simulation stream was made, so none was advanced");
+    CHECK_MSG(registry.ctx().find<AudioLedger>() == nullptr, "and no ledger was made: a cue is not something the simulation asked for");
+    AudioSystem::Detach(registry);
+
+    // A registry with plain sources only never makes a cue library or a history.
+    entt::registry plain;
+    AudioSystem::Attach(plain, engine);
+    addCueSource(plain, "", true, "generated:a");
+    AudioSystem::Update(plain, engine, 0.016f);
+    CHECK_MSG(SoundCueLibrary::Find(plain) == nullptr && SoundCueHistories::Find(plain) == nullptr, "and a registry of plain sources makes neither");
+    AudioSystem::Detach(plain);
+}
+
+void testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "supersonic_s27_cue_reload";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string cuePath = (dir / "live.cue").string();
+
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(48000)) != nullptr);
+    CHECK(engine.AddClip("generated:b", sawClip(48000)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    const entt::entity entity = addCueSource(registry, cuePath, true);
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+
+    // The file is not there yet.
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.failedToLoad && source.voice == AudioEngine::kInvalidVoice, "a cue file that is not there fails the source");
+    std::ofstream(cuePath) << R"({"Clips": ["generated:a"]})" << std::flush;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.failedToLoad, "and the failure is remembered, not retried every frame");
+    CHECK_EQ(AudioSystem::ReloadClip(registry, engine, cuePath), size_t{0});
+    CHECK_MSG(!source.failedToLoad, "the watcher's reload of the cue's path lets it try again");
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:a", "and it sounds the cue that has appeared");
+
+    // An edit: the old sound stops (one voice interrupted) and the new cue is chosen from.
+    std::ofstream(cuePath) << R"({"Clips": ["generated:b"]})" << std::flush;
+    CHECK_EQ(AudioSystem::ReloadClip(registry, engine, cuePath), size_t{1});
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice, "an edited cue stops the sound it chose");
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:b", "and the next start is from the edited file");
+
+    // A reload of a clip the cue named is the clip's own: the voice reading it stops, and the source starts it again.
+    CHECK_EQ(AudioSystem::ReloadClip(registry, engine, "generated:b"), size_t{1});
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice, "the voice that was reading the clip is stopped");
+    CHECK(engine.AddClip("generated:b", sawClip(48000)) != nullptr);   // the file, back (a clip made in memory does not survive its unload)
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:b", "a cue source whose clip was reloaded starts it again");
+
+    // A cue whose clip would not load is a failed source until that clip is reloaded: the clip is what ReloadClip is told about.
+    std::ofstream(cuePath) << R"({"Clips": ["generated:late"]})" << std::flush;
+    CHECK_EQ(AudioSystem::ReloadClip(registry, engine, cuePath), size_t{1});
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.failedToLoad && source.voice == AudioEngine::kInvalidVoice, "a clip that is not there fails the cue source");
+    CHECK_EQ(AudioSystem::ReloadClip(registry, engine, "generated:late"), size_t{0});
+    CHECK_MSG(!source.failedToLoad, "and the reload of that clip's path lets it try again");
+    CHECK(engine.AddClip("generated:late", sawClip(48000)) != nullptr);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:late", "which it then sounds");
+    AudioSystem::Detach(registry);
+    fs::remove_all(dir);
+}
+
+void testARenamedCueFileIsFollowedByTheSourcesThatNameIt() {
+    entt::registry registry;
+    const entt::entity cued = addCueSource(registry, "assets/audio/step.cue", true);
+    const entt::entity other = addCueSource(registry, "assets/audio/other.cue", true);
+    const entt::entity plain = addCueSource(registry, "", true, "assets/audio/step.cue");
+    AssetDatabase::Move move;
+    move.from = "assets/audio/step.cue";
+    move.to = "assets/audio/footstep.cue";
+    const RepointResult result = RepointAssets(registry, nullptr, {move});
+    CHECK_MSG(registry.get<AudioSourceComponent>(cued).cue == "assets/audio/footstep.cue", "the cue a source names follows the file");
+    CHECK_MSG(registry.get<AudioSourceComponent>(other).cue == "assets/audio/other.cue", "another cue does not");
+    CHECK_MSG(registry.get<AudioSourceComponent>(plain).soundFile == "assets/audio/footstep.cue" && registry.get<AudioSourceComponent>(plain).cue.empty(),
+              "and a clip field that happened to hold the same text follows it as it always did");
+    CHECK_EQ(result.componentFields, size_t{2});
 }
 
 } // namespace
@@ -832,6 +1185,15 @@ void runTests() {
     testACueFileIsReadFieldByField();
     testACueThatCannotBeUsedIsRefusedWithAReason();
     testTheLibraryReadsACueOnceRemembersAFailureAndReadsAgainWhenForgotten();
+    testACueSourcePlaysTheClipItsCueChoosesAndNotItsOwnFile();
+    testALoopingCueSourceKeepsItsVoiceAndAChangedCueStartsAnother();
+    testAOneShotCueSourcePlaysOnceAndAgainWhenToldTo();
+    testTheCuesVariationIsSpreadOverSourcesAndOverRestartsAndIsTheSameEveryRun();
+    testACooldownKeepsASecondSourceQuietUntilItsSecondsPass();
+    testACueSourceIsHeardAtTheCuesVolumeAndPitchTimesItsOwn();
+    testACueSourceNeverTouchesTheHashTheLedgerOrASimulationStream();
+    testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared();
+    testARenamedCueFileIsFollowedByTheSourcesThatNameIt();
     testLifetimeTicksRoundsToTheNearestTickAndHasAFloorOfOne();
     testLifetimeTicksReadsNonsenseAsOneTickAndCapsTheLongest();
     testTheScriptIsRegisteredWithTheOtherBuiltIns();
@@ -843,4 +1205,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 19737)
+TEST_MAIN("test_feedback", 19812)
