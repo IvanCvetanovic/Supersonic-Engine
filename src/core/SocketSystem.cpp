@@ -73,6 +73,26 @@ int SocketSystem::FindJoint(const Skeleton& skeleton, const std::string& name) {
     return -1;
 }
 
+SocketSystem::JointChoice SocketSystem::DescribeJoint(const Skeleton& skeleton, size_t index) {
+    JointChoice choice;
+    if (index >= skeleton.joints.size()) {
+        choice.label = "(no joint " + std::to_string(index) + ")";
+        return choice;
+    }
+    const std::string& name = skeleton.joints[index].name;
+    const int first = FindJoint(skeleton, name);
+    if (name.empty()) {
+        choice.label = "(unnamed joint " + std::to_string(index) + ")";
+    } else if (first == static_cast<int>(index)) {
+        choice.label = name;
+        choice.targetable = true;
+    } else {
+        // `first` is not -1 here: a non-empty name finds the joint it was read from, at the latest.
+        choice.label = name + " (joint " + std::to_string(index) + ", the same name as joint " + std::to_string(first) + ")";
+    }
+    return choice;
+}
+
 SocketResult SocketSystem::Apply(entt::registry& registry, const AnimationLibrary& library) {
     SocketResult result;
 

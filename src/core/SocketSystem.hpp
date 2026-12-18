@@ -73,8 +73,19 @@ public:
     // The offset as a matrix: exactly TransformComponent{offsetPosition, offsetRotation, offsetScale}::getModelMatrix().
     static glm::mat4 OffsetMatrix(const BoneAttachComponent& attach);
 
-    // The index of the joint named `name`, or -1.
+    // The index of the joint named `name`, or -1. The FIRST joint of a name wins, and an empty name finds none: a joint with no
+    // name, and a later joint whose name an earlier one has, cannot be the target of a socket (see DescribeJoint).
     static int FindJoint(const Skeleton& skeleton, const std::string& name);
+
+    // What a joint is to a picker: the label to list it under and whether naming it reaches IT. A socket stores a joint's NAME
+    // and FindJoint's first match wins, so only a joint that has a name and is the first of it can be chosen; any other is listed
+    // (so a person sees the rig as it is) under a label that says why, with `targetable` false. Labels are distinct for distinct
+    // joints (a picker may use one as an ImGui id: two widgets of one label share it). An index past the joints is not chosen.
+    struct JointChoice {
+        std::string label;
+        bool targetable{false};
+    };
+    static JointChoice DescribeJoint(const Skeleton& skeleton, size_t index);
 
     // The presentation pass. Call once a frame after AnimationSystem::EvaluatePoses, which must itself follow the frame's
     // transform passes. Does nothing (one empty view test) when no entity has a BoneAttachComponent.

@@ -2308,6 +2308,35 @@ static void testASocketIsNotPlacedOnASwitchedOffTargetOrARigWithNoPoseYet() {
     CHECK_EQ(SocketSystem::FindJoint(unnamed, "Hand"), 0);
 }
 
+static void testAPickerListsEveryJointAndSaysWhichOnesANameCanReach() {
+    // The Inspector's joint combo drew `Selectable(joint.name)` for every joint: a joint with no name was an empty label (nothing to
+    // see or click, and clicking it wrote "", which names nothing), and two joints of one name were two widgets of one ImGui id
+    // that both showed as selected. A socket finds a joint by NAME and the first of a name wins, so what a person can reach is
+    // what FindJoint finds: the rest are listed under a label that says why, and cannot be chosen.
+    Skeleton skeleton;
+    skeleton.joints.resize(5);
+    const char* const names[5] = {"Root", "Hand", "", "Hand", "Root"};
+    for (size_t i = 0; i < 5; ++i) skeleton.joints[i].name = names[i];
+    std::vector<SocketSystem::JointChoice> choices;
+    for (size_t i = 0; i < 5; ++i) choices.push_back(SocketSystem::DescribeJoint(skeleton, i));
+
+    CHECK_MSG(choices[0].targetable && choices[0].label == "Root", "the first Root is chosen by its name");
+    CHECK_MSG(choices[1].targetable && choices[1].label == "Hand", "and so is the first Hand");
+    CHECK_MSG(!choices[2].targetable && choices[2].label.find("unnamed") != std::string::npos && choices[2].label.find('2') != std::string::npos,
+              "a joint with no name cannot be chosen (an empty name finds nothing) and is listed as unnamed, by its number: '" + choices[2].label + "'");
+    CHECK_MSG(!choices[3].targetable && choices[3].label != "Hand" && choices[3].label.find("Hand") != std::string::npos,
+              "a second Hand cannot be chosen (the name finds the first) and says it is not the first: '" + choices[3].label + "'");
+    CHECK_MSG(!choices[4].targetable && choices[4].label != "Root", "nor can a second Root");
+    for (size_t a = 0; a < 5; ++a) {
+        for (size_t b = a + 1; b < 5; ++b) CHECK_MSG(choices[a].label != choices[b].label, "no two joints are listed under one label (one label is one ImGui id): " + std::to_string(a) + " and " + std::to_string(b));
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        CHECK_MSG(choices[i].targetable == (!skeleton.joints[i].name.empty() && SocketSystem::FindJoint(skeleton, skeleton.joints[i].name) == static_cast<int>(i)),
+                  "targetable is exactly 'the name finds this joint': " + std::to_string(i));
+    }
+    CHECK_MSG(!SocketSystem::DescribeJoint(skeleton, 5).targetable && !SocketSystem::DescribeJoint(skeleton, 5).label.empty(), "an index past the joints is not a crash and is not chosen");
+}
+
 struct HeadlessInspectorContext {
     HeadlessInspectorContext() {
         ImGui::CreateContext();
@@ -2508,6 +2537,7 @@ static void runTests() {
     testASocketIsPlacedAfterTheNearestAttachmentThatPlacesItsTarget();
     testManyIndependentSocketsDoNotUseUpTheBoundOfAChain();
     testAChildWithNoTransformIsLeftAloneAndTheRestStillFollows();
+    testAPickerListsEveryJointAndSaysWhichOnesANameCanReach();
     testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens();
     clearReloadDir();
 }

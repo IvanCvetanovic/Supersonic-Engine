@@ -2171,9 +2171,15 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 // rather than being quietly shown as another (the rig can arrive a frame or two after the scene is read).
                 const char* preview = attach.joint.empty() ? "(none)" : attach.joint.c_str();
                 if (ImGui::BeginCombo("Joint", preview)) {
-                    for (const Joint& joint : skeleton->joints) {
-                        const bool selected = attach.joint == joint.name;
-                        if (ImGui::Selectable(joint.name.c_str(), selected)) attach.joint = joint.name;
+                    for (size_t i = 0; i < skeleton->joints.size(); ++i) {
+                        // A socket names its joint and the first of a name wins, so a joint with no name or a repeated one is listed (the rig
+                        // as it is) but cannot be chosen, and every row has an id of its own (`##<index>`): two rows of one name would
+                        // otherwise share one, and an empty one has nothing to click.
+                        const SocketSystem::JointChoice choice = SocketSystem::DescribeJoint(*skeleton, i);
+                        const std::string& name = skeleton->joints[i].name;
+                        const bool selected = choice.targetable && attach.joint == name;
+                        const std::string label = choice.label + "##joint" + std::to_string(i);
+                        if (ImGui::Selectable(label.c_str(), selected, choice.targetable ? 0 : ImGuiSelectableFlags_Disabled) && choice.targetable) attach.joint = name;
                         if (selected) ImGui::SetItemDefaultFocus();
                     }
                     ImGui::EndCombo();
