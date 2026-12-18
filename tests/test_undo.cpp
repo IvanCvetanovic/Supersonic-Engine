@@ -11,6 +11,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
@@ -1082,6 +1083,87 @@ static void testListenerSpaceSurvivesUndo() {
     CHECK_MSG(sawListener && sawSpeaker, "both entities are found after the undo");
 }
 
+// S15: the sorting layer, the y-sort flag and offset, and a world nine-slice survive an undo, a redo and a Play/Stop (all of which serialise the registry), and an edit of
+// each is a step of its own. The nine-slice's renderer scratch is not state: a restored one has never been baked.
+static void testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop() {
+    entt::registry registry;
+    const auto actor = addEntity(registry, "Actor");
+    {
+        auto& renderable = registry.emplace<RenderableComponent>(actor);
+        renderable.sortLayer = 3;
+        renderable.ySort = true;
+        renderable.ySortOffset = -0.75f;
+        renderable.sortKey = 2;
+    }
+    const auto panel = addEntity(registry, "Panel");
+    registry.emplace<RenderableComponent>(panel);
+    {
+        auto& slice = registry.emplace<NineSliceComponent>(panel);
+        slice.size = glm::vec2(4.5f, 2.25f);
+        slice.border = NineSliceComponent::Border{3.0f, 4.0f, 5.0f, 6.0f};
+        slice.pixelsPerUnit = 8.0f;
+        slice.pivot = glm::vec2(0.25f, 0.75f);
+        slice.bakedHash = 77;
+        slice.meshID = 5;
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when) {
+        const auto* renderable = registry.try_get<RenderableComponent>(find("Actor"));
+        CHECK_MSG(renderable != nullptr && renderable->sortLayer == 3 && renderable->ySort && renderable->ySortOffset == -0.75f && renderable->sortKey == 2,
+                  when + ": the layer, the y-sort flag and offset and the key survive, to the bit");
+        const auto* slice = registry.try_get<NineSliceComponent>(find("Panel"));
+        CHECK_MSG(slice != nullptr && slice->size == glm::vec2(4.5f, 2.25f) && (slice->border == NineSliceComponent::Border{3.0f, 4.0f, 5.0f, 6.0f}) &&
+                      slice->pixelsPerUnit == 8.0f && slice->pivot == glm::vec2(0.25f, 0.75f),
+                  when + ": the nine-slice's authored fields survive, to the bit");
+        if (slice != nullptr && when != "before the undo") {
+            CHECK_MSG(slice->bakedHash == 0 && slice->meshID == NineSliceComponent::kNoMesh, when + ": a restored nine-slice has never been baked");
+        }
+    };
+    check("before the undo");
+    CHECK(history.Undo(registry));
+    check("after undo");
+    CHECK(history.Redo(registry));
+    check("after redo");
+
+    auto* renderable = registry.try_get<RenderableComponent>(find("Actor"));
+    auto* slice = registry.try_get<NineSliceComponent>(find("Panel"));
+    CHECK_MSG(renderable != nullptr && slice != nullptr, "both are there to be edited");
+    if (renderable == nullptr || slice == nullptr) return;
+    renderable->sortLayer = 4;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of the sorting layer is a step");
+    renderable->ySort = false;
+    CHECK_MSG(history.CommitIfChanged(registry), "so is the y-sort flag");
+    renderable->ySortOffset = 1.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "so is the offset");
+    slice->size.x = 9.0f;
+    CHECK_MSG(history.CommitIfChanged(registry), "so is the nine-slice's size");
+    slice->border.bottom = 1.0f;
+    CHECK_MSG(history.CommitIfChanged(registry), "so is a border");
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    CHECK(history.Undo(registry));
+    check("after five undos");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    if (auto* playing = registry.try_get<RenderableComponent>(find("Actor"))) playing->sortLayer = 99;
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1114,7 +1196,9 @@ static void runTests() {
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
     // S13.
     testUiComponentsSurviveUndoAndPlayStop();
+    // S15.
+    testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 349)
+TEST_MAIN("test_undo", 379)

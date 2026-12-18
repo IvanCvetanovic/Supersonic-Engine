@@ -14,16 +14,22 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/StateHash.hpp"
+#include "core/TilemapSystem.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
+#include <map>
 #include <cstring>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -626,6 +632,573 @@ static void testASpriteWithNoMaterialYetStillKeepsTime() {
     CHECK_MSG(sprite.frame == 1u, "the clock runs whether or not anything is reading it");
 }
 
+
+// --- S15: the world nine-slice -------------------------------------------------
+//
+// The geometry is pure (Bake), so most of this is hand-computed numbers: a 32x32 texture with an 8 pixel border at 16 pixels to the unit has a corner of half a
+// unit, and a box of 4 x 2 about its middle has its cut lines at x = -2, -1.5, 1.5, 2 and y = 1, 0.5, -0.5, -1 (y up), u = 0, 0.25, 0.75, 1 and v = 0, 0.25, 0.75, 1
+// (v zero along the TOP of the image).
+
+namespace {
+
+NineSliceComponent frame(float w, float h, float border = 8.0f) {
+    NineSliceComponent slice;
+    slice.size = {w, h};
+    slice.border = {border, border, border, border};
+    slice.pixelsPerUnit = 16.0f;
+    slice.pivot = {0.5f, 0.5f};
+    return slice;
+}
+
+// One patch of a baked mesh, by its place in the picture: row 0 is the top. The vertices are in GenerateQuad's order, BL BR TR TL.
+struct Patch {
+    glm::vec3 bl, br, tr, tl;
+    glm::vec2 uvBl, uvBr, uvTr, uvTl;
+};
+
+Patch patchAt(const MeshData& mesh, size_t index) {
+    Patch patch{};
+    if ((index + 1) * 4 > mesh.vertices.size()) return patch;
+    const auto* v = &mesh.vertices[index * 4];
+    patch.bl = v[0].pos; patch.br = v[1].pos; patch.tr = v[2].pos; patch.tl = v[3].pos;
+    patch.uvBl = v[0].texCoord; patch.uvBr = v[1].texCoord; patch.uvTr = v[2].texCoord; patch.uvTl = v[3].texCoord;
+    return patch;
+}
+
+// Never indexes past the end: a bake that returned nothing leaves an empty mesh, and a test that then read vertex 0 would crash instead of failing on its own message.
+Vertex vertexAt(const MeshData& mesh, size_t index) { return index < mesh.vertices.size() ? mesh.vertices[index] : Vertex{}; }
+uint32_t indexAt(const MeshData& mesh, size_t index) { return index < mesh.indices.size() ? mesh.indices[index] : 0xFFFFFFFFu; }
+
+bool vec3Near(const glm::vec3& a, const glm::vec3& b) {
+    return test::nearly(a.x, b.x, 1e-5f) && test::nearly(a.y, b.y, 1e-5f) && test::nearly(a.z, b.z, 1e-5f);
+}
+bool vec2Near(const glm::vec2& a, const glm::vec2& b) {
+    return test::nearly(a.x, b.x, 1e-5f) && test::nearly(a.y, b.y, 1e-5f);
+}
+
+bool allFinite(const MeshData& mesh) {
+    for (const auto& v : mesh.vertices) {
+        if (!std::isfinite(v.pos.x) || !std::isfinite(v.pos.y) || !std::isfinite(v.pos.z) ||
+            !std::isfinite(v.texCoord.x) || !std::isfinite(v.texCoord.y)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+static void testANineSliceBakesNinePatchesAtHandComputedPlaces() {
+    MeshData mesh;
+    NineSliceSystem::BakeReport report;
+    CHECK_MSG(NineSliceSystem::Bake(frame(4.0f, 2.0f), 32, 32, mesh, &report), "a box with room for its corners bakes");
+    CHECK_MSG(report.patches == 9 && !report.stretched, "nine patches, none of them a fallback");
+    CHECK_MSG(mesh.vertices.size() == 36 && mesh.indices.size() == 54, "four vertices and six indices a patch");
+
+    const Patch topLeft = patchAt(mesh, 0);
+    CHECK_MSG(vec3Near(topLeft.bl, {-2.0f, 0.5f, 0.0f}) && vec3Near(topLeft.br, {-1.5f, 0.5f, 0.0f}) &&
+                  vec3Near(topLeft.tr, {-1.5f, 1.0f, 0.0f}) && vec3Near(topLeft.tl, {-2.0f, 1.0f, 0.0f}),
+              "the top-left corner is half a unit square in the top-left of the box, y up");
+    CHECK_MSG(vec2Near(topLeft.uvBl, {0.0f, 0.25f}) && vec2Near(topLeft.uvBr, {0.25f, 0.25f}) &&
+                  vec2Near(topLeft.uvTr, {0.25f, 0.0f}) && vec2Near(topLeft.uvTl, {0.0f, 0.0f}),
+              "and it shows the top-left 8 x 8 pixels of the image (v zero along the top)");
+
+    const Patch centre = patchAt(mesh, 4);
+    CHECK_MSG(vec3Near(centre.bl, {-1.5f, -0.5f, 0.0f}) && vec3Near(centre.tr, {1.5f, 0.5f, 0.0f}),
+              "the middle is what is left between the corners");
+    CHECK_MSG(vec2Near(centre.uvBl, {0.25f, 0.75f}) && vec2Near(centre.uvTr, {0.75f, 0.25f}),
+              "and shows the middle of the image");
+
+    const Patch bottomRight = patchAt(mesh, 8);
+    CHECK_MSG(vec3Near(bottomRight.bl, {1.5f, -1.0f, 0.0f}) && vec3Near(bottomRight.tr, {2.0f, -0.5f, 0.0f}),
+              "the bottom-right corner is in the bottom-right");
+    CHECK_MSG(vec2Near(bottomRight.uvBl, {0.75f, 1.0f}) && vec2Near(bottomRight.uvTr, {1.0f, 0.75f}),
+              "and shows the bottom-right of the image");
+
+    const Patch topEdge = patchAt(mesh, 1);
+    CHECK_MSG(vec3Near(topEdge.bl, {-1.5f, 0.5f, 0.0f}) && vec3Near(topEdge.tr, {1.5f, 1.0f, 0.0f}),
+              "the top edge runs between the two top corners");
+
+    bool upright = true, white = true;
+    for (const auto& v : mesh.vertices) {
+        upright = upright && v.normal == glm::vec3(0.0f, 0.0f, 1.0f);
+        white = white && v.color == glm::vec3(1.0f);
+    }
+    CHECK_MSG(upright && white, "every vertex faces +Z and is white, as the tilemap's are");
+
+    CHECK_MSG(indexAt(mesh, 0) == 0 && indexAt(mesh, 1) == 1 && indexAt(mesh, 2) == 2 &&
+                  indexAt(mesh, 3) == 2 && indexAt(mesh, 4) == 3 && indexAt(mesh, 5) == 0 &&
+                  indexAt(mesh, 6) == 4 && indexAt(mesh, 53) == 32,
+              "GenerateQuad's winding, four vertices on");
+    CHECK_MSG(vec3Near(mesh.boundsMin, {-2.0f, -1.0f, 0.0f}) && vec3Near(mesh.boundsMax, {2.0f, 1.0f, 0.0f}),
+              "the bounds are the box");
+}
+
+static void testTheCornersKeepTheirSizeWhateverTheBox() {
+    const float boxes[][2] = {{2.0f, 2.0f}, {4.0f, 2.0f}, {10.0f, 3.5f}, {3.3f, 7.7f}, {1.25f, 40.0f}};
+    int cornersRight = 0, middlesRight = 0;
+    for (const auto& box : boxes) {
+        MeshData mesh;
+        CHECK(NineSliceSystem::Bake(frame(box[0], box[1]), 32, 32, mesh));
+        const Patch corner = patchAt(mesh, 0);
+        const Patch bottomRight = patchAt(mesh, 8);
+        const Patch centre = patchAt(mesh, 4);
+        if (test::nearly(corner.br.x - corner.bl.x, 0.5f, 1e-5f) && test::nearly(corner.tl.y - corner.bl.y, 0.5f, 1e-5f) &&
+            test::nearly(bottomRight.br.x - bottomRight.bl.x, 0.5f, 1e-5f) &&
+            test::nearly(bottomRight.tl.y - bottomRight.bl.y, 0.5f, 1e-5f)) ++cornersRight;
+        if (test::nearly(centre.br.x - centre.bl.x, box[0] - 1.0f, 1e-4f) && test::nearly(centre.tl.y - centre.bl.y, box[1] - 1.0f, 1e-4f)) ++middlesRight;
+    }
+    CHECK_MSG(cornersRight == 5, "a corner is half a unit square in a box of every size: that is the point of the component");
+    CHECK_MSG(middlesRight == 5, "and the middle takes up the difference");
+}
+
+static void testTheBorderIsInTexturePixelsAndTheScaleIsPixelsPerUnit() {
+    // A 64 pixel texture at 32 pixels to the unit with a 16 pixel border: a corner of half a unit, a quarter of the picture.
+    NineSliceComponent slice = frame(3.0f, 3.0f, 16.0f);
+    slice.pixelsPerUnit = 32.0f;
+    MeshData mesh;
+    CHECK(NineSliceSystem::Bake(slice, 64, 64, mesh));
+    const Patch corner = patchAt(mesh, 0);
+    CHECK_MSG(test::nearly(corner.br.x - corner.bl.x, 0.5f, 1e-5f), "16 pixels at 32 to the unit is half a unit");
+    CHECK_MSG(vec2Near(corner.uvTr, {0.25f, 0.0f}), "and a quarter of a 64 pixel texture");
+
+    // Four different borders on a non-square texture: each edge uses ITS OWN number and ITS OWN axis of the texture.
+    NineSliceComponent uneven = frame(6.0f, 6.0f);
+    uneven.border = {4.0f, 8.0f, 12.0f, 16.0f};   // left, top, right, bottom
+    uneven.pixelsPerUnit = 16.0f;
+    MeshData unevenMesh;
+    CHECK(NineSliceSystem::Bake(uneven, 64, 32, unevenMesh));
+    const Patch topLeft = patchAt(unevenMesh, 0);
+    const Patch bottomRight = patchAt(unevenMesh, 8);
+    CHECK_MSG(test::nearly(topLeft.br.x - topLeft.bl.x, 4.0f / 16.0f, 1e-5f) && test::nearly(topLeft.tl.y - topLeft.bl.y, 8.0f / 16.0f, 1e-5f),
+              "the top-left corner is left wide and top high");
+    CHECK_MSG(test::nearly(bottomRight.br.x - bottomRight.bl.x, 12.0f / 16.0f, 1e-5f) && test::nearly(bottomRight.tl.y - bottomRight.bl.y, 16.0f / 16.0f, 1e-5f),
+              "the bottom-right is right wide and bottom high");
+    CHECK_MSG(vec2Near(topLeft.uvTr, {4.0f / 64.0f, 0.0f}) && vec2Near(topLeft.uvBl, {0.0f, 8.0f / 32.0f}),
+              "a horizontal border is divided by the texture's WIDTH and a vertical one by its HEIGHT");
+    CHECK_MSG(vec2Near(bottomRight.uvBl, {1.0f - 12.0f / 64.0f, 1.0f}) && vec2Near(bottomRight.uvTr, {1.0f, 1.0f - 16.0f / 32.0f}),
+              "and the far edges count back from 1");
+}
+
+static void testAdjacentPatchesShareTheirEdgesExactly() {
+    // Fractional box, odd pivot: a seam that was two independently rounded numbers would show as a crack on the GPU's rasteriser.
+    NineSliceComponent slice = frame(3.3f, 7.7f);
+    slice.pivot = {0.3f, 0.7f};
+    MeshData mesh;
+    CHECK(NineSliceSystem::Bake(slice, 32, 32, mesh));
+    int sharedX = 0, sharedY = 0, sharedU = 0, sharedV = 0;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            const Patch here = patchAt(mesh, static_cast<size_t>(row * 3 + column));
+            if (column < 2) {
+                const Patch right = patchAt(mesh, static_cast<size_t>(row * 3 + column + 1));
+                if (here.br.x == right.bl.x && here.tr.x == right.tl.x) ++sharedX;
+                if (here.br.y == right.bl.y && here.tr.y == right.tl.y) ++sharedY;
+                if (here.uvBr.x == right.uvBl.x && here.uvTr.x == right.uvTl.x) ++sharedU;
+            }
+            if (row < 2) {
+                const Patch below = patchAt(mesh, static_cast<size_t>((row + 1) * 3 + column));
+                if (here.bl.y == below.tl.y && here.br.y == below.tr.y) ++sharedY;
+                if (here.bl.x == below.tl.x && here.br.x == below.tr.x) ++sharedX;
+                if (here.uvBl.y == below.uvTl.y && here.uvBr.y == below.uvTr.y) ++sharedV;
+            }
+        }
+    }
+    CHECK_MSG(sharedX == 12 && sharedY == 12, "every one of the twelve seams is the same two x numbers and the same two y numbers on both sides, bit for bit");
+    CHECK_MSG(sharedU == 6 && sharedV == 6, "and the same texture coordinates");
+}
+
+static void testThePivotMovesTheBoxAndNothingElse() {
+    struct Case { glm::vec2 pivot; glm::vec3 min; glm::vec3 max; };
+    const Case cases[] = {
+        {{0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {4.0f, 2.0f, 0.0f}},
+        {{1.0f, 1.0f}, {-4.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        {{0.5f, 0.0f}, {-2.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 0.0f}},
+        {{0.25f, 0.75f}, {-1.0f, -1.5f, 0.0f}, {3.0f, 0.5f, 0.0f}},
+    };
+    int right = 0;
+    MeshData reference;
+    CHECK(NineSliceSystem::Bake(frame(4.0f, 2.0f), 32, 32, reference));
+    for (const auto& c : cases) {
+        NineSliceComponent slice = frame(4.0f, 2.0f);
+        slice.pivot = c.pivot;
+        MeshData mesh;
+        CHECK(NineSliceSystem::Bake(slice, 32, 32, mesh));
+        if (vec3Near(mesh.boundsMin, c.min) && vec3Near(mesh.boundsMax, c.max) && mesh.vertices.size() == reference.vertices.size()) ++right;
+    }
+    CHECK_MSG(right == 4, "the origin sits at the pivot: (0,0) is the bottom-left corner, (1,1) the top-right, and the box is as big as it was");
+    NineSliceComponent moved = frame(4.0f, 2.0f);
+    moved.pivot = {0.0f, 1.0f};
+    MeshData mesh;
+    CHECK(NineSliceSystem::Bake(moved, 32, 32, mesh));
+    CHECK_MSG(vec2Near(vertexAt(mesh, 0).texCoord, vertexAt(reference, 0).texCoord) && vec2Near(vertexAt(mesh, 20).texCoord, vertexAt(reference, 20).texCoord),
+              "and the picture on it is the same picture");
+}
+
+static void testAnEdgeWithNoBorderIsAStripAndNotAnEmptyPatch() {
+    MeshData mesh;
+    NineSliceSystem::BakeReport report;
+
+    NineSliceComponent sides = frame(4.0f, 2.0f);
+    sides.border = {8.0f, 0.0f, 8.0f, 0.0f};
+    CHECK(NineSliceSystem::Bake(sides, 32, 32, mesh, &report));
+    CHECK_MSG(report.patches == 3 && mesh.vertices.size() == 12 && !report.stretched, "left and right only: a row of three");
+
+    NineSliceComponent topAndBottom = frame(4.0f, 2.0f);
+    topAndBottom.border = {0.0f, 8.0f, 0.0f, 8.0f};
+    CHECK(NineSliceSystem::Bake(topAndBottom, 32, 32, mesh, &report));
+    CHECK_MSG(report.patches == 3 && !report.stretched, "top and bottom only: a column of three");
+
+    NineSliceComponent oneSide = frame(4.0f, 2.0f);
+    oneSide.border = {8.0f, 0.0f, 0.0f, 0.0f};
+    CHECK(NineSliceSystem::Bake(oneSide, 32, 32, mesh, &report));
+    CHECK_MSG(report.patches == 2 && !report.stretched, "a left border alone: a cap and a body");
+    const Patch cap = patchAt(mesh, 0);
+    CHECK_MSG(vec3Near(cap.bl, {-2.0f, -1.0f, 0.0f}) && vec3Near(cap.tr, {-1.5f, 1.0f, 0.0f}), "the cap is the full height of the box");
+}
+
+static void testABoxTooSmallForItsCornersIsOneStretchedQuad() {
+    MeshData mesh;
+    NineSliceSystem::BakeReport report;
+
+    // Corners of half a unit each: a box of exactly one unit has no middle, and the naive arithmetic overlaps its own patches.
+    CHECK(NineSliceSystem::Bake(frame(1.0f, 4.0f), 32, 32, mesh, &report));
+    CHECK_MSG(report.stretched && report.patches == 1 && mesh.vertices.size() == 4, "a box exactly as wide as its two corners is one quad, and says why");
+    CHECK_MSG(vec3Near(vertexAt(mesh, 0).pos, {-0.5f, -2.0f, 0.0f}) && vec3Near(vertexAt(mesh, 2).pos, {0.5f, 2.0f, 0.0f}), "over the whole box");
+    CHECK_MSG(vec2Near(vertexAt(mesh, 0).texCoord, {0.0f, 1.0f}) && vec2Near(vertexAt(mesh, 2).texCoord, {1.0f, 0.0f}), "showing the whole picture");
+
+    CHECK(NineSliceSystem::Bake(frame(0.2f, 0.2f), 32, 32, mesh, &report));
+    CHECK_MSG(report.stretched && report.patches == 1, "a box smaller than a corner too");
+
+    CHECK(NineSliceSystem::Bake(frame(1.01f, 1.01f), 32, 32, mesh, &report));
+    CHECK_MSG(!report.stretched && report.patches == 9, "and one that has any middle at all is nine patches");
+
+    // A border wider than the texture it is cut from is a typo, and gives crossed uv edges.
+    NineSliceComponent wide = frame(8.0f, 8.0f);
+    wide.border = {20.0f, 8.0f, 20.0f, 8.0f};
+    CHECK(NineSliceSystem::Bake(wide, 32, 32, mesh, &report));
+    CHECK_MSG(report.stretched && report.patches == 1, "borders that together are wider than the texture are one stretched quad");
+}
+
+static void testNoBorderOrNoTextureSizeIsAPlainQuadAndNotAComplaint() {
+    MeshData mesh;
+    NineSliceSystem::BakeReport report;
+
+    NineSliceComponent none = frame(4.0f, 2.0f, 0.0f);
+    CHECK(NineSliceSystem::Bake(none, 32, 32, mesh, &report));
+    CHECK_MSG(report.patches == 1 && !report.stretched && mesh.vertices.size() == 4, "no border at all is a quad, and asked for nothing it could not do");
+
+    CHECK(NineSliceSystem::Bake(frame(4.0f, 2.0f), 0, 0, mesh, &report));
+    CHECK_MSG(report.patches == 1 && !report.stretched, "a texture whose size is not known yet (not loaded) is a plain quad too");
+    CHECK_MSG(vec2Near(vertexAt(mesh, 0).texCoord, {0.0f, 1.0f}) && vec2Near(vertexAt(mesh, 2).texCoord, {1.0f, 0.0f}), "with the whole picture on it");
+    CHECK(NineSliceSystem::Bake(frame(4.0f, 2.0f), 32, 0, mesh, &report));
+    CHECK_MSG(report.patches == 1, "and a height of zero alone is unknown enough");
+}
+
+static void testABoxWithNothingToDrawBakesToNothing() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const glm::vec2 bad[] = {{0.0f, 2.0f}, {2.0f, 0.0f}, {-1.0f, 2.0f}, {2.0f, -1.0f}, {nan, 2.0f}, {2.0f, nan}, {inf, 2.0f}, {2.0f, inf}, {0.0f, 0.0f}};
+    int refused = 0, empty = 0;
+    for (const auto& size : bad) {
+        MeshData mesh;
+        mesh.vertices.resize(4);   // stale contents must be cleared, not kept
+        NineSliceComponent slice = frame(1.0f, 1.0f);
+        slice.size = size;
+        if (!NineSliceSystem::Bake(slice, 32, 32, mesh)) ++refused;
+        if (mesh.vertices.empty() && mesh.indices.empty()) ++empty;
+    }
+    CHECK_MSG(refused == 9, "a size that is not finite and positive on both axes is false");
+    CHECK_MSG(empty == 9, "with an empty mesh behind it, which must never reach an upload");
+}
+
+static void testNumbersThatCannotBeHonouredNeverReachTheVertices() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    int finite = 0, total = 0;
+    const auto probe = [&](NineSliceComponent slice) {
+        MeshData mesh;
+        NineSliceSystem::BakeReport report;
+        const bool baked = NineSliceSystem::Bake(slice, 32, 32, mesh, &report);
+        ++total;
+        if (baked && allFinite(mesh) && !mesh.vertices.empty()) ++finite;
+    };
+    NineSliceComponent a = frame(4.0f, 2.0f); a.pixelsPerUnit = 0.0f; probe(a);
+    NineSliceComponent b = frame(4.0f, 2.0f); b.pixelsPerUnit = -16.0f; probe(b);
+    NineSliceComponent c = frame(4.0f, 2.0f); c.pixelsPerUnit = nan; probe(c);
+    NineSliceComponent d = frame(4.0f, 2.0f); d.pixelsPerUnit = inf; probe(d);
+    NineSliceComponent e = frame(4.0f, 2.0f); e.border.left = nan; probe(e);
+    NineSliceComponent f = frame(4.0f, 2.0f); f.border.bottom = inf; probe(f);
+    NineSliceComponent g = frame(4.0f, 2.0f); g.pivot = {nan, 0.5f}; probe(g);
+    NineSliceComponent h = frame(4.0f, 2.0f); h.pivot = {0.5f, inf}; probe(h);
+    CHECK_MSG(finite == total && total == 8, "a bad pixels-per-unit, border or pivot gives a mesh whose every number is finite: a NaN vertex would poison the bounds, the cull and the shadow cache");
+
+    NineSliceComponent badUnit = frame(4.0f, 2.0f);
+    badUnit.pixelsPerUnit = 0.0f;
+    MeshData mesh;
+    NineSliceSystem::BakeReport report;
+    CHECK(NineSliceSystem::Bake(badUnit, 32, 32, mesh, &report));
+    CHECK_MSG(report.stretched && report.patches == 1, "a border that cannot be turned into units is the stretched quad, which says so");
+    NineSliceComponent badPivot = frame(4.0f, 2.0f);
+    badPivot.pivot = {nan, 0.5f};
+    CHECK(NineSliceSystem::Bake(badPivot, 32, 32, mesh, &report));
+    CHECK_MSG(vec3Near(mesh.boundsMin, {-2.0f, -1.0f, 0.0f}), "and a pivot that is not a number is the middle, on that axis");
+}
+
+static void testABakeIsTheSameBitsEveryTime() {
+    NineSliceComponent slice = frame(3.3f, 7.7f);
+    slice.pivot = {0.3f, 0.7f};
+    MeshData a, b;
+    CHECK(NineSliceSystem::Bake(slice, 48, 32, a));
+    CHECK(NineSliceSystem::Bake(slice, 48, 32, b));
+    CHECK_MSG(a.vertices.size() == b.vertices.size() &&
+                  std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(a.vertices[0])) == 0 &&
+                  a.indices == b.indices,
+              "two bakes of one component are the same bytes, so a replace is a replace and nothing else");
+}
+
+static void testTheContentHashSeesEverythingTheBakeReadsAndNothingElse() {
+    const NineSliceComponent base = frame(4.0f, 2.0f);
+    const uint64_t reference = NineSliceSystem::ContentHash(base, 32, 32);
+    CHECK_MSG(reference != 0, "never zero: zero is what a fresh component's bakedHash holds");
+    CHECK_MSG(NineSliceSystem::ContentHash(base, 32, 32) == reference, "and the same twice");
+
+    const auto changed = [&](const NineSliceComponent& other, uint32_t w = 32, uint32_t h = 32) {
+        return NineSliceSystem::ContentHash(other, w, h) != reference;
+    };
+    int seen = 0;
+    NineSliceComponent s = base; s.size.x = 4.5f; seen += changed(s);
+    s = base; s.size.y = 2.5f; seen += changed(s);
+    s = base; s.border.left = 7.0f; seen += changed(s);
+    s = base; s.border.top = 7.0f; seen += changed(s);
+    s = base; s.border.right = 7.0f; seen += changed(s);
+    s = base; s.border.bottom = 7.0f; seen += changed(s);
+    s = base; s.pixelsPerUnit = 8.0f; seen += changed(s);
+    s = base; s.pivot.x = 0.0f; seen += changed(s);
+    s = base; s.pivot.y = 0.0f; seen += changed(s);
+    seen += changed(base, 33, 32);
+    seen += changed(base, 32, 33);
+    CHECK_MSG(seen == 11, "each of the nine numbers it bakes from and the texture's two sides moves the hash: a number it did not see would be an edit that never redraws");
+
+    s = base; s.bakedHash = 99; s.meshID = 12;
+    CHECK_MSG(NineSliceSystem::ContentHash(s, 32, 32) == reference, "and the renderer's scratch is not part of it, or it would never settle");
+
+    // Swapped borders are different art, and a sum or an xor of the four would call them the same.
+    NineSliceComponent swapped = base;
+    swapped.border = {4.0f, 8.0f, 8.0f, 4.0f};
+    NineSliceComponent other = base;
+    other.border = {8.0f, 4.0f, 4.0f, 8.0f};
+    CHECK_MSG(NineSliceSystem::ContentHash(swapped, 32, 32) != NineSliceSystem::ContentHash(other, 32, 32), "borders in a different order are a different hash");
+    NineSliceComponent wide = base; wide.size = {2.0f, 4.0f};
+    NineSliceComponent tall = base; tall.size = {4.0f, 2.0f};
+    CHECK_MSG(NineSliceSystem::ContentHash(wide, 32, 32) != NineSliceSystem::ContentHash(tall, 32, 32), "and so is a transposed size");
+    CHECK_MSG(NineSliceSystem::ContentHash(base, 32, 16) != NineSliceSystem::ContentHash(base, 16, 32), "and a transposed texture");
+}
+
+static void testTheMeshKeyIsTheEntitysIndexAndNotATilemapsKey() {
+    entt::registry registry;
+    const entt::entity first = registry.create();
+    const entt::entity second = registry.create();
+    CHECK_MSG(NineSliceSystem::MeshKey(first) != NineSliceSystem::MeshKey(second), "two entities, two keys");
+    CHECK_MSG(NineSliceSystem::MeshKey(first).rfind("nineslice:", 0) == 0, "with a prefix of its own");
+    CHECK_MSG(NineSliceSystem::MeshKey(first) != TilemapSystem::MeshKey(first), "which is never the key a tilemap on the same entity would use");
+    registry.destroy(first);
+    const entt::entity recycled = registry.create();
+    CHECK_MSG(NineSliceSystem::MeshKey(recycled) == NineSliceSystem::MeshKey(first), "a recycled index is the same key, as the tilemap's is: the registry never grows a slot per entity ever made");
+}
+
+static void testTheScaleToolGrowsTheBoxAndNotTheScale() {
+    const glm::vec2 size{2.0f, 3.0f};
+    const glm::vec2 grown = NineSliceSystem::SizeAfterScale(size, {1.0f, 1.0f, 1.0f}, {2.0f, 3.0f, 1.0f});
+    CHECK_MSG(test::nearly(grown.x, 4.0f) && test::nearly(grown.y, 9.0f), "a scale of 2 by 3 makes the box twice as wide and three times as high");
+    const glm::vec2 fromTwo = NineSliceSystem::SizeAfterScale(size, {2.0f, 2.0f, 1.0f}, {3.0f, 1.0f, 1.0f});
+    CHECK_MSG(test::nearly(fromTwo.x, 3.0f) && test::nearly(fromTwo.y, 1.5f), "it is the RATIO of the two scales, so an entity already scaled keeps its proportions");
+    const glm::vec2 same = NineSliceSystem::SizeAfterScale(size, {2.0f, 2.0f, 2.0f}, {2.0f, 2.0f, 2.0f});
+    CHECK_MSG(same == size, "no change in scale is no change in size");
+    const glm::vec2 flipped = NineSliceSystem::SizeAfterScale(size, {1.0f, 1.0f, 1.0f}, {-2.0f, 1.0f, 1.0f});
+    CHECK_MSG(test::nearly(flipped.x, 4.0f) && test::nearly(flipped.y, 3.0f), "a flipped scale grows the box by its length, and the box is never negative");
+    const glm::vec2 shrunk = NineSliceSystem::SizeAfterScale(size, {-2.0f, 1.0f, 1.0f}, {-1.0f, 1.0f, 1.0f});
+    CHECK_MSG(test::nearly(shrunk.x, 1.0f), "from a flipped scale too");
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK_MSG(NineSliceSystem::SizeAfterScale(size, {0.0f, 1.0f, 1.0f}, {2.0f, 2.0f, 1.0f}) == glm::vec2(2.0f, 6.0f), "an axis whose old scale was zero has no ratio and keeps its size; the other is scaled");
+    CHECK_MSG(NineSliceSystem::SizeAfterScale(size, {1.0f, 1.0f, 1.0f}, {0.0f, 2.0f, 1.0f}) == glm::vec2(2.0f, 6.0f), "so does one dragged to zero: the box does not collapse for good");
+    CHECK_MSG(NineSliceSystem::SizeAfterScale(size, {nan, 1.0f, 1.0f}, {2.0f, 1.0f, 1.0f}) == size, "a scale that is not a number keeps the size");
+    CHECK_MSG(NineSliceSystem::SizeAfterScale(size, {1.0f, 1.0f, 1.0f}, {inf, nan, 1.0f}) == size, "on either side of the ratio");
+}
+
+namespace {
+
+struct FakeMeshes {
+    std::map<std::string, uint32_t> lookup;
+    uint32_t nextId{11};
+    std::vector<std::string> calls;
+    size_t lastQuads{0};
+
+    uint32_t Find(const std::string& key) const {
+        const auto it = lookup.find(key);
+        return it == lookup.end() ? NineSliceComponent::kNoMesh : it->second;
+    }
+    uint32_t Upload(const std::string& key, const MeshData& data) {
+        lastQuads = data.indices.size() / 6;
+        calls.push_back("upload " + key + " " + std::to_string(lastQuads));
+        const uint32_t id = nextId++;
+        lookup[key] = id;
+        return id;
+    }
+    bool Replace(uint32_t id, const MeshData& data) {
+        lastQuads = data.indices.size() / 6;
+        calls.push_back("replace " + std::to_string(id) + " " + std::to_string(lastQuads));
+        return true;
+    }
+    // No Invalidate on purpose, as in the tilemap's fake: the registry never recycles an id, so a sync that dropped a mesh would not compile here.
+    std::string call(size_t index) const { return index < calls.size() ? calls[index] : "(no such call)"; }
+};
+
+struct FakeTextures {
+    std::map<uint32_t, std::pair<uint32_t, uint32_t>> sizes;
+    bool PixelSize(uint32_t id, uint32_t& width, uint32_t& height) const {
+        const auto it = sizes.find(id);
+        if (it == sizes.end()) return false;
+        width = it->second.first;
+        height = it->second.second;
+        return true;
+    }
+};
+
+entt::entity makeSlice(entt::registry& registry, const NineSliceComponent& slice, uint32_t albedoId = 5) {
+    const entt::entity entity = registry.create();
+    registry.emplace<NineSliceComponent>(entity, slice);
+    auto& renderable = registry.emplace<RenderableComponent>(entity);
+    renderable.albedoTextureID = albedoId;
+    return entity;
+}
+
+} // namespace
+
+static void testASliceIsBakedAndUploadedOnceAndThenLeftAlone() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;
+    textures.sizes[5] = {32, 32};
+    const entt::entity entity = makeSlice(registry, frame(4.0f, 2.0f));
+
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_EQ(meshes.calls.size(), size_t{1});
+    CHECK_MSG(meshes.call(0) == "upload " + NineSliceSystem::MeshKey(entity) + " 9", "first sight uploads one nine-patch mesh under the entity's key: " + meshes.call(0));
+    const auto& renderable = registry.get<RenderableComponent>(entity);
+    CHECK_MSG(renderable.meshID == 11u && registry.get<NineSliceComponent>(entity).meshID == 11u, "the id lands on the renderable and on the component");
+    CHECK_MSG(renderable.localBoundsMin == glm::vec3(-2.0f, -1.0f, 0.0f) && renderable.localBoundsMax == glm::vec3(2.0f, 1.0f, 0.0f), "and the renderable's bounds are the box's, written by the sync itself");
+    CHECK_MSG(registry.get<NineSliceComponent>(entity).bakedHash != 0, "the hash it baked is remembered");
+
+    NineSliceSystem::Sync(registry, meshes, textures);
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 1, "two more frames with nothing changed do nothing to the registry");
+
+    // The renderable removed and added again holds the cube's id; the slice still hashes as baked and must hand its mesh back.
+    registry.get<RenderableComponent>(entity).meshID = 0;
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(registry.get<RenderableComponent>(entity).meshID == 11u && meshes.calls.size() == 1, "a renderable that lost its id gets it back without a rebake");
+}
+
+static void testEveryEditThatChangesThePictureReplacesTheSameMesh() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;
+    textures.sizes[5] = {32, 32};
+    const entt::entity entity = makeSlice(registry, frame(4.0f, 2.0f));
+    NineSliceSystem::Sync(registry, meshes, textures);
+    meshes.calls.clear();
+
+    auto& slice = registry.get<NineSliceComponent>(entity);
+    int replaced = 0;
+    const auto edit = [&](const char* what, auto change) {
+        change(slice);
+        NineSliceSystem::Sync(registry, meshes, textures);
+        if (meshes.calls.size() == 1 && meshes.call(0).rfind("replace 11 ", 0) == 0) ++replaced;
+        else std::printf("  (edit that did not replace: %s -> %s)\n", what, meshes.call(0).c_str());
+        meshes.calls.clear();
+    };
+    edit("size", [](NineSliceComponent& s) { s.size = {6.0f, 3.0f}; });
+    edit("border", [](NineSliceComponent& s) { s.border.left = 4.0f; });
+    edit("pixelsPerUnit", [](NineSliceComponent& s) { s.pixelsPerUnit = 32.0f; });
+    edit("pivot", [](NineSliceComponent& s) { s.pivot = {0.0f, 0.0f}; });
+    CHECK_MSG(replaced == 4, "a size, a border, a unit and a pivot each REPLACE the one mesh (id 11), never upload a second");
+
+    textures.sizes[5] = {64, 64};
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 1 && meshes.call(0).rfind("replace 11", 0) == 0, "and so does the texture being re-imported at another size");
+    CHECK_MSG(registry.get<RenderableComponent>(entity).localBoundsMin == glm::vec3(0.0f, 0.0f, 0.0f) &&
+                  registry.get<RenderableComponent>(entity).localBoundsMax == glm::vec3(6.0f, 3.0f, 0.0f),
+              "with the bounds of the box as it now is");
+}
+
+static void testATextureThatIsNotThereYetIsAPlainQuadUntilItIs() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;   // nothing known about id 5 yet
+    const entt::entity entity = makeSlice(registry, frame(4.0f, 2.0f));
+
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.call(0) == "upload " + NineSliceSystem::MeshKey(entity) + " 1", "an albedo whose size is unknown is one quad: " + meshes.call(0));
+    textures.sizes[5] = {32, 32};
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 2 && meshes.call(1) == "replace 11 9", "and when the texture's size arrives the same mesh becomes nine patches: " + meshes.call(1));
+}
+
+static void testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;
+    textures.sizes[5] = {32, 32};
+    const entt::entity entity = makeSlice(registry, frame(0.0f, 2.0f));
+
+    NineSliceSystem::Sync(registry, meshes, textures);
+    const auto& renderable = registry.get<RenderableComponent>(entity);
+    CHECK_MSG(meshes.calls.empty(), "a box with no width uploads nothing: the registry would answer an empty mesh with the fallback cube");
+    CHECK_MSG(renderable.meshID == NineSliceComponent::kNoMesh && registry.get<NineSliceComponent>(entity).meshID == NineSliceComponent::kNoMesh, "and is handed the invalid id, which the draw loop skips");
+
+    registry.get<NineSliceComponent>(entity).size = {4.0f, 2.0f};
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.call(0) == "upload " + NineSliceSystem::MeshKey(entity) + " 9" && registry.get<RenderableComponent>(entity).meshID == 11u, "and draws when it gets a size");
+
+    registry.get<NineSliceComponent>(entity).size = {0.0f, 0.0f};
+    NineSliceSystem::Sync(registry, meshes, textures);
+    const RenderableComponent fresh;
+    CHECK_MSG(registry.get<RenderableComponent>(entity).meshID == NineSliceComponent::kNoMesh, "a box emptied again draws nothing");
+    CHECK_MSG(registry.get<RenderableComponent>(entity).localBoundsMin == fresh.localBoundsMin && registry.get<RenderableComponent>(entity).localBoundsMax == fresh.localBoundsMax,
+              "and is no longer pickable across the box it used to fill");
+    registry.get<NineSliceComponent>(entity).size = {2.0f, 2.0f};
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 2 && meshes.call(1).rfind("replace 11", 0) == 0, "and when it is given a size again it takes its old slot back rather than growing the registry");
+}
+
+static void testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    FakeTextures textures;
+    textures.sizes[5] = {32, 32};
+    textures.sizes[6] = {64, 16};
+    const entt::entity a = makeSlice(registry, frame(4.0f, 2.0f), 5);
+    const entt::entity b = makeSlice(registry, frame(8.0f, 2.0f), 6);
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 2 && meshes.lookup.size() == 2, "two slices, two uploads under two keys");
+    CHECK_MSG(registry.get<RenderableComponent>(a).meshID != registry.get<RenderableComponent>(b).meshID, "and two different meshes");
+
+    const entt::entity off = makeSlice(registry, frame(4.0f, 2.0f), 5);
+    Activation::SetActive(registry, off, false);
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 2 && registry.get<RenderableComponent>(off).meshID == RenderableComponent{}.meshID, "a switched-off slice is neither baked nor uploaded: it is not drawn");
+    Activation::SetActive(registry, off, true);
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 3 && registry.get<RenderableComponent>(off).meshID != RenderableComponent{}.meshID, "and is, the frame it comes back");
+
+    // No renderable: nothing to hand a mesh to, so nothing to bake.
+    const entt::entity bare = registry.create();
+    registry.emplace<NineSliceComponent>(bare, frame(4.0f, 2.0f));
+    NineSliceSystem::Sync(registry, meshes, textures);
+    CHECK_MSG(meshes.calls.size() == 3, "a slice with no renderable is left alone");
+}
+
 static void runTests() {
     testTheFirstCellIsTheTopLeftCornerScaledToTheGrid();
     testCellsRunAcrossBeforeTheyRunDown();
@@ -662,6 +1235,27 @@ static void runTests() {
 
     testTheAnimationSurvivesARoundTrip();
     testASceneWrittenBeforeThisExistedLoadsAsAStill();
+
+    // S15: the world nine-slice.
+    testANineSliceBakesNinePatchesAtHandComputedPlaces();
+    testTheCornersKeepTheirSizeWhateverTheBox();
+    testTheBorderIsInTexturePixelsAndTheScaleIsPixelsPerUnit();
+    testAdjacentPatchesShareTheirEdgesExactly();
+    testThePivotMovesTheBoxAndNothingElse();
+    testAnEdgeWithNoBorderIsAStripAndNotAnEmptyPatch();
+    testABoxTooSmallForItsCornersIsOneStretchedQuad();
+    testNoBorderOrNoTextureSizeIsAPlainQuadAndNotAComplaint();
+    testABoxWithNothingToDrawBakesToNothing();
+    testNumbersThatCannotBeHonouredNeverReachTheVertices();
+    testABakeIsTheSameBitsEveryTime();
+    testTheContentHashSeesEverythingTheBakeReadsAndNothingElse();
+    testTheMeshKeyIsTheEntitysIndexAndNotATilemapsKey();
+    testTheScaleToolGrowsTheBoxAndNotTheScale();
+    testASliceIsBakedAndUploadedOnceAndThenLeftAlone();
+    testEveryEditThatChangesThePictureReplacesTheSameMesh();
+    testATextureThatIsNotThereYetIsAPlainQuadUntilItIs();
+    testASliceThatBakesToNothingDrawsNothingAndKeepsItsSlot();
+    testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked();
 }
 
-TEST_MAIN("test_sprite", 66)
+TEST_MAIN("test_sprite", 199)

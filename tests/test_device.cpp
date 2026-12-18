@@ -169,6 +169,42 @@ static void testAReplacedTextureLeavesTheTableTheSizeItWas(DeviceFixture& f) {
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
+static void testAPixelSizeIsTheSizeATextureWasUploadedAt(DeviceFixture& f) {
+    // The world nine-slice (S15) turns a border in texture pixels into world units and needs the texture's size to do it. The size has to follow the id through the
+    // events that change what an id holds: an upload, a replace at another size, an invalidate (a re-import), and an id that never named anything.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        uint32_t width = 77, height = 88;
+
+        std::vector<uint8_t> small(4 * 2 * 4, 200);
+        const uint32_t id = textures.UploadRGBA("srgb:device-test:pixelsize", small.data(), 4, 2, false);
+        CHECK_MSG(textures.PixelSize(id, width, height), "an uploaded texture has a size");
+        CHECK_MSG(width == 4 && height == 2, "the width and the height it was uploaded at, not swapped");
+
+        width = 77; height = 88;
+        CHECK_MSG(textures.PixelSize(textures.GetWhiteTexture(), width, height) && width == 1 && height == 1, "a built-in is 1x1");
+        width = 77; height = 88;
+        CHECK_MSG(textures.PixelSize(textures.GetCheckerTexture(), width, height) && width >= 1 && height >= 1, "and so is the checkerboard a size, whatever it is");
+
+        std::vector<uint8_t> wide(8 * 3 * 4, 100);
+        CHECK(textures.ReplaceRGBA(id, wide.data(), 8, 3, false));
+        CHECK_MSG(textures.PixelSize(id, width, height) && width == 8 && height == 3, "a replace at another size is the new size");
+
+        width = 77; height = 88;
+        CHECK_MSG(!textures.PixelSize(static_cast<uint32_t>(textures.Size()) + 5, width, height), "an id that names nothing has no size");
+        CHECK_MSG(width == 77 && height == 88, "and leaves the outputs as they were");
+        CHECK_MSG(!textures.PixelSize(0xFFFFFFFFu, width, height), "the invalid id too");
+
+        CHECK_MSG(textures.Invalidate("device-test:pixelsize"), "the texture is invalidated under the key a loaded file has, as a re-import does");
+        CHECK_MSG(!textures.PixelSize(id, width, height), "and its old id has no size: the image is gone, and a nine-slice must not bake against it");
+        CHECK_MSG(width == 77 && height == 88, "leaving the outputs alone");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 static void testARefusedUploadDoesNotStealTheFallbackImage(DeviceFixture& f) {
     // An image larger than the device can make is refused, and UploadRGBA answers a
     // refusal with the CHECKERBOARD's id. ReplaceRGBA took that answer for its
@@ -620,6 +656,7 @@ int main() {
     testAnUploadedImageReadsBackWhatWasUploaded(*fixture);
     testAMipChainEndsInTheAverageOfWhatItWasBuiltFrom(*fixture);
     testAReplacedTextureLeavesTheTableTheSizeItWas(*fixture);
+    testAPixelSizeIsTheSizeATextureWasUploadedAt(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
@@ -637,5 +674,5 @@ int main() {
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
 
-    return ::test::summary("test_device", 50);
+    return ::test::summary("test_device", 99);
 }

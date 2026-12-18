@@ -3,6 +3,7 @@
 #include <entt/entt.hpp>
 #include <vulkan/vulkan.hpp>
 #include <glm/glm.hpp>
+#include <limits>
 #include <vector>
 
 #include "core/Components.hpp"
@@ -158,6 +159,18 @@ public:
     //
     // So it is gathered once and the passes read it. That is the difference
     // between eighteen registry traversals per frame and one.
+
+    // The y rank (S15) of a draw that has no y-sort: +infinity, which a descending
+    // comparison (higher rank drawn FIRST) puts first, so such a draw is the
+    // farthest among those that tie on layer, depth and sortKey.
+    static constexpr float kNoYRank = std::numeric_limits<float>::infinity();
+
+    // A draw's y rank, computed at the gather. With ySort off it is kNoYRank; with
+    // it on it is the origin's world y plus the offset, so that a LOWER y (nearer
+    // the bottom of a +y-up screen) has the lower rank and is drawn later, on top.
+    // Static and pure, so that a test can reach it with no registry.
+    static float YRankFor(bool ySort, float worldY, float offset);
+
     // One opaque draw, gathered before any of them is recorded.
     //
     // The opaque pass used to record each draw the instant it found it, so its
@@ -194,14 +207,28 @@ public:
         // resolved onto the renderable with the ids: a switch is not a path,
         // and the resolve runs only when a path changes.
         bool clampToEdge{false};
+
+        // The sorting layer and the y rank (S15), LAST for the reason the gloss
+        // is: the gather is positional. Layer 0 and kNoYRank are what a draw
+        // that says nothing holds, and with every draw so the order is unchanged.
+        int32_t sortLayer{0};
+        float yRank{kNoYRank};
     };
 
-    // Orders a gathered opaque list by sortKey, ascending and STABLY.
+    // Orders a gathered opaque list by sorting layer, then sortKey, both
+    // ascending, then the y rank (descending, NaN last), STABLY.
     //
-    // Returns whether it reordered anything. False means every key was equal,
-    // the list was left untouched, and the caller records exactly the sequence
-    // it gathered - which is what makes a scene that sets no key render as it
-    // always did, rather than as whatever std::sort felt like.
+    // Returns whether it reordered anything. False means no draw had an
+    // opinion (layer 0, key 0 and no y rank on every one), the list was left
+    // untouched, and the caller records exactly the sequence it gathered -
+    // which is what makes a scene that sets nothing render as it always did,
+    // rather than as whatever std::sort felt like.
+    //
+    // THE LIMIT, which the inspector's tooltip also says: the opaque pass writes
+    // depth, so for two opaque surfaces that overlap the depth buffer decides
+    // what is in front, and a layer or a rank only reorders the draw calls
+    // (overdraw, and which of two coplanar surfaces wins a tie). A 2D scene that
+    // wants its order to BE the picture draws its sprites blended.
     //
     // Stable, so equal keys keep gather order. That order is the registry's and
     // is not a contract, but it is TODAY's, and preserving it is the difference
@@ -400,9 +427,17 @@ public:
 
         // MaterialComponent::clampToEdge, as OpaqueDraw carries it.
         bool clampToEdge{false};
+
+        // The sorting layer and the y rank (S15), last for the same reason: see
+        // OpaqueDraw. The layer is the FIRST key of SortTransparentDraws and
+        // overrules viewDepth; the rank is the fourth, after sortKey.
+        int32_t sortLayer{0};
+        float yRank{kNoYRank};
     };
 
-    // Orders blended draws back to front, then by sort key, then by gather
+    // Orders blended draws by sorting layer (ascending, and FIRST: it overrules
+    // the depth, which is what a sorting layer is), then back to front, then by
+    // sort key, then by y rank (a lower world y later, NaN last), then by gather
     // order. A TOTAL order on purpose - see TransparentDraw::sortKey.
     //
     // Static and pure, so a test can reach it with no device, no registry and

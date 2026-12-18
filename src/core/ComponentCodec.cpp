@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "core/Components.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/TerrainGenerator.hpp"
 
@@ -946,6 +947,18 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // The world nine-slice's AUTHORED fields (S15), written only when the entity has one: an entity without it writes the bytes it always did. The scratch (the
+    // baked hash and the mesh id) is not written, for the reason the tilemap's is not: it is an answer about THIS process's registries.
+    if (const auto* slice = registry.try_get<NineSliceComponent>(entity)) {
+        out << indent << "\"NineSlice\": {\n";
+        out << indent << "  \"Size\": [" << jsonSafe(slice->size.x, "NineSliceComponent.size") << ", " << jsonSafe(slice->size.y, "NineSliceComponent.size") << "],\n";
+        out << indent << "  \"Border\": [" << jsonSafe(slice->border.left, "NineSliceComponent.border") << ", " << jsonSafe(slice->border.top, "NineSliceComponent.border")
+            << ", " << jsonSafe(slice->border.right, "NineSliceComponent.border") << ", " << jsonSafe(slice->border.bottom, "NineSliceComponent.border") << "],\n";
+        out << indent << "  \"PixelsPerUnit\": " << jsonSafe(slice->pixelsPerUnit, "NineSliceComponent.pixelsPerUnit") << ",\n";
+        out << indent << "  \"Pivot\": [" << jsonSafe(slice->pivot.x, "NineSliceComponent.pivot") << ", " << jsonSafe(slice->pivot.y, "NineSliceComponent.pivot") << "]\n";
+        out << indent << "},\n";
+    }
+
     // The tile collider's AUTHORED fields (S35), written only when the entity has one: a tilemap that is decoration writes what it always did, byte for byte. The
     // shape table is written only when it has entries (an empty table means every painted cell is Solid, which is also what a missing key reads as).
     if (const auto* grid = registry.try_get<TilemapColliderComponent>(entity)) {
@@ -1006,7 +1019,13 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* renderable = registry.try_get<RenderableComponent>(entity)) {
         out << indent << "\"Renderable\": { \"Visible\": " << (renderable->isVisible ? "true" : "false")
              << ", \"CastsShadow\": " << (renderable->castsShadow ? "true" : "false")
-             << ", \"SortKey\": " << renderable->sortKey << " },\n";
+             << ", \"SortKey\": " << renderable->sortKey;
+        // S15: the sorting layer and the y-sort, each written ONLY WHEN IT IS NOT ITS DEFAULT, so a renderable that sets none of them is the
+        // line it always was, byte for byte, and every scene, prefab and snapshot that exists keeps its text.
+        if (renderable->sortLayer != 0) out << ", \"SortLayer\": " << renderable->sortLayer;
+        if (renderable->ySort) out << ", \"YSort\": true";
+        if (renderable->ySortOffset != 0.0f) out << ", \"YSortOffset\": " << jsonSafe(renderable->ySortOffset, "RenderableComponent.ySortOffset");
+        out << " },\n";
     }
 
     // A game's own components, under one member of their own. Written before
@@ -1765,6 +1784,31 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
 
     // The tile collider (S35). Every key has the default a scene written without it means: a collider with no table makes every painted cell Solid. A table longer than
     // any atlas a map can have is cut (a file can say anything, and the cells that name an index past it are Solid anyway).
+    if (node.Has("NineSlice")) {
+        auto& slice = registry.emplace_or_replace<NineSliceComponent>(entity);
+        const auto& n = node["NineSlice"];
+        if (n.IsObject()) {
+            // Each field falls back to the component's own default when it is the wrong shape, not finite, or cannot mean anything: a
+            // box is a pair of numbers, a border is four that are not negative, a unit is positive. A file can say anything, and what a
+            // bake does with a number that is not one is the stretched quad, which would hide the typo as a smear.
+            const NineSliceComponent defaults;
+            const auto finiteOr = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
+
+            const glm::vec2 size = readVec2(n["Size"], defaults.size);
+            slice.size = glm::vec2(finiteOr(size.x, defaults.size.x), finiteOr(size.y, defaults.size.y));
+
+            const glm::vec4 border = readVec4(n["Border"], glm::vec4(0.0f));
+            const auto edge = [&](float value) { return std::isfinite(value) && value > 0.0f ? value : 0.0f; };
+            slice.border = NineSliceComponent::Border{edge(border.x), edge(border.y), edge(border.z), edge(border.w)};
+
+            const float unit = n["PixelsPerUnit"].AsFloat(defaults.pixelsPerUnit);
+            slice.pixelsPerUnit = std::isfinite(unit) && unit > 0.0f ? unit : defaults.pixelsPerUnit;
+
+            const glm::vec2 pivot = readVec2(n["Pivot"], defaults.pivot);
+            slice.pivot = glm::vec2(finiteOr(pivot.x, defaults.pivot.x), finiteOr(pivot.y, defaults.pivot.y));
+        }
+    }
+
     if (node.Has("TilemapCollider")) {
         const auto& g = node["TilemapCollider"];
         auto& grid = registry.emplace_or_replace<TilemapColliderComponent>(entity);
@@ -1827,6 +1871,15 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             // draw order existed holds - and what makes the sort a no-op for them.
             renderable.sortKey = asI32(
                 node["Renderable"]["SortKey"].AsFloat(0.0f));
+
+            // S15. Absent is the default, which is every scene written before these existed: layer 0, no y-sort. The layer is read as a NUMBER
+            // and converted by asI32, like every integer of this file: through a float it would round a layer past 2^24, and a layer
+            // past an int saturates instead of being undefined. The offset is a number a comparison can use, or it is zero: a non-finite
+            // one would put NaN into the sort, which ranks it last and so hides a typo as a draw that is always in front.
+            renderable.sortLayer = asI32(node["Renderable"]["SortLayer"].AsNumber(0.0));
+            renderable.ySort = node["Renderable"]["YSort"].AsBool(false);
+            const float offset = node["Renderable"]["YSortOffset"].AsFloat(0.0f);
+            renderable.ySortOffset = std::isfinite(offset) ? offset : 0.0f;
         }
     }
 }

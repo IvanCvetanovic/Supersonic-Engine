@@ -16,6 +16,7 @@
 #include "core/FiniteNumbers.hpp"
 #include "core/Log.hpp"
 #include "core/Components.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -4342,7 +4343,184 @@ static void testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoff
     CHECK_MSG(SceneSerializer::SerializeToString(again) == once, "the menu is the same after a save and a load");
 }
 
-static void runTests() {
+// --- S15: the sorting layer, y-sort and the world nine-slice -------------------
+
+static entt::entity addNamed(entt::registry& registry, const std::string& name) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, name);
+    registry.emplace<TransformComponent>(entity);
+    return entity;
+}
+
+static entt::entity findNamed(entt::registry& registry, const std::string& name) {
+    for (const entt::entity e : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(e).tag == name) return e;
+    }
+    return entt::null;
+}
+
+static void testSortLayerAndYSortSurviveASaveAndALoad() {
+    entt::registry registry;
+    const entt::entity e = addNamed(registry, "Actor");
+    auto& renderable = registry.emplace<RenderableComponent>(e);
+    renderable.sortKey = 7;
+    renderable.sortLayer = -3;
+    renderable.ySort = true;
+    renderable.ySortOffset = -0.5f;
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"SortLayer\": -3") != std::string::npos, "the layer is written: " + text);
+    CHECK_MSG(text.find("\"YSort\": true") != std::string::npos, "the flag is written");
+    CHECK_MSG(text.find("\"YSortOffset\": -0.5") != std::string::npos, "the offset is written");
+
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, "the scene loads: " + result.message);
+    const entt::entity again = findNamed(loaded, "Actor");
+    const auto* back = again == entt::null ? nullptr : loaded.try_get<RenderableComponent>(again);
+    CHECK(back != nullptr);
+    if (!back) return;
+    CHECK_EQ(back->sortKey, 7);
+    CHECK_EQ(back->sortLayer, -3);
+    CHECK_MSG(back->ySort, "the flag survives");
+    CHECK_NEAR(back->ySortOffset, -0.5f);
+
+    // The layer is an integer and is read as one: a float read would round a layer past 2^24.
+    renderable.sortLayer = 16777217;
+    entt::registry big;
+    CHECK(SceneSerializer::DeserializeFromString(big, SceneSerializer::SerializeToString(registry)).ok);
+    const entt::entity bigE = findNamed(big, "Actor");
+    CHECK_MSG(bigE != entt::null && big.get<RenderableComponent>(bigE).sortLayer == 16777217,
+              "a layer past 2^24 is not rounded");
+}
+
+static void testADefaultRenderableWritesNoNewKeys() {
+    entt::registry registry;
+    registry.emplace<RenderableComponent>(addNamed(registry, "Plain"));
+    const std::string text = SceneSerializer::SerializeToString(registry);
+
+    CHECK_MSG(text.find("SortLayer") == std::string::npos && text.find("YSort") == std::string::npos,
+              "no new key for a renderable that sets none: " + text);
+    CHECK_MSG(text.find("\"Renderable\": { \"Visible\": true, \"CastsShadow\": true, \"SortKey\": 0 },") != std::string::npos,
+              "the Renderable line is byte for byte what it was");
+
+    // Each key alone, so a writer that tied them together fails.
+    entt::registry layerOnly;
+    layerOnly.emplace<RenderableComponent>(addNamed(layerOnly, "A")).sortLayer = 2;
+    const std::string a = SceneSerializer::SerializeToString(layerOnly);
+    CHECK_MSG(a.find("\"SortLayer\": 2") != std::string::npos && a.find("YSort") == std::string::npos, "the layer alone");
+
+    entt::registry flagOnly;
+    flagOnly.emplace<RenderableComponent>(addNamed(flagOnly, "B")).ySort = true;
+    const std::string b = SceneSerializer::SerializeToString(flagOnly);
+    CHECK_MSG(b.find("\"YSort\": true") != std::string::npos && b.find("YSortOffset") == std::string::npos &&
+              b.find("SortLayer") == std::string::npos, "the flag alone");
+
+    entt::registry offsetOnly;
+    offsetOnly.emplace<RenderableComponent>(addNamed(offsetOnly, "C")).ySortOffset = 1.25f;
+    const std::string c = SceneSerializer::SerializeToString(offsetOnly);
+    CHECK_MSG(c.find("\"YSortOffset\": 1.25") != std::string::npos && c.find("\"YSort\"") == std::string::npos,
+              "the offset alone");
+}
+
+static void testAHandEditedRenderableLoadsClampedOrDefaulted() {
+    const auto load = [](const std::string& renderableText) {
+        entt::registry registry;
+        const std::string text = std::string("{\"Entities\": [{\"Tag\": \"R\", \"Transform\": {}, \"Renderable\": ") +
+                                 renderableText + ", \"HasRenderable\": true}]}";
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+        RenderableComponent out;
+        CHECK_MSG(result.ok, "a hostile renderable still loads: " + result.message);
+        for (const entt::entity e : registry.view<RenderableComponent>()) out = registry.get<RenderableComponent>(e);
+        return out;
+    };
+
+    const RenderableComponent a = load("{\"SortLayer\": \"front\", \"YSort\": 1, \"YSortOffset\": \"low\"}");
+    CHECK_EQ(a.sortLayer, 0);
+    CHECK_MSG(!a.ySort, "a number is not a bool");
+    CHECK_NEAR(a.ySortOffset, 0.0f);
+
+    const RenderableComponent b = load("{\"SortLayer\": 1e30, \"YSort\": true}");
+    CHECK_MSG(b.sortLayer == std::numeric_limits<int32_t>::max(), "a layer past an int saturates, as every integer of the file does");
+    CHECK(b.ySort);
+
+    const RenderableComponent c = load("{\"SortLayer\": -1e30, \"YSortOffset\": 1e999}");
+    CHECK_MSG(c.sortLayer == std::numeric_limits<int32_t>::min(), "and so does the other end");
+    CHECK_MSG(std::isfinite(c.ySortOffset), "an offset that is not finite reads as a number a comparison can use");
+
+    const RenderableComponent d = load("{\"Visible\": true}");
+    CHECK_MSG(d.sortLayer == 0 && !d.ySort && d.ySortOffset == 0.0f, "a scene written before these existed loads as the defaults");
+}
+
+static void testANineSliceSurvivesASaveAndALoad() {
+    entt::registry registry;
+    const entt::entity e = addNamed(registry, "Panel");
+    registry.emplace<RenderableComponent>(e);
+    auto& slice = registry.emplace<NineSliceComponent>(e);
+    slice.size = glm::vec2(3.25f, 1.5f);
+    slice.border = NineSliceComponent::Border{4.0f, 5.0f, 6.0f, 7.0f};
+    slice.pixelsPerUnit = 32.0f;
+    slice.pivot = glm::vec2(0.0f, 1.0f);
+    slice.bakedHash = 99;       // scratch: never written
+    slice.meshID = 12;
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"NineSlice\"") != std::string::npos, "the member is written: " + text);
+    CHECK_MSG(text.find("bakedHash") == std::string::npos && text.find("MeshID") == std::string::npos,
+              "no scratch is written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    const entt::entity again = findNamed(loaded, "Panel");
+    const auto* back = again == entt::null ? nullptr : loaded.try_get<NineSliceComponent>(again);
+    CHECK(back != nullptr);
+    if (!back) return;
+    CHECK_NEAR(back->size.x, 3.25f);
+    CHECK_NEAR(back->size.y, 1.5f);
+    CHECK_NEAR(back->border.left, 4.0f);
+    CHECK_NEAR(back->border.top, 5.0f);
+    CHECK_NEAR(back->border.right, 6.0f);
+    CHECK_NEAR(back->border.bottom, 7.0f);
+    CHECK_NEAR(back->pixelsPerUnit, 32.0f);
+    CHECK_NEAR(back->pivot.x, 0.0f);
+    CHECK_NEAR(back->pivot.y, 1.0f);
+    CHECK_MSG(back->bakedHash == 0 && back->meshID == NineSliceComponent::kNoMesh, "a loaded one has never been baked");
+
+    // An entity with no nine-slice writes no member.
+    entt::registry none;
+    none.emplace<RenderableComponent>(addNamed(none, "Plain"));
+    CHECK_MSG(SceneSerializer::SerializeToString(none).find("NineSlice") == std::string::npos, "no component, no member");
+}
+
+static void testAHandEditedNineSliceLoadsWithDefaults() {
+    const auto load = [](const std::string& member) {
+        entt::registry registry;
+        const std::string text = std::string("{\"Entities\": [{\"Tag\": \"N\", \"Transform\": {}, \"NineSlice\": ") + member +
+                                 ", \"HasRenderable\": false}]}";
+        NineSliceComponent out;
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+        CHECK_MSG(result.ok, "a hostile nine-slice still loads: " + result.message);
+        for (const entt::entity e : registry.view<NineSliceComponent>()) out = registry.get<NineSliceComponent>(e);
+        return out;
+    };
+
+    const NineSliceComponent empty = load("{}");
+    const NineSliceComponent defaults;
+    CHECK_MSG(empty.size == defaults.size && empty.border == defaults.border && empty.pixelsPerUnit == defaults.pixelsPerUnit &&
+              empty.pivot == defaults.pivot, "an empty object is the component's defaults");
+
+    const NineSliceComponent odd = load("{\"Size\": \"big\", \"Border\": [1, 2], \"PixelsPerUnit\": -4, \"Pivot\": [0.5]}");
+    CHECK_MSG(odd.size == defaults.size, "a size that is not a pair of numbers is the default");
+    CHECK_MSG(odd.border == defaults.border, "a border that is not four numbers is none");
+    CHECK_MSG(odd.pixelsPerUnit == defaults.pixelsPerUnit, "a pixels-per-unit that is not positive is the default");
+    CHECK_MSG(odd.pivot == defaults.pivot, "a pivot of one number is the default");
+
+    const NineSliceComponent huge = load("{\"Size\": [1e30, -2], \"Border\": [-5, 3, 1e30, 0]}");
+    CHECK_MSG(std::isfinite(huge.size.x) && std::isfinite(huge.border.right), "huge values stay finite");
+    CHECK_MSG(huge.border.left == 0.0f, "a negative border is none");
+}
+
+void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
     testTheOptInBodyKeysAndTheControllerBlockRoundTrip();
@@ -4424,7 +4602,13 @@ static void runTests() {
     // S14.
     testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
     testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
+    // S15.
+    testSortLayerAndYSortSurviveASaveAndALoad();
+    testADefaultRenderableWritesNoNewKeys();
+    testAHandEditedRenderableLoadsClampedOrDefaulted();
+    testANineSliceSurvivesASaveAndALoad();
+    testAHandEditedNineSliceLoadsWithDefaults();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1147)
+TEST_MAIN("test_serialize", 1200)

@@ -172,6 +172,16 @@ const TextureRegistry::Texture* TextureRegistry::get(uint32_t id) const {
     return &m_textures[id];
 }
 
+bool TextureRegistry::PixelSize(uint32_t id, uint32_t& width, uint32_t& height) const {
+    // A size of zero is a slot Invalidate emptied (it zeroes the size when it drops the image) and the id of a slot nothing was ever
+    // uploaded to: neither names a picture, and the caller must not bake a border against it.
+    const Texture* texture = get(id);
+    if (texture == nullptr || texture->width == 0 || texture->height == 0) return false;
+    width = texture->width;
+    height = texture->height;
+    return true;
+}
+
 uint32_t TextureRegistry::UploadRGBA(const std::string& key, const uint8_t* pixels,
                                      uint32_t width, uint32_t height, bool srgb,
                                      vk::Filter filter, vk::SamplerAddressMode addressMode,

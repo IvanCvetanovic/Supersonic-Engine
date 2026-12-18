@@ -618,6 +618,313 @@ void testTheBlendedSortIsAPermutationToo() {
     CHECK_MSG(before == after, "every blended draw survives the sort");
 }
 
+// --- S15: the sorting layer and the y rank ------------------------------------
+//
+// A layer is the FIRST key of both passes. In the blended pass it overrules depth
+// (a blended draw does not write depth, so draw order is the picture); sortKey
+// still does not. The y rank is the fourth key, after sortKey: a lower world y is
+// drawn later, and a draw without ySort ranks as the farthest of its group. The
+// reference comparators below are written out longhand, as the existing
+// "exactly as they always did" case writes the old one, so the production
+// comparators are held against a second statement of the rule.
+
+constexpr float kInf = std::numeric_limits<float>::infinity();
+constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+RenderSystem::TransparentDraw layered(float depth, int32_t layer, int32_t key, float yRank, uint32_t gathered) {
+    RenderSystem::TransparentDraw d;
+    d.viewDepth = depth;
+    d.sortLayer = layer;
+    d.sortKey = key;
+    d.yRank = yRank;
+    d.gathered = gathered;
+    return d;
+}
+
+RenderSystem::OpaqueDraw opaqueDraw(uint32_t id, int32_t layer, int32_t key, float yRank) {
+    RenderSystem::OpaqueDraw d;
+    d.meshID = id;
+    d.sortLayer = layer;
+    d.sortKey = key;
+    d.yRank = yRank;
+    return d;
+}
+
+std::vector<uint32_t> gatheredOrder(const std::vector<RenderSystem::TransparentDraw>& draws) {
+    std::vector<uint32_t> order;
+    for (const auto& d : draws) order.push_back(d.gathered);
+    return order;
+}
+
+void testALayerOverrulesDepthInTheBlendedPass() {
+    // The far draw is in the higher layer, so it is drawn AFTER the near one: the
+    // layer is what a HUD strip or a foreground fringe is made of. Depth is only
+    // consulted inside a layer.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(9.0f, 1, 0, kInf, 0), layered(1.0f, 0, 0, kInf, 1), layered(5.0f, 1, 0, kInf, 2)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == (std::vector<uint32_t>{1, 0, 2}),
+              "layer 0 first, then layer 1 back to front: " + std::to_string(draws[0].gathered) +
+              std::to_string(draws[1].gathered) + std::to_string(draws[2].gathered));
+}
+
+void testALayerOutranksSortKeyToo() {
+    // The key still orders only inside a layer: a huge key in layer 0 does not
+    // pass a small one in layer 1.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(3.0f, 1, -50, kInf, 0), layered(3.0f, 0, 4000, kInf, 1)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(draws[0].gathered == 1 && draws[1].gathered == 0, "layer first, key second");
+}
+
+void testNegativeLayersSortBehindZero() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(1.0f, 0, 0, kInf, 0), layered(9.0f, -1, 0, kInf, 1), layered(5.0f, -2, 0, kInf, 2)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == (std::vector<uint32_t>{2, 1, 0}),
+              "-2 then -1 then 0, whatever the depths");
+}
+
+void testLayerZeroEverywhereIsTodaysBlendedOrder() {
+    // The property that lets the layer land: a scene that sets no layer (and no
+    // ySort) sorts exactly as before. The reference is the comparator copied from
+    // before the layer existed, over data heavy in ties on depth and on key.
+    std::mt19937 rng(15u);
+    std::vector<RenderSystem::TransparentDraw> draws;
+    for (uint32_t i = 0; i < 3000; ++i) {
+        draws.push_back(layered(static_cast<float>(rng() % 40) * 0.5f - 3.0f, 0,
+                                static_cast<int32_t>(rng() % 4), kInf, i));
+    }
+    std::vector<RenderSystem::TransparentDraw> reference = draws;
+    std::sort(reference.begin(), reference.end(),
+              [](const RenderSystem::TransparentDraw& lhs, const RenderSystem::TransparentDraw& rhs) {
+                  if (lhs.viewDepth != rhs.viewDepth) return lhs.viewDepth > rhs.viewDepth;
+                  if (lhs.sortKey != rhs.sortKey) return lhs.sortKey < rhs.sortKey;
+                  return lhs.gathered < rhs.gathered;
+              });
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == gatheredOrder(reference),
+              "3000 draws with layer 0 and no y rank come out in exactly the old order");
+}
+
+void testTheLayeredBlendedOrderMatchesALonghandReference() {
+    // Every key at once, finite data, many ties: the rule written out as a tuple
+    // compare. Layer ascending, depth descending, key ascending, rank descending,
+    // gather order.
+    std::mt19937 rng(16u);
+    std::vector<RenderSystem::TransparentDraw> draws;
+    for (uint32_t i = 0; i < 2000; ++i) {
+        const float rank = (rng() % 3 == 0) ? kInf : static_cast<float>(static_cast<int>(rng() % 9) - 4);
+        draws.push_back(layered(static_cast<float>(rng() % 5), static_cast<int32_t>(rng() % 3) - 1,
+                                static_cast<int32_t>(rng() % 3), rank, i));
+    }
+    std::vector<RenderSystem::TransparentDraw> reference = draws;
+    std::stable_sort(reference.begin(), reference.end(),
+                     [](const RenderSystem::TransparentDraw& a, const RenderSystem::TransparentDraw& b) {
+                         if (a.sortLayer != b.sortLayer) return a.sortLayer < b.sortLayer;
+                         if (a.viewDepth != b.viewDepth) return a.viewDepth > b.viewDepth;
+                         if (a.sortKey != b.sortKey) return a.sortKey < b.sortKey;
+                         if (a.yRank != b.yRank) return a.yRank > b.yRank;
+                         return false;   // stable: gather order
+                     });
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == gatheredOrder(reference),
+              "layer, depth, key, rank, gather order: 2000 draws, one answer");
+}
+
+void testALowerWorldYIsDrawnLater() {
+    // Same layer, depth and key: the draws are told apart by y alone, and the one
+    // lowest in the world (the nearest to the bottom of a +y-up screen) is last.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(0.0f, 0, 0, 3.0f, 0), layered(0.0f, 0, 0, -1.0f, 1), layered(0.0f, 0, 0, 2.0f, 2)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == (std::vector<uint32_t>{0, 2, 1}),
+              "y 3, then y 2, then y -1 last, on top");
+}
+
+void testADrawWithoutYSortIsTheFarthestOfItsGroup() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(0.0f, 0, 0, 2.0f, 0), layered(0.0f, 0, 0, kInf, 1), layered(0.0f, 0, 0, -3.0f, 2),
+        layered(0.0f, 0, 0, kInf, 3)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == (std::vector<uint32_t>{1, 3, 0, 2}),
+              "the two without ySort first, in gather order, then the ranked ones by y");
+}
+
+void testSortKeyOutranksTheYRank() {
+    // An authored key keeps its meaning: y orders only the draws that share one.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(0.0f, 0, 1, 50.0f, 0), layered(0.0f, 0, 0, -50.0f, 1)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(draws[0].gathered == 1 && draws[1].gathered == 0,
+              "key 0 before key 1 whatever the y: the key is not a tie-break of the rank");
+}
+
+void testDepthOutranksTheYRank() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(1.0f, 0, 0, 100.0f, 0), layered(8.0f, 0, 0, -5.0f, 1)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(draws[0].gathered == 1, "the farther draw is first: depth is consulted before y");
+}
+
+void testEqualRanksKeepGatherOrder() {
+    std::vector<RenderSystem::TransparentDraw> draws;
+    for (uint32_t i = 0; i < 6; ++i) draws.push_back(layered(0.0f, 0, 0, 1.5f, i));
+    std::reverse(draws.begin(), draws.end());
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == (std::vector<uint32_t>{0, 1, 2, 3, 4, 5}), "equal ranks: gather order");
+}
+
+void testANaNYRankIsDrawnLastAndTheOrderStaysTotal() {
+    // An entity at NaN is culled as visible, so a NaN y reaches the sort. It must
+    // not break the strict weak ordering (the finite draws around it would come
+    // out of order): NaN ranks last, which is the nearest, ties among NaNs fall
+    // to gather order.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        layered(0.0f, 0, 0, 1.0f, 0), layered(0.0f, 0, 0, kNaN, 1), layered(0.0f, 0, 0, 5.0f, 2),
+        layered(0.0f, 0, 0, kNaN, 3), layered(0.0f, 0, 0, -2.0f, 4), layered(0.0f, 0, 0, kInf, 5)};
+
+    RenderSystem::SortTransparentDraws(draws);
+
+    CHECK_MSG(gatheredOrder(draws) == (std::vector<uint32_t>{5, 2, 0, 4, 1, 3}),
+              "inf, 5, 1, -2, then the NaNs in gather order");
+
+    std::mt19937 rng(17u);
+    std::vector<RenderSystem::TransparentDraw> many;
+    for (uint32_t i = 0; i < 4000; ++i) {
+        const float rank = (rng() % 10 == 0) ? kNaN : static_cast<float>(rng() % 50) * 0.25f;
+        many.push_back(layered(0.0f, 0, 0, rank, i));
+    }
+    RenderSystem::SortTransparentDraws(many);
+    bool ordered = true;
+    bool seenNaN = false;
+    for (size_t i = 0; i < many.size(); ++i) {
+        if (std::isnan(many[i].yRank)) { seenNaN = true; continue; }
+        if (seenNaN) ordered = false;
+        if (i > 0 && !std::isnan(many[i - 1].yRank) && many[i - 1].yRank < many[i].yRank) ordered = false;
+    }
+    CHECK_MSG(ordered, "4000 draws with 10% NaN rank: every number before every NaN, high rank first");
+}
+
+void testYRankForIsTheOriginPlusTheOffsetOnlyWhenOn() {
+    CHECK_MSG(RenderSystem::YRankFor(false, 5.0f, 1.0f) == kInf, "off: no rank, whatever the y and offset");
+    CHECK_MSG(RenderSystem::YRankFor(false, -7.0f, 0.0f) == kInf, "off is the same for a negative y");
+    CHECK_NEAR(RenderSystem::YRankFor(true, 5.0f, 0.0f), 5.0f);
+    CHECK_NEAR(RenderSystem::YRankFor(true, 5.0f, -1.5f), 3.5f);
+    CHECK_NEAR(RenderSystem::YRankFor(true, -2.0f, 0.5f), -1.5f);
+    CHECK_MSG(std::isnan(RenderSystem::YRankFor(true, kNaN, 0.0f)), "a NaN y stays NaN (the comparator ranks it)");
+    CHECK_MSG(std::isnan(RenderSystem::YRankFor(true, 1.0f, kNaN)), "and so does a NaN offset");
+    CHECK_MSG(RenderSystem::kNoYRank == kInf, "the 'no y-sort' rank is +infinity, the farthest");
+}
+
+void testOpaqueLayerThenKeyThenRank() {
+    std::vector<RenderSystem::OpaqueDraw> draws{
+        opaqueDraw(1, 1, 0, kInf), opaqueDraw(2, 0, 5, kInf), opaqueDraw(3, 0, 0, kInf),
+        opaqueDraw(4, 0, 0, 4.0f), opaqueDraw(5, 0, 0, -4.0f), opaqueDraw(6, 0, 0, kInf)};
+
+    CHECK(RenderSystem::SortOpaqueDraws(draws));
+
+    CHECK_MSG(meshOrder(draws) == (std::vector<uint32_t>{3, 6, 4, 5, 2, 1}),
+              "layer 0: key 0 (no rank in gather order, then y 4, then y -4), key 5; then layer 1");
+}
+
+void testOpaqueSortIsStableOnEverything() {
+    std::vector<RenderSystem::OpaqueDraw> draws;
+    for (uint32_t i = 0; i < 12; ++i) draws.push_back(opaqueDraw(i, 2, 3, 1.0f));
+    CHECK(RenderSystem::SortOpaqueDraws(draws));
+    CHECK_MSG(meshOrder(draws) == (std::vector<uint32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}),
+              "equal on every key: the gather order, untouched");
+}
+
+void testTheOpaqueEarlyOutFiresOnlyWhenNothingHasAnOpinion() {
+    {
+        std::vector<RenderSystem::OpaqueDraw> draws;
+        for (uint32_t i = 0; i < 10; ++i) draws.push_back(opaqueDraw(i, 0, 0, kInf));
+        const std::vector<uint32_t> before = meshOrder(draws);
+        CHECK_MSG(!RenderSystem::SortOpaqueDraws(draws), "no layer, key or rank: nothing done");
+        CHECK_MSG(meshOrder(draws) == before, "and the list untouched");
+    }
+    {
+        std::vector<RenderSystem::OpaqueDraw> draws{opaqueDraw(0, 0, 0, kInf), opaqueDraw(1, -1, 0, kInf)};
+        CHECK_MSG(RenderSystem::SortOpaqueDraws(draws), "one layer is an opinion");
+        CHECK_MSG(draws[0].meshID == 1, "and it is honoured");
+    }
+    {
+        std::vector<RenderSystem::OpaqueDraw> draws{opaqueDraw(0, 0, 0, kInf), opaqueDraw(1, 0, 0, 2.0f),
+                                                    opaqueDraw(2, 0, 0, 1.0f)};
+        CHECK_MSG(RenderSystem::SortOpaqueDraws(draws), "one finite rank is an opinion");
+        CHECK_MSG(meshOrder(draws) == (std::vector<uint32_t>{0, 1, 2}), "no ySort first, then y 2, then y 1");
+    }
+    {
+        std::vector<RenderSystem::OpaqueDraw> draws{opaqueDraw(0, 0, 0, kInf), opaqueDraw(1, 0, 0, kNaN),
+                                                    opaqueDraw(2, 0, 0, 3.0f)};
+        CHECK_MSG(RenderSystem::SortOpaqueDraws(draws), "a NaN rank is an opinion too");
+        CHECK_MSG(meshOrder(draws) == (std::vector<uint32_t>{0, 2, 1}), "and the NaN is last");
+    }
+}
+
+void testTheLayeredOpaqueOrderMatchesALonghandReference() {
+    std::mt19937 rng(18u);
+    std::vector<RenderSystem::OpaqueDraw> draws;
+    for (uint32_t i = 0; i < 2000; ++i) {
+        const float rank = (rng() % 3 == 0) ? kInf : static_cast<float>(static_cast<int>(rng() % 9) - 4);
+        draws.push_back(opaqueDraw(i, static_cast<int32_t>(rng() % 3) - 1, static_cast<int32_t>(rng() % 3), rank));
+    }
+    std::vector<RenderSystem::OpaqueDraw> reference = draws;
+    std::stable_sort(reference.begin(), reference.end(),
+                     [](const RenderSystem::OpaqueDraw& a, const RenderSystem::OpaqueDraw& b) {
+                         if (a.sortLayer != b.sortLayer) return a.sortLayer < b.sortLayer;
+                         if (a.sortKey != b.sortKey) return a.sortKey < b.sortKey;
+                         if (a.yRank != b.yRank) return a.yRank > b.yRank;
+                         return false;
+                     });
+
+    CHECK(RenderSystem::SortOpaqueDraws(draws));
+
+    CHECK_MSG(meshOrder(draws) == meshOrder(reference), "layer, key, rank, gather order: 2000 draws, one answer");
+}
+
+void testTheLayeredSortsAreAPermutation() {
+    std::vector<RenderSystem::TransparentDraw> blendedDraws;
+    std::vector<RenderSystem::OpaqueDraw> opaqueDraws;
+    for (uint32_t i = 0; i < 64; ++i) {
+        blendedDraws.push_back(layered(static_cast<float>(i % 7), static_cast<int32_t>(i % 3), static_cast<int32_t>(i % 5),
+                                       (i % 4 == 0) ? kInf : static_cast<float>(i % 9), i));
+        opaqueDraws.push_back(opaqueDraw(i, static_cast<int32_t>(i % 3), static_cast<int32_t>(i % 5),
+                                         (i % 4 == 0) ? kInf : static_cast<float>(i % 9)));
+    }
+    RenderSystem::SortTransparentDraws(blendedDraws);
+    RenderSystem::SortOpaqueDraws(opaqueDraws);
+
+    std::vector<uint32_t> a = gatheredOrder(blendedDraws);
+    std::vector<uint32_t> b = meshOrder(opaqueDraws);
+    std::sort(a.begin(), a.end());
+    std::sort(b.begin(), b.end());
+    bool same = a.size() == 64 && b.size() == 64;
+    for (uint32_t i = 0; same && i < 64; ++i) same = a[i] == i && b[i] == i;
+    CHECK_MSG(same, "every draw of both passes survives, exactly once");
+}
+
 void testAnUntouchedStatsBlockIsAllZeroes() {
     // The class of bug the renderer documents having shipped: a counter nobody
     // initialised read zero for every frame the engine ever rendered. Cheap to
@@ -668,8 +975,27 @@ void runTests() {
     testAManyDrawSortWithNaNsIsStillOrdered();
     testFiniteDepthsSortExactlyAsTheyAlwaysDid();
     testAnUntouchedStatsBlockIsAllZeroes();
+
+    // S15: the sorting layer and the y rank.
+    testALayerOverrulesDepthInTheBlendedPass();
+    testALayerOutranksSortKeyToo();
+    testNegativeLayersSortBehindZero();
+    testLayerZeroEverywhereIsTodaysBlendedOrder();
+    testTheLayeredBlendedOrderMatchesALonghandReference();
+    testALowerWorldYIsDrawnLater();
+    testADrawWithoutYSortIsTheFarthestOfItsGroup();
+    testSortKeyOutranksTheYRank();
+    testDepthOutranksTheYRank();
+    testEqualRanksKeepGatherOrder();
+    testANaNYRankIsDrawnLastAndTheOrderStaysTotal();
+    testYRankForIsTheOriginPlusTheOffsetOnlyWhenOn();
+    testOpaqueLayerThenKeyThenRank();
+    testOpaqueSortIsStableOnEverything();
+    testTheOpaqueEarlyOutFiresOnlyWhenNothingHasAnOpinion();
+    testTheLayeredOpaqueOrderMatchesALonghandReference();
+    testTheLayeredSortsAreAPermutation();
 }
 
 } // namespace
 
-TEST_MAIN("test_draworder", 80)
+TEST_MAIN("test_draworder", 154)

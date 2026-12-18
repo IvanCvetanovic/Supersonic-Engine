@@ -1,6 +1,7 @@
 #include "core/Activation.hpp"
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
 
 #include <algorithm>
@@ -156,9 +157,20 @@ PushConstantData buildPushConstants(const entt::registry& registry, entt::entity
 
 } // namespace
 
+float RenderSystem::YRankFor(bool ySort, float worldY, float offset) {
+    return ySort ? worldY + offset : kNoYRank;
+}
+
 void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
     std::sort(draws.begin(), draws.end(),
               [](const TransparentDraw& lhs, const TransparentDraw& rhs) {
+                  // The sorting layer (S15) is the FIRST key and overrules the
+                  // depth below: a blended draw writes no depth, so its draw order
+                  // IS the picture, and a layer is how a 2D scene says "this strip
+                  // is in front of that one" whatever the camera's angle makes of
+                  // their distances. Layer 0 for every draw is today's order.
+                  if (lhs.sortLayer != rhs.sortLayer) return lhs.sortLayer < rhs.sortLayer;
+
                   // Back to front: the farthest along the view direction is
                   // drawn first, so nearer surfaces composite over it.
                   //
@@ -173,6 +185,14 @@ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
                   // on top - matching what the opaque pass means by it and what
                   // a person authoring a HUD expects.
                   if (lhs.sortKey != rhs.sortKey) return lhs.sortKey < rhs.sortKey;
+
+                  // The y rank (S15): a LOWER world y is drawn later, on top. Descending,
+                  // so the highest rank is first, a draw without ySort (+infinity) is the
+                  // farthest of its group, and a NaN is last (FloatOrdering.hpp, for the
+                  // reason the depth above has it). After the key, so an authored key
+                  // keeps its meaning and y orders only the draws that share one.
+                  if (DescendingNaNLast(lhs.yRank, rhs.yRank)) return true;
+                  if (DescendingNaNLast(rhs.yRank, lhs.yRank)) return false;
 
                   // Gather order, which makes this a TOTAL order. Without it
                   // two draws agreeing on both keys are left to std::sort, and
@@ -458,6 +478,10 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             // nothing, and the fallback below would hand it the cube instead.
             if (registry.all_of<TilemapComponent>(entity)) {
                 // Owned above.
+            } else if (registry.all_of<NineSliceComponent>(entity)) {
+                // A world nine-slice's mesh is the sync below the loop's to decide (S15), for the same reason a map's is: a box that bakes to
+                // nothing is handed the invalid id so that it draws nothing, and the fallback below would hand it the cube. It ignores a
+                // MeshComponent on the same entity, as a tilemap does.
             } else if (meshComponent != nullptr && !meshComponent->meshKey.empty()) {
                 // GEOMETRY THE GAME BUILT. Found, never acquired: it exists
                 // because something uploaded it, and there is no file or
@@ -615,6 +639,13 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             renderable.glossTextureID = textures.GetWhiteTexture();
         }
     }
+
+    // The world nine-slices (S15), AFTER the loop and not with the tilemaps before it: a slice's bake reads the size of the picture its
+    // renderable names, and that id is what the loop above has just resolved (before it, a slice's first frame would be baked against the
+    // white texture's 1x1, and a re-imported picture against the id it had before). It writes the renderable's mesh id and bounds itself,
+    // for the same reason: the loop's own refresh of them has already passed. A replace here bumps the mesh generation, so every entity
+    // re-resolves next frame, as a tilemap's does.
+    NineSliceSystem::Sync(registry, meshes, textures);
 }
 
 RenderSystem::ShadowAlpha RenderSystem::ShadowAlphaFor(const MaterialComponent* material) {
@@ -1022,18 +1053,28 @@ bool RenderSystem::SortOpaqueDraws(std::vector<OpaqueDraw>& draws) {
     // not in whatever sequence a stable sort of all-equal keys happens to
     // produce, which would be the same today and is not a promise the standard
     // makes about a list this code did not build.
-    bool anyKey = false;
+    //
+    // An opinion is a layer, a key or a y rank (S15). A draw with no y-sort holds
+    // +infinity, so "no opinion" is that exact value; a NaN is not it, and the
+    // comparison below must see it.
+    bool anyOpinion = false;
     for (const OpaqueDraw& draw : draws) {
-        if (draw.sortKey != 0) {
-            anyKey = true;
+        if (draw.sortLayer != 0 || draw.sortKey != 0 || draw.yRank != kNoYRank) {
+            anyOpinion = true;
             break;
         }
     }
-    if (!anyKey) return false;
+    if (!anyOpinion) return false;
 
+    // Layer, then key, then the y rank (descending, NaN last: a lower world y is
+    // drawn later), then the gather order, which the sort being stable keeps. The
+    // opaque pass writes depth, so the order decides only ties and overdraw, and a
+    // layer here is no more than the first key. The inspector says so.
     std::stable_sort(draws.begin(), draws.end(),
                      [](const OpaqueDraw& left, const OpaqueDraw& right) {
-                         return left.sortKey < right.sortKey;
+                         if (left.sortLayer != right.sortLayer) return left.sortLayer < right.sortLayer;
+                         if (left.sortKey != right.sortKey) return left.sortKey < right.sortKey;
+                         return DescendingNaNLast(left.yRank, right.yRank);
                      });
     return true;
 }
@@ -1349,7 +1390,9 @@ void RenderSystem::Render(
                 static_cast<uint32_t>(transparent.size()),
                 EquationFor(material->blend),
                 renderable.glossTextureID,
-                clampToEdge});
+                clampToEdge,
+                renderable.sortLayer,
+                YRankFor(renderable.ySort, world.matrix[3].y, renderable.ySortOffset)});
             continue;
         }
 
@@ -1368,7 +1411,9 @@ void RenderSystem::Render(
             renderable.overlayTextureID,
             renderable.sortKey,
             renderable.glossTextureID,
-            clampToEdge});
+            clampToEdge,
+            renderable.sortLayer,
+            YRankFor(renderable.ySort, world.matrix[3].y, renderable.ySortOffset)});
     }
 
     // Only when somebody has an opinion. With every key equal this returns

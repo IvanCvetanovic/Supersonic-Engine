@@ -1,0 +1,202 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/MeshData.hpp"
+
+namespace Supersonic {
+
+// A world-space nine-slice sprite (S15): a panel, a bar, a speech balloon or a
+// ground strip whose CORNERS keep their size while its edges and middle stretch
+// to fit a box of any size.
+//
+// The picture is the entity's MaterialComponent albedo, as a sprite's and a
+// tilemap's is; the entity needs a RenderableComponent and no MeshComponent (it
+// ignores one). The geometry is ONE mesh of up to nine quads, baked from this
+// component and the texture's pixel size, written through the mesh registry
+// under a key of its own (NineSliceSystem::MeshKey) and replaced when anything
+// it depends on changes.
+//
+// SIZE IS THE BOX, SCALE IS NOT. The entity's scale multiplies the whole mesh,
+// corners included, so a nine-slice resized by scaling stretches its corners
+// and is a plain sprite. The editor's scale tool therefore writes `size` for an
+// entity that has this component and leaves its scale alone
+// (NineSliceSystem::SizeAfterScale); a game resizes the box through `size`.
+//
+// Authored data and render state only: it is not in the state hash, as a
+// sprite's draw order is not.
+struct NineSliceComponent {
+    // The box, in world units, before the entity's scale.
+    glm::vec2 size{1.0f, 1.0f};
+
+    // How much of each edge of the TEXTURE is border, in texture pixels. All
+    // zero is a plain quad. Four numbers because a frame is rarely square.
+    struct Border {
+        float left{0.0f};
+        float top{0.0f};
+        float right{0.0f};
+        float bottom{0.0f};
+
+        bool any() const { return left > 0.0f || top > 0.0f || right > 0.0f || bottom > 0.0f; }
+        bool operator==(const Border&) const = default;
+    };
+    Border border;
+
+    // Texture pixels per world unit: a corner of `border` pixels is
+    // border / pixelsPerUnit units wide. 16 is what the Tiled import uses.
+    float pixelsPerUnit{16.0f};
+
+    // Where the entity's origin is in the box: (0,0) the bottom-left corner,
+    // (0.5,0.5) the middle, (1,1) the top-right. The box is rotated and scaled
+    // about it.
+    glm::vec2 pivot{0.5f, 0.5f};
+
+    // ---- Renderer scratch, unpersisted (the tilemap's, for the same reasons) --
+    uint64_t bakedHash{0};
+    static constexpr uint32_t kNoMesh = 0xFFFFFFFFu;  // MeshRegistry::kInvalidMesh; the system asserts it
+    uint32_t meshID{kNoMesh};
+};
+
+// Turns a NineSliceComponent into the mesh that draws it and keeps that mesh
+// current. The shape is TilemapSystem's: a pure Bake, a content hash, a key per
+// entity, and a Sync that is a template over the things that own the buffers,
+// so a suite hands it fakes (a MeshRegistry and a TextureRegistry need a
+// device, and no suite can build one).
+class NineSliceSystem {
+public:
+    // What one bake did, for the log and the inspector.
+    struct BakeReport {
+        // Quads written: 9 for a box with room for all of its corners, fewer
+        // when an edge has no border (a strip is 3 or 6), 1 for a plain quad.
+        uint32_t patches{0};
+
+        // A border was asked for and the box could not hold it: the box is
+        // smaller than its own corners, or a border is wider than the texture.
+        // The mesh is ONE quad over the whole box, uvs 0 to 1, which is a legible
+        // symptom (the picture smeared); shrinking the corners to fit would
+        // silently redesign the art. UICanvas::SliceNine refuses the same cases.
+        bool stretched{false};
+    };
+
+    // The geometry. `textureWidth` and `textureHeight` are the texture's pixel
+    // size (TextureRegistry::PixelSize), 0 when unknown, which draws the plain
+    // quad: the borders cannot be turned into uvs without it.
+    //
+    // The box is [0, size] in UICanvas::SliceNine's space (y down from the top
+    // edge), the corner is border / pixelsPerUnit, and the result is moved by
+    // the pivot and flipped into the mesh's y-up space, so patch (column, row) of
+    // the picture lands where it looks. One quad per patch in ModelLoader's
+    // GenerateQuad order and winding, +Z normal, white colour, v zero along the
+    // top edge of the image.
+    //
+    // False, with `out` empty, for a size that is not finite and positive on
+    // both axes: there is nothing to draw, and an empty mesh must never reach an
+    // upload (MeshRegistry::Upload answers one with the fallback cube).
+    static bool Bake(const NineSliceComponent& slice, uint32_t textureWidth, uint32_t textureHeight,
+                     MeshData& out, BakeReport* report = nullptr);
+
+    // Everything Bake reads and nothing else, over the component's authored
+    // fields and the texture size. Never zero: zero means "never baked".
+    static uint64_t ContentHash(const NineSliceComponent& slice, uint32_t textureWidth,
+                                uint32_t textureHeight);
+
+    // The mesh-registry key of an entity's mesh: by entity INDEX, as the
+    // tilemap's is, so an edit replaces the mesh behind one id. A prefix of its
+    // own, so it can never be a tilemap's key.
+    static std::string MeshKey(entt::entity entity);
+
+    // The new box after the scale tool turned an entity's scale from
+    // `scaleBefore` to `scaleAfter`: each axis of `size` times the ratio of the
+    // absolute values, so the box grows as the scale tool says and the scale
+    // itself stays where it was. An axis whose old or new scale is zero, or not
+    // finite, keeps its size (there is no ratio to take, and a scale dragged
+    // through zero must not collapse the box for good), and a flipped scale
+    // grows the box as its length does: the ratio is of the absolute values, so
+    // the result is never negative.
+    static glm::vec2 SizeAfterScale(const glm::vec2& size, const glm::vec3& scaleBefore,
+                                    const glm::vec3& scaleAfter);
+
+    // Brings every nine-slice's mesh up to date. `Meshes` has Find(key) -> id or
+    // kNoMesh, Upload(key, data) -> id and Replace(id, data); `Textures` has
+    // PixelSize(id, width, height) -> bool.
+    //
+    // Called AFTER the resource loop of RenderSystem::SyncResources, because it
+    // reads the renderable's albedo id and that loop is what resolves it: run
+    // before, a nine-slice's first frame would bake against the white texture's
+    // 1x1. It writes the renderable's meshID and bounds itself, for the same
+    // reason (the loop's own refresh of the bounds has already passed).
+    //
+    // The decisions are the tilemap's: unchanged hash costs the hash and hands
+    // the mesh over; changed is baked and uploaded (first sight) or replaced; one
+    // that bakes to nothing is handed kNoMesh with the bounds of a fresh
+    // renderable, and keeps its old mesh in its slot (the registry never recycles
+    // an id).
+    template <class Meshes, class Textures>
+    static void Sync(entt::registry& registry, Meshes& meshes, const Textures& textures) {
+        // A switched-off slice is not drawn (the draw gather skips it), so it is not baked or uploaded either; the first frame it is drawn pays for it.
+        const bool anyInactive = Activation::Any(registry);
+
+        auto view = registry.view<NineSliceComponent, RenderableComponent>();
+        for (auto entity : view) {
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            auto& slice = view.get<NineSliceComponent>(entity);
+            auto& renderable = view.get<RenderableComponent>(entity);
+
+            // The picture's size, 0 by 0 when the registry does not know it (a path that has not loaded, an id that names nothing): Bake draws a
+            // plain quad for that, and the next frame that knows the size rebakes, because the size is in the hash.
+            uint32_t textureWidth = 0;
+            uint32_t textureHeight = 0;
+            if (!textures.PixelSize(renderable.albedoTextureID, textureWidth, textureHeight)) {
+                textureWidth = 0;
+                textureHeight = 0;
+            }
+
+            const uint64_t hash = ContentHash(slice, textureWidth, textureHeight);
+            if (hash == slice.bakedHash) {
+                // Written every frame, as the tilemap's is: the renderable can be removed and added again in the inspector, at which point it
+                // holds the cube again and the slice still hashes as baked.
+                renderable.meshID = slice.meshID;
+                continue;
+            }
+
+            const std::string key = MeshKey(entity);
+            const uint32_t existing = meshes.Find(key);
+
+            MeshData data;
+            if (!Bake(slice, textureWidth, textureHeight, data)) {
+                slice.meshID = NineSliceComponent::kNoMesh;
+
+                // Nothing refreshes the bounds while the id is invalid, so an emptied slice would keep the box of its last bake and stay
+                // pickable across what it no longer draws. Back to what a fresh renderable holds.
+                const RenderableComponent fresh;
+                renderable.localBoundsMin = fresh.localBoundsMin;
+                renderable.localBoundsMax = fresh.localBoundsMax;
+            } else {
+                if (existing == NineSliceComponent::kNoMesh) {
+                    slice.meshID = meshes.Upload(key, data);
+                } else {
+                    // Replace bumps the registry's generation, so every entity re-resolves next frame and the shadow cache rebuilds: right, the
+                    // silhouette changed, and paid only on the frames a slice changes. The slot is kept (the registry never recycles an id).
+                    meshes.Replace(existing, data);
+                    slice.meshID = existing;
+                }
+
+                // Written here and not left to the resource loop's refresh: that loop runs BEFORE this and has already passed, so for the frame
+                // of a change the box would be the last one's.
+                renderable.localBoundsMin = data.boundsMin;
+                renderable.localBoundsMax = data.boundsMax;
+            }
+
+            renderable.meshID = slice.meshID;
+            slice.bakedHash = hash;
+        }
+    }
+};
+
+} // namespace Supersonic
