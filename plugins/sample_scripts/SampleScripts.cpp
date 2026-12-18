@@ -19,8 +19,9 @@
  *    nothing about a narrowing to one is an error to the compiler by default, which is why this
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
  *  - Tweens and animation events (14.12): ctx->animationEx starts and stops tweens (position, rotation, scale, tint, camera height or a state value, through 31 easing curves, on
- *    the tick, so a replay reproduces them), controls a sprite flipbook, and reads sprite events and finishes BY QUERY. Skeletal events and a clip's `finished` are the FRAME's and
- *    presentation only: never let one decide simulation state. AnimationDemoScript below is the sample, over assets/scenes/AnimationDemo.scene.
+ *    the tick, so a replay reproduces them), controls a sprite flipbook, and reads sprite events and finishes BY QUERY. Skeletal events and a clip's `finished` are the FRAME's
+ *    and are NOT in the block (a script runs inside a tick; a footstep from a model's clip is a layer's, in OnUpdate). AnimationDemoScript below is the sample, over
+ *    assets/scenes/AnimationDemo.scene.
  *  - Widgets (14.11): ctx->widgets reads and writes toggles and sliders by token, enables and focuses elements, switches focus navigation on and sets the player's UI scale;
  *    SettingsMenuScript below is the sample, and the header's note at the block says which of its reads a recording reproduces and which are live pointer state.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
@@ -726,8 +727,9 @@ void settingsMenuScript(SupersonicScriptContext* ctx) {
 //
 // WHAT IT SHOWS, and what a game copies. Everything it does is TICK scope: a tween runs by the tick's fixed step and is in the state hash while it exists, a sprite event is
 // derived from the flipbook's hashed state, and the counts the script keeps are its own per-entity state (also hashed), so a recording of this scene replays to the same
-// checkpoints (tools/check.sh replay pins them) at any frame rate. What it does NOT do is read a SKELETAL event or the clip's `finished` flag: those are the frame's and
-// presentation only (a footstep sound, a puff of dust), so a script that let one decide a counter could not be replayed; the header says so where the block is declared.
+// checkpoints (tools/check.sh replay pins them) at any frame rate. What it does NOT do is read a SKELETAL event or the clip's `finished` flag, because the block has no
+// call for them: they are the frame's and presentation only (a footstep sound, a puff of dust), and a script that let one decide a counter could not be replayed; the header says so
+// where the block is declared, and a layer reads them in OnUpdate.
 //
 // The prop has no script, on purpose: a tween on the transform of a scripted entity races that script's write-back (the header's note at tweenStart). Its tint and a state
 // value of this script's own entity are channels the context does not carry, which is why those two are safe to tween on a scripted entity.

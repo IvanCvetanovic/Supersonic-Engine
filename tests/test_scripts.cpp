@@ -273,8 +273,9 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
     // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
     CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
-    // The animation gameplay block (14.12): the opaque and fourteen slots, again a block of its own, and the 32-byte event it reads into.
-    CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 15 * sizeof(void*));
+    // The animation gameplay block (14.12): the opaque and eleven slots (the review pass took out the three skeletal reads: a tick script must not read the frame clock), again a
+    // block of its own, and the 32-byte event it reads into.
+    CHECK_EQ(sizeof(SupersonicScriptAnimationEx), 12 * sizeof(void*));
     CHECK_EQ(sizeof(SupersonicAnimationEvent), size_t{32});
 
     // Context layout is part of the ABI. Offsets rather than a total size: the

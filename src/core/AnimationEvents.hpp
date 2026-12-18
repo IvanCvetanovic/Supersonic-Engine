@@ -16,7 +16,10 @@
 //   skeletal - FRAME scope. Filled by AnimationSystem::Advance, which runs once per frame on the frame clock, outside the hash
 //              and outside the replay. PRESENTATION ONLY (a footstep sound, a dust puff): a game must not decide a hit, a
 //              score or any state a replay would have to reproduce by reading it. It is valid from AnimationSystem::Advance
-//              to the next one, and the ticks of a frame run BEFORE it, so a tick never sees the list of its own frame.
+//              to the next one, and the ticks of a frame run BEFORE it, so a tick never sees the list of its own frame. It is
+//              read by a LAYER, in OnUpdate (the frame's callback), and the script ABI does not carry it: a script runs only
+//              inside a tick, where a read of it would make the simulation (the audio ledger a footstep enters, the hash)
+//              depend on how many frames the machine drew (ScriptPluginApi.h, 14.12).
 
 #include <entt/entt.hpp>
 

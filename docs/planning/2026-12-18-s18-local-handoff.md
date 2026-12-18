@@ -28,7 +28,7 @@ Outcome at the foot, on a branch (`local-verification-s18`), and do not edit the
 - **Tweens and easing** on the tick: 31 curves held bit for bit to a Python transcription; position, rotation, scale, tint, camera height and a script's state value; once, looped or ping-ponged.
 - **Sockets** (`BoneAttachComponent`, scene key `BoneAttach`): a prop rides a named joint of a skinned entity, as a presentation pass after the pose is evaluated; `Restore` puts the matrices back at the
   top of the next frame so the tick never reads one.
-- **Script ABI 14.12**: `ctx->animationEx`, 14 slots after an opaque, and the 32-byte `SupersonicAnimationEvent`.
+- **Script ABI 14.12**: `ctx->animationEx`, 11 slots after an opaque (no skeletal read: the review pass took them out, a tick script must not read the frame clock), and the 32-byte `SupersonicAnimationEvent`.
 - **The Inspector** edits the keys and the socket and lists the running tweens.
 
 **Values that moved on purpose: none.** One value was ADDED: the new replay pin `PIN_ANIMATIONDEMO` in `tools/check.sh`, `assets/scenes/AnimationDemo.scene`, checkpoints
@@ -159,8 +159,8 @@ Write `assets/models/bender.gltf.events.json` beside the fixture rig:
 { "events": [ { "clip": "Bend", "time": 0.5, "name": "footstep" } ] }
 ```
 
-Run the editor on `tests/smoke/socket_prop.scene` with a layer or script that prints `skeletal` entries (none is shipped: the sample plugin counts sprite events only; a game's layer calls
-`FindAnimationEvents(registry)`). Expect one `SkeletalKey` entry named `footstep` per lap of the clip, none while the animator is paused, and a `[ClipEvents]` line in the log saying `1 event(s) attached`. Delete the sidecar
+Run the editor on `tests/smoke/socket_prop.scene` with a layer that prints `skeletal` entries from its `OnUpdate` (none is shipped; a script cannot read them, since the review pass took the
+skeletal reads out of the script ABI; a game's layer calls `FindAnimationEvents(registry)`). Expect one `SkeletalKey` entry named `footstep` per lap of the clip, none while the animator is paused, and a `[ClipEvents]` line in the log saying `1 event(s) attached`. Delete the sidecar
 afterwards. **What a failure means:** a lap that fires twice or never is `ClipEvents::Crossed`'s interval at a frame rate the suites did not cover (note the frame rate).
 
 ### L7: What a tween and a flipbook event look like (eyes)

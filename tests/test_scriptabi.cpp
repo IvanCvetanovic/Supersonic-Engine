@@ -280,7 +280,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
     /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
     /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
-    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 15}, // S18: the animation gameplay block, a new block after the widgets block: opaque and fourteen calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
 };
 
 std::string readFile(const char* path) {
@@ -513,9 +513,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptAnimationEx, spriteIsFinished), size_t{9} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptAnimationEx, spriteEventCount), size_t{10} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptAnimationEx, spriteEventAt), size_t{11} * kPointer);
-    CHECK_EQ(offsetof(SupersonicScriptAnimationEx, skeletalEventCount), size_t{12} * kPointer);
-    CHECK_EQ(offsetof(SupersonicScriptAnimationEx, skeletalEventAt), size_t{13} * kPointer);
-    CHECK_EQ(offsetof(SupersonicScriptAnimationEx, animatorIsFinished), size_t{14} * kPointer);
+    // And that is all of it: the block has NO slot after spriteEventAt. The skeletal reads it was first written with (skeletalEventCount, skeletalEventAt, animatorIsFinished)
+    // were the frame clock's, which a tick script must not read (testNoReadOfTheAnimationBlockDependsOnTheFrameClock); a slot added back is a change of this count.
+    CHECK_EQ(sizeof(SupersonicScriptAnimationEx), size_t{12} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptAnimationEx, spriteEventAt) + kPointer, sizeof(SupersonicScriptAnimationEx));
     CHECK_EQ(sizeof(SupersonicAnimationEvent), size_t{32});
     CHECK_EQ(offsetof(SupersonicAnimationEvent, entity), size_t{0});
     CHECK_EQ(offsetof(SupersonicAnimationEvent, kind), size_t{8});
@@ -526,8 +527,6 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicAnimationEvent, reserved), size_t{28});
     CHECK_EQ(SUPERSONIC_ANIM_EVENT_SPRITE_FRAME, 0);
     CHECK_EQ(SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED, 1);
-    CHECK_EQ(SUPERSONIC_ANIM_EVENT_SKELETAL_KEY, 2);
-    CHECK_EQ(SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED, 3);
     CHECK_EQ(SUPERSONIC_TWEEN_POSITION, 0);
     CHECK_EQ(SUPERSONIC_TWEEN_ROTATION, 1);
     CHECK_EQ(SUPERSONIC_TWEEN_SCALE, 2);
@@ -3777,7 +3776,6 @@ static void testTheAnimationExBlockRefusesWhatItCannotNameOrControl() {
         a.spriteRestart(a.opaque, token);
         a.spriteSetFrame(a.opaque, token, 2);
         CHECK_EQ(a.spriteIsFinished(a.opaque, token), 0);
-        CHECK_EQ(a.animatorIsFinished(a.opaque, token), 0);
     }
     const SpriteAnimationComponent& after = registry.get<SpriteAnimationComponent>(live);
     CHECK_MSG(after.frame == before.frame && after.playing == before.playing && after.elapsed == before.elapsed, "a token that names nothing, or no flipbook, writes nothing");
@@ -3848,63 +3846,112 @@ static void testTheAnimationExBlockReadsSpriteEventsByQuery() {
     CHECK_MSG(a.spriteEventAt(a.opaque, 0, &event) == 1 && event.entity == 0u, "an event whose owner is gone names no entity");
 }
 
-static void testTheAnimationExBlockReadsSkeletalEventsByQueryAndTheClipFinish() {
+// The record has the fields of a skeletal entry (`clip`, `time`) and a script is not given them: whatever an entry of the sprite list holds there, the script reads zero, and the
+// two kinds of the engine's skeletal entries are not numbers the ABI hands out.
+static void testTheAnimationExRecordCarriesNothingOfASkeletalEntry() {
     entt::registry registry;
     const entt::entity entity = registry.create();
     registry.emplace<TransformComponent>(entity);
-    registry.emplace<AnimatorComponent>(entity);
-    const entt::entity plain = addTweenable(registry);
-    (void)plain;
     const SupersonicEntity token = ScriptEngine::TokenOf(registry, entity);
     const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
     const SupersonicScriptAnimationEx& a = blocks.animationEx;
     SupersonicAnimationEvent event;
+    std::memset(&event, 0xAB, sizeof event);
 
-    CHECK_EQ(a.skeletalEventCount(a.opaque), 0);
-    CHECK_EQ(a.skeletalEventAt(a.opaque, 0, &event), 0);
-
-    // The list the animation step leaves: a key crossed, and the finish.
     auto& lists = registry.ctx().emplace<AnimationEvents>();
+    AnimationEvent entry;
+    entry.entity = entity;
+    entry.kind = AnimationEvent::SpriteFrame;
+    entry.nameId = EventQueue::NameId("step");
+    entry.name = "step";
+    entry.frame = 3;
+    entry.time = 0.5f;     // a skeletal entry's fields, in a sprite entry: a defect elsewhere, not a number a script is shown
+    entry.clip = "walk";
+    lists.sprite.push_back(entry);
+    // The frame clock's own list is there and is not read by any slot.
     AnimationEvent key;
     key.entity = entity;
     key.kind = AnimationEvent::SkeletalKey;
     key.nameId = EventQueue::NameId("footstep");
-    key.time = 0.5f;
-    key.name = "footstep";
     key.clip = "walk";
     lists.skeletal.push_back(key);
-    AnimationEvent done;
-    done.entity = entity;
-    done.kind = AnimationEvent::SkeletalFinished;
-    done.clip = "walk";
-    lists.skeletal.push_back(done);
-    // A sprite entry in the other list does not appear in this one.
-    AnimationEvent sprite;
-    sprite.entity = entity;
-    sprite.kind = AnimationEvent::SpriteFrame;
-    lists.sprite.push_back(sprite);
 
-    CHECK_EQ(a.skeletalEventCount(a.opaque), 2);
     CHECK_EQ(a.spriteEventCount(a.opaque), 1);
-    CHECK_EQ(a.skeletalEventAt(a.opaque, 0, &event), 1);
-    CHECK_EQ(event.kind, static_cast<unsigned int>(SUPERSONIC_ANIM_EVENT_SKELETAL_KEY));
+    CHECK_EQ(a.spriteEventAt(a.opaque, 0, &event), 1);
     CHECK_EQ(event.entity, token);
-    CHECK_EQ(event.name, blocks.events.nameId(blocks.events.opaque, "footstep"));
-    CHECK_EQ(event.clip, blocks.events.nameId(blocks.events.opaque, "walk"));
-    CHECK_EQ(event.time, 0.5f);
-    CHECK_EQ(event.frame, 0u);
-    CHECK_EQ(a.skeletalEventAt(a.opaque, 1, &event), 1);
-    CHECK_EQ(event.kind, static_cast<unsigned int>(SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED));
-    CHECK_EQ(event.name, 0u);
-    CHECK_EQ(event.clip, blocks.events.nameId(blocks.events.opaque, "walk"));
-    CHECK_EQ(a.skeletalEventAt(a.opaque, 2, &event), 0);
-    CHECK_EQ(a.skeletalEventAt(a.opaque, -1, &event), 0);
-    CHECK_EQ(a.skeletalEventAt(a.opaque, 0, nullptr), 0);
+    CHECK_EQ(event.kind, static_cast<unsigned int>(SUPERSONIC_ANIM_EVENT_SPRITE_FRAME));
+    CHECK_EQ(event.name, blocks.events.nameId(blocks.events.opaque, "step"));
+    CHECK_EQ(event.frame, 3u);
+    CHECK_EQ(event.clip, 0u);
+    CHECK_EQ(event.time, 0.0f);
+    CHECK_EQ(event.reserved, 0u);
+    CHECK_EQ(a.spriteEventAt(a.opaque, 1, &event), 0);
+}
 
-    // The clip's finish, read by entity: the animator's own flag.
-    CHECK_EQ(a.animatorIsFinished(a.opaque, token), 0);
-    registry.get<AnimatorComponent>(entity).finished = true;
-    CHECK_EQ(a.animatorIsFinished(a.opaque, token), 1);
+// REVIEW PASS (S18): a script runs only inside a tick, so whatever the block lets it read is read BY THE SIMULATION, and the simulation may read only what a replay
+// reproduces. The skeletal event list and an animator's `finished` are the FRAME clock's (AnimationSystem::Advance, once a frame, outside the hash, absent headless), so a
+// script that let one decide anything (a footstep sound is the header's own example) made the hash a function of the frame rate. Two worlds the hash cannot tell apart, one
+// of which has a skeletal event pending and a finished clip, must give a script exactly the same answers to everything the block can be asked, and the same hash after it.
+static void testNoReadOfTheAnimationBlockDependsOnTheFrameClock() {
+    struct World {
+        entt::registry registry;
+        entt::entity entity{entt::null};
+        SupersonicEntity token{0};
+    };
+    const auto build = [](World& w, bool frameClockState) {
+        EntityIds::Attach(w.registry);
+        w.entity = addFlipbook(w.registry, {{1, "step"}});
+        w.registry.emplace<TransformComponent>(w.entity);
+        auto& animator = w.registry.emplace<AnimatorComponent>(w.entity);
+        EntityIds::Assign(w.registry, w.entity);
+        w.token = ScriptEngine::TokenOf(w.registry, w.entity);
+        if (frameClockState) {
+            animator.finished = true;
+            auto& lists = w.registry.ctx().emplace<AnimationEvents>();
+            AnimationEvent key;
+            key.entity = w.entity;
+            key.kind = AnimationEvent::SkeletalKey;
+            key.nameId = EventQueue::NameId("footstep");
+            key.name = "footstep";
+            key.clip = "walk";
+            lists.skeletal.push_back(key);
+        }
+    };
+    World quiet, busy;
+    build(quiet, false);
+    build(busy, true);
+    CHECK_MSG(StateHash::Compute(quiet.registry) == StateHash::Compute(busy.registry), "the two worlds hash alike: the frame clock's state is not in the hash");
+
+    // The whole read surface of the block, as one list of numbers. (A slot added to the block is a change of its size, pinned above, and has to be added HERE.)
+    const auto readEverything = [](World& w) {
+        std::vector<long long> answers;
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+        const SupersonicScriptAnimationEx& a = blocks.animationEx;
+        answers.push_back(a.tweenIsActive(a.opaque, w.token, 0));
+        answers.push_back(a.tweenIsFinished(a.opaque, w.token, 0));
+        answers.push_back(a.spriteIsFinished(a.opaque, w.token));
+        answers.push_back(a.spriteEventCount(a.opaque));
+        SupersonicAnimationEvent event;
+        answers.push_back(a.spriteEventAt(a.opaque, 0, &event));
+        return answers;
+    };
+    CHECK_MSG(readEverything(quiet) == readEverything(busy), "everything a script can read of the animation block is the same in a world with a skeletal event pending and a clip finished");
+
+    // And what a script does with what it CAN read: the sound it plays on the strength of an answer enters the audio ledger, which the hash folds, so the hash after it must not
+    // depend on the frame clock either. (With the skeletal reads this was the footstep script the header first advertised, and it did.)
+    const auto sound = [](World& w) {
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(w.registry);
+        const SupersonicScriptAnimationEx& a = blocks.animationEx;
+        if (a.spriteEventCount(a.opaque) > 0 || a.spriteIsFinished(a.opaque, w.token)) blocks.audio.play(blocks.audio.opaque, "step.wav", 1.0f, 1.0f, 0, 0);
+        blocks.audio.play(blocks.audio.opaque, "always.wav", 1.0f, 1.0f, 0, 0);
+    };
+    sound(quiet);
+    sound(busy);
+    CHECK_MSG(StateHash::Compute(quiet.registry) == StateHash::Compute(busy.registry), "a tick script that plays a sound on what the block lets it read leaves the two worlds hashing alike");
+    // The frame clock's state is still there, untouched: nothing in the block read it, wrote it or cleared it.
+    CHECK_MSG(busy.registry.get<AnimatorComponent>(busy.entity).finished && busy.registry.ctx().find<AnimationEvents>() != nullptr &&
+                  busy.registry.ctx().find<AnimationEvents>()->skeletal.size() == 1u,
+              "and the skeletal list and the finished flag are as the frame left them");
 }
 
 static void testTheAnimationExBlockToleratesAnOpaqueOfNull() {
@@ -3931,12 +3978,9 @@ static void testTheAnimationExBlockToleratesAnOpaqueOfNull() {
         a.spriteRestart(nullptr, t);
         a.spriteSetFrame(nullptr, t, 3);
         CHECK_EQ(a.spriteIsFinished(nullptr, t), 0);
-        CHECK_EQ(a.animatorIsFinished(nullptr, t), 0);
     }
     CHECK_EQ(a.spriteEventCount(nullptr), 0);
     CHECK_EQ(a.spriteEventAt(nullptr, 0, &event), 0);
-    CHECK_EQ(a.skeletalEventCount(nullptr), 0);
-    CHECK_EQ(a.skeletalEventAt(nullptr, 0, &event), 0);
     CHECK_MSG(registry.try_get<TweenComponent>(entity) == nullptr && registry.get<SpriteAnimationComponent>(entity).frame == 1u && registry.get<SpriteAnimationComponent>(entity).playing,
               "a null opaque writes nothing to the registry it was never given");
     CHECK_EQ(a.spriteEventCount(blocks.animationEx.opaque), 1);   // and the one the real opaque reads is still there
@@ -4058,9 +4102,10 @@ static void runTests() {
     testTheAnimationExBlockControlsAFlipbook();
     testTheAnimationExBlockRefusesWhatItCannotNameOrControl();
     testTheAnimationExBlockReadsSpriteEventsByQuery();
-    testTheAnimationExBlockReadsSkeletalEventsByQueryAndTheClipFinish();
+    testTheAnimationExRecordCarriesNothingOfASkeletalEntry();
+    testNoReadOfTheAnimationBlockDependsOnTheFrameClock();
     testTheAnimationExBlockToleratesAnOpaqueOfNull();
     testAScriptStartsATweenAndHearsASpriteEventThroughTheRealPass();
 }
 
-TEST_MAIN("test_scriptabi", 1240)
+TEST_MAIN("test_scriptabi", 1227)

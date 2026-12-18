@@ -97,7 +97,7 @@
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
  *  14.12 (S18) - the animation gameplay block: one new BLOCK, SupersonicScriptAnimationEx, after the last pointer of the context (`animationEx`), and the struct
- *       SupersonicAnimationEvent it reads events into. It holds FIVE things, each documented where the block is declared:
+ *       SupersonicAnimationEvent it reads events into. It holds FOUR things, each documented where the block is declared:
  *         - TWEENS (tweenStart, tweenStop, tweenIsActive, tweenIsFinished): a value moved from `from` to `to` over a duration of SIMULATION seconds through one of the 31
  *           easing curves of core/Easing.hpp (kind 0 is linear, then 1 + 3 * family + mode: the numbers are the ABI's and never change), on a position, rotation, scale, material
  *           tint, camera ortho height or one named script state value. The tween runs on the tick, so a replay reproduces it and it is in the state hash while it exists (a
@@ -107,10 +107,12 @@
  *         - SPRITE EVENTS (spriteEventCount, spriteEventAt): the cells the tick's flipbook step ENTERED that the scene authored an event on, and the tick a non-looping run stopped
  *           on its last cell, read BY QUERY as contacts are (not a callback, not through the event queue: see core/AnimationEvents.hpp for why). Derived from hashed state, so a
  *           replay produces the same list from any checkpoint. Scope: tick.
- *         - SKELETAL EVENTS (skeletalEventCount, skeletalEventAt) and animatorIsFinished: the keys of a clip a frame's animation step crossed (from the model's `.events.json`
- *           sidecar) and the end of a non-looping clip. SKELETAL ANIMATION RUNS ON THE FRAME CLOCK AND IS NOT IN THE REPLAY, so these are PRESENTATION: a footstep sound, a dust
- *           puff. A script must not let one decide simulation state; a tick reads the list of the PREVIOUS frame (the frame's ticks run before its animation step), a hidden or
- *           headless run has none, and two machines at different frame rates see different lists. Scope: frame.
+ *       There is NO skeletal read in the block, and that is a decision and not a gap (the block's first form had three, skeletalEventCount, skeletalEventAt and
+ *       animatorIsFinished, which S18's review pass took out before 14.12 left the branch). A script runs only inside a tick, and skeletal animation runs on the FRAME clock, outside
+ *       the hash and the replay: what a tick read of it was the list of the previous frame, which a frame of no tick never showed it, a frame of two showed twice, and a
+ *       headless run did not have. A sound played from it (the use the header advertised) entered the audio ledger, which the hash folds, so the hash became a function of the
+ *       frame rate. Skeletal events and a clip's `finished` are for a LAYER's OnUpdate (the frame's callback), through AnimationEvents::skeletal and AnimatorComponent::finished,
+ *       and a tick script gets none of it, as it gets no audio device state and no window focus.
  *       Sockets (BoneAttachComponent) need no script call: they are a scene component the engine resolves after the frame's poses.
  *       Appended as a block of its own, as the audio and widgets blocks were, so that the lanes of a wave that add to other blocks do not meet in one struct. NO existing slot
  *       changed signature or meaning. A plugin built against an earlier minor loads in an engine of 14.12 and has no animationEx block; one built against 14.12 is refused by an
@@ -325,8 +327,8 @@
  *                       kind (3), one block of its own after the audio block. S13 added no ABI.
  *  (S6's remainder, world append setParent (queued) and lookup appends parentOf and childrenOf, held 14.9 in this table until S11's audio block took the number;
  *                       it takes the next free minor when it lands.)
- *  14.12 [S18] LANDED   the animation gameplay block (tween start and stop, sprite play, stop, restart and set-frame, sprite and skeletal events read by query, and
- *                       `finished` for a flipbook and a clip), a new block after the widgets block (the 14.12 entry above). The plan filed S18's animation events, sockets
+ *  14.12 [S18] LANDED   the animation gameplay block (tween start and stop, sprite play, stop, restart and set-frame, sprite events read by query, and
+ *                       `finished` for a flipbook; no skeletal read, see the 14.12 entry above), a new block after the widgets block. The plan filed S18's animation events, sockets
  *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6, S16 and S27, which take the next free minors when they land. The event
  *                       KINDS for animation events are not event-queue kinds: an animation event is read by query, not delivered through events->at.
  *  next [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
@@ -1338,11 +1340,12 @@ typedef struct SupersonicScriptWidgets {
  *
  * THE TWO CLOCKS, which decide what a script may do with each call. The engine animates on two:
  *   the TICK  - tweens and sprite flipbooks. Their state is in the state hash (a tween only while one exists), they advance by the fixed tick length, and a recording replays them
- *               exactly. Every call about them below is TICK scope: it may decide simulation state.
- *   the FRAME - skeletal animation. The animator is not in the hash and advances by the frame's delta, once per frame. Its events and its `finished` are FRAME scope: they are
- *               PRESENTATION (a footstep sound, a puff of dust, a "reload done" flourish). A script must not let one decide a hit, a score or anything a replay has to reproduce:
- *               a recording does not hold them, a replay at another frame rate sees other lists, a headless run sees none, and the tick reads the list of the PREVIOUS frame.
- * Tick-driven skeletal animation (a skeleton in the hash) is a separate decision the engine has not taken.
+ *               exactly. Every call below is TICK scope: it may decide simulation state.
+ *   the FRAME - skeletal animation. The animator is not in the hash and advances by the frame's delta, once per frame, so its events and its `finished` are PRESENTATION (a
+ *               footstep sound, a puff of dust, a "reload done" flourish) and are NOT IN THIS BLOCK: a script runs inside a tick, a tick that read them would make the simulation a
+ *               function of the frame rate (a recording does not hold them, a frame with no tick shows them to nobody and one with two shows them twice, a headless run has none),
+ *               so they are read by a layer in OnUpdate, from AnimationEvents::skeletal and AnimatorComponent::finished (core/AnimationEvents.hpp).
+ * Tick-driven skeletal animation (a skeleton in the hash) is a separate decision the engine has not taken; it is the thing that would put them here.
  *
  * TWEENS. tweenStart moves a value from `from` to `to` over `duration` seconds of SIMULATION time (the tick's fixed step, so a hit-stop delays it and a time scale of one half halves
  * its speed; there is no unscaled variant) through the easing curve `easing`: 0 is linear, then 1 + 3 * family + mode with the families Quad 0, Cubic 1, Quart 2, Quint 3, Sine 4,
@@ -1363,13 +1366,10 @@ typedef struct SupersonicScriptWidgets {
  *
  * SPRITE CONTROL acts on an entity's SpriteAnimationComponent. A frame number is counted from the run's first frame, as the component's is.
  *
- * ANIMATION EVENTS are read by QUERY, as contacts are: the list is the tick's (sprite) or the last frame's (skeletal), and a script walks it with count and at. A sprite event comes
- * from an authored track (the scene's "SpriteEvents" key: which cell of the run names an event) and fires when a flipbook step ENTERS that cell; a skeletal event comes from the
- * model's sidecar file `<model path>.events.json` and fires when a frame's animation crosses its time. Both carry the name as the same 32-bit FNV-1a id events->nameId gives, so
- * a script compares numbers.
+ * SPRITE EVENTS are read by QUERY, as contacts are: the list is the tick's, and a script walks it with count and at. An event comes from an authored track (the scene's "SpriteEvents" key: which cell of the run names an event) and fires when a flipbook step
+ * ENTERS that cell; it carries the name as the same 32-bit FNV-1a id events->nameId gives, so a script compares numbers.
  *
- * Scope: tick for the tween calls, the sprite control calls and spriteEventCount, spriteEventAt, spriteIsFinished; frame for skeletalEventCount, skeletalEventAt and
- * animatorIsFinished (PRESENTATION ONLY, see above). */
+ * Scope: TICK for every call of the block. */
 #define SUPERSONIC_TWEEN_POSITION 0
 #define SUPERSONIC_TWEEN_ROTATION 1
 #define SUPERSONIC_TWEEN_SCALE 2
@@ -1384,12 +1384,12 @@ typedef struct SupersonicScriptWidgets {
 /* The kinds of SupersonicAnimationEvent::kind. Not event-queue kinds: an animation event is read by query and is not delivered through events->at. */
 #define SUPERSONIC_ANIM_EVENT_SPRITE_FRAME 0         /* a flipbook step entered a cell an authored event names; `frame` is the cell */
 #define SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED 1      /* a non-looping flipbook stopped on its last cell this tick */
-#define SUPERSONIC_ANIM_EVENT_SKELETAL_KEY 2         /* an authored key of a clip was crossed; `time` is the key's time in the clip, `clip` the clip's name id */
-#define SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED 3    /* a non-looping clip reached its end this frame */
+/* 2 and 3 are not handed out: they are the engine's own kinds of a skeletal key and a clip's finish (core/AnimationEvents.hpp), which a tick script is not given. */
 
-/* One animation event, as a script reads it: 32 bytes on every ABI. `name` and `clip` are the 32-bit FNV-1a of the UTF-8 name (the id events->nameId answers), 0 for a Finished
- * entry (and for the clip of a sprite entry). `frame` is the cell of a sprite entry, counted from the run's first frame, and 0 for a skeletal one; `time` is a skeletal entry's key
- * time in seconds and 0 for a sprite one. `entity` is the token of the entity that owns the sprite or the animator, 0 when it is gone. `reserved` is zero. */
+/* One sprite event, as a script reads it: 32 bytes on every ABI. `name` is the 32-bit FNV-1a of the UTF-8 name (the id events->nameId answers), 0 for a Finished entry. `frame` is
+ * the cell, counted from the run's first frame. `clip` and `time` are 0 in 14.12 and `reserved` is zero: they are the fields of a skeletal entry, which the engine keeps for its
+ * layers and a tick script is not given, left in the record so that it keeps the size every pin and plugin has been built against. `entity` is the token of the entity that owns
+ * the flipbook, 0 when it is gone. */
 typedef struct SupersonicAnimationEvent {
     SupersonicEntity entity;
     unsigned int kind;
@@ -1441,14 +1441,6 @@ typedef struct SupersonicScriptAnimationEx {
      * index out of range or a null out. The list is rebuilt every tick (and is empty on a tick the world is held), so a script reads it on the tick it fired. */
     int (*spriteEventCount)(void* opaque);
     int (*spriteEventAt)(void* opaque, int index, SupersonicAnimationEvent* out);
-
-    /* The skeletal events of the last frame's animation step, as above. FRAME scope: presentation only. A tick reads the list of the frame BEFORE the one it runs in. */
-    int (*skeletalEventCount)(void* opaque);
-    int (*skeletalEventAt)(void* opaque, int index, SupersonicAnimationEvent* out);
-
-    /* 1 when `entity`'s animator is a non-looping clip that has reached its end (its last pose, or its first when it plays backward), else 0, including for an entity with no
-     * animator and a clip that is looping. FRAME scope: presentation only. This is what isPlaying could not say: a one-shot clip clamps at its last pose and `playing` stays set. */
-    int (*animatorIsFinished)(void* opaque, SupersonicEntity entity);
 } SupersonicScriptAnimationEx;
 
 /* Per-entity state handed to a script each tick. The engine copies values in
@@ -1615,7 +1607,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
     "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
     "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationEx) == 15 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationEx) == 12 * sizeof(void*),
     "SupersonicScriptAnimationEx changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicAnimationEvent) == 32,
     "SupersonicAnimationEvent changed; it is 32 bytes on every ABI");
@@ -1734,9 +1726,6 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteSetFrame) == 8
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteIsFinished) == 9 * sizeof(void*), "14.12 animationEx layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteEventCount) == 10 * sizeof(void*), "14.12 animationEx layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, spriteEventAt) == 11 * sizeof(void*), "14.12 animationEx layout changed");
-SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, skeletalEventCount) == 12 * sizeof(void*), "14.12 animationEx layout changed");
-SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, skeletalEventAt) == 13 * sizeof(void*), "14.12 animationEx layout changed");
-SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationEx, animatorIsFinished) == 14 * sizeof(void*), "14.12 animationEx layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, entity) == 0, "14.12 animation event layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, kind) == 8, "14.12 animation event layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, name) == 12, "14.12 animation event layout changed");
@@ -1744,7 +1733,7 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, clip) == 16, "14.12 ani
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, frame) == 20, "14.12 animation event layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, time) == 24, "14.12 animation event layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicAnimationEvent, reserved) == 28, "14.12 animation event layout changed");
-SUPERSONIC_ABI_ASSERT(SUPERSONIC_ANIM_EVENT_SKELETAL_FINISHED == 3, "the animation event kinds are numbers 0 to 3");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_ANIM_EVENT_SPRITE_FINISHED == 1, "the animation event kinds a script is handed are numbers 0 and 1");
 SUPERSONIC_ABI_ASSERT(SUPERSONIC_EVENT_UI_VALUE_CHANGED == 3, "the UI_VALUE_CHANGED event kind is number 3");
 
 /* The context is pinned member by member, not just by total size: reordering

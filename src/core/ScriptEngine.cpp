@@ -661,7 +661,8 @@ void scriptWidgetsSetImage(void* opaque, SupersonicEntity entityId, const char* 
 //
 // The engine side of SupersonicScriptAnimationEx (S18). `opaque` is the registry the current update is running over. Every call that takes an entity resolves its token first and
 // answers as for nothing (0, no write) when it names nothing or names an entity without what the call needs. The tween and flipbook calls write state the HASH holds and are made on
-// the tick by a script, so a replay makes them again; the events are lists the tick (sprite) or the last frame (skeletal) left, read in place.
+// the tick by a script, so a replay makes them again; the events are the list the tick left, read in place.
+// There is no skeletal read: skeletal animation is the frame clock's, outside the hash and the replay, and a script runs only inside a tick (ScriptPluginApi.h, 14.12).
 
 entt::entity animExEntity(void* opaque, SupersonicEntity entityId, entt::registry*& outRegistry) {
     outRegistry = static_cast<entt::registry*>(opaque);
@@ -762,16 +763,17 @@ int scriptAnimExSpriteIsFinished(void* opaque, SupersonicEntity entityId) {
     return (sprite && SpriteEvents::IsFinished(*sprite)) ? 1 : 0;
 }
 
-// One list's entry as the script reads it. The names are the ids events->nameId answers; the entity is the token of the owner, 0 when it is gone.
+// A sprite list's entry as the script reads it. The name is the id events->nameId answers; the entity is the token of the owner, 0 when it is gone. `clip` and `time` are the
+// fields of a skeletal entry, which a script is not given, so they are zero here whatever the entry holds (the record keeps its 32 bytes).
 int animExEventAt(entt::registry& registry, const std::vector<AnimationEvent>& list, int index, SupersonicAnimationEvent* out) {
     if (!out || index < 0 || static_cast<size_t>(index) >= list.size()) return 0;
     const AnimationEvent& event = list[static_cast<size_t>(index)];
     out->entity = ScriptEngine::TokenOf(registry, event.entity);
     out->kind = event.kind;
     out->name = event.nameId;
-    out->clip = event.clip.empty() ? 0u : EventQueue::NameId(event.clip);
+    out->clip = 0;
     out->frame = event.frame;
-    out->time = event.time;
+    out->time = 0.0f;
     out->reserved = 0;
     return 1;
 }
@@ -788,28 +790,6 @@ int scriptAnimExSpriteEventAt(void* opaque, int index, SupersonicAnimationEvent*
     if (!registry) return 0;
     const AnimationEvents* events = FindAnimationEvents(*registry);
     return events ? animExEventAt(*registry, events->sprite, index, out) : 0;
-}
-
-int scriptAnimExSkeletalEventCount(void* opaque) {
-    auto* registry = static_cast<entt::registry*>(opaque);
-    if (!registry) return 0;
-    const AnimationEvents* events = FindAnimationEvents(*registry);
-    return events ? static_cast<int>(events->skeletal.size()) : 0;
-}
-
-int scriptAnimExSkeletalEventAt(void* opaque, int index, SupersonicAnimationEvent* out) {
-    auto* registry = static_cast<entt::registry*>(opaque);
-    if (!registry) return 0;
-    const AnimationEvents* events = FindAnimationEvents(*registry);
-    return events ? animExEventAt(*registry, events->skeletal, index, out) : 0;
-}
-
-int scriptAnimExAnimatorIsFinished(void* opaque, SupersonicEntity entityId) {
-    entt::registry* registry = nullptr;
-    const entt::entity entity = animExEntity(opaque, entityId, registry);
-    if (entity == entt::null) return 0;
-    const auto* animator = registry->try_get<AnimatorComponent>(entity);
-    return (animator && animator->finished) ? 1 : 0;
 }
 
 // ---- Authored parameters and per-entity scratch --------------------------
@@ -1747,8 +1727,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                                 scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
         SupersonicScriptAnimationEx{&registry, scriptAnimExTweenStart, scriptAnimExTweenStop, scriptAnimExTweenIsActive, scriptAnimExTweenIsFinished,
                                     scriptAnimExSpritePlay, scriptAnimExSpriteStop, scriptAnimExSpriteRestart, scriptAnimExSpriteSetFrame, scriptAnimExSpriteIsFinished,
-                                    scriptAnimExSpriteEventCount, scriptAnimExSpriteEventAt, scriptAnimExSkeletalEventCount, scriptAnimExSkeletalEventAt,
-                                    scriptAnimExAnimatorIsFinished},
+                                    scriptAnimExSpriteEventCount, scriptAnimExSpriteEventAt},
     };
 }
 
