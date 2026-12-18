@@ -15,8 +15,12 @@
 #include "TestHarness.hpp"
 
 #include "core/ComponentCodec.hpp"
+#include "core/Activation.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/Components.hpp"
+#include "core/EventQueue.hpp"
 #include "core/SpriteAnimationSystem.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/StateHash.hpp"
 
 #include <cmath>
@@ -626,6 +630,373 @@ static void testASpriteWithNoMaterialYetStillKeepsTime() {
     CHECK_MSG(sprite.frame == 1u, "the clock runs whether or not anything is reading it");
 }
 
+// --- sprite events and finished (S18) --------------------------------------------------------------------------------------
+
+// The sprite list, or an empty one when the registry has made none (a test that reaches for it must fail, not fault).
+static const std::vector<AnimationEvent>& spriteList(const entt::registry& registry) {
+    static const std::vector<AnimationEvent> none;
+    const AnimationEvents* events = FindAnimationEvents(registry);
+    return events != nullptr ? events->sprite : none;
+}
+
+static SpriteEventsComponent track(std::initializer_list<std::pair<uint32_t, const char*>> keys) {
+    SpriteEventsComponent component;
+    for (const auto& key : keys) component.events.push_back({key.first, key.second});
+    return component;
+}
+
+static void testTheEventStepEndsWhereAdvanceEndsForEveryRateAndRunToTheBit() {
+    // SpriteEvents::Advance is SpriteAnimationSystem::Advance's loop on a copy, recording the cells it enters. The claim that
+    // makes the events replay-safe is that the copy and the original agree, so this runs both over a wide grid of rates, steps,
+    // run lengths, loop modes and starting states and requires the same frame, the same carried time to the bit and the same
+    // playing flag, tick after tick, including the rates past the step budget (where the copy marks itself truncated and is
+    // not compared on the closed-form remainder).
+    const float rates[] = {0.0f, 0.5f, 1.0f, 7.5f, 12.0f, 24.0f, 60.0f, 240.0f, 1000.0f, 61440.0f, 100000.0f, 1.0e9f};
+    const float steps[] = {0.0f, kTick, 1.0f / 120.0f, 0.045f, 0.5f, 1.0f, 25.0f};
+    const uint32_t grids[][3] = {{1, 1, 0}, {2, 2, 0}, {4, 4, 0}, {8, 1, 3}, {3, 5, 7}, {4, 4, 100}, {1, 1, 1}, {2, 1, 2}};
+    int compared = 0;
+    int truncated = 0;
+    SpriteEvents::Step step;
+    for (const float fps : rates) {
+        for (const float delta : steps) {
+            for (const auto& g : grids) {
+                for (const bool loop : {true, false}) {
+                    for (const bool startPlaying : {true, false}) {
+                        SpriteAnimationComponent real = sheet(g[0], g[1], fps);
+                        real.loop = loop;
+                        real.frameCount = g[2];
+                        real.playing = startPlaying;
+                        real.frame = real.resolvedFrameCount() > 1 ? 1u : 0u;
+                        real.elapsed = 0.003f;
+                        for (int tick = 0; tick < 40; ++tick) {
+                            SpriteEvents::Advance(real, delta, step);
+                            const SpriteAnimationComponent before = real;
+                            SpriteAnimationSystem::Advance(real, delta);
+                            ++compared;
+                            if (step.truncated) {
+                                ++truncated;
+                                break; // closed form: the real one finishes it, the events for it are not produced
+                            }
+                            if (step.after.frame != real.frame || !sameBits(step.after.elapsed, real.elapsed) || step.after.playing != real.playing) {
+                                CHECK_MSG(false, "SpriteEvents::Advance diverged from SpriteAnimationSystem::Advance at fps " + std::to_string(fps) +
+                                                     " delta " + std::to_string(delta) + " grid " + std::to_string(g[0]) + "x" + std::to_string(g[1]) +
+                                                     "/" + std::to_string(g[2]) + " loop " + std::to_string(loop) + " tick " + std::to_string(tick));
+                                return;
+                            }
+                            if (step.finished != (before.playing && !real.playing)) {
+                                CHECK_MSG(false, "finished is exactly 'was playing, and is not' at fps " + std::to_string(fps) + " delta " + std::to_string(delta));
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CHECK_MSG(compared > 5000, "the grid really compared a lot of ticks: " + std::to_string(compared));
+    CHECK_MSG(truncated > 20, "and reached the step budget in several of them: " + std::to_string(truncated));
+}
+
+static void testTheCellsAStepEntersAreTheArithmeticOfTheRun() {
+    // An oracle that shares no code with the loop: from frame f the cells entered are f + 1, f + 2 ... (wrapping to 0 in a loop,
+    // stopping at the last cell otherwise), and how many is how far the frame moved.
+    SpriteEvents::Step step;
+    {
+        SpriteAnimationComponent sprite = sheet(4, 1, 12.0f); // 4 cells, 12 fps
+        sprite.frame = 1;
+        SpriteEvents::Advance(sprite, 0.26f, step); // three cells' worth of time (0.0833 each): 1 -> 2, 3, 0
+        const std::vector<uint32_t> expect = {2, 3, 0};
+        CHECK_MSG(step.entered == expect && !step.finished && step.after.frame == 0, "a loop of four from cell 1 enters 2, 3 and comes round to 0");
+    }
+    {
+        SpriteAnimationComponent sprite = sheet(4, 1, 12.0f);
+        sprite.loop = false;
+        sprite.frame = 1;
+        SpriteEvents::Advance(sprite, 0.26f, step);
+        const std::vector<uint32_t> expect = {2, 3};
+        CHECK_MSG(step.entered == expect && step.finished && !step.after.playing && step.after.frame == 3, "a one-shot enters 2 and 3, stops on 3 and says it finished");
+    }
+    {
+        SpriteAnimationComponent sprite = sheet(4, 1, 12.0f);
+        SpriteEvents::Advance(sprite, kTick, step); // 1/60 s is less than one cell at 12 fps
+        CHECK_MSG(step.entered.empty() && !step.finished && step.after.frame == 0, "a tick shorter than a cell enters nothing");
+        sprite.playing = false;
+        SpriteEvents::Advance(sprite, 5.0f, step);
+        CHECK_MSG(step.entered.empty() && !step.finished && step.after.frame == 0, "a stopped flipbook enters nothing, however long the step");
+    }
+    {
+        SpriteAnimationComponent still = sheet(4, 4, 12.0f);
+        still.frameCount = 1;
+        SpriteEvents::Advance(still, 5.0f, step);
+        CHECK_MSG(step.entered.empty() && !step.finished, "a single cell is a still");
+    }
+    // Over a long run the cells entered are one more than the last, every time, round the loop.
+    SpriteAnimationComponent sprite = sheet(5, 1, 24.0f);
+    uint32_t last = sprite.frame;
+    bool consecutive = true;
+    size_t entered = 0;
+    for (int tick = 0; tick < 600; ++tick) {
+        SpriteEvents::Advance(sprite, kTick, step);
+        for (const uint32_t cell : step.entered) {
+            consecutive = consecutive && cell == (last + 1) % 5;
+            last = cell;
+            ++entered;
+        }
+        sprite = step.after;
+    }
+    CHECK_MSG(consecutive, "every cell entered is the one after the last");
+    CHECK_MSG(entered >= 235 && entered <= 245, "ten seconds at 24 fps enters about 240 cells: " + std::to_string(entered));
+}
+
+static void testAnEventFiresWhenItsCellIsEnteredAndNotWhenTheRunBegins() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 60.0f)); // a cell a tick
+    registry.emplace<SpriteEventsComponent>(entity, track({{0, "restart"}, {2, "step"}, {2, "dust"}, {3, "land"}}));
+    std::vector<std::string> fired;
+    std::vector<uint32_t> ticksFired;
+    for (int tick = 1; tick <= 9; ++tick) {
+        SpriteEvents::Collect(registry, kTick);
+        SpriteAnimationSystem::Update(registry, kTick);
+        const AnimationEvents* events = FindAnimationEvents(registry);
+        CHECK_MSG(events != nullptr, "the registry has its lists once a track exists");
+        if (events == nullptr) return;
+        for (const AnimationEvent& event : events->sprite) {
+            CHECK_MSG(event.entity == entity && event.kind == AnimationEvent::SpriteFrame && event.nameId == EventQueue::NameId(event.name), "an event names its entity, its kind and its name's id");
+            fired.push_back(event.name + "@" + std::to_string(event.frame));
+            ticksFired.push_back(static_cast<uint32_t>(tick));
+        }
+    }
+    // Cells entered per tick: tick 1 -> 1, 2 -> 2, 3 -> 3, 4 -> 0, 5 -> 1, 6 -> 2, 7 -> 3, 8 -> 0, 9 -> 1.
+    const std::vector<std::string> expect = {"step@2", "dust@2", "land@3", "restart@0", "step@2", "dust@2", "land@3", "restart@0"};
+    const std::vector<uint32_t> expectTicks = {2, 2, 3, 4, 6, 6, 7, 8};
+    CHECK_MSG(fired == expect, "events fire in the tick their cell was entered, in list order within a cell, and cell 0's on coming round and not at the start");
+    CHECK_MSG(ticksFired == expectTicks, "at the ticks the flipbook crossed them");
+}
+
+static void testTheListIsThisTicksAndAHeldTickHasNone() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 60.0f));
+    registry.emplace<SpriteEventsComponent>(entity, track({{1, "a"}}));
+    SpriteEvents::Collect(registry, kTick);
+    SpriteAnimationSystem::Update(registry, kTick);
+    CHECK_MSG(spriteList(registry).size() == 1, "tick one entered cell 1");
+    SpriteEvents::Collect(registry, kTick);
+    SpriteAnimationSystem::Update(registry, kTick);
+    CHECK_MSG(spriteList(registry).empty(), "tick two did not: the list is this tick's, not the last one's as well");
+    // A tick that did not run the sprites clears what the one before left.
+    SpriteEvents::Collect(registry, kTick);
+    SpriteAnimationSystem::Update(registry, kTick);
+    SpriteEvents::Collect(registry, kTick);
+    SpriteAnimationSystem::Update(registry, kTick);
+    SpriteEvents::Collect(registry, kTick); // enters cell 1 again
+    CHECK_MSG(spriteList(registry).size() == 1, "(it comes round)");
+    SpriteEvents::Clear(registry);
+    CHECK_MSG(spriteList(registry).empty(), "Clear, the held tick's call, empties the list");
+}
+
+static void testAFinishedRunIsReportedOnceAndAlsoReadsAsFinished() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    auto& sprite = registry.emplace<SpriteAnimationComponent>(entity, sheet(3, 1, 60.0f));
+    sprite.loop = false;
+    registry.emplace<SpriteEventsComponent>(entity); // a track with no keys still reports the end
+    int finishedEntries = 0;
+    uint32_t finishedTick = 0;
+    for (uint32_t tick = 1; tick <= 8; ++tick) {
+        SpriteEvents::Collect(registry, kTick);
+        SpriteAnimationSystem::Update(registry, kTick);
+        for (const AnimationEvent& event : spriteList(registry)) {
+            if (event.kind == AnimationEvent::SpriteFinished) {
+                ++finishedEntries;
+                finishedTick = tick;
+                CHECK_MSG(event.entity == entity && event.frame == 2 && event.name.empty() && event.nameId == 0, "the finished entry names the entity and the last cell and no event name");
+            }
+        }
+        CHECK_MSG(SpriteEvents::IsFinished(registry.get<SpriteAnimationComponent>(entity)) == (tick >= 3), "the stateless read is true from the tick the run stops on");
+    }
+    CHECK_MSG(finishedEntries == 1 && finishedTick == 3, "the entry is made once, on the tick the run stopped on its last cell (it shows it for one period first): " + std::to_string(finishedTick));
+
+    SpriteAnimationComponent looping = sheet(3, 1, 60.0f);
+    looping.frame = 2;
+    looping.playing = false;
+    CHECK_MSG(!SpriteEvents::IsFinished(looping), "a looping run that is paused on its last cell is not finished");
+    looping.loop = false;
+    CHECK_MSG(SpriteEvents::IsFinished(looping), "a non-looping one stopped there is");
+    looping.playing = true;
+    CHECK_MSG(!SpriteEvents::IsFinished(looping), "unless it is playing");
+    SpriteAnimationComponent one = sheet(1, 1, 60.0f);
+    one.loop = false;
+    one.playing = false;
+    CHECK_MSG(!SpriteEvents::IsFinished(one), "a single cell is a still, not a finished run");
+}
+
+static void testNoTrackNoListAndASwitchedOffSpriteSaysNothing() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 60.0f));
+    SpriteEvents::Collect(registry, kTick);
+    CHECK_MSG(FindAnimationEvents(registry) == nullptr, "an engine with no event track makes no list at all");
+    SpriteEvents::Clear(registry);
+    CHECK_MSG(FindAnimationEvents(registry) == nullptr, "and Clear does not make one");
+
+    registry.emplace<SpriteEventsComponent>(entity, track({{1, "a"}, {2, "b"}}));
+    Activation::SetActive(registry, entity, false);
+    for (int tick = 0; tick < 4; ++tick) {
+        SpriteEvents::Collect(registry, kTick);
+        SpriteAnimationSystem::Update(registry, kTick);
+    }
+    CHECK_MSG(FindAnimationEvents(registry) != nullptr && spriteList(registry).empty() && registry.get<SpriteAnimationComponent>(entity).frame == 0,
+              "a switched-off flipbook neither advances nor reports");
+    Activation::SetActive(registry, entity, true);
+    SpriteEvents::Collect(registry, kTick);
+    CHECK_MSG(spriteList(registry).size() == 1, "and resumes where it was");
+}
+
+static void testCollectingLeavesTheFlipbookAloneAndTheHashBlind() {
+    // The constraint that matters most to a game that has flipbooks and no events: running the pass first changes nothing
+    // about what Update then does, tick after tick, and an authored track is not state (it is authored: the hash ignores it).
+    entt::registry plain;
+    entt::registry tracked;
+    for (entt::registry* registry : {&plain, &tracked}) {
+        for (int i = 0; i < 6; ++i) {
+            const auto entity = registry->create();
+            auto& sprite = registry->emplace<SpriteAnimationComponent>(entity, sheet(4, 2, 7.0f + 5.0f * static_cast<float>(i)));
+            sprite.loop = i % 2 == 0;
+            sprite.frameCount = static_cast<uint32_t>(3 + i);
+        }
+    }
+    for (const auto entity : tracked.view<SpriteAnimationComponent>()) tracked.emplace<SpriteEventsComponent>(entity, track({{1, "one"}, {2, "two"}}));
+    const uint64_t hashBefore = StateHash::Compute(plain);
+    const uint64_t hashTrackedBefore = StateHash::Compute(tracked);
+    CHECK_MSG(hashBefore == hashTrackedBefore, "an authored event track is not state: two worlds that differ only in their tracks hash alike");
+    bool same = true;
+    for (int tick = 0; tick < 600 && same; ++tick) {
+        SpriteAnimationSystem::Update(plain, kTick);
+        SpriteEvents::Collect(tracked, kTick);
+        SpriteAnimationSystem::Update(tracked, kTick);
+        same = StateHash::Compute(plain) == StateHash::Compute(tracked);
+    }
+    CHECK_MSG(same, "six flipbooks of different rates and run lengths hash alike for ten seconds with the pass running first as without it");
+}
+
+static void testEventsFollowFromTheHashedStateAloneSoAReplayFromACheckpointMakesThem() {
+    // What a replay (or a game loaded from a checkpoint) has of a flipbook is the three fields the hash holds: its frame, its
+    // carried time and whether it is playing. A world rebuilt from only those, partway through a run, must produce the very
+    // events the original goes on to, tick for tick - events that depended on anything else would be unreproducible.
+    auto build = [](entt::registry& registry, uint32_t frame, float elapsed, bool playing) {
+        const auto entity = registry.create();
+        auto& sprite = registry.emplace<SpriteAnimationComponent>(entity, sheet(6, 1, 14.0f));
+        sprite.frameCount = 5;
+        sprite.loop = false;
+        sprite.frame = frame;
+        sprite.elapsed = elapsed;
+        sprite.playing = playing;
+        registry.emplace<SpriteEventsComponent>(entity, track({{1, "a"}, {2, "b"}, {4, "c"}}));
+        return entity;
+    };
+    auto names = [](const entt::registry& registry) {
+        std::string joined;
+        for (const AnimationEvent& event : spriteList(registry)) joined += (event.kind == AnimationEvent::SpriteFinished ? std::string("END") : event.name) + ",";
+        return joined;
+    };
+    entt::registry original;
+    const auto first = build(original, 0, 0.0f, true);
+    for (int tick = 0; tick < 12; ++tick) {
+        SpriteEvents::Collect(original, kTick);
+        SpriteAnimationSystem::Update(original, kTick);
+    }
+    const SpriteAnimationComponent& at = original.get<SpriteAnimationComponent>(first);
+    entt::registry rebuilt;
+    build(rebuilt, at.frame, at.elapsed, at.playing);
+    std::string fromOriginal;
+    std::string fromRebuilt;
+    for (int tick = 0; tick < 40; ++tick) {
+        SpriteEvents::Collect(original, kTick);
+        SpriteAnimationSystem::Update(original, kTick);
+        SpriteEvents::Collect(rebuilt, kTick);
+        SpriteAnimationSystem::Update(rebuilt, kTick);
+        fromOriginal += std::to_string(tick) + ":" + names(original) + ";";
+        fromRebuilt += std::to_string(tick) + ":" + names(rebuilt) + ";";
+    }
+    CHECK_MSG(fromOriginal == fromRebuilt, "the events from tick 12 on are the same from the original run and from a world rebuilt from the three hashed fields:\n  " + fromOriginal + "\n  " + fromRebuilt);
+    CHECK_MSG(fromOriginal.find("c,") != std::string::npos && fromOriginal.find("END") != std::string::npos, "and the run really reached its last cell and its end in that window");
+}
+
+static void testTheListIsCappedAndCountsWhatItDropped() {
+    entt::registry registry;
+    for (int i = 0; i < 100; ++i) {
+        const auto entity = registry.create();
+        registry.emplace<SpriteAnimationComponent>(entity, sheet(2, 1, 60.0f));
+        SpriteEventsComponent keys;
+        for (int k = 0; k < 64; ++k) keys.events.push_back({1, "spam"});
+        registry.emplace<SpriteEventsComponent>(entity, std::move(keys));
+    }
+    SpriteEvents::Collect(registry, kTick); // each of 100 sprites enters cell 1: 6,400 entries asked for
+    const AnimationEvents* events = FindAnimationEvents(registry);
+    CHECK_MSG(events != nullptr && events->sprite.size() == kMaxEventsPerList, "the list holds at most " + std::to_string(kMaxEventsPerList));
+    CHECK_MSG(events != nullptr && events->dropped == 6400u - kMaxEventsPerList, "and counts the rest: " + std::to_string(events != nullptr ? events->dropped : 0u));
+}
+
+static void testTheEventTrackRoundTripsAndABadOneIsDropped() {
+    entt::registry source;
+    const auto entity = source.create();
+    source.emplace<TagComponent>(entity, "Walker");
+    source.emplace<TransformComponent>(entity);
+    source.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 12.0f));
+    source.emplace<SpriteEventsComponent>(entity, track({{1, "step"}, {3, "step"}, {3, "say \"hi\"\n"}, {0, "reset"}}));
+
+    std::ostringstream out;
+    out << "{\n";
+    ComponentCodec::Write(source, entity, out, "  ");
+    out << "}\n";
+    Json::Value node;
+    std::string error;
+    CHECK_MSG(Json::Parse(out.str(), node, error), "the written track is valid JSON: " + error);
+    entt::registry loaded;
+    const auto restored = loaded.create();
+    ComponentCodec::Read(loaded, restored, node);
+    CHECK_MSG(loaded.all_of<SpriteEventsComponent>(restored), "the track came back");
+    if (!loaded.all_of<SpriteEventsComponent>(restored)) return;
+    const auto& back = loaded.get<SpriteEventsComponent>(restored).events;
+    CHECK_MSG(back.size() == 4 && back[0].frame == 1 && back[0].name == "step" && back[2].frame == 3 && back[2].name == "say \"hi\"\n" && back[3].name == "reset",
+              "keys, frames and names round-trip in the order they were authored, escapes included");
+
+    // A sprite with no track writes no key at all: a scene written before this is byte for byte what it was.
+    entt::registry bare;
+    const auto flat = bare.create();
+    bare.emplace<TransformComponent>(flat);
+    bare.emplace<SpriteAnimationComponent>(flat, sheet(4, 1, 12.0f));
+    std::ostringstream flatOut;
+    ComponentCodec::Write(bare, flat, flatOut, "  ");
+    CHECK_MSG(flatOut.str().find("SpriteEvents") == std::string::npos, "an entity with no track writes no SpriteEvents key");
+    bare.emplace<SpriteEventsComponent>(flat);
+    std::ostringstream emptyOut;
+    ComponentCodec::Write(bare, flat, emptyOut, "  ");
+    CHECK_MSG(emptyOut.str() == flatOut.str(), "and nor does an entity whose track is empty: byte identical");
+
+    // Hostile input: not a list, entries that are not objects, with no name, with a number for a name, and too many.
+    for (const char* text : {"{\"SpriteEvents\": 7}", "{\"SpriteEvents\": [1, \"x\", null, {}, {\"Frame\": 1}, {\"Frame\": 1, \"Name\": 5}, {\"Frame\": 1, \"Name\": \"\"}]}"}) {
+        Json::Value hostile;
+        CHECK_MSG(Json::Parse(text, hostile, error), "the hostile text parses: " + error);
+        entt::registry registry;
+        const auto e = registry.create();
+        registry.emplace<SpriteEventsComponent>(e, track({{9, "kept?"}}));
+        ComponentCodec::Read(registry, e, hostile);
+        CHECK_MSG(!registry.all_of<SpriteEventsComponent>(e), std::string("nothing usable in ") + text + " leaves no component");
+    }
+    std::string many = "{\"SpriteEvents\": [";
+    for (size_t i = 0; i < kMaxSpriteEventKeys + 20; ++i) many += std::string(i ? "," : "") + "{\"Frame\": " + std::to_string(i) + ", \"Name\": \"k\"}";
+    many += "]}";
+    Json::Value big;
+    CHECK_MSG(Json::Parse(many, big, error), "a long track parses");
+    entt::registry registry;
+    const auto e = registry.create();
+    ComponentCodec::Read(registry, e, big);
+    CHECK_MSG(registry.all_of<SpriteEventsComponent>(e) && registry.get<SpriteEventsComponent>(e).events.size() == kMaxSpriteEventKeys, "the reader keeps at most " + std::to_string(kMaxSpriteEventKeys) + " keys");
+}
+
 static void runTests() {
     testTheFirstCellIsTheTopLeftCornerScaledToTheGrid();
     testCellsRunAcrossBeforeTheyRunDown();
@@ -662,6 +1033,17 @@ static void runTests() {
 
     testTheAnimationSurvivesARoundTrip();
     testASceneWrittenBeforeThisExistedLoadsAsAStill();
+
+    testTheEventStepEndsWhereAdvanceEndsForEveryRateAndRunToTheBit();
+    testTheCellsAStepEntersAreTheArithmeticOfTheRun();
+    testAnEventFiresWhenItsCellIsEnteredAndNotWhenTheRunBegins();
+    testTheListIsThisTicksAndAHeldTickHasNone();
+    testAFinishedRunIsReportedOnceAndAlsoReadsAsFinished();
+    testNoTrackNoListAndASwitchedOffSpriteSaysNothing();
+    testCollectingLeavesTheFlipbookAloneAndTheHashBlind();
+    testEventsFollowFromTheHashedStateAloneSoAReplayFromACheckpointMakesThem();
+    testTheListIsCappedAndCountsWhatItDropped();
+    testTheEventTrackRoundTripsAndABadOneIsDropped();
 }
 
-TEST_MAIN("test_sprite", 66)
+TEST_MAIN("test_sprite", 140)

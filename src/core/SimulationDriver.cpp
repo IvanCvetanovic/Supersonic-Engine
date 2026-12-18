@@ -18,6 +18,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteAnimationSystem.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/TweenSystem.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
@@ -216,10 +217,17 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // The tweens (S18) step in the same block, after the flipbooks: they run exactly when the flipbooks do (never
         // under a world hold) and before the layers and scripts, so a tween started on tick k writes its value on
         // k + 1 and the layer of k + 1 reads that tick's value, the flipbooks' own rule.
+        //
+        // The sprite events (S18) are collected FIRST, from the flipbooks' state as the last tick left it (the state
+        // the hash holds), because what Update will do to it is what they describe; Update itself is not touched. A held
+        // tick advances nothing, so it has no events: the list is emptied, not left to read as the last tick's.
         if (tickPlan.runSprites) {
+            SpriteEvents::Collect(m_p.registry, gameTick);
             SUPERSONIC_PROFILE(Sprites);
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
             TweenSystem::Update(m_p.registry, gameTick);
+        } else {
+            SpriteEvents::Clear(m_p.registry);
         }
 
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());

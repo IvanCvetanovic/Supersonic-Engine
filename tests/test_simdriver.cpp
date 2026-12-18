@@ -97,7 +97,9 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/SimulationDriver.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/SpriteAnimationSystem.hpp"
+#include "core/SpriteEvents.hpp"
 #include "core/StartupWorld.hpp"
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
@@ -2787,6 +2789,83 @@ void testATweenStepsOnceATickWithTheFlipbooksAndStandsStillInAHeldTick() {
     CHECK_MSG(finishedTicks == 1, "`finished` is seen in exactly one tick: " + std::to_string(finishedTicks));
     CHECK_MSG(probe->rows[49].xBits == Trace::FloatBits(60.0f) && !probe->rows[49].active && !probe->rows[49].finished, "after it the entity is on the target and the tween is gone");
     CHECK_MSG(!w.registry.all_of<TweenComponent>(target), "and so is its component, so the entity hashes as before");
+}
+
+// What a layer reads of the sprite events, each tick it runs in: the names of this tick's list, in order.
+struct SpriteEventProbe final : EngineLayer {
+    std::vector<std::string> rows;
+    const char* Name() const override { return "SpriteEventProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        std::string joined;
+        if (const AnimationEvents* events = FindAnimationEvents(registry)) {
+            for (const AnimationEvent& event : events->sprite) joined += (event.kind == AnimationEvent::SpriteFinished ? std::string("END") : event.name) + ",";
+        }
+        rows.push_back(joined);
+    }
+};
+
+void testSpriteEventsAreThisTicksAndAHeldTickHasNone() {
+    // S18. The pass runs in the sprites step before the layers: the layer of tick k reads the events of the step that took the flipbook to its
+    // tick-k cell, never the previous tick's and (the pass is skipped, the list cleared) nothing in a held tick. The reference steps the same
+    // flipbook with the pass and the system alone, calling Clear for the ticks the world was held.
+    restInput();
+    DriverWorld w;
+    const entt::entity sprite = w.registry.create();
+    w.registry.emplace<TransformComponent>(sprite);
+    {
+        auto& animation = w.registry.emplace<SpriteAnimationComponent>(sprite);
+        animation.columns = 4;
+        animation.framesPerSecond = 60.0f;
+        animation.loop = false;
+        SpriteEventsComponent track;
+        track.events = {{1, "one"}, {2, "two"}, {3, "three"}};
+        w.registry.emplace<SpriteEventsComponent>(sprite, std::move(track));
+    }
+    auto holder = std::make_unique<HoldAsker>();
+    holder->atTick = 1;
+    holder->ticks = 3;
+    w.layers.Push(std::move(holder), w.registry);
+    auto probeOwner = std::make_unique<SpriteEventProbe>();
+    SpriteEventProbe* probe = probeOwner.get();
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    entt::registry reference;
+    {
+        const entt::entity e = reference.create();
+        auto& animation = reference.emplace<SpriteAnimationComponent>(e);
+        animation.columns = 4;
+        animation.framesPerSecond = 60.0f;
+        animation.loop = false;
+        SpriteEventsComponent track;
+        track.events = {{1, "one"}, {2, "two"}, {3, "three"}};
+        reference.emplace<SpriteEventsComponent>(e, std::move(track));
+    }
+    std::vector<std::string> expected;
+    for (int tick = 1; tick <= 12; ++tick) {
+        const bool held = tick >= 2 && tick <= 4;
+        if (held) {
+            SpriteEvents::Clear(reference);
+        } else {
+            SpriteEvents::Collect(reference, 1.0f / 60.0f);
+            SpriteAnimationSystem::Update(reference, 1.0f / 60.0f);
+        }
+        std::string joined;
+        if (const AnimationEvents* events = FindAnimationEvents(reference)) {
+            for (const AnimationEvent& event : events->sprite) joined += (event.kind == AnimationEvent::SpriteFinished ? std::string("END") : event.name) + ",";
+        }
+        expected.push_back(joined);
+    }
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 12; ++frame) appFrame(w, in);
+    restInput();
+
+    CHECK_MSG(probe->rows.size() == 12, "the layer ran in each of twelve ticks");
+    if (probe->rows.size() != 12) return;
+    CHECK_MSG(probe->rows == expected, "the layer reads, every tick, what the pass and the system alone give (held ticks empty)");
+    CHECK_MSG(probe->rows[0] == "one," && probe->rows[1].empty() && probe->rows[2].empty() && probe->rows[3].empty() && probe->rows[4] == "two,",
+              "tick 1 entered cell 1; the three held ticks have none; tick 5 enters cell 2");
+    CHECK_MSG(probe->rows[5] == "three," && probe->rows[6] == "END,", "then 3, and the tick after the last cell's period the run finishes");
 }
 
 struct OrderProbe final : EngineLayer {
@@ -8151,6 +8230,7 @@ static void runTests() {
     testATickRunsItsStepsInTheAppsOrder();
     testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick();
     testATweenStepsOnceATickWithTheFlipbooksAndStandsStillInAHeldTick();
+    testSpriteEventsAreThisTicksAndAHeldTickHasNone();
     testTheTweenStepIsInsideTheSpritesBlockAfterTheFlipbooksAndBeforeTheLayers();
     testTheInputLatchesHandOneTickEachEdge();
     testAPausedFrameDiscardsWhatNothingWillConsume();
