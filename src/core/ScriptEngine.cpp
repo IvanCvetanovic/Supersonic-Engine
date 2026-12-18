@@ -28,6 +28,7 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/ScriptCameraBlock.hpp"
+#include "core/ScriptEffectsBlock.hpp"
 #include "core/ScriptRegistry.hpp"
 
 #include <cmath>
@@ -957,7 +958,7 @@ void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float positio
     ScriptEngine::PendingCommands::Spawn spawn;
     spawn.prefabPath = prefabPath;
     if (position) spawn.position = glm::vec3(position[0], position[1], position[2]);
-    // Reserved now, applied later: the entity does not exist until the frame boundary, but
+    // Reserved now, applied later: the entity does not exist until the end of the tick, but
     // its identity can already be decided. kNone in a registry that is not in use. This slot hands
     // it to nobody (spawnPrefabEx below does); here it makes the id the spawn will have a property
     // of the queue and not of whichever spawn happens to be applied first.
@@ -967,7 +968,7 @@ void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float positio
 
 // 14.6. The same queue, the same cap, the same id reserved when the spawn is queued, and the token for that id handed back: a
 // script can name the thing it spawned before it exists (setActive it, setPosition it). The token names nothing until the
-// boundary - EntityOf finds no entity with that id yet - and the entity that is created there takes exactly that id
+// end of the tick that asked - EntityOf finds no entity with that id yet - and the entity that is created there takes exactly that id
 // (InstantiatePrefab's reservedId). A refusal is 0: no path, the cap, or ids that have run out; a spawn that is accepted and
 // then fails (a prefab that is missing) leaves its token naming nothing for good.
 //
@@ -1709,6 +1710,47 @@ void ScriptEngine::RegisterBuiltInScripts() {
     registry.Register(Effects::kTimedDestroyScript, &builtinTimedDestroy, ScriptRegistry::Origin::BuiltIn);
 }
 
+// 14.15. The queue, the cap and the reserved id of spawnPrefabEx, with the caller's parameters kept beside the spawn: the effect is made in the `commands` step
+// of the tick that asked (ApplyPendingCommands: Effects::Play), and the token handed back names nothing until then. A refusal is 0: no path, the cap (shared
+// with spawnPrefab and spawnPrefabEx: 256 spawns a frame in all) or ids that have run out; a prefab that cannot be read, found at the end of the tick, leaves a
+// token that names nothing for good.
+SupersonicEntity ScriptEngine::QueueEffect(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const Effects::Parameters* parameters) {
+    if (!prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE;
+
+    ScriptEngine::PendingCommands& queue = commandsFor(registry);
+    if (queue.spawns.size() >= kMaxSpawnsPerFrame) return SUPERSONIC_ENTITY_NONE;
+
+    EntityIds::Attach(registry);
+    const EntityIds::Id reserved = EntityIds::Reserve(registry);
+    if (reserved == EntityIds::kNone) return SUPERSONIC_ENTITY_NONE;
+
+    ScriptEngine::PendingCommands::Spawn spawn;
+    spawn.prefabPath = prefabPath;
+    spawn.position = position;
+    spawn.reservedId = reserved;
+    if (parameters) {
+        spawn.hasParameters = true;
+        spawn.parameters = *parameters;
+    }
+    queue.spawns.push_back(std::move(spawn));
+    return ScriptEngine::TokenFromId(registry, reserved);
+}
+
+// 14.15. Queued like every other command that changes the world, and kept as an ID so that an effect played in the same tick is found when the op is applied.
+// 0 for a token of nothing in this scene (0, another scene's, one the engine did not make) and for a full queue (the spawn cap's number: a tick cannot ask
+// for more stops than it could have played effects).
+int ScriptEngine::QueueEffectStop(entt::registry& registry, SupersonicEntity token) {
+    const EntityIds::Id id = ScriptEngine::IdFromToken(registry, token);
+    if (id == EntityIds::kNone) return 0;
+
+    ScriptEngine::PendingCommands& queue = commandsFor(registry);
+    if (queue.stopEffects.size() >= kMaxSpawnsPerFrame) return 0;
+    ScriptEngine::PendingCommands::StopEffectOp op;
+    op.id = id;
+    queue.stopEffects.push_back(op);
+    return 1;
+}
+
 ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBinding* random, CharacterBinding* character) {
     // Positional, as it always was, and every member written: the header's order is the order
     // here. A member the header gains and this does not is a missing initialiser (-Wextra on
@@ -1755,6 +1797,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                                     scriptAnimExSpriteEventCount, scriptAnimExSpriteEventAt},
         ScriptEmitterBlock::Make(registry),
         ScriptCameraBlock::Make(registry),   // 14.14
+        ScriptEffectsBlock::Make(registry),   // 14.15
     };
 }
 
@@ -1950,6 +1993,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.animationEx = &blocks.animationEx;
         ctx.emitter = &blocks.emitter;
         ctx.camera = &blocks.camera;
+        ctx.effects = &blocks.effects;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
@@ -2013,6 +2057,18 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
 
     size_t spawned = 0;
     for (const auto& spawn : work.spawns) {
+        if (spawn.hasParameters) {
+            // An effect (14.15, playEffect): the same instantiate and the same placement, and then the caller's parameters on what was made.
+            std::string message;
+            const entt::entity effect = Effects::Play(registry, spawn.prefabPath, spawn.position, &spawn.parameters, spawn.reservedId, &message);
+            if (effect == entt::null) {
+                SUPERSONIC_LOG_WARN("ScriptEngine")
+                    << "playEffect failed for " << spawn.prefabPath << ": " << message;
+                continue;
+            }
+            ++spawned;
+            continue;
+        }
         SerializationResult result{};
         const entt::entity entity = PrefabSerializer::InstantiatePrefab(
             registry, spawn.prefabPath, &result, spawn.reservedId);
@@ -2025,6 +2081,22 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
             transform->position = spawn.position;
         }
         ++spawned;
+    }
+
+    // The effects the scripts of this tick asked to stop (14.15): after the spawns, so an effect played in this tick is found by the id its token
+    // carried, and before everything that moves or removes an entity. In id order and once each, so two scripts that stop one effect, or the same
+    // pair in another order, leave the same end tick whichever ran first. An id that names nothing by now (the effect has ended) is skipped.
+    if (!work.stopEffects.empty()) {
+        std::sort(work.stopEffects.begin(), work.stopEffects.end(),
+                  [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id < b.id; });
+        work.stopEffects.erase(std::unique(work.stopEffects.begin(), work.stopEffects.end(),
+                                           [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id == b.id; }),
+                               work.stopEffects.end());
+        for (const PendingCommands::StopEffectOp& op : work.stopEffects) {
+            const entt::entity root = EntityIds::Find(registry, op.id);
+            if (root == entt::null || !registry.valid(root)) continue;
+            Effects::Stop(registry, root);
+        }
     }
 
     // setPosition, queued by the scripts of this tick. After every script's own write-back

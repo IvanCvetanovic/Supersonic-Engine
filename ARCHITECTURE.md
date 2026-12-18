@@ -244,8 +244,8 @@ no resolve pass, so it is right after `SetParent`, a codec read, a scene load, t
 and the promotion of a deleted parent's children. The consequence, meant: reparenting an entity under an inactive parent makes it
 inactive, and promoting a child out of a deleted inactive parent makes it active. `Any()` is two pointer reads, tested ONCE by a
 system before its loop, so a scene that never switches anything off pays one branch per system. Nothing writes the tag while a
-system's loop runs (the editor, a layer outside the other systems' loops, and the script ABI's queued `setActive`, applied at the
-frame boundary), which is what makes "once per loop" sound. The tag is written as `"Active": false` only when set, hashed (a
+system's loop runs (the editor, a layer outside the other systems' loops, and the script ABI's queued `setActive`, applied in the
+tick's `commands` step, after the scripts' pass), which is what makes "once per loop" sound. The tag is written as `"Active": false` only when set, hashed (a
 domain word and one byte) only when set, and undone and snapshotted like any component. THE RULE FOR A NEW SYSTEM: anything that
 simulates or draws entities tests `Activation::IsActive`; CONTRIBUTING.md says so beside the Serialization rule.
 

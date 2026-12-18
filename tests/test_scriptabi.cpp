@@ -121,7 +121,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -255,6 +255,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("emitter", blocks.emitter, &registry);
     // 14.14: the camera block S16 appended. Its opaque is the registry.
     checkEverySlotIsWired("camera", blocks.camera, &registry);
+    // 14.15: the effects block S27 appended. Its opaque is the registry.
+    checkEverySlotIsWired("effects", blocks.effects, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -272,23 +274,24 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
-    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
-    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
-    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
-    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5}, // S16: the camera block, a new block after the emitter block: opaque and four calls
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
+    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
+    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
 };
 
 std::string readFile(const char* path) {
@@ -352,7 +355,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 15);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -368,7 +371,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -391,6 +394,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptAnimationEx), now.animationEx * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptEmitter), now.emitter * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptCamera), now.camera * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptEffects), now.effects * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -559,6 +563,18 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptCamera, setTarget), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptCamera, setZoom), size_t{3} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptCamera, cut), size_t{4} * kPointer);
+    // 14.15's (S27): the effects block, a block of its own after the camera block, and the parameter record a plugin fills by offset (32 bytes on every ABI).
+    CHECK_EQ(offsetof(SupersonicScriptEffects, playEffect), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEffects, stopEffect), size_t{2} * kPointer);
+    CHECK_EQ(sizeof(SupersonicEffectParams), size_t{32});
+    CHECK_EQ(offsetof(SupersonicEffectParams, flags), size_t{0});
+    CHECK_EQ(offsetof(SupersonicEffectParams, colour), size_t{4});
+    CHECK_EQ(offsetof(SupersonicEffectParams, countScale), size_t{20});
+    CHECK_EQ(offsetof(SupersonicEffectParams, lifetime), size_t{24});
+    CHECK_EQ(offsetof(SupersonicEffectParams, reserved), size_t{28});
+    CHECK_EQ(SUPERSONIC_EFFECT_COLOUR, 1);
+    CHECK_EQ(SUPERSONIC_EFFECT_COUNT_SCALE, 2);
+    CHECK_EQ(SUPERSONIC_EFFECT_LIFETIME, 4);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -591,9 +607,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, animationEx), size_t{56} + 14 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, emitter), size_t{56} + 15 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 16 * kPointer);
-    // 14.14 puts the context at 56 plus seventeen pointers (the animation block's 14.12, the emitter block's 14.13 and the camera block's 14.14), rounded to its own alignment: 192 bytes on a 64-bit
-    // build (184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 128 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 17 * 4 = 124, rounded up).
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 17 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(offsetof(SupersonicScriptContext, effects), size_t{56} + 17 * kPointer);
+    // 14.15 puts the context at 56 plus eighteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14 and the effects block's 14.15), rounded to its own alignment: 200 bytes on a 64-bit
+    // build (192 at 14.14, 184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 128 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 18 * 4 = 128).
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 18 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -4207,6 +4224,27 @@ void emitterDriverScript(SupersonicScriptContext* ctx) {
     if (g_emitterScriptRuns == 3) e->pause(e->opaque, g_emitterTarget);
 }
 
+SupersonicEntity g_effectToken = 0;
+SupersonicEntity g_effectTokenAtAsk = 0;
+int g_effectScriptRuns = 0;
+int g_effectBlockWasNull = 0;
+std::string g_effectPath;
+
+void effectDriverScript(SupersonicScriptContext* ctx) {
+    ++g_effectScriptRuns;
+    if (ctx->effects == nullptr) { ++g_effectBlockWasNull; return; }
+    const SupersonicScriptEffects* fx = ctx->effects;
+    if (g_effectScriptRuns == 1) {
+        SupersonicEffectParams params{};
+        params.flags = SUPERSONIC_EFFECT_COUNT_SCALE;
+        params.countScale = 0.5f;
+        const float where[3] = {1.0f, 2.0f, 3.0f};
+        g_effectToken = fx->playEffect(fx->opaque, g_effectPath.c_str(), where, &params);
+        g_effectTokenAtAsk = g_effectToken;
+    }
+    if (g_effectScriptRuns == 3) fx->stopEffect(fx->opaque, g_effectToken);
+}
+
 }  // namespace
 
 // A registered script through the real pass: the pass hands it the block, a tween it starts runs on the tick steps that follow, and it reads the sprite events of the tick it runs in.
@@ -4557,6 +4595,79 @@ static void testTheEmitterBlocksCallsAreInNoHash() {
     CHECK_MSG(StateHash::Compute(registry) == before, "and the hash did not move");
 }
 
+
+static void testAScriptRunThroughTheEnginePassIsHandedTheEffectsBlockAndItsEffectLandsAtTheEndOfTheTick() {
+    g_effectPath = "test_scriptabi_effect.prefab";
+    {
+        entt::registry source;
+        const entt::entity root = source.create();
+        source.emplace<TagComponent>(root, "AbiFx");
+        source.emplace<TransformComponent>(root);
+        auto& emitter = source.emplace<ParticleEmitterComponent>(root);
+        emitter.maxParticles = 40;
+        emitter.particleLifetime = 0.5f;
+        CHECK(PrefabSerializer::SavePrefab(source, root, g_effectPath).ok);
+    }
+    entt::registry registry;
+    g_effectToken = 0;
+    g_effectTokenAtAsk = 0;
+    g_effectScriptRuns = 0;
+    g_effectBlockWasNull = 0;
+    ScriptRegistry::Get().Register("AbiEffectDriver", &effectDriverScript, ScriptRegistry::Origin::Plugin);
+    addScripted(registry, "AbiEffectDriver", glm::vec3(0.0f));
+    const auto effectsOf = [&] {
+        std::vector<entt::entity> found;
+        for (const auto entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == "AbiFx") found.push_back(entity);
+        }
+        return found;
+    };
+
+    ScriptEngine::Update(registry, 1.0f / 60.0f);   // the script pass of tick 1: it asks
+    CHECK_MSG(g_effectBlockWasNull == 0 && g_effectTokenAtAsk != SUPERSONIC_ENTITY_NONE, "the pass hands a script the effects block, and playEffect answers a token");
+    CHECK_MSG(effectsOf().empty() && ScriptEngine::EntityOf(registry, g_effectToken) == entt::null, "which names nothing until the end of the tick that asked: no effect yet");
+    ScriptEngine::ApplyPendingCommands(registry);   // the commands step of tick 1
+    const auto made = effectsOf();
+    CHECK_MSG(made.size() == 1u && ScriptEngine::EntityOf(registry, g_effectToken) == made.front(), "the effect is made when the tick's commands are applied, and the token names it");
+    if (made.size() != 1u) {
+        ScriptRegistry::Get().UnregisterPluginScripts();
+        std::remove(g_effectPath.c_str());
+        return;
+    }
+    CHECK_MSG(registry.get<TransformComponent>(made.front()).position == glm::vec3(1.0f, 2.0f, 3.0f) && registry.get<ParticleEmitterComponent>(made.front()).maxParticles == 20u,
+              "where the script asked and at the count it asked for");
+    tick(registry);   // tick 2
+    CHECK_MSG(registry.get<ParticleEmitterComponent>(made.front()).playState != EmitterPlayState::Stopped, "still emitting");
+    tick(registry);   // tick 3: stopEffect, applied at its end
+    CHECK_MSG(registry.get<ParticleEmitterComponent>(made.front()).playState == EmitterPlayState::Stopped, "and stopped by the end of the tick that asked");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    std::remove(g_effectPath.c_str());
+}
+
+static void testTheEffectsBlocksCallsAreRefusedWithAnOpaqueOfNullAndATokenThatNamesNothing() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptEffects& fx = blocks.effects;
+    const float where[3] = {0.0f, 0.0f, 0.0f};
+    CHECK_MSG(fx.playEffect(nullptr, "x.prefab", where, nullptr) == SUPERSONIC_ENTITY_NONE, "a null opaque plays nothing");
+    CHECK_MSG(fx.stopEffect(nullptr, SupersonicEntity{1}) == 0, "and stops nothing");
+    CHECK_MSG(fx.playEffect(fx.opaque, nullptr, where, nullptr) == SUPERSONIC_ENTITY_NONE, "a null path plays nothing");
+    CHECK_MSG(fx.stopEffect(fx.opaque, SUPERSONIC_ENTITY_NONE) == 0 && fx.stopEffect(fx.opaque, SupersonicEntity{0x7777}) == 0, "a token that names nothing in this scene stops nothing");
+    const auto* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue == nullptr || queue->Empty(), "and queues nothing");
+}
+
+static void testTheHeaderAndTheEngineNameTheEndOfTheTickAndNotAFrameBoundaryForQueuedSpawns() {
+    const std::string header = readFile("src/core/ScriptPluginApi.h");
+    const std::string engine = readFile("src/core/ScriptEngine.cpp");
+    CHECK_MSG(!header.empty() && !engine.empty(), "both sources are read from the repository root");
+    for (const char* stale : {"until the boundary", "until the frame boundary", "does not exist until the frame boundary"}) {
+        CHECK_MSG(header.find(stale) == std::string::npos, std::string("ScriptPluginApi.h does not say '") + stale + "' of a spawn (it is applied at the end of the tick that asked)");
+        CHECK_MSG(engine.find(stale) == std::string::npos, std::string("ScriptEngine.cpp does not say '") + stale + "' of a spawn");
+    }
+    CHECK_MSG(header.find("END OF THE TICK THAT ASKED") != std::string::npos, "the header says in capitals what the queued calls wait for");
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -4617,7 +4728,10 @@ static void runTests() {
     testTheEmitterBlockToleratesAnOpaqueOfNull();
     testAScriptRunThroughTheEnginePassIsHandedTheEmitterBlockAndItsCallsLand();
     testTheEmitterBlocksCallsAreInNoHash();
+    testAScriptRunThroughTheEnginePassIsHandedTheEffectsBlockAndItsEffectLandsAtTheEndOfTheTick();
+    testTheEffectsBlocksCallsAreRefusedWithAnOpaqueOfNullAndATokenThatNamesNothing();
+    testTheHeaderAndTheEngineNameTheEndOfTheTickAndNotAFrameBoundaryForQueuedSpawns();
 }
 
-// 1387 checks measured at the Wave 3 merge (S18, X6 and S16 on one tree); the floor is that count.
-TEST_MAIN("test_scriptabi", 1387)
+// 1424 checks measured at S27 step 3 (the Wave 3 merge's 1387 plus the effects block's slot, layout and behaviour cases); the floor is that count.
+TEST_MAIN("test_scriptabi", 1424)

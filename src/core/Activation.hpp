@@ -34,9 +34,9 @@ namespace Supersonic {
 // COST. Any() reads the tag's pool once, and a system tests it ONCE before its loop. A scene that
 // never switches anything off pays one branch per system, not one lookup per entity. Nothing writes
 // the tag while a system's loop is running: the engine's own writes are the editor's, a layer's
-// outside the other systems' loops, and the script ABI's queued setActive, which is applied at the
-// frame boundary (ScriptEngine::ApplyPendingCommands) - which is what makes "Any() once per loop"
-// sound.
+// outside the other systems' loops, and the script ABI's queued setActive, which is applied in the tick's
+// `commands` step (ScriptEngine::ApplyPendingCommands), after the scripts' pass - which is what makes
+// "Any() once per loop" sound.
 //
 // DETERMINISM. The tag is simulation state (a script or a layer writes it on a tick), so StateHash
 // folds one byte per inactive entity - only when the tag is present, so every recorded hash is

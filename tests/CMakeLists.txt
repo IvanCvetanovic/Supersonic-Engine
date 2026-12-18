@@ -193,6 +193,8 @@ add_engine_test(test_audiotransport)
 set_tests_properties(test_audiotransport PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_scripts)
 set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
+# WORKING_DIRECTORY (S27): the sample EffectDemoScript plays assets/prefabs/SparkBurst.prefab, a path the script names and the test cannot change, so it resolves against the repository root.
+set_tests_properties(test_scripts PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (S2): test_scripts loads GameScripts, in place, and runs its PlatformerCharacter script over a floor and a character. No other suite loaded
 # the sample plugin (test_hotreload loads stubs). Without GameScripts in the tree (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a game's subproject) the definition is absent and the case ends the suite
 # Skipped, never as a pass.

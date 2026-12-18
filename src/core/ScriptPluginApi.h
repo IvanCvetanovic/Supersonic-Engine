@@ -146,6 +146,30 @@
  *       the camera, never a pointer ray unless the rig's shakeAffectsPicking is set), so what a script reads of the camera does not shake.
  *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of
  *       14.14 and has no camera block; one built against 14.14 is refused by an older engine.
+ *  14.15 (S27; the last of Wave 3's four, after S18's 14.12, X6's 14.13 and S16's 14.14) - the effects block (S27): one new BLOCK, SupersonicScriptEffects, after the last pointer of the context (`effects`), two
+ *       calls and a parameter record, for the one-shot pieces of feedback a game is made of (a hit spark, a dust puff, a pickup glint). An EFFECT is an ordinary prefab: a root entity that carries
+ *       a particle emitter (X6) and usually a script that ends it, perhaps with children. playEffect(path, position, params) makes one and returns the TOKEN the root will have; stopEffect(token)
+ *       ends it gracefully.
+ *       QUEUED, and in the simulation. Like spawnPrefabEx (14.6) both calls are queued and applied in the `commands` step, at the END OF THE TICK THAT ASKED: the entity does not exist until
+ *       then, the token (a reserved stable id) names nothing until then, and it names the root from the next tick on. The effect's entities are hashed like any entity, so they are made on a tick and
+ *       end on a tick: that is why the lifetime is counted in TICKS of the fixed step and not in seconds of the frame (the built-in script `TimedDestroyScript`, parameter `Lifetime`: the root is
+ *       destroyed on exactly the N-th tick it ran, a held world or a switched-off entity does not count, and a replay agrees). What the effect LOOKS like is presentation (the particles run on the
+ *       frame's delta, in no hash and no recording), so an effect ignores a hit-stop and a slowed clock for how it is drawn, and when it ends its particles are cut.
+ *       playEffect: `params` may be null (the prefab as authored). With it, `flags` says which parts apply: SUPERSONIC_EFFECT_COLOUR (1: every emitter of the effect gets colour[0..2] as its start and
+ *       end colour and its alphas are multiplied by colour[3]), SUPERSONIC_EFFECT_COUNT_SCALE (2: every emitter's capacity, rate and burst counts are multiplied by countScale, a count rounding to the
+ *       nearest whole number and never to 0 from above 0) and SUPERSONIC_EFFECT_LIFETIME (4: `lifetime` seconds, read as ticks, becomes the root's `Lifetime`, and a root with no script is given
+ *       the lifetime script; a root that has another script is not given one, the request is refused in the log and the rest applies). A part whose number is unusable (a NaN or infinite colour, a
+ *       count scale that is not a positive finite number) is left out; an unusable lifetime is one tick. `reserved` is zero. The prefab path is copied; a path that is empty, a spawn queue that is
+ *       full (the same 256 a frame as spawnPrefab and spawnPrefabEx share) and ids that have run out answer 0 and queue nothing; a prefab that cannot be read answers a token that names nothing for
+ *       good, as spawnPrefabEx does.
+ *       stopEffect: queued the same way, applied after the spawns of the tick (so an effect made and stopped in one tick is stopped) and before the destroys. The emitters of the effect's subtree stop
+ *       emitting and the live particles finish, and the root ends on a tick, as many ticks later as its longest particle lifetime takes (rounded up, at least one): a graceful end where a
+ *       destroyEntity cuts the particles at once. A second stopEffect never lengthens the first. It answers 1 when it was queued and 0 for a token that names nothing in this scene (0, a token of a
+ *       scene that has been replaced); whether the entity is still there when the tick ends is not known to the caller, and a stop of an entity that has gone is nothing.
+ *       NO READ: nothing says how many particles are alive or whether an effect has ended (that would be the frame's state), and a script that wants to know an effect ended listens for ENTITY_DESTROYED,
+ *       which its own lifetime script emits like any destroy.
+ *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of 14.15 and has no
+ *       effects block; one built against 14.15 is refused by an older engine.
  *  14.11 (S14; see the 14.10 entry for how the Wave 2 merge numbered the lanes' minors, audio 14.9, input 14.10, ui 14.11) - the widgets block (S14): one
  *       new BLOCK, SupersonicScriptWidgets, after the last pointer of the context (`widgets`), and the event kind SUPERSONIC_EVENT_UI_VALUE_CHANGED (3). The
  *       value widgets are the toggle (a checkbox, or one of a radio group) and the slider; their VALUES are read and written here (isChecked, setChecked,
@@ -314,7 +338,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block) and 14.14 (S16's camera block); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block) and 14.15 (S27's effects block); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -363,12 +387,14 @@
  *  14.13 [X6]  LANDED   the emitter block (play, pause, stop, clear, burst by the token of the entity that carries the emitter), one block of its own after the animation
  *                       block. Wave 3's table gave 14.12 to S18, 14.13 to X6, 14.14 to S16 and 14.15 to S27, which drives this block from animation events.
  *  14.14 [S16] LANDED   the camera block (shake, setTarget, setZoom and cut on a 2D camera rig; token 0 is the primary camera), a new block after the widgets block; see the 14.14 entry above.
+ *  14.15 [S27] LANDED   the effects block (playEffect with colour, count and lifetime parameters, and stopEffect), a new block after the camera block; see the 14.15 entry above. Animation
+ *                       events drive it without a script: an event named `fx:<prefab>` plays an effect and `cue:<cue>` sounds a cue (core/AnimationFeedback.hpp), which is the engine's, not a slot.
  *  next [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
  *                       requests (they take the next free minor when they land).
  * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 14
+#define SUPERSONIC_SCRIPT_API_MINOR 15
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -790,7 +816,7 @@ typedef struct SupersonicScriptData {
  * registry, and a script runs inside a view over that registry - creating an entity
  * there invalidates the iteration the caller is in the middle of. They take effect at
  * the tick boundary, so spawn() returns no id: the entity does not exist yet (spawnPrefabEx, 14.6, returns the TOKEN the root will have
- * instead, which names nothing until the boundary). setActive (14.6) is queued for the same reason, and destroyEntity destroys
+ * instead, which names nothing until the end of the tick that asked). setActive (14.6) is queued for the same reason, and destroyEntity destroys
  * the entity and everything under it (14.6).
  *
  * VELOCITY is read and written directly (scope: IMMEDIATE), because the solver reads it
@@ -826,15 +852,15 @@ typedef struct SupersonicScriptWorld {
     void (*setVelocity)(void* opaque, SupersonicEntity entity, const float velocity[3]);
     void (*addForce)(void* opaque, SupersonicEntity entity, const float force[3]);
 
-    /* Queue a scene load (scope: queued). Takes effect at the same frame boundary spawn and
-     * destroy do, and for a stronger version of the same reason: a load clears
+    /* Queue a scene load (scope: queued). Spawn and destroy take effect at the end of the TICK that asked (the `commands` step); a scene load waits for the end of the
+     * FRAME, after the last tick the frame ran (SimulationDriver::ApplyPendingSceneLoad), for a stronger version of the same reason: a load clears
      * and refills the registry, and a script runs inside a view over it.
      *
      * The path is copied, not retained. A script may hand over a string that
      * lives on its own stack.
      *
      * Returns nothing and reports nothing, because there is nothing useful to
-     * say yet: the file is not opened until the boundary. A load that fails
+     * say yet: the file is not opened until the end of the frame. A load that fails
      * leaves the current scene open and says so in the log. */
     void (*loadScene)(void* opaque, const char* scenePath);
 
@@ -901,9 +927,9 @@ typedef struct SupersonicScriptWorld {
      * the same spawn and returns nothing; this is the call a script uses when it wants to do something
      * to the thing it spawned - setActive it, setPosition it, remember it for next tick.
      *
-     * The entity does not exist until the frame boundary (a spawn is applied after the script pass,
-     * with every other queued command), but its IDENTITY can be decided now: the engine reserves the
-     * stable id the root will get and hands back the token for it. Until the boundary the token names
+     * The entity does not exist until the end of the tick that asked (a spawn is applied after the script pass,
+     * in the `commands` step, with every other queued command), but its IDENTITY can be decided now: the engine reserves the
+     * stable id the root will get and hands back the token for it. Until then the token names
      * nothing, so entityValid answers 0 for it and every call that takes an entity answers "no such
      * entity" exactly as for 0; from the next tick on it names the spawned root. The children of a
      * tree prefab get ids of their own when they are created and are found through the lookup
@@ -1531,6 +1557,33 @@ typedef struct SupersonicScriptCamera {
     int (*cut)(void* opaque, SupersonicEntity camera);
 } SupersonicScriptCamera;
 
+/* The effects block, appended in 14.15, see the history: play an effect (a prefab with an emitter and a lifetime) and stop one, both queued to the end of the tick that asked and in the
+ * simulation (the entities are hashed, the lifetime is counted in ticks), while what it looks like is presentation. Scope: queued for both calls. */
+#define SUPERSONIC_EFFECT_COLOUR      1   /* colour[0..3] applies */
+#define SUPERSONIC_EFFECT_COUNT_SCALE 2   /* countScale applies */
+#define SUPERSONIC_EFFECT_LIFETIME    4   /* lifetime applies */
+
+/* What a script asks of an effect it plays. 32 bytes on every ABI; a part applies only when its flag is set. */
+typedef struct SupersonicEffectParams {
+    unsigned int flags;      /* the SUPERSONIC_EFFECT_* parts that apply */
+    float colour[4];         /* RGB: the emitters' start and end colour; A: multiplies their alphas */
+    float countScale;        /* multiplies each emitter's capacity, rate and burst counts */
+    float lifetime;          /* seconds, read as ticks of the fixed step; at least one tick */
+    unsigned int reserved;   /* zero */
+} SupersonicEffectParams;
+
+typedef struct SupersonicScriptEffects {
+    void* opaque;
+
+    /* Plays the effect at `prefabPath` with its root at `position` (null: the origin), `params` null for the prefab as authored. QUEUED: the root is made at the end of this tick and
+     * the token returned is the one it will have (it names nothing until then). 0 for an empty path or a null one, a full spawn queue and ids that have run out. */
+    SupersonicEntity (*playEffect)(void* opaque, const char* prefabPath, const float position[3], const SupersonicEffectParams* params);
+
+    /* Ends an effect gracefully: its emitters stop emitting, and its root ends on a tick, after the longest particle lifetime. QUEUED, applied after this tick's spawns, so an effect
+     * played this tick can be stopped this tick. Answers 1 when queued and 0 for a token that names nothing in this scene. */
+    int (*stopEffect)(void* opaque, SupersonicEntity effect);
+} SupersonicScriptEffects;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1576,6 +1629,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptAnimationEx* animationEx;   /* appended in 14.12 */
     const SupersonicScriptEmitter* emitter;   /* appended in 14.13 */
     const SupersonicScriptCamera* camera;   /* appended in 14.14 */
+    const SupersonicScriptEffects* effects;   /* appended in 14.15 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1705,6 +1759,10 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEmitter) == 6 * sizeof(void*),
     "SupersonicScriptEmitter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCamera) == 5 * sizeof(void*),
     "SupersonicScriptCamera changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEffects) == 3 * sizeof(void*),
+    "SupersonicScriptEffects changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEffectParams) == 32,
+    "SupersonicEffectParams changed; it is 32 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1835,6 +1893,15 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, setTarget) == 2 * sizeof(
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, setZoom) == 3 * sizeof(void*), "14.14 camera layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, cut) == 4 * sizeof(void*), "14.14 camera layout changed");
 
+/* 14.15, frozen: the effects block (S27), every slot, the parameter record a plugin fills by offset, and the flags. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEffects, playEffect) == 1 * sizeof(void*), "14.15 effects layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEffects, stopEffect) == 2 * sizeof(void*), "14.15 effects layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicEffectParams, flags) == 0 && offsetof(SupersonicEffectParams, colour) == 4 &&
+                      offsetof(SupersonicEffectParams, countScale) == 20 && offsetof(SupersonicEffectParams, lifetime) == 24 &&
+                      offsetof(SupersonicEffectParams, reserved) == 28, "14.15 effect params layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_EFFECT_COLOUR == 1 && SUPERSONIC_EFFECT_COUNT_SCALE == 2 && SUPERSONIC_EFFECT_LIFETIME == 4,
+                      "the effect parameter flags are the numbers 1, 2 and 4");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -1869,11 +1936,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, clear) == 4 * sizeof(voi
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, burst) == 5 * sizeof(void*), "14.13 emitter layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, emitter)   == 56 + 15 * sizeof(void*), "14.13 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, camera)    == 56 + 16 * sizeof(void*), "14.14 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, effects)   == 56 + 17 * sizeof(void*), "14.15 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 17 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 18 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

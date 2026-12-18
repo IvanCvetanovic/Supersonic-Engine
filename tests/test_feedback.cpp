@@ -19,6 +19,8 @@
 #include "core/SoundCue.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Effects.hpp"
+#include "core/ParticleSystem.hpp"
+#include "core/PrefabSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/SimulationClock.hpp"
@@ -1166,6 +1168,444 @@ void testARenamedCueFileIsFollowedByTheSourcesThatNameIt() {
     CHECK_EQ(result.componentFields, size_t{2});
 }
 
+
+// ---- S27 step 3: Effects::Play and Stop, and the queued form -------------------------------------------------------------------------
+
+// A prefab file in the working directory, removed with the object.
+struct TempFile {
+    std::string path;
+    explicit TempFile(std::string name) : path(std::move(name)) { std::remove(path.c_str()); }
+    ~TempFile() { std::remove(path.c_str()); }
+};
+
+enum class RootScript { None, TimedDestroy, Other };
+
+// An effect prefab: a root with an emitter and a child with another (different alphas, rates, capacities and bursts, so a mix-up of the two shows), the root
+// carrying no script, the lifetime script with an authored two seconds, or another script.
+void writeSparkPrefab(const std::string& path, RootScript script, bool emitters = true) {
+    entt::registry source;
+    const entt::entity root = source.create();
+    source.emplace<TagComponent>(root, "Spark");
+    source.emplace<TransformComponent>(root);
+    const entt::entity child = source.create();
+    source.emplace<TagComponent>(child, "Smoke");
+    source.emplace<TransformComponent>(child);
+    source.emplace<HierarchyComponent>(child, root);
+    if (emitters) {
+        auto& a = source.emplace<ParticleEmitterComponent>(root);
+        a.maxParticles = 100;
+        a.emitRate = 20.0f;
+        a.particleLifetime = 1.5f;
+        a.startColor = glm::vec4(1.0f, 0.5f, 0.25f, 0.8f);
+        a.endColor = glm::vec4(1.0f, 0.0f, 0.0f, 0.5f);
+        a.bursts = {EmitterBurst{0.0f, 10, 1, 0.1f}, EmitterBurst{0.5f, 3, 1, 0.1f}};
+        auto& b = source.emplace<ParticleEmitterComponent>(child);
+        b.maxParticles = 40;
+        b.emitRate = 5.0f;
+        b.particleLifetime = 2.5f;
+        b.startColor = glm::vec4(0.5f, 0.5f, 0.5f, 0.5f);
+        b.endColor = glm::vec4(0.25f, 0.25f, 0.25f, 0.0f);
+        b.bursts = {EmitterBurst{0.0f, 1, 1, 0.1f}};
+    }
+    if (script != RootScript::None) {
+        auto& component = source.emplace<ScriptComponent>(root);
+        component.scriptName = script == RootScript::TimedDestroy ? Effects::kTimedDestroyScript : "RotatorScript";
+        component.isEnabled = true;
+        if (script == RootScript::TimedDestroy) component.parameters.emplace_back(Effects::kLifetimeParameter, 10.0f);
+    }
+    CHECK(PrefabSerializer::SavePrefab(source, root, path).ok);
+}
+
+// The root and the child of a freshly played Spark, found by tag.
+struct Spark {
+    entt::entity root{entt::null};
+    entt::entity child{entt::null};
+};
+Spark findSpark(entt::registry& registry) {
+    Spark spark;
+    for (const auto entity : registry.view<TagComponent>()) {
+        const std::string& tag = registry.get<TagComponent>(entity).tag;
+        if (tag == "Spark") spark.root = entity;
+        if (tag == "Smoke") spark.child = entity;
+    }
+    return spark;
+}
+
+void testScaleCountRoundsHalfUpHasAFloorOfOneAndReadsNonsenseAsNoScale() {
+    CHECK_EQ(Effects::ScaleCount(10, 0.5f), 5u);
+    CHECK_EQ(Effects::ScaleCount(3, 0.5f), 2u);          // 1.5 rounds up
+    CHECK_EQ(Effects::ScaleCount(1, 0.1f), 1u);          // never to 0 from above 0
+    CHECK_EQ(Effects::ScaleCount(2, 0.25f), 1u);         // 0.5 + 0.5 = 1
+    CHECK_EQ(Effects::ScaleCount(5, 0.25f), 1u);         // 1.25 + 0.5 = 1.75
+    CHECK_EQ(Effects::ScaleCount(6, 0.25f), 2u);         // 1.5 + 0.5 = 2
+    CHECK_EQ(Effects::ScaleCount(0, 5.0f), 0u);          // nothing stays nothing
+    CHECK_EQ(Effects::ScaleCount(100, 1.0f), 100u);
+    CHECK_EQ(Effects::ScaleCount(100, 2.5f), 250u);
+    CHECK_EQ(Effects::ScaleCount(7, std::numeric_limits<float>::quiet_NaN()), 7u);
+    CHECK_EQ(Effects::ScaleCount(7, 0.0f), 7u);
+    CHECK_EQ(Effects::ScaleCount(7, -2.0f), 7u);
+    CHECK_EQ(Effects::ScaleCount(7, std::numeric_limits<float>::infinity()), 7u);
+    CHECK_EQ(Effects::ScaleCount(1u << 19, 4.0f), Effects::kMaxScaledCount);
+    CHECK_EQ(Effects::ScaleCount(3, 1.0e9f), Effects::kMaxScaledCount);
+    CHECK_EQ(Effects::ScaleCount(4000000000u, 1.0f), Effects::kMaxScaledCount);
+    CHECK_MSG(Effects::kMaxScaledCount == ParticleSystem::kMaxParticlesPerEmitter, "the cap is the particle system's own");
+}
+
+void testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks() {
+    const float step = 1.0f / 60.0f;
+    CHECK_EQ(Effects::StopTicks(1.5f, step), 90u);
+    CHECK_EQ(Effects::StopTicks(0.5f, step), 30u);
+    CHECK_EQ(Effects::StopTicks(2.5f, step), 150u);
+    CHECK_EQ(Effects::StopTicks(1.51f, step), 91u);      // the particle needs a tick of its own past the whole ones
+    CHECK_EQ(Effects::StopTicks(1.0f, 0.02f), 50u);      // 1 / float(0.02) is 50.0000011: a whole number of ticks is read as it is
+    CHECK_EQ(Effects::StopTicks(0.0001f, step), 1u);     // at least one
+    for (const float bad : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        CHECK_EQ(Effects::StopTicks(bad, step), 1u);
+    }
+    for (const float bad : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        CHECK_EQ(Effects::StopTicks(1.5f, bad), 1u);
+    }
+    CHECK_EQ(Effects::StopTicks(1.0e30f, step), Effects::kMaxLifetimeTicks);
+}
+
+void testPlayMakesTheEffectWhereItIsAskedAsAuthoredAndWithTheIdItWasGiven() {
+    TempFile file("test_feedback_spark.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    const size_t before = world.entityCount();
+    const EntityIds::Id reserved = EntityIds::Reserve(world.registry);
+    CHECK(reserved != EntityIds::kNone);
+    std::string message;
+    const entt::entity root = Effects::Play(world.registry, file.path, glm::vec3(1.0f, 2.0f, 3.0f), nullptr, reserved, &message);
+    CHECK_MSG(root != entt::null && world.registry.valid(root), "the effect is made: " + message);
+    if (root == entt::null) return;
+    CHECK_MSG(world.entityCount() == before + 2, "a root and a child");
+    CHECK_MSG(world.registry.get<TransformComponent>(root).position == glm::vec3(1.0f, 2.0f, 3.0f), "the root is where it was asked");
+    CHECK_MSG(EntityIds::Of(world.registry, root) == reserved, "and has the id it was reserved");
+    const Spark spark = findSpark(world.registry);
+    CHECK_MSG(spark.root == root && spark.child != entt::null, "the root is the one returned and the child came with it");
+    const auto& rootEmitter = world.registry.get<ParticleEmitterComponent>(root);
+    CHECK_MSG(rootEmitter.maxParticles == 100 && rootEmitter.emitRate == 20.0f && rootEmitter.startColor == glm::vec4(1.0f, 0.5f, 0.25f, 0.8f) &&
+                  rootEmitter.bursts.size() == 2 && rootEmitter.bursts[0].count == 10 && rootEmitter.bursts[1].count == 3,
+              "with no parameters the emitters are as authored");
+    CHECK_MSG(!world.registry.all_of<ScriptComponent>(root), "and no script is added to a root that had none");
+
+    // A parameter record that sets no flag changes nothing either.
+    Effects::Parameters nothing;
+    nothing.colour = glm::vec4(0.0f);
+    nothing.countScale = 9.0f;
+    nothing.lifetime = 0.01f;
+    const entt::entity second = Effects::Play(world.registry, file.path, glm::vec3(0.0f), &nothing);
+    CHECK_MSG(second != entt::null && world.registry.get<ParticleEmitterComponent>(second).maxParticles == 100 && !world.registry.all_of<ScriptComponent>(second),
+              "a record with no flag set is no parameters");
+
+    // A prefab that is not there: nothing made, nothing changed, and the reason given.
+    const size_t now = world.entityCount();
+    message.clear();
+    CHECK(Effects::Play(world.registry, "tests/no/such/effect.prefab", glm::vec3(0.0f), nullptr, EntityIds::kNone, &message) == entt::null);
+    CHECK_MSG(!message.empty() && world.entityCount() == now, "a prefab that is not there is nothing, with a reason: " + message);
+}
+
+void testColourTintsEveryEmitterAndScalesItsAlphas() {
+    TempFile file("test_feedback_spark_colour.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    Effects::Parameters tint;
+    tint.flags = Effects::kApplyColour;
+    tint.colour = glm::vec4(0.25f, 0.5f, 0.75f, 0.5f);
+    const entt::entity root = Effects::Play(world.registry, file.path, glm::vec3(0.0f), &tint);
+    CHECK(root != entt::null);
+    if (root == entt::null) return;
+    const Spark spark = findSpark(world.registry);
+    if (spark.root == entt::null || spark.child == entt::null) return;
+    const auto& a = world.registry.get<ParticleEmitterComponent>(spark.root);
+    const auto& b = world.registry.get<ParticleEmitterComponent>(spark.child);
+    CHECK_MSG(a.startColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.4f) && a.endColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.25f),
+              "the root's emitter: the tint's rgb at both ends, each alpha halved (0.8 and 0.5)");
+    CHECK_MSG(b.startColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.25f) && b.endColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.0f),
+              "the child's emitter too, from its own alphas (0.5 and 0)");
+    CHECK_MSG(a.maxParticles == 100 && a.emitRate == 20.0f && b.maxParticles == 40, "and nothing else of them moved");
+
+    // A tint that is not a number is left out, and the rest of the record is still applied.
+    Effects::Parameters mixed;
+    mixed.flags = Effects::kApplyColour | Effects::kApplyCountScale;
+    mixed.colour = glm::vec4(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 1.0f);
+    mixed.countScale = 0.5f;
+    const entt::entity again = Effects::Play(world.registry, file.path, glm::vec3(0.0f), &mixed);
+    CHECK(again != entt::null);
+    if (again == entt::null) return;
+    const auto& c = world.registry.get<ParticleEmitterComponent>(again);
+    CHECK_MSG(c.startColor == glm::vec4(1.0f, 0.5f, 0.25f, 0.8f), "a NaN tint changes no colour");
+    CHECK_MSG(c.maxParticles == 50, "and the count scale of the same record still applies");
+}
+
+void testCountScaleScalesCapacityRateAndEveryBurst() {
+    TempFile file("test_feedback_spark_count.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    Effects::Parameters scale;
+    scale.flags = Effects::kApplyCountScale;
+    scale.countScale = 0.5f;
+    CHECK(Effects::Play(world.registry, file.path, glm::vec3(0.0f), &scale) != entt::null);
+    const Spark spark = findSpark(world.registry);
+    if (spark.root == entt::null || spark.child == entt::null) return;
+    const auto& a = world.registry.get<ParticleEmitterComponent>(spark.root);
+    const auto& b = world.registry.get<ParticleEmitterComponent>(spark.child);
+    CHECK_MSG(a.maxParticles == 50 && a.emitRate == 10.0f, "the capacity and the rate of the root's emitter are halved");
+    CHECK_MSG(a.bursts.size() == 2 && a.bursts[0].count == 5 && a.bursts[1].count == 2, "and its bursts: 10 to 5, and 3 to 2 (a half rounds up)");
+    CHECK_MSG(a.bursts[0].time == 0.0f && a.bursts[1].time == 0.5f && a.bursts[1].interval == 0.1f, "with their times unchanged");
+    CHECK_MSG(b.maxParticles == 20 && b.emitRate == 2.5f && b.bursts.size() == 1 && b.bursts[0].count == 1, "the child's emitter too, its burst of one staying one");
+    CHECK_MSG(a.startColor == glm::vec4(1.0f, 0.5f, 0.25f, 0.8f), "the colours are not touched by a count");
+
+    // Bigger: the capacity is held to what the particle system allows.
+    Effects::Parameters huge;
+    huge.flags = Effects::kApplyCountScale;
+    huge.countScale = 1.0e9f;
+    CHECK(Effects::Play(world.registry, file.path, glm::vec3(0.0f), &huge) != entt::null);
+    bool capped = false;
+    for (const auto entity : world.registry.view<ParticleEmitterComponent>()) {
+        capped |= world.registry.get<ParticleEmitterComponent>(entity).maxParticles == ParticleSystem::kMaxParticlesPerEmitter;
+    }
+    CHECK_MSG(capped, "a scale far past the cap holds the capacity at the cap");
+}
+
+void testALifetimeGivesTheRootTheLifetimeScriptAndEndsItOnTheNthTick() {
+    TempFile none("test_feedback_spark_none.prefab"), timed("test_feedback_spark_timed.prefab"), other("test_feedback_spark_other.prefab");
+    writeSparkPrefab(none.path, RootScript::None);
+    writeSparkPrefab(timed.path, RootScript::TimedDestroy);
+    writeSparkPrefab(other.path, RootScript::Other);
+    World world;
+    Effects::Parameters life;
+    life.flags = Effects::kApplyLifetime;
+    life.lifetime = 0.25f;   // fifteen ticks of 1/60
+
+    const entt::entity bare = Effects::Play(world.registry, none.path, glm::vec3(0.0f), &life);
+    CHECK(bare != entt::null);
+    if (bare == entt::null) return;
+    const auto* script = world.registry.try_get<ScriptComponent>(bare);
+    CHECK_MSG(script && script->scriptName == Effects::kTimedDestroyScript && script->isEnabled, "a root with no script is given the lifetime script");
+    CHECK_MSG(script && script->parameters.size() == 1 && script->parameters[0].first == Effects::kLifetimeParameter && script->parameters[0].second == 0.25f, "with the Lifetime asked for");
+    CHECK_EQ(goneOnTick(world, bare, kStep, 60), 15);
+
+    // A root that already has the lifetime script has its Lifetime replaced, not a second one added.
+    const entt::entity authored = Effects::Play(world.registry, timed.path, glm::vec3(0.0f), &life);
+    CHECK(authored != entt::null);
+    if (authored == entt::null) return;
+    const auto& replaced = world.registry.get<ScriptComponent>(authored);
+    CHECK_MSG(replaced.parameters.size() == 1 && replaced.parameters[0].second == 0.25f, "an authored Lifetime of ten seconds is replaced by the quarter second");
+    CHECK_EQ(goneOnTick(world, authored, kStep, 60), 15);
+
+    // A root with a script of its own keeps it, and is not given the lifetime script; the other parameters of the record still apply.
+    Effects::Parameters both = life;
+    both.flags |= Effects::kApplyCountScale;
+    both.countScale = 0.5f;
+    const entt::entity owned = Effects::Play(world.registry, other.path, glm::vec3(0.0f), &both);
+    CHECK(owned != entt::null);
+    if (owned == entt::null) return;
+    const auto& kept = world.registry.get<ScriptComponent>(owned);
+    CHECK_MSG(kept.scriptName == "RotatorScript" && kept.parameters.empty(), "a root with another script keeps it and gains no Lifetime");
+    CHECK_MSG(world.registry.get<ParticleEmitterComponent>(owned).maxParticles == 50, "and the count scale of the same record applied");
+
+    // A lifetime that is not a number is one tick, as LifetimeTicks reads it: the effect never lingers by accident.
+    Effects::Parameters nonsense;
+    nonsense.flags = Effects::kApplyLifetime;
+    nonsense.lifetime = std::numeric_limits<float>::quiet_NaN();
+    const entt::entity quick = Effects::Play(world.registry, none.path, glm::vec3(0.0f), &nonsense);
+    CHECK(quick != entt::null);
+    if (quick != entt::null) CHECK_EQ(goneOnTick(world, quick, kStep, 10), 1);
+}
+
+void testStopEndsAnEffectAfterItsLongestParticleLifetimeAndStopsItsEmitters() {
+    TempFile timed("test_feedback_stop_timed.prefab"), none("test_feedback_stop_none.prefab"), other("test_feedback_stop_other.prefab"), bare("test_feedback_stop_bare.prefab");
+    writeSparkPrefab(timed.path, RootScript::TimedDestroy);
+    writeSparkPrefab(none.path, RootScript::None);
+    writeSparkPrefab(other.path, RootScript::Other);
+    writeSparkPrefab(bare.path, RootScript::None, false);
+    World world;
+
+    // With the lifetime script (ten seconds authored): stopped on its fifth tick it ends 150 ticks later, 2.5 seconds being the longest particle in the tree.
+    const entt::entity a = Effects::Play(world.registry, timed.path, glm::vec3(0.0f));
+    CHECK(a != entt::null);
+    if (a == entt::null) return;
+    const Spark spark = findSpark(world.registry);
+    if (spark.root == entt::null || spark.child == entt::null) return;
+    for (int i = 0; i < 5; ++i) world.tick();
+    CHECK_MSG(Effects::Stop(world.registry, a), "a root with the lifetime script has an end of its own");
+    CHECK_MSG(world.registry.get<ParticleEmitterComponent>(spark.root).playState == EmitterPlayState::Stopped &&
+                  world.registry.get<ParticleEmitterComponent>(spark.child).playState == EmitterPlayState::Stopped,
+              "the emitters of the whole subtree stop emitting");
+    for (int i = 0; i < 149; ++i) world.tick();
+    CHECK_MSG(world.registry.valid(a), "alive until its particles have had their 2.5 seconds");
+    world.tick();
+    CHECK_MSG(!world.registry.valid(a), "and gone on the 150th tick after the stop");
+
+    // A second stop later never lengthens what the first set.
+    World second;
+    const entt::entity b = Effects::Play(second.registry, none.path, glm::vec3(0.0f));
+    CHECK(b != entt::null);
+    if (b == entt::null) return;
+    CHECK_MSG(!second.registry.all_of<ScriptComponent>(b), "(premise: this one has no script)");
+    for (int i = 0; i < 5; ++i) second.tick();
+    CHECK(Effects::Stop(second.registry, b));
+    CHECK_MSG(second.registry.all_of<ScriptComponent>(b) && second.registry.get<ScriptComponent>(b).scriptName == Effects::kTimedDestroyScript,
+              "a root with no script is given the lifetime script to end it");
+    for (int i = 0; i < 15; ++i) second.tick();
+    CHECK(Effects::Stop(second.registry, b));
+    for (int i = 0; i < 134; ++i) second.tick();
+    CHECK_MSG(second.registry.valid(b), "alive on the 149th tick after the first stop");
+    second.tick();
+    CHECK_MSG(!second.registry.valid(b), "gone on the 150th: the second stop did not move it");
+
+    // A lifetime that is sooner than the stop's end is kept: a stop ends an effect earlier than its lifetime says and never later.
+    World early;
+    Effects::Parameters brief;
+    brief.flags = Effects::kApplyLifetime;
+    brief.lifetime = 0.5f;   // thirty ticks, against the 150 the stop would give
+    const entt::entity e = Effects::Play(early.registry, none.path, glm::vec3(0.0f), &brief);
+    CHECK(e != entt::null);
+    if (e == entt::null) return;
+    for (int i = 0; i < 5; ++i) early.tick();
+    CHECK(Effects::Stop(early.registry, e));
+    CHECK_EQ(goneOnTick(early, e, kStep, 400), 25);
+
+    // An effect with no emitters ends on the next tick.
+    World third;
+    const entt::entity c = Effects::Play(third.registry, bare.path, glm::vec3(0.0f));
+    CHECK(c != entt::null);
+    if (c == entt::null) return;
+    CHECK(Effects::Stop(third.registry, c));
+    third.tick();
+    CHECK_MSG(!third.registry.valid(c), "an effect with no particles has none to wait for: one tick");
+
+    // A root with a script of its own: its emitters stop, the script is left to end it, and the answer says it was not ended here.
+    World fourth;
+    const entt::entity d = Effects::Play(fourth.registry, other.path, glm::vec3(0.0f));
+    CHECK(d != entt::null);
+    if (d == entt::null) return;
+    CHECK_MSG(!Effects::Stop(fourth.registry, d), "a root with another script is not ended by Stop");
+    CHECK_MSG(fourth.registry.get<ParticleEmitterComponent>(d).playState == EmitterPlayState::Stopped, "but its emitters are stopped");
+    CHECK_MSG(fourth.registry.get<ScriptComponent>(d).scriptName == "RotatorScript", "and its script is untouched");
+    for (int i = 0; i < 400; ++i) fourth.tick();
+    CHECK_MSG(fourth.registry.valid(d), "so it is still there");
+
+    // An entity that is gone.
+    const entt::entity gone = fourth.registry.create();
+    fourth.registry.destroy(gone);
+    CHECK(!Effects::Stop(fourth.registry, gone));
+    CHECK(!Effects::Stop(fourth.registry, entt::null));
+}
+
+void testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt() {
+    TempFile file("test_feedback_queued.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry, nullptr, nullptr);
+    const SupersonicScriptEffects& effects = blocks.effects;
+    const size_t before = world.entityCount();
+
+    SupersonicEffectParams params{};
+    params.flags = SUPERSONIC_EFFECT_COLOUR | SUPERSONIC_EFFECT_COUNT_SCALE | SUPERSONIC_EFFECT_LIFETIME;
+    params.colour[0] = 0.25f; params.colour[1] = 0.5f; params.colour[2] = 0.75f; params.colour[3] = 0.5f;
+    params.countScale = 0.5f;
+    params.lifetime = 0.25f;
+    const float where[3] = {4.0f, 5.0f, 6.0f};
+    const SupersonicEntity token = effects.playEffect(effects.opaque, file.path.c_str(), where, &params);
+    CHECK_MSG(token != SUPERSONIC_ENTITY_NONE, "a token is handed back");
+    CHECK_MSG(ScriptEngine::EntityOf(world.registry, token) == entt::null && world.entityCount() == before, "which names nothing, and nothing is made, until the end of the tick");
+    size_t spawned = 0, destroyed = 0;
+    ScriptEngine::ApplyPendingCommands(world.registry, &spawned, &destroyed);
+    const entt::entity root = ScriptEngine::EntityOf(world.registry, token);
+    CHECK_MSG(spawned == 1 && root != entt::null && world.registry.valid(root), "the root is made when the commands are applied, and the token names it");
+    if (root == entt::null) return;
+    CHECK_MSG(world.registry.get<TransformComponent>(root).position == glm::vec3(4.0f, 5.0f, 6.0f), "at the position asked for");
+    const auto& emitter = world.registry.get<ParticleEmitterComponent>(root);
+    CHECK_MSG(emitter.startColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.4f) && emitter.maxParticles == 50, "with the colour and the count asked for");
+    CHECK_MSG(world.registry.all_of<ScriptComponent>(root) && world.registry.get<ScriptComponent>(root).scriptName == Effects::kTimedDestroyScript, "and the lifetime script");
+    CHECK_EQ(goneOnTick(world, root, kStep, 60), 15);
+
+    // Without parameters it is the prefab as authored, at the origin when no position is given.
+    const SupersonicEntity plain = effects.playEffect(effects.opaque, file.path.c_str(), nullptr, nullptr);
+    CHECK(plain != SUPERSONIC_ENTITY_NONE);
+    ScriptEngine::ApplyPendingCommands(world.registry);
+    const entt::entity plainRoot = ScriptEngine::EntityOf(world.registry, plain);
+    CHECK_MSG(plainRoot != entt::null && world.registry.get<TransformComponent>(plainRoot).position == glm::vec3(0.0f) &&
+                  world.registry.get<ParticleEmitterComponent>(plainRoot).maxParticles == 100 && !world.registry.all_of<ScriptComponent>(plainRoot),
+              "a null record and a null position are the prefab as authored, at the origin");
+
+    // Refusals: no path, an empty one, a null opaque; and a prefab that is not there is a token that names nothing for good.
+    CHECK_EQ(effects.playEffect(effects.opaque, nullptr, where, nullptr), SUPERSONIC_ENTITY_NONE);
+    CHECK_EQ(effects.playEffect(effects.opaque, "", where, nullptr), SUPERSONIC_ENTITY_NONE);
+    CHECK_EQ(effects.playEffect(nullptr, file.path.c_str(), where, nullptr), SUPERSONIC_ENTITY_NONE);
+    const size_t now = world.entityCount();
+    const SupersonicEntity lost = effects.playEffect(effects.opaque, "tests/no/such/effect.prefab", where, nullptr);
+    CHECK(lost != SUPERSONIC_ENTITY_NONE);
+    ScriptEngine::ApplyPendingCommands(world.registry, &spawned, &destroyed);
+    CHECK_MSG(spawned == 0 && world.entityCount() == now && ScriptEngine::EntityOf(world.registry, lost) == entt::null, "a prefab that is not there makes nothing and its token names nothing");
+
+    // The cap of spawns a tick is shared with spawnPrefab: 256 in all.
+    for (int i = 0; i < 200; ++i) blocks.world.spawnPrefab(blocks.world.opaque, file.path.c_str(), where);
+    int accepted = 0;
+    for (int i = 0; i < 100; ++i) accepted += effects.playEffect(effects.opaque, file.path.c_str(), where, nullptr) != SUPERSONIC_ENTITY_NONE ? 1 : 0;
+    CHECK_MSG(accepted == 56, "256 spawns a frame in all, spawnPrefab's and playEffect's together: " + std::to_string(accepted));
+    ScriptEngine::PendingCommands* queue = world.registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue != nullptr && queue->spawns.size() == 256, "and the queue holds exactly the cap");
+    ScriptEngine::ApplyPendingCommands(world.registry, &spawned, &destroyed);
+    CHECK_EQ(spawned, size_t{256});
+}
+
+void testTheQueuedStopEndsTheEffectAndTwoStopsAreOneInEveryOrder() {
+    TempFile file("test_feedback_queued_stop.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    const auto makeWorld = [&](World& world, SupersonicEntity& a, SupersonicEntity& b) {
+        ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry, nullptr, nullptr);
+        const SupersonicScriptEffects& effects = blocks.effects;
+        a = effects.playEffect(effects.opaque, file.path.c_str(), nullptr, nullptr);
+        b = effects.playEffect(effects.opaque, file.path.c_str(), nullptr, nullptr);
+        ScriptEngine::ApplyPendingCommands(world.registry);
+    };
+    World first, second;
+    SupersonicEntity a1{}, b1{}, a2{}, b2{};
+    makeWorld(first, a1, b1);
+    makeWorld(second, a2, b2);
+    CHECK_MSG(a1 == a2 && b1 == b2, "the two worlds are alike: the same tokens");
+    ScriptEngine::Blocks blocks1 = ScriptEngine::MakeBlocks(first.registry, nullptr, nullptr);
+    ScriptEngine::Blocks blocks2 = ScriptEngine::MakeBlocks(second.registry, nullptr, nullptr);
+
+    // A tick on which two scripts stop the same effect, and a third stops the other, in two different orders.
+    CHECK_EQ(blocks1.effects.stopEffect(blocks1.effects.opaque, a1), 1);
+    CHECK_EQ(blocks1.effects.stopEffect(blocks1.effects.opaque, b1), 1);
+    CHECK_EQ(blocks1.effects.stopEffect(blocks1.effects.opaque, a1), 1);
+    CHECK_EQ(blocks2.effects.stopEffect(blocks2.effects.opaque, b2), 1);
+    CHECK_EQ(blocks2.effects.stopEffect(blocks2.effects.opaque, a2), 1);
+    ScriptEngine::PendingCommands* queue = first.registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue != nullptr && !queue->Empty(), "a tick whose only request is a stop is not an empty queue");
+    ScriptEngine::ApplyPendingCommands(first.registry);
+    ScriptEngine::ApplyPendingCommands(second.registry);
+    CHECK_MSG(StateHash::Compute(first.registry) == StateHash::Compute(second.registry), "the order of the stops does not reach the hash");
+    const entt::entity rootA = ScriptEngine::EntityOf(first.registry, a1);
+    CHECK_MSG(rootA != entt::null && first.registry.all_of<ScriptComponent>(rootA), "a stopped effect has the lifetime script that ends it");
+    const Spark spark = findSpark(first.registry);
+    if (spark.root == entt::null) return;
+    CHECK_MSG(spark.root != entt::null && first.registry.get<ParticleEmitterComponent>(spark.root).playState == EmitterPlayState::Stopped, "and its emitters are stopped");
+    CHECK_EQ(goneOnTick(first, rootA, kStep, 400), 150);
+
+    // The token 0, a token of nothing the engine made, and a null opaque queue nothing.
+    CHECK_EQ(blocks1.effects.stopEffect(blocks1.effects.opaque, SUPERSONIC_ENTITY_NONE), 0);
+    CHECK_EQ(blocks1.effects.stopEffect(blocks1.effects.opaque, SupersonicEntity{0x1234}), 0);
+    CHECK_EQ(blocks1.effects.stopEffect(nullptr, a1), 0);
+    ScriptEngine::PendingCommands* after = first.registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(after == nullptr || after->stopEffects.empty(), "nothing was queued by the refusals");
+
+    // A stop played and asked for in one tick is applied after the spawn.
+    World same;
+    ScriptEngine::Blocks blocks3 = ScriptEngine::MakeBlocks(same.registry, nullptr, nullptr);
+    const SupersonicEntity token = blocks3.effects.playEffect(blocks3.effects.opaque, file.path.c_str(), nullptr, nullptr);
+    CHECK_EQ(blocks3.effects.stopEffect(blocks3.effects.opaque, token), 1);
+    ScriptEngine::ApplyPendingCommands(same.registry);
+    const entt::entity root = ScriptEngine::EntityOf(same.registry, token);
+    CHECK_MSG(root != entt::null && same.registry.get<ParticleEmitterComponent>(root).playState == EmitterPlayState::Stopped, "an effect made and stopped on one tick is stopped");
+}
+
 } // namespace
 
 void runTests() {
@@ -1194,6 +1634,15 @@ void runTests() {
     testACueSourceNeverTouchesTheHashTheLedgerOrASimulationStream();
     testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared();
     testARenamedCueFileIsFollowedByTheSourcesThatNameIt();
+    testScaleCountRoundsHalfUpHasAFloorOfOneAndReadsNonsenseAsNoScale();
+    testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks();
+    testPlayMakesTheEffectWhereItIsAskedAsAuthoredAndWithTheIdItWasGiven();
+    testColourTintsEveryEmitterAndScalesItsAlphas();
+    testCountScaleScalesCapacityRateAndEveryBurst();
+    testALifetimeGivesTheRootTheLifetimeScriptAndEndsItOnTheNthTick();
+    testStopEndsAnEffectAfterItsLongestParticleLifetimeAndStopsItsEmitters();
+    testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt();
+    testTheQueuedStopEndsTheEffectAndTwoStopsAreOneInEveryOrder();
     testLifetimeTicksRoundsToTheNearestTickAndHasAFloorOfOne();
     testLifetimeTicksReadsNonsenseAsOneTickAndCapsTheLongest();
     testTheScriptIsRegisteredWithTheOtherBuiltIns();
@@ -1205,4 +1654,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 19812)
+TEST_MAIN("test_feedback", 19953)

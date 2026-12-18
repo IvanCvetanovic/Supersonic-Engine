@@ -38,6 +38,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
+#include <utility>
 #include <limits>
 #include <string>
 #include <vector>
@@ -252,7 +254,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);   // 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 15);   // 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -283,6 +285,9 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptEmitter), 6 * sizeof(void*));
     // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the widgets block.
     CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
+    // The effects block (14.15, S27): the opaque and two calls (playEffect, stopEffect), a block of its own after the camera block, and the 32-byte record playEffect reads.
+    CHECK_EQ(sizeof(SupersonicScriptEffects), 3 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicEffectParams), size_t{32});
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
     // total moves with padding on a different platform, while an offset that
@@ -2313,6 +2318,116 @@ static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample EffectDemoScript (S27, ABI 14.15), loaded for real: it plays assets/prefabs/SparkBurst.prefab at its own position through the effects block, with a colour, a count and a
+// lifetime from its parameters, and stops what it finds by name at `stopAt`. The effect is made at the END of the tick that asked, and ends on a tick of the lifetime script's own count.
+static void testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock() {
+    ScriptEngine::RegisterBuiltInScripts();   // the prefab's own TimedDestroyScript; the suite's registry-state cases have all run by now
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EffectDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the effect demo script");
+        return;
+    }
+    const auto sparks = [](entt::registry& registry) {
+        std::vector<entt::entity> found;
+        for (const auto entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == "SparkBurst") found.push_back(entity);
+        }
+        return found;
+    };
+    const auto tick = [](entt::registry& registry) {
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+    };
+    const auto makeDemo = [](entt::registry& registry, std::initializer_list<std::pair<const char*, float>> parameters) {
+        EntityIds::Attach(registry);
+        const auto entity = registry.create();
+        registry.emplace<TagComponent>(entity, "Demo");
+        auto& transform = registry.emplace<TransformComponent>(entity);
+        transform.position = glm::vec3(1.0f, 2.0f, 3.0f);
+        EntityIds::Assign(registry, entity);
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = "EffectDemoScript";
+        script.isEnabled = true;
+        for (const auto& [name, value] : parameters) script.parameters.emplace_back(name, value);
+        return entity;
+    };
+    const auto stateOf = [](entt::registry& registry, entt::entity entity, const char* name) {
+        const auto& state = registry.get<ScriptComponent>(entity).state;
+        const auto found = std::find_if(state.begin(), state.end(), [&](const auto& entry) { return entry.first == name; });
+        return found == state.end() ? -1.0f : found->second;
+    };
+
+    // Played with the parameters it was given: one effect, where the script stands, as 0.5 of the counts, in the tint, living a quarter of a second.
+    {
+        entt::registry registry;
+        const auto demo = makeDemo(registry, {{"interval", 1000.0f}, {"scale", 0.5f}, {"life", 0.25f}, {"red", 0.25f}, {"green", 0.5f}, {"blue", 0.75f}, {"alpha", 0.5f}});
+        CHECK_MSG(sparks(registry).empty(), "the premise: nothing is playing");
+        tick(registry);
+        const auto found = sparks(registry);
+        CHECK_MSG(found.size() == 1u, "the first tick plays one effect, made at the end of that tick");
+        if (found.size() != 1u) {
+            ScriptRegistry::Get().UnregisterPluginScripts();
+            return;
+        }
+        const entt::entity effect = found.front();
+        CHECK_MSG(registry.get<TransformComponent>(effect).position == glm::vec3(1.0f, 2.0f, 3.0f), "at the script's own position");
+        const auto& emitter = registry.get<ParticleEmitterComponent>(effect);
+        CHECK_MSG(emitter.maxParticles == 32u && emitter.bursts.size() == 1u && emitter.bursts[0].count == 12u, "with half the prefab's 64 particles and its burst of 24 halved");
+        CHECK_MSG(emitter.startColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.5f) && emitter.endColor == glm::vec4(0.25f, 0.5f, 0.75f, 0.0f), "in the tint, the alphas scaled by the half");
+        const auto& life = registry.get<ScriptComponent>(effect);
+        CHECK_MSG(life.scriptName == "TimedDestroyScript" && life.parameters.size() == 1u && life.parameters[0].second == 0.25f, "and the lifetime it was given in place of the prefab's second");
+        CHECK_MSG(stateOf(registry, demo, "played") == 1.0f, "the script counted the one it asked for");
+        int gone = 0;
+        for (int t = 1; t <= 60 && gone == 0; ++t) {
+            tick(registry);
+            if (!registry.valid(effect)) gone = t;
+        }
+        CHECK_MSG(gone == 15, "it ends on the fifteenth tick after it was made: " + std::to_string(gone));
+    }
+
+    // Played as authored (no parameter changes the prefab), and stopped at tick 5 by name: the emitters stop at once and the effect ends 36 ticks (0.6 s) after the stop.
+    {
+        entt::registry registry;
+        makeDemo(registry, {{"interval", 1000.0f}, {"stopAt", 5.0f}});
+        tick(registry);   // tick 0
+        const auto found = sparks(registry);
+        CHECK_MSG(found.size() == 1u, "one effect");
+        if (found.size() != 1u) {
+            ScriptRegistry::Get().UnregisterPluginScripts();
+            return;
+        }
+        const entt::entity effect = found.front();
+        CHECK_MSG(registry.get<ParticleEmitterComponent>(effect).maxParticles == 64u && registry.get<ScriptComponent>(effect).parameters[0].second == 1.0f,
+                  "with no parameter set it is the prefab as authored");
+        for (int t = 1; t <= 4; ++t) tick(registry);
+        CHECK_MSG(registry.get<ParticleEmitterComponent>(effect).playState != EmitterPlayState::Stopped, "still emitting before stopAt");
+        tick(registry);   // tick 5: asks to stop
+        CHECK_MSG(registry.get<ParticleEmitterComponent>(effect).playState == EmitterPlayState::Stopped, "stopped by the end of tick 5");
+        int t = 6;
+        for (; t < 40; ++t) tick(registry);
+        CHECK_MSG(registry.valid(effect), "alive while its last particles finish");
+        tick(registry);   // tick 40
+        const bool aliveAt40 = registry.valid(effect);
+        tick(registry);   // tick 41
+        CHECK_MSG(aliveAt40 && !registry.valid(effect), "and gone on tick 41, five ticks run plus the thirty-six of its longest particle");
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// A context an older engine would give it (no effects block, no data): the script returns and does nothing.
+static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("EffectDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the effect demo script");
+        return;
+    }
+    const auto* entry = ScriptRegistry::Get().Find("EffectDemoScript");
+    SupersonicScriptContext ctx{};
+    entry->update(&ctx);
+    CHECK_MSG(ctx.effects == nullptr && ctx.data == nullptr, "a context with no effects block and no data is returned from without a crash, and left as it was given");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -2332,6 +2447,8 @@ static void testTheSampleEmitterDemoDrivesAnEmitterThroughTheEmitterBlock() {}
 static void testTheSampleEmitterDemosCountIsClampedBeforeItBecomesAnInt() {}
 static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock() {}
 static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
+static void testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock() {}
+static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock() {}
 #endif
 
 // ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
@@ -2439,14 +2556,17 @@ static void runTests() {
     testIsGroundedExCountsTheWorldGroundPlaneUnderEveryMask();
     testLayerMaskWarnsOncePerUnknownNameAndRemembersAtMost64();
     testLoadSceneWithoutAManagerIsHarmless();
+    // Last: it registers the built-in scripts for the rest of the process, which the registry-state cases above count.
+    testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock();
+    testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (358 checks, measured at the Wave 3 merge: S11's audio script, S12's pad script, S14's settings-menu cases, S18's animation demo cases, X6's emitter demo cases and S16's camera demo case included); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 232 checks, measured again at the Wave 3 merge by compiling the suite without the plugin's path (230 at S18's review pass; 228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 358, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (375 checks, measured at S27 step 3: S11's audio script, S12's pad script, S14's settings-menu cases, S18's animation demo cases, X6's emitter demo cases, S16's camera demo case and S27's effect demo cases included; 358 at the Wave 3 merge); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 234 checks, measured at S27 step 3 by compiling the suite without the plugin's path (232 at the Wave 3 merge, plus S27's two size pins) (230 at S18's review pass; 228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 375, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 358)
+TEST_MAIN("test_scripts", 375)
 #else
-TEST_MAIN("test_scripts", 232)
+TEST_MAIN("test_scripts", 234)
 #endif
