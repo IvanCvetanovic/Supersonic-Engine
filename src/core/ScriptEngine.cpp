@@ -22,6 +22,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/ScriptCameraBlock.hpp"
 #include "core/ScriptRegistry.hpp"
 
 #include <cmath>
@@ -1587,6 +1588,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         SupersonicScriptWidgets{&registry, scriptWidgetsIsChecked, scriptWidgetsSetChecked, scriptWidgetsGetValue, scriptWidgetsSetValue,
                                 scriptWidgetsWasChanged, scriptWidgetsSetEnabled, scriptWidgetsSetFocus, scriptWidgetsSetNavigation,
                                 scriptWidgetsUiScale, scriptWidgetsSetUiScale, scriptWidgetsSetImage},
+        ScriptCameraBlock::Make(registry),   // 14.14
     };
 }
 
@@ -1779,6 +1781,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.character = &blocks.character;
         ctx.audio = &blocks.audio;
         ctx.widgets = &blocks.widgets;
+        ctx.camera = &blocks.camera;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

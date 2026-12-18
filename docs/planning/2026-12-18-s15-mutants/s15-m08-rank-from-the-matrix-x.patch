@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 4b9aa03..11de762 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -162,7 +162,7 @@ float RenderSystem::YRankFor(bool ySort, float worldY, float offset) {
+ }
+ 
+ float RenderSystem::YRankOf(const RenderableComponent& renderable, const glm::mat4& world) {
+-    return YRankFor(renderable.ySort, world[3].y, renderable.ySortOffset);
++    return YRankFor(renderable.ySort, world[3].x, renderable.ySortOffset);
+ }
+ 
+ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {

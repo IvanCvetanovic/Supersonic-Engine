@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 99e7ad2..6c3eb9e 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1879,7 +1879,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+             renderable.sortLayer = asI32(node["Renderable"]["SortLayer"].AsNumber(0.0));
+             renderable.ySort = node["Renderable"]["YSort"].AsBool(false);
+             const float offset = node["Renderable"]["YSortOffset"].AsFloat(0.0f);
+-            renderable.ySortOffset = std::isfinite(offset) ? offset : 0.0f;
++            renderable.ySortOffset = offset;
+         }
+     }
+ }

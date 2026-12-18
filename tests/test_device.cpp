@@ -14,9 +14,13 @@
 #include "DeviceFixture.hpp"
 #include "GpuHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/Profiler.hpp"
+#include "core/RenderSystem.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
@@ -26,6 +30,8 @@
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -34,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -167,6 +174,329 @@ static void testAReplacedTextureLeavesTheTableTheSizeItWas(DeviceFixture& f) {
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+static void testAPixelSizeIsTheSizeATextureWasUploadedAt(DeviceFixture& f) {
+    // The world nine-slice (S15) turns a border in texture pixels into world units and needs the texture's size to do it. The size has to follow the id through the
+    // events that change what an id holds: an upload, a replace at another size, an invalidate (a re-import), and an id that never named anything.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        uint32_t width = 77, height = 88;
+
+        std::vector<uint8_t> small(4 * 2 * 4, 200);
+        const uint32_t id = textures.UploadRGBA("srgb:device-test:pixelsize", small.data(), 4, 2, false);
+        CHECK_MSG(textures.PixelSize(id, width, height), "an uploaded texture has a size");
+        CHECK_MSG(width == 4 && height == 2, "the width and the height it was uploaded at, not swapped");
+
+        width = 77; height = 88;
+        CHECK_MSG(textures.PixelSize(textures.GetWhiteTexture(), width, height) && width == 1 && height == 1, "a built-in is 1x1");
+        width = 77; height = 88;
+        CHECK_MSG(textures.PixelSize(textures.GetCheckerTexture(), width, height) && width >= 1 && height >= 1, "and so is the checkerboard a size, whatever it is");
+
+        std::vector<uint8_t> wide(8 * 3 * 4, 100);
+        CHECK(textures.ReplaceRGBA(id, wide.data(), 8, 3, false));
+        CHECK_MSG(textures.PixelSize(id, width, height) && width == 8 && height == 3, "a replace at another size is the new size");
+
+        width = 77; height = 88;
+        CHECK_MSG(!textures.PixelSize(static_cast<uint32_t>(textures.Size()) + 5, width, height), "an id that names nothing has no size");
+        CHECK_MSG(width == 77 && height == 88, "and leaves the outputs as they were");
+        CHECK_MSG(!textures.PixelSize(0xFFFFFFFFu, width, height), "the invalid id too");
+
+        CHECK_MSG(textures.Invalidate("device-test:pixelsize"), "the texture is invalidated under the key a loaded file has, as a re-import does");
+        CHECK_MSG(!textures.PixelSize(id, width, height), "and its old id has no size: the image is gone, and a nine-slice must not bake against it");
+        CHECK_MSG(width == 77 && height == 88, "leaving the outputs alone");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+static void testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(DeviceFixture& f) {
+    // RenderSystem::SyncResources resolves every renderable's mesh in a loop and then, after it, lets NineSliceSystem::Sync own a nine-slice's. The loop's tail
+    // refreshes the renderable's bounds from whatever mesh id it holds, so a re-resolve that gave a nine-slice the cube (or a MeshComponent's primitive) would
+    // leave the cube's box on it for a frame whose bake is unchanged, and Sync - which writes the bounds only when it bakes - would not put it back. Run for real
+    // because MeshRegistry needs a device: the suite that held the tilemap's half of this recorded that it could not.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        const std::vector<uint8_t> pixels(16 * 16 * 4, 255);
+        const uint32_t pictureA = textures.UploadRGBA("srgb:device-test:nine-a", pixels.data(), 16, 16, false);
+        const uint32_t pictureB = textures.UploadRGBA("srgb:device-test:nine-b", pixels.data(), 16, 16, false);
+        CHECK_MSG(pictureA != pictureB, "two pictures of one size, so that swapping them changes what the renderable resolves and not what the slice bakes");
+
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        auto& renderable = registry.emplace<RenderableComponent>(entity);
+        auto& material = registry.emplace<MaterialComponent>(entity);
+        material.albedoTexturePath = "device-test:nine-a";
+        auto& slice = registry.emplace<NineSliceComponent>(entity);
+        slice.size = glm::vec2(4.0f, 2.0f);
+        slice.border = NineSliceComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+        slice.pixelsPerUnit = 16.0f;
+
+        const auto boxIsTheSlices = [&](const char* when) {
+            CHECK_MSG(renderable.localBoundsMin == glm::vec3(-2.0f, -1.0f, 0.0f) && renderable.localBoundsMax == glm::vec3(2.0f, 1.0f, 0.0f),
+                      std::string("the renderable's box is the slice's, 4 by 2 about its middle, ") + when);
+        };
+
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const uint32_t sliceMesh = renderable.meshID;
+        CHECK_MSG(sliceMesh != MeshRegistry::kInvalidMesh && sliceMesh != meshes.GetCubeMesh(), "a nine-slice is given a mesh of its own, not the cube");
+        CHECK_MSG(sliceMesh == meshes.Find(NineSliceSystem::MeshKey(entity)), "under the key the system names");
+        CHECK_MSG(renderable.albedoTextureID == pictureA, "and the picture the material names, resolved by the loop");
+        boxIsTheSlices("on its first frame");
+        const GpuMesh* gpu = meshes.Get(sliceMesh);
+        CHECK_MSG(gpu != nullptr && gpu->indexCount == 9 * 6, "nine patches of six indices");
+
+        // The picture is swapped for another of the same size: the entity re-resolves (its signature moved), the bake does not (its hash did not).
+        material.albedoTexturePath = "device-test:nine-b";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.albedoTextureID == pictureB, "the loop did re-resolve the picture");
+        CHECK_MSG(renderable.meshID == sliceMesh, "and the slice kept its mesh");
+        boxIsTheSlices("on the frame its picture changed");
+
+        // A MeshComponent beside it is ignored, as a tilemap's is: the loop's primitive branch would hand it a cube.
+        auto& mesh = registry.emplace<MeshComponent>(entity);
+        mesh.primitiveType = "Cube";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == sliceMesh, "a MeshComponent on the same entity does not take the mesh");
+        boxIsTheSlices("with a MeshComponent beside it");
+
+        // A box that bakes to nothing draws nothing: the invalid id, not the cube the loop's fallback would give it.
+        slice.size = glm::vec2(0.0f, 0.0f);
+        material.albedoTexturePath = "device-test:nine-a";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == MeshRegistry::kInvalidMesh, "a slice with nothing to draw is the invalid mesh, which draws nothing");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+static void testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(DeviceFixture& f) {
+    // The Inspector's "Remove Component" (and any code that removes the component) left the renderable holding the nine-slice's last mesh: the resource signature does
+    // not see a nine-slice, so nothing re-resolved the entity until some other upload moved the mesh generation, and the panel kept drawing on an entity that no longer
+    // had one. The entity goes back to what it would draw if it had never had the component: the built-in cube for a renderable with no MeshComponent, and the mesh its
+    // MeshComponent names for one with.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        const std::vector<uint8_t> pixels(16 * 16 * 4, 255);
+        textures.UploadRGBA("srgb:device-test:nine-gone", pixels.data(), 16, 16, false);
+
+        entt::registry registry;
+        const auto makeSlice = [&](const char* primitive) {
+            const entt::entity entity = registry.create();
+            registry.emplace<RenderableComponent>(entity);
+            registry.emplace<MaterialComponent>(entity).albedoTexturePath = "device-test:nine-gone";
+            auto& slice = registry.emplace<NineSliceComponent>(entity);
+            slice.size = glm::vec2(4.0f, 2.0f);
+            slice.border = NineSliceComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+            if (primitive != nullptr) registry.emplace<MeshComponent>(entity).primitiveType = primitive;
+            return entity;
+        };
+        const entt::entity bare = makeSlice(nullptr);
+        const entt::entity withMesh = makeSlice("Sphere");
+
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const uint32_t bareSliceMesh = registry.get<RenderableComponent>(bare).meshID;
+        const uint32_t withSliceMesh = registry.get<RenderableComponent>(withMesh).meshID;
+        CHECK_MSG(bareSliceMesh != MeshRegistry::kInvalidMesh && bareSliceMesh != meshes.GetCubeMesh() && bareSliceMesh == meshes.Find(NineSliceSystem::MeshKey(bare)),
+                  "before the removal the bare entity draws its nine-slice's mesh");
+        CHECK_MSG(withSliceMesh == meshes.Find(NineSliceSystem::MeshKey(withMesh)), "and so does the one with a MeshComponent, which the slice outranks");
+
+        registry.remove<NineSliceComponent>(bare);
+        registry.remove<NineSliceComponent>(withMesh);
+        RenderSystem::SyncResources(registry, meshes, textures);
+
+        const auto& bareRenderable = registry.get<RenderableComponent>(bare);
+        CHECK_MSG(bareRenderable.meshID == meshes.GetCubeMesh(), "a renderable with no MeshComponent that lost its nine-slice draws the built-in cube, as it would have without one");
+        const GpuMesh* cube = meshes.Get(meshes.GetCubeMesh());
+        CHECK_MSG(cube != nullptr && bareRenderable.localBoundsMin == cube->boundsMin && bareRenderable.localBoundsMax == cube->boundsMax,
+                  "with the cube's bounds, not the panel's");
+
+        const uint32_t sphere = meshes.Acquire("Sphere", "");
+        CHECK_MSG(registry.get<RenderableComponent>(withMesh).meshID == sphere, "and one with a MeshComponent draws the mesh it names, which the slice had been outranking");
+
+        // Nothing else moved: a settled frame is as cheap as it was.
+        const uint32_t before = bareRenderable.meshID;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(registry.get<RenderableComponent>(bare).meshID == before, "a second frame leaves the entity where it is");
+
+        // A slice that is destroyed WITH its entity, or a registry cleared with slices in it, is not a removal anybody needs to answer: nothing throws and nothing dangles.
+        registry.emplace<NineSliceComponent>(bare).size = glm::vec2(2.0f, 2.0f);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        registry.destroy(bare);
+        registry.clear();
+        CHECK_MSG(registry.storage<NineSliceComponent>().empty(), "an entity destroyed with its slice, and a cleared registry, are survived");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceFixture& f) {
+    // RenderSystem::GatherDraws is the step from a renderable to a draw record, and S15 adds to it the sorting layer and the y rank the two sorts read. The sorts are pure
+    // functions with suites of their own, and the codec has its own; what NO other case holds is that the gather hands the sort the renderable's values - a gather that
+    // passed 0 for the layer, or the no-rank sentinel for the rank, or forgot to sort, passed every suite that did not run it. It runs here on a real mesh registry (a draw
+    // record holds the mesh's buffers) with an orthographic camera looking down -z from z = 10, and the order each list comes back in is the order its pass will record.
+    // Every case is built in BOTH creation orders (the registry's view order is the reverse of one of them), so a list that was not sorted cannot match by luck.
+    {
+        MeshRegistry meshes(*f.device, f.pool);
+        const glm::vec3 eye(0.0f, 0.0f, 10.0f);
+        const Frustum frustum = Frustum::FromMatrix(glm::orthoRH_ZO(-20.0f, 20.0f, -20.0f, 20.0f, 0.1f, 100.0f) *
+                                                    glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+
+        struct Spec {
+            float x{0.0f}, y{0.0f}, z{0.0f};
+            int32_t layer{0};
+            bool ySort{false};
+            float offset{0.0f};
+            bool blended{false};
+            int32_t sortKey{0};
+        };
+        struct Gathered {
+            std::vector<size_t> opaque;   // spec indices, in the order the opaque pass records
+            std::vector<size_t> blended;  // and the blended pass
+            std::vector<RenderSystem::OpaqueDraw> opaqueDraws;
+            std::vector<RenderSystem::TransparentDraw> blendedDraws;
+            RenderSystem::Stats stats;
+        };
+        const auto gather = [&](const std::vector<Spec>& specs, bool reverse) {
+            entt::registry registry;
+            std::map<entt::entity, size_t> which;
+            for (size_t n = 0; n < specs.size(); ++n) {
+                const size_t i = reverse ? specs.size() - 1 - n : n;
+                const Spec& spec = specs[i];
+                const entt::entity entity = registry.create();
+                which[entity] = i;
+                registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(spec.x, spec.y, spec.z));
+                auto& renderable = registry.emplace<RenderableComponent>(entity);
+                renderable.meshID = meshes.GetCubeMesh();
+                renderable.sortLayer = spec.layer;
+                renderable.ySort = spec.ySort;
+                renderable.ySortOffset = spec.offset;
+                renderable.sortKey = spec.sortKey;
+                if (spec.blended) registry.emplace<MaterialComponent>(entity).transparent = true;
+            }
+            Gathered out;
+            std::vector<RenderSystem::OpaqueDraw> opaque;
+            std::vector<RenderSystem::TransparentDraw> blended;
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, out.stats, opaque, blended);
+            for (const auto& draw : opaque) out.opaque.push_back(which.at(draw.entity));
+            for (const auto& draw : blended) out.blended.push_back(which.at(draw.entity));
+            out.opaqueDraws = opaque;
+            out.blendedDraws = blended;
+            return out;
+        };
+        const auto describe = [](const std::vector<size_t>& order) {
+            std::string text;
+            for (size_t i : order) text += std::to_string(i) + " ";
+            return text;
+        };
+
+        for (const bool reverse : {false, true}) {
+            const std::string how = reverse ? " (built in reverse)" : " (built in order)";
+
+            // The sorting layer: ascending, and the opaque list is sorted by it.
+            const std::vector<Spec> layers = {{-3, 0, 0, 5}, {0, 0, 0, 0}, {3, 0, 0, -3}};
+            const Gathered byLayer = gather(layers, reverse);
+            CHECK_MSG((byLayer.opaque == std::vector<size_t>{2, 1, 0}), "the opaque list comes back by sorting layer, lowest first: " + describe(byLayer.opaque) + how);
+            CHECK_MSG(byLayer.opaqueDraws.size() == 3 && byLayer.opaqueDraws[0].sortLayer == -3 && byLayer.opaqueDraws[1].sortLayer == 0 && byLayer.opaqueDraws[2].sortLayer == 5,
+                      "each record carries the renderable's layer" + how);
+
+            // The y rank: a HIGHER world y is drawn first within a layer, an offset moves the origin, and a draw with no y-sort is the farthest of those that tie.
+            const std::vector<Spec> ranks = {{-3, 2, 0, 0, true}, {0, 0, 0, 0, true}, {3, -2, 0, 0, true}, {6, -5, 0, 0, true, 9.0f}, {-6, 8, 0, 0, false}};
+            const Gathered byRank = gather(ranks, reverse);
+            CHECK_MSG((byRank.opaque == std::vector<size_t>{4, 3, 0, 1, 2}), "the opaque list comes back by y rank, highest first, an offset counted, a draw with no y-sort first of all: " + describe(byRank.opaque) + how);
+            bool ranksAreTheRenderables = byRank.opaqueDraws.size() == 5;
+            for (size_t n = 0; ranksAreTheRenderables && n < byRank.opaqueDraws.size(); ++n) {
+                const Spec& spec = ranks[byRank.opaque[n]];
+                ranksAreTheRenderables = byRank.opaqueDraws[n].yRank == RenderSystem::YRankFor(spec.ySort, spec.y, spec.offset);
+            }
+            CHECK_MSG(ranksAreTheRenderables, "each record carries the rank YRankFor gives its renderable's switch, height and offset" + how);
+
+            // And the sort key still comes before the rank, as it did before S15 added one.
+            const std::vector<Spec> keys = {{-3, 5, 0, 0, true, 0.0f, false, 1}, {0, -5, 0, 0, true, 0.0f, false, 0}};
+            CHECK_MSG((gather(keys, reverse).opaque == std::vector<size_t>{1, 0}), "a lower sortKey is drawn first whatever the ranks say" + how);
+
+            // The blended list: the layer overrules the depth (the far one is drawn first without one, and last with one), then the rank breaks a tie.
+            const std::vector<Spec> depth = {{-3, 0, 5, 0, false, 0.0f, true}, {3, 0, -5, 0, false, 0.0f, true}};
+            const Gathered byDepth = gather(depth, reverse);
+            CHECK_MSG((byDepth.blended == std::vector<size_t>{1, 0}) && byDepth.opaque.empty(), "with no layer the blended list is back to front, the far one first: " + describe(byDepth.blended) + how);
+            const std::vector<Spec> depthLayered = {{-3, 0, 5, 0, false, 0.0f, true}, {3, 0, -5, 1, false, 0.0f, true}};
+            const Gathered byDepthLayered = gather(depthLayered, reverse);
+            CHECK_MSG((byDepthLayered.blended == std::vector<size_t>{0, 1}), "a higher layer is drawn after a lower one though it is farther: " + describe(byDepthLayered.blended) + how);
+            CHECK_MSG(byDepthLayered.blendedDraws.size() == 2 && byDepthLayered.blendedDraws[0].sortLayer == 0 && byDepthLayered.blendedDraws[1].sortLayer == 1,
+                      "each blended record carries the renderable's layer" + how);
+
+            const std::vector<Spec> blendedRanks = {{-3, 1, 0, 0, true, 0.0f, true}, {0, -1, 0, 0, true, 0.0f, true}, {3, 0, 0, 0, true, 0.0f, true}, {6, 4, 0, 0, false, 0.0f, true}};
+            const Gathered blendedByRank = gather(blendedRanks, reverse);
+            CHECK_MSG((blendedByRank.blended == std::vector<size_t>{3, 0, 2, 1}), "blended draws at one depth come back by y rank, highest first, one with no y-sort first of all: " + describe(blendedByRank.blended) + how);
+            bool blendedRanksAreTheRenderables = blendedByRank.blendedDraws.size() == 4;
+            for (size_t n = 0; blendedRanksAreTheRenderables && n < blendedByRank.blendedDraws.size(); ++n) {
+                const Spec& spec = blendedRanks[blendedByRank.blended[n]];
+                blendedRanksAreTheRenderables = blendedByRank.blendedDraws[n].yRank == RenderSystem::YRankFor(spec.ySort, spec.y, spec.offset);
+            }
+            CHECK_MSG(blendedRanksAreTheRenderables, "each blended record carries its renderable's rank" + how);
+        }
+
+        // Equal in everything the scene said, blended draws come back in the order they were GATHERED (the last key of the sort: the registry's view order, which is not a
+        // contract but is today's and is what a frame without opinions has always drawn). Forty of them, because a sort that was free to reorder equal elements would leave
+        // three alone and would not leave forty.
+        {
+            entt::registry registry;
+            for (int i = 0; i < 40; ++i) {
+                const entt::entity entity = registry.create();
+                registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(i % 5) * 0.001f, 0.0f, 0.0f));
+                registry.emplace<RenderableComponent>(entity).meshID = meshes.GetCubeMesh();
+                registry.emplace<MaterialComponent>(entity).transparent = true;
+            }
+            std::vector<entt::entity> viewOrder;
+            for (const entt::entity entity : registry.view<WorldTransformComponent, RenderableComponent>()) viewOrder.push_back(entity);
+
+            RenderSystem::Stats ties;
+            std::vector<RenderSystem::OpaqueDraw> none;
+            std::vector<RenderSystem::TransparentDraw> sorted;
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, ties, none, sorted);
+            bool inGatherOrder = sorted.size() == viewOrder.size();
+            for (size_t i = 0; inGatherOrder && i < sorted.size(); ++i) inGatherOrder = sorted[i].entity == viewOrder[i] && sorted[i].gathered == i;
+            CHECK_MSG(inGatherOrder, "blended draws that agree on everything come back in the order they were gathered, each carrying the index it was gathered at");
+        }
+
+        // What the gather leaves out, and counts: a box outside the frustum is culled, an invisible renderable, a switched-off entity and one whose mesh id names nothing
+        // are not gathered, and a blended draw is counted as such. A list that is not empty on entry is cleared, not appended to.
+        entt::registry registry;
+        const auto add = [&](float x, float y) {
+            const entt::entity entity = registry.create();
+            registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, y, 0.0f));
+            registry.emplace<RenderableComponent>(entity).meshID = meshes.GetCubeMesh();
+            return entity;
+        };
+        const entt::entity seen = add(0.0f, 0.0f);
+        const entt::entity blended = add(2.0f, 0.0f);
+        registry.emplace<MaterialComponent>(blended).transparent = true;
+        add(1000.0f, 0.0f);
+        registry.get<RenderableComponent>(add(4.0f, 0.0f)).isVisible = false;
+        Activation::SetActive(registry, add(6.0f, 0.0f), false);
+        registry.get<RenderableComponent>(add(8.0f, 0.0f)).meshID = MeshRegistry::kInvalidMesh;
+
+        RenderSystem::Stats stats;
+        std::vector<RenderSystem::OpaqueDraw> opaque(3);
+        std::vector<RenderSystem::TransparentDraw> transparent(3);
+        RenderSystem::GatherDraws(registry, meshes, frustum, eye, stats, opaque, transparent);
+        CHECK_MSG(opaque.size() == 1 && opaque[0].entity == seen && transparent.size() == 1 && transparent[0].entity == blended,
+                  "one opaque and one blended draw are gathered, from lists that held other things before");
+        CHECK_MSG(stats.drawn == 2 && stats.culled == 1 && stats.transparentDrawn == 1,
+                  "and the stats say two drawn (one of them blended) and one culled: the invisible, the switched-off and the mesh-less are not counted at all");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
 }
 
 static void testARefusedUploadDoesNotStealTheFallbackImage(DeviceFixture& f) {
@@ -620,6 +950,10 @@ int main() {
     testAnUploadedImageReadsBackWhatWasUploaded(*fixture);
     testAMipChainEndsInTheAverageOfWhatItWasBuiltFrom(*fixture);
     testAReplacedTextureLeavesTheTableTheSizeItWas(*fixture);
+    testAPixelSizeIsTheSizeATextureWasUploadedAt(*fixture);
+    testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(*fixture);
+    testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(*fixture);
+    testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
@@ -637,5 +971,5 @@ int main() {
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
 
-    return ::test::summary("test_device", 50);
+    return ::test::summary("test_device", 141);
 }

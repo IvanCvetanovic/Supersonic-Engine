@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index 78b48a4..0b86776 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -91,7 +91,7 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
+             // A shift that fits can still overflow the SUM with a translation at the edge of a float: that entity is left where it is, and not drawn at infinity.
+             const float x = world->matrix[3].x + shift.x;
+             const float y = world->matrix[3].y + shift.y;
+-            if (!std::isfinite(x) || !std::isfinite(y)) continue;
++            if (!std::isfinite(x)) continue;
+             saved.push_back(SavedTranslation{entity, world->matrix[3]});
+             world->matrix[3].x = x;
+             world->matrix[3].y = y;

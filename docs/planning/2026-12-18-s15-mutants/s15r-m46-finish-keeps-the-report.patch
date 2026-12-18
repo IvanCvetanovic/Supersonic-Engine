@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 87bc16f..05499ca 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -102,7 +102,6 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
+     const auto finishedOrNothing = [&]() {
+         if (meshIsFinite(out)) return true;
+         out.clear();
+-        result = BakeReport{};
+         return false;
+     };
+ 

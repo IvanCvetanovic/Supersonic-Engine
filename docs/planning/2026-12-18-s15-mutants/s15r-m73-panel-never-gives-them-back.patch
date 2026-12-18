@@ -1,0 +1,12 @@
+diff --git a/src/editor/TextureImportPanel.cpp b/src/editor/TextureImportPanel.cpp
+index c0101e3..bd8a7c7 100644
+--- a/src/editor/TextureImportPanel.cpp
++++ b/src/editor/TextureImportPanel.cpp
+@@ -30,7 +30,6 @@ bool TextureImportPanel::Open(const std::string& assetPath, std::string& error)
+     // The edits this texture was left with, if it was: the working copy again, beside what the file holds now. Taken out of the set either way, so an apply or a revert
+     // cannot leave a stale copy behind it.
+     if (const auto kept = m_pending.find(path); kept != m_pending.end()) {
+-        m_edited = kept->second;
+         m_pending.erase(kept);
+     }
+     m_path = path;

@@ -15,6 +15,7 @@
 #include "editor/InspectorPanel.hpp"
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/InputMapPanel.hpp"
+#include "editor/TextureImportPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditHistory.hpp"
@@ -157,6 +158,10 @@ public:
     void SetAssetWatcher(AssetWatcher* watcher) { m_inputMapPanel.SetAssetWatcher(watcher); }
     void NotifyAssetChanged(const std::string& path) { m_inputMapPanel.OnFileChanged(path); }
     InputMapPanel& GetInputMapPanel() { return m_inputMapPanel; }
+
+    // S15: what the Texture Import panel does with a texture it has just rewritten the settings of: the app's asset-reload function.
+    void SetAssetReloadHook(TextureImportPanel::ReloadHook hook) { m_textureImportPanel.SetReloadHook(std::move(hook)); }
+    TextureImportPanel& GetTextureImportPanel() { return m_textureImportPanel; }
     void SetAnimationLibrary(AnimationLibrary* library);
 
     // Last frame's culling counters, shown in the statistics panel.
@@ -231,6 +236,7 @@ private:
     InspectorPanel m_inspectorPanel;
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
+    TextureImportPanel m_textureImportPanel;
 
     bool m_gameMode{false};
     float m_renderScale{1.0f};
@@ -256,8 +262,17 @@ private:
 
     // The camera the viewport is currently looking through: the editor's in
     // edit mode, the scene's primary in play mode. Picking, the gizmo and the
-    // renderer all go through this so they cannot disagree.
+    // renderer all choose THEIR camera by this, so they cannot disagree about
+    // which one it is. (What the renderer draws is a copy of it, made where
+    // SupersonicApp picks the render camera: pickingCamera below is the copy a
+    // click and the handles go through.) Its own uses are what needs the
+    // simulation's camera as it is: whether the view is 2D.
     const CameraComponent& viewportCamera(entt::registry& registry) const;
+
+    // The camera a pointer ray goes through, and the transform gizmo, the collider tool and the camera rig's overlay are projected through (S16): viewportCamera as
+    // the picture is drawn, which for a scene camera with a 2D rig is its fit and snap, and its shake only when the rig's shakeAffectsPicking is set
+    // (CameraPresentation::PickingCamera), so that a handle sits on the object the picture shows and a click lands on it. By value: it is a copy.
+    CameraComponent pickingCamera(entt::registry& registry);
 
     // Paints a cell of the selected tilemap under the pointer while the
     // inspector's brush is on and the left button is down. Returns true

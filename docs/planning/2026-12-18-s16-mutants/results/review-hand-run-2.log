@@ -1,0 +1,6 @@
+R05 SURVIVED | 
+R13 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:431 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:432
+R25 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:339 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:111
+R17 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1830 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1832
+R19 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1822 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1832
+R23 SURVIVED | 

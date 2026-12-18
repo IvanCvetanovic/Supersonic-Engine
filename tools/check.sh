@@ -190,6 +190,9 @@ PIN_MAINSCENE=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:14
 PIN_TIMESTUTTER=0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
 PIN_RANDOMWALK=0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
 PIN_SIGNALDEMO=0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573
+# S16's scene, ADDED beside the four above (adding a pin is not re-pinning one): a runner paced to and fro under a damped follow camera with a dead zone, a facing look-ahead,
+# bounds and a zoom, whose sample script shakes, re-zooms and cuts through the camera block (14.14). Recorded by SupersonicHeadless at S16 (GCC 13.3, Linux x64), plain and packaged.
+PIN_CAMERAFOLLOWDEMO=0:b086263be8971b01,60:a7b1991c1bbadc19,120:6f790cded9ba06e6,180:5ec126fd8a1d1939
 
 # The seven pinned worlds of HU17's corpus (K9 to K12 of tests/trace/corpus.txt) through ONE program: the windowed trace host or the headless one. The parented
 # collider under a moving parent, the interpolated worlds and the final hash of the drawn pose: what no pinned scene above reaches (see check_replay). Every
@@ -1264,6 +1267,13 @@ check_replay() {
     #   four values are what the unmodified app recorded, in editor mode and again as a packaged game.
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/SignalDemo.scene --window 320x180 \
         --expect-checkpoints "$PIN_SIGNALDEMO"
+    #   CameraFollowDemo, 180 frames (S16): a runner under a damped follow camera, the camera's trauma, target, zoom target and rig state in the hash from the first tick, and the
+    #   sample script's shake, zoom and cut (script ABI 14.14) on the tick they are made. The four pins above hold that a scene with no rig hashes as it always did.
+    #   AS A PACKAGED GAME: the rig's bounds read the view's shape (ViewportInfo, recorded in the file), and the editor-mode app's view is its viewport panel, not --window, so
+    #   its checkpoints from tick 60 are another run's (measured at S16: the editor-mode run reproduces ITSELF and records f3dc68d6b90db802 at 180); the pin is the packaged game's,
+    #   which is also the headless host's.
+    bash tools/verify-replay.sh --packaged --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/CameraFollowDemo.scene --window 320x180 \
+        --expect-checkpoints "$PIN_CAMERAFOLLOWDEMO"
     #   THE PARENT CACHE AND THE DRAWN POSE (HU17 H1 and H3), which no pinned scene above reaches: a parented collider under a
     #   moving parent reads the world matrix the PREVIOUS FRAME left, and a final checkpoint of an interpolated world hashes the
     #   DRAWN pose. Recorded through the trace host (tests/sim_trace_host.cpp, which adds the runtime-only interpolation
@@ -1309,6 +1319,7 @@ check_headless() {
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/TimeStutter.scene --expect-checkpoints "$PIN_TIMESTUTTER"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/RandomWalk.scene --expect-checkpoints "$PIN_RANDOMWALK"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/SignalDemo.scene --expect-checkpoints "$PIN_SIGNALDEMO"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/CameraFollowDemo.scene --expect-checkpoints "$PIN_CAMERAFOLLOWDEMO"
     done
     # The corpus's seven pinned worlds (K9 to K12): the parented collider and the interpolated worlds, through the headless trace host.
     verify_corpus_pins "$tree/tests/sim_trace_headless" --headless

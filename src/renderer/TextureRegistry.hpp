@@ -209,6 +209,15 @@ public:
 
     size_t Size() const { return m_textures.size(); }
 
+    // The pixel size of a texture, for the code that has to turn a size in
+    // texture pixels into one in the world (a nine-slice: NineSliceSystem). False,
+    // and the outputs untouched, for an id that names nothing: past the table, or
+    // a slot Invalidate emptied (its size is zeroed with its image). The built-ins
+    // are 1x1. It is the size the image was UPLOADED (or last replaced) at: a
+    // decode that was refused or failed has the fallback's id, and so the
+    // fallback's size.
+    bool PixelSize(uint32_t id, uint32_t& width, uint32_t& height) const;
+
     // The sets the cache hands out.
     size_t MaterialSetCount() const { return m_materialSets.size(); }
 

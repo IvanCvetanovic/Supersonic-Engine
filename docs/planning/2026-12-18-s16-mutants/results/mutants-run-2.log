@@ -1,0 +1,7 @@
+M11 ('CAUGHT', ['test_camera2d'])
+M12 ('CAUGHT', ['test_camera2d'])
+M13 ('CAUGHT', ['test_camera2d'])
+M14 ('SURVIVED', [])
+M15 ('SURVIVED', [])
+M16 ('CAUGHT', ['test_camerarig', 'test_serialize', 'test_undo'])
+finished

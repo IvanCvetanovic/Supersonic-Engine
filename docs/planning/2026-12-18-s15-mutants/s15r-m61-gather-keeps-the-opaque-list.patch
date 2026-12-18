@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..bacf130 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1179,7 +1179,6 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
+ 
+ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition,
+                                Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent) {
+-    opaque.clear();
+     transparent.clear();
+ 
+     const bool anyInactive = Activation::Any(registry);

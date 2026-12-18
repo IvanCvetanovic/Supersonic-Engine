@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptCameraBlock.cpp b/src/core/ScriptCameraBlock.cpp
+index 1495505..f17dcb4 100644
+--- a/src/core/ScriptCameraBlock.cpp
++++ b/src/core/ScriptCameraBlock.cpp
+@@ -36,7 +36,7 @@ int setTarget(void* opaque, SupersonicEntity camera, SupersonicEntity target) {
+     entt::entity goal = entt::null;
+     if (target != 0) {
+         goal = ScriptEngine::EntityOf(*registry, target);
+-        if (goal == entt::null) return 0;
++        (void)0;
+     }
+     return CameraFollowSystem::SetTarget(*registry, rig, goal) ? 1 : 0;
+ }

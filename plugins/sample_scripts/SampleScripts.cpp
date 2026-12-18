@@ -20,6 +20,8 @@
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
  *  - Widgets (14.11): ctx->widgets reads and writes toggles and sliders by token, enables and focuses elements, switches focus navigation on and sets the player's UI scale;
  *    SettingsMenuScript below is the sample, and the header's note at the block says which of its reads a recording reproduces and which are live pointer state.
+ *  - The 2D camera rig is reached through ctx->camera (14.14): shake, setTarget, setZoom and cut, the token 0 being the primary camera. CameraDemoScript below is the sample, over
+ *    assets/scenes/CameraFollowDemo.scene.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
@@ -718,6 +720,64 @@ void settingsMenuScript(SupersonicScriptContext* ctx) {
     if (heard > 0) data->setState(data->opaque, self, "changes", data->getState(data->opaque, self, "changes", 0.0f) + static_cast<float>(heard));
 }
 
+// A runner for a camera to follow (S16, ABI 14.14): it paces to and fro along x, and on every turn it asks the 2D camera rig, through ctx->camera, for a shake and a new zoom; once, at
+// tick `cutAt`, it jumps back to where it started and cuts the camera there.
+//
+// Assign it to the entity the rig follows (assets/scenes/CameraFollowDemo.scene: the runner, followed by the primary camera's CameraFollowComponent). What it shows, and what a game copies:
+//  - Every call names the camera by the token 0, which is THE PRIMARY CAMERA; a game with more than one rig keeps their tokens (lookup->findByName) and passes them.
+//  - Each call answers 1 when it reached a rig and wrote, and 0 when there is nothing to write to (no camera, a camera with no rig): a script that does not mind never looks.
+//  - The calls are made on the SIMULATION, in the tick, and the rig runs after every script of the tick: the shake and the zoom are in the picture of the tick that asked, a replay
+//    that makes the same calls on the same ticks agrees, and none of it reads the clock. The shake is presentation (the camera itself never moves by it); the zoom and the cut are the rig's.
+//  - The facing is the sign of scale.x, which the rig's look-ahead reads when the rig is set to look where the target faces.
+//
+// Parameters (authored in the Inspector, read with data->param): `speed` (units a second, 6), `range` (how far from where it started it turns, 8), `near` and `far` (the orthographic
+// heights it asks for at the right turn and at the left one, 6 and 10) and `cutAt` (the tick of the cut, 130; 0 never cuts).
+// State: `tick`, `dir` (1 or -1), `homeX`, `turns`.
+void cameraDemoScript(SupersonicScriptContext* ctx) {
+    if (!ctx->data) return;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+        data->setState(data->opaque, self, "started", 1.0f);
+        data->setState(data->opaque, self, "homeX", ctx->position[0]);
+        data->setState(data->opaque, self, "dir", 1.0f);
+    }
+    const float homeX = data->getState(data->opaque, self, "homeX", 0.0f);
+    float dir = data->getState(data->opaque, self, "dir", 1.0f);
+    const float tick = data->getState(data->opaque, self, "tick", 0.0f) + 1.0f;
+    data->setState(data->opaque, self, "tick", tick);
+
+    const float speed = data->param(data->opaque, self, "speed", 6.0f);
+    const float range = data->param(data->opaque, self, "range", 8.0f);
+    const float nearHeight = data->param(data->opaque, self, "near", 6.0f);
+    const float farHeight = data->param(data->opaque, self, "far", 10.0f);
+    const float cutAt = data->param(data->opaque, self, "cutAt", 130.0f);
+
+    ctx->position[0] += dir * speed * ctx->deltaTime;
+
+    // A turn: the runner is put on the end it reached, faces back, and the camera is shaken and told how close to be.
+    const float offset = ctx->position[0] - homeX;
+    if (ctx->camera && (offset >= range || offset <= -range)) {
+        const SupersonicScriptCamera* camera = ctx->camera;
+        ctx->position[0] = homeX + (offset >= range ? range : -range);
+        dir = offset >= range ? -1.0f : 1.0f;
+        data->setState(data->opaque, self, "dir", dir);
+        data->setState(data->opaque, self, "turns", data->getState(data->opaque, self, "turns", 0.0f) + 1.0f);
+        camera->shake(camera->opaque, 0, 0.35f);
+        camera->setZoom(camera->opaque, 0, dir < 0.0f ? nearHeight : farHeight);
+    }
+    ctx->scale[0] = (dir < 0.0f ? -1.0f : 1.0f) * (ctx->scale[0] < 0.0f ? -ctx->scale[0] : ctx->scale[0]);
+
+    // The jump: back to the start, and the camera with it with no smoothing at all.
+    if (ctx->camera && cutAt > 0.5f && tick == static_cast<float>(static_cast<int>(cutAt))) {
+        const SupersonicScriptCamera* camera = ctx->camera;
+        ctx->position[0] = homeX;
+        data->setState(data->opaque, self, "dir", 1.0f);
+        camera->cut(camera->opaque, 0);
+    }
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -750,6 +810,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "AudioDemoScript", &audioDemoScript);
     host->registerScript(host->opaque, "PadPresenceScript", &padPresenceScript);
     host->registerScript(host->opaque, "SettingsMenuScript", &settingsMenuScript);
+    host->registerScript(host->opaque, "CameraDemoScript", &cameraDemoScript);
 }
 
 } // extern "C"

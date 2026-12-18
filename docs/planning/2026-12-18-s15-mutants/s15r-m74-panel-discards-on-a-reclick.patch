@@ -1,0 +1,13 @@
+diff --git a/src/editor/TextureImportPanel.cpp b/src/editor/TextureImportPanel.cpp
+index c0101e3..4cb9fc1 100644
+--- a/src/editor/TextureImportPanel.cpp
++++ b/src/editor/TextureImportPanel.cpp
+@@ -19,7 +19,7 @@ bool TextureImportPanel::Open(const std::string& assetPath, std::string& error)
+     }
+ 
+     // What the texture that was open leaves behind: its unapplied edits, set aside under its path (the same path included: it comes straight back below).
+-    if (!m_path.empty() && Dirty()) m_pending[m_path] = m_edited;
++    if (!m_path.empty() && m_path != path && Dirty()) m_pending[m_path] = m_edited;
+ 
+     AssetDatabase::TextureSettings read;
+     m_imported = AssetDatabase::ReadTextureSettings(path, read);

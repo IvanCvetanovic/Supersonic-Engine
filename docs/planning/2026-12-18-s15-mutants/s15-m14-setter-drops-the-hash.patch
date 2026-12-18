@@ -1,0 +1,12 @@
+diff --git a/src/core/AssetDatabase.cpp b/src/core/AssetDatabase.cpp
+index 2ea2071..331999d 100644
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -243,6 +243,7 @@ bool AssetDatabase::SetTextureSettings(const std::string& assetPath, const Textu
+     entry.wrap = settings.wrap;
+     entry.mipmaps = settings.mipmaps;
+     entry.fixAlphaBorder = settings.fixAlphaBorder;
++    entry.contentHash = 0;
+     return WriteMeta(metaPath, entry);
+ }
+ 

@@ -1,0 +1,120 @@
+SmoothStep:60: velocity = 0.0f;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:811
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:814
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:811
+SmoothStep:61: return goal;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:810
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:813
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:810
+SmoothStep:78: if (!finite(velocity)) velocity = 0.0f;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:825
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:826
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:825
+SmoothStep:83: velocity = 0.0f;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:835
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:835
+    test_camera2d: 533 checks, 2 failures
+SmoothStep:84: return goal;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:835
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:835
+    test_camera2d: 533 checks, 2 failures
+SmoothStep:91: velocity = 0.0f;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:842
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+SmoothStep:92: return goal;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:841
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:842
+    test_camera2d: 533 checks, 2 failures
+DeadZoneGoal:99: if (!finite(camera)) return target;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:847
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:848
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:849
+DeadZoneGoal:100: if (!finite(target)) return camera;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:851
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:852
+    test_camera2d: 533 checks, 2 failures
+LookAheadGoal:113: if (!finite(velocity.x) || !finite(velocity.y) || !(time > 0.0f) || !finite(time)) return glm::vec2(0.0f);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:856
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+LookAheadGoal:117: if (!finite(length)) return glm::vec2(0.0f);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:864
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+LookAheadGoal:126: if (!finite(facing)) return glm::vec2(0.0f);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:860
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:861
+    test_camera2d: 533 checks, 2 failures
+ClampToBounds:159: clamped->y = !std::isnan(position.y) && result.y != position.y;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:877
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1056
+    test_camera2d: 533 checks, 2 failures
+ClampZoom:165: if (!finite(orthoHeight)) return orthoHeight;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:880
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:881
+    test_camera2d: 533 checks, 2 failures
+Cut:382: follow->zoomInitialised = true;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1086
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1087
+    test_camera2d: 533 checks, 2 failures
+Update:356: if (!(dt > 0.0f) || !std::isfinite(dt)) return;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:924
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:925
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:926
+Update:366: if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:935
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:936
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:948
+WorldPosition:430: if (current == entt::null || !registry.valid(current)) return false;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:910
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:911
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:914
+WorldPosition:437: current = up->parent;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:900
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:901
+    test_camera2d: 533 checks, 2 failures
+step:265: follow.zoomVelocity = 0.0f;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1018
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1019
+    test_camera2d: 533 checks, 2 failures
+step:272: follow.zoom = CameraFollow::ClampZoom(follow.zoom, follow.minOrthoHeight, follow.maxOrthoHeight);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1030
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1031
+    test_camera2d: 533 checks, 2 failures
+step:278: if (!follow.useBounds) return;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1010
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1042
+    test_camera2d: 533 checks, 2 failures
+step:282: if (clamped.y) follow.velocity.y = 0.0f;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1056
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+step:287: follow.initialised = false;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:971
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:978
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:979
+step:288: follow.hasLastTarget = false;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:972
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+step:302: follow.velocity = glm::vec2(0.0f);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:979
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+step:303: follow.lookAheadValue = glm::vec2(0.0f);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:980
+    test_camera2d: 533 checks, 1 failures
+    The following tests FAILED:
+step:319: if (follow.useBounds) goal = CameraFollow::ClampToBounds(goal, follow.boundsMin, follow.boundsMax, half);
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1076
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1077
+    test_camera2d: 533 checks, 2 failures
+step:325: follow.lastTarget = targetXY;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:998
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:999
+    test_camera2d: 533 checks, 2 failures
+step:330: follow.hasLastTarget = false;
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1004
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1009
+      FAIL /tmp/w3-mut-s16/tests/test_camera2d.cpp:1010

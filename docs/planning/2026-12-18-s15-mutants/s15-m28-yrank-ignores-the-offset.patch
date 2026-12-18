@@ -1,0 +1,14 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 4b9aa03..ebd1ec6 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -158,7 +158,8 @@ PushConstantData buildPushConstants(const entt::registry& registry, entt::entity
+ } // namespace
+ 
+ float RenderSystem::YRankFor(bool ySort, float worldY, float offset) {
+-    return ySort ? worldY + offset : kNoYRank;
++    (void)offset;
++    return ySort ? worldY : kNoYRank;
+ }
+ 
+ float RenderSystem::YRankOf(const RenderableComponent& renderable, const glm::mat4& world) {

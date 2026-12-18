@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..ed26315 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1215,7 +1215,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+                 entity, mesh, world.matrix,
+                 renderable.albedoTextureID, renderable.normalTextureID,
+                 renderable.ormTextureID, renderable.overlayTextureID,
+-                glm::dot(centre - viewPosition, frustum.ViewDirection()),
++                -glm::dot(centre - viewPosition, frustum.ViewDirection()),
+                 renderable.sortKey,
+                 static_cast<uint32_t>(transparent.size()),
+                 EquationFor(material->blend),

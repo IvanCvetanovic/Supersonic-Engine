@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..b71abe7 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1239,7 +1239,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+             renderable.normalTextureID,
+             renderable.ormTextureID,
+             renderable.overlayTextureID,
+-            renderable.sortKey,
++            0,
+             renderable.glossTextureID,
+             clampToEdge,
+             renderable.sortLayer,

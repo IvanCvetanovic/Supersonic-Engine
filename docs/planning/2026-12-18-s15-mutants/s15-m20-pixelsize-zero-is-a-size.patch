@@ -1,0 +1,13 @@
+diff --git a/src/renderer/TextureRegistry.cpp b/src/renderer/TextureRegistry.cpp
+index 90ac0c9..1e78740 100644
+--- a/src/renderer/TextureRegistry.cpp
++++ b/src/renderer/TextureRegistry.cpp
+@@ -176,7 +176,7 @@ bool TextureRegistry::PixelSize(uint32_t id, uint32_t& width, uint32_t& height)
+     // A size of zero is a slot Invalidate emptied (it zeroes the size when it drops the image) and the id of a slot nothing was ever
+     // uploaded to: neither names a picture, and the caller must not bake a border against it.
+     const Texture* texture = get(id);
+-    if (texture == nullptr || texture->width == 0 || texture->height == 0) return false;
++    if (texture == nullptr) return false;
+     width = texture->width;
+     height = texture->height;
+     return true;

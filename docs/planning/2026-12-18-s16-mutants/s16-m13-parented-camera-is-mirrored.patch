@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 4c0e6d4..0101bc5 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -340,7 +340,7 @@ void step(entt::registry& registry, entt::entity entity, CameraFollowComponent&
+     // inverse of its parent's matrix, and the camera is drawn from CameraComponent in any case.
+     if (auto* transform = registry.try_get<TransformComponent>(entity)) {
+         const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+-        if (hierarchy == nullptr || hierarchy->parent == entt::null) {
++        if (hierarchy == nullptr || true) {
+             transform->position.x = follow.position.x;
+             transform->position.y = follow.position.y;
+         }

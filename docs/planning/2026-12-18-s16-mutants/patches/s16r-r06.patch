@@ -1,0 +1,15 @@
+diff --git a/src/core/CameraRigOverlay.cpp b/src/core/CameraRigOverlay.cpp
+index 13bd4da..d1e6768 100644
+--- a/src/core/CameraRigOverlay.cpp
++++ b/src/core/CameraRigOverlay.cpp
+@@ -15,8 +15,8 @@ float extentOrZero(float halfExtent) { return std::isfinite(halfExtent) && halfE
+ } // namespace
+ 
+ glm::vec2 DeadZoneCentre(const glm::vec2& cameraPosition, const glm::vec2& lookAhead) {
+-    return glm::vec2(cameraPosition.x - (std::isfinite(lookAhead.x) ? lookAhead.x : 0.0f),
+-                     cameraPosition.y - (std::isfinite(lookAhead.y) ? lookAhead.y : 0.0f));
++    (void)lookAhead;
++    return cameraPosition;
+ }
+ 
+ Rect DeadZoneRect(const glm::vec2& centre, const glm::vec2& halfExtent) {

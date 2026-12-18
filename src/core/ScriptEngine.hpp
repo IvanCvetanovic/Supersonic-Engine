@@ -43,6 +43,7 @@ public:
         SupersonicScriptCharacter character;   // 14.8
         SupersonicScriptAudio audio;   // 14.9
         SupersonicScriptWidgets widgets;   // 14.11
+        SupersonicScriptCamera camera;   // 14.14
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity

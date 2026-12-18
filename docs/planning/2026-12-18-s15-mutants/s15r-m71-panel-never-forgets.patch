@@ -1,0 +1,12 @@
+diff --git a/src/editor/TextureImportPanel.cpp b/src/editor/TextureImportPanel.cpp
+index c0101e3..5b011c1 100644
+--- a/src/editor/TextureImportPanel.cpp
++++ b/src/editor/TextureImportPanel.cpp
+@@ -31,7 +31,6 @@ bool TextureImportPanel::Open(const std::string& assetPath, std::string& error)
+     // cannot leave a stale copy behind it.
+     if (const auto kept = m_pending.find(path); kept != m_pending.end()) {
+         m_edited = kept->second;
+-        m_pending.erase(kept);
+     }
+     m_path = path;
+     m_open = true;

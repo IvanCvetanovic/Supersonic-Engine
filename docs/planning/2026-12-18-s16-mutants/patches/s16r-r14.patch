@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 4d8e475..5728437 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -164,7 +164,7 @@ void Write(const entt::registry& registry, entt::entity entity, std::ostream& ou
+     if (const auto* layer = registry.try_get<ParallaxComponent>(entity)) {
+         const ParallaxComponent d;
+         out << indent << "\"Parallax\": {\n";
+-        out << member << "\"Factor\": "; writeVec2(out, layer->factor, d.factor, safe); out << ",\n";
++        out << member << "\"Factor\": "; writeVec2(out, layer->factor, d.factor, nonNegative); out << ",\n";
+         out << member << "\"Anchor\": "; writeVec2(out, layer->anchor, d.anchor, safe); out << "\n";
+         out << indent << "},\n";
+     }

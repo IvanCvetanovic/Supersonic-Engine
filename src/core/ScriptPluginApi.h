@@ -96,6 +96,21 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.14 (S16; the Wave 3 plan gave S18 14.12, X6 14.13 and S16 14.14 and each lane carries its own number: this tree has none of the other two, so its table has placeholder
+ *       rows for 14.12 and 14.13, as the Wave 2 lanes' did) - the camera block (S16): one new BLOCK, SupersonicScriptCamera, after the last pointer of the context (`camera`), four calls
+ *       that reach the 2D camera rig (core/CameraFollow.hpp): shake, setTarget, setZoom and cut. The camera is named by the same SupersonicEntity token as everything else, and the
+ *       token 0 means THE PRIMARY CAMERA (a script rarely holds its camera's token, and there is one on the screen); a token that names nothing, and a camera that has no rig, are
+ *       refused without a write and answer 0. Every call answers 1 when it reached a rig and wrote, else 0.
+ *       WHAT A CALL DOES. The writes are applied at once and are tick state: the rig's own update runs in the `commands` step, after every script of the tick, so a shake asked for in
+ *       tick T is in the picture of tick T, and setTarget, setZoom and cut take effect in the same tick's follow. They are in the state hash (the rig's trauma, target and zoom target
+ *       are folded while the component exists), so a replay that makes the same calls on the same ticks agrees and one that does not diverges. shake ADDS trauma (held to 1 at each
+ *       step: shakes are folded one after the other in the order the scripts ran in, which is deterministic, so a replay folds them alike; float addition is not associative, so
+ *       from a trauma that is not zero two orders can differ in the last bit); setTarget, setZoom and cut REPLACE, so two scripts that disagree about one camera in one tick leave
+ *       the result to the order the scripts ran in (the pool order, which the header says depends on how components were added): keep one writer per camera.
+ *       WHAT IT DOES NOT DO. It moves no camera by itself, writes no transform and no CameraComponent: the rig does, on its tick. The shake offset is presentation (the render copy of
+ *       the camera, never a pointer ray unless the rig's shakeAffectsPicking is set), so what a script reads of the camera does not shake.
+ *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of
+ *       14.14 and has no camera block; one built against 14.14 is refused by an older engine.
  *  14.11 (S14; see the 14.10 entry for how the Wave 2 merge numbered the lanes' minors, audio 14.9, input 14.10, ui 14.11) - the widgets block (S14): one
  *       new BLOCK, SupersonicScriptWidgets, after the last pointer of the context (`widgets`), and the event kind SUPERSONIC_EVENT_UI_VALUE_CHANGED (3). The
  *       value widgets are the toggle (a checkbox, or one of a radio group) and the slider; their VALUES are read and written here (isChecked, setChecked,
@@ -264,7 +279,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls) and 14.11 (S14's widgets block); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block) and 14.14 (S16's camera block); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -304,15 +319,16 @@
  *                       them 14.11 with S13 and S14; no hasFocus or isFocused, because focus is live state that is not recorded.
  *  14.11 [S14] LANDED   the widgets block (value widgets, setImage, the navigation switch and the player's UI scale) and the UI_VALUE_CHANGED event
  *                       kind (3), one block of its own after the audio block. S13 added no ABI.
+ *  14.14 [S16] LANDED   the camera block (shake, setTarget, setZoom, cut on the 2D camera rig; token 0 is the primary camera), one block of its own after the widgets block.
+ *                       The plan's Wave 3 order gave it 14.14 after S18's (14.12) and X6's (14.13); neither is on its branch.
  *  (S6's remainder, world append setParent (queued) and lookup appends parentOf and childrenOf, held 14.9 in this table until S11's audio block took the number;
  *                       it takes the next free minor when it lands.)
  *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
- * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
- * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
+ * Later still, as further minors and in no wave of the plan yet: S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 11
+#define SUPERSONIC_SCRIPT_API_MINOR 14
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -1310,6 +1326,34 @@ typedef struct SupersonicScriptWidgets {
     void (*setImage)(void* opaque, SupersonicEntity entity, const char* path);
 } SupersonicScriptWidgets;
 
+/* The camera block, appended in 14.14, see the history: shake, a new target, a new zoom and a cut, on a 2D camera rig (a camera entity that has a CameraFollowComponent). The camera is
+ * a SupersonicEntity token as everywhere, and the token 0 is THE PRIMARY CAMERA. Every call answers 1 when it reached a rig and wrote, and 0, writing nothing, for a token that names
+ * nothing, an entity that is not a camera, a camera that has no rig, and for a number a call cannot use. The rig itself runs once a tick, after every script of the tick (the `commands`
+ * step): what a call asks is in the picture and the camera of THIS tick. Scope: tick for all four, and in the state hash (the rig's trauma, target and zoom target) - they are made
+ * on the simulation, never from live state, and a replay that makes the same calls on the same ticks agrees. No reads: the rig's own state is not something a script branches on
+ * (the shake it makes is presentation, and what moves is the camera, which a script that wants its position reads where it always did). */
+typedef struct SupersonicScriptCamera {
+    void* opaque;
+
+    /* Adds `amount` of trauma, 0 to 1, to the rig (held to 1 in all). The picture shakes by shakeMaxOffset * trauma^2 along the camera's own right and up and the trauma
+     * decays by the rig's traumaDecay a second of tick time, so a hit is a shake(0.4) and an explosion a shake(1). An amount that is not above zero, or not finite, adds nothing
+     * and answers 0. Two calls in one tick add, in the order the scripts ran in (a fold, each step held to 1: the same bits in every run and every replay, though from a trauma
+     * that is not zero the other order can land one bit away). */
+    int (*shake)(void* opaque, SupersonicEntity camera, float amount);
+
+    /* Points the rig at `target`, a token of an entity (its stable id is what the rig keeps, so it survives a save). The token 0 CLEARS the target: the rig then leaves the camera
+     * where it is. A token that names nothing (a destroyed entity) changes nothing and answers 0. The first tick after a target is set where there was none puts the camera on
+     * the target exactly; from one target to another the camera follows across, by the rig's own smoothing. Replaces: the last call of the tick stands. */
+    int (*setTarget)(void* opaque, SupersonicEntity camera, SupersonicEntity target);
+
+    /* The orthographic view height the zoom heads for, in world units, inside the rig's limits and by its own smoothing; 0 lets go of it (the zoom stays where it is). A number that
+     * is below zero or not finite changes nothing and answers 0. Replaces: the last call of the tick stands. */
+    int (*setZoom)(void* opaque, SupersonicEntity camera, float orthoHeight);
+
+    /* The rig's next tick puts the camera exactly on its goal: no smoothing, the velocity and the look-ahead cleared, the zoom on its target. For a scene change or a teleport. */
+    int (*cut)(void* opaque, SupersonicEntity camera);
+} SupersonicScriptCamera;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1352,6 +1396,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptCharacter* character;   /* appended in 14.8 */
     const SupersonicScriptAudio* audio;   /* appended in 14.9 */
     const SupersonicScriptWidgets* widgets;   /* appended in 14.11 */
+    const SupersonicScriptCamera* camera;   /* appended in 14.14 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1473,6 +1518,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAudio) == 11 * sizeof(void*),
     "SupersonicScriptAudio changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWidgets) == 12 * sizeof(void*),
     "SupersonicScriptWidgets changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCamera) == 5 * sizeof(void*),
+    "SupersonicScriptCamera changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1578,6 +1625,11 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, uiScale) == 9 * sizeof(v
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setUiScale) == 10 * sizeof(void*), "14.11 widgets layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWidgets, setImage) == 11 * sizeof(void*), "14.11 widgets layout changed");
 SUPERSONIC_ABI_ASSERT(SUPERSONIC_EVENT_UI_VALUE_CHANGED == 3, "the UI_VALUE_CHANGED event kind is number 3");
+/* 14.14, frozen: the camera block (S16), every slot. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, shake) == 1 * sizeof(void*), "14.14 camera layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, setTarget) == 2 * sizeof(void*), "14.14 camera layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, setZoom) == 3 * sizeof(void*), "14.14 camera layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCamera, cut) == 4 * sizeof(void*), "14.14 camera layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
@@ -1603,11 +1655,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, character) == 56 + 11 * sizeof(void*), "14.8 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, audio)     == 56 + 12 * sizeof(void*), "14.9 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, widgets)   == 56 + 13 * sizeof(void*), "14.11 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, camera)    == 56 + 14 * sizeof(void*), "14.14 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 14 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 15 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

@@ -68,6 +68,7 @@
 #include "core/ConvexHullCache.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/EcsUtils.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -6197,6 +6198,79 @@ void testRunAndRunFrameCallThePhasesInOneOrder() {
     }
 }
 
+// S16: the 2D camera rig's step is a statement of the `commands` step's block, after ApplyPendingCommands (and the audio ledger's tick) and before the events end, behind the same
+// world-time gate. It is not one of the twenty names (driverPhases() is those and the frame's), so its place is held here: by the text, and by what a real tick does with it. A rig that ran
+// BEFORE the commands read a target a script had just destroyed as if it were still there (the camera took one more step towards it), and one that ran outside the gate moved the camera in a tick
+// that passes no world time. The mutants of both survived every other gate (tests/test_camera2d.cpp cannot see the driver's order).
+SupersonicEntity g_camKillTarget = 0;
+int g_camKillRuns = 0;
+void cameraKillerScript(SupersonicScriptContext* context) {
+    if (++g_camKillRuns == 10) context->world->destroyEntity(context->world->opaque, g_camKillTarget);
+}
+struct CameraTargetMover final : EngineLayer {
+    entt::entity target{entt::null};
+    const char* Name() const override { return "CameraTargetMover"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (registry.valid(target)) registry.get<TransformComponent>(target).position.x += 1.0f;
+    }
+};
+void testTheCameraRigStepsAfterTheCommandsAndInsideTheWorldTimeGate() {
+    // The text: ApplyPendingCommands, then the rig (behind `tickPlan.runScripts`), then the events end.
+    const std::string simulate = textOfSimulate(withoutComments(readFile("src/core/SimulationDriver.cpp")));
+    CHECK_MSG(!simulate.empty(), "SimulationDriver::Simulate is found");
+    const std::string rigStatement = squeezed("if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);");
+    const size_t commandsAt = simulate.find(squeezed("ScriptEngine::ApplyPendingCommands(m_p.registry);"));
+    const size_t rigAt = simulate.find(rigStatement);
+    const size_t endAt = simulate.find(squeezed("EventQueue::EndTick(m_p.registry);"));
+    CHECK_MSG(commandsAt != std::string::npos && rigAt != std::string::npos && endAt != std::string::npos && commandsAt < rigAt && rigAt < endAt,
+              "the rig's step stands between ApplyPendingCommands and EventQueue::EndTick, behind the runScripts gate");
+    CHECK_MSG(simulate.find(rigStatement, rigAt + 1) == std::string::npos, "and only once");
+
+    // The behaviour: a camera that lags a target a layer moves one unit a tick; in tick 10 a script destroys the target (queued, applied by the commands step of that tick).
+    restInput();
+    ScriptRegistry::Get().Register("SimDriverCameraKiller", &cameraKillerScript, ScriptRegistry::Origin::Plugin);
+    DriverWorld w;
+    EntityIds::Attach(w.registry);
+    const entt::entity target = w.registry.create();
+    w.registry.emplace<TransformComponent>(target);
+    EntityIds::Assign(w.registry, target);
+    const entt::entity camera = w.registry.create();
+    {
+        auto& view = w.registry.emplace<CameraComponent>(camera);
+        view.projection = CameraComponent::Projection::Orthographic;
+        view.isPrimary = true;
+        auto& rig = w.registry.emplace<CameraFollowComponent>(camera);
+        rig.target.id = EntityIds::Of(w.registry, target);
+        rig.model = CameraFollowComponent::Model::Lag;
+        rig.smoothTime = 0.5f;
+    }
+    const entt::entity scripted = w.registry.create();
+    w.registry.emplace<TransformComponent>(scripted);
+    w.registry.emplace<ScriptComponent>(scripted).scriptName = "SimDriverCameraKiller";
+    EntityIds::Assign(w.registry, scripted);
+    g_camKillTarget = ScriptEngine::TokenOf(w.registry, target);
+    g_camKillRuns = 0;
+    auto mover = std::make_unique<CameraTargetMover>();
+    mover->target = target;
+    w.layers.Push(std::move(mover), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    std::vector<float> cameraX;
+    for (int frame = 0; frame < 14; ++frame) {
+        appFrame(w, in);
+        cameraX.push_back(w.registry.get<CameraFollowComponent>(camera).position.x);   // the rig's own state: CameraComponent holds the frame's interpolated pose
+    }
+    const bool targetGone = !w.registry.valid(target);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    restInput();
+
+    CHECK_MSG(targetGone && g_camKillRuns == 14, "the script ran once a tick and destroyed the target in its tenth run");
+    CHECK_MSG(cameraX[7] > cameraX[6] && cameraX[8] > cameraX[7], "while the target lives the camera lags towards it, tick by tick: " + std::to_string(cameraX[6]) + ", " + std::to_string(cameraX[7]) + ", " + std::to_string(cameraX[8]));
+    CHECK_MSG(cameraX[9] == cameraX[8], "in the tick whose script destroyed it the rig reads the target as it now is (gone) and holds the camera: " + std::to_string(cameraX[8]) + " then " + std::to_string(cameraX[9]));
+    CHECK_MSG(cameraX[13] == cameraX[9], "and it stays held");
+}
+
 void testRunFrameHandsThePhasesWhatTheyAreMeantToGet() {
     // SOURCE TEXT, spelling and not meaning. What RunFrame hands the phases are the editor's operands fixed to what a headless run has: the discard is
     // only the game's own pause (the editor is always playing and never scrubbing), the tick is handed the frame's delta, nothing thrown away by a
@@ -8110,6 +8184,7 @@ static void runTests() {
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
     testRunHandsThePhasesWhatTheyAreMeantToGet();
     testRunAndRunFrameCallThePhasesInOneOrder();
+    testTheCameraRigStepsAfterTheCommandsAndInsideTheWorldTimeGate();
     testRunFrameHandsThePhasesWhatTheyAreMeantToGet();
     testTheConstructorStartsTheWorldInTheAppsOrder();
     testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow();
@@ -8132,5 +8207,5 @@ static void runTests() {
 // S14's stage 4 (a scene load forgets the navigation focus: one driver case of six checks, and the ApplyPendingSceneLoad marker's new statement): 1907 with no plugin beside the binary and 1921 where there is one (the stage's
 // commit wrote 1921, the count WITH the plugin, as the floor: a tree built without the plugin would have failed it; measured at its review, by copying the binary to a folder of its own).
 // And its source-text case of the app's hold and the editor's publication (ten checks): 1917 with no plugin beside the binary, 1931 where there is one, and the floor is the first.
-// And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1943 with no plugin and 1957 where there is one.
-TEST_MAIN("test_simdriver", 1943)
+// And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1950 with no plugin and 1964 where there is one (S16 added the rig's driver case, seven checks).
+TEST_MAIN("test_simdriver", 1950)

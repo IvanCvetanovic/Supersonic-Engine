@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index c9c5ddc..6b6fbb3 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -57,7 +57,6 @@ bool NineSliceSystem::MeshIsFinite(const MeshData& mesh) {
+         for (int axis = 0; axis < 3; ++axis) {
+             if (!std::isfinite(v.pos[axis])) return false;
+         }
+-        if (!std::isfinite(v.texCoord.x) || !std::isfinite(v.texCoord.y)) return false;
+         for (int axis = 0; axis < 4; ++axis) {
+             if (!std::isfinite(v.tangent[axis])) return false;
+         }

@@ -1,4 +1,7 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/CameraFollow.hpp"
+#include "core/NineSliceSystem.hpp"
+#include "editor/CameraRigInspector.hpp"
 #include "core/Activation.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -830,6 +833,46 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                     "is not a layering system.\n\n"
                     "Zero is no opinion, and a scene where every key is zero skips the sort\n"
                     "entirely rather than performing one and finding it changed nothing.");
+            }
+
+            // S15: the sorting layer and the y-sort. A layer is the first key of both
+            // passes and, among blended draws, overrules depth: that is what makes it
+            // the control a 2D scene's background, characters and foreground are told
+            // apart with. The tooltip says what it cannot do, because an opaque quad's
+            // overlap is still the depth buffer's.
+            int sortLayer = static_cast<int>(renderable.sortLayer);
+            if (ImGui::DragInt("Sorting Layer", &sortLayer, 0.2f, -1000, 1000)) {
+                renderable.sortLayer = static_cast<int32_t>(sortLayer);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "A higher layer is drawn after every draw in a lower one, and it is\n"
+                    "checked BEFORE depth: among blended draws (sprites with Transparent on)\n"
+                    "the layer overrules how far from the camera they are.\n\n"
+                    "OPAQUE draws write depth, so a layer there only reorders the draw calls:\n"
+                    "it cannot put an opaque quad in front of nearer opaque geometry, and an\n"
+                    "opaque surface in front still hides a blended sprite whatever its layer.\n"
+                    "Draw 2D scenes blended when the order is the picture.\n\n"
+                    "Zero is every scene's value today; with every layer zero nothing moves.");
+            }
+
+            ImGui::Checkbox("Y Sort##renderable", &renderable.ySort);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "Within its layer, depth and Draw Order, a draw whose origin is LOWER in\n"
+                    "the world (a smaller y) is drawn later, on top: a character walking down\n"
+                    "the screen passes in front of the tree it was behind.\n\n"
+                    "World y, not screen y, so a tilted camera is ordered by depth as before.\n"
+                    "A draw with Y Sort off ranks as the farthest of the draws it ties with.");
+            }
+            if (renderable.ySort) {
+                ImGui::DragFloat("Y Sort Offset", &renderable.ySortOffset, 0.01f);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(
+                        "Added to the origin's y before the comparison, in world units. A\n"
+                        "sprite's origin is the middle of its quad; the line it stands on is\n"
+                        "below it, so a negative offset is usually the feet.");
+                }
             }
         }
     }
@@ -1789,6 +1832,58 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 7c2. NineSliceComponent (S15): a world-space panel whose corners keep their size.
+    if (registry.all_of<NineSliceComponent>(entity)) {
+        if (removableHeader<NineSliceComponent>("Nine Slice", registry, entity)) {
+            auto& slice = registry.get<NineSliceComponent>(entity);
+
+            if (!registry.all_of<RenderableComponent>(entity)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Renderable on this entity, so nothing is drawn.");
+            }
+            ImGui::DragFloat2("Size##nineslice", &slice.size.x, 0.01f, 0.001f, 100000.0f);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The box, in world units, before the entity's scale. Resize the panel here (or with\n"
+                                  "the Scale tool, which writes THIS and leaves the scale alone): scaling it any\n"
+                                  "other way stretches its corners, and then it is a plain sprite.");
+            }
+            ImGui::DragFloat4("Border (L T R B)##nineslice", &slice.border.left, 0.1f, 0.0f, 8192.0f, "%.1f");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How much of each edge of the TEXTURE is border, in texture pixels. The corners\n"
+                                  "keep that size; the edges and the middle stretch. All zero is a plain quad.");
+            }
+            ImGui::DragFloat("Pixels Per Unit##nineslice", &slice.pixelsPerUnit, 0.1f, 0.01f, 8192.0f, "%.2f");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Texture pixels per world unit: a corner of 16 pixels at 16 is one unit wide.");
+            }
+            ImGui::DragFloat2("Pivot##nineslice", &slice.pivot.x, 0.01f, 0.0f, 1.0f);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Where the entity's origin is in the box: (0,0) bottom-left, (0.5,0.5) the middle, (1,1) top-right.");
+            }
+
+            ImGui::TextDisabled("The picture is the material's albedo texture, cut by the border.");
+            const float cornersAcross = (slice.border.left + slice.border.right) / slice.pixelsPerUnit;
+            const float cornersDown = (slice.border.top + slice.border.bottom) / slice.pixelsPerUnit;
+            if (slice.border.any() && (cornersAcross >= slice.size.x || cornersDown >= slice.size.y)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f),
+                                   "The box is not larger than its own corners (%.2f x %.2f units): drawn as ONE stretched quad.",
+                                   cornersAcross, cornersDown);
+            }
+        }
+    }
+
+    ImGui::Spacing();
+
+    // 7c3. CameraFollowComponent and ParallaxComponent (S16): the 2D camera rig and a layer that moves less than the camera. The bodies are in
+    // editor/CameraRigInspector.cpp, which a headless frame can run.
+    if (registry.all_of<CameraFollowComponent>(entity)) {
+        if (removableHeader<CameraFollowComponent>("Camera Follow", registry, entity)) CameraRigInspector::DrawFollow(registry, entity);
+    }
+    if (registry.all_of<ParallaxComponent>(entity)) {
+        if (removableHeader<ParallaxComponent>("Parallax", registry, entity)) CameraRigInspector::DrawParallax(registry, entity);
+    }
+
+    ImGui::Spacing();
+
     // 7d. TilemapColliderComponent (S35): makes the map beside it solid.
     if (registry.all_of<TilemapColliderComponent>(entity)) {
         if (removableHeader<TilemapColliderComponent>("Tilemap Collider", registry, entity)) {
@@ -2726,6 +2821,19 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
             ImGui::CloseCurrentPopup();
         }
+        if (!registry.all_of<NineSliceComponent>(entity) && ImGui::MenuItem("Nine Slice")) {
+            registry.emplace<NineSliceComponent>(entity);
+
+            // Draws through a renderable and takes its picture from a material, as a tilemap does. A MeshComponent is NOT added: the box is
+            // its own mesh, and the resource sync leaves it alone whether or not one is there.
+            if (!registry.all_of<MaterialComponent>(entity)) {
+                registry.emplace<MaterialComponent>(entity);
+            }
+            if (!registry.all_of<RenderableComponent>(entity)) {
+                registry.emplace<RenderableComponent>(entity);
+            }
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<TilemapColliderComponent>(entity) && ImGui::MenuItem("Tilemap Collider")) {
             // Makes the map beside it solid. Without a map it does nothing, and the section says so.
             registry.emplace<TilemapColliderComponent>(entity);
@@ -2763,6 +2871,15 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
             auto& camera = registry.emplace<CameraComponent>(entity);
             camera.isPrimary = !anotherIsPrimary;
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<CameraFollowComponent>(entity) && ImGui::MenuItem("Camera Follow")) {
+            // The 2D camera rig (S16). An entity with no camera is given an orthographic one, which the rig needs to have anything to move.
+            CameraRigInspector::AddFollow(registry, entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<ParallaxComponent>(entity) && ImGui::MenuItem("Parallax")) {
+            registry.emplace<ParallaxComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<UITextComponent>(entity) && ImGui::MenuItem("HUD Text")) {
@@ -2862,8 +2979,10 @@ void InspectorPanel::RenderGizmo(
     const ImVec2& viewportPos,
     const ImVec2& viewportSize) {
 
-    if (selectedEntity == entt::null || !registry.valid(selectedEntity)) return;
-    if (!registry.all_of<TransformComponent>(selectedEntity)) return;
+    if (selectedEntity == entt::null || !registry.valid(selectedEntity) || !registry.all_of<TransformComponent>(selectedEntity)) {
+        m_nineSliceDrag.End();   // nothing to drag: a later drag of the same entity must not begin from this one's start
+        return;
+    }
 
     // Was hardcoded false, which was unreachable until the viewport could be
     // orthographic at all and is worth being accurate about now that it can.
@@ -2897,12 +3016,44 @@ void InspectorPanel::RenderGizmo(
         glm::value_ptr(model)
     );
 
+    // A nine-slice (S15) is resized through its SIZE, never its scale: the scale multiplies the whole mesh, corners included, and a
+    // nine-slice resized by scaling is a plain sprite. So the scale tool grows the box and gives the matrix its old axis lengths back.
+    //
+    // ImGuizmo's scale is CUMULATIVE since the drag began, and the scale put back each frame keeps `before` at the lengths the drag began
+    // with, so after / before is the factor the mouse has made so far and the box is the size it had when the mouse went down times it
+    // (NineSliceSystem::ScaleDrag). It is taken on every frame of the drag, including one where the matrix did not change (a factor brought
+    // back to exactly one is the box the drag began with, and nothing below would write it).
+    NineSliceComponent* slice = registry.try_get<NineSliceComponent>(selectedEntity);
+    const bool scaling = (static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0;
+    if (!ImGuizmo::IsUsing() || slice == nullptr || !scaling) m_nineSliceDrag.End();
+    glm::vec3 localScaleBefore(1.0f);
+    if (ImGuizmo::IsUsing() && slice != nullptr && scaling) {
+        glm::vec3 lengthsBefore, lengthsAfter;
+        for (int axis = 0; axis < 3; ++axis) {
+            lengthsBefore[axis] = glm::length(glm::vec3(before[axis]));
+            lengthsAfter[axis] = glm::length(glm::vec3(model[axis]));
+        }
+        slice->size = m_nineSliceDrag.Frame(selectedEntity, slice->size, lengthsBefore, lengthsAfter);
+        for (int axis = 0; axis < 3; ++axis) {
+            if (lengthsBefore[axis] > 0.0f && lengthsAfter[axis] > 0.0f) {
+                model[axis] *= lengthsBefore[axis] / lengthsAfter[axis];
+            }
+        }
+        localScaleBefore = registry.get<TransformComponent>(selectedEntity).scale;
+    }
+
     // Only write back when the gizmo actually changed the matrix. IsUsing() is
     // already true on the click frame with a zero drag delta.
     if (ImGuizmo::IsUsing() && model != before) {
         // Converts the new world matrix back into a local transform under the
         // entity's parent, using the engine's own Euler convention.
         TransformSystem::SetWorldMatrix(registry, selectedEntity, model);
+
+        // The matrix above has the old lengths to within rounding; the local scale is put back EXACTLY so a drag that only resized the box
+        // never moves the scale by an ulp, however many times it is repeated.
+        if (slice != nullptr && scaling) {
+            registry.get<TransformComponent>(selectedEntity).scale = localScaleBefore;
+        }
     }
 }
 

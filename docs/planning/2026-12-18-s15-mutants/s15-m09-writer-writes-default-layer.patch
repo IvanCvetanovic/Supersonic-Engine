@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 99e7ad2..78fc16e 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1022,7 +1022,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+              << ", \"SortKey\": " << renderable->sortKey;
+         // S15: the sorting layer and the y-sort, each written ONLY WHEN IT IS NOT ITS DEFAULT, so a renderable that sets none of them is the
+         // line it always was, byte for byte, and every scene, prefab and snapshot that exists keeps its text.
+-        if (renderable->sortLayer != 0) out << ", \"SortLayer\": " << renderable->sortLayer;
++        if (true) out << ", \"SortLayer\": " << renderable->sortLayer;
+         if (renderable->ySort) out << ", \"YSort\": true";
+         if (renderable->ySortOffset != 0.0f) out << ", \"YSortOffset\": " << jsonSafe(renderable->ySortOffset, "RenderableComponent.ySortOffset");
+         out << " },\n";

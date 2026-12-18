@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 4c0e6d4..68199ff 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -364,7 +364,7 @@ void CameraFollowSystem::Update(entt::registry& registry, float dt) {
+     const bool anyInactive = Activation::Any(registry);
+     for (const entt::entity entity : registry.view<CameraFollowComponent, CameraComponent>()) {
+         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+-        step(registry, entity, registry.get<CameraFollowComponent>(entity), registry.get<CameraComponent>(entity), dt, aspect);
++        step(registry, entity, registry.get<CameraFollowComponent>(entity), registry.get<CameraComponent>(entity), dt, registry.get<CameraComponent>(entity).aspect);
+     }
+ }
+ 

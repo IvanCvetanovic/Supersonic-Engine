@@ -1188,6 +1188,36 @@ struct RenderableComponent {
     // every key is zero the sort is skipped entirely rather than performed and
     // found to be a no-op.
     int32_t sortKey{0};
+
+    // The SORTING LAYER (S15): a draw in a higher layer is submitted after every
+    // draw in a lower one, and it is the FIRST key of both passes. A higher layer
+    // is drawn later, which is to say on top.
+    //
+    // In the BLENDED pass, where unlit 2D sprites live, it overrules depth: a
+    // blended draw does not write depth, so draw order is the picture, and a
+    // layer is what lets a HUD strip or a foreground fringe sit over a sprite
+    // that is nearer the camera. In the OPAQUE pass it is only a submission
+    // order: the depth test still runs, so a layer cannot pull an opaque quad in
+    // front of nearer opaque geometry, and an opaque cut-out in front still
+    // hides a blended sprite whatever its layer. Named so that it cannot be
+    // taken for CollisionLayer or a Light2D layer mask.
+    //
+    // Zero is every scene's value today, and with every layer zero (and no
+    // ySort below) the order of both passes is exactly what it was.
+    int32_t sortLayer{0};
+
+    // Y-SORT (S15): within its layer, depth and sortKey, a draw whose origin is
+    // LOWER in the world (a smaller y) is drawn later, so a character walking
+    // down the screen passes in front of the tree it was behind. Filled at the
+    // gather from the world matrix, so no system writes sortKey every frame.
+    // World y, not camera-relative: a camera not looking along z is already
+    // ordered by depth. A draw without ySort ranks as farthest among the draws
+    // that tie on layer, depth and sortKey.
+    bool ySort{false};
+
+    // Added to the origin's y before the comparison, in world units. A sprite's
+    // origin is the centre of its quad; the line it stands on is below it.
+    float ySortOffset{0.0f};
 };
 
 // The entity's NAME, and the only one it has: a display string the hierarchy panel draws and a

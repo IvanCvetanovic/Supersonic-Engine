@@ -1,0 +1,13 @@
+diff --git a/src/core/AssetDatabase.cpp b/src/core/AssetDatabase.cpp
+index 2ea2071..05e61cb 100644
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -233,7 +233,7 @@ bool AssetDatabase::SetTextureSettings(const std::string& assetPath, const Textu
+     // Already what was asked: nothing is written, so the file's time and its bytes stay, and a click on Apply with nothing changed is
+     // not a change to commit.
+     if (entry.filter == settings.filter && entry.wrap == settings.wrap && entry.mipmaps == settings.mipmaps &&
+-        entry.fixAlphaBorder == settings.fixAlphaBorder) {
++        entry.fixAlphaBorder == settings.fixAlphaBorder && false) {
+         return true;
+     }
+ 

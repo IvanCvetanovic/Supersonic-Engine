@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 2560a3d..90b52ef 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -311,7 +311,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // the interpolation captures (so the drawn camera is smooth at any frame rate). The same gate as the ledger: a held tick passes no world time. It
+             // does nothing for a registry with no rig, and reads the recording's own ViewportInfo, never CameraComponent::aspect. Not a step of its own: a
+             // statement of this one's block, which ARCHITECTURE.md 8f says in the `commands` row.
+-            if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
++            CameraFollowSystem::Update(m_p.registry, gameTick);
+         }
+ 
+         // The tick's events end HERE, after the last thing that can emit: the commands just

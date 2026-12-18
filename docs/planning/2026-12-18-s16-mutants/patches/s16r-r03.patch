@@ -1,0 +1,12 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 1406331..d54b298 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -410,7 +410,6 @@ bool CameraFollowSystem::SetTarget(entt::registry& registry, entt::entity camera
+     // A DIFFERENT target forgets where the last one was. The target's velocity is its move since the last tick, and the last tick's place was the old target's: kept, the first
+     // tick on a target thirty units away read as a walk of thirty units in one tick and kicked the look-ahead for a tick (the review of S16). The same target named again (a
+     // script that says setTarget in every pass) is no change, and its velocity is still measured.
+-    if (id != follow->target.id) follow->hasLastTarget = false;
+     follow->target.id = id;
+     return true;
+ }

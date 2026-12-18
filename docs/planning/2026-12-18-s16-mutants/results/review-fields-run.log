@@ -1,0 +1,14 @@
+rig->smoothTime (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:376 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+deadZone (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:376 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+rig->lookAheadDistance (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->lookAheadTime (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->lookAheadHalfLife (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->zoomTarget (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->zoomSmoothTime (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->minOrthoHeight (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->maxOrthoHeight (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:376 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+rig->shakeMaxOffset (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->traumaDecay (nonNegative -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393 | test_camerarig: 268 checks, 1 failures
+rig->shakeFrequency (positive -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:375 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+designSize (positive -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:375 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+rig->pixelsPerUnit (positive -> safe) CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:375 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393

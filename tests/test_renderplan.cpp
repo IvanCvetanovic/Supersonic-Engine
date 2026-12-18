@@ -27,8 +27,12 @@
 #include "TestHarness.hpp"
 
 #include "core/RenderSystem.hpp"
+#include "renderer/MaterialSetLedger.hpp"
 #include "renderer/MeshRegistry.hpp"
 
+#include <array>
+#include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -301,6 +305,135 @@ static void testMoreCapacityIsNeverFewerRecords() {
     CHECK_MSG(previous == 6u, "and at the top every draw is recorded");
 }
 
+
+// --- S15 step 5: what a sprite scene costs, counted ----------------------------
+//
+// The claim S15 had to put a number on: a sheet of N cells is ONE batch, and N separate PNGs are N material sets. A sprite is a quad mesh whose picture is the material's
+// uv window, so the cell a sprite shows is not part of what a batch closes on (mesh, index range, material set) and the pictures it is drawn from are. The numbers
+// below are the device-free ones: PlanPass over draws whose material key is what TextureRegistry::AcquireMaterialSet would hand back, decided by the same
+// MaterialSets pieces the registry uses (ResolveKey, Key, Ledger) and held here by a model of its cache of a dozen lines. What this does NOT hold: the Vulkan
+// allocation behind a set (needs a device), and the registry's own use of the pieces (a model of it cannot say the registry did not drift from the model; the
+// pieces' own cases are test_materials').
+
+namespace {
+
+// AcquireMaterialSet's decisions without a device: the key it resolves to, the cache, the pool's ledger and the fallback it hands out when the pool is full.
+struct SetCacheModel {
+    static constexpr uint32_t kChecker = 1, kWhite = 0, kFlat = 2, kOrm = 3, kBlack = 4;
+    uint32_t textureCount{5};   // the five built-ins, as the registry starts
+    MaterialSets::Ledger ledger{MaterialSets::kMaxSets};
+    std::map<MaterialSets::Key<5>, uint64_t> sets;
+    uint64_t nextHandle{100};
+    uint32_t refusedForRoom{0};
+
+    // A new picture, as Acquire would give it an id.
+    uint32_t newTexture() { return textureCount++; }
+
+    uint64_t fallback() {
+        const MaterialSets::Key<5> key{{kWhite, kFlat, kOrm, kBlack, kWhite}, false};
+        const auto it = sets.find(key);
+        return it == sets.end() ? 0 : it->second;
+    }
+
+    uint64_t acquire(uint32_t albedo, bool clampToEdge = false) {
+        const MaterialSets::Key<5> key{
+            MaterialSets::ResolveKey(std::array<uint32_t, 5>{albedo, kFlat, kOrm, kBlack, kWhite}, textureCount,
+                                     std::array<uint32_t, 5>{kChecker, kFlat, kOrm, kBlack, kWhite}),
+            clampToEdge};
+        if (const auto it = sets.find(key); it != sets.end()) return it->second;
+        if (!ledger.HasRoom()) {
+            ++refusedForRoom;
+            return fallback();
+        }
+        ledger.Taken();
+        return sets[key] = nextHandle++;
+    }
+};
+
+// What a scene of sprites asks the planner: one quad mesh, a draw per sprite, each with the set of the picture it is cut from.
+std::vector<PassDraw> spriteDraws(SetCacheModel& cache, const std::vector<uint32_t>& pictures, uint64_t quadMesh = 7) {
+    std::vector<PassDraw> draws;
+    for (uint32_t picture : pictures) draws.push_back(draw(quadMesh, cache.acquire(picture), 0, 6));
+    return draws;
+}
+
+} // namespace
+
+static void testASheetOfSixtyFourCellsIsOneBatch() {
+    SetCacheModel cache;
+    const uint32_t sheet = cache.newTexture();
+    // Sixty-four sprites, each a different cell of ONE sheet: the cell is the material's uv window and never part of the key.
+    const PassPlan p = plan(spriteDraws(cache, std::vector<uint32_t>(64, sheet)));
+    CHECK_MSG(p.DrawCalls() == 1u, describe(p));
+    CHECK_EQ(p.meshBinds, 1u);
+    CHECK_EQ(p.materialBinds, 1u);
+    CHECK_EQ(p.instances, 64u);
+    CHECK_MSG(cache.ledger.Live() == 1u && cache.sets.size() == 1u, "and one descriptor set in the pool for all of them");
+}
+
+static void testSixtyFourSeparatePicturesAreSixtyFourBatchesAndSets() {
+    SetCacheModel cache;
+    std::vector<uint32_t> pictures;
+    for (int i = 0; i < 64; ++i) pictures.push_back(cache.newTexture());
+    const PassPlan p = plan(spriteDraws(cache, pictures));
+    CHECK_MSG(p.DrawCalls() == 64u, describe(p));
+    CHECK_EQ(p.meshBinds, 1u);
+    CHECK_MSG(p.materialBinds == 64u, "the mesh is bound once and the material 64 times: the cost of not using a sheet is in the material binds");
+    CHECK_MSG(cache.ledger.Live() == 64u && cache.sets.size() == 64u, "and 64 sets in the pool");
+    CHECK_MSG(p.dropped == 0u, "nothing is dropped for it");
+}
+
+static void testTwoSheetsInterleavedAreAsManyBatchesAsDrawsAndGroupedAreTwo() {
+    SetCacheModel cache;
+    const uint32_t a = cache.newTexture();
+    const uint32_t b = cache.newTexture();
+    std::vector<uint32_t> interleaved, grouped;
+    for (int i = 0; i < 32; ++i) { interleaved.push_back(a); interleaved.push_back(b); }
+    for (int i = 0; i < 32; ++i) grouped.push_back(a);
+    for (int i = 0; i < 32; ++i) grouped.push_back(b);
+    CHECK_MSG(plan(spriteDraws(cache, interleaved)).DrawCalls() == 64u, "two sheets drawn alternately close a batch on every draw: 64 calls");
+    const PassPlan together = plan(spriteDraws(cache, grouped));
+    CHECK_MSG(together.DrawCalls() == 2u && together.materialBinds == 2u, "the same 64 draws grouped by sheet are 2 calls: ORDER is what an author controls with a sort layer or a sort key, and the cost of getting it wrong is this number");
+    CHECK_MSG(cache.ledger.Live() == 2u, "while the pool holds two sets either way");
+}
+
+static void testTheDrawOrderOfOneSheetNeverCostsABatch() {
+    // A y-sorted or layered scene changes the ORDER of draws, and an order of draws that share a mesh and a set is one batch in any order.
+    SetCacheModel cache;
+    const uint32_t sheet = cache.newTexture();
+    std::vector<PassDraw> draws = spriteDraws(cache, std::vector<uint32_t>(64, sheet));
+    std::vector<PassDraw> reversed(draws.rbegin(), draws.rend());
+    CHECK_MSG(plan(draws).DrawCalls() == 1u && plan(reversed).DrawCalls() == 1u, "any permutation of sprites from one sheet is one call");
+}
+
+static void testTheClampFlagIsAMaterialSetOfItsOwn() {
+    SetCacheModel cache;
+    const uint32_t sheet = cache.newTexture();
+    const std::vector<PassDraw> draws = {draw(7, cache.acquire(sheet, false), 0, 6), draw(7, cache.acquire(sheet, true), 0, 6), draw(7, cache.acquire(sheet, false), 0, 6)};
+    const PassPlan p = plan(draws);
+    CHECK_MSG(cache.sets.size() == 2u && p.DrawCalls() == 3u, "one picture read repeated and clamped is two sets, and an alternation of them closes a batch each time: " + describe(p));
+}
+
+static void testThePoolIsFullAtAThousandAndTwentyFourPicturesAndTheRestShareTheFallback() {
+    SetCacheModel cache;
+    cache.acquire(SetCacheModel::kWhite);   // the plain white sprite's set, which is the fallback the registry hands out
+    const uint64_t fallback = cache.fallback();
+    CHECK_MSG(fallback != 0 && cache.ledger.Live() == 1u, "the white set is the first one in the pool");
+
+    std::vector<uint32_t> pictures;
+    for (uint32_t i = 0; i < MaterialSets::kMaxSets + 40; ++i) pictures.push_back(cache.newTexture());
+    const std::vector<PassDraw> draws = spriteDraws(cache, pictures);
+
+    CHECK_MSG(cache.ledger.Live() == MaterialSets::kMaxSets && !cache.ledger.HasRoom(), "the pool holds exactly 1024 sets, the white one among them");
+    CHECK_MSG(cache.sets.size() == MaterialSets::kMaxSets, "and so does the cache");
+    CHECK_MSG(cache.refusedForRoom == 40u + 1u, "the 40 pictures past the cap, and the one the white set displaced, were refused a set of their own");
+    uint32_t onFallback = 0;
+    for (const PassDraw& d : draws) if (d.materialKey == fallback) ++onFallback;
+    CHECK_MSG(onFallback == 41u, "and are drawn with the fallback set (the engine logs an error once per refusal)");
+    const PassPlan p = RenderSystem::PlanPass(draws, 0, 65536);
+    CHECK_MSG(p.DrawCalls() == MaterialSets::kMaxSets, "so the 1,023 pictures with a set are a call each and the 41 that share the fallback are one more: 1,024 calls for 1,064 sprites");
+}
+
 int main() {
     testNothingIsNoCallsAndNoBinds();
     testTenThousandIdenticalDrawsAreOneCallAndTwoBinds();
@@ -323,5 +456,13 @@ int main() {
     testEveryPlanIsContiguousAndAccountedFor();
     testMoreCapacityIsNeverFewerRecords();
 
-    return test::summary("test_renderplan", 70);
+    // S15 step 5.
+    testASheetOfSixtyFourCellsIsOneBatch();
+    testSixtyFourSeparatePicturesAreSixtyFourBatchesAndSets();
+    testTwoSheetsInterleavedAreAsManyBatchesAsDrawsAndGroupedAreTwo();
+    testTheDrawOrderOfOneSheetNeverCostsABatch();
+    testTheClampFlagIsAMaterialSetOfItsOwn();
+    testThePoolIsFullAtAThousandAndTwentyFourPicturesAndTheRestShareTheFallback();
+
+    return test::summary("test_renderplan", 148);
 }

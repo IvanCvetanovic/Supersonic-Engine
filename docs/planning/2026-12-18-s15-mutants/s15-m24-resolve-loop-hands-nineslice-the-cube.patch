@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 4b9aa03..276fcf8 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -482,7 +482,7 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
+             // nothing, and the fallback below would hand it the cube instead.
+             if (registry.all_of<TilemapComponent>(entity)) {
+                 // Owned above.
+-            } else if (registry.all_of<NineSliceComponent>(entity)) {
++            } else if (registry.all_of<NineSliceComponent>(entity) && false) {
+                 // A world nine-slice's mesh is the sync below the loop's to decide (S15), for the same reason a map's is: a box that bakes to
+                 // nothing is handed the invalid id so that it draws nothing, and the fallback below would hand it the cube. It ignores a
+                 // MeshComponent on the same entity, as a tilemap does.

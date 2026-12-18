@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..07bba8e 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1217,7 +1217,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+                 renderable.ormTextureID, renderable.overlayTextureID,
+                 glm::dot(centre - viewPosition, frustum.ViewDirection()),
+                 renderable.sortKey,
+-                static_cast<uint32_t>(transparent.size()),
++                0u,
+                 EquationFor(material->blend),
+                 renderable.glossTextureID,
+                 clampToEdge,

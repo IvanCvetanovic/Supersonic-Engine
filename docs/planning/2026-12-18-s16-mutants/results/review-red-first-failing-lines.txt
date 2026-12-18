@@ -1,0 +1,68 @@
+  FAIL /home/user/w3a/tests/test_scriptabi.cpp:3728
+    std::memcmp(&traumaOf[0], &traumaOf[1], sizeof(float)) == 0
+    two shakes from a trauma that is not zero add to the same bits in either order
+test_scriptabi: 1110 checks, 1 failures
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1718
+    shift.x == 0.0f
+    (10 - 0) * (1 + 1e38) is more than a float holds: no shift on that axis, not infinity: inf
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1731
+    std::isfinite(now[3].x) && std::isfinite(now[3].y)
+    the matrix the frame is drawn from is finite
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1732
+    now[3].x == 1.0f && now[3].y == 3.5f
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1740
+    std::isfinite(registry.get<WorldTransformComponent>(entity).matrix[3].x)
+    a sum that overflows is not written
+test_camera2d: 623 checks, 4 failures
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1035
+    rig.view().orthoHeight == 20.0f
+    and at the new zoom: 17.500000
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1034
+    drawn.x == 50.0f && drawn.y == 0.0f
+    a cut is drawn on the new spot at alpha 0.990000: 49.500000
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1035
+    rig.view().orthoHeight == 20.0f
+    and at the new zoom: 19.900000
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1055
+    drawn.x == -20.0f && drawn.y == 4.0f
+    a camera put on a target it had not seen is drawn there at alpha 0.000000: 0.000000
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1055
+    drawn.x == -20.0f && drawn.y == 4.0f
+    a camera put on a target it had not seen is drawn there at alpha 0.500000: -10.000000
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1055
+    drawn.x == -20.0f && drawn.y == 4.0f
+    a camera put on a target it had not seen is drawn there at alpha 0.990000: -19.799999
+test_camera2d: 569 checks, 13 failures
+  FAIL /home/user/w3a/tests/test_camerarig.cpp:676
+    same
+    a camera at 0.5 with 2 of look-ahead keeps its dead zone about -1.5, so it is drawn where a camera standing at -1.5 draws it
+test_camerarig: 239 checks, 1 failures
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1069
+    !rig.follow().hasLastTarget
+    the old target's place is forgotten with the target
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1071
+    rig.follow().lookAheadValue == glm::vec2(0.0f)
+    the first tick on the new target measures no velocity: 0.090317
+  FAIL /home/user/w3a/tests/test_camera2d.cpp:1075
+    rig.follow().lookAheadValue == glm::vec2(0.0f)
+    and the next one measures the new target's own motion, which is none: 0.086238
+test_camera2d: 597 checks, 3 failures
+  FAIL /home/user/w3a/tests/test_camerarig.cpp:375
+    contains(text, "\"ShakeFrequency\": 12,") && contains(text, "\"PixelsPerUnit\": 16,") && contains(text, "\"DesignSize\": [320, 180],")
+    a value the reader refuses is written as the default
+  "CameraFollow": {
+--
+
+  FAIL /home/user/w3a/tests/test_camerarig.cpp:376
+    contains(text, "\"SmoothTime\": 0.25,") && contains(text, "\"DeadZone\": [0, 3],") && contains(text, "\"MaxOrthoHeight\": 0,")
+    and so is a time or an extent below zero
+  "CameraFollow": {
+--
+
+  FAIL /home/user/w3a/tests/test_camerarig.cpp:393
+    writeRig(registry, entity) == text
+    write, read, write is a fixed point
+  "CameraFollow": {
+--
+
+test_camerarig: 263 checks, 3 failures

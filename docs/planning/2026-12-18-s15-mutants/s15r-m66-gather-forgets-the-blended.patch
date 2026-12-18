@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..0ff99f9 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1210,7 +1210,6 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+         const bool clampToEdge = material != nullptr && material->clampToEdge;
+         if (material && material->transparent) {
+             const glm::vec3 centre = (worldMin + worldMax) * 0.5f;
+-            ++stats.transparentDrawn;
+             transparent.push_back(TransparentDraw{
+                 entity, mesh, world.matrix,
+                 renderable.albedoTextureID, renderable.normalTextureID,

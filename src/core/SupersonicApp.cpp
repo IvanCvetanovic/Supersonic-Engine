@@ -1,4 +1,5 @@
 #include "core/SupersonicApp.hpp"
+#include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
 #include "core/EntityIds.hpp"
@@ -551,7 +552,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // Art hot reload. The plugin has been watched since hot reload shipped;
     // textures and meshes could not be, because nothing could un-cache them.
-    m_assetWatcher.SetCallback([this](const std::string& path) {
+    // One function for both ways a file changes: the watcher saw it change on disk, or the editor's Texture Import panel rewrote the .meta
+    // beside a texture (S15; the .meta is not watched, and the texture's own bytes did not change). Either way the caches forget the path
+    // and the next draw reads the file, and its .meta, again.
+    auto reloadAsset = [this](const std::string& path) {
         // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
         if (m_editorLayer) m_editorLayer->NotifyAssetChanged(path);
         bool reloaded = false;
@@ -601,7 +605,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             // re-reads the file and hands back a fresh id.
             SUPERSONIC_LOG_INFO("AssetWatcher") << path << " changed on disk; reloading.";
         }
-    });
+    };
+    m_assetWatcher.SetCallback(reloadAsset);
+    if (m_editorLayer) m_editorLayer->SetAssetReloadHook(reloadAsset);
 
     // The contact tracker and the scene manager, published through the registry
     // context for the layers and the script ABI (SimulationDriver::PublishContext,
@@ -2107,12 +2113,31 @@ void SupersonicApp::Run() {
         }
 
         // Whichever camera the viewport is showing - the same choice the
-        // editor makes for picking and the gizmo, so all three agree.
+        // editor makes for picking and the gizmo, so all three agree on WHICH
+        // camera it is. (The picture is drawn from a copy of it, made below;
+        // the editor's picking and its handles go through the same copy without
+        // the shake unless the rig asks for it: CameraPresentation::PickingCamera.)
         const CameraComponent* renderCamera = &m_editorLayer->GetEditorCamera().Get();
+        entt::entity renderCameraEntity = entt::null;
         if (!m_playMode.IsEditing()) {
             if (const auto camEntity = FindPrimaryCamera(m_registry); camEntity != entt::null) {
                 renderCamera = &m_registry.get<CameraComponent>(camEntity);
+                renderCameraEntity = camEntity;
             }
+        }
+
+        // THE 2D CAMERA RIG's picture (S16, core/CameraPresentation.hpp): the copy of the camera the renderer draws (fit, shake, snap), and
+        // the parallax shift on the world matrices of the layers that have one. Presentation only: the camera the simulation reads is not
+        // written, and the matrices are put back after DrawFrame below. A camera with no rig is drawn as it is (the copy is the camera), and
+        // the editor's own camera is never a game camera, so none of this runs in edit mode.
+        CameraComponent presentedCamera;
+        std::vector<CameraPresentation::SavedTranslation> parallaxSaved;
+        if (renderCameraEntity != entt::null) {
+            const VulkanOffscreen& target = m_editorLayer->GetOffscreen();
+            presentedCamera = CameraPresentation::Make(m_registry, renderCameraEntity, *renderCamera, target.GetWidth(), target.GetHeight());
+            const float parallaxStep = CameraPresentation::PixelStep(m_registry, renderCameraEntity, presentedCamera, target.GetHeight());
+            CameraPresentation::ApplyParallax(m_registry, glm::vec2(renderCamera->position.x, renderCamera->position.y), parallaxStep, parallaxSaved);
+            renderCamera = &presentedCamera;
         }
 
         // --screenshot-ui reads the swapchain image, which is only readable
@@ -2141,6 +2166,7 @@ void SupersonicApp::Run() {
                               m_editorLayer->GetOffscreen(),
                               ImGui::GetDrawData(),
                               *renderCamera);
+        CameraPresentation::RestoreParallax(m_registry, parallaxSaved);
         if (!loggedFirstFrame) {
             loggedFirstFrame = true;
             SUPERSONIC_LOG_INFO("SupersonicApp") << "First DrawFrame returned.";

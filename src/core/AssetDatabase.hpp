@@ -105,6 +105,41 @@ public:
     // way: the defaults for a file with no .meta, or one without a Guid.
     static TextureSettings TextureSettingsForAsset(const std::string& assetPath);
 
+    // ---- Writing the settings (S15) ----------------------------------------
+
+    // Whether a path names an image the engine imports as a texture (.png .jpg
+    // .jpeg .tga .bmp, any case). The setter below refuses anything else.
+    static bool IsTexturePath(const std::string& path);
+
+    // The settings the `.meta` beside a texture holds, and WHETHER there is one: false, with `out` untouched, for a file with no `.meta` or one
+    // without a readable Guid (TextureSettingsForAsset answers both with the defaults, which is what an upload then uses, and cannot tell the
+    // panel that the Apply it offers would be refused).
+    static bool ReadTextureSettings(const std::string& assetPath, TextureSettings& out);
+
+    // Rewrites the import settings in the `.meta` beside a texture, keeping the
+    // Guid and the Hash it already holds. The editor's Texture Import panel is
+    // the caller; before it the only way to say "nearest" was a text editor.
+    //
+    // FALSE, and nothing written, when the path is not a texture, the file is
+    // not there, or there is no readable `.meta` with a Guid beside it. It does
+    // NOT mint one: minting is Import's, because Import adopts a renamed file's
+    // orphaned sidecar by content, and a setter that minted first would give a
+    // renamed texture a second identity. TRUE and nothing rewritten when the
+    // settings are already these, so a click on Apply with no change moves no
+    // file time. Otherwise the file is replaced atomically (WriteMeta), so a
+    // crash leaves the old one and not a half-written identity.
+    //
+    // The texture is read again only when something drops its cache entry:
+    // TextureRegistry::Invalidate (what the asset watcher calls) does, and a
+    // caller that changed the settings calls it for the path.
+    static bool SetTextureSettings(const std::string& assetPath, const TextureSettings& settings);
+
+    // The "Pixel art" preset of the panel: nearest filtering, clamped edges, one
+    // mip level, no alpha-border fix (it exists to hide linear filtering's bleed
+    // and nearest has none). Godot's "2D Pixel" import, as far as this engine
+    // has the same settings.
+    static TextureSettings PixelArtPreset();
+
     // The two spellings that appear in a .meta, and their round trip. Exposed
     // so the writer and the reader cannot disagree about them.
     static const char* NameOfFilter(TextureFilter filter);

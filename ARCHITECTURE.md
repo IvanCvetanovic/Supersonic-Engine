@@ -1249,6 +1249,112 @@ imported - the branch they used to fall into joined them onto the model's
 directory, producing a "texture path" several kilobytes long that could only
 ever fail to open.
 
+### 5b. 2D draw order, texture import settings and the world nine-slice (S15)
+
+Four small things that make a 2D scene authorable without a script writing `sortKey` every frame and without a text editor on a `.meta`.
+
+**Draw order: a sorting layer, then the old keys, then a y rank.** `RenderableComponent` has `sortLayer` (an `int32_t`, default 0), `ySort` (default off) and `ySortOffset` (world units, default 0). The two lists
+the gather builds carry them as the LAST fields of `OpaqueDraw` and `TransparentDraw`, `sortLayer` and `yRank`, so the positional `{...}` of the gather and of a test that predates them still means what it meant.
+`RenderSystem::YRankFor(ySort, worldY, offset)` is `ySort ? worldY + offset : kNoYRank`, with `kNoYRank` `+infinity`; the gather calls it with `world.matrix[3].y`, the entity's WORLD origin, so a parented
+sprite ranks by where it is and no system writes a key. The gather is a function of its own, `RenderSystem::GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent)`, which `Render` calls and which sorts both lists before it returns; `test_device` runs it with no frame drawn, on both creation orders of a scene (EnTT lists the newest first), so that what each record is handed (its layer and its rank) and the order each list comes out in are held by a suite, where the first version of this step had them in `Render` and held only the comparators. The orders, in the order they are compared:
+
+| Pass | Key 1 | Key 2 | Key 3 | Key 4 | Key 5 |
+|---|---|---|---|---|---|
+| Blended (`SortTransparentDraws`, a total order) | `sortLayer` ascending | `viewDepth` descending, NaN last | `sortKey` ascending | `yRank` descending, NaN last | gather order |
+| Opaque (`SortOpaqueDraws`, stable) | `sortLayer` ascending | `sortKey` ascending | `yRank` descending, NaN last | gather order (stability) | none |
+
+"Descending" puts the highest rank first, so a draw LOWER in the world (a smaller y) is drawn LATER, which is to say on top: a character walking down the screen passes in front of the tree it was behind. A draw that
+did not ask for a y-sort has rank `+infinity` and so is the farthest of those that tie on everything before it. **A layer overrules depth in the blended pass** (Unity's and Godot's rule): a blended draw writes no depth,
+so its order is the picture, and a HUD strip or a foreground fringe sits over a sprite that is nearer the camera. **The limit in the opaque pass**, which the inspector's tooltip also says: an opaque draw writes depth,
+so for two opaque surfaces that overlap the depth buffer decides what is in front, and a layer or a rank only reorders the draw calls (overdraw, and which of two coplanar surfaces wins a tie); an opaque cut-out in front
+still hides a blended sprite whatever its layer. The opaque sort's early-out (the list is left untouched, so a scene that sets no key is recorded in gather order, never in whatever `std::sort` felt like) now needs
+every draw to have layer 0, key 0 and rank `kNoYRank`; a NaN rank counts as an opinion. With every layer 0 and no y-sort both comparators reduce to what they were, which `test_draworder` holds with the longhand
+reference orders and the fixtures diff holds in pictures. Not built: Unity's sorting group (a part of an actor, a hat or a held item, ranks as its own sprite: give it the actor's `sortKey` and a `ySortOffset` that puts
+its rank at the actor's), a named layer table, and billboards (step 6 of the card).
+
+**A sprite sheet is one batch; separate pictures are not** (`test_renderplan`, device free). A sprite is a quad mesh whose picture is the material's uv window, so the cell a sprite shows is not part of what a
+batch closes on (mesh, index range, material set), and the picture it is cut from is. `PlanPass` over draws whose material key is what `TextureRegistry::AcquireMaterialSet` would hand back (the `MaterialSets`
+pieces and a twelve-line model of its cache in the test): a sheet of 64 cells is **1 draw call, 1 mesh bind, 1 material bind, 64 instances and 1 descriptor set**; 64 separate PNGs are **64 calls, 1 mesh bind, 64
+material binds and 64 sets**; two sheets drawn alternately close a batch on every draw (64 calls) and grouped are 2; any permutation of one sheet's sprites is 1 call; the `clampToEdge` flag is a set of its own
+(`a`, `a` clamped, `a` is 3 calls); and with the pool at its cap of 1,024 sets the 1,064 pictures of a scene get 1,023 sets of their own plus 41 on the fallback white set, 1,024 calls for 1,064 sprites, 41
+refusals. What this does not say: what the descriptor sets cost on a device (a laptop's number), and nothing is changed by it: no atlas asset or packer is built, and these numbers are what a later item decides
+that on. **What a layer costs a batch:** a layer groups by itself, and two sheets alternating across layers pay the interleaved number, so author a sheet's sprites in as few layers as the picture allows.
+
+**Import settings are written, not only read.** `AssetDatabase::SetTextureSettings(path, settings)` rewrites the four keys (`Filter`, `Wrap`, `Mipmaps`, `FixAlphaBorder`) in the `.meta` beside a texture
+through the same private `ReadMeta`/`WriteMeta` pair `Import` uses, so the `Guid` and the `Hash` are kept and the file is replaced atomically (`AtomicFile`: a temporary beside it, then a rename). It never mints
+a `.meta` (that is `Import`'s, because `Import` adopts a renamed texture's orphan by content), refuses a path that is not a texture or a file that is not there, and writes nothing, not even a file time, when the
+settings are already the ones asked. `ReadTextureSettings` says whether there was an identity to edit; `PixelArtPreset()` is nearest, clamp, one mip level, no border fix. The editor's `TextureImportPanel`
+(Window menu, or a click on a texture tile in the Content Browser, which reports the click and the editor opens the panel, as it does for an input map) edits a working copy, and Apply writes it and hands the
+path to the app's asset-reload function (the watcher's callback, which `SupersonicApp` now gives the editor), because the `.meta` is not watched and the texture's own bytes did not change: the texture registry
+forgets the path and the next draw reads it, and its `.meta`, again. `UploadRGBA`'s signature, the registry's cache key and the defaults of a texture with no `.meta` are untouched.
+`TextureRegistry::PixelSize(id, width, height)` answers the size a texture was uploaded or replaced at (false for an id out of range or a texture the registry has forgotten).
+
+**The world nine-slice** follows `TilemapSystem`'s shape: `NineSliceComponent` (`size` in world units, `border` as four numbers in texture pixels, `pixelsPerUnit` default 16, `pivot`) is authored data; a pure
+`NineSliceSystem::Bake` turns it and the texture's pixel size into ONE mesh of up to nine quads; a content hash (over every input of the bake) decides whether the mesh is rebuilt; a key by entity index
+(`nineslice:<index>`) names the mesh in the registry, so a resize REPLACES the mesh behind one id; and `Sync` is a template over the thing that owns the buffers, so `test_sprite` hands it a fake mesh registry
+and a fake texture registry (neither can be built without a device). The picture is the entity's `MaterialComponent` albedo; the entity needs a `RenderableComponent` and no `MeshComponent`.
+`RenderSystem::SyncResources` calls `NineSliceSystem::Sync` after its resolve loop, which leaves a nine-slice entity's mesh alone (it would otherwise hand it the built-in cube), because `Sync` reads the albedo id
+that loop resolves; run before it, a slice's first frame would bake against the white texture's 1x1. The patches come from `UICanvas::SliceNine` (the HUD's own, in y-down space, so the two nine-slices cut
+the same way) flipped into the mesh's y-up space about the pivot; a patch that shares an edge with its neighbour shares it exactly (the seams are computed once per line, not per patch). A box too small for
+its own corners, or a border wider than the texture, is ONE stretched quad with `stretched` set (the inspector warns), a texture whose size is not known yet or an all-zero border is a plain quad, and a size that
+is not finite and positive draws nothing, and so does a box whose finite numbers overflow a float between them (a pivot of 3e38); no NaN or infinity reaches a vertex, a tangent or a bound. **Size is the box and scale is not**: the entity's scale multiplies the whole mesh, corners included, so the scale gizmo
+(`InspectorPanel::RenderGizmo`) writes `size` for an entity that has the component (`NineSliceSystem::SizeAfterScale`: per axis the ratio of the absolute lengths of the world axes before and after, a zero or
+non-finite scale keeping the size) and puts the local scale back exactly. ImGuizmo reports a scale cumulative since the mouse went down, so the ratio is applied to the size the box had when the drag began
+(`NineSliceSystem::ScaleDrag`, one per inspector, ended on every frame the tool is not in use) and not to the size of the last frame, which compounds; the drag is one undo step, since the history commits a
+snapshot once the drag settles. A `Replace` bumps the mesh registry's generation, which makes every entity re-resolve next frame and the shadow cache rebuild: paid only
+on the frames a slice changes, which is every frame for one a tween resizes (not measured). None of it is in the state hash or a recording.
+
+### 5c. The 2D camera rig (S16)
+
+`CameraFollowComponent` (`core/CameraFollow.hpp`) sits on a camera entity beside its `CameraComponent` and is the only thing in the engine that moves that camera on a tick. A scene with none draws, saves, hashes and
+replays exactly as it did before it existed: every term below is in the state hash only for an entity that HAS the component, and the four replay pins, the corpus traces and the golden tables did not move.
+
+**On the tick.** `CameraFollowSystem::Update` is a statement of the `commands` step's block (section 8f; it is not a twenty-first step, because a step added is a change to the table `tools/verify-tick-steps.sh` holds),
+after `ScriptEngine::ApplyPendingCommands` and `AudioLedger::Tick`, behind the same gate (`tickPlan.runScripts`: a held tick passes no world time, so it moves no camera) and before `events-end` and
+`InterpolationSystem::EndTick`, so the drawn camera is smooth at any frame rate. A script that moved or destroyed the target this tick, or that asked the camera for a shake, a zoom or a cut, is read as it now is.
+Each step: the target's world position composed from the local transforms (the cached world matrices are not current inside a tick; a chain over 64 deep or a cycle holds the camera); the dead zone (a box about the camera
+inside which the target moves without the camera following; a look-ahead is applied AFTER it); the look-ahead (from the target's measured velocity, or the sign of its `scale.x`, smoothed by its own half-life and capped
+by `lookAheadDistance`); the smoothing (`Instant`, `Lag`, an exponential, or `Damped`, the exact critically damped spring, so a long tick and two short ones agree); the zoom (an orthographic height heading for `zoomTarget` inside
+`minOrthoHeight` and `maxOrthoHeight`); then the bounds, which clamp the VIEW (a rectangle smaller than the view on an axis centres it) from the NEW zoom and the aspect of `ViewportInfo`, which a recording keeps
+and a replay restores, never `CameraComponent::aspect` (the UI rewrites that after the ticks). The first tick, a `Cut` and the first tick after a target is acquired put the camera exactly on its goal, and **are drawn there at every alpha**: they clear the interpolation record's `captured` flag, so the
+next `BeginTick` captures the new spot as both ends of the tick and the frames between this tick and the next show the camera where it now is, not sliding across the jump from where it was (before the review pass of
+S16 they swept the whole distance, and the zoom with it); a rig with no target leaves the camera
+alone; a target that cannot be resolved holds it. `SetTarget` to a DIFFERENT entity also forgets the target's last place (`hasLastTarget`), so the first tick after it measures no velocity across the two entities'
+distance (a look-ahead kick of a whole screen's worth, which the half-life then took seconds to decay); naming the same target again keeps it.
+**The ticks before the first viewport.** `ViewportInfo` is published by a frame AFTER its ticks (as in the app, and recorded per tick in a replay), so a live run's first frame can run no tick, one, two or more
+BEFORE a viewport exists, whichever the frame rate gives: with a window the bounds are not applied on them (the aspect is unknown), and the first viewport tick applies them from the position the unbounded ticks left.
+Held by `test_camera2d`: a frame of 1/30 s runs two such ticks, 1/60 s one, 1/120 s and 1/144 s none; the position those ticks leave is gone at the first viewport tick when the bounds press (a wall target) and
+decays, not at a fixed tick, when they do not (the smoothing is still heading for the goal), so a game whose first frame matters keeps its target inside the bounds or cuts after the first frame. A replay is not
+affected (it supplies a viewport for every tick it recorded), and that order is not changed: every recording and corpus trace is made on it. The result is written to `CameraComponent::position` (xy) and `orthoHeight`; a ROOT camera's `TransformComponent` is mirrored from it (a camera under a parent is not: its
+transform is the parent's to move), and an `InterpolatedCameraComponent` is added if the entity has none. Trauma decays by `traumaDecay` a second of tick time. All of it is `+ - * /`, comparisons, `sqrt` and `DetMath`, with
+`-ffp-contract=off`; each pure function is public and held by hand numbers in `test_camera2d`.
+
+**What is state and what is not.** The runtime half (position, velocity, look-ahead, the target's last position, zoom, zoom velocity, trauma and the started flags) is folded into `StateHash` under its own domain
+(`kCameraRigDomain`) per entity that has the component, in registry order; the authored half is in the scene and in the hash only through what it does. The shake OFFSET, the pixel snap, the integer fit and the parallax
+are presentation: made where `SupersonicApp` picks the render camera (`CameraPresentation::Make`: fit, then shake along the camera's own right and up, then snap to the SCALED render target's pixel grid), from the tick's trauma
+and the clock's tick and alpha, so they are smooth between ticks and the same bits for the same tick and alpha; they are in no hash and no recording. **A fit and the bounds**: the bounds clamp the view the rig's
+own zoom gives, a state the hash holds, and a fit (`Fit::Integer`, `Fit::Contain`) draws at the height the SCALED render target's pixel grid gives, which the tick cannot read (the target is not restored by a replay,
+and `ViewportInfo` is only approximately it: dynamic resolution disagrees); so a fitted view can be taller than the one the bounds were clamped for and show a strip past a wall (11.25 against 10 at Fit::Integer on a
+1080 target). That is a limit and not a defect to close in the tick: making the hashed clamp depend on the render target would make a recording depend on the machine that plays it. A game that fits a rig with bounds
+widens the bounds by half the difference between the fitted view and the rig's own (per side, on each axis the fit can enlarge), or keeps the fit off for that rig (the demo has none). `CameraPresentation::PickingCamera` is what a pointer ray goes through: the same
+camera without the shake, unless the rig's `shakeAffectsPicking` is set (the fit and the snap are in it, because they are what the picture is). A `ParallaxComponent` shifts its entity and everything under it by
+`(camera - anchor) * (1 - factor)` on the world matrices for one `DrawFrame` and puts them back bit for bit after it (`ApplyParallax` and `RestoreParallax`), in Play only, so nothing a tick or the editor reads is ever moved. The physics debug view is emitted between the two (it draws where the frame shows each body), so a collider under a parallax layer is outlined where the layer is drawn. **A shift that does not fit a float** (a factor of
+1e30 times a camera 1e9 away) shifts nothing (`ParallaxShift` answers zero for an axis whose product overflows, `ApplyParallax` skips an entity whose shifted position would not be finite), where it used to put an infinity
+in the world matrix of everything under the layer for that frame; the restore is the saved bits as before. **What a pointer and a handle see**: in Play the transform gizmo, the collider tool and the rig's overlay go
+through `PickingCamera` with a click (the fit and the snap, so a handle sits on the object as the picture draws it) and not through the simulation camera as it is; an object of a parallax layer is drawn shifted and
+is picked and handled where it IS (nothing a tick or the editor reads is shifted), so its handles do not sit on its picture while the camera is away from the anchor.
+
+**Authoring.** `CameraRigCodec` writes and reads the keys `CameraFollow` and `Parallax` (the authored half only: Stop, a load, an undo and a duplicate start the rig from nothing, and a change in the runtime half is never an undo step);
+a scene is not trusted, and a value outside what its field means reads as that field's default, one field and one axis at a time; **the writer writes what the reader would make of a value** (a
+refused one, a negative frequency or a zero pixel density or a NaN axis, is written as its default and not as itself), so a save and a load of a rig through a scene agree and a second save writes the first's bytes. The target is an `EntityRef` (the stable id of `EntityIds`), so a save keeps it; an id inside a prefab is
+not remapped when the prefab is instantiated (the engine remaps no `EntityRef` yet). The Inspector has Camera Follow and Parallax sections and Add Component entries; with a rig camera selected the viewport draws its
+dead zone (about the camera less its look-ahead, which is where the system keeps it: `CameraRigOverlay::DeadZoneCentre`; the look-ahead is applied after the dead zone, so the camera sits that far from the box's middle),
+the bounds, what the view covers now and a cross at the target (`CameraRigOverlay`, `CameraRigGizmo`). **Scripts** reach the rig through `ctx->camera` (ABI 14.14, section 6): `shake`, `setTarget`, `setZoom` and `cut`,
+all TICK scope, applied at once to the rig's state, which the hash holds. **Shakes fold in the order the scripts ran**: the trauma is `min(1, trauma + amount)` at each call, and a float sum clamped between its terms is
+not associative (0.248... plus 0.2 plus 0.3 and 0.248... plus 0.3 plus 0.2 differ in the last bit), so two scripts that shake in the same tick leave the bits of the order the script pass ran them in, which is fixed by
+the entity order and a script's place in it, not an order-free total (`test_camera2d` holds both bit patterns). `assets/scenes/CameraFollowDemo.scene` and the sample `CameraDemoScript` are the replay-pinned example (`PIN_CAMERAFOLLOWDEMO` in `tools/check.sh`, as a
+packaged game: the rig's bounds read the view's shape, and the editor-mode app's view is its viewport panel).
+
 ### 6. Scripting & hot reload
 
 Scripts are looked up by name in `ScriptRegistry`. Built-ins and plugin scripts
@@ -1294,7 +1400,7 @@ than the include guard; it is held against a dozen spellings of the mistake, so 
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11; the minors that are planned after them, by owning card, are
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11, 14.10 is S12's pad calls, 14.11 is S14's widgets block (section 10j) and 14.14 is S16's camera block (`ctx->camera`, section 5c: `shake`, `setTarget`, `setZoom` and `cut` on the 2D camera rig; Wave 3's lanes took 14.12 (S18), 14.13 (X6) and 14.14 on their own branches, and a branch that has not got the other two carries placeholder rows for them); the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
@@ -4592,7 +4698,7 @@ with `input-latch` counted as its two statements, and the frame's five around th
 | `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit, and hands it the tick's approaching pairs for the closing speed of a pair the solver braked before it touched (S1). Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. It is fed `m_contacts` as `contacts-fold` leaves it (that step appends the LAST substep's contacts), which is why the two moved above `layers` together in S1: `tracker` moved alone would read a list without the last substep, an empty one at one substep a tick. A layer's `FixedUpdate` therefore reads THIS tick's Enter, Stay and Exit, as a script does. | `m_p.contactTracker.Update(m_contacts, m_approaching);` |
 | `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics and after the tracker (S1: a layer reads this tick's contact events). They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
 | `scripts` | `ScriptEngine::Update` | The built-in and plugin scripts, on the game tick; not run under a hold. | `ScriptEngine::Update(m_p.registry, gameTick);` |
-| `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
+| `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs; then, in the same block and behind the same `runScripts` gate, the audio ledger's tick (S11) and the 2D camera rig's step (`CameraFollowSystem::Update`, S16, section 5c), which therefore read the world the scripts and their commands left. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
 | `events-end` | `EventQueue::EndTick` | The tick's events end after the last thing that can emit (the commands just applied emit `ENTITY_DESTROYED`): what was delivered is cleared and `Emit` is refused until the next `events-begin`. | `EventQueue::EndTick(m_p.registry);` |
 | `interp-end` | `InterpolationSystem::EndTick` | What this tick produced is what the next frames interpolate towards; after the scripts, so it holds the tick's whole result. | `InterpolationSystem::EndTick(m_p.registry);` |
 | `input-end` | `Input::EndReplayedTick` | The recorded input stops standing in for the devices here and not one line later: the rest of the frame is per frame, and the editor camera must not read a replayed mouse delta. | `Input::EndReplayedTick();` |

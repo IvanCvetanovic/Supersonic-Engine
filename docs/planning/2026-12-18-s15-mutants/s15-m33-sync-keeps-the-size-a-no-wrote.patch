@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index 4ff323e..96cd531 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -172,8 +172,6 @@ public:
+             uint32_t textureWidth = 0;
+             uint32_t textureHeight = 0;
+             if (!textures.PixelSize(renderable.albedoTextureID, textureWidth, textureHeight)) {
+-                textureWidth = 0;
+-                textureHeight = 0;
+             }
+ 
+             const uint64_t hash = ContentHash(slice, textureWidth, textureHeight);

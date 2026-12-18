@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 5b75c6b..1fe12bd 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -152,7 +152,7 @@ glm::vec2 NineSliceSystem::ScaleDrag::Frame(entt::entity who, const glm::vec2& c
+     if (!active || entity != who) {
+         active = true;
+         entity = who;
+-        startSize = currentSize;
++        (void)currentSize;
+     }
+     return SizeAfterScale(startSize, scaleBefore, scaleAfter);
+ }

@@ -114,6 +114,14 @@ add_engine_test(test_lookup)
 # assets/scenes/SignalDemo.scene, so it runs from the repository root (below).
 add_engine_test(test_events)
 add_engine_test(test_camera)
+# The 2D camera rig (S16, core/CameraFollow.hpp, core/CameraPresentation.hpp): follow on the tick, dead zone, look-ahead,
+# bounds and zoom, shake, pixel fit and snap, parallax, the codec, the state hash and the script block.
+add_engine_test(test_camera2d)
+# WORKING_DIRECTORY: its driver cases load assets/scenes/MainScene.scene, which resolves against the repository root.
+set_tests_properties(test_camera2d PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Its authoring (core/CameraRigCodec.hpp, core/CameraRigOverlay.hpp, editor/CameraRigGizmo.hpp, editor/CameraRigInspector.hpp): the
+# scene's words, hostile values, the overlay's rectangles and the two inspector sections through a headless ImGui frame.
+add_engine_test(test_camerarig)
 add_engine_test(test_codecextension)
 # A game component described once - codec and inspector from one list of fields (core/ComponentFields.hpp).
 add_engine_test(test_componentfields)

@@ -1,0 +1,8 @@
+The one statement of the sweep that no suite holds: the hash's domain separator of the rig block (src/core/StateHash.cpp,
+`hash = mix(hash, &kCameraRigDomain, sizeof(kCameraRigDomain));`), deleted in the scratch worktree, SupersonicHeadless rebuilt:
+
+  $ build/SupersonicHeadless --scene assets/scenes/CameraFollowDemo.scene --frames 180
+  [Headless] scene=assets/scenes/CameraFollowDemo.scene step=0.0166666675 frames=180 ticks=180 recorded=- hash=fb6ef67c132dca43 result=ok
+
+The unmodified tree prints hash=5ec126fd8a1d1939, which is the 180 checkpoint of PIN_CAMERAFOLLOWDEMO in tools/check.sh
+(0:b086263be8971b01,60:a7b1991c1bbadc19,120:6f790cded9ba06e6,180:5ec126fd8a1d1939): tools/check.sh replay and headless fail on the mutant.

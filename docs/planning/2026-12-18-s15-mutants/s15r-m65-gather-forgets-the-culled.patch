@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..662ad5c 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1199,7 +1199,6 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+         Frustum::TransformAABB(world.matrix, renderable.localBoundsMin, renderable.localBoundsMax,
+                                worldMin, worldMax);
+         if (!frustum.IntersectsAABB(worldMin, worldMax)) {
+-            ++stats.culled;
+             continue;
+         }
+         ++stats.drawn;

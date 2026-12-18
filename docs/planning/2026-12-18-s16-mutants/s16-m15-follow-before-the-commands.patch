@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 2560a3d..d24a70d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -299,6 +299,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // must exist before the next one runs rather than appearing at
+         // the end of the frame.
+         {
++            if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
+             ScriptEngine::ApplyPendingCommands(m_p.registry);
+             // THE AUDIO LEDGER's clock (S11, core/AudioLedger.hpp): one tick of the simulation's own answer to "is that sound
+             // still going", the same length of tick the scripts were just given, after everything that can command audio from
+@@ -311,7 +312,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // the interpolation captures (so the drawn camera is smooth at any frame rate). The same gate as the ledger: a held tick passes no world time. It
+             // does nothing for a registry with no rig, and reads the recording's own ViewportInfo, never CameraComponent::aspect. Not a step of its own: a
+             // statement of this one's block, which ARCHITECTURE.md 8f says in the `commands` row.
+-            if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
+         }
+ 
+         // The tick's events end HERE, after the last thing that can emit: the commands just

@@ -1,0 +1,110 @@
+#include "core/CameraPresentation.hpp"
+
+#include <cmath>
+
+#include "core/SimulationClock.hpp"
+#include "core/TransformSystem.hpp"
+
+namespace Supersonic::CameraPresentation {
+
+namespace {
+
+CameraComponent build(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
+                      uint32_t targetWidth, uint32_t targetHeight, bool withShake) {
+    if (cameraEntity == entt::null || !registry.valid(cameraEntity)) return source;
+    const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity);
+    if (rig == nullptr) return source;
+
+    CameraComponent drawn = source;
+    const bool ortho = drawn.isOrthographic();
+
+    // 1. FIT: the height that makes the picture whole pixels (or shows the whole design area). An orthographic camera only.
+    if (ortho) {
+        const float fitted = CameraFollow::FitOrthoHeight(rig->fit, rig->designSize, rig->pixelsPerUnit, targetWidth, targetHeight);
+        if (fitted > 0.0f) drawn.orthoHeight = fitted;
+    }
+
+    // 2. SHAKE: the tick's trauma, along the camera's own right and up, at the time the frame is at (the tick and how far into
+    // the next one: smooth between ticks, a pure function of the tick and alpha, frozen while the clock is).
+    if (withShake && rig->trauma > 0.0f) {
+        if (const auto* clock = registry.ctx().find<SimulationClock>()) {
+            const double t = (static_cast<double>(clock->tick) - 1.0 + static_cast<double>(clock->alpha)) * static_cast<double>(clock->fixedDelta);
+            const glm::vec2 offset = CameraFollow::ShakeOffset(rig->shakeSeed, rig->trauma, rig->shakeMaxOffset, rig->shakeFrequency, t);
+            drawn.position = glm::vec3(drawn.position.x + (drawn.right.x * offset.x + drawn.up.x * offset.y),
+                                       drawn.position.y + (drawn.right.y * offset.x + drawn.up.y * offset.y),
+                                       drawn.position.z + (drawn.right.z * offset.x + drawn.up.z * offset.y));
+        }
+    }
+
+    // 3. SNAP: the view plane's position rounded to a whole target pixel, so that a pixel-art picture is not resampled between
+    // two grids. Orthographic with a known target height only.
+    if (rig->pixelSnap && ortho && targetHeight > 0 && drawn.orthoHeight > 0.0f) {
+        const float texel = drawn.orthoHeight / static_cast<float>(targetHeight);
+        drawn.position = CameraFollow::SnapCameraPosition(drawn.position, drawn.right, drawn.up, texel);
+    }
+    return drawn;
+}
+
+} // namespace
+
+CameraComponent Make(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
+                     uint32_t targetWidth, uint32_t targetHeight) {
+    return build(registry, cameraEntity, source, targetWidth, targetHeight, true);
+}
+
+CameraComponent PickingCamera(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
+                              uint32_t targetWidth, uint32_t targetHeight) {
+    bool withShake = false;
+    if (cameraEntity != entt::null && registry.valid(cameraEntity)) {
+        if (const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity)) withShake = rig->shakeAffectsPicking;
+    }
+    return build(registry, cameraEntity, source, targetWidth, targetHeight, withShake);
+}
+
+float PixelStep(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& drawn, uint32_t targetHeight) {
+    if (cameraEntity == entt::null || !registry.valid(cameraEntity) || targetHeight == 0) return 0.0f;
+    const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity);
+    if (rig == nullptr || !rig->pixelSnap || !drawn.isOrthographic() || !(drawn.orthoHeight > 0.0f)) return 0.0f;
+    return drawn.orthoHeight / static_cast<float>(targetHeight);
+}
+
+void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float snapStep, std::vector<SavedTranslation>& saved) {
+    std::vector<entt::entity> subtree;
+    // A copy of the roots first: the shifting writes components and must not walk a view it is changing.
+    std::vector<entt::entity> roots;
+    for (const entt::entity entity : registry.view<ParallaxComponent>()) roots.push_back(entity);
+
+    for (const entt::entity root : roots) {
+        const auto& layer = registry.get<ParallaxComponent>(root);
+        glm::vec2 shift = CameraFollow::ParallaxShift(cameraXY, layer.anchor, layer.factor);
+        if (snapStep > 0.0f) {
+            shift.x = CameraFollow::SnapToGrid(shift.x, snapStep);
+            shift.y = CameraFollow::SnapToGrid(shift.y, snapStep);
+        }
+        if (shift.x == 0.0f && shift.y == 0.0f) continue;
+
+        // CollectSubtree replaces `subtree` (it clears its output first), so a layer never carries the last layer's entities.
+        TransformSystem::CollectSubtree(registry, root, subtree);
+        for (const entt::entity entity : subtree) {
+            auto* world = registry.try_get<WorldTransformComponent>(entity);
+            if (world == nullptr) continue;
+            // A shift that fits can still overflow the SUM with a translation at the edge of a float: that entity is left where it is, and not drawn at infinity.
+            const float x = world->matrix[3].x + shift.x;
+            const float y = world->matrix[3].y + shift.y;
+            if (!std::isfinite(x) || !std::isfinite(y)) continue;
+            saved.push_back(SavedTranslation{entity, world->matrix[3]});
+            world->matrix[3].x = x;
+            world->matrix[3].y = y;
+        }
+    }
+}
+
+void RestoreParallax(entt::registry& registry, std::vector<SavedTranslation>& saved) {
+    for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+        if (!registry.valid(it->entity)) continue;
+        if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) world->matrix[3] = it->translation;
+    }
+    saved.clear();
+}
+
+} // namespace Supersonic::CameraPresentation

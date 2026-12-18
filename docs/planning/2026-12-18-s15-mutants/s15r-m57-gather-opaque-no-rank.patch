@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..a76496c 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1243,7 +1243,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+             renderable.glossTextureID,
+             clampToEdge,
+             renderable.sortLayer,
+-            YRankOf(renderable, world.matrix)});
++            kNoYRank});
+     }
+ 
+     // Only when somebody has an opinion. With every key equal this returns

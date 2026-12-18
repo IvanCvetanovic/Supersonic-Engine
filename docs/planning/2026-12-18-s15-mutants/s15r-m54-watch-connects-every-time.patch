@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 87bc16f..3a5c518 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -69,7 +69,6 @@ void onSliceDestroyed(entt::registry& registry, entt::entity entity) {
+ } // namespace
+ 
+ void NineSliceSystem::WatchRemovals(entt::registry& registry) {
+-    if (registry.ctx().contains<RemovalWatch>()) return;
+     registry.ctx().emplace<RemovalWatch>();
+     registry.on_destroy<NineSliceComponent>().connect<&onSliceDestroyed>();
+ }

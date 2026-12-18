@@ -2,6 +2,7 @@
 #include "core/AtomicFile.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -192,6 +193,66 @@ AssetDatabase::TextureSettings AssetDatabase::TextureSettingsForAsset(const std:
     settings.mipmaps = entry.mipmaps;
     settings.fixAlphaBorder = entry.fixAlphaBorder;
     return settings;
+}
+
+bool AssetDatabase::ReadTextureSettings(const std::string& assetPath, TextureSettings& out) {
+    Entry entry;
+    if (!ReadMeta(MetaPathFor(assetPath), entry)) return false;
+    out.filter = entry.filter;
+    out.wrap = entry.wrap;
+    out.mipmaps = entry.mipmaps;
+    out.fixAlphaBorder = entry.fixAlphaBorder;
+    return true;
+}
+
+bool AssetDatabase::IsTexturePath(const std::string& path) {
+    const std::string normalised = NormalisePath(path);
+    const size_t dot = normalised.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string extension = normalised.substr(dot);
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
+           extension == ".tga" || extension == ".bmp";
+}
+
+bool AssetDatabase::SetTextureSettings(const std::string& assetPath, const TextureSettings& settings) {
+    if (!IsTexturePath(assetPath)) return false;
+
+    // The file itself, not only its .meta: a .meta with nothing beside it is an orphan, and an orphan is for adoption (Import's), which
+    // finds the renamed file by its contents and keeps the identity.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(assetPath, ec)) return false;
+
+    // A readable .meta WITH a Guid or nothing. This does not mint one: a texture that was never imported has no identity to keep, and a
+    // setter that made one would give a file about to be adopted as somebody's rename a second identity.
+    const std::string metaPath = MetaPathFor(assetPath);
+    Entry entry;
+    if (!ReadMeta(metaPath, entry)) return false;
+
+    // Already what was asked: nothing is written, so the file's time and its bytes stay, and a click on Apply with nothing changed is
+    // not a change to commit.
+    if (entry.filter == settings.filter && entry.wrap == settings.wrap && entry.mipmaps == settings.mipmaps &&
+        entry.fixAlphaBorder == settings.fixAlphaBorder) {
+        return true;
+    }
+
+    // The identity as it was read (the Guid and the Hash), and only the four settings replaced. WriteMeta goes through AtomicFile, so a crash
+    // or a full disk leaves the old file and not a half-written identity.
+    entry.filter = settings.filter;
+    entry.wrap = settings.wrap;
+    entry.mipmaps = settings.mipmaps;
+    entry.fixAlphaBorder = settings.fixAlphaBorder;
+    return WriteMeta(metaPath, entry);
+}
+
+AssetDatabase::TextureSettings AssetDatabase::PixelArtPreset() {
+    TextureSettings preset;
+    preset.filter = TextureFilter::Nearest;
+    preset.wrap = TextureWrap::Clamp;
+    preset.mipmaps = false;
+    preset.fixAlphaBorder = false;
+    return preset;
 }
 
 bool AssetDatabase::WriteMeta(const std::string& metaPath, const Entry& entry) {

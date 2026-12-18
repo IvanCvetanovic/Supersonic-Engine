@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 4b9aa03..dc3753f 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1068,7 +1068,7 @@ bool RenderSystem::SortOpaqueDraws(std::vector<OpaqueDraw>& draws) {
+             break;
+         }
+     }
+-    if (!anyOpinion) return false;
++    if (!anyOpinion) return true;
+ 
+     // Layer, then key, then the y rank (descending, NaN last: a lower world y is
+     // drawn later), then the gather order, which the sort being stable keeps. The

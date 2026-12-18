@@ -1,0 +1,20 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 4b9aa03..460c871 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -173,7 +173,6 @@ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
+                   // IS the picture, and a layer is how a 2D scene says "this strip
+                   // is in front of that one" whatever the camera's angle makes of
+                   // their distances. Layer 0 for every draw is today's order.
+-                  if (lhs.sortLayer != rhs.sortLayer) return lhs.sortLayer < rhs.sortLayer;
+ 
+                   // Back to front: the farthest along the view direction is
+                   // drawn first, so nearer surfaces composite over it.
+@@ -184,6 +183,7 @@ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
+                   // order. For real depths this is the plain comparison.
+                   if (DescendingNaNLast(lhs.viewDepth, rhs.viewDepth)) return true;
+                   if (DescendingNaNLast(rhs.viewDepth, lhs.viewDepth)) return false;
++                  if (lhs.sortLayer != rhs.sortLayer) return lhs.sortLayer < rhs.sortLayer;
+ 
+                   // Ascending: a HIGHER sort key is drawn later, which is to say
+                   // on top - matching what the opaque pass means by it and what

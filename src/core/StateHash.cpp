@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -87,6 +88,7 @@ constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a
 constexpr uint64_t kCharacterDomain = 0x4348415241435452ull;   // "CHARACTR": a character controller's state (S2)
 constexpr uint64_t kPlatformDomain = 0x504c4154464f524dull;    // "PLATFORM": a moving platform's place on its path (S35)
 constexpr uint64_t kAudioLedgerDomain = 0x415544494f4c4447ull; // "AUDIOLDG": the simulation's ledger of the sounds it asked for (S11)
+constexpr uint64_t kCameraRigDomain = 0x43414d52494721ull;     // "CAMRIG!": a 2D camera rig's state (S16)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -345,6 +347,31 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mixFloat(hash, platform->along);
             const int32_t waiting = platform->pauseLeft;
             hash = mix(hash, &waiting, sizeof(waiting));
+        }
+
+        // A 2D CAMERA RIG's state (S16, core/CameraFollow.hpp): where the follow had put the camera, how fast it was going, the look-ahead, where the target
+        // was on the last tick, the zoom and its velocity, the shake's trauma, and the two authored fields a script writes while the game runs (the target and
+        // the zoom it heads for). A tick writes all of it and the next reads it, so it is state by the rule at the top of StateHash.hpp. What a scene authors and
+        // no tick writes (the model, the smoothing, the dead zone, the bounds, the shake and pixel settings) is not, and nothing the renderer makes of it
+        // (the shake's offset, the snap, the fit, parallax) ever is. A scene with no rig contributes nothing, so no pinned value moves.
+        if (const auto* rig = registry.try_get<const CameraFollowComponent>(entity)) {
+            hash = mix(hash, &kCameraRigDomain, sizeof(kCameraRigDomain));
+            const uint8_t flags = static_cast<uint8_t>((rig->initialised ? 1u : 0u) | (rig->zoomInitialised ? 2u : 0u) | (rig->hasLastTarget ? 4u : 0u));
+            hash = mix(hash, &flags, sizeof(flags));
+            hash = mixFloat(hash, rig->position.x);
+            hash = mixFloat(hash, rig->position.y);
+            hash = mixFloat(hash, rig->velocity.x);
+            hash = mixFloat(hash, rig->velocity.y);
+            hash = mixFloat(hash, rig->lookAheadValue.x);
+            hash = mixFloat(hash, rig->lookAheadValue.y);
+            hash = mixFloat(hash, rig->lastTarget.x);
+            hash = mixFloat(hash, rig->lastTarget.y);
+            hash = mixFloat(hash, rig->zoom);
+            hash = mixFloat(hash, rig->zoomVelocity);
+            hash = mixFloat(hash, rig->trauma);
+            const uint64_t target = rig->target.id;
+            hash = mix(hash, &target, sizeof(target));
+            hash = mixFloat(hash, rig->zoomTarget);
         }
 
         // WHERE A SCRIPT IS, which is the rule at the top of the header applied

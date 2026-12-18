@@ -1,0 +1,24 @@
+R01 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1034 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1035
+R02 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1034 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1035
+R03 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1069 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1071
+R04 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1088 | test_camera2d: 643 checks, 1 failures
+R05 SURVIVED | 
+R06 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:553 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:576
+R07 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:553 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:576
+R08 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:555 | test_camerarig: 263 checks, 1 failures
+R09 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:778 | test_camerarig: 263 checks, 1 failures
+R10 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:375 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+R11 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:409 | test_camerarig: 263 checks, 1 failures
+R12 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:375 |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:393
+R13 SURVIVED | 
+R14 CAUGHT test_camerarig |   FAIL /tmp/w3-mut-s16r/tests/test_camerarig.cpp:418 | test_camerarig: 263 checks, 1 failures
+R15 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1799 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1813
+R16 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1821 | test_camera2d: 643 checks, 1 failures
+R17 SURVIVED | 
+R18 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1821 | test_camera2d: 643 checks, 1 failures
+R19 SURVIVED | 
+R20 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1862 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1864
+R21 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1839 | test_camera2d: 643 checks, 1 failures
+R22 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1886 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1888
+R23 SURVIVED | 
+R24 CAUGHT test_camera2d |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1813 |   FAIL /tmp/w3-mut-s16r/tests/test_camera2d.cpp:1861
