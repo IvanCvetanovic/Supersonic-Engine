@@ -1023,7 +1023,9 @@ double secondsForTheDeepestOf(size_t count, bool ring) {
     const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
     const SupersonicEntity token = ScriptEngine::TokenOf(registry, chain.back());
     double best = 1e9;
-    for (int attempt = 0; attempt < 3; ++attempt) {
+    // Best of a dozen: a call is a few milliseconds, and on a loaded machine the scheduler takes the CPU away for about that long, so the best of
+    // three at the large size was often one that had been preempted (a growth of 18 to 45 in thirty runs under eight busy loops).
+    for (int attempt = 0; attempt < 12; ++attempt) {
         float out[3];
         const auto start = std::chrono::steady_clock::now();
         blocks.world.getWorldPosition(blocks.world.opaque, token, out);
@@ -1039,14 +1041,22 @@ static void testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare() {
     // each tick stalled the tick (64000 deep: about 0.9 s a call). Wall-clock times are noise on a
     // loaded machine, so this does not ask how long a call takes but how the time GROWS: four times
     // the depth is about four times the cost when linear and about sixteen when quadratic, and the
-    // line is drawn between them. Best of three, at sizes large enough to measure.
+    // line is drawn between them. Best of a dozen calls, at sizes large enough to measure.
+    //
+    // A measurement is repeated (up to four times) and the test passes if ANY of them draws the line: a quadratic walk is about sixteen times
+    // as dear EVERY time, a linear one is about four times as dear unless the scheduler took the CPU in the large run, which a repeat does
+    // not repeat. (Counting the calls instead of timing them would not test the walk's own cost, which is what went wrong.)
     for (const bool ring : {false, true}) {
-        const double small = secondsForTheDeepestOf(8000, ring);
-        const double large = secondsForTheDeepestOf(32000, ring);
-        const double growth = large / std::max(small, 1e-7);
+        double growth = 1e9, small = 0.0, large = 0.0;
+        for (int trial = 0; trial < 4 && growth >= 9.0; ++trial) {
+            const double s = secondsForTheDeepestOf(8000, ring);
+            const double l = secondsForTheDeepestOf(32000, ring);
+            const double g = l / std::max(s, 1e-7);
+            if (g < growth) { growth = g; small = s; large = l; }
+        }
         CHECK_MSG(growth < 9.0,
                   std::string("four times the depth (") + (ring ? "a ring" : "a chain") + ") costs " +
-                      std::to_string(growth) + " times as much: that is the square of the depth, not the depth (" +
+                      std::to_string(growth) + " times as much, in the best of four measurements: that is the square of the depth, not the depth (" +
                       std::to_string(small * 1e3) + " ms -> " + std::to_string(large * 1e3) + " ms)");
     }
 }
