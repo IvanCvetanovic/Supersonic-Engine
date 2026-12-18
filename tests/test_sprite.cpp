@@ -18,6 +18,7 @@
 #include "core/Activation.hpp"
 #include "core/AnimationEvents.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -1087,6 +1088,48 @@ static void testRemovingTheLastTrackEmptiesTheListAndABudgetCutIsCounted() {
     CHECK_MSG(events != nullptr && events->sprite.size() == 512u, "the events of the 1024 steps that were taken are listed: " + std::to_string(events != nullptr ? events->sprite.size() : 0u));
 }
 
+// REVIEW PASS (S18): the list is walked in EnTT's view order, which is a property of how components were added and removed and not of the world. A script that acts on the
+// n'th event (or draws a number for each) would act on another one in a world that holds the same entities made in another order: a scene read from a file in the order the
+// file wrote them is not the live registry it was saved from (the same argument as ScriptEngine::Update's held write-back and S2's EntityIds::Before). The list is in the
+// entities' stable id order, and one entity's own events in the order they fired.
+static void testTheListIsInTheOrderOfTheEntitiesIdsWhateverOrderTheyWereMadeIn() {
+    // Three flipbooks, ids 1 to 3, each with its own events that fire on the same step; built in each of the six orders.
+    const std::vector<std::vector<int>> orders = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    std::vector<std::string> pictures;
+    for (const auto& order : orders) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        for (const int which : order) {
+            const auto entity = registry.create();
+            CHECK_MSG(EntityIds::AssignExact(registry, entity, static_cast<EntityIds::Id>(which + 1)), "the entity takes the id the test gives it");
+            auto& sprite = registry.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 4.0f));
+            sprite.frameCount = 4;
+            sprite.loop = false;
+            const std::string tag = std::to_string(which + 1);
+            registry.emplace<SpriteEventsComponent>(entity, track({{1, ("a" + tag).c_str()}, {1, ("b" + tag).c_str()}}));
+        }
+        SpriteEvents::Collect(registry, 0.25f);   // one cell a step: every flipbook enters cell 1
+        std::string picture;
+        for (const AnimationEvent& event : spriteList(registry)) picture += EntityIds::Of(registry, event.entity) == EntityIds::kNone ? "?" : std::to_string(EntityIds::Of(registry, event.entity)) + event.name + ",";
+        pictures.push_back(picture);
+    }
+    CHECK_MSG(pictures[0] == "1a1,1b1,2a2,2b2,3a3,3b3,", "entities in the order of their ids, each one's events in the order they fired: " + pictures[0]);
+    for (size_t i = 1; i < pictures.size(); ++i) CHECK_MSG(pictures[i] == pictures[0], "creation order " + std::to_string(i) + " lists them as order 0 does: " + pictures[i] + " against " + pictures[0]);
+
+    // An entity with no id comes after every one that has, and two of them are told apart by their handle, which is all there is of them.
+    entt::registry mixed;
+    EntityIds::Attach(mixed);
+    const auto bare = mixed.create();
+    mixed.emplace<SpriteAnimationComponent>(bare, sheet(4, 1, 4.0f)).frameCount = 4;
+    mixed.emplace<SpriteEventsComponent>(bare, track({{1, "bare"}}));
+    const auto numbered = mixed.create();
+    EntityIds::AssignExact(mixed, numbered, 9);
+    mixed.emplace<SpriteAnimationComponent>(numbered, sheet(4, 1, 4.0f)).frameCount = 4;
+    mixed.emplace<SpriteEventsComponent>(numbered, track({{1, "numbered"}}));
+    SpriteEvents::Collect(mixed, 0.25f);
+    CHECK_MSG(spriteList(mixed).size() == 2 && spriteList(mixed)[0].name == "numbered" && spriteList(mixed)[1].name == "bare", "an entity with an id is listed before one with none");
+}
+
 static void runTests() {
     testTheFirstCellIsTheTopLeftCornerScaledToTheGrid();
     testCellsRunAcrossBeforeTheyRunDown();
@@ -1133,6 +1176,7 @@ static void runTests() {
     testCollectingLeavesTheFlipbookAloneAndTheHashBlind();
     testEventsFollowFromTheHashedStateAloneSoAReplayFromACheckpointMakesThem();
     testTheListIsCappedAndCountsWhatItDropped();
+    testTheListIsInTheOrderOfTheEntitiesIdsWhateverOrderTheyWereMadeIn();
     testTheEventTrackRoundTripsAndABadOneIsDropped();
 
     testTheStepBudgetIsTheNumberAdvanceHasToTheStep();

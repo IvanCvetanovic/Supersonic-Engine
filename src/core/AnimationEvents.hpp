@@ -12,7 +12,9 @@
 //
 // TWO LISTS, TWO CLOCKS.
 //   sprite   - TICK scope. Filled by SpriteEvents::Collect inside the tick's `sprites` step and cleared at the start of the next
-//              (also on a held tick, which advances nothing). Simulation may read it.
+//              (also on a held tick, which advances nothing). Simulation may read it. In the entities' own order (EntityIds::Before:
+//              stable id, an id before none) and one entity's events in the order they fired, never in the view's, which is a
+//              property of how components were added and removed.
 //   skeletal - FRAME scope. Filled by AnimationSystem::Advance, which runs once per frame on the frame clock, outside the hash
 //              and outside the replay. PRESENTATION ONLY (a footstep sound, a dust puff): a game must not decide a hit, a
 //              score or any state a replay would have to reproduce by reading it. It is valid from AnimationSystem::Advance

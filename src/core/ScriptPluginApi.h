@@ -1366,7 +1366,8 @@ typedef struct SupersonicScriptWidgets {
  *
  * SPRITE CONTROL acts on an entity's SpriteAnimationComponent. A frame number is counted from the run's first frame, as the component's is.
  *
- * SPRITE EVENTS are read by QUERY, as contacts are: the list is the tick's, and a script walks it with count and at. An event comes from an authored track (the scene's "SpriteEvents" key: which cell of the run names an event) and fires when a flipbook step
+ * SPRITE EVENTS are read by QUERY, as contacts are: the list is the tick's, and a script walks it with count and at, in a fixed order (by the entity's stable id, then in the order
+ * the entity's own events fired), so that the n'th event is the same one in a world made in another creation order. An event comes from an authored track (the scene's "SpriteEvents" key: which cell of the run names an event) and fires when a flipbook step
  * ENTERS that cell; it carries the name as the same 32-bit FNV-1a id events->nameId gives, so a script compares numbers.
  *
  * Scope: TICK for every call of the block. */
@@ -1437,8 +1438,9 @@ typedef struct SupersonicScriptAnimationEx {
      * cell and an entity with no flipbook read 0). */
     int (*spriteIsFinished)(void* opaque, SupersonicEntity entity);
 
-    /* How many sprite events this tick's flipbook step produced, and the index'th of them (0 <= index < count) in the order they fired. at returns 1 and fills `out`, or 0 for an
-     * index out of range or a null out. The list is rebuilt every tick (and is empty on a tick the world is held), so a script reads it on the tick it fired. */
+    /* How many sprite events this tick's flipbook step produced, and the index'th of them (0 <= index < count): entities in the order of their stable ids (an entity with none
+     * after every one that has), and one entity's events in the order they fired. at returns 1 and fills `out`, or 0 for an index out of range or a null out. The list is rebuilt
+     * every tick (and is empty on a tick the world is held), so a script reads it on the tick it fired. */
     int (*spriteEventCount)(void* opaque);
     int (*spriteEventAt)(void* opaque, int index, SupersonicAnimationEvent* out);
 } SupersonicScriptAnimationEx;
