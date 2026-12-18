@@ -2903,6 +2903,73 @@ static void testAWriteBackToAnOlderDrawnPoseIsStillAWrite() {
     InterpolationSystem::EndTick(registry);
 }
 
+// One transform is nine numbers, and each is the picture or a write on its own (found while finishing the review fix: a rule that took the transform as one thing meant a gizmo that only
+// TURNED a body also took the drawn position as the world's, a pose that depends on the frame's alpha). Every case starts from a body drawn at alpha 0.5 between
+// (0,0,0), turn 0, size 1 and (10,20,30), turn 1, size 3.
+static void testAWriteToOneNumberOfTheTransformAdoptsThatNumberOnly() {
+    const auto drawnBody = [](entt::registry& registry) {
+        setSwitch(registry, true);
+        const entt::entity body = addBody(registry, 0.0f);
+        const auto tickTo = [&](const glm::vec3& position, const glm::vec3& rotation, const glm::vec3& scale) {
+            InterpolationSystem::BeginTick(registry);
+            auto& transform = registry.get<TransformComponent>(body);
+            transform.position = position;
+            transform.rotation = rotation;
+            transform.scale = scale;
+            InterpolationSystem::EndTick(registry);
+        };
+        tickTo(glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+        tickTo(glm::vec3(10.0f, 20.0f, 30.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(3.0f));
+        InterpolationSystem::Apply(registry, 0.5f);
+        return body;
+    };
+
+    {   // a turn alone: the position and the size are the world's, not the picture's
+        entt::registry registry;
+        const entt::entity body = drawnBody(registry);
+        CHECK_NEAR(registry.get<TransformComponent>(body).position.y, 10.0f);   // vacuity: the picture is between the ticks
+        registry.get<TransformComponent>(body).rotation.y = 0.75f;
+        InterpolationSystem::BeginTick(registry);
+        const auto& transform = registry.get<TransformComponent>(body);
+        CHECK_MSG(transform.rotation.y == 0.75f, "the turn that was written is the world's");
+        CHECK_MSG(transform.position == glm::vec3(10.0f, 20.0f, 30.0f) && transform.scale == glm::vec3(3.0f), "and nothing else was taken from the picture");
+        InterpolationSystem::EndTick(registry);
+    }
+    {   // one axis of the position: the other two are the world's
+        entt::registry registry;
+        const entt::entity body = drawnBody(registry);
+        registry.get<TransformComponent>(body).position.y = -4.0f;
+        InterpolationSystem::BeginTick(registry);
+        const auto& transform = registry.get<TransformComponent>(body);
+        CHECK_MSG(transform.position == glm::vec3(10.0f, -4.0f, 30.0f), "one axis written: that axis is kept and the other two are put back");
+        CHECK_MSG(transform.rotation.y == 1.0f && transform.scale == glm::vec3(3.0f), "and so are the turn and the size");
+        InterpolationSystem::EndTick(registry);
+    }
+    {   // a frame with no tick: the number that was written is not drawn over, the rest still slide
+        entt::registry registry;
+        const entt::entity body = drawnBody(registry);
+        registry.get<TransformComponent>(body).scale.z = 9.0f;
+        InterpolationSystem::Apply(registry, 0.75f);
+        const auto& transform = registry.get<TransformComponent>(body);
+        CHECK_MSG(transform.scale.z == 9.0f, "the size written is not drawn over");
+        CHECK_NEAR(transform.scale.x, 2.5f);
+        CHECK_NEAR(transform.position.x, 7.5f);
+        CHECK_NEAR(transform.rotation.y, 0.75f);
+        InterpolationSystem::BeginTick(registry);
+        CHECK_MSG(transform.scale == glm::vec3(3.0f, 3.0f, 9.0f) && transform.position == glm::vec3(10.0f, 20.0f, 30.0f), "and the tick that follows has the world's value for each");
+        InterpolationSystem::EndTick(registry);
+    }
+    {   // a tick that began and was abandoned (a replay that ran out): the pose drawn at alpha 1 is the world's end, with the write in it
+        entt::registry registry;
+        const entt::entity body = drawnBody(registry);
+        registry.get<TransformComponent>(body).rotation.y = 0.75f;
+        InterpolationSystem::BeginTick(registry);                               // and no EndTick
+        InterpolationSystem::Apply(registry, 1.0f);
+        const auto& transform = registry.get<TransformComponent>(body);
+        CHECK_MSG(transform.rotation.y == 0.75f && transform.position == glm::vec3(10.0f, 20.0f, 30.0f), "the end of the slide is the world's pose with the write in it");
+    }
+}
+
 // A body that is parented between two ticks keeps the matrix the frame resolved for it, which is a world composed under its new parent; the world's pose is put back over its LOCAL transform,
 // and a local matrix written into the cache would be a body that jumps to the origin's side of its parent for the one tick that reads it.
 static void testAReparentedBodysMatrixIsNotMadeIntoItsLocalOne() {
@@ -3477,6 +3544,7 @@ static void runTests() {
     testAWriteToASwitchedBodyIsKeptByAFrameThatRunsNoTick();
     testAWriteIsToldFromThePictureByItsBitsNotItsValue();
     testAWriteBackToAnOlderDrawnPoseIsStillAWrite();
+    testAWriteToOneNumberOfTheTransformAdoptsThatNumberOnly();
     testAReparentedBodysMatrixIsNotMadeIntoItsLocalOne();
     testAScrubbedBackSwitchedBodyResumesFromWhereTheScrubberLeftIt();
     testTakingTheComponentBackKeepsAWriteMadeSinceTheFrameWasDrawn();
@@ -3535,4 +3603,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 528)
+TEST_MAIN("test_determinism", 539)
