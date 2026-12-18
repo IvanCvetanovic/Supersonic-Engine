@@ -96,8 +96,11 @@ public:
     // top edge of the image.
     //
     // False, with `out` empty, for a size that is not finite and positive on
-    // both axes: there is nothing to draw, and an empty mesh must never reach an
-    // upload (MeshRegistry::Upload answers one with the fallback cube).
+    // both axes, and for numbers that are each finite and overflow a float
+    // between them (a pivot of 3e38, a box of 1e30 about a pivot of 1e30), so
+    // that no vertex, tangent or bound holds an infinity: there is nothing to
+    // draw, and an empty mesh must never reach an upload
+    // (MeshRegistry::Upload answers one with the fallback cube).
     static bool Bake(const NineSliceComponent& slice, uint32_t textureWidth, uint32_t textureHeight,
                      MeshData& out, BakeReport* report = nullptr);
 

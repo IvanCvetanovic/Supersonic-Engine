@@ -944,6 +944,55 @@ static void testNumbersThatCannotBeHonouredNeverReachTheVertices() {
     CHECK_MSG(vec3Near(mesh.boundsMin, {-2.0f, -1.0f, 0.0f}), "and a pivot that is not a number is the middle, on that axis");
 }
 
+static void testNumbersThatAreFiniteButOverflowTheBoxNeverReachTheVertices() {
+    // The codec accepts any FINITE number, and pivot * size, or the distance of a cut line from a far-off origin, can still leave a float's range: a bake that put
+    // the infinity into a vertex would poison the bounds the cull and the shadow cache read. It is nothing to draw, as a size that is not a number is.
+    const auto everyNumberFinite = [](const MeshData& mesh) {
+        for (const auto& v : mesh.vertices) {
+            if (!std::isfinite(v.pos.x) || !std::isfinite(v.pos.y) || !std::isfinite(v.pos.z) || !std::isfinite(v.texCoord.x) || !std::isfinite(v.texCoord.y) ||
+                !std::isfinite(v.tangent.x) || !std::isfinite(v.tangent.y) || !std::isfinite(v.tangent.z) || !std::isfinite(v.tangent.w)) return false;
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(mesh.boundsMin[axis]) || !std::isfinite(mesh.boundsMax[axis])) return false;
+        }
+        return true;
+    };
+
+    struct Case {
+        const char* what;
+        NineSliceComponent slice;
+    };
+    NineSliceComponent hugeBoth = frame(1.0e30f, 1.0e30f, 0.0f);
+    hugeBoth.pivot = {1.0e30f, 1.0e30f};
+    NineSliceComponent hugePivot = frame(100.0f, 100.0f, 0.0f);
+    hugePivot.pivot = {3.0e38f, 0.5f};
+    NineSliceComponent hugeNegativePivot = frame(1.0e30f, 1.0e30f, 0.0f);
+    hugeNegativePivot.pivot = {-1.0e30f, 0.5f};
+    NineSliceComponent hugePivotWithBorders = frame(100.0f, 100.0f);
+    hugePivotWithBorders.pivot = {0.5f, 3.0e38f};
+    const Case cases[] = {
+        {"a box and a pivot of 1e30 on the plain path", hugeBoth},
+        {"a pivot of 3e38 on the plain path", hugePivot},
+        {"a pivot of -1e30 against a box of 1e30", hugeNegativePivot},
+        {"a pivot of 3e38 on the nine-patch path", hugePivotWithBorders},
+    };
+    for (const Case& c : cases) {
+        MeshData mesh;
+        NineSliceSystem::BakeReport report;
+        const bool baked = NineSliceSystem::Bake(c.slice, 32, 32, mesh, &report);
+        CHECK_MSG(!baked, std::string(c.what) + " is nothing to draw: the box is past what a float holds");
+        CHECK_MSG(mesh.vertices.empty() && mesh.indices.empty() && report.patches == 0 && !report.stretched,
+                  std::string(c.what) + " leaves the mesh and the report empty, so no upload sees it");
+        CHECK_MSG(everyNumberFinite(mesh), std::string(c.what) + ": whatever the mesh holds is finite");
+    }
+
+    // Not an over-reach: a box of 1e30 about its middle is far off but representable, and is drawn.
+    MeshData far;
+    NineSliceComponent huge = frame(1.0e30f, 1.0e30f, 0.0f);
+    CHECK_MSG(NineSliceSystem::Bake(huge, 32, 32, far) && everyNumberFinite(far) && far.vertices.size() == 4,
+              "a box of 1e30 about its middle is a representable box and still bakes, its every number finite");
+}
+
 static void testABakeIsTheSameBitsEveryTime() {
     NineSliceComponent slice = frame(3.3f, 7.7f);
     slice.pivot = {0.3f, 0.7f};
@@ -1358,6 +1407,7 @@ static void runTests() {
     testNoBorderOrNoTextureSizeIsAPlainQuadAndNotAComplaint();
     testABoxWithNothingToDrawBakesToNothing();
     testNumbersThatCannotBeHonouredNeverReachTheVertices();
+    testNumbersThatAreFiniteButOverflowTheBoxNeverReachTheVertices();
     testABakeIsTheSameBitsEveryTime();
     testTheContentHashSeesEverythingTheBakeReadsAndNothingElse();
     testTheMeshKeyIsTheEntitysIndexAndNotATilemapsKey();
@@ -1372,4 +1422,4 @@ static void runTests() {
     testSeveralSlicesAreSeveralMeshesAndASwitchedOffOneIsNotBaked();
 }
 
-TEST_MAIN("test_sprite", 226)
+TEST_MAIN("test_sprite", 239)
