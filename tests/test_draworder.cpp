@@ -20,6 +20,8 @@
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <string>
 #include <cmath>
@@ -837,6 +839,28 @@ void testYRankForIsTheOriginPlusTheOffsetOnlyWhenOn() {
     CHECK_MSG(RenderSystem::kNoYRank == kInf, "the 'no y-sort' rank is +infinity, the farthest");
 }
 
+void testTheRankIsReadFromTheWorldMatrixsTranslationColumnsY() {
+    // The gather needs a device-resident mesh, so what it passes to YRankFor is reached here through YRankOf. A world matrix with a different number in every
+    // translation slot, and a scale and a rotation that put other numbers where a wrong index would look: y is the SECOND of the translation column, and nothing else.
+    RenderableComponent sorted;
+    sorted.ySort = true;
+    sorted.ySortOffset = 0.25f;
+    glm::mat4 world = glm::rotate(glm::mat4(1.0f), 0.7f, glm::vec3(0.0f, 0.0f, 1.0f));
+    world = glm::scale(world, glm::vec3(3.0f, 5.0f, 7.0f));
+    world[3] = glm::vec4(11.0f, -2.0f, 13.0f, 1.0f);
+    CHECK_NEAR(RenderSystem::YRankOf(sorted, world), -1.75f);
+
+    RenderableComponent plain;
+    CHECK_MSG(RenderSystem::YRankOf(plain, world) == kInf, "a renderable that did not ask for a y-sort has no rank, whatever its matrix");
+    plain.ySortOffset = 4.0f;
+    CHECK_MSG(RenderSystem::YRankOf(plain, world) == kInf, "and an offset alone does not make one");
+
+    sorted.ySortOffset = 0.0f;
+    CHECK_NEAR(RenderSystem::YRankOf(sorted, glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f))), 2.0f);
+    glm::mat4 parentedAndMoved = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 10.0f, 0.0f)) * glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, -3.0f, 0.0f));
+    CHECK_NEAR(RenderSystem::YRankOf(sorted, parentedAndMoved), 7.0f);
+}
+
 void testOpaqueLayerThenKeyThenRank() {
     std::vector<RenderSystem::OpaqueDraw> draws{
         opaqueDraw(1, 1, 0, kInf), opaqueDraw(2, 0, 5, kInf), opaqueDraw(3, 0, 0, kInf),
@@ -989,6 +1013,7 @@ void runTests() {
     testEqualRanksKeepGatherOrder();
     testANaNYRankIsDrawnLastAndTheOrderStaysTotal();
     testYRankForIsTheOriginPlusTheOffsetOnlyWhenOn();
+    testTheRankIsReadFromTheWorldMatrixsTranslationColumnsY();
     testOpaqueLayerThenKeyThenRank();
     testOpaqueSortIsStableOnEverything();
     testTheOpaqueEarlyOutFiresOnlyWhenNothingHasAnOpinion();
@@ -998,4 +1023,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_draworder", 154)
+TEST_MAIN("test_draworder", 159)

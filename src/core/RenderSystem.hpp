@@ -171,6 +171,12 @@ public:
     // Static and pure, so that a test can reach it with no registry.
     static float YRankFor(bool ySort, float worldY, float offset);
 
+    // The same, from what the gather has in hand: the renderable's own switch and offset, and the origin's world y read from the WORLD matrix's
+    // translation column (glm is column major: `world[3].y`). A function of its own because the gather needs a device-resident mesh to run and
+    // no suite can build one, so "which element of the matrix" would otherwise be a reading and not a test; the mutation pass of S15 swapped it
+    // for the x and nothing noticed.
+    static float YRankOf(const RenderableComponent& renderable, const glm::mat4& world);
+
     // One opaque draw, gathered before any of them is recorded.
     //
     // The opaque pass used to record each draw the instant it found it, so its

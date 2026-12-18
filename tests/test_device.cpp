@@ -14,9 +14,12 @@
 #include "DeviceFixture.hpp"
 #include "GpuHarness.hpp"
 
+#include "core/Components.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
+#include "core/NineSliceSystem.hpp"
 #include "core/Profiler.hpp"
+#include "core/RenderSystem.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
@@ -199,6 +202,70 @@ static void testAPixelSizeIsTheSizeATextureWasUploadedAt(DeviceFixture& f) {
         CHECK_MSG(textures.Invalidate("device-test:pixelsize"), "the texture is invalidated under the key a loaded file has, as a re-import does");
         CHECK_MSG(!textures.PixelSize(id, width, height), "and its old id has no size: the image is gone, and a nine-slice must not bake against it");
         CHECK_MSG(width == 77 && height == 88, "leaving the outputs alone");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+static void testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(DeviceFixture& f) {
+    // RenderSystem::SyncResources resolves every renderable's mesh in a loop and then, after it, lets NineSliceSystem::Sync own a nine-slice's. The loop's tail
+    // refreshes the renderable's bounds from whatever mesh id it holds, so a re-resolve that gave a nine-slice the cube (or a MeshComponent's primitive) would
+    // leave the cube's box on it for a frame whose bake is unchanged, and Sync - which writes the bounds only when it bakes - would not put it back. Run for real
+    // because MeshRegistry needs a device: the suite that held the tilemap's half of this recorded that it could not.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        const std::vector<uint8_t> pixels(16 * 16 * 4, 255);
+        const uint32_t pictureA = textures.UploadRGBA("srgb:device-test:nine-a", pixels.data(), 16, 16, false);
+        const uint32_t pictureB = textures.UploadRGBA("srgb:device-test:nine-b", pixels.data(), 16, 16, false);
+        CHECK_MSG(pictureA != pictureB, "two pictures of one size, so that swapping them changes what the renderable resolves and not what the slice bakes");
+
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        auto& renderable = registry.emplace<RenderableComponent>(entity);
+        auto& material = registry.emplace<MaterialComponent>(entity);
+        material.albedoTexturePath = "device-test:nine-a";
+        auto& slice = registry.emplace<NineSliceComponent>(entity);
+        slice.size = glm::vec2(4.0f, 2.0f);
+        slice.border = NineSliceComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+        slice.pixelsPerUnit = 16.0f;
+
+        const auto boxIsTheSlices = [&](const char* when) {
+            CHECK_MSG(renderable.localBoundsMin == glm::vec3(-2.0f, -1.0f, 0.0f) && renderable.localBoundsMax == glm::vec3(2.0f, 1.0f, 0.0f),
+                      std::string("the renderable's box is the slice's, 4 by 2 about its middle, ") + when);
+        };
+
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const uint32_t sliceMesh = renderable.meshID;
+        CHECK_MSG(sliceMesh != MeshRegistry::kInvalidMesh && sliceMesh != meshes.GetCubeMesh(), "a nine-slice is given a mesh of its own, not the cube");
+        CHECK_MSG(sliceMesh == meshes.Find(NineSliceSystem::MeshKey(entity)), "under the key the system names");
+        CHECK_MSG(renderable.albedoTextureID == pictureA, "and the picture the material names, resolved by the loop");
+        boxIsTheSlices("on its first frame");
+        const GpuMesh* gpu = meshes.Get(sliceMesh);
+        CHECK_MSG(gpu != nullptr && gpu->indexCount == 9 * 6, "nine patches of six indices");
+
+        // The picture is swapped for another of the same size: the entity re-resolves (its signature moved), the bake does not (its hash did not).
+        material.albedoTexturePath = "device-test:nine-b";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.albedoTextureID == pictureB, "the loop did re-resolve the picture");
+        CHECK_MSG(renderable.meshID == sliceMesh, "and the slice kept its mesh");
+        boxIsTheSlices("on the frame its picture changed");
+
+        // A MeshComponent beside it is ignored, as a tilemap's is: the loop's primitive branch would hand it a cube.
+        auto& mesh = registry.emplace<MeshComponent>(entity);
+        mesh.primitiveType = "Cube";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == sliceMesh, "a MeshComponent on the same entity does not take the mesh");
+        boxIsTheSlices("with a MeshComponent beside it");
+
+        // A box that bakes to nothing draws nothing: the invalid id, not the cube the loop's fallback would give it.
+        slice.size = glm::vec2(0.0f, 0.0f);
+        material.albedoTexturePath = "device-test:nine-a";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == MeshRegistry::kInvalidMesh, "a slice with nothing to draw is the invalid mesh, which draws nothing");
     }
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
@@ -657,6 +724,7 @@ int main() {
     testAMipChainEndsInTheAverageOfWhatItWasBuiltFrom(*fixture);
     testAReplacedTextureLeavesTheTableTheSizeItWas(*fixture);
     testAPixelSizeIsTheSizeATextureWasUploadedAt(*fixture);
+    testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
@@ -674,5 +742,5 @@ int main() {
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
 
-    return ::test::summary("test_device", 99);
+    return ::test::summary("test_device", 111);
 }

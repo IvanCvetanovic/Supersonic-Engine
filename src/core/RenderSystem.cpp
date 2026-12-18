@@ -161,6 +161,10 @@ float RenderSystem::YRankFor(bool ySort, float worldY, float offset) {
     return ySort ? worldY + offset : kNoYRank;
 }
 
+float RenderSystem::YRankOf(const RenderableComponent& renderable, const glm::mat4& world) {
+    return YRankFor(renderable.ySort, world[3].y, renderable.ySortOffset);
+}
+
 void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
     std::sort(draws.begin(), draws.end(),
               [](const TransparentDraw& lhs, const TransparentDraw& rhs) {
@@ -1392,7 +1396,7 @@ void RenderSystem::Render(
                 renderable.glossTextureID,
                 clampToEdge,
                 renderable.sortLayer,
-                YRankFor(renderable.ySort, world.matrix[3].y, renderable.ySortOffset)});
+                YRankOf(renderable, world.matrix)});
             continue;
         }
 
@@ -1413,7 +1417,7 @@ void RenderSystem::Render(
             renderable.glossTextureID,
             clampToEdge,
             renderable.sortLayer,
-            YRankFor(renderable.ySort, world.matrix[3].y, renderable.ySortOffset)});
+            YRankOf(renderable, world.matrix)});
     }
 
     // Only when somebody has an opinion. With every key equal this returns
