@@ -40,7 +40,7 @@ Outcome at the foot, on a branch (`local-verification-s15`), and do not edit the
 - **Texture import settings can be written**: the four `.meta` keys, atomically, keeping `Guid` and `Hash`, through a new Texture Import panel (Window menu, or a click on a texture in the Content Browser) with a Pixel art preset.
 - **A world nine-slice**: `NineSliceComponent` (size in world units, four borders in texture pixels, pixels per unit, pivot) baked into one mesh of up to nine quads; the picture is the material's albedo; the scale gizmo writes its size.
 - **A sprite sheet is one batch; separate pictures are not** (the step-5 numbers; nothing is built on them: no atlas).
-- **Script ABI: none.** No block, no pointer, no minor; `SUPERSONIC_SCRIPT_API_MINOR` stays 11 here. **No GLSL, UBO, push-constant or `.spv` change** (`git status -- assets/shaders` is empty).
+- **Script ABI: none.** No block, no pointer, no minor; `SUPERSONIC_SCRIPT_API_MINOR` stayed 11 in this lane's tree (the merged tree's 14 is S18's, X6's and S16's blocks). **No GLSL, UBO, push-constant or `.spv` change** (`git status -- assets/shaders` is empty).
 
 **Values that moved on purpose: none.** `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, `TimeStutter`
 `6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`, `RandomWalk` `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823`, `SignalDemo`
