@@ -822,4 +822,4 @@ static void runTests() {
     testTheBurstCountFieldIsWhatTheBurstButtonAsksFor();
 }
 
-TEST_MAIN("test_emitterui", 195)
+TEST_MAIN("test_emitterui", 220)
