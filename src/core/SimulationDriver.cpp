@@ -2,6 +2,7 @@
 
 #include "core/Application.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Input.hpp"
@@ -305,6 +306,12 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // ledger, so a game that never plays through it pays one lookup. A HELD tick passes no world time - the layers
             // tick under a hold and the scripts do not - and so does not advance it, as it does not advance the world's seconds.
             if (tickPlan.runScripts) AudioLedger::Tick(m_p.registry, gameTick);
+            // THE 2D CAMERA RIG (S16, core/CameraFollow.hpp): each camera with a CameraFollowComponent takes this tick's step toward its target, after every
+            // script and every spawn or destroy they asked for (so a target a script just moved or destroyed is read as it now is) and before the events end and
+            // the interpolation captures (so the drawn camera is smooth at any frame rate). The same gate as the ledger: a held tick passes no world time. It
+            // does nothing for a registry with no rig, and reads the recording's own ViewportInfo, never CameraComponent::aspect. Not a step of its own: a
+            // statement of this one's block, which ARCHITECTURE.md 8f says in the `commands` row.
+            if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
         }
 
         // The tick's events end HERE, after the last thing that can emit: the commands just
