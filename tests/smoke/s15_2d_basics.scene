@@ -1,0 +1,680 @@
+{
+  "Version": 3,
+  "Scene": "s15_2d_basics",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ],
+    "Background": "Color",
+    "BackgroundColor": [
+      0.1,
+      0.12,
+      0.18
+    ]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          10
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          0,
+          0,
+          10
+        ],
+        "Yaw": -90,
+        "Pitch": 0,
+        "IsPrimary": true,
+        "FlyControls": false,
+        "Orthographic": true,
+        "OrthoHeight": 12
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Layer0 Near Orange",
+      "Transform": {
+        "Position": [
+          -8.0,
+          3.0,
+          1.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          3.5,
+          3.5,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Quad",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.55,
+          0.2,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Layer1 Far Blue",
+      "Transform": {
+        "Position": [
+          -6.6,
+          4.1,
+          -1.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          3.5,
+          3.5,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Quad",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.25,
+          0.5,
+          1.0,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false,
+        "SortLayer": 1
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Ysort Higher Pink",
+      "Transform": {
+        "Position": [
+          0.4,
+          0.8,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          3.5,
+          3.5,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Quad",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.45,
+          0.8,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false,
+        "YSort": true
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Ysort Lower Green",
+      "Transform": {
+        "Position": [
+          -0.4,
+          -0.6,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          3.5,
+          3.5,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Quad",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.4,
+          1.0,
+          0.4,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false,
+        "YSort": true
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Plain Higher Pink",
+      "Transform": {
+        "Position": [
+          -6.4,
+          -2.6,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          3.5,
+          3.5,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Quad",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.45,
+          0.8,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Plain Lower Green",
+      "Transform": {
+        "Position": [
+          -7.2,
+          -4.0,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          3.5,
+          3.5,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Quad",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.4,
+          1.0,
+          0.4,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Nine 6 x 3",
+      "Transform": {
+        "Position": [
+          6.5,
+          3.8,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Material": {
+        "Albedo": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false
+      },
+      "NineSlice": {
+        "Size": [
+          6.0,
+          3.0
+        ],
+        "Border": [
+          128.0,
+          128.0,
+          128.0,
+          128.0
+        ],
+        "PixelsPerUnit": 128.0,
+        "Pivot": [
+          0.5,
+          0.5
+        ]
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Nine 4.37 x 2.61 (fractional)",
+      "Transform": {
+        "Position": [
+          6.0,
+          -0.4,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Material": {
+        "Albedo": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false
+      },
+      "NineSlice": {
+        "Size": [
+          4.37,
+          2.61
+        ],
+        "Border": [
+          128.0,
+          128.0,
+          128.0,
+          128.0
+        ],
+        "PixelsPerUnit": 128.0,
+        "Pivot": [
+          0.5,
+          0.5
+        ]
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Nine 1.5 x 1.5 (stretched fallback)",
+      "Transform": {
+        "Position": [
+          9.2,
+          -3.8,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Material": {
+        "Albedo": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false
+      },
+      "NineSlice": {
+        "Size": [
+          1.5,
+          1.5
+        ],
+        "Border": [
+          128.0,
+          128.0,
+          128.0,
+          128.0
+        ],
+        "PixelsPerUnit": 128.0,
+        "Pivot": [
+          0.5,
+          0.5
+        ]
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Nine 3 x 1.2 high layer",
+      "Transform": {
+        "Position": [
+          5.0,
+          -4.4,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          1.0,
+          0.6,
+          1.0
+        ],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": false,
+        "SortLayer": 2
+      },
+      "NineSlice": {
+        "Size": [
+          3.0,
+          1.2
+        ],
+        "Border": [
+          64.0,
+          64.0,
+          64.0,
+          64.0
+        ],
+        "PixelsPerUnit": 128.0,
+        "Pivot": [
+          0.5,
+          0.5
+        ]
+      },
+      "HasRenderable": true
+    }
+  ]
+}
