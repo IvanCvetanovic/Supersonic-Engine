@@ -16,6 +16,7 @@
 #include "core/FiniteNumbers.hpp"
 #include "core/Log.hpp"
 #include "core/Components.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -4547,6 +4548,59 @@ static void testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan() {
     }
 }
 
+// A burst's Count and Cycles are counts, and a scene can write any number: a negative one was read through the bit-pattern conversion the layer masks use, so
+// `"Count": -5` was four billion and filled the pool, where the script block refuses a count of zero or less. A count never wraps either way: below zero it is
+// none, past what a uint32 holds it is the most (the pool is what limits it), and a fraction is cut as it always was.
+static void testABurstsCountAndCyclesNeverWrapAroundTheWrongWay() {
+    struct Row {
+        const char* count;
+        const char* cycles;
+        uint32_t wantCount;
+        uint32_t wantCycles;
+    };
+    const Row rows[] = {
+        {"-5", "1", 0u, 1u},                       // refused, as the script block's burst of 0 or less is
+        {"-1", "-1", 0u, 0u},                      // a negative number of cycles is none (a run reads zero cycles as one)
+        {"1e10", "1e10", 4294967295u, 4294967295u},// past a uint32: the most, not 1410065408
+        {"4294967296", "4294967296", 4294967295u, 4294967295u},   // exactly 2^32 was 0
+        {"4294967295", "4294967295", 4294967295u, 4294967295u},
+        {"7.9", "2.9", 7u, 2u},                    // a fraction is cut toward zero as before
+        {"0", "0", 0u, 0u},
+        {"12", "3", 12u, 3u},
+    };
+    for (const Row& row : rows) {
+        const std::string text = std::string(R"({"Version": 2, "Entities": [{"Tag": "B", "ParticleEmitter": {"Bursts": [{"Time": 1, "Count": )") + row.count +
+                                 ", \"Cycles\": " + row.cycles + "}]}}]}";
+        entt::registry registry;
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+        CHECK_MSG(result.ok, result.message);
+        int seen = 0;
+        for (const auto e : registry.view<ParticleEmitterComponent>()) {
+            ++seen;
+            const auto& emitter = registry.get<ParticleEmitterComponent>(e);
+            CHECK_MSG(emitter.bursts.size() == 1u, std::string("the burst of Count ") + row.count + " is kept");
+            if (emitter.bursts.size() != 1u) continue;
+            CHECK_MSG(emitter.bursts[0].count == row.wantCount,
+                      std::string("Count ") + row.count + " reads as " + std::to_string(row.wantCount) + ", got " + std::to_string(emitter.bursts[0].count));
+            CHECK_MSG(emitter.bursts[0].cycles == row.wantCycles,
+                      std::string("Cycles ") + row.cycles + " reads as " + std::to_string(row.wantCycles) + ", got " + std::to_string(emitter.bursts[0].cycles));
+        }
+        CHECK_EQ(seen, 1);
+    }
+
+    // The same through a frame: a negative count asks for nothing, and does not fill a pool of 500 slots.
+    entt::registry registry;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(
+        registry, R"({"Version": 2, "Entities": [{"Tag": "B", "Transform": {"Position": [0, 0, 0]}, "ParticleEmitter": {"MaxParticles": 500, "EmitRate": 0, "Bursts": [{"Time": 0, "Count": -5}]}}]})");
+    CHECK_MSG(result.ok, result.message);
+    ParticleSystem::Update(registry, 1.0f / 60.0f);
+    size_t live = 0;
+    for (const auto e : registry.view<ParticleEmitterComponent>()) {
+        for (const Particle& particle : registry.get<ParticleEmitterComponent>(e).particles) live += particle.active ? 1u : 0u;
+    }
+    CHECK_MSG(live == 0u, "a burst of Count -5 throws no particle (it threw " + std::to_string(live) + ")");
+}
+
 static void testEveryShapeAndEveryDirectionIsTheWordTheFileCarries() {
     // The statement sweep over the codec found the words of Box, Circle, Rectangle and Edge deleted without a suite noticing: the full case uses one
     // shape and one direction. Every pair is written, read back, and its word is the file's (an older build reads these words).
@@ -4703,9 +4757,10 @@ static void runTests() {
     testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers();
     testAnEmittersFullSetOfKeysRoundTripsThroughAScene();
     testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan();
+    testABurstsCountAndCyclesNeverWrapAroundTheWrongWay();
     testEveryShapeAndEveryDirectionIsTheWordTheFileCarries();
     testTheFieldsAnEmitterHadBeforeX6RoundTripToo();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1245)
+TEST_MAIN("test_serialize", 1287)
