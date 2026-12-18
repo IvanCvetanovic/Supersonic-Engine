@@ -1088,6 +1088,20 @@ static void testNamingTheSameTargetAgainKeepsItsVelocity() {
     CHECK_MSG(rig.follow().lookAheadValue.x > 0.5f, "a target that moves six units a second is looked ahead of although it is named every tick: " + std::to_string(rig.follow().lookAheadValue.x));
 }
 
+// An entity that already holds an id is named by it, whether or not an allocator stands behind the registry (the statement sweep of the review pass: the lookup of the held id
+// was the one statement of SetTarget nothing needed, because every other case's target got its id from the allocator, which hands a held id back).
+static void testATargetThatAlreadyHoldsAnIdIsNamedByIt() {
+    entt::registry registry;
+    const entt::entity camera = registry.create();
+    registry.emplace<CameraComponent>(camera);
+    registry.emplace<CameraFollowComponent>(camera);
+    const entt::entity target = registry.create();
+    registry.emplace<IdComponent>(target).value = 42;
+    CHECK_MSG(!EntityIds::InUse(registry), "the premise: no allocator behind this registry");
+    CHECK(CameraFollowSystem::SetTarget(registry, camera, target));
+    CHECK_MSG(registry.get<CameraFollowComponent>(camera).target.id == 42, "the rig keeps the id the entity holds: " + std::to_string(registry.get<CameraFollowComponent>(camera).target.id));
+}
+
 static void testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly() {
     // Three units a second for 0.2 s is 0.6, well inside the cap of 2; a target whose last place was never kept would be seen to travel the whole way from the origin.
     Rig rig(glm::vec3(5.0f, 3.0f, 0.0f), Model::Instant);
@@ -2015,6 +2029,7 @@ static void runTests() {
     testAReacquiredTargetIsDrawnOnItsGoalAtEveryAlpha();
     testSwitchingTargetsDoesNotMeasureAVelocityAcrossThem();
     testNamingTheSameTargetAgainKeepsItsVelocity();
+    testATargetThatAlreadyHoldsAnIdIsNamedByIt();
     testATargetIsSeenToMoveFromWhereItWasOnThePreviousTickOnly();
     testTheZoomStartsFromRestAndKeepsItsLimitsWhateverTheSpringDoes();
     testBoundsThatAreOffClampNothingAndAWallStopsTheVelocityOnEachAxis();
@@ -2044,4 +2059,4 @@ static void runTests() {
     testNestedLayersAddAndComeBackInTheRightOrder();
 }
 
-TEST_MAIN("test_camera2d", 648)
+TEST_MAIN("test_camera2d", 651)
