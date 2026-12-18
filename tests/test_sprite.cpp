@@ -970,11 +970,17 @@ static void testNumbersThatAreFiniteButOverflowTheBoxNeverReachTheVertices() {
     hugeNegativePivot.pivot = {-1.0e30f, 0.5f};
     NineSliceComponent hugePivotWithBorders = frame(100.0f, 100.0f);
     hugePivotWithBorders.pivot = {0.5f, 3.0e38f};
+    // Every position here is finite (a box of 3e38 about its middle reaches 1.5e38) and the TANGENT is not: the edge a tangent is built from is the box's whole width,
+    // and squaring it to normalise overflows, so only a check of the tangents refuses these.
+    const NineSliceComponent hugeBox = frame(3.0e38f, 3.0e38f, 0.0f);
+    const NineSliceComponent hugeBoxWithBorders = frame(3.0e38f, 3.0e38f);
     const Case cases[] = {
         {"a box and a pivot of 1e30 on the plain path", hugeBoth},
         {"a pivot of 3e38 on the plain path", hugePivot},
         {"a pivot of -1e30 against a box of 1e30", hugeNegativePivot},
         {"a pivot of 3e38 on the nine-patch path", hugePivotWithBorders},
+        {"a box of 3e38, whose positions are finite and whose tangent is not, on the plain path", hugeBox},
+        {"a box of 3e38 with borders, the same, on the nine-patch path", hugeBoxWithBorders},
     };
     for (const Case& c : cases) {
         MeshData mesh;
@@ -1494,4 +1500,4 @@ static void runTests() {
     testALostSliceHandsTheRenderableBackToTheResourceLoopWithoutADevice();
 }
 
-TEST_MAIN("test_sprite", 253)
+TEST_MAIN("test_sprite", 259)

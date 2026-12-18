@@ -1313,6 +1313,13 @@ static void testTheImportPanelKeepsUnappliedEditsWhenAnotherTextureIsClicked() {
     CHECK(AssetDatabase::SetTextureSettings(a, AssetDatabase::PixelArtPreset()));
     CHECK(panel.Open(a, error));
     CHECK_MSG(!panel.Dirty() && panel.Saved() == AssetDatabase::PixelArtPreset(), "edits that the file has since caught up with are not waiting to be applied");
+
+    // A texture that was CLEAN when it was left is not kept at all: its file changing while it was away is the file's news, not edits of the person's.
+    CHECK(panel.Open(b, error));
+    CHECK(AssetDatabase::SetTextureSettings(a, AssetDatabase::TextureSettings{}));
+    CHECK(panel.Open(a, error));
+    CHECK_MSG(!panel.Dirty() && panel.Saved() == AssetDatabase::TextureSettings{} && panel.Edited() == panel.Saved(),
+              "a texture left clean opens as its file says now, and not as it said when it was left");
 }
 
 namespace {
@@ -1443,4 +1450,4 @@ void runTests() {
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 332)
+TEST_MAIN("test_assetdatabase", 336)
