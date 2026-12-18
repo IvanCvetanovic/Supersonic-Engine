@@ -4547,6 +4547,75 @@ static void testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan() {
     }
 }
 
+static void testEveryShapeAndEveryDirectionIsTheWordTheFileCarries() {
+    // The statement sweep over the codec found the words of Box, Circle, Rectangle and Edge deleted without a suite noticing: the full case uses one
+    // shape and one direction. Every pair is written, read back, and its word is the file's (an older build reads these words).
+    const char* shapeWords[] = {"point", "sphere", "hemisphere", "cone", "box", "circle", "rectangle", "edge"};
+    const char* directionWords[] = {"legacy", "outward", "axis", "spread"};
+    int pairs = 0;
+    int wrongWord = 0;
+    int wrongRoundTrip = 0;
+    for (int shape = 0; shape <= static_cast<int>(EmitterShape::Edge); ++shape) {
+        for (int direction = 0; direction <= static_cast<int>(EmitterDirection::Spread); ++direction) {
+            entt::registry registry;
+            const auto entity = registry.create();
+            registry.emplace<TagComponent>(entity).tag = "Emitter";
+            auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+            emitter.shape = static_cast<EmitterShape>(shape);
+            emitter.direction = static_cast<EmitterDirection>(direction);
+            const std::string block = emitterBlockOf(registry, entity);
+            const std::string shapeKey = std::string("\"Shape\": \"") + shapeWords[shape] + "\"";
+            const std::string directionKey = std::string("\"Direction\": \"") + directionWords[direction] + "\"";
+            // The default of each is not written; every other value is, as its word.
+            const bool shapeOk = shape == 0 ? block.find("\"Shape\"") == std::string::npos : block.find(shapeKey) != std::string::npos;
+            const bool directionOk = direction == 0 ? block.find("\"Direction\"") == std::string::npos : block.find(directionKey) != std::string::npos;
+            if (!shapeOk || !directionOk) ++wrongWord;
+            entt::registry loaded;
+            const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeToString(registry));
+            bool same = result.ok;
+            int seen = 0;
+            for (const auto e : loaded.view<ParticleEmitterComponent>()) {
+                ++seen;
+                const auto& back = loaded.get<ParticleEmitterComponent>(e);
+                same = same && back.shape == emitter.shape && back.direction == emitter.direction;
+            }
+            if (!same || seen != 1) ++wrongRoundTrip;
+            ++pairs;
+        }
+    }
+    CHECK_MSG(pairs == 8 * 4, "every shape against every direction was written");
+    CHECK_MSG(wrongWord == 0, "and none was written as another word (or the default was written at all)");
+    CHECK_MSG(wrongRoundTrip == 0, "and every pair came back the same");
+}
+
+static void testTheFieldsAnEmitterHadBeforeX6RoundTripToo() {
+    // Found by the same sweep: nothing loaded an emitter's end colour or its velocity range back (the writer's bytes were held, the reader's values were not).
+    entt::registry source;
+    const auto entity = source.create();
+    source.emplace<TagComponent>(entity).tag = "Old fields";
+    auto& emitter = source.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 321;
+    emitter.emitRate = 33.5f;
+    emitter.particleLifetime = 1.25f;
+    emitter.startColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+    emitter.endColor = glm::vec4(0.0f, 0.125f, 0.5f, 0.25f);
+    emitter.velocityRange = glm::vec3(1.5f, 2.5f, 3.5f);
+    emitter.particleSize = 0.2f;
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeToString(source));
+    CHECK_MSG(result.ok, result.message);
+    int seen = 0;
+    for (const auto e : loaded.view<ParticleEmitterComponent>()) {
+        ++seen;
+        const auto& back = loaded.get<ParticleEmitterComponent>(e);
+        CHECK_MSG(back.maxParticles == 321u && back.emitRate == 33.5f && back.particleLifetime == 1.25f && back.particleSize == 0.2f, "the pool, the rate, the lifetime and the size come back");
+        CHECK_MSG(back.startColor == emitter.startColor, "the start colour comes back");
+        CHECK_MSG(back.endColor == emitter.endColor, "the end colour comes back");
+        CHECK_MSG(back.velocityRange == emitter.velocityRange, "the velocity range comes back");
+    }
+    CHECK_EQ(seen, 1);
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -4634,7 +4703,9 @@ static void runTests() {
     testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers();
     testAnEmittersFullSetOfKeysRoundTripsThroughAScene();
     testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan();
+    testEveryShapeAndEveryDirectionIsTheWordTheFileCarries();
+    testTheFieldsAnEmitterHadBeforeX6RoundTripToo();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1236)
+TEST_MAIN("test_serialize", 1245)
