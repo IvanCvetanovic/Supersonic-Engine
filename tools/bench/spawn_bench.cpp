@@ -18,6 +18,10 @@
 //   3. Destroying 50 roots in a 5,000-entity world, with no hierarchy (the fast path both live games take) and with one (1,250
 //      four-entity trees), by the new primitive and by the walk it replaced (OnParentsDestroyed then destroy), to hold the
 //      subtree work to account.
+//   4. (S27) An EFFECT: Effects::Play of a prefab of a root with an emitter and a lifetime script and a child with another emitter,
+//      with the three parameters applied (a tint, a count scale, a lifetime), then its destroy. The card S27 builds no pool
+//      unless a one-shot effect costs more than it can pay at 100 effects a second; this is the number it is read against.
+//      The particles' own storage is made by the first ParticleSystem::Update of an emitter and is not here.
 //
 // Release only: a Debug timing measures the checks, not the engine.
 
@@ -27,8 +31,10 @@
 #include "core/Activation.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/Effects.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -217,5 +223,64 @@ int main() {
     print("a hierarchy, DestroySubtrees (200 entities each go)", treeNew, kRepetitions);
 
     std::remove(path.c_str());
+
+    // ---- 4. an effect (S27) ----
+    const std::string effectPath = "spawn_bench_effect.prefab";
+    {
+        entt::registry maker;
+        const entt::entity root = maker.create();
+        maker.emplace<TagComponent>(root, "Spark");
+        maker.emplace<TransformComponent>(root);
+        auto& burst = maker.emplace<ParticleEmitterComponent>(root);
+        burst.maxParticles = 64;
+        burst.emitRate = 20.0f;
+        burst.particleLifetime = 1.0f;
+        burst.bursts = {EmitterBurst{0.0f, 24, 1, 0.1f}};
+        auto& script = maker.emplace<ScriptComponent>(root);
+        script.scriptName = Effects::kTimedDestroyScript;
+        script.isEnabled = true;
+        script.parameters.emplace_back(Effects::kLifetimeParameter, 1.0f);
+        const entt::entity child = maker.create();
+        maker.emplace<TagComponent>(child, "Smoke");
+        maker.emplace<TransformComponent>(child);
+        maker.emplace<HierarchyComponent>(child, root);
+        auto& smoke = maker.emplace<ParticleEmitterComponent>(child);
+        smoke.maxParticles = 32;
+        smoke.emitRate = 5.0f;
+        smoke.particleLifetime = 2.0f;
+        const SerializationResult saved = PrefabSerializer::SavePrefab(maker, root, effectPath);
+        if (!saved.ok) {
+            std::fprintf(stderr, "spawn_bench: %s\n", saved.message.c_str());
+            return 1;
+        }
+    }
+    Effects::Parameters parameters;
+    parameters.flags = Effects::kApplyColour | Effects::kApplyCountScale | Effects::kApplyLifetime;
+    parameters.colour = glm::vec4(1.0f, 0.5f, 0.25f, 0.8f);
+    parameters.countScale = 0.5f;
+    parameters.lifetime = 0.5f;
+    Measurement effect;
+    {
+        entt::registry registry;
+        {
+            const entt::entity warm = Effects::Play(registry, effectPath, glm::vec3(0.0f), &parameters, EntityIds::kNone, nullptr);
+            TransformSystem::DestroySubtree(registry, warm);
+        }
+        const uint64_t allocationsBefore = Allocations::Count();
+        const auto start = Clock::now();
+        for (int i = 0; i < kIterations; ++i) {
+            const entt::entity root = Effects::Play(registry, effectPath, glm::vec3(static_cast<float>(i), 0.0f, 0.0f), &parameters, EntityIds::kNone, nullptr);
+            TransformSystem::DestroySubtree(registry, root);
+        }
+        effect.ms = millisecondsSince(start);
+        effect.allocations = Allocations::Count() - allocationsBefore;
+    }
+    std::printf("an effect (S27): Effects::Play of a two-entity prefab with two emitters and a lifetime script, with a tint, a count scale and a lifetime, %d times each\n", kIterations);
+    print("Effects::Play + destroy", effect, kIterations);
+    const double microseconds = effect.ms * 1000.0 / kIterations;
+    constexpr double kGateEffectsPerSecond = 100.0;
+    std::printf("  at the card's gate of %.0f one-shot effects a second: %.3f ms a second, %.3f ms of a 60 Hz frame (a pool's best case made the first measurement %.2fx faster)\n",
+                kGateEffectsPerSecond, kGateEffectsPerSecond * microseconds / 1000.0, kGateEffectsPerSecond * microseconds / 1000.0 / 60.0, ratio);
+    std::remove(effectPath.c_str());
     return 0;
 }
