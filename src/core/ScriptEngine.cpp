@@ -4,6 +4,7 @@
 #include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptEmitterBlock.hpp"
+#include "core/Effects.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/SimCounts.hpp"
@@ -1676,6 +1677,27 @@ extern "C" void builtinPulse(SupersonicScriptContext* ctx) {
     ctx->scale[2] = s;
 }
 
+// TimedDestroyScript (S27): ends its own entity after `Lifetime` seconds, counted in TICKS of the fixed step.
+//
+// The count is the script's own STATE, one more each time it RUNS, and the end is the Nth run. It is not `elapsed`: a float of
+// the world's seconds that loses a whole tick late in a long run, and an effect that ended a tick late is a different state hash.
+// A script runs only when the simulation does (not in a held tick, not on a switched-off entity), so those ticks are not part of
+// the effect's life either. The state is hashed (ScriptComponent::state is), so a recording and a checkpoint agree on it, and the
+// destroy is the queued one every script has: applied at the end of the same tick, children with it, ENTITY_DESTROYED emitted.
+// `TimedDestroyAt` (state, >= 0) ends it earlier than its lifetime says, and never later: the way an effect is told to finish.
+extern "C" void builtinTimedDestroy(SupersonicScriptContext* ctx) {
+    if (!ctx->data || !ctx->world || !ctx->world->destroyEntity) return;
+    const SupersonicScriptData& data = *ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    const float lifetime = data.param(data.opaque, self, Effects::kLifetimeParameter, Effects::kDefaultLifetimeSeconds);
+    float end = static_cast<float>(Effects::LifetimeTicks(lifetime, ctx->deltaTime));
+    const float endAt = data.getState(data.opaque, self, Effects::kEndAtState, -1.0f);
+    if (endAt >= 0.0f && endAt < end) end = endAt;   // a NaN is neither
+    const float ran = data.getState(data.opaque, self, Effects::kTicksRunState, 0.0f) + 1.0f;
+    data.setState(data.opaque, self, Effects::kTicksRunState, ran);
+    if (ran >= end) ctx->world->destroyEntity(ctx->world->opaque, self);
+}
+
 } // namespace
 
 void ScriptEngine::RegisterBuiltInScripts() {
@@ -1684,6 +1706,7 @@ void ScriptEngine::RegisterBuiltInScripts() {
     registry.Register("OscillatorScript", &builtinOscillator, ScriptRegistry::Origin::BuiltIn);
     registry.Register("SpinnerScript", &builtinSpinner, ScriptRegistry::Origin::BuiltIn);
     registry.Register("PulseScript", &builtinPulse, ScriptRegistry::Origin::BuiltIn);
+    registry.Register(Effects::kTimedDestroyScript, &builtinTimedDestroy, ScriptRegistry::Origin::BuiltIn);
 }
 
 ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBinding* random, CharacterBinding* character) {

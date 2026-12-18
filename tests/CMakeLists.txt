@@ -57,6 +57,8 @@ add_engine_test(test_sprite)
 # WORKING_DIRECTORY: it reads src/core/Easing.cpp to prove the curves call nothing from the C runtime but sqrt and fmod.
 add_engine_test(test_tween)
 set_tests_properties(test_tween PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Feedback and juice (S27): the effect lifetime, the presentation random stream, the sound cue, the effect API and the glue from animation events.
+add_engine_test(test_feedback)
 add_engine_test(test_tilemap)
 # Tile collision, one-way platforms and moving platforms (S35): the shape table and the seam rule, a body on, across and against a grid of cells held to the
 # same colliders made of boxes, hulls and slopes, the queries and the shape cast over the cells, one-way contacts, and a platform that carries what stands on it.
