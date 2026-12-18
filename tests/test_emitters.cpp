@@ -6,6 +6,7 @@
 // Everything here is presentation - the frame's delta, outside the hash - so nothing in it may reach StateHash or the replay file.
 
 #include "TestHarness.hpp"
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/RandomService.hpp"
@@ -1459,6 +1460,110 @@ static void testThePreviewIsAnUpdateThatDoesNotStartAnIdleEmitter() {
     CHECK_MSG(rig.emitter().spawnCount == 40u, "and a delta that is not positive does nothing");
 }
 
+// ---- the review pass of step 1 to 5 ---------------------------------------------------------------------------------------------------
+
+// A prewarm plays `particleLifetime` seconds in at most 600 steps, and every step walks the whole pool: with the pool a scene may ask for (a million slots)
+// and a lifetime that is no longer held to 0.1..10 by the inspector, that was six hundred full walks (about three seconds of a frozen editor on Play) and, for
+// a lifetime of 1e30, steps of 1.6e27 seconds that threw every particle to infinity. The span is capped at ten minutes and the steps at a work budget, and for
+// every pool and lifetime an effect really uses the plan is the one it always was.
+static void testAPrewarmIsBoundedInSpanAndInWork() {
+    // What an ordinary effect gets is what it always got, to the bit.
+    const ParticleSystem::PrewarmPlan ordinary = ParticleSystem::PlanPrewarm(2.0f, 4096u);
+    CHECK_MSG(ordinary.steps == 120 && bitsOf(ordinary.stepTime) == bitsOf(2.0f / 120.0f), "two seconds in a pool of 4096 is 120 steps of a sixtieth");
+    const ParticleSystem::PrewarmPlan longer = ParticleSystem::PlanPrewarm(100.0f, 8192u);
+    CHECK_MSG(longer.steps == 600 && bitsOf(longer.stepTime) == bitsOf(100.0f / 600.0f), "a hundred seconds is 600 steps, the cap the card names");
+    const ParticleSystem::PrewarmPlan edge = ParticleSystem::PlanPrewarm(600.0f, 256u);
+    CHECK_MSG(edge.steps == 600 && bitsOf(edge.stepTime) == bitsOf(1.0f), "ten minutes is the longest lifetime that is played whole");
+    const ParticleSystem::PrewarmPlan biggest = ParticleSystem::PlanPrewarm(1.0f, static_cast<size_t>(ParticleSystem::kMaxPrewarmWork / 60u));
+    CHECK_MSG(biggest.steps == 60 && bitsOf(biggest.stepTime) == bitsOf(1.0f / 60.0f), "and a pool whose 60 steps are exactly the budget loses none of them");
+
+    // A lifetime past ten minutes plays ten minutes, so a step is never longer than a second and a position stays a number.
+    for (const float lifetime : {601.0f, 1.0e6f, 1.0e30f, std::numeric_limits<float>::max()}) {
+        const ParticleSystem::PrewarmPlan plan = ParticleSystem::PlanPrewarm(lifetime, 256u);
+        CHECK_MSG(plan.steps == 600 && bitsOf(plan.stepTime) == bitsOf(1.0f), "a lifetime of " + std::to_string(lifetime) + " is played as ten minutes in 600 steps of a second");
+    }
+
+    // The work is bounded for every pool and lifetime: at least one step, and the steps times the pool's slots within the budget (or the one step, if the pool alone is
+    // over it).
+    int unbounded = 0;
+    for (const size_t capacity : {size_t{1}, size_t{1000}, size_t{55924}, size_t{55925}, size_t{100000}, size_t{559240}, size_t{1} << 20}) {
+        for (const float lifetime : {0.01f, 0.5f, 2.0f, 10.0f, 100.0f, 1.0e30f}) {
+            const ParticleSystem::PrewarmPlan plan = ParticleSystem::PlanPrewarm(lifetime, capacity);
+            const uint64_t work = uint64_t(plan.steps) * capacity;
+            if (plan.steps < 1 || work > std::max<uint64_t>(ParticleSystem::kMaxPrewarmWork, capacity)) ++unbounded;
+        }
+    }
+    CHECK_MSG(unbounded == 0, "no pool and lifetime is played for more than the work budget (" + std::to_string(unbounded) + " were)");
+    const ParticleSystem::PrewarmPlan huge = ParticleSystem::PlanPrewarm(2.0f, size_t{1} << 20);
+    CHECK_MSG(huge.steps == 32 && bitsOf(huge.stepTime) == bitsOf(2.0f / 32.0f), "a million slots is 32 coarse steps, not 120 fine ones");
+
+    // A lifetime that is not a length of time has nothing to play.
+    for (const float lifetime : {std::nanf(""), std::numeric_limits<float>::infinity(), 0.0f, -3.0f}) {
+        CHECK_MSG(ParticleSystem::PlanPrewarm(lifetime, 256u).steps == 0, "a lifetime of " + std::to_string(lifetime) + " plays nothing");
+    }
+
+    // Through the system: an emitter that lives for ever and is prewarmed has a pool of numbers, where the steps of 1.6e27 seconds had made them infinite.
+    Rig forever(64.0f, 256u, 1.0e30f);
+    forever.emitter().prewarm = true;
+    forever.step(1.0f / 64.0f);
+    bool finite = forever.live() > 0u;
+    for (const Particle& particle : forever.emitter().particles) {
+        if (!particle.active) continue;
+        finite = finite && std::isfinite(particle.position.x) && std::isfinite(particle.position.y) && std::isfinite(particle.position.z) &&
+                 std::isfinite(particle.velocity.y);
+    }
+    CHECK_MSG(finite && forever.live() == 256u, "a prewarm of a lifetime that never ends fills the pool with particles that are somewhere");
+}
+
+// The inspector's tooltip for Max Particles said a spawn with no free slot recycles the oldest. It does not: the spawn is not made, and does not count.
+static void testASpawnWithNoFreeSlotIsDroppedAndTheOldestIsNotRecycled() {
+    Rig rig(100.0f, 10u, 1000.0f);
+    for (int i = 0; i < 120; ++i) rig.step(1.0f / 60.0f);   // two seconds: far more than ten spawns
+    CHECK_MSG(rig.live() == 10u && rig.emitter().spawnCount == 10u, "the pool is full and the spawns that found no slot were not counted");
+    const Particle first = rig.emitter().particles[0];
+    const float firstLifetime = first.lifetime;
+    ParticleSystem::Burst(rig.emitter(), 50u);
+    rig.step(1.0f / 60.0f);
+    CHECK_MSG(rig.emitter().spawnCount == 10u && rig.live() == 10u, "a burst of fifty into a full pool adds nothing");
+    CHECK_MSG(rig.emitter().particles[0].lifetime < firstLifetime && rig.emitter().particles[0].lifetime > 900.0f,
+              "and the oldest particle is still the one that was born first, one frame older (not replaced by a new one)");
+}
+
+// An update skips a switched-off emitter (it neither emits nor moves what it has, and RenderSystem draws none of it); the Edit-mode preview is the same
+// update for one emitter and is skipped the same way, whether the entity or an ancestor carries the tag, and picks up where it was when it is switched back on.
+static void testAPreviewOfASwitchedOffEmitterIsNothing() {
+    Rig rig(64.0f);
+    ParticleSystem::Play(rig.emitter());
+    for (int i = 0; i < 10; ++i) ParticleSystem::Preview(rig.registry, rig.entity, 1.0f / 64.0f);
+    CHECK_MSG(rig.emitter().spawnCount == 10u, "the premise: a preview of an emitter that is on spawns");
+    const ParticleEmitterComponent before = rig.emitter();
+
+    CHECK(Activation::SetActive(rig.registry, rig.entity, false));
+    for (int i = 0; i < 10; ++i) ParticleSystem::Preview(rig.registry, rig.entity, 1.0f / 64.0f);
+    const ParticleEmitterComponent& off = rig.emitter();
+    bool same = off.spawnCount == before.spawnCount && bitsOf(off.systemTime) == bitsOf(before.systemTime) && bitsOf(off.emitAccumulator) == bitsOf(before.emitAccumulator) &&
+                off.particles.size() == before.particles.size();
+    for (size_t i = 0; same && i < off.particles.size(); ++i) {
+        same = off.particles[i].active == before.particles[i].active && sameBits(off.particles[i].position, before.particles[i].position) &&
+               bitsOf(off.particles[i].lifetime) == bitsOf(before.particles[i].lifetime);
+    }
+    CHECK_MSG(same, "a switched-off emitter is not previewed: no spawn, no clock, no motion");
+
+    CHECK(Activation::SetActive(rig.registry, rig.entity, true));
+    ParticleSystem::Preview(rig.registry, rig.entity, 1.0f / 64.0f);
+    CHECK_MSG(rig.emitter().spawnCount == 11u, "and switched back on it carries on from where it stopped");
+
+    // An ancestor's tag is the entity's.
+    Rig under(64.0f);
+    const entt::entity parent = under.registry.create();
+    under.registry.emplace<TransformComponent>(parent);
+    under.registry.emplace<HierarchyComponent>(under.entity, parent);
+    ParticleSystem::Play(under.emitter());
+    CHECK(Activation::SetActive(under.registry, parent, false));
+    for (int i = 0; i < 10; ++i) ParticleSystem::Preview(under.registry, under.entity, 1.0f / 64.0f);
+    CHECK_MSG(under.emitter().spawnCount == 0u, "an emitter under a switched-off parent is not previewed either");
+}
+
 static void runTests() {
     testABurstIsSpentExactlyOnceHoweverTheFramesFall();
     testABurstsCyclesAndIntervalAndTheCapsOnThem();
@@ -1488,6 +1593,9 @@ static void runTests() {
     testARotatedAndScaledParentPlacesTheOriginThroughTheWholeChain();
     testAnUnparentedEmitterIsBornWhereItsTransformIsToTheBit();
     testCurrentWorldMatrixAtItsEdges();
+    testAPrewarmIsBoundedInSpanAndInWork();
+    testASpawnWithNoFreeSlotIsDroppedAndTheOldestIsNotRecycled();
+    testAPreviewOfASwitchedOffEmitterIsNothing();
 }
 
-TEST_MAIN("test_emitters", 448)
+TEST_MAIN("test_emitters", 473)

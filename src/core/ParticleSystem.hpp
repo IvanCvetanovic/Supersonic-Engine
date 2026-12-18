@@ -90,7 +90,7 @@ public:
     // start of the next and a burst is spent exactly once however the frames fall (no cursor to drift).
 
     // Idle or Stopped: a new run (time 0, the accumulator empty; with `prewarm` the next update first plays `particleLifetime` seconds of
-    // it, serially, in at most 600 steps). Paused: resumes. Playing: nothing (a script that calls it every tick must not restart a run).
+    // it (at most ten minutes), serially, in at most 600 steps and fewer for a very large pool: `PlanPrewarm`). Paused: resumes. Playing: nothing (a script that calls it every tick must not restart a run).
     static void Play(ParticleEmitterComponent& emitter);
     // Playing: Paused. Anything else: nothing (an emitter that is not emitting has nothing to freeze that a later `Play` could resume).
     static void Pause(ParticleEmitterComponent& emitter);
@@ -110,8 +110,22 @@ public:
 
     // The Edit-mode preview: one emitter advanced by `deltaTime` the way `Update` advances it, except that an Idle emitter is NOT
     // started (the preview row's Play is what starts it). Its particles are integrated here, serially. Does nothing for an entity with no
-    // emitter or no transform. The editor calls it for the selected emitter only.
+    // emitter or no transform, or that is switched off (itself or an ancestor: `Activation`, as `Update` skips it). The editor calls it for
+    // the selected emitter only.
     static void Preview(entt::registry& registry, entt::entity entity, float deltaTime);
+
+    // What a prewarm plays: `steps` equal steps of `stepTime` seconds (`steps` 0: nothing to play, a lifetime that is not a length of
+    // time). The span is `particleLifetime` seconds up to `kMaxPrewarmSeconds`, in at most 600 steps, and the steps are cut so that
+    // steps times the pool's slots stays within `kMaxPrewarmWork` (every step walks the whole pool): a pool of a million slots is a
+    // few dozen coarse steps and not six hundred fine ones, which is seconds of a frozen editor. A pool that is not that large, and a
+    // lifetime of up to ten minutes, are played exactly as they were before the cap.
+    struct PrewarmPlan {
+        int steps{0};
+        float stepTime{0.0f};
+    };
+    static PrewarmPlan PlanPrewarm(float lifetime, size_t capacity);
+    static constexpr float kMaxPrewarmSeconds = 600.0f;
+    static constexpr uint64_t kMaxPrewarmWork = uint64_t{1} << 25;
 
     // The most cycles of one burst that are counted: a burst's cycle times are each evaluated, so the count is bounded.
     static constexpr uint32_t kMaxBurstCycles = 1024;

@@ -428,13 +428,10 @@ uint64_t StepPlaying(ParticleEmitterComponent& emitter, float deltaTime) {
 // A run that has no end, or goes round, begins as full as it would be a lifetime in: the same step (rate, bursts, spawns, integration)
 // played serially over `particleLifetime` seconds in at most 600 equal steps, ahead of the update that asked for it.
 void Prewarm(EmitterContext& context, ParticleEmitterComponent& emitter) {
-    const float lifetime = emitter.particleLifetime;
-    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return;
-    const int steps = static_cast<int>(std::min(600.0f, std::max(1.0f, std::ceil(std::min(lifetime, 600.0f) * 60.0f))));
-    const float stepTime = lifetime / static_cast<float>(steps);
-    for (int i = 0; i < steps; ++i) {
-        SpawnInto(context, emitter, StepPlaying(emitter, stepTime));
-        IntegrateSerially(emitter, stepTime);
+    const ParticleSystem::PrewarmPlan plan = ParticleSystem::PlanPrewarm(emitter.particleLifetime, emitter.particles.size());
+    for (int i = 0; i < plan.steps; ++i) {
+        SpawnInto(context, emitter, StepPlaying(emitter, plan.stepTime));
+        IntegrateSerially(emitter, plan.stepTime);
     }
 }
 
@@ -473,6 +470,20 @@ bool Emit(EmitterContext& context, ParticleEmitterComponent& emitter, float delt
 }
 
 } // namespace
+
+ParticleSystem::PrewarmPlan ParticleSystem::PlanPrewarm(float lifetime, size_t capacity) {
+    if (!(lifetime > 0.0f) || !std::isfinite(lifetime)) return {};
+    // The span: a lifetime past ten minutes plays ten minutes. Before the cap a step was lifetime / 600 seconds whatever the lifetime, so one
+    // of 1e30 integrated every particle for 1.6e27 seconds and left a pool of infinities.
+    const float span = std::min(lifetime, kMaxPrewarmSeconds);
+    int steps = static_cast<int>(std::min(600.0f, std::max(1.0f, std::ceil(span * 60.0f))));
+    // The work: every step walks the whole pool, so steps times slots is what a prewarm costs. A pool the budget cannot give 600 steps (it
+    // can for up to 55,924 slots) gets as many as it can, and at least one (the pool alone may be over the budget; that is one walk).
+    const uint64_t slots = std::max<uint64_t>(1u, capacity);
+    const uint64_t affordable = std::max<uint64_t>(1u, kMaxPrewarmWork / slots);
+    if (static_cast<uint64_t>(steps) > affordable) steps = static_cast<int>(affordable);
+    return {steps, span / static_cast<float>(steps)};
+}
 
 void ParticleSystem::Play(ParticleEmitterComponent& emitter) {
     switch (emitter.playState) {
@@ -513,6 +524,9 @@ void ParticleSystem::ResetRuntime(ParticleEmitterComponent& emitter) {
 
 void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, float deltaTime) {
     if (!(deltaTime > 0.0f)) return;
+    // The same rule `Update` has: a switched-off emitter (or one under a switched-off parent) neither emits nor moves what it has, and
+    // RenderSystem draws none of it, so previewing it would only fill a pool nobody sees.
+    if (!Activation::IsActive(registry, entity)) return;
     auto* emitter = registry.try_get<ParticleEmitterComponent>(entity);
     const auto* transform = registry.try_get<TransformComponent>(entity);
     if (emitter == nullptr || transform == nullptr) return;
