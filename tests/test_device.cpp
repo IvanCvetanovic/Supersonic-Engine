@@ -446,6 +446,29 @@ static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceF
             CHECK_MSG(blendedRanksAreTheRenderables, "each blended record carries its renderable's rank" + how);
         }
 
+        // Equal in everything the scene said, blended draws come back in the order they were GATHERED (the last key of the sort: the registry's view order, which is not a
+        // contract but is today's and is what a frame without opinions has always drawn). Forty of them, because a sort that was free to reorder equal elements would leave
+        // three alone and would not leave forty.
+        {
+            entt::registry registry;
+            for (int i = 0; i < 40; ++i) {
+                const entt::entity entity = registry.create();
+                registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(i % 5) * 0.001f, 0.0f, 0.0f));
+                registry.emplace<RenderableComponent>(entity).meshID = meshes.GetCubeMesh();
+                registry.emplace<MaterialComponent>(entity).transparent = true;
+            }
+            std::vector<entt::entity> viewOrder;
+            for (const entt::entity entity : registry.view<WorldTransformComponent, RenderableComponent>()) viewOrder.push_back(entity);
+
+            RenderSystem::Stats ties;
+            std::vector<RenderSystem::OpaqueDraw> none;
+            std::vector<RenderSystem::TransparentDraw> sorted;
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, ties, none, sorted);
+            bool inGatherOrder = sorted.size() == viewOrder.size();
+            for (size_t i = 0; inGatherOrder && i < sorted.size(); ++i) inGatherOrder = sorted[i].entity == viewOrder[i] && sorted[i].gathered == i;
+            CHECK_MSG(inGatherOrder, "blended draws that agree on everything come back in the order they were gathered, each carrying the index it was gathered at");
+        }
+
         // What the gather leaves out, and counts: a box outside the frustum is culled, an invisible renderable, a switched-off entity and one whose mesh id names nothing
         // are not gathered, and a blended draw is counted as such. A list that is not empty on entry is cleared, not appended to.
         entt::registry registry;
@@ -948,5 +971,5 @@ int main() {
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
 
-    return ::test::summary("test_device", 140);
+    return ::test::summary("test_device", 141);
 }
