@@ -1,0 +1,12 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 1b1e44e..6723852 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -193,7 +193,6 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
+         sim->transformsResolved += composed;
+     }
+     if (TransformPassStats* const stats = registry.ctx().find<TransformPassStats>()) {
+-        stats->memoHits += memoHits;
+         stats->memoMisses += memoMisses;
+     }
+ }

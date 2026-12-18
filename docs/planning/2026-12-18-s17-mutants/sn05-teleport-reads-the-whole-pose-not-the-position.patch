@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..cf0ad24 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -186,7 +186,7 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
+         // limit or distance makes `>` false, so neither ever cuts.
+         bool cut = !interp.captured || interp.snapPending;
+         if (!cut && interp.teleportDistance > 0.0f) {
+-            cut = glm::distance(interp.currentPosition, interp.previousPosition) > interp.teleportDistance;
++            cut = glm::distance(interp.currentRotation, interp.previousRotation) > interp.teleportDistance;
+         }
+         if (cut) {
+             interp.previousPosition = transform.position;

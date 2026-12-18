@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 460d2c5..db17796 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1846,7 +1846,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         // Present means opted in, whatever it holds. Fresh runtime state, `automatic` off: this is the scene's component and the world switch
+         // never takes it back. A distance that is not a finite positive number (a negative, text, 1e999) is no limit, not a limit of the
+         // wrong sign: the same rule EndTick applies, applied where the file is read.
+-        auto& interpolated = registry.emplace_or_replace<InterpolatedTransformComponent>(entity);
++        auto& interpolated = registry.get_or_emplace<InterpolatedTransformComponent>(entity);
+         const auto& i = node["Interpolated"];
+         if (i.IsObject()) {
+             const float distance = i["TeleportDistance"].AsFloat(0.0f);

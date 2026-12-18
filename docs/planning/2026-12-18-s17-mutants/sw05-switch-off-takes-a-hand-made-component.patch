@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..2bc18a4 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -109,7 +109,7 @@ void syncAutomaticComponents(entt::registry& registry) {
+ 
+     std::vector<entt::entity> remove;
+     for (auto entity : registry.view<InterpolatedTransformComponent>()) {
+-        if (registry.get<InterpolatedTransformComponent>(entity).automatic && !(wanted && eligibleForTheSwitch(registry, entity, parents))) {
++        if (!(wanted && eligibleForTheSwitch(registry, entity, parents))) {
+             remove.push_back(entity);
+         }
+     }

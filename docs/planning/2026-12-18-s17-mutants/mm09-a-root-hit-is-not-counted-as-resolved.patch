@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 1b1e44e..7f5125d 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -113,7 +113,7 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
+             ++memoMisses;
+         }
+         world.resolvedStamp = stamp;
+-        ++composed;
++        if (!memo.holds(TransformMemoComponent::Kind::Root, local, nullptr)) ++composed;
+     }
+ 
+     // Everything that is parented to something. The walk climbs until it finds

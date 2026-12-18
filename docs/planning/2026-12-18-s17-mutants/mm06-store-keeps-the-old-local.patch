@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformMemo.hpp b/src/core/TransformMemo.hpp
+index f9bc5aa..adb094b 100644
+--- a/src/core/TransformMemo.hpp
++++ b/src/core/TransformMemo.hpp
+@@ -42,7 +42,7 @@ struct TransformMemoComponent {
+ 
+     void store(Kind computed, const float (&now)[9], const glm::mat4* leftNow, const glm::mat4& produced) {
+         kind = computed;
+-        std::memcpy(local, now, sizeof(local));
++        (void)now;
+         if (leftNow) left = *leftNow;
+         result = produced;
+     }

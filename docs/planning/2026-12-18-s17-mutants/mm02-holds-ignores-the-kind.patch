@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformMemo.hpp b/src/core/TransformMemo.hpp
+index f9bc5aa..f3ba481 100644
+--- a/src/core/TransformMemo.hpp
++++ b/src/core/TransformMemo.hpp
+@@ -35,7 +35,7 @@ struct TransformMemoComponent {
+     glm::mat4 result{1.0f};
+ 
+     bool holds(Kind wanted, const float (&now)[9], const glm::mat4* leftNow) const {
+-        if (kind != wanted) return false;
++        (void)wanted;
+         if (std::memcmp(local, now, sizeof(local)) != 0) return false;
+         return leftNow == nullptr || std::memcmp(&left, leftNow, sizeof(glm::mat4)) == 0;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..5233512 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -95,7 +95,7 @@ bool eligibleForTheSwitch(const entt::registry& registry, entt::entity entity, c
+ 
+ void syncAutomaticComponents(entt::registry& registry) {
+     const PhysicsSettings* physics = registry.ctx().find<const PhysicsSettings>();
+-    const bool wanted = physics && physics->interpolateDynamicBodies;
++    const bool wanted = physics && !physics->interpolateDynamicBodies;
+ 
+     // Cheap exit for the common case: nothing wanted and nothing of the engine's to take back.
+     bool anyAutomatic = false;

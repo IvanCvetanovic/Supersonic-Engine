@@ -1,0 +1,12 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..067b79b 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -215,7 +215,6 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
+ void InterpolationSystem::Snap(entt::registry& registry, entt::entity entity) {
+     // A request, not a write: the cut is made by EndTick, once the tick has said where the entity ended up. Nothing is added to an
+     // entity that is not interpolated, and a handle that is gone (or null) is ignored.
+-    if (entity == entt::null || !registry.valid(entity)) return;
+     if (auto* transform = registry.try_get<InterpolatedTransformComponent>(entity)) transform->snapPending = true;
+     if (auto* camera = registry.try_get<InterpolatedCameraComponent>(entity)) camera->snapPending = true;
+ }

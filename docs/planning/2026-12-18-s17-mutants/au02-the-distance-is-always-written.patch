@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 460d2c5..b44a9e2 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -999,7 +999,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         // restore a motion between two ticks that no longer exist, and the first tick of a loaded entity seeds it. A component the
+         // ENGINE made for PhysicsSettings::interpolateDynamicBodies is not the scene's: the switch is what is saved.
+         out << indent << "\"Interpolated\": {";
+-        if (interpolated->teleportDistance != 0.0f) {
++        if (true) {
+             out << " \"TeleportDistance\": " << jsonSafe(interpolated->teleportDistance, "an interpolated entity's teleport distance") << " ";
+         }
+         out << "},\n";

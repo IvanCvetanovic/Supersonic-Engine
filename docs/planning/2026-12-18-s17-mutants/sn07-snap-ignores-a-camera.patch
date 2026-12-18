@@ -1,0 +1,12 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..ef8cea6 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -217,7 +217,6 @@ void InterpolationSystem::Snap(entt::registry& registry, entt::entity entity) {
+     // entity that is not interpolated, and a handle that is gone (or null) is ignored.
+     if (entity == entt::null || !registry.valid(entity)) return;
+     if (auto* transform = registry.try_get<InterpolatedTransformComponent>(entity)) transform->snapPending = true;
+-    if (auto* camera = registry.try_get<InterpolatedCameraComponent>(entity)) camera->snapPending = true;
+ }
+ 
+ void InterpolationSystem::SnapAll(entt::registry& registry) {

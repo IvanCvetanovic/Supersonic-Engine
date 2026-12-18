@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..db871fa 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -115,7 +115,7 @@ void syncAutomaticComponents(entt::registry& registry) {
+     }
+     for (const entt::entity entity : remove) {
+         const auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+-        if (interp.captured) {
++        if (false && interp.captured) {
+             if (auto* transform = registry.try_get<TransformComponent>(entity)) {
+                 transform->position = interp.currentPosition;
+                 transform->rotation = interp.currentRotation;

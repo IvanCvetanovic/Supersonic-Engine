@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 0a129a1..a5e30be 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -184,7 +184,7 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
+         // The same rule makes a CUT (card S17): a Snap asked for since the last tick, or a move longer than teleportDistance (BeginTick
+         // set `previous` to where this tick began, so the distance is this tick's own move). A limit of zero or less is off, and a NaN
+         // limit or distance makes `>` false, so neither ever cuts.
+-        bool cut = !interp.captured || interp.snapPending;
++        bool cut = !interp.captured;
+         if (!cut && interp.teleportDistance > 0.0f) {
+             cut = glm::distance(interp.currentPosition, interp.previousPosition) > interp.teleportDistance;
+         }
