@@ -152,10 +152,15 @@ and a composed step are remembered apart because `I * M` is not always `M` (a -0
 hierarchies, matrix by matrix, bit for bit, with one finding written into the test: two compilations of the same product do not
 agree on the SIGN of a quiet NaN (0xffc00000 against 0x7fc00000, from the compiler's operand order), so the oracle compares a NaN
 as any NaN and everything else exactly, and the memo is held exactly, NaN included, to the shipped pass with the memo cleared.
-`tools/bench/transform_bench.cpp` (a benchmark, not a suite) measures it: a world nothing moved resolves 1.9 to 2.9 times faster, the
-second pass of a frame 1.9 to 2.9 times faster at every share moved, and the first pass after EVERYTHING moved is 7 to 22 percent
-slower (the memo is written and never read); per frame, which is two passes, it is never slower and 1.2 to 1.4 times faster at
-100 percent moved (UPGRADING, S17 step 2, and the card's "As built" for the numbers, and for the decision rule read per frame).
+Every finite value, infinity, signed zero and subnormal is the old pass's bit for bit on GCC 13.3 and, by a reviewer's harness (not
+re-run here), Clang 18; a NaN lane's sign and payload belong to the compiler and the translation unit, and under Clang 18 they
+differ between the old and the new pass even compiled alike, so a NaN world matrix that reached a parented collider would hash
+differently there (nothing in the repository makes one; UPGRADING, S17 step 2).
+`tools/bench/transform_bench.cpp` (a benchmark, not a suite) measures it: a world nothing moved resolves about 1.7 to 2.9 times faster, the
+second pass of a frame about 1.5 to 3.4 times faster at every share moved (1.9 to 3.4 on a quiet box, less with another build
+running), and the first pass after EVERYTHING moved is 6 to 21 percent slower (the memo is written and never read); per frame,
+which is two passes, it is about 1.1 to 1.4 times faster at 100 percent moved. The timings move with the machine's load and gate
+nothing; the 18 checksums are the only hard gate (UPGRADING, S17 step 2, and the card's "As built" for the numbers, and for the decision rule read per frame).
 
 Two invariants:
 
@@ -280,13 +285,14 @@ gate for building a pool is 2x.
 **Interpolation is authored, can be cut, and can be switched on for every dynamic body (S17).** Until S17 the component was added by
 a game's code and nothing could say "this one jumped". Now:
 
-- **Authored.** A scene key `"Interpolated": { "TeleportDistance": d }` opts an entity in (the key's presence is the opt-in; the
+- **Authored.** A scene key `"Interpolated": { "TeleportDistance": d }` opts an entity in (an object, whatever it holds, or the
+  literal `true` is the opt-in; `false`, `null`, a number, a text and an array are not, the last three with a warning; the
   distance is written only when it is not 0; the pose, `captured` and a pending snap are runtime state and never saved, because a
   saved half-finished slide would restore a motion between two ticks that no longer exist). Read, it makes a FRESH component with
   `automatic` off, and a distance that is not a finite positive number (negative, text, 1e999) is read as 0, the rule `EndTick`
-  applies. The inspector has an "Interpolated" section (Teleport Distance, and for an engine-made one a note and a "Keep On This
-  Entity" button), an Add Component entry and the usual one-step undo; removing the component first gives the authoritative
-  value back over the drawn one.
+  applies. The inspector has an "Interpolated" section (Teleport Distance for an authored one; for an engine-made one a note that it is
+  not saved and that Add Component, in edit mode, is how one entity is made interpolated whatever the switch says), an Add
+  Component entry and the usual one-step undo; removing the component first gives the authoritative value back over the drawn one.
 - **Cut.** `InterpolationSystem::Snap(registry, entity)` and `SnapAll(registry)` ask for the next tick's move to be a cut, not a
   slide: a REQUEST (`snapPending`), made by the next `EndTick` once the tick has said where the entity ended up, so nothing the
   simulation can see is written and a run with Snap calls hashes like the run without them. `teleportDistance` (per component,
@@ -298,9 +304,16 @@ a game's code and nothing could say "this one jumped". Now:
   body with a transform, no parent and no children. A parent is excluded because a child reads its parent's WORLD matrix from the
   previous frame's resolve, which for an interpolated parent holds the DRAWN pose (H1 x H3, K12); a body with children is left to be
   authored by hand, where that is somebody's decision. A hand-made or authored component is never touched, and an automatic one is
-  never saved (the switch is what is saved). The switch is presentation: it is not in `StateHash` and in no recording, so a run
-  hashes the same with it on or off at every PERIODIC checkpoint. The FINAL checkpoint is the exception that step 5 would have
-  repaired, below (H3).
+  never saved (the switch is what is saved). **With the switch on the simulation reads the world and never the picture**: a number of
+  the transform that no longer equals what `Apply` last drew (compared bit for bit, `-0.0` and NaN included) is a WRITE, made by
+  a gizmo or a layer or a reparent or a rewind, and is adopted at the next tick or at the next frame that runs none, number by
+  number; the others are put back; and at the first tick after a frame was drawn the body's cached `WorldTransformComponent::matrix`
+  is made what the world's pose resolves to, because `SetParent`, `SetWorldMatrix` and a layer reading it in `OnFixedUpdate` take
+  the cache and the child they place is hashed. A hand-made or authored component keeps the old rule. The time-travel debugger
+  records the drawn pose, so a rewind of a switched body lands on the pose that was drawn. The switch is presentation: it is not in
+  `StateHash` and in no recording, so a run hashes the same with it on or off at every PERIODIC checkpoint and in what a tick
+  reads. **The FINAL checkpoint is the exception, and it changes with the switch even at one frame cadence** (it hashes the drawn
+  pose, H3; measured on MainScene: 1/60 `a325a94796efdb26` off, `99c6e16f0c5aecc7` on): the repair is step 5, held below.
 
 **What the picture checks.** Most of the render sites above need a renderer to reach (the draw gather, the shadow casters, the
 bounds, the probe slots, the primary camera), so `tools/verify-activation.sh` renders `tests/smoke/activation_inactive.scene` (a
