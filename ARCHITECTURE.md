@@ -140,6 +140,23 @@ the editor, so the gizmo and picking see current matrices, and after it, so rend
 reflects the edit just made. A scene loaded in the frame has a cache by the end of it
 only because the second pass is after the load.
 
+**The pass remembers what it computed (S17).** Every entity with a transform also carries a `TransformMemoComponent`
+(`core/TransformMemo.hpp`; runtime only, in no scene, snapshot, hash or recording): the nine floats of its local transform, the
+matrix they were multiplied into (the parent's finished matrix, for a child) and the result. A call whose inputs are equal byte
+for byte takes the stored result instead of calling `getModelMatrix`, so the second pass of a frame, and every pass over a world
+that did not move, costs a compare and a copy per entity. It changes no bit: `WorldTransformComponent::matrix` is written on a hit
+exactly as on a miss (a socket's or a parallax layer's write to it between two passes is still overwritten, as it always was), a
+hit still counts as resolved (`transformPasses` and `transformsResolved`, and so the speed gate's rows, did not move), and a root
+and a composed step are remembered apart because `I * M` is not always `M` (a -0.0 entry comes out +0.0 through the product).
+`tests/test_hierarchy.cpp` holds it to a verbatim copy of the old pass (`tests/LegacyTransform.hpp`) over 720 rounds of random
+hierarchies, matrix by matrix, bit for bit, with one finding written into the test: two compilations of the same product do not
+agree on the SIGN of a quiet NaN (0xffc00000 against 0x7fc00000, from the compiler's operand order), so the oracle compares a NaN
+as any NaN and everything else exactly, and the memo is held exactly, NaN included, to the shipped pass with the memo cleared.
+`tools/bench/transform_bench.cpp` (a benchmark, not a suite) measures it: a world nothing moved resolves 1.9 to 2.9 times faster, the
+second pass of a frame 1.9 to 2.9 times faster at every share moved, and the first pass after EVERYTHING moved is 7 to 22 percent
+slower (the memo is written and never read); per frame, which is two passes, it is never slower and 1.2 to 1.4 times faster at
+100 percent moved (UPGRADING, S17 step 2, and the card's "As built" for the numbers, and for the decision rule read per frame).
+
 Two invariants:
 
 - **Reparenting preserves world placement.** `SetParent` recomputes the local
@@ -259,6 +276,31 @@ restore, and `EndTick` snaps the previous value to the current one, so the entit
 free list of the game's own, which is what both games do. A `PrefabPool` was measured (`tools/bench/spawn_bench.cpp`) and not
 built: re-applying a prefab's document to a reused instance is 1.21x faster than instantiating and destroying one, and the plan's
 gate for building a pool is 2x.
+
+**Interpolation is authored, can be cut, and can be switched on for every dynamic body (S17).** Until S17 the component was added by
+a game's code and nothing could say "this one jumped". Now:
+
+- **Authored.** A scene key `"Interpolated": { "TeleportDistance": d }` opts an entity in (the key's presence is the opt-in; the
+  distance is written only when it is not 0; the pose, `captured` and a pending snap are runtime state and never saved, because a
+  saved half-finished slide would restore a motion between two ticks that no longer exist). Read, it makes a FRESH component with
+  `automatic` off, and a distance that is not a finite positive number (negative, text, 1e999) is read as 0, the rule `EndTick`
+  applies. The inspector has an "Interpolated" section (Teleport Distance, and for an engine-made one a note and a "Keep On This
+  Entity" button), an Add Component entry and the usual one-step undo; removing the component first gives the authoritative
+  value back over the drawn one.
+- **Cut.** `InterpolationSystem::Snap(registry, entity)` and `SnapAll(registry)` ask for the next tick's move to be a cut, not a
+  slide: a REQUEST (`snapPending`), made by the next `EndTick` once the tick has said where the entity ended up, so nothing the
+  simulation can see is written and a run with Snap calls hashes like the run without them. `teleportDistance` (per component,
+  0 = off, appended after every existing field) makes the same cut by itself when one tick moved the position strictly further
+  than it; a NaN or negative limit never cuts. A camera cuts on its pose's position by the same rules.
+- **The switch.** `PhysicsSettings::interpolateDynamicBodies` (default OFF; the scene key `"InterpolateDynamicBodies": true`, written
+  only when on) makes `InterpolationSystem::BeginTick` give every eligible body a component marked `automatic`, and take those back
+  (after restoring the authoritative pose) when the switch goes off or the body stops being eligible. Eligible: a non-kinematic
+  body with a transform, no parent and no children. A parent is excluded because a child reads its parent's WORLD matrix from the
+  previous frame's resolve, which for an interpolated parent holds the DRAWN pose (H1 x H3, K12); a body with children is left to be
+  authored by hand, where that is somebody's decision. A hand-made or authored component is never touched, and an automatic one is
+  never saved (the switch is what is saved). The switch is presentation: it is not in `StateHash` and in no recording, so a run
+  hashes the same with it on or off at every PERIODIC checkpoint. The FINAL checkpoint is the exception that step 5 would have
+  repaired, below (H3).
 
 **What the picture checks.** Most of the render sites above need a renderer to reach (the draw gather, the shadow casters, the
 bounds, the probe slots, the primary camera), so `tools/verify-activation.sh` renders `tests/smoke/activation_inactive.scene` (a
@@ -3780,7 +3822,9 @@ the spot.
   this is a hard constraint rather than a preference.
 - **The transform hierarchy.** `UpdateWorldTransforms` resolves iteratively and
   memoises up the parent chain — a child's world matrix is only correct once its
-  ancestors are resolved, which makes iteration order a data dependency.
+  ancestors are resolved, which makes iteration order a data dependency. Since S17
+  each entity also remembers its own last computation (`TransformMemoComponent`),
+  per entity and keyed by the bits it was computed from, so it adds no order.
 - **Scripts.** `ScriptEngine::Update` iterates the `ScriptComponent` view and
   hands every script raycast, animation and UI function tables that each carry
   the registry pointer, so a script can query the physics world and mutate
@@ -4646,8 +4690,19 @@ is a recorded one and not an accident; each is a Behaviour card's, not HU17's).
 
 The cases that hold them are `test_simdriver`'s `testTheParentMatrixThePhysicsReadsIsTheOneTheLastFrameLeft`, `testTheFinalHashIsOfTheDrawnPose` and
 `testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame`, the K9 to K12 pins of `tools/check.sh replay` and `headless`, and the corpus lines K16a and K16b.
-Nothing here says the behaviour is right. `InterpolatedTransformComponent` is added at run time and no scene holds it; Magic Portals adds it in code, which is why the
-findings are reported to the owner (UPGRADING, the HU17 entries) and not left to be found.
+Nothing here says the behaviour is right. Until S17 `InterpolatedTransformComponent` was added at run time and no scene held it (Magic Portals adds it in code, which is why the
+findings were reported to the owner: UPGRADING, the HU17 entries); since S17 a scene can opt an entity in and `PhysicsSettings::interpolateDynamicBodies` can interpolate every dynamic
+body, so H3 and H7 are reachable from authoring, not only from a game's code.
+
+**S17 step 5, the repair of H3 and H7, is written and HELD, because it moves pinned values the item did not list.** Making the final checkpoint authoritative takes eleven lines
+(`InterpolationSystem::RestoreAuthoritative` called at the top of `RecordingSession::Finish`, so both the record and the replay side hash the authoritative pose), and a test that fails
+today without them: an interpolated MainScene recorded at a frame time that changes every frame (1/60, 1/45, 1/90, 1/30, 1/144, 1/22, 1/75, 1/50 s) and replayed under `--fixed-step`
+diverges at its final checkpoint (`Replay diverged at tick 190`), and reproduces with the repair. With the repair applied, five corpus recordings and traces move at their LAST line only
+(K11a `5ad917664ecb9e2a` to `f53110626d660e0e`, K11b `dc4a67859e950593` to `a2a03d74d31e2069`, K11c `f15c249421da6486` to `0cf8dd6dbe44e09b`, K11d `5cc1cf55bf80b724` to `9aeeb8985b0e3984`,
+K12 `6bebd6f7cb43fb22` to `90d01406ccc295e8`), K16a and K16b exit 0 instead of 1 (H7 gone), the interpolated pin of `tools/check.sh replay` moves, and `test_simdriver` has 27 failures
+(the K11a, K11b and K12 pins, the frozen `LegacyFrame` oracle's interpolated worlds, the headless H7 case). No periodic checkpoint and no non-interpolated line moves. The rule for the step was not to land it
+if it moved any of those, so the test, the fix and the old and new values are kept in `docs/planning/2026-12-18-s17-held/` (`README.md`, `step5-failing-test.patch`, `step5-fix.patch`)
+for the owner's decision; landing it re-pins frozen files.
 
 ### 8d. Saving a game's own components
 
