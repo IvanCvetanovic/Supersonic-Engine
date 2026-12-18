@@ -172,9 +172,9 @@ public:
     static float YRankFor(bool ySort, float worldY, float offset);
 
     // The same, from what the gather has in hand: the renderable's own switch and offset, and the origin's world y read from the WORLD matrix's
-    // translation column (glm is column major: `world[3].y`). A function of its own because the gather needs a device-resident mesh to run and
-    // no suite can build one, so "which element of the matrix" would otherwise be a reading and not a test; the mutation pass of S15 swapped it
-    // for the x and nothing noticed.
+    // translation column (glm is column major: `world[3].y`). A function of its own so that "which element of the matrix" is a test that needs no
+    // device and not a reading; the mutation pass of S15 swapped it for the x, when the gather was inline and nothing ran it, and nothing noticed.
+    // The gather itself is GatherDraws below, run by test_device.
     static float YRankOf(const RenderableComponent& renderable, const glm::mat4& world);
 
     // One opaque draw, gathered before any of them is recorded.
@@ -450,6 +450,17 @@ public:
     // no mesh registry. The same reason SortOpaqueDraws and ShadowAlphaFor are
     // exposed.
     static void SortTransparentDraws(std::vector<TransparentDraw>& draws);
+
+    // THE GATHER (S15): the walk that decides WHAT a frame's scene passes draw and in what order, lifted out of Render so that a suite can run it. Every visible, active
+    // renderable with a mesh that has geometry and a box that meets the frustum becomes one record, an opaque one or (its material says transparent) a blended one, carrying
+    // the renderable's sorting layer and its y rank (YRankOf over the world matrix); the box is the one the culling counts, `stats` says how many were drawn, culled and
+    // diverted into the blended pass, and both lists are cleared first and come back SORTED into the order their passes record (SortOpaqueDraws, SortTransparentDraws).
+    //
+    // Before this was a function, the one thing S15 adds to the gather (a renderable's layer and rank reaching the sort) was held by no test: the sorts and the rank were
+    // tested as pure functions and the codec as a codec, and a gather that passed 0 for the layer, or the no-rank sentinel for the rank, passed every suite. It needs a
+    // MeshRegistry (a draw record holds the mesh's buffers), so the suite that runs it is test_device, on whatever device the machine has.
+    static void GatherDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition,
+                            Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent);
 
     // A run of consecutive blended draws, in the SORTED order, sharing a blend.
     //

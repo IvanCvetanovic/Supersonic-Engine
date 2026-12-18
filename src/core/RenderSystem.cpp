@@ -1177,6 +1177,86 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
     return plan;
 }
 
+void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition,
+                               Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent) {
+    opaque.clear();
+    transparent.clear();
+
+    const bool anyInactive = Activation::Any(registry);
+
+    auto view = registry.view<WorldTransformComponent, RenderableComponent>();
+    for (auto entity : view) {
+        const auto& world = view.get<WorldTransformComponent>(entity);
+        const auto& renderable = view.get<RenderableComponent>(entity);
+
+        if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+
+        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        if (!mesh || mesh->indexCount == 0) continue;
+
+        glm::vec3 worldMin, worldMax;
+        Frustum::TransformAABB(world.matrix, renderable.localBoundsMin, renderable.localBoundsMax,
+                               worldMin, worldMax);
+        if (!frustum.IntersectsAABB(worldMin, worldMax)) {
+            ++stats.culled;
+            continue;
+        }
+        ++stats.drawn;
+
+        // Diverted AFTER culling, so an off-screen pane costs nothing and the
+        // culled count stays honest.
+        const auto* material = registry.try_get<MaterialComponent>(entity);
+        const bool clampToEdge = material != nullptr && material->clampToEdge;
+        if (material && material->transparent) {
+            const glm::vec3 centre = (worldMin + worldMax) * 0.5f;
+            ++stats.transparentDrawn;
+            transparent.push_back(TransparentDraw{
+                entity, mesh, world.matrix,
+                renderable.albedoTextureID, renderable.normalTextureID,
+                renderable.ormTextureID, renderable.overlayTextureID,
+                glm::dot(centre - viewPosition, frustum.ViewDirection()),
+                renderable.sortKey,
+                static_cast<uint32_t>(transparent.size()),
+                EquationFor(material->blend),
+                renderable.glossTextureID,
+                clampToEdge,
+                renderable.sortLayer,
+                YRankOf(renderable, world.matrix)});
+            continue;
+        }
+
+        // Gathered, not recorded. An order cannot be chosen for draws that
+        // have already been submitted.
+        opaque.push_back(OpaqueDraw{
+            world.matrix,
+            mesh->vertexBuffer->GetBuffer(),
+            mesh->indexBuffer->GetBuffer(),
+            entity,
+            mesh->indexCount,
+            renderable.meshID,
+            renderable.albedoTextureID,
+            renderable.normalTextureID,
+            renderable.ormTextureID,
+            renderable.overlayTextureID,
+            renderable.sortKey,
+            renderable.glossTextureID,
+            clampToEdge,
+            renderable.sortLayer,
+            YRankOf(renderable, world.matrix)});
+    }
+
+    // Only when somebody has an opinion. With every key equal this returns
+    // false having touched nothing, and the loop below records exactly the
+    // sequence the view produced - which is what it recorded before this
+    // existed.
+    SortOpaqueDraws(opaque);
+
+    // The blended list's order is decided here too, and not in the pass that records it: a suite that runs the gather then sees the order a frame would draw in,
+    // and a draw that is dropped from the blended pass does not change it. Three keys and the gather order, a total order (SortTransparentDraws).
+    SortTransparentDraws(transparent);
+}
+
 void RenderSystem::Render(
     entt::registry& registry,
     VulkanPipeline& pipeline,
@@ -1232,7 +1312,6 @@ void RenderSystem::Render(
     // frame in the engine's busiest function. Cleared at the top of each use, and
     // only ever filled and read inside the one call, so nothing outlives it.
     static thread_local std::vector<TransparentDraw> transparent;
-    transparent.clear();
 
     // ONE ITEM PER DRAW A PASS WILL SUBMIT, gathered before any of it is
     // recorded.
@@ -1354,77 +1433,10 @@ void RenderSystem::Render(
     // invisible when it is missing until two passes disagree about what is
     // bound.
     static thread_local std::vector<OpaqueDraw> opaque;
-    opaque.clear();
 
-    const bool anyInactive = Activation::Any(registry);
-
-    auto view = registry.view<WorldTransformComponent, RenderableComponent>();
-    for (auto entity : view) {
-        const auto& world = view.get<WorldTransformComponent>(entity);
-        const auto& renderable = view.get<RenderableComponent>(entity);
-
-        if (!renderable.isVisible) continue;
-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
-
-        const GpuMesh* mesh = meshes.Get(renderable.meshID);
-        if (!mesh || mesh->indexCount == 0) continue;
-
-        glm::vec3 worldMin, worldMax;
-        Frustum::TransformAABB(world.matrix, renderable.localBoundsMin, renderable.localBoundsMax,
-                               worldMin, worldMax);
-        if (!frustum.IntersectsAABB(worldMin, worldMax)) {
-            ++stats.culled;
-            continue;
-        }
-        ++stats.drawn;
-
-        // Diverted AFTER culling, so an off-screen pane costs nothing and the
-        // culled count stays honest.
-        const auto* material = registry.try_get<MaterialComponent>(entity);
-        const bool clampToEdge = material != nullptr && material->clampToEdge;
-        if (material && material->transparent) {
-            const glm::vec3 centre = (worldMin + worldMax) * 0.5f;
-            ++stats.transparentDrawn;
-            transparent.push_back(TransparentDraw{
-                entity, mesh, world.matrix,
-                renderable.albedoTextureID, renderable.normalTextureID,
-                renderable.ormTextureID, renderable.overlayTextureID,
-                glm::dot(centre - viewPosition, frustum.ViewDirection()),
-                renderable.sortKey,
-                static_cast<uint32_t>(transparent.size()),
-                EquationFor(material->blend),
-                renderable.glossTextureID,
-                clampToEdge,
-                renderable.sortLayer,
-                YRankOf(renderable, world.matrix)});
-            continue;
-        }
-
-        // Gathered, not recorded. An order cannot be chosen for draws that
-        // have already been submitted.
-        opaque.push_back(OpaqueDraw{
-            world.matrix,
-            mesh->vertexBuffer->GetBuffer(),
-            mesh->indexBuffer->GetBuffer(),
-            entity,
-            mesh->indexCount,
-            renderable.meshID,
-            renderable.albedoTextureID,
-            renderable.normalTextureID,
-            renderable.ormTextureID,
-            renderable.overlayTextureID,
-            renderable.sortKey,
-            renderable.glossTextureID,
-            clampToEdge,
-            renderable.sortLayer,
-            YRankOf(renderable, world.matrix)});
-    }
-
-    // Only when somebody has an opinion. With every key equal this returns
-    // false having touched nothing, and the loop below records exactly the
-    // sequence the view produced - which is what it recorded before this
-    // existed.
-    SortOpaqueDraws(opaque);
+    // THE GATHER, which is a function of its own (GatherDraws) so that the step from a renderable to a draw record - the sorting layer and the y rank it hands the two
+    // sorts - is something a suite runs rather than a statement nobody checks; both lists come back in the order their passes will record.
+    GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent);
 
     // WHAT MAKES TWO DRAWS ONE DRAW is decided by PlanPass now, over the
     // items gathered here: everything that is not per-instance has to match -
@@ -1582,7 +1594,7 @@ void RenderSystem::Render(
     // the comparator is a total order and the frame a scene produces does not
     // depend on what std::sort felt like doing with equal elements.
     if (!transparent.empty()) {
-        SortTransparentDraws(transparent);
+        // Already sorted: GatherDraws did it.
 
         // ONE PIPELINE PER RUN of equal blend, taken in the sorted order - see
         // BlendRun for why the list is not grouped by blend instead. A frame
