@@ -122,6 +122,11 @@ public:
     static ParticleRecordFit ParticlesThatFit(size_t gathered, size_t recordsUsed,
                                               uint32_t maxInstances);
 
+    // What a frame reports of the particles `ParticlesThatFit` refused: they are added to `dropped` (the `Dropped draws` row) and to `particlesDropped`.
+    // Pure and apart from `Render`, so that the two counters the speed gate and the readout trust are held by a suite and not only by a run of the
+    // engine on a scene with more particles than the buffer has records.
+    static void CountRefusedParticles(Stats& stats, const ParticleRecordFit& fit);
+
     // Draws every visible entity using its own MeshComponent geometry,
     // MaterialComponent parameters and its own albedo texture, rather than one
     // hardcoded cube and one global checkerboard for everything.

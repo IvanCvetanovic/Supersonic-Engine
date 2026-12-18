@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -133,6 +134,46 @@ static void testARotatedAndScaledParentPlacesTheOriginThroughTheWholeChain() {
     CHECK_NEAR(origin.z, expected.z);
 }
 
+static bool sameMatrix(const glm::mat4& a, const glm::mat4& b) {
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            if (bitsOf(a[column][row]) != bitsOf(b[column][row])) return false;
+        }
+    }
+    return true;
+}
+
+// The edges of `TransformSystem::CurrentWorldMatrix`, which the audio listener and the emitter's origin both read: an entity with no transform, one
+// with no parent, and a hierarchy that is a loop. (The statement sweep found each of these deletions unnoticed: the audio suites and the cases above
+// all use an entity with a transform and a chain that ends.)
+static void testCurrentWorldMatrixAtItsEdges() {
+    entt::registry registry;
+
+    const entt::entity bare = registry.create();
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, bare), glm::mat4(1.0f)), "an entity with no transform and no cache is the identity");
+    registry.emplace<WorldTransformComponent>(bare).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 5.0f, 6.0f));
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, bare), registry.get<WorldTransformComponent>(bare).matrix),
+              "and with a cached world matrix it is that, there being nothing to compose");
+
+    // Its own model matrix, to the bit: composing a chain of one multiplies the identity in, which turns a negative zero into a positive one.
+    const entt::entity solo = registry.create();
+    auto& soloTransform = registry.emplace<TransformComponent>(solo);
+    soloTransform.position = glm::vec3(0.0f, 2.0f, -0.0f);
+    soloTransform.rotation = glm::vec3(0.0f);
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, solo), soloTransform.getModelMatrix()),
+              "an entity with no parent is its own model matrix to the bit, negative zeros included");
+
+    // A hierarchy that is a loop is cut where it closes: the entity, then its parent, and no more (not the loop composed round to the chain's limit).
+    const entt::entity a = registry.create();
+    const entt::entity b = registry.create();
+    registry.emplace<TransformComponent>(a).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    registry.emplace<TransformComponent>(b).position = glm::vec3(0.0f, 10.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(a, b);
+    registry.emplace<HierarchyComponent>(b, a);
+    const glm::mat4 once = registry.get<TransformComponent>(b).getModelMatrix() * registry.get<TransformComponent>(a).getModelMatrix();
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, a), once), "a loop in the hierarchy is composed once, from where it closes");
+}
+
 static void testAnUnparentedEmitterIsBornWhereItsTransformIsToTheBit() {
     // The pin of a default emitter says the same through a whole run; this is the single edge of the fix: an entity with no parent
     // reads NO matrix and NO resolved cache. A stale WorldTransformComponent that disagrees with the local position must not matter,
@@ -186,6 +227,18 @@ static void testTheParticlesThatFitAreWhatTheBufferHasRoomFor() {
             CHECK_MSG(result.fit == (gathered < room ? gathered : room), "fit is the smaller of the gathered and the room");
         }
     }
+}
+
+// What the frame reports of the refused: both counters, added to what they held (a frame may count other refusals first).
+static void testTheRefusedParticlesAreCountedInBothCounters() {
+    RenderSystem::Stats stats;
+    stats.dropped = 3u;
+    stats.particlesDropped = 0u;
+    RenderSystem::CountRefusedParticles(stats, RenderSystem::ParticlesThatFit(70000, 1000, 65536));
+    CHECK_MSG(stats.particlesDropped == 5464u, "the particles that had no record are counted apart");
+    CHECK_MSG(stats.dropped == 3u + 5464u, "and are added to the Dropped draws the frame already had");
+    RenderSystem::CountRefusedParticles(stats, RenderSystem::ParticlesThatFit(100, 0, 65536));
+    CHECK_MSG(stats.particlesDropped == 5464u && stats.dropped == 3u + 5464u, "a frame that refused none adds nothing");
 }
 
 // ---- shapes and directions (X6, steps 2 and 3) ---------------------------------------------------------------------------------------
@@ -1052,6 +1105,16 @@ static void testPlayControlStateTransitions() {
     ParticleSystem::Play(playing);
     CHECK_MSG(playing.systemTime == 0.0f && playing.emitAccumulator == 0.0f, "Play on a stopped emitter begins a new run");
 
+    // A run that is stopped owes nothing: the prewarm Play asked for and no update has played yet is cancelled with the run, not left in the component
+    // for whatever resumes it. (No path reads it again before Play has made it afresh, so this is the component's own invariant and not a visible
+    // behaviour: the statement sweep found it unobserved.)
+    ParticleEmitterComponent prewarmed;
+    prewarmed.prewarm = true;
+    ParticleSystem::Play(prewarmed);
+    CHECK_MSG(prewarmed.prewarmPending, "the control: a prewarming emitter that was started owes its prewarm");
+    ParticleSystem::Stop(prewarmed);
+    CHECK_MSG(!prewarmed.prewarmPending && prewarmed.playState == S::Stopped, "Stop cancels what the run owed");
+
     // Clear touches the live particles and nothing else.
     ParticleEmitterComponent cleared;
     cleared.playState = S::Paused; cleared.systemTime = 2.0f; cleared.emitAccumulator = 0.75f; cleared.pendingBurst = 3u; cleared.spawnCount = 40u;
@@ -1234,6 +1297,70 @@ static void testPrewarmFillsThePoolAtTheStartOfARun() {
     CHECK_MSG(pending.emitter().pendingBurst == 0u && pending.emitter().spawnCount == 9u, "a pending burst is spent once, by the real update");
 }
 
+// A prewarm is the run's own past: `lifetime` seconds of the same step an update takes (rate, bursts, spawns, integration), played at once. So an emitter
+// that prewarms and is updated once is, to the bit, an emitter that did not and was updated 120 times of a sixtieth of a second and once more; it is played
+// once and not again (a second frame is one more step, not another two seconds), and a lifetime that is not a length of time is not played at all.
+static void testAPrewarmIsTheStepsOfTheRunItReplacesAndIsPlayedOnce() {
+    const float dt = 1.0f / 60.0f;
+    for (const int later : {0, 7}) {
+        Rig warm(60.0f, 4096u, 2.0f);
+        warm.emitter().prewarm = true;
+        for (int i = 0; i < 1 + later; ++i) warm.step(dt);
+        Rig stepped(60.0f, 4096u, 2.0f);
+        for (int i = 0; i < 121 + later; ++i) stepped.step(dt);
+
+        const ParticleEmitterComponent& a = warm.emitter();
+        const ParticleEmitterComponent& b = stepped.emitter();
+        const std::string when = " (" + std::to_string(later) + " frames after the first)";
+        CHECK_MSG(a.spawnCount == b.spawnCount && a.spawnCount > 100u, "the same particles were thrown" + when);
+        CHECK_MSG(bitsOf(a.systemTime) == bitsOf(b.systemTime) && bitsOf(a.emitAccumulator) == bitsOf(b.emitAccumulator), "on the same clock and the same accumulator" + when);
+        CHECK_MSG(!a.prewarmPending, "and nothing is owed any more" + when);
+        bool same = a.particles.size() == b.particles.size();
+        for (size_t i = 0; same && i < a.particles.size(); ++i) {
+            const Particle& x = a.particles[i];
+            const Particle& y = b.particles[i];
+            same = x.active == y.active && sameBits(x.position, y.position) && sameBits(x.velocity, y.velocity) && bitsOf(x.lifetime) == bitsOf(y.lifetime);
+        }
+        CHECK_MSG(same, "every particle is where, as fast and as old as the stepped run's" + when);
+    }
+
+    // A lifetime that is not a length of time warms nothing: the clock after the first frame is that frame and no more.
+    for (const float lifetime : {std::nanf(""), std::numeric_limits<float>::infinity(), 0.0f, -3.0f}) {
+        Rig odd(60.0f, 64u, lifetime);
+        odd.emitter().prewarm = true;
+        odd.step(dt);
+        CHECK_MSG(bitsOf(odd.emitter().systemTime) == bitsOf(dt), "a lifetime of " + std::to_string(lifetime) + " is not warmed");
+    }
+}
+
+// What is not a frame is not stepped: no time, time going back and not a number leave the emitter as it was. (An update was already guarded; the
+// preview, which the editor calls with ImGui's delta, was written to the same rule.)
+static void testAFrameThatIsNotATimeChangesNothing() {
+    Rig rig(10.0f, 256u, 1.0f);
+    for (int i = 0; i < 20; ++i) rig.step(1.0f / 60.0f);
+    ParticleSystem::Burst(rig.emitter(), 3u);   // pending, so that a step that ran would show
+    const auto snapshot = [&rig]() {
+        const ParticleEmitterComponent& e = rig.emitter();
+        std::string text = std::to_string(e.spawnCount) + "," + std::to_string(bitsOf(e.systemTime)) + "," + std::to_string(bitsOf(e.emitAccumulator)) + "," +
+                           std::to_string(e.pendingBurst) + "," + std::to_string(static_cast<int>(e.playState)) + ";";
+        for (const Particle& p : e.particles) {
+            text += std::to_string(p.active) + "," + std::to_string(bitsOf(p.position.x)) + "," + std::to_string(bitsOf(p.position.y)) + "," +
+                    std::to_string(bitsOf(p.lifetime)) + ";";
+        }
+        return text;
+    };
+    CHECK_MSG(rig.emitter().emitAccumulator != 0.0f && rig.emitter().spawnCount > 0u, "the control: the emitter is mid-run, with a fraction in its accumulator");
+    const std::string before = snapshot();
+    for (const float bad : {0.0f, -0.5f, std::nanf("")}) {
+        rig.step(bad);
+        CHECK_MSG(snapshot() == before, "an update of " + std::to_string(bad) + " seconds changes nothing");
+        ParticleSystem::Preview(rig.registry, rig.entity, bad);
+        CHECK_MSG(snapshot() == before, "and so does a preview of it");
+    }
+    rig.step(1.0f / 60.0f);
+    CHECK_MSG(snapshot() != before, "while a real frame does");
+}
+
 static void testTheControlsAndTheBurstsNeverReachTheHash() {
     Rig rig(60.0f);
     rig.registry.emplace<TagComponent>(rig.entity, "E");
@@ -1263,6 +1390,10 @@ static void testResetRuntimeLeavesAFreshComponentAndKeepsWhatWasAuthored() {
     for (int i = 0; i < 30; ++i) rig.step(1.0f / 64.0f);
     ParticleSystem::Burst(emitter, 3u);
     ParticleSystem::Pause(emitter);
+    // A rate that is a whole number a frame leaves the accumulator at exactly 0 and a started run owes no prewarm, so set both by hand: a reset that
+    // forgot either would otherwise be indistinguishable from one that cleared it (the statement sweep found each deletion unnoticed).
+    emitter.emitAccumulator = 0.75f;
+    emitter.prewarmPending = true;
     ParticleSystem::ResetRuntime(emitter);
     CHECK_MSG(emitter.particles.empty() && emitter.spawnCount == 0u && emitter.emitAccumulator == 0.0f && emitter.playState == EmitterPlayState::Idle &&
                   emitter.systemTime == 0.0f && emitter.pendingBurst == 0u && !emitter.prewarmPending,
@@ -1339,6 +1470,8 @@ static void runTests() {
     testPlayOnAwakeAndTheFirstUpdate();
     testPrewarmFillsThePoolAtTheStartOfARun();
     testTheControlsAndTheBurstsNeverReachTheHash();
+    testAPrewarmIsTheStepsOfTheRunItReplacesAndIsPlayedOnce();
+    testAFrameThatIsNotATimeChangesNothing();
     testResetRuntimeLeavesAFreshComponentAndKeepsWhatWasAuthored();
     testThePreviewIsAnUpdateThatDoesNotStartAnIdleEmitter();
     testEveryShapeMakesWhatItsDrawsSay();
@@ -1349,10 +1482,12 @@ static void runTests() {
     testASpawnIsAPureFunctionOfItsInputs();
     testTheAccumulatorSurvivesWhatWasUndefined();
     testTheParticlesThatFitAreWhatTheBufferHasRoomFor();
+    testTheRefusedParticlesAreCountedInBothCounters();
     testAParentedEmitterIsBornAtItsWorldPosition();
     testTheOriginIsTheChainAsItIsNowNotLastFramesResolve();
     testARotatedAndScaledParentPlacesTheOriginThroughTheWholeChain();
     testAnUnparentedEmitterIsBornWhereItsTransformIsToTheBit();
+    testCurrentWorldMatrixAtItsEdges();
 }
 
-TEST_MAIN("test_emitters", 419)
+TEST_MAIN("test_emitters", 448)

@@ -218,18 +218,28 @@ static void testThePreviewNeverReachesTheHash() {
 
 namespace {
 
+// How tall the window the section is drawn in is, and how far down `find` looks for a widget (a list of 256 bursts is 6,000 pixels long).
+float g_windowHeight = 4100.0f;
+float g_findDepth = 1500.0f;
+
 struct HeadlessImGui {
-    HeadlessImGui() {
+    explicit HeadlessImGui(float windowHeight = 4100.0f, float findDepth = 1500.0f) {
+        g_windowHeight = windowHeight;
+        g_findDepth = findDepth;
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(900.0f, 4200.0f);
+        io.DisplaySize = ImVec2(900.0f, windowHeight + 100.0f);
         io.DeltaTime = 1.0f / 60.0f;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         io.IniFilename = nullptr;
         io.ConfigInputTrickleEventQueue = false;
         io.AddFocusEvent(true);
     }
-    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    ~HeadlessImGui() {
+        ImGui::DestroyContext();
+        g_windowHeight = 4100.0f;
+        g_findDepth = 1500.0f;
+    }
     HeadlessImGui(const HeadlessImGui&) = delete;
     HeadlessImGui& operator=(const HeadlessImGui&) = delete;
 };
@@ -247,7 +257,7 @@ DrawResult drawFrame(ParticleEmitterComponent& emitter, const std::vector<std::s
     DrawResult result;
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
-    ImGui::SetNextWindowSize(ImVec2(760.0f, 4100.0f));
+    ImGui::SetNextWindowSize(ImVec2(760.0f, g_windowHeight));
     ImGui::Begin("Emitter", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
     result.idStackBefore = ImGui::GetCurrentWindow()->IDStack.Size;
     result.changed = EmitterInspector::Draw(emitter);
@@ -268,7 +278,7 @@ DrawResult drawFrame(ParticleEmitterComponent& emitter, const std::vector<std::s
 // Moves the pointer down the window, at a run of distances from its left edge (a SmallButton on a row is 23 pixels wide), until ImGui is over the widget `label` names.
 std::optional<ImVec2> find(ParticleEmitterComponent& emitter, const std::string& label) {
     for (float x = 40.0f; x < 480.0f; x += 12.0f) {
-        for (float y = 30.0f; y < 1500.0f; y += 5.0f) {
+        for (float y = 30.0f; y < g_findDepth; y += 5.0f) {
             ImGui::GetIO().AddMousePosEvent(x, y);
             const DrawResult probe = drawFrame(emitter, {label});
             if (probe.hovered != 0 && probe.hovered == probe.wanted.front()) return ImVec2(x, y);
@@ -308,6 +318,33 @@ bool drag(ParticleEmitterComponent& emitter, const std::string& label, float pre
     ImGui::GetIO().AddMouseButtonEvent(0, false);
     drawFrame(emitter);
     ImGui::GetIO().AddMousePosEvent(-1.0f, -1.0f);
+    drawFrame(emitter);
+    return true;
+}
+
+// Ctrl+click on the widget `label`, which turns a drag into a text field, type `text` into it and press Enter: how a person types a number.
+bool typeInto(ParticleEmitterComponent& emitter, const std::string& label, const char* text) {
+    const std::optional<ImVec2> at = find(emitter, label);
+    if (!at) return false;
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(at->x, at->y);
+    drawFrame(emitter);
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    drawFrame(emitter);
+    io.AddMouseButtonEvent(0, true);
+    drawFrame(emitter);
+    io.AddMouseButtonEvent(0, false);
+    drawFrame(emitter);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    drawFrame(emitter);
+    io.AddInputCharactersUTF8(text);
+    drawFrame(emitter);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    drawFrame(emitter);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    drawFrame(emitter);
+    drawFrame(emitter);
+    io.AddMousePosEvent(-1.0f, -1.0f);
     drawFrame(emitter);
     return true;
 }
@@ -385,11 +422,19 @@ static void testAddingAndRemovingABurstAndThePreviewRow() {
     CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst"), "the Add Burst button is on the window");
     CHECK_MSG(emitter.bursts.size() == 1u && emitter.bursts[0] == EmitterBurst{}, "one press adds one default burst");
     CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst") && emitter.bursts.size() == 2u, "and another");
+    CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst") && emitter.bursts.size() == 3u, "and a third");
 
-    // Mark the second one, and press the trash can of the first row: its ID is the icon in the scope of row 0.
-    if (emitter.bursts.size() >= 2u) emitter.bursts[1].count = 99u;
-    CHECK_MSG(click(emitter, "0|" ICON_FA_TRASH) && emitter.bursts.size() == 1u, "a trash can removes the burst on its row");
-    CHECK_MSG(!emitter.bursts.empty() && emitter.bursts[0].count == 99u, "the one that went was the first");
+    // Mark them, and press a trash can: its ID is the icon in the scope of its row. The middle row first (a trash can that always removed the first
+    // would pass a test that only ever pressed the first row's), then the first.
+    if (emitter.bursts.size() >= 3u) {
+        emitter.bursts[0].count = 11u;
+        emitter.bursts[1].count = 22u;
+        emitter.bursts[2].count = 33u;
+    }
+    CHECK_MSG(click(emitter, "1|" ICON_FA_TRASH) && emitter.bursts.size() == 2u, "a trash can removes the burst on its row");
+    CHECK_MSG(emitter.bursts.size() == 2u && emitter.bursts[0].count == 11u && emitter.bursts[1].count == 33u, "the one that went was the middle one");
+    CHECK_MSG(click(emitter, "0|" ICON_FA_TRASH) && emitter.bursts.size() == 1u, "and the first row's removes the first");
+    CHECK_MSG(!emitter.bursts.empty() && emitter.bursts[0].count == 33u, "the one that stayed was the last");
 
     CHECK_MSG(click(emitter, ICON_FA_PLAY "  Play") && emitter.playState == EmitterPlayState::Playing, "Play starts the emitter");
     CHECK_MSG(click(emitter, ICON_FA_PAUSE "  Pause") && emitter.playState == EmitterPlayState::Paused, "Pause pauses it");
@@ -407,8 +452,39 @@ static void testAddingAndRemovingABurstAndThePreviewRow() {
     expected.emitRate = 0.0f;
     expected.particleLifetime = 2.0f;
     expected.bursts = {EmitterBurst{}};
-    expected.bursts[0].count = 99u;
+    expected.bursts[0].count = 33u;
     CHECK_MSG(authored(emitter) == authored(expected), "and the authored fields are the one burst and nothing else");
+}
+
+static void testATypedValueObeysTheFloorToo() {
+    // A drag is clamped by its range whatever flags it has; a number TYPED into it (Ctrl+click) is clamped only if the widget says so, and a typed
+    // -5 is a negative rate or a negative lifetime that a person did not mean. The control: a typed value past the old ceilings does stay.
+    HeadlessImGui imgui;
+    ParticleEmitterComponent emitter;
+    drawFrame(emitter);
+    drawFrame(emitter);
+
+    CHECK_MSG(typeInto(emitter, "Emit Rate", "500"), "the Emit Rate field takes a typed number");
+    CHECK_MSG(emitter.emitRate == 500.0f, "a typed 500 stays (the old ceiling was 100)");
+    CHECK_MSG(typeInto(emitter, "Emit Rate", "-5"), "and takes another");
+    CHECK_MSG(emitter.emitRate == 0.0f, "a typed -5 is held to the floor, 0");
+
+    CHECK_MSG(typeInto(emitter, "Lifetime", "30") && emitter.particleLifetime == 30.0f, "a typed 30 stays as a lifetime (the old ceiling was 10)");
+    CHECK_MSG(typeInto(emitter, "Lifetime", "-2") && emitter.particleLifetime == 0.0f, "a typed -2 is held to the floor, 0");
+}
+
+static void testTheAddButtonStopsWhereTheSceneReaderStops() {
+    // A scene keeps kMaxBurstsPerEmitter bursts and says so about the rest, so the button that makes more is disabled at that number: one below it
+    // still adds, and at it does not. (The list is 6,000 pixels long, so this window is tall.)
+    HeadlessImGui imgui(9000.0f, 8200.0f);
+    ParticleEmitterComponent emitter;
+    emitter.bursts.assign(kMaxBurstsPerEmitter - 1u, EmitterBurst{});
+    drawFrame(emitter);
+    drawFrame(emitter);
+
+    CHECK_MSG(click(emitter, ICON_FA_PLUS "  Add Burst") && emitter.bursts.size() == kMaxBurstsPerEmitter, "one below the cap the button adds the last burst");
+    click(emitter, ICON_FA_PLUS "  Add Burst");   // may not be found at all: a disabled button is not a thing the pointer can press
+    CHECK_MSG(emitter.bursts.size() == kMaxBurstsPerEmitter, "and at the cap it adds none");
 }
 
 static void runTests() {
@@ -423,6 +499,8 @@ static void runTests() {
     testTheSectionDrawsEveryShapeAndDirectionAndChangesNothingItWasNotTold();
     testEmitRateAndLifetimeAreHeldToTheirFloorAndNothingElse();
     testAddingAndRemovingABurstAndThePreviewRow();
+    testATypedValueObeysTheFloorToo();
+    testTheAddButtonStopsWhereTheSceneReaderStops();
 }
 
-TEST_MAIN("test_emitterui", 46)
+TEST_MAIN("test_emitterui", 57)
