@@ -11,7 +11,7 @@ The work is [card S18](2026-11-27-plan/cards/S18.md) of the [detailed plan](2026
 is the tip of that branch at which this file exists. **Nobody has looked at any of it on a real GPU, in the editor with a mouse, or in a game: the cloud has no GPU, no eyes, no pointer and no
 game with a skinned character in it.** Everything below that says "look" or "click" is the part that is yours. The commits are listed in the card's As built and the tracker row; the steps:
 card, step 1 (easing and tween), step 2 (sprite events and `finished`), step 3 (skeletal events and `finished`), step 4 (sockets), step 5 (the script ABI's animation block, 14.12, the sample
-`AnimationDemoScript`, the scene `AnimationDemo` and its replay pin), step 6 (the Inspector's sections and the documentation), then the closing commit (the mutants' folder, this file).
+`AnimationDemoScript`, the scene `AnimationDemo` and its replay pin), step 6 (the Inspector's sections and the documentation), then the closing commits (the mutation pass and the tests its survivors asked for; the card's As built, the tracker row and the table of what the cloud checked in this file).
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Like the other records in this directory this is a dated snapshot: append your results to the
 Outcome at the foot, on a branch (`local-verification-s18`), and do not edit the sections above it.
@@ -44,8 +44,13 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 | Gate | What it showed |
 |---|---|
 | Every new case failed first | against stubs with the final signatures or the previous code, each suite's log kept: `test_tween` 435 checks and 236 failures, `test_simdriver` 1969 and 8, `test_sprite` 128 and 19, `test_skeletal` 271 and 56, then 291 and 1, then 372 and 40, `test_scriptabi` 1221 and 97, `test_scripts` 318 and 3, and the Inspector case 401 and 7, none of them a crash |
-| A WERROR build of every target, GCC 13.3, Release | exit 0, no warning (step 6 tree) |
-| `ctest` of the touched suites under `xvfb-run -a` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` | `test_tween`, `test_sprite`, `test_skeletal`, `test_scriptabi`, `test_scripts`, `test_simdriver`, `test_serialize`, `test_undo`, `test_collideredit`, all passed (step 6 tree); the closing gates below are the whole tree |
+| A WERROR build of every target, GCC 13.3, Release | exit 0, no warning (at the closing commit) |
+| `ctest`, the whole tree, `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` under `xvfb-run -a` | 93 entries: 91 passed, 2 Skipped by their own lines (`test_inputmap`, no comma locale; `test_hotreload`, the cloud runs as root), 0 failed. `test_tween` 553 checks, `test_sprite` 166, `test_skeletal` 438, `test_scripts` 332, `test_scriptabi` 1246, `test_simdriver` 1973 |
+| `tools/check.sh docs` | passed |
+| `tools/check.sh replay` and the simulation corpus | every pinned recording reproduced as before, both corrupted-checkpoint controls caught; the corpus's 29 lines identical to the Wave 1 base in every file (70), and byte-identical between two runs of this build |
+| `tools/check.sh headless`, `frames`, `speed`; `tools/fixtures.py diff` | the link check passed with every control held; `frames` passed; the four speed scenes' `[Counts]` and `[Sim]` equal `counts.json` exactly (milliseconds not compared); 11 of 11 fixture pictures identical to the Wave 1 gate's engine |
+| Clang 18.1.3, `-Werror`, its own tree | every target builds with no warning; 93 `ctest` entries, 91 passed and the same 2 Skipped; the six touched suites report GCC's check counts to the check; `SupersonicHeadless` built by Clang records `PIN_ANIMATIONDEMO` exactly (a second compiler and standard library on one CPU, which is not the proof L2 asks for) |
+| The mutation pass | 158 hand-written mutants: 153 killed, 5 alive and argued equivalent; 547 statement deletions over every line S18 added: every survivor killed, argued, or (the hash fold's domain word) killed by the replay pin. The README of `2026-12-18-s18-mutants` has the tables, the reasons and the tests the survivors asked for |
 | The new replay pin | recorded identically by `SupersonicHeadless` and the windowed app, plain and packaged, both controls caught at tick 180 and tick 60 |
 | `tests/smoke/socket_prop.scene` as a packaged game on lavapipe | the blue cube is drawn beside the upper segment and moves between frame 4 and frame 40 with the bend; the two pictures differ (md5 `31da6f2e650b400d86d9854b0ebd3704` and `6c854fbc31611023b204b58c4f02d216`, a same-machine record and not a pin); no `SocketSystem` warning |
 
@@ -68,7 +73,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 
 | What | Expected | Why |
 |---|---|---|
-| ctest on MSVC, Debug and Release | every entry passes (`test_hotreload` RUNS for a user who cannot write into the plugin folder; `test_activation` and `test_inputmap` may end Skipped as in the cloud); `test_tween` 445 checks, `test_sprite` 150, `test_skeletal` 401, `test_scriptabi` 1231, `test_scripts` 326 (230 without the plugin), `test_simdriver` unchanged apart from the three S18 cases | the counts are the cloud's; a platform may differ only in a Skipped leg, never a failure |
+| ctest on MSVC, Debug and Release | every entry passes (`test_hotreload` RUNS for a user who cannot write into the plugin folder; `test_activation` and `test_inputmap` may end Skipped as in the cloud); `test_tween` 553 checks, `test_sprite` 166, `test_skeletal` 438, `test_scriptabi` 1246, `test_scripts` 332 (a build without the plugin runs fewer: its floor is 230), `test_simdriver` 1973, unchanged apart from the three S18 cases | the counts are the cloud's; a platform may differ only in a Skipped leg, never a failure |
 | `MainScene`, `TimeStutter`, `RandomWalk`, `SignalDemo` replays | the checkpoints above, unchanged, on MSVC and on both CPUs | S18 adds statements to the tick that do nothing for a world with no tween and no event track |
 | `AnimationDemo` replay | `0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,180:ae041befe60bf23f` on every machine | tween arithmetic is IEEE and DetMath; the sample script's state is hashed |
 | the socket scene, hidden, twice | the same PNG byte for byte; no `SocketSystem` warning in the log | deterministic on one machine |
