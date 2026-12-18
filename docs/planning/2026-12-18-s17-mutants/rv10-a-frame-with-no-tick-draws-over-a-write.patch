@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..4a2adf2 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -98,7 +98,7 @@ void putPartBack(glm::vec3& live, glm::vec3& current, const glm::vec3& drawn, bo
+ // starts from it, at rest; every other number is drawn. `slide` is what the numbers would be drawn as.
+ void drawPart(glm::vec3& live, glm::vec3& previous, glm::vec3& current, const glm::vec3& drawn, bool engineMade, const glm::vec3& slide) {
+     for (int k = 0; k < 3; ++k) {
+-        if (engineMade && !sameBits(live[k], drawn[k])) previous[k] = current[k] = live[k];
++        if (false && engineMade && !sameBits(live[k], drawn[k])) previous[k] = current[k] = live[k];
+         else live[k] = slide[k];
+     }
+ }

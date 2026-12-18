@@ -11,7 +11,7 @@ import json, os, subprocess, sys, time
 WT = '/tmp/w3-mut-s17'
 BUILD = WT + '/build'
 KEEP = '/home/user/w3c/docs/planning/2026-12-18-s17-mutants'
-EVID = '/home/user/w3-evidence/S17/mutants'
+EVID = os.environ.get('MUTATE_EVID', '/home/user/w3-evidence/S17/mutants')
 os.makedirs(KEEP, exist_ok=True)
 os.makedirs(EVID, exist_ok=True)
 
@@ -51,12 +51,16 @@ def main():
         open(log, 'w').close()
         path = WT + '/' + m['file']
         src = open(path).read()
-        n = src.count(m['old'])
-        if n != 1:
-            print('%s: old text occurs %d times' % (m['id'], n))
+        # one edit (old/new) or several at once (edits: [{old, new}, ...]); each old text must occur exactly once
+        edits = m.get('edits') or [{'old': m['old'], 'new': m['new']}]
+        bad = [e['old'][:40] for e in edits if src.count(e['old']) != 1]
+        if bad:
+            print('%s: old text does not occur exactly once: %s' % (m['id'], bad))
             results.append((m['id'], 'BAD-SPEC', ''))
             continue
-        open(path, 'w').write(src.replace(m['old'], m['new']))
+        for e in edits:
+            src = src.replace(e['old'], e['new'])
+        open(path, 'w').write(src)
         rc, patch = run('git diff -- ' + m['file'], WT)
         open('%s/%s.patch' % (KEEP, m['id']), 'w').write(patch)
         t0 = time.time()

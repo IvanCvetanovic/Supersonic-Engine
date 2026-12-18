@@ -1974,19 +1974,37 @@ static void testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved() {
     CHECK_MSG(SceneSerializer::SerializeToString(registry).find("Interpolated") == std::string::npos, "an automatic component is not written");
     registry.get<InterpolatedTransformComponent>(entity).automatic = false;
 
-    // A hand-edited file: a negative, a text, and a value that is not an object are all an opt-in with no distance, not an error and not a limit.
-    for (const char* hostile : {"{\"TeleportDistance\": -4}", "{\"TeleportDistance\": \"far\"}", "true", "{\"TeleportDistance\": 1e999}"}) {
+    // A hand-edited file. What opts in is an object (whatever it holds) and the literal true; the shape that says no, false and null, is no opt-in, and so is a shape that says
+    // nothing a person could mean (a number, a text, an array), which is also logged. An opt-in whose distance is a negative, a text or 1e999 has no limit: not an error, and not a
+    // limit of the wrong sign. Each shape's components are COUNTED: a loop over what was found asserts nothing when nothing was, which is how a reader that opted nothing in once passed.
+    // `warnings` is how many lines "neither an object nor true or false" the read logs: one for the three shapes nobody can have meant, none for the five that mean yes or no.
+    struct Shape { const char* json; int components; int warnings; };
+    const Shape shapes[] = {
+        {"{\"TeleportDistance\": -4}", 1, 0}, {"{\"TeleportDistance\": \"far\"}", 1, 0}, {"{\"TeleportDistance\": 1e999}", 1, 0}, {"{}", 1, 0}, {"true", 1, 0},
+        {"false", 0, 0}, {"null", 0, 0}, {"0", 0, 1}, {"1", 0, 1}, {"\"yes\"", 0, 1}, {"[1, 2]", 0, 1}, {"[true]", 0, 1},
+    };
+    for (const Shape& shape : shapes) {
         entt::registry odd;
         std::string edited = text;
         const size_t at = edited.find("\"Interpolated\": {");
         const size_t end = edited.find('}', at);
         CHECK_MSG(at != std::string::npos && end != std::string::npos, "the hostile cases start from a scene that has the key");
         if (at == std::string::npos || end == std::string::npos) continue;
-        edited.replace(at, end - at + 1, std::string("\"Interpolated\": ") + hostile);
-        CHECK_MSG(SceneSerializer::DeserializeFromString(odd, edited).ok, std::string("a scene with Interpolated = ") + hostile + " loads");
-        for (const auto e : odd.view<InterpolatedTransformComponent>()) {
-            CHECK_MSG(odd.get<InterpolatedTransformComponent>(e).teleportDistance == 0.0f, std::string("and reads as no limit: ") + hostile);
+        edited.replace(at, end - at + 1, std::string("\"Interpolated\": ") + shape.json);
+        Log::Clear();
+        CHECK_MSG(SceneSerializer::DeserializeFromString(odd, edited).ok, std::string("a scene with Interpolated = ") + shape.json + " loads");
+        int warned = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "ComponentCodec" && entry.message.find("neither an object nor true or false") != std::string::npos) ++warned;
         }
+        CHECK_MSG(warned == shape.warnings, std::string("Interpolated = ") + shape.json + " logs " + std::to_string(shape.warnings) + " warning(s), not " + std::to_string(warned));
+        int count = 0;
+        for (const auto e : odd.view<InterpolatedTransformComponent>()) {
+            ++count;
+            CHECK_MSG(odd.get<InterpolatedTransformComponent>(e).teleportDistance == 0.0f && !odd.get<InterpolatedTransformComponent>(e).automatic,
+                      std::string("an opt-in reads as no limit, and as the scene's own: ") + shape.json);
+        }
+        CHECK_MSG(count == shape.components, std::string("Interpolated = ") + shape.json + (shape.components ? " opts in" : " does not opt in"));
     }
 
     // Read applies onto an entity that may already have the component (a prefab applied to a reused instance): the scene's component is a FRESH one, so

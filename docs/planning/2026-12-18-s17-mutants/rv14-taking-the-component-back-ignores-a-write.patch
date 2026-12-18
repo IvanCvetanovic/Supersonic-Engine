@@ -1,0 +1,17 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..306148a 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -168,7 +168,11 @@ void syncAutomaticComponents(entt::registry& registry) {
+     }
+     for (const entt::entity entity : remove) {
+         auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+-        if (auto* transform = registry.try_get<TransformComponent>(entity)) putTheWorldsPoseBack(registry, entity, interp, *transform);
++        if (auto* transform = registry.try_get<TransformComponent>(entity); transform && interp.captured) {
++            transform->position = interp.currentPosition;
++            transform->rotation = interp.currentRotation;
++            transform->scale = interp.currentScale;
++        }
+         registry.remove<InterpolatedTransformComponent>(entity);
+     }
+ 

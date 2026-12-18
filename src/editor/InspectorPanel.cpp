@@ -334,7 +334,9 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
     ImGui::Spacing();
     ImGui::Checkbox("Interpolate Dynamic Bodies", &physics.interpolateDynamicBodies);
     ImGui::TextDisabled("Draws each dynamic body between its last two ticks instead of on them. Bodies with a parent or children, and kinematic "
-                        "ones, are left alone; add Interpolated by hand to those. Presentation only: not in the state hash. Off by default.");
+                        "ones, are left alone; add Interpolated by hand to those. What the simulation reads and every periodic checkpoint are the same "
+                        "on or off, but a recording's FINAL checkpoint hashes the drawn pose, so turning this on changes it even at one frame rate, "
+                        "and a replay at another frame rate can read as diverged at its last tick. Off by default.");
 
     ImGui::Spacing();
     drawSolverGroup(registry, physics.solver);
@@ -1817,9 +1819,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (removableHeader<InterpolatedTransformComponent>("Interpolated", registry, entity)) {
             auto& interpolated = registry.get<InterpolatedTransformComponent>(entity);
             if (interpolated.automatic) {
+                // Not saved, not tunable, and not convertible: it exists only while the game runs (the switch makes it at the first tick), and a run is discarded at Stop. To
+                // author the opt-in on one entity, in edit mode, Add Component > Interpolated is the way; that one is saved with the entity and has a Teleport Distance.
                 ImGui::TextWrapped("Made by World Physics > Interpolate Dynamic Bodies. It is not saved with the entity; the switch is.");
-                if (ImGui::Button("Keep On This Entity")) interpolated.automatic = false;
-                ImGui::TextDisabled("Makes it this entity's own: saved with it, and kept when the switch goes off.");
+                ImGui::TextDisabled("To interpolate this entity whatever the switch says, add Interpolated to it in edit mode (Add Component).");
             } else {
                 // Floored at zero (off): a negative distance is no limit, and the reader says so too.
                 ImGui::DragFloat("Teleport Distance", &interpolated.teleportDistance, 0.1f, 0.0f, 1000000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);

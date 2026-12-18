@@ -842,7 +842,10 @@ bool sameBits(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) 
 // that comes out of a multiply by an infinity or a NaN are chosen by the order the compiler happened to give the operands of THAT
 // copy of the product, and the oracle is a second copy in another translation unit: measured, 1306 of 1440 rounds differ in the
 // sign of a quiet NaN against the UNMODIFIED pass, before there was a memo (evidence/S17/step2_failing_first_test_hierarchy.txt).
-// The memo is held to its own code exactly, NaN included, by `sameBits` against a pass with an empty memo.
+// The memo is held to its own code exactly, NaN included, by `sameBits` against a pass with an empty memo. Finite values, infinities,
+// signed zeros and subnormals are bit for bit the old pass's on GCC and (a reviewer's harness) Clang 18; a NaN's sign and payload are
+// the compiler's and the translation unit's, and under Clang 18 they differ between the old and the new pass even compiled alike
+// (UPGRADING, S17 step 2): that is why this comparison, and no engine promise, says "any NaN".
 bool sameUpToNaN(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {

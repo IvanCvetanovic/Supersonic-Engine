@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..23c31c4 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -293,7 +293,7 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
+                  interp.previousScale + (interp.currentScale - interp.previousScale) * t);
+ 
+         // What was just drawn, for the next BeginTick (or the next frame with no tick) to tell the picture from a write made after it (the engine's own components only).
+-        if (interp.automatic) {
++        if (true) {
+             interp.drawnPosition = transform.position;
+             interp.drawnRotation = transform.rotation;
+             interp.drawnScale = transform.scale;

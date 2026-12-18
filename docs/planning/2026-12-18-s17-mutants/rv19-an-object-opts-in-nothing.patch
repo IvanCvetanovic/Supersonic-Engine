@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 207f61a..736552a 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -149,7 +149,7 @@ UIAnchor readAnchor(const Json::Value& value, UIAnchor fallback) {
+ // its value was not read, so "Interpolated": false switched it ON.)
+ bool InterpolatedKeyOptsIn(const Json::Value& value) {
+     switch (value.GetType()) {
+-    case Json::Type::Object: return true;
++    case Json::Type::Object: return false;
+     case Json::Type::Bool: return value.AsBool(false);
+     case Json::Type::Null: return false;
+     case Json::Type::Number:

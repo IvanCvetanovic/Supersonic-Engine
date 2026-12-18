@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 207f61a..a862a7c 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -157,7 +157,7 @@ bool InterpolatedKeyOptsIn(const Json::Value& value) {
+     case Json::Type::Array: break;
+     }
+     SUPERSONIC_LOG_WARN("ComponentCodec") << "A scene's \"Interpolated\" is neither an object nor true or false: the entity is not interpolated." << std::endl;
+-    return false;
++    return true;
+ }
+ 
+ // S10. The spelled-out words of the audio enums: a scene file is read by people, and a number would mean something else the

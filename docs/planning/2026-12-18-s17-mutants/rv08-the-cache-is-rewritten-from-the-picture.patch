@@ -1,0 +1,22 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..a06374f 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -121,13 +121,13 @@ void putTheWorldsPoseBack(entt::registry& registry, entt::entity entity, Interpo
+     interp.drawn = false;
+     if (!interp.captured) return;
+ 
+-    putPartBack(transform.position, interp.currentPosition, interp.drawnPosition, engineMade);
+-    putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, engineMade);
+-    putPartBack(transform.scale, interp.currentScale, interp.drawnScale, engineMade);
+-
+     if (engineMade && !registry.all_of<HierarchyComponent>(entity)) {
+         if (auto* world = registry.try_get<WorldTransformComponent>(entity)) world->matrix = transform.getModelMatrix();
+     }
++
++    putPartBack(transform.position, interp.currentPosition, interp.drawnPosition, engineMade);
++    putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, engineMade);
++    putPartBack(transform.scale, interp.currentScale, interp.drawnScale, engineMade);
+ }
+ 
+ // PhysicsSettings::interpolateDynamicBodies (card S17, step 4): which bodies the switch interpolates, and the components it made.

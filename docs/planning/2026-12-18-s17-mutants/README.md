@@ -1,6 +1,6 @@
 # S17 mutants and statement sweeps
 
-Written for [card S17](../2026-11-27-plan/cards/S17.md), 18 December 2026, by the cloud session that built it (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`). **40 hand-made mutants** (one defect each, kept as the patch that makes it) and
+Written for [card S17](../2026-11-27-plan/cards/S17.md), 18 December 2026, by the cloud session that built it (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`). **40 hand-made mutants** (one defect each, kept as the patch that makes it; 21 more from the review pass, below) and
 **statement-deletion sweeps** over the code the card added to `TransformMemo.hpp`, `TransformSystem.cpp`, `InterpolationSystem.cpp`, `ComponentCodec.cpp` and `SceneSerializer.cpp`, and over `BeginTick` and `EndTick`, which it extended. They were run against a scratch worktree of the
 branch (`git worktree add --detach /tmp/w3-mut-s17`, its own build tree with the editor off), never against the branch itself, and the worktree was removed afterwards. Nothing in this folder is built by CMake.
 
@@ -10,7 +10,7 @@ found **five statements nobody noticed**, each of which now has the case that ki
 ## How to read it
 
 - `<id>.patch`: the one-defect change, as `git diff` of the scratch tree against `741743c` (the held step 5's commit; the source files are those of the S17 tip before the closing commit). `git apply --check` of every one passes at that commit.
-- `harness/mutate.py` with `mutants.json`, `mutants2.json` and `mutants3.json` (`id`, `file`, `old` text that must occur exactly once, `new`, the suites to run first and the ones to run if those pass) applies one mutant, builds the suites, runs them through `ctest` and records the first suite that failed. `harness/sweep.py`
+- `harness/mutate.py` with `mutants.json`, `mutants2.json`, `mutants3.json` and (the review pass, below) `mutants4.json` (`id`, `file`, `old` text that must occur exactly once, `new`, the suites to run first and the ones to run if those pass; a mutant that needs two places changed at once gives `edits`, a list of `{old, new}`, each of which must occur exactly once; `MUTATE_EVID` names the folder for its logs) applies one mutant, builds the suites, runs them through `ctest` and records the first suite that failed. `harness/sweep.py`
   deletes one complete statement at a time from a range of lines, builds, and runs the binaries under `timeout -s KILL 90`: **killed** is a suite that failed, **alive** is a build that every suite passed, **nobuild** is a deletion that does not compile (a declaration that is used later, a
   parameter or a variable that is no longer used under `-Werror`: not a mutant, and not counted as one). Both have the paths of the box at the top (`/tmp/w3-mut-s17`, `/home/user/w3-evidence/S17/`); the logs are not in git.
 - The suites a mutant is held to, in order: `test_hierarchy`, `test_determinism`, `test_serialize` and `test_undo` first, then `test_simdriver` and `test_speed`. The scratch tree builds those six and not the editor, so a mutant in an editor-only file (the inspector) is not here; the inspector's widgets have no suite and are the handoff's.
@@ -99,6 +99,57 @@ One complete statement deleted at a time (first run, against the tests before th
 
 The alive ones are the five statements of the Findings table above plus the equivalent guard of `sn09`; after the new cases a re-run of each (`again-*.tsv`) kills every one. The deletions that did not build are declarations and statements whose removal leaves a name or
 a parameter unused under `-Werror`; each such statement that matters is a mutant above in a form that does build (`mm01` to `mm06` for `holds` and `store`, `sw02`, `sw04`, `sw07` and `sw09` for the switch, `au03` and `au04` for the read's sanitiser).
+
+## The review pass (commits 6acb39c to 0e3d2cd, base 716771f)
+
+Two independent reviewers found real defects in the first pass's step 4 (a write made outside a tick lost, a tick that could read the drawn pose through the cached matrix, `"Interpolated": false` opting in, a hostile-shape loop that asserted nothing, an inspector button that kept nothing). The fix and its mutants: **21 more mutants** (`rv01` to `rv21`, `harness/mutants4.json`), each the patch that makes it as `git diff` against `716771f`, run against a scratch worktree of that commit (removed afterwards) by the same `mutate.py`. `git apply --check` of every one passes at that commit. **20 caught (`rv01` only after the case below was added: it survived the first run) and one equivalent (`rv15`).**
+
+| Mutant | What it breaks | Caught by |
+|---|---|---|
+| rv01-a-hand-made-component-records-what-it-drew | `Apply` records `drawn*` for a component somebody made | `test_determinism` (**survived the first run**: the two guards on the engine-made mark (`automatic` here and in `engineMade`) each make the other redundant; `testAWriteToAnAuthoredInterpolatedBodyIsStillPutBack` now checks that the flag stays false) |
+| rv02-a-write-is-told-from-the-picture-by-value | a `-0.0` or a NaN written over the drawn number reads as the picture | `test_determinism` |
+| rv03-a-tick-never-adopts-a-write | a nudge, a drag, a reparent or a rewind made between ticks is put back | `test_determinism` |
+| rv04-a-turn-written-alone-is-put-back | a gizmo that only turns a body has the turn put back | `test_determinism` |
+| rv05-a-size-written-alone-is-put-back | a size written alone is put back | `test_determinism` |
+| rv06-the-cache-is-not-made-the-worlds | a tick reads the DRAWN pose through `WorldTransformComponent::matrix` (a child placed against it hashes the frame's alpha) | `test_determinism` |
+| rv07-the-cache-is-rewritten-on-every-tick | the second tick of a frame reads a pose the frame did not resolve | `test_determinism` |
+| rv08-the-cache-is-rewritten-from-the-picture | the cache is made from the drawn pose | `test_determinism` |
+| rv09-a-parented-bodys-cache-is-its-local-matrix | a body parented between two ticks has its composed world matrix replaced by its local one | `test_determinism` |
+| rv10-a-frame-with-no-tick-draws-over-a-write | at a refresh rate above the tick rate a write lasts until the next frame | `test_determinism` |
+| rv11-a-written-number-does-not-start-the-slide-at-rest | a number written on a frame with no tick slides in from where the body was (first spec did not build: an unused parameter under -Werror; re-made in the `(void)` form) | `test_determinism` |
+| rv12-apply-forgets-what-it-drew-after-the-first-frame | two frames with no tick between ticks lose the second one's write | `test_determinism` |
+| rv13-the-drawn-flag-is-never-cleared | a tick does not say that the frame it began on is over | `test_determinism` |
+| rv14-taking-the-component-back-ignores-a-write | a body reparented, or the switch turned off, between ticks loses a write | `test_determinism` |
+| rv15-the-engine-made-mark-is-the-whole-test | `engineMade = interp.drawn` without `automatic &&` | **equivalent** (SURVIVED): `drawn` is only set for an automatic component, so the `automatic &&` adds nothing today; it is belt and braces |
+| rv16-false-opts-in | `"Interpolated": false` switches interpolation ON | `test_serialize` |
+| rv17-true-opts-in-nothing | `"Interpolated": true` opts in nothing | `test_serialize` |
+| rv18-null-opts-in | `"Interpolated": null` switches interpolation ON | `test_serialize` |
+| rv19-an-object-opts-in-nothing | `{}` and the object that carries a distance opt in nothing | `test_serialize` |
+| rv20-a-number-text-or-array-opts-in | `1`, `"yes"` and `[1, 2]` switch interpolation ON | `test_serialize` |
+| rv21-both-guards-of-the-engine-made-mark-removed | a component somebody made or authored is given the engine's rule (a write kept, the cache made the world's): rv01 and rv15 together | `test_determinism` |
+
+**What the review pass's first run left alive, and what now kills it.** The earlier fixer's version judged the transform as ONE thing and adopted the drawn position when only a turn was written (alpha-dependent): the cases `testAWriteToOneNumberOfTheTransformAdoptsThatNumberOnly` and its size-alone block were written for that (failing first: 8 of 539 checks), and `rv04`, `rv05` and `rv11` hold them. Three more were found by the sweeps below.
+
+| Alive | What was missing | The case that kills it |
+|---|---|---|
+| `rv01` | nothing looked at the `drawn` flag of a hand-made component | `testAWriteToAnAuthoredInterpolatedBodyIsStillPutBack` |
+| `Apply`: `drawn.fov = ...;` and `drawn.orthoHeight = ...;` (the camera's zoom: code S17 did not write) | no camera case moved the field of view or the orthographic height | `testACameraZoomIsDrawnBetweenTicksToo` |
+| `ComponentCodec.cpp`, `InterpolatedKeyOptsIn`: the warning statement | the shapes were counted but not what they log | the hostile-shape table of `testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved` now counts the warnings (one each for a number, a text and an array, none for the five others) |
+
+**Statement sweeps of the review pass** (`harness/sweep.py`, one statement deleted at a time, the first suites `test_determinism` and `test_serialize`, then `test_hierarchy`, `test_undo`, `test_simdriver`, `test_speed`; logs `review-*.tsv` in the evidence folder):
+
+| Range (at `716771f`) | Killed | Alive | Did not build |
+|---|---|---|---|
+| `InterpolationSystem.cpp` 81-147: `sameBits`, `putPartBack`, `drawPart`, `putTheWorldsPoseBack`, `eligibleForTheSwitch` | 7 | 0 | 7 |
+| `InterpolationSystem.cpp` 149-181: `syncAutomaticComponents` | 5 | 0 | 10 |
+| `InterpolationSystem.cpp` 185-211: `BeginTick` | 6 | 0 | 5 |
+| `InterpolationSystem.cpp` 275-320: `Apply` | 11 | 2 (the camera's fov and orthographic height, above) | 10 |
+| `ComponentCodec.cpp` 150-165: `InterpolatedKeyOptsIn` | 0 | 1 (the warning) | 5 |
+| `ComponentCodec.cpp` 1862-1874: the read block | 0 | 0 | 4 |
+
+After the three new cases the three alive statements were re-run (`review-camera.tsv`, `review-codec-warn.tsv`) and are killed. The deletions that do not build are declarations and statements whose removal leaves a name unused under `-Werror`; each that matters is a mutant above in a form that builds. The memo's pure functions (`TransformMemo.hpp`, `TransformSystem.cpp`) were not touched by the review pass and keep the first pass's sweep.
+
+**Not covered:** the inspector (no ImGui seam in any suite; the review pass removed the one widget that could not work and the handoff's V6 holds the rest), and the time-travel debugger's recording of the drawn pose (documented; it reads the transform, which the cases above hold).
 
 ## What this does NOT cover
 

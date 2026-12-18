@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index bc6f160..400b0ca 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -122,7 +122,7 @@ void putTheWorldsPoseBack(entt::registry& registry, entt::entity entity, Interpo
+     if (!interp.captured) return;
+ 
+     putPartBack(transform.position, interp.currentPosition, interp.drawnPosition, engineMade);
+-    putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, engineMade);
++    putPartBack(transform.rotation, interp.currentRotation, interp.drawnRotation, false);
+     putPartBack(transform.scale, interp.currentScale, interp.drawnScale, engineMade);
+ 
+     if (engineMade && !registry.all_of<HierarchyComponent>(entity)) {
