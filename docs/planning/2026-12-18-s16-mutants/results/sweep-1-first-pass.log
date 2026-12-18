@@ -1,0 +1,190 @@
+SmoothStep:58: if (!finite(goal)) return value; -> CAUGHT by test_camera2d
+SmoothStep:60: velocity = 0.0f; -> SURVIVED
+SmoothStep:61: return goal; -> SURVIVED
+SmoothStep:65: velocity = 0.0f; -> CAUGHT by test_camera2d
+SmoothStep:66: return goal; -> CAUGHT by test_camera2d
+SmoothStep:70: velocity = 0.0f; -> CAUGHT (second ring) by test_scriptabi
+SmoothStep:71: const float remaining = goal - value; -> NOT-VIABLE
+SmoothStep:72: const float result = goal - remaining * DetMath::pow(0.5f, dt / time); -> NOT-VIABLE
+SmoothStep:73: return finite(result) ? result : goal; -> CAUGHT by test_camera2d
+SmoothStep:78: if (!finite(velocity)) velocity = 0.0f; -> SURVIVED
+SmoothStep:79: const float w = 2.0f / time; -> NOT-VIABLE
+SmoothStep:80: const float z = w * dt; -> NOT-VIABLE
+SmoothStep:81: const float decay = finite(z) ? expNegative(z) : 0.0f; -> NOT-VIABLE
+SmoothStep:83: velocity = 0.0f; -> SURVIVED
+SmoothStep:84: return goal; -> SURVIVED
+SmoothStep:86: const float x0 = value - goal; -> NOT-VIABLE
+SmoothStep:87: const float temp = (velocity + w * x0) * dt; -> NOT-VIABLE
+SmoothStep:88: const float result = goal + (x0 + temp) * decay; -> NOT-VIABLE
+SmoothStep:89: const float newVelocity = (velocity - w * temp) * decay; -> NOT-VIABLE
+SmoothStep:91: velocity = 0.0f; -> SURVIVED
+SmoothStep:92: return goal; -> SURVIVED
+SmoothStep:94: velocity = newVelocity; -> CAUGHT by test_camera2d
+DeadZoneGoal:99: if (!finite(camera)) return target; -> SURVIVED
+DeadZoneGoal:100: if (!finite(target)) return camera; -> SURVIVED
+DeadZoneGoal:101: const float half = (halfExtent > 0.0f && finite(halfExtent)) ? halfExtent : 0.0f; -> NOT-VIABLE
+DeadZoneGoal:102: const float difference = target - camera; -> NOT-VIABLE
+DeadZoneGoal:103: if (difference > half) return target - half; -> CAUGHT by test_camera2d
+DeadZoneGoal:104: if (difference < -half) return target + half; -> CAUGHT by test_camera2d
+LookAheadGoal:110: if (!(distance > 0.0f) || !finite(distance)) return glm::vec2(0.0f); -> CAUGHT by test_camera2d
+LookAheadGoal:113: if (!finite(velocity.x) || !finite(velocity.y) || !(time > 0.0f) || !finite(time)) return glm::vec2(0.0f); -> SURVIVED
+LookAheadGoal:114: glm::vec2 ahead(velocity.x * time, velocity.y * time); -> NOT-VIABLE
+LookAheadGoal:115: if (!finite(ahead.x) || !finite(ahead.y)) return glm::vec2(0.0f); -> SURVIVED
+LookAheadGoal:116: const float length = std::sqrt(ahead.x * ahead.x + ahead.y * ahead.y); -> NOT-VIABLE
+LookAheadGoal:117: if (!finite(length)) return glm::vec2(0.0f); -> SURVIVED
+LookAheadGoal:119: const float scale = distance / length; -> NOT-VIABLE
+LookAheadGoal:120: ahead.x *= scale; -> CAUGHT by test_camera2d
+LookAheadGoal:121: ahead.y *= scale; -> CAUGHT by test_camera2d
+LookAheadGoal:123: return ahead; -> CAUGHT by test_camera2d
+LookAheadGoal:126: if (!finite(facing)) return glm::vec2(0.0f); -> SURVIVED
+LookAheadGoal:127: return glm::vec2(facing > 0.0f ? distance : (facing < 0.0f ? -distance : 0.0f), 0.0f); -> CAUGHT by test_camera2d
+LookAheadGoal:129: break; -> NOT-VIABLE
+ViewHalfExtent:135: if (!(orthoHeight > 0.0f) || !finite(orthoHeight)) return glm::vec2(0.0f); -> CAUGHT by test_camera2d
+ViewHalfExtent:136: const float halfHeight = orthoHeight * 0.5f; -> NOT-VIABLE
+ViewHalfExtent:137: const float halfWidth = (aspect > 0.0f && finite(aspect)) ? halfHeight * aspect : 0.0f; -> NOT-VIABLE
+ClampAxis:142: if (!finite(lo) || !finite(hi) || std::isnan(value)) return value; -> CAUGHT by test_camera2d
+ClampAxis:143: if (lo > hi) std::swap(lo, hi); -> CAUGHT by test_camera2d
+ClampAxis:144: const float half = (halfView > 0.0f && finite(halfView)) ? halfView : 0.0f; -> NOT-VIABLE
+ClampAxis:145: const float low = lo + half; -> NOT-VIABLE
+ClampAxis:146: const float high = hi - half; -> NOT-VIABLE
+ClampAxis:148: if (value < low) return low; -> CAUGHT by test_camera2d
+ClampAxis:149: if (value > high) return high; -> CAUGHT by test_camera2d
+ClampToBounds:156: ClampAxis(position.y, boundsMin.y, boundsMax.y, halfView.y)); -> NOT-VIABLE
+ClampToBounds:158: clamped->x = !std::isnan(position.x) && result.x != position.x; -> CAUGHT by test_camera2d
+ClampToBounds:159: clamped->y = !std::isnan(position.y) && result.y != position.y; -> SURVIVED
+ClampZoom:165: if (!finite(orthoHeight)) return orthoHeight; -> SURVIVED
+ClampZoom:166: float lo = (minHeight > 0.0f && finite(minHeight)) ? minHeight : 0.0f; -> NOT-VIABLE
+ClampZoom:167: float hi = (maxHeight > 0.0f && finite(maxHeight)) ? maxHeight : 0.0f; -> NOT-VIABLE
+ClampZoom:168: if (lo > 0.0f && hi > 0.0f && lo > hi) std::swap(lo, hi); -> CAUGHT by test_camera2d
+ClampZoom:169: if (lo > 0.0f && orthoHeight < lo) orthoHeight = lo; -> CAUGHT by test_camera2d
+ClampZoom:170: if (hi > 0.0f && orthoHeight > hi) orthoHeight = hi; -> CAUGHT by test_camera2d
+AddTrauma:175: const float base = finite(trauma) ? trauma : 0.0f; -> NOT-VIABLE
+AddTrauma:176: const float added = (amount > 0.0f && finite(amount)) ? amount : 0.0f; -> NOT-VIABLE
+DecayTrauma:181: const float base = finite(trauma) ? trauma : 0.0f; -> NOT-VIABLE
+DecayTrauma:182: if (!(decayPerSecond > 0.0f) || !finite(decayPerSecond) || !(dt > 0.0f) || !finite(dt)) return std::clamp(base, 0.0f, kMaxTrauma); -> CAUGHT by test_camera2d
+hashRigBlock:358: hash = mix(hash, &kCameraRigDomain, sizeof(kCameraRigDomain)); -> SURVIVED
+hashRigBlock:359: const uint8_t flags = static_cast<uint8_t>((rig->initialised ? 1u : 0u) | (rig->zoomInitialised ? 2u : 0u) | (rig->hasLastTarget ? 4u : 0u)); -> NOT-VIABLE
+hashRigBlock:360: hash = mix(hash, &flags, sizeof(flags)); -> CAUGHT by test_camera2d
+hashRigBlock:361: hash = mixFloat(hash, rig->position.x); -> CAUGHT by test_camera2d
+hashRigBlock:362: hash = mixFloat(hash, rig->position.y); -> CAUGHT by test_camera2d
+hashRigBlock:363: hash = mixFloat(hash, rig->velocity.x); -> CAUGHT by test_camera2d
+hashRigBlock:364: hash = mixFloat(hash, rig->velocity.y); -> CAUGHT by test_camera2d
+hashRigBlock:365: hash = mixFloat(hash, rig->lookAheadValue.x); -> CAUGHT by test_camera2d
+hashRigBlock:366: hash = mixFloat(hash, rig->lookAheadValue.y); -> CAUGHT by test_camera2d
+hashRigBlock:367: hash = mixFloat(hash, rig->lastTarget.x); -> CAUGHT by test_camera2d
+hashRigBlock:368: hash = mixFloat(hash, rig->lastTarget.y); -> CAUGHT by test_camera2d
+hashRigBlock:369: hash = mixFloat(hash, rig->zoom); -> CAUGHT by test_camera2d
+hashRigBlock:370: hash = mixFloat(hash, rig->zoomVelocity); -> CAUGHT by test_camera2d
+hashRigBlock:371: hash = mixFloat(hash, rig->trauma); -> CAUGHT by test_camera2d
+hashRigBlock:372: const uint64_t target = rig->target.id; -> NOT-VIABLE
+hashRigBlock:373: hash = mix(hash, &target, sizeof(target)); -> CAUGHT by test_camera2d
+hashRigBlock:374: hash = mixFloat(hash, rig->zoomTarget); -> CAUGHT by test_camera2d
+cameraOf:21: if (token == 0) return FindPrimaryCamera(registry); -> CAUGHT by test_scriptabi,test_scripts
+shake:26: entt::registry* registry = registryOf(opaque); -> NOT-VIABLE
+shake:27: if (registry == nullptr || !std::isfinite(amount) || !(amount > 0.0f)) return 0; -> CAUGHT by test_scriptabi
+setTarget:32: entt::registry* registry = registryOf(opaque); -> NOT-VIABLE
+setTarget:33: if (registry == nullptr) return 0; -> CAUGHT by test_scriptabi
+setTarget:34: const entt::entity rig = cameraOf(*registry, camera); -> NOT-VIABLE
+setTarget:36: entt::entity goal = entt::null; -> NOT-VIABLE
+setTarget:38: goal = ScriptEngine::EntityOf(*registry, target); -> CAUGHT by test_scriptabi
+setTarget:39: if (goal == entt::null) return 0; -> CAUGHT by test_scriptabi
+setZoom:45: entt::registry* registry = registryOf(opaque); -> NOT-VIABLE
+setZoom:46: if (registry == nullptr || !std::isfinite(orthoHeight) || orthoHeight < 0.0f) return 0; -> CAUGHT by test_scriptabi
+cut:51: entt::registry* registry = registryOf(opaque); -> NOT-VIABLE
+cut:52: if (registry == nullptr) return 0; -> CAUGHT by test_scriptabi
+Cut:372: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+Cut:373: auto* follow = registry.try_get<CameraFollowComponent>(camera); -> NOT-VIABLE
+Cut:374: if (follow == nullptr) return false; -> CAUGHT by test_camera2d
+Cut:375: follow->initialised = false; -> CAUGHT by test_camera2d
+Cut:376: follow->hasLastTarget = false; -> CAUGHT by test_camera2d
+Cut:377: follow->velocity = glm::vec2(0.0f); -> CAUGHT by test_camera2d
+Cut:378: follow->lookAheadValue = glm::vec2(0.0f); -> CAUGHT by test_camera2d
+Cut:379: follow->zoomVelocity = 0.0f; -> CAUGHT by test_camera2d
+Cut:381: follow->zoom = CameraFollow::ClampZoom(follow->zoomTarget, follow->minOrthoHeight, follow->maxOrthoHeight); -> CAUGHT by test_camera2d
+Cut:382: follow->zoomInitialised = true; -> SURVIVED
+SysAddTrauma:388: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+SysAddTrauma:389: auto* follow = registry.try_get<CameraFollowComponent>(camera); -> NOT-VIABLE
+SysAddTrauma:390: if (follow == nullptr) return false; -> CAUGHT by test_camera2d
+SysAddTrauma:391: follow->trauma = CameraFollow::AddTrauma(follow->trauma, amount); -> CAUGHT by test_camera2d
+SetTarget:396: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+SetTarget:397: auto* follow = registry.try_get<CameraFollowComponent>(camera); -> NOT-VIABLE
+SetTarget:398: if (follow == nullptr) return false; -> CAUGHT by test_camera2d
+SetTarget:400: follow->target.id = EntityIds::kNone; -> CAUGHT by test_camera2d
+SetTarget:401: return true; -> SURVIVED
+SetTarget:403: EntityIds::Id id = EntityIds::Of(registry, target); -> NOT-VIABLE
+SetTarget:404: if (id == EntityIds::kNone) id = EntityIds::AssignIfInUse(registry, target); -> CAUGHT by test_camera2d
+SetTarget:405: follow->target.id = id; -> CAUGHT by test_camera2d
+SetZoom:410: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+SetZoom:411: auto* follow = registry.try_get<CameraFollowComponent>(camera); -> NOT-VIABLE
+SetZoom:412: if (follow == nullptr) return false; -> CAUGHT by test_camera2d
+SetZoom:413: if (std::isfinite(orthoHeight) && orthoHeight >= 0.0f) follow->zoomTarget = orthoHeight; -> CAUGHT by test_camera2d
+Update:356: if (!(dt > 0.0f) || !std::isfinite(dt)) return; -> SURVIVED
+Update:358: float aspect = 0.0f; -> NOT-VIABLE
+Update:360: const glm::vec2 size = viewport->Size(); -> NOT-VIABLE
+Update:361: if (size.x > 0.0f && size.y > 0.0f && std::isfinite(size.x) && std::isfinite(size.y)) aspect = size.x / size.y; -> CAUGHT by test_camera2d
+Update:364: const bool anyInactive = Activation::Any(registry); -> NOT-VIABLE
+Update:366: if (anyInactive && !Activation::IsActive(registry, entity)) continue; -> SURVIVED
+Update:367: step(registry, entity, registry.get<CameraFollowComponent>(entity), registry.get<CameraComponent>(entity), dt, aspect); -> CAUGHT by test_camera2d
+WorldPosition:418: if (entity == entt::null || !registry.valid(entity)) return false; -> SURVIVED
+WorldPosition:419: const auto* transform = registry.try_get<TransformComponent>(entity); -> NOT-VIABLE
+WorldPosition:420: if (transform == nullptr) return false; -> CAUGHT by test_camera2d
+WorldPosition:421: const auto* hierarchy = registry.try_get<HierarchyComponent>(entity); -> NOT-VIABLE
+WorldPosition:424: return true; -> CAUGHT by test_camera2d
+WorldPosition:427: glm::mat4 world = transform->getModelMatrix(); -> NOT-VIABLE
+WorldPosition:428: entt::entity current = hierarchy->parent; -> NOT-VIABLE
+WorldPosition:430: if (current == entt::null || !registry.valid(current)) return false; -> SURVIVED
+WorldPosition:431: if (const auto* parent = registry.try_get<TransformComponent>(current)) world = parent->getModelMatrix() * world; -> CAUGHT by test_camera2d
+WorldPosition:432: const auto* up = registry.try_get<HierarchyComponent>(current); -> NOT-VIABLE
+WorldPosition:434: out = glm::vec3(world[3]); -> CAUGHT by test_camera2d
+WorldPosition:435: return true; -> CAUGHT by test_camera2d
+WorldPosition:437: current = up->parent; -> SURVIVED
+step:258: follow.trauma = CameraFollow::DecayTrauma(follow.trauma, follow.traumaDecay, dt); -> CAUGHT by test_camera2d
+step:261: const bool ortho = camera.isOrthographic(); -> NOT-VIABLE
+step:263: const float own = (camera.orthoHeight > 0.0f && std::isfinite(camera.orthoHeight)) ? camera.orthoHeight : 10.0f; -> NOT-VIABLE
+step:264: follow.zoom = CameraFollow::ClampZoom(own, follow.minOrthoHeight, follow.maxOrthoHeight); -> CAUGHT by test_camera2d
+step:265: follow.zoomVelocity = 0.0f; -> SURVIVED
+step:266: follow.zoomInitialised = true; -> CAUGHT by test_camera2d
+step:270: : CameraFollow::ClampZoom(follow.zoom, follow.minOrthoHeight, follow.maxOrthoHeight); -> NOT-VIABLE
+step:271: follow.zoom = CameraFollow::SmoothStep(follow.model, follow.zoom, zoomGoal, follow.zoomVelocity, follow.zoomSmoothTime, dt); -> CAUGHT by test_camera2d
+step:272: follow.zoom = CameraFollow::ClampZoom(follow.zoom, follow.minOrthoHeight, follow.maxOrthoHeight); -> SURVIVED
+step:273: if (ortho) camera.orthoHeight = follow.zoom; -> CAUGHT by test_camera2d
+step:276: const glm::vec2 half = ortho ? CameraFollow::ViewHalfExtent(follow.zoom, aspect) : glm::vec2(0.0f); -> NOT-VIABLE
+step:278: if (!follow.useBounds) return; -> SURVIVED
+step:279: glm::bvec2 clamped(false); -> NOT-VIABLE
+step:280: position = CameraFollow::ClampToBounds(position, follow.boundsMin, follow.boundsMax, half, &clamped); -> CAUGHT by test_camera2d
+step:281: if (clamped.x) follow.velocity.x = 0.0f; -> CAUGHT by test_camera2d
+step:282: if (clamped.y) follow.velocity.y = 0.0f; -> SURVIVED
+step:287: follow.initialised = false; -> SURVIVED
+step:288: follow.hasLastTarget = false; -> SURVIVED
+step:292: glm::vec2 targetXY(0.0f); -> NOT-VIABLE
+step:293: float facing = 0.0f; -> NOT-VIABLE
+step:294: const entt::entity targetEntity = follow.target.Resolve(registry); -> NOT-VIABLE
+step:295: const bool readable = targetEntity != entt::null && readTarget(registry, targetEntity, targetXY, facing); -> NOT-VIABLE
+step:298: const glm::vec2 offset((std::isfinite(follow.offset.x) ? follow.offset.x : 0.0f), (std::isfinite(follow.offset.y) ? follow.offset.y : 0.0f)); -> NOT-VIABLE
+step:301: follow.position = targetXY + offset; -> CAUGHT by test_camera2d
+step:302: follow.velocity = glm::vec2(0.0f); -> SURVIVED
+step:303: follow.lookAheadValue = glm::vec2(0.0f); -> SURVIVED
+step:304: follow.initialised = true; -> CAUGHT by test_camera2d
+step:305: clampToBounds(follow.position); -> CAUGHT by test_camera2d
+step:307: const glm::vec2 targetVelocity = follow.hasLastTarget ? (targetXY - follow.lastTarget) / dt : glm::vec2(0.0f); -> NOT-VIABLE
+step:309: follow.lookAheadDistance, follow.lookAheadTime); -> NOT-VIABLE
+step:310: float ignored = 0.0f; -> NOT-VIABLE
+step:311: follow.lookAheadValue.x = CameraFollow::SmoothStep(Follow::Model::Lag, follow.lookAheadValue.x, lookGoal.x, ignored, follow.lookAheadHalfLife, dt); -> CAUGHT by test_camera2d
+step:312: follow.lookAheadValue.y = CameraFollow::SmoothStep(Follow::Model::Lag, follow.lookAheadValue.y, lookGoal.y, ignored, follow.lookAheadHalfLife, dt); -> CAUGHT (second ring) by test_scriptabi
+step:315: const glm::vec2 base = follow.position - follow.lookAheadValue; -> NOT-VIABLE
+step:316: const glm::vec2 wanted = targetXY + offset; -> NOT-VIABLE
+step:318: CameraFollow::DeadZoneGoal(base.y, wanted.y, follow.deadZone.y) + follow.lookAheadValue.y); -> NOT-VIABLE
+step:319: if (follow.useBounds) goal = CameraFollow::ClampToBounds(goal, follow.boundsMin, follow.boundsMax, half); -> SURVIVED
+step:321: follow.position.x = CameraFollow::SmoothStep(follow.model, follow.position.x, goal.x, follow.velocity.x, follow.smoothTime, dt); -> CAUGHT by test_camera2d
+step:322: follow.position.y = CameraFollow::SmoothStep(follow.model, follow.position.y, goal.y, follow.velocity.y, follow.smoothTime, dt); -> CAUGHT by test_camera2d
+step:325: follow.lastTarget = targetXY; -> SURVIVED
+step:326: follow.hasLastTarget = true; -> CAUGHT by test_camera2d
+step:330: follow.hasLastTarget = false; -> SURVIVED
+step:331: if (follow.initialised) clampToBounds(follow.position); -> CAUGHT (second ring) by test_scriptabi
+step:336: camera.position.x = follow.position.x; -> CAUGHT by test_camera2d
+step:337: camera.position.y = follow.position.y; -> CAUGHT by test_camera2d
+step:342: const auto* hierarchy = registry.try_get<HierarchyComponent>(entity); -> NOT-VIABLE
+step:344: transform->position.x = follow.position.x; -> CAUGHT by test_camera2d
+step:345: transform->position.y = follow.position.y; -> CAUGHT by test_camera2d
+step:350: if (!registry.all_of<InterpolatedCameraComponent>(entity)) registry.emplace<InterpolatedCameraComponent>(entity); -> CAUGHT by test_camera2d
+finished

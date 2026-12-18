@@ -1,0 +1,19 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 4c0e6d4..5c24108 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -268,12 +268,13 @@ void step(entt::registry& registry, entt::entity entity, CameraFollowComponent&
+     const float zoomGoal = (follow.zoomTarget > 0.0f && std::isfinite(follow.zoomTarget))
+                                ? CameraFollow::ClampZoom(follow.zoomTarget, follow.minOrthoHeight, follow.maxOrthoHeight)
+                                : CameraFollow::ClampZoom(follow.zoom, follow.minOrthoHeight, follow.maxOrthoHeight);
++    const float zoomBefore = follow.zoom;
+     follow.zoom = CameraFollow::SmoothStep(follow.model, follow.zoom, zoomGoal, follow.zoomVelocity, follow.zoomSmoothTime, dt);
+     follow.zoom = CameraFollow::ClampZoom(follow.zoom, follow.minOrthoHeight, follow.maxOrthoHeight);
+     if (ortho) camera.orthoHeight = follow.zoom;
+ 
+     // The view's half extent, from the zoom this tick ended on and the recording's own viewport shape.
+-    const glm::vec2 half = ortho ? CameraFollow::ViewHalfExtent(follow.zoom, aspect) : glm::vec2(0.0f);
++    const glm::vec2 half = ortho ? CameraFollow::ViewHalfExtent(zoomBefore, aspect) : glm::vec2(0.0f);
+     const auto clampToBounds = [&](glm::vec2& position) {
+         if (!follow.useBounds) return;
+         glm::bvec2 clamped(false);

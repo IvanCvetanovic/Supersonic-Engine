@@ -1,0 +1,39 @@
+SmoothStep:60: velocity = 0.0f; -> CAUGHT by test_camera2d
+SmoothStep:61: return goal; -> CAUGHT by test_camera2d
+SmoothStep:78: if (!finite(velocity)) velocity = 0.0f; -> CAUGHT by test_camera2d
+SmoothStep:83: velocity = 0.0f; -> CAUGHT by test_camera2d
+SmoothStep:84: return goal; -> CAUGHT by test_camera2d
+SmoothStep:91: velocity = 0.0f; -> CAUGHT by test_camera2d
+SmoothStep:92: return goal; -> CAUGHT by test_camera2d
+DeadZoneGoal:99: if (!finite(camera)) return target; -> CAUGHT by test_camera2d
+DeadZoneGoal:100: if (!finite(target)) return camera; -> CAUGHT by test_camera2d
+LookAheadGoal:113: if (!finite(velocity.x) || !finite(velocity.y) || !(time > 0.0f) || !finite(time)) return glm::vec2(0.0f); -> CAUGHT by test_camera2d
+LookAheadGoal:115: if (!finite(ahead.x) || !finite(ahead.y)) return glm::vec2(0.0f); -> SURVIVED
+LookAheadGoal:117: if (!finite(length)) return glm::vec2(0.0f); -> CAUGHT by test_camera2d
+LookAheadGoal:126: if (!finite(facing)) return glm::vec2(0.0f); -> CAUGHT by test_camera2d
+ClampToBounds:159: clamped->y = !std::isnan(position.y) && result.y != position.y; -> CAUGHT by test_camera2d
+ClampZoom:165: if (!finite(orthoHeight)) return orthoHeight; -> CAUGHT by test_camera2d
+hashRigBlock:358: hash = mix(hash, &kCameraRigDomain, sizeof(kCameraRigDomain)); -> SURVIVED
+Cut:372: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+Cut:382: follow->zoomInitialised = true; -> CAUGHT by test_camera2d
+SysAddTrauma:388: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+SetTarget:396: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+SetTarget:401: return true; -> SURVIVED
+SetZoom:410: if (camera == entt::null || !registry.valid(camera)) return false; -> SURVIVED
+Update:356: if (!(dt > 0.0f) || !std::isfinite(dt)) return; -> CAUGHT by test_camera2d
+Update:366: if (anyInactive && !Activation::IsActive(registry, entity)) continue; -> CAUGHT by test_camera2d
+WorldPosition:418: if (entity == entt::null || !registry.valid(entity)) return false; -> SURVIVED
+WorldPosition:430: if (current == entt::null || !registry.valid(current)) return false; -> CAUGHT by test_camera2d
+WorldPosition:437: current = up->parent; -> CAUGHT by test_camera2d
+step:265: follow.zoomVelocity = 0.0f; -> CAUGHT by test_camera2d
+step:272: follow.zoom = CameraFollow::ClampZoom(follow.zoom, follow.minOrthoHeight, follow.maxOrthoHeight); -> CAUGHT by test_camera2d
+step:278: if (!follow.useBounds) return; -> CAUGHT by test_camera2d
+step:282: if (clamped.y) follow.velocity.y = 0.0f; -> CAUGHT by test_camera2d
+step:287: follow.initialised = false; -> CAUGHT by test_camera2d
+step:288: follow.hasLastTarget = false; -> CAUGHT by test_camera2d
+step:302: follow.velocity = glm::vec2(0.0f); -> CAUGHT by test_camera2d
+step:303: follow.lookAheadValue = glm::vec2(0.0f); -> CAUGHT by test_camera2d
+step:319: if (follow.useBounds) goal = CameraFollow::ClampToBounds(goal, follow.boundsMin, follow.boundsMax, half); -> CAUGHT by test_camera2d
+step:325: follow.lastTarget = targetXY; -> CAUGHT by test_camera2d
+step:330: follow.hasLastTarget = false; -> CAUGHT by test_camera2d
+finished

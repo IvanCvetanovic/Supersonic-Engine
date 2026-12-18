@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index e78a001..2ef7fd4 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -56,7 +56,7 @@ CameraComponent PickingCamera(const entt::registry& registry, entt::entity camer
+                               uint32_t targetWidth, uint32_t targetHeight) {
+     bool withShake = false;
+     if (cameraEntity != entt::null && registry.valid(cameraEntity)) {
+-        if (const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity)) withShake = rig->shakeAffectsPicking;
++        if (const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity)) { (void)rig; withShake = true; }
+     }
+     return build(registry, cameraEntity, source, targetWidth, targetHeight, withShake);
+ }

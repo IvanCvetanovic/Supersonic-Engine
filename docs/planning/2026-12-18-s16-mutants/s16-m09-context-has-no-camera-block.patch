@@ -1,0 +1,14 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b69f3f7..4a4c6b3 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1781,8 +1781,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
+         ctx.character = &blocks.character;
+         ctx.audio = &blocks.audio;
+         ctx.widgets = &blocks.widgets;
+-        ctx.camera = &blocks.camera;
+-        // A transform-less entity is handed an identity one, so a script that
++            // A transform-less entity is handed an identity one, so a script that
+         // only touches the UI does not have to care.
+         if (transform) {
+             ctx.position[0] = transform->position.x;

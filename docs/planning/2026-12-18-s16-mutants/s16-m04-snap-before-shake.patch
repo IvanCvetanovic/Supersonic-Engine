@@ -1,0 +1,30 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index e78a001..0496171 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -24,6 +24,12 @@ CameraComponent build(const entt::registry& registry, entt::entity cameraEntity,
+         if (fitted > 0.0f) drawn.orthoHeight = fitted;
+     }
+ 
++    // 3. SNAP: the view plane's position rounded to a whole target pixel, so that a pixel-art picture is not resampled between
++    // two grids. Orthographic with a known target height only.
++    if (rig->pixelSnap && ortho && targetHeight > 0 && drawn.orthoHeight > 0.0f) {
++        const float texel = drawn.orthoHeight / static_cast<float>(targetHeight);
++        drawn.position = CameraFollow::SnapCameraPosition(drawn.position, drawn.right, drawn.up, texel);
++    }
+     // 2. SHAKE: the tick's trauma, along the camera's own right and up, at the time the frame is at (the tick and how far into
+     // the next one: smooth between ticks, a pure function of the tick and alpha, frozen while the clock is).
+     if (withShake && rig->trauma > 0.0f) {
+@@ -36,12 +42,6 @@ CameraComponent build(const entt::registry& registry, entt::entity cameraEntity,
+         }
+     }
+ 
+-    // 3. SNAP: the view plane's position rounded to a whole target pixel, so that a pixel-art picture is not resampled between
+-    // two grids. Orthographic with a known target height only.
+-    if (rig->pixelSnap && ortho && targetHeight > 0 && drawn.orthoHeight > 0.0f) {
+-        const float texel = drawn.orthoHeight / static_cast<float>(targetHeight);
+-        drawn.position = CameraFollow::SnapCameraPosition(drawn.position, drawn.right, drawn.up, texel);
+-    }
+     return drawn;
+ }
+ 

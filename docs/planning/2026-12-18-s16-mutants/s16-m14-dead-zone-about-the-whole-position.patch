@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 4c0e6d4..c900003 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -312,7 +312,7 @@ void step(entt::registry& registry, entt::entity entity, CameraFollowComponent&
+             follow.lookAheadValue.y = CameraFollow::SmoothStep(Follow::Model::Lag, follow.lookAheadValue.y, lookGoal.y, ignored, follow.lookAheadHalfLife, dt);
+ 
+             // The dead zone is about the camera without its look-ahead, so the look-ahead never pushes the target out of the box.
+-            const glm::vec2 base = follow.position - follow.lookAheadValue;
++            const glm::vec2 base = follow.position;
+             const glm::vec2 wanted = targetXY + offset;
+             glm::vec2 goal(CameraFollow::DeadZoneGoal(base.x, wanted.x, follow.deadZone.x) + follow.lookAheadValue.x,
+                            CameraFollow::DeadZoneGoal(base.y, wanted.y, follow.deadZone.y) + follow.lookAheadValue.y);

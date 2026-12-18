@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptCameraBlock.cpp b/src/core/ScriptCameraBlock.cpp
+index 1495505..bf62f88 100644
+--- a/src/core/ScriptCameraBlock.cpp
++++ b/src/core/ScriptCameraBlock.cpp
+@@ -18,7 +18,7 @@ entt::registry* registryOf(void* opaque) { return static_cast<entt::registry*>(o
+ // The camera a call names: the token 0 is the primary camera (the one the picture is made from), any other token an entity of the registry as ScriptEngine::EntityOf
+ // resolves it (a destroyed entity, a token from before a scene replacement and a number nobody minted are all entt::null). Whether it HAS a rig is the setters' to say.
+ entt::entity cameraOf(entt::registry& registry, SupersonicEntity token) {
+-    if (token == 0) return FindPrimaryCamera(registry);
++    if (token == 0) { for (const entt::entity e : registry.view<CameraComponent>()) return e; return entt::null; }
+     return ScriptEngine::EntityOf(registry, token);
+ }
+ 

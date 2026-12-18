@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraPresentation.cpp b/src/core/CameraPresentation.cpp
+index e78a001..0d3c5ca 100644
+--- a/src/core/CameraPresentation.cpp
++++ b/src/core/CameraPresentation.cpp
+@@ -98,7 +98,7 @@ void ApplyParallax(entt::registry& registry, const glm::vec2& cameraXY, float sn
+ void RestoreParallax(entt::registry& registry, std::vector<SavedTranslation>& saved) {
+     for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+         if (!registry.valid(it->entity)) continue;
+-        if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) world->matrix[3] = it->translation;
++        if (auto* world = registry.try_get<WorldTransformComponent>(it->entity)) (void)world;
+     }
+     saved.clear();
+ }

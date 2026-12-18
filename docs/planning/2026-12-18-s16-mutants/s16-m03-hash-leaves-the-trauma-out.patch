@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 0a23328..20654b2 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -368,7 +368,6 @@ uint64_t Compute(const entt::registry& registry) {
+             hash = mixFloat(hash, rig->lastTarget.y);
+             hash = mixFloat(hash, rig->zoom);
+             hash = mixFloat(hash, rig->zoomVelocity);
+-            hash = mixFloat(hash, rig->trauma);
+             const uint64_t target = rig->target.id;
+             hash = mix(hash, &target, sizeof(target));
+             hash = mixFloat(hash, rig->zoomTarget);

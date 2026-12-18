@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 7883122..89deda5 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -175,7 +175,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         rig.offset = vec2Or(n["Offset"], d.offset, finiteOr);
+         rig.model = readModel(n["Model"], d.model);
+         rig.smoothTime = nonNegativeOr(n["SmoothTime"], d.smoothTime);
+-        rig.deadZone = vec2Or(n["DeadZone"], d.deadZone, nonNegativeOr);
++        rig.deadZone = vec2Or(n["Offset"], d.deadZone, nonNegativeOr);
+         rig.lookAheadSource = readLookAhead(n["LookAhead"], d.lookAheadSource);
+         rig.lookAheadDistance = nonNegativeOr(n["LookAheadDistance"], d.lookAheadDistance);
+         rig.lookAheadTime = nonNegativeOr(n["LookAheadTime"], d.lookAheadTime);

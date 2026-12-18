@@ -1,0 +1,12 @@
+diff --git a/src/core/CameraFollow.cpp b/src/core/CameraFollow.cpp
+index 4c0e6d4..be82811 100644
+--- a/src/core/CameraFollow.cpp
++++ b/src/core/CameraFollow.cpp
+@@ -374,7 +374,6 @@ bool CameraFollowSystem::Cut(entt::registry& registry, entt::entity camera) {
+     if (follow == nullptr) return false;
+     follow->initialised = false;
+     follow->hasLastTarget = false;
+-    follow->velocity = glm::vec2(0.0f);
+     follow->lookAheadValue = glm::vec2(0.0f);
+     follow->zoomVelocity = 0.0f;
+     if (follow->zoomTarget > 0.0f && std::isfinite(follow->zoomTarget)) {

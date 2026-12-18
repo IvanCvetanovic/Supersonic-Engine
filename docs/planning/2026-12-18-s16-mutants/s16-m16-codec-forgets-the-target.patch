@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 7883122..6b69db7 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -127,7 +127,7 @@ void Write(const entt::registry& registry, entt::entity entity, std::ostream& ou
+         const CameraFollowComponent d;   // the defaults a value that is not finite is written as
+         out << indent << "\"CameraFollow\": {\n";
+         // The id of a target is an integer and never a float, and it is written only when there is one.
+-        if (rig->target.id != EntityIds::kNone) out << member << "\"Target\": " << rig->target.id << ",\n";
++        (void)0;
+         out << member << "\"Offset\": "; writeVec2(out, rig->offset, d.offset); out << ",\n";
+         out << member << "\"Model\": \"" << modelWord(rig->model) << "\",\n";
+         out << member << "\"SmoothTime\": " << safe(rig->smoothTime, d.smoothTime) << ",\n";

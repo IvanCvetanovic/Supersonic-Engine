@@ -1,0 +1,21 @@
+M01 ('CAUGHT', ['test_camera2d'])
+M02 ('CAUGHT', ['test_camera2d'])
+M03 ('CAUGHT', ['test_camera2d'])
+M04 ('CAUGHT', ['test_camera2d'])
+M05 ('CAUGHT', ['test_camera2d'])
+M06 ('CAUGHT', ['test_camerarig', 'test_serialize', 'test_undo'])
+M07 ('CAUGHT', ['test_scriptabi'])
+M08 ('CAUGHT', ['test_scriptabi'])
+M09 ('CAUGHT', ['test_scriptabi', 'test_scripts'])
+M10 ('CAUGHT', ['test_scriptabi'])
+M11 ('SURVIVED', [])
+M12 BUILD FAIL
+Traceback (most recent call last):
+  File "/tmp/mut/run_mutants.py", line 107, in <module>
+    main(sys.argv[1:])
+    ~~~~^^^^^^^^^^^^^^
+  File "/tmp/mut/run_mutants.py", line 90, in main
+    assert s.count(old)==1, (mid, s.count(old))
+           ^^^^^^^^^^^^^^^
+AssertionError: ('M13', 2)
+finished
