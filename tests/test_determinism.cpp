@@ -2334,6 +2334,43 @@ static void testASnapIsACutAndNotASlide() {
     CHECK_NEAR(drawnX(registry, cut, 0.5f), 105.0f);
 }
 
+// A cut reseeds the whole pose, not the position alone: an entity that is cut while it turns and grows is drawn turned and grown at once.
+// (Found by the mutation pass: a cut that left the old scale as the start of the slide passed every other case.)
+static void testACutReseedsRotationAndScaleToo() {
+    entt::registry registry;
+    const entt::entity snapped = interpolatedAt(registry, 0.0f);
+    const entt::entity far = interpolatedAt(registry, 0.0f);
+    registry.get<InterpolatedTransformComponent>(far).teleportDistance = 5.0f;
+    const entt::entity slid = interpolatedAt(registry, 0.0f);
+    tickEachTo(registry, {{snapped, 0.0f}, {far, 0.0f}, {slid, 0.0f}});
+    tickEachTo(registry, {{snapped, 1.0f}, {far, 1.0f}, {slid, 1.0f}});
+
+    InterpolationSystem::BeginTick(registry);
+    for (const entt::entity entity : {snapped, far, slid}) {
+        auto& transform = registry.get<TransformComponent>(entity);
+        transform.position.x = 100.0f;
+        transform.rotation = glm::vec3(0.0f, 1.0f, 0.0f);
+        transform.scale = glm::vec3(3.0f, 3.0f, 3.0f);
+    }
+    InterpolationSystem::Snap(registry, snapped);
+    InterpolationSystem::EndTick(registry);
+
+    for (const entt::entity entity : {snapped, far}) {
+        InterpolationSystem::Apply(registry, 0.5f);
+        const auto& transform = registry.get<TransformComponent>(entity);
+        CHECK_NEAR(transform.position.x, 100.0f);
+        CHECK_NEAR(transform.rotation.y, 1.0f);
+        CHECK_NEAR(transform.scale.x, 3.0f);
+        CHECK_NEAR(transform.scale.z, 3.0f);
+    }
+    // The control: the entity nobody cut slides in all three, half way at alpha 0.5.
+    InterpolationSystem::Apply(registry, 0.5f);
+    const auto& control = registry.get<TransformComponent>(slid);
+    CHECK_NEAR(control.position.x, 50.5f);
+    CHECK_NEAR(control.rotation.y, 0.5f);
+    CHECK_NEAR(control.scale.x, 2.0f);
+}
+
 static void testASnapAsksAndWritesNothingTheSimulationCanSee() {
     entt::registry registry;
     const entt::entity entity = interpolatedAt(registry, 0.0f);
@@ -2571,6 +2608,80 @@ static void testTheSwitchOffTakesBackOnlyWhatItMadeAndLeavesTheAuthoritativeValu
     CHECK_MSG(registry.all_of<InterpolatedTransformComponent>(authored), "and the one made by hand is not");
     CHECK_MSG(registry.get<TransformComponent>(dynamic).position.x == 10.0f, "after the world's own value is put back over the drawn one, so the tick reads the simulation");
     InterpolationSystem::EndTick(registry);
+}
+
+// Found by the statement sweep: deleting the restore of the rotation or of the scale from the switch-off passed every case, which only looked at the position.
+static void testTheSwitchOffRestoresTheWholePoseNotTheMovementAlone() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    tickEachTo(registry, {{body, 0.0f}});
+    InterpolationSystem::BeginTick(registry);
+    {
+        auto& transform = registry.get<TransformComponent>(body);
+        transform.position.x = 10.0f;
+        transform.rotation = glm::vec3(0.0f, 1.0f, 0.0f);
+        transform.scale = glm::vec3(3.0f, 3.0f, 3.0f);
+    }
+    InterpolationSystem::EndTick(registry);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(body).rotation.y, 0.5f);      // what the frame draws is neither end
+    CHECK_NEAR(registry.get<TransformComponent>(body).scale.x, 2.0f);
+
+    setSwitch(registry, false);
+    InterpolationSystem::BeginTick(registry);
+    const auto& restored = registry.get<TransformComponent>(body);
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "the component is taken back");
+    CHECK_NEAR(restored.position.x, 10.0f);
+    CHECK_NEAR(restored.rotation.y, 1.0f);
+    CHECK_NEAR(restored.scale.x, 3.0f);
+    CHECK_NEAR(restored.scale.z, 3.0f);
+    InterpolationSystem::EndTick(registry);
+}
+
+// Found by the statement sweep, in code S17 did not write: the scale had no case of its own (the position and the rotation did), and a camera's slide on the THIRD
+// tick, which is the first one whose start is not the cut's seed.
+static void testAPoseSlidesFromWhereTheTickBeganAndEveryTickPutsItBack() {
+    entt::registry registry;
+    const entt::entity entity = interpolatedAt(registry, 0.0f);
+    tickEachTo(registry, {{entity, 0.0f}});
+    InterpolationSystem::BeginTick(registry);
+    registry.get<TransformComponent>(entity).scale = glm::vec3(2.0f, 2.0f, 2.0f);
+    registry.get<TransformComponent>(entity).rotation = glm::vec3(0.0f, 0.8f, 0.0f);
+    InterpolationSystem::EndTick(registry);
+    InterpolationSystem::Apply(registry, 0.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).scale.y, 1.0f);       // alpha 0 is where the tick began
+    CHECK_NEAR(registry.get<TransformComponent>(entity).rotation.y, 0.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).scale.y, 1.5f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).rotation.y, 0.4f);
+    InterpolationSystem::Apply(registry, 1.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).scale.y, 2.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).rotation.y, 0.8f);
+
+    // A frame draws 1.5; the next tick starts from the simulated 2, and grows to 4: the slide is 2 to 4, not 1 to 4. The same for the turn.
+    InterpolationSystem::Apply(registry, 0.5f);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).scale.y, 2.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).rotation.y, 0.8f);
+    registry.get<TransformComponent>(entity).scale = glm::vec3(4.0f, 4.0f, 4.0f);
+    registry.get<TransformComponent>(entity).rotation = glm::vec3(0.0f, 1.6f, 0.0f);
+    InterpolationSystem::EndTick(registry);
+    InterpolationSystem::Apply(registry, 0.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).scale.y, 2.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).rotation.y, 0.8f);
+}
+
+static void testACameraSlidesFromWhereTheLastTickLeftItOnTheThirdTick() {
+    entt::registry registry;
+    const entt::entity camera = makeTickedCamera(registry);
+    tickCamera(registry, camera, glm::vec3(0.0f), -90.0f, 0.0f);
+    tickCamera(registry, camera, glm::vec3(10.0f, 0.0f, 0.0f), -90.0f, 0.0f);
+    tickCamera(registry, camera, glm::vec3(30.0f, 0.0f, 0.0f), -90.0f, 0.0f);
+    InterpolationSystem::Apply(registry, 0.0f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).position.x, 10.0f);      // the start of the third tick is the end of the second, not the first tick's seed
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_NEAR(registry.get<CameraComponent>(camera).position.x, 20.0f);
 }
 
 static void testABodyThatStopsBeingEligibleLosesItsAutomaticComponent() {
@@ -3085,6 +3196,7 @@ static void runTests() {
     testTheDrawnCameraNeverReachesTheTick();
     testACamerasFirstTickDoesNotSwingInFromNowhere();
     testASnapIsACutAndNotASlide();
+    testACutReseedsRotationAndScaleToo();
     testASnapAsksAndWritesNothingTheSimulationCanSee();
     testASnapBetweenTicksCutsTheNextTicksMove();
     testSnapAllCutsEveryInterpolatedEntityAndCameraAndAddsNothing();
@@ -3096,6 +3208,9 @@ static void runTests() {
     testTheOldPokesAndTheOldFieldsStillMeanWhatTheyMeant();
     testTheSwitchInterpolatesEveryDynamicBodyAndNothingElse();
     testTheSwitchOffTakesBackOnlyWhatItMadeAndLeavesTheAuthoritativeValue();
+    testTheSwitchOffRestoresTheWholePoseNotTheMovementAlone();
+    testAPoseSlidesFromWhereTheTickBeganAndEveryTickPutsItBack();
+    testACameraSlidesFromWhereTheLastTickLeftItOnTheThirdTick();
     testABodyThatStopsBeingEligibleLosesItsAutomaticComponent();
     testTheSwitchIsOffWithNoSettingsAndChangesNothingTheSimulationHashes();
     testACameraTurnsTheShortWayRound();
@@ -3153,4 +3268,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 441)
+TEST_MAIN("test_determinism", 471)

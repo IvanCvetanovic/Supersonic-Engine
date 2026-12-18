@@ -1986,6 +1986,26 @@ static void testAnInterpolatedEntityIsAnOptInAndNothingElseIsSaved() {
             CHECK_MSG(odd.get<InterpolatedTransformComponent>(e).teleportDistance == 0.0f, std::string("and reads as no limit: ") + hostile);
         }
     }
+
+    // Read applies onto an entity that may already have the component (a prefab applied to a reused instance): the scene's component is a FRESH one, so
+    // a pose the instance was holding, a pending snap and the engine's `automatic` mark are not carried into it. (Found by the mutation pass: a read
+    // into the existing component passed every case that started from an empty entity.)
+    entt::registry reused;
+    const auto instance = reused.create();
+    reused.emplace<TransformComponent>(instance);
+    auto& held = reused.emplace<InterpolatedTransformComponent>(instance);
+    held.captured = true;
+    held.automatic = true;
+    held.snapPending = true;
+    held.teleportDistance = 9.0f;
+    held.currentPosition = glm::vec3(7.0f);
+    Json::Value node;
+    std::string error;
+    CHECK(Json::Parse(R"({"Interpolated": {"TeleportDistance": 2}})", node, error));
+    ComponentCodec::Read(reused, instance, node);
+    const auto& fresh = reused.get<InterpolatedTransformComponent>(instance);
+    CHECK_MSG(fresh.teleportDistance == 2.0f && !fresh.captured && !fresh.automatic && !fresh.snapPending && fresh.currentPosition == glm::vec3(0.0f),
+              "a read over an existing component leaves a fresh one with the scene's distance");
 }
 
 static void testTheDynamicBodySwitchIsWrittenOnlyWhenOn() {
@@ -4859,4 +4879,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1318)
+TEST_MAIN("test_serialize", 1320)
