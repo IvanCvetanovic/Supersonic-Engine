@@ -1092,6 +1092,35 @@ static void testRemovingTheLastTrackEmptiesTheListAndABudgetCutIsCounted() {
 // n'th event (or draws a number for each) would act on another one in a world that holds the same entities made in another order: a scene read from a file in the order the
 // file wrote them is not the live registry it was saved from (the same argument as ScriptEngine::Update's held write-back and S2's EntityIds::Before). The list is in the
 // entities' stable id order, and one entity's own events in the order they fired.
+static void testAnEntitysManyEventsKeepTheOrderTheyFiredInWhateverTheSortDoesWithEqualOnes() {
+    // The sort keys on the ENTITY, so all of one entity's events compare equal and only a stable sort leaves them in the order they fired. Under about
+    // sixteen elements std::sort is an insertion sort, which is stable by accident, so the first case (two events each) cannot tell the two apart: twenty
+    // keys on one cell, on three entities made in different orders, can (the review pass's `r1-sprite-sort-unstable` mutant lived until this case).
+    const std::vector<std::vector<int>> orders = {{0, 1, 2}, {2, 0, 1}, {1, 2, 0}};
+    std::string expected;
+    for (int id = 1; id <= 3; ++id) {
+        for (int k = 0; k < 20; ++k) expected += std::to_string(id) + "k" + std::to_string(k) + ",";
+    }
+    for (const auto& order : orders) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        for (const int which : order) {
+            const auto entity = registry.create();
+            CHECK(EntityIds::AssignExact(registry, entity, static_cast<EntityIds::Id>(which + 1)));
+            auto& sprite = registry.emplace<SpriteAnimationComponent>(entity, sheet(4, 1, 4.0f));
+            sprite.frameCount = 4;
+            sprite.loop = false;
+            SpriteEventsComponent keys;
+            for (int k = 0; k < 20; ++k) keys.events.push_back({1, "k" + std::to_string(k)});
+            registry.emplace<SpriteEventsComponent>(entity, std::move(keys));
+        }
+        SpriteEvents::Collect(registry, 0.25f);
+        std::string picture;
+        for (const AnimationEvent& event : spriteList(registry)) picture += std::to_string(EntityIds::Of(registry, event.entity)) + event.name + ",";
+        CHECK_MSG(picture == expected, "sixty events, each entity's twenty in the order they fired: " + picture);
+    }
+}
+
 static void testTheListIsInTheOrderOfTheEntitiesIdsWhateverOrderTheyWereMadeIn() {
     // Three flipbooks, ids 1 to 3, each with its own events that fire on the same step; built in each of the six orders.
     const std::vector<std::vector<int>> orders = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
@@ -1177,6 +1206,7 @@ static void runTests() {
     testEventsFollowFromTheHashedStateAloneSoAReplayFromACheckpointMakesThem();
     testTheListIsCappedAndCountsWhatItDropped();
     testTheListIsInTheOrderOfTheEntitiesIdsWhateverOrderTheyWereMadeIn();
+    testAnEntitysManyEventsKeepTheOrderTheyFiredInWhateverTheSortDoesWithEqualOnes();
     testTheEventTrackRoundTripsAndABadOneIsDropped();
 
     testTheStepBudgetIsTheNumberAdvanceHasToTheStep();
@@ -1185,4 +1215,4 @@ static void runTests() {
     testRemovingTheLastTrackEmptiesTheListAndABudgetCutIsCounted();
 }
 
-TEST_MAIN("test_sprite", 160)
+TEST_MAIN("test_sprite", 203)

@@ -1,0 +1,11 @@
+--- a/src/core/TweenSystem.cpp
++++ b/src/core/TweenSystem.cpp
+@@ -189,7 +189,7 @@
+                                            [id](const Tween& tween) { return id == 0 || tween.id == id; }),
+                             component->tweens.end());
+     const auto stopped = static_cast<uint32_t>(before - component->tweens.size());
+-    if (component->tweens.empty()) registry.remove<TweenComponent>(entity);
++    if (component->tweens.empty() && id != 0) registry.remove<TweenComponent>(entity);
+     return stopped;
+ }
+ 

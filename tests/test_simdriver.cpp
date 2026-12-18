@@ -8324,4 +8324,7 @@ static void runTests() {
 // commit wrote 1921, the count WITH the plugin, as the floor: a tree built without the plugin would have failed it; measured at its review, by copying the binary to a folder of its own).
 // And its source-text case of the app's hold and the editor's publication (ten checks): 1917 with no plugin beside the binary, 1931 where there is one, and the floor is the first.
 // And the review pass's source-text case of the six hot-reload Watch statements of a skin, a toggle and a slider (26 checks: twelve statements, each found in order and found once): 1943 with no plugin and 1957 where there is one.
-TEST_MAIN("test_simdriver", 1943)
+// And S18's three cases (a tween steps once a tick with the flipbooks and stands still in a held tick; a sprite event is this tick's and a held tick has none; the tween step is inside the sprites block):
+// 1959 with no plugin beside the binary and 1973 where there is one (measured both ways at the review pass of S18, by copying the binary to a folder of its own), and the floor is the first. It was left at
+// 1943, the count before them, until then: sixteen checks could have fallen out of runTests() and stayed green.
+TEST_MAIN("test_simdriver", 1959)

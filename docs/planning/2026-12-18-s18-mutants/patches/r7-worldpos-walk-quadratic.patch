@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1156,7 +1156,7 @@
+ 
+         // A malformed cycle: stop when we come back to something already in the chain.
+         bool seen = false;
+-        if (chain.size() <= kLinearScanLimit) {
++        if (true) {
+             for (const entt::entity visited : chain) {
+                 if (visited == parent) { seen = true; break; }
+             }

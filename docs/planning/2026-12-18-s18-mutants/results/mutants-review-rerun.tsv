@@ -1,0 +1,1 @@
+r1-sprite-sort-unstable	KILLED	test_sprite	one entity's events may come out of the order they fired in (std::sort is insertion sort under sixteen elements, which is stable by accident) | test_sprite: sixty events, each entity's twenty in the order they fired: 1k19,1k0,1k1,1k2,1k3,1k4,1k5,1k6,1k7,1k8,1k9,1k11, | 6s

@@ -2334,7 +2334,7 @@ static void testAPickerListsEveryJointAndSaysWhichOnesANameCanReach() {
         CHECK_MSG(choices[i].targetable == (!skeleton.joints[i].name.empty() && SocketSystem::FindJoint(skeleton, skeleton.joints[i].name) == static_cast<int>(i)),
                   "targetable is exactly 'the name finds this joint': " + std::to_string(i));
     }
-    CHECK_MSG(!SocketSystem::DescribeJoint(skeleton, 5).targetable && !SocketSystem::DescribeJoint(skeleton, 5).label.empty(), "an index past the joints is not a crash and is not chosen");
+    CHECK_MSG(!SocketSystem::DescribeJoint(skeleton, 5).targetable && SocketSystem::DescribeJoint(skeleton, 5).label == "(no joint 5)", "an index past the joints is not read (no joint, no name), and is not chosen");
 }
 
 struct HeadlessInspectorContext {
@@ -2542,4 +2542,4 @@ static void runTests() {
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 430)
+TEST_MAIN("test_skeletal", 465)

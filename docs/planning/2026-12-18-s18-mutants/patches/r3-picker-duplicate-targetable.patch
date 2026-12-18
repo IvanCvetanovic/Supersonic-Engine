@@ -1,0 +1,11 @@
+--- a/src/core/SocketSystem.cpp
++++ b/src/core/SocketSystem.cpp
+@@ -83,7 +83,7 @@
+     const int first = FindJoint(skeleton, name);
+     if (name.empty()) {
+         choice.label = "(unnamed joint " + std::to_string(index) + ")";
+-    } else if (first == static_cast<int>(index)) {
++    } else if (true) {
+         choice.label = name;
+         choice.targetable = true;
+     } else {

@@ -1,0 +1,23 @@
+# rv-picker src/core/SocketSystem.cpp lines 76-95: 10 candidate statements; suites test_skeletal
+rv-picker:77	NOT-A-MUTANT (does not build)	JointChoice choice;
+rv-picker:79	KILLED	test_skeletal	choice.label = "(no joint " + std::to_string(index) + ")"; | an index past the joints is not a crash and is not chosen | 5s
+rv-picker:80	SURVIVED		return choice; |  | 5s
+rv-picker:82	NOT-A-MUTANT (does not build)	const std::string& name = skeleton.joints[index].name;
+rv-picker:83	NOT-A-MUTANT (does not build)	const int first = FindJoint(skeleton, name);
+rv-picker:85	KILLED	test_skeletal	choice.label = "(unnamed joint " + std::to_string(index) + ")"; | a joint with no name cannot be chosen (an empty name finds nothing) and is listed as unnamed, by its | 5s
+rv-picker:87	KILLED	test_skeletal	choice.label = name; | the first Root is chosen by its name | 5s
+rv-picker:88	KILLED	test_skeletal	choice.targetable = true; | the first Root is chosen by its name | 5s
+rv-picker:91	KILLED	test_skeletal	choice.label = name + " (joint " + std::to_string(index) + ", the same name as joint " + std::to_str | a second Hand cannot be chosen (the name finds the first) and says it is not the first: '' | 5s
+rv-picker:93	KILLED	test_skeletal	return choice; | exit 139 | 5s
+# rv-sprite-order src/core/SpriteEvents.cpp lines 118-127: 0 candidate statements; suites test_sprite,test_simdriver
+# rv-event-record src/core/ScriptEngine.cpp lines 768-779: 10 candidate statements; suites test_scriptabi,test_scripts
+rv-event-record:769	KILLED	test_scriptabi	if (!out || index < 0 || static_cast<size_t>(index) >= list.size()) return 0; | exit 139 | 11s
+rv-event-record:770	NOT-A-MUTANT (does not build)	const AnimationEvent& event = list[static_cast<size_t>(index)];
+rv-event-record:771	KILLED	test_scriptabi,test_scripts	out->entity = ScriptEngine::TokenOf(registry, event.entity); | got 12370169555311111083, expected 9007199254740993 | 7s
+rv-event-record:772	KILLED	test_scriptabi,test_scripts	out->kind = event.kind; | got 2880154539, expected 0 | 8s
+rv-event-record:773	KILLED	test_scriptabi,test_scripts	out->name = event.nameId; | got 2880154539, expected 3343129103 | 8s
+rv-event-record:774	KILLED	test_scriptabi	out->clip = 0; | got 2880154539, expected 0 | 7s
+rv-event-record:775	KILLED	test_scriptabi	out->frame = event.frame; | got 2880154539, expected 1 | 7s
+rv-event-record:776	KILLED	test_scriptabi	out->time = 0.0f; | got -0.000000, expected 0.000000 | 8s
+rv-event-record:777	KILLED	test_scriptabi	out->reserved = 0; | got 2880154539, expected 0 | 8s
+rv-event-record:778	KILLED	test_scriptabi,test_scripts	return 1; | exit 139 | 8s
