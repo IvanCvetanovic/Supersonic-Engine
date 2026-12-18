@@ -1256,7 +1256,7 @@ Four small things that make a 2D scene authorable without a script writing `sort
 **Draw order: a sorting layer, then the old keys, then a y rank.** `RenderableComponent` has `sortLayer` (an `int32_t`, default 0), `ySort` (default off) and `ySortOffset` (world units, default 0). The two lists
 the gather builds carry them as the LAST fields of `OpaqueDraw` and `TransparentDraw`, `sortLayer` and `yRank`, so the positional `{...}` of the gather and of a test that predates them still means what it meant.
 `RenderSystem::YRankFor(ySort, worldY, offset)` is `ySort ? worldY + offset : kNoYRank`, with `kNoYRank` `+infinity`; the gather calls it with `world.matrix[3].y`, the entity's WORLD origin, so a parented
-sprite ranks by where it is and no system writes a key. The orders, in the order they are compared:
+sprite ranks by where it is and no system writes a key. The gather is a function of its own, `RenderSystem::GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent)`, which `Render` calls and which sorts both lists before it returns; `test_device` runs it with no frame drawn, on both creation orders of a scene (EnTT lists the newest first), so that what each record is handed (its layer and its rank) and the order each list comes out in are held by a suite, where the first version of this step had them in `Render` and held only the comparators. The orders, in the order they are compared:
 
 | Pass | Key 1 | Key 2 | Key 3 | Key 4 | Key 5 |
 |---|---|---|---|---|---|

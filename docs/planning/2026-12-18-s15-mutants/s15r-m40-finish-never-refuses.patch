@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 87bc16f..101c9d6 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -100,7 +100,7 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
+     // A box whose numbers overflow (a pivot of 3e38, a size of 1e30 about a pivot of 1e30) is nothing to draw, as a size that is not a number is: the mesh
+     // and the report are left empty, so no upload sees it.
+     const auto finishedOrNothing = [&]() {
+-        if (meshIsFinite(out)) return true;
++        if (meshIsFinite(out) || true) return true;
+         out.clear();
+         result = BakeReport{};
+         return false;

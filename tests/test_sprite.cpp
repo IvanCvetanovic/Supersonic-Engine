@@ -999,6 +999,46 @@ static void testNumbersThatAreFiniteButOverflowTheBoxNeverReachTheVertices() {
               "a box of 1e30 about its middle is a representable box and still bakes, its every number finite");
 }
 
+static void testTheFinitePredicateLooksAtEveryNumberAMeshHandsTheGpu() {
+    // For every input Bake can be given, a position that is not finite makes a tangent that is not (computeTangents turns an infinite edge into NaN) and the uvs stay
+    // inside the picture, so the checks of the positions, the uvs and the bounds are seen by no bake. Each is held here on a mesh built to hold one bad number, in the
+    // LAST vertex (a walk that stopped at the first would pass) and on the bounds' every corner.
+    MeshData good;
+    CHECK_MSG(NineSliceSystem::Bake(frame(4.0f, 3.0f), 32, 32, good) && good.vertices.size() == 36 && NineSliceSystem::MeshIsFinite(good),
+              "a baked nine-patch is finite");
+    CHECK_MSG(NineSliceSystem::MeshIsFinite(MeshData{}), "an empty mesh holds no number that is not finite");
+
+    struct Field {
+        const char* name;
+        float& (*at)(MeshData&);
+    };
+    const Field fields[] = {
+        {"a position's x", [](MeshData& m) -> float& { return m.vertices.back().pos.x; }},
+        {"a position's y", [](MeshData& m) -> float& { return m.vertices.back().pos.y; }},
+        {"a position's z", [](MeshData& m) -> float& { return m.vertices.back().pos.z; }},
+        {"a uv's u", [](MeshData& m) -> float& { return m.vertices.back().texCoord.x; }},
+        {"a uv's v", [](MeshData& m) -> float& { return m.vertices.back().texCoord.y; }},
+        {"a tangent's x", [](MeshData& m) -> float& { return m.vertices.back().tangent.x; }},
+        {"a tangent's y", [](MeshData& m) -> float& { return m.vertices.back().tangent.y; }},
+        {"a tangent's z", [](MeshData& m) -> float& { return m.vertices.back().tangent.z; }},
+        {"a tangent's handedness", [](MeshData& m) -> float& { return m.vertices.back().tangent.w; }},
+        {"the bounds' minimum x", [](MeshData& m) -> float& { return m.boundsMin.x; }},
+        {"the bounds' minimum y", [](MeshData& m) -> float& { return m.boundsMin.y; }},
+        {"the bounds' minimum z", [](MeshData& m) -> float& { return m.boundsMin.z; }},
+        {"the bounds' maximum x", [](MeshData& m) -> float& { return m.boundsMax.x; }},
+        {"the bounds' maximum y", [](MeshData& m) -> float& { return m.boundsMax.y; }},
+        {"the bounds' maximum z", [](MeshData& m) -> float& { return m.boundsMax.z; }},
+    };
+    for (const Field& f : fields) {
+        MeshData nan = good;
+        f.at(nan) = std::numeric_limits<float>::quiet_NaN();
+        CHECK_MSG(!NineSliceSystem::MeshIsFinite(nan), std::string(f.name) + " that is NaN is not a finite mesh");
+        MeshData inf = good;
+        f.at(inf) = std::numeric_limits<float>::infinity();
+        CHECK_MSG(!NineSliceSystem::MeshIsFinite(inf), std::string(f.name) + " that is infinite is not a finite mesh");
+    }
+}
+
 static void testABakeIsTheSameBitsEveryTime() {
     NineSliceComponent slice = frame(3.3f, 7.7f);
     slice.pivot = {0.3f, 0.7f};
@@ -1484,6 +1524,7 @@ static void runTests() {
     testABoxWithNothingToDrawBakesToNothing();
     testNumbersThatCannotBeHonouredNeverReachTheVertices();
     testNumbersThatAreFiniteButOverflowTheBoxNeverReachTheVertices();
+    testTheFinitePredicateLooksAtEveryNumberAMeshHandsTheGpu();
     testABakeIsTheSameBitsEveryTime();
     testTheContentHashSeesEverythingTheBakeReadsAndNothingElse();
     testTheMeshKeyIsTheEntitysIndexAndNotATilemapsKey();
@@ -1500,4 +1541,4 @@ static void runTests() {
     testALostSliceHandsTheRenderableBackToTheResourceLoopWithoutADevice();
 }
 
-TEST_MAIN("test_sprite", 259)
+TEST_MAIN("test_sprite", 291)

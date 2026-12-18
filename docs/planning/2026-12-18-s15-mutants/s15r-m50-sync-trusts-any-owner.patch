@@ -1,0 +1,13 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index 40e0e4a..5ac2c51 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -185,7 +185,7 @@ public:
+ 
+             // The scratch is another entity's when the component was copied onto this one: its hash would match and its mesh id be this entity's for ever, so the
+             // two would share one mesh and follow each other's resizes. Start from nothing, and the bake below uploads a mesh under THIS entity's key.
+-            if (slice.bakedFor != entity) {
++            if (false && slice.bakedFor != entity) {
+                 slice.bakedHash = 0;
+                 slice.meshID = NineSliceComponent::kNoMesh;
+                 slice.bakedFor = entity;

@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index 40e0e4a..3f0e1ec 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -172,7 +172,6 @@ public:
+     // an id).
+     template <class Meshes, class Textures>
+     static void Sync(entt::registry& registry, Meshes& meshes, const Textures& textures) {
+-        WatchRemovals(registry);
+ 
+         // A switched-off slice is not drawn (the draw gather skips it), so it is not baked or uploaded either; the first frame it is drawn pays for it.
+         const bool anyInactive = Activation::Any(registry);

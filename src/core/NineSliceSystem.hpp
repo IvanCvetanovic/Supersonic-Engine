@@ -109,6 +109,11 @@ public:
     static bool Bake(const NineSliceComponent& slice, uint32_t textureWidth, uint32_t textureHeight,
                      MeshData& out, BakeReport* report = nullptr);
 
+    // True when every number a mesh hands the GPU is finite: each vertex's position, uv and tangent, and the bounds. It is what Bake asks of its own result
+    // (above), public so that each of its four checks can be held on its own: for an input a caller can build, a position that is not finite also makes a tangent
+    // that is not (computeTangents turns an infinite edge into NaN), so a check that was deleted would be seen by no bake.
+    static bool MeshIsFinite(const MeshData& mesh);
+
     // Everything Bake reads and nothing else, over the component's authored
     // fields and the texture size. Never zero: zero means "never baked".
     static uint64_t ContentHash(const NineSliceComponent& slice, uint32_t textureWidth,

@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
+index 87bc16f..c2ed9e0 100644
+--- a/src/core/NineSliceSystem.cpp
++++ b/src/core/NineSliceSystem.cpp
+@@ -59,7 +59,6 @@ struct RemovalWatch {};
+ // gone or is about to be: try_get answers either way, and what is written to one that is about to go is never read.
+ void onSliceDestroyed(entt::registry& registry, entt::entity entity) {
+     if (auto* renderable = registry.try_get<RenderableComponent>(entity)) {
+-        renderable->meshID = MeshRegistry::kInvalidMesh;
+         // Zero is what "never resolved" means, so the next SyncResources resolves the entity again: a MeshComponent's mesh, a game's own geometry, or (for a renderable
+         // that holds the invalid id and has none of those) the built-in cube.
+         renderable->resourceSignature = 0;

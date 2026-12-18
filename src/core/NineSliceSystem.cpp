@@ -34,24 +34,6 @@ void addQuad(MeshData& out, const glm::vec2& min, const glm::vec2& max, const gl
     out.indices.push_back(base + 0);
 }
 
-// Whether every number a vertex or the bounds hold is finite. The codec accepts any finite number, and a pivot times a size, or a cut line's distance from
-// an origin that far away, can leave a float's range: an infinity in a vertex poisons the bounds the cull and the shadow cache read.
-bool meshIsFinite(const MeshData& mesh) {
-    for (const Vertex& v : mesh.vertices) {
-        for (int axis = 0; axis < 3; ++axis) {
-            if (!std::isfinite(v.pos[axis])) return false;
-        }
-        if (!std::isfinite(v.texCoord.x) || !std::isfinite(v.texCoord.y)) return false;
-        for (int axis = 0; axis < 4; ++axis) {
-            if (!std::isfinite(v.tangent[axis])) return false;
-        }
-    }
-    for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(mesh.boundsMin[axis]) || !std::isfinite(mesh.boundsMax[axis])) return false;
-    }
-    return true;
-}
-
 // In the registry's context once the listener is connected, so that connecting it is one lookup a frame and a registry is never connected twice.
 struct RemovalWatch {};
 
@@ -67,6 +49,24 @@ void onSliceDestroyed(entt::registry& registry, entt::entity entity) {
 }
 
 } // namespace
+
+// Whether every number a vertex or the bounds hold is finite. The codec accepts any finite number, and a pivot times a size, or a cut line's distance from
+// an origin that far away, can leave a float's range: an infinity in a vertex poisons the bounds the cull and the shadow cache read.
+bool NineSliceSystem::MeshIsFinite(const MeshData& mesh) {
+    for (const Vertex& v : mesh.vertices) {
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(v.pos[axis])) return false;
+        }
+        if (!std::isfinite(v.texCoord.x) || !std::isfinite(v.texCoord.y)) return false;
+        for (int axis = 0; axis < 4; ++axis) {
+            if (!std::isfinite(v.tangent[axis])) return false;
+        }
+    }
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(mesh.boundsMin[axis]) || !std::isfinite(mesh.boundsMax[axis])) return false;
+    }
+    return true;
+}
 
 void NineSliceSystem::WatchRemovals(entt::registry& registry) {
     if (registry.ctx().contains<RemovalWatch>()) return;
@@ -100,7 +100,7 @@ bool NineSliceSystem::Bake(const NineSliceComponent& slice, uint32_t textureWidt
     // A box whose numbers overflow (a pivot of 3e38, a size of 1e30 about a pivot of 1e30) is nothing to draw, as a size that is not a number is: the mesh
     // and the report are left empty, so no upload sees it.
     const auto finishedOrNothing = [&]() {
-        if (meshIsFinite(out)) return true;
+        if (MeshIsFinite(out)) return true;
         out.clear();
         result = BakeReport{};
         return false;

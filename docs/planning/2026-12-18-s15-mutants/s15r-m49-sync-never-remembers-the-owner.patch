@@ -1,0 +1,12 @@
+diff --git a/src/core/NineSliceSystem.hpp b/src/core/NineSliceSystem.hpp
+index 40e0e4a..fd03c14 100644
+--- a/src/core/NineSliceSystem.hpp
++++ b/src/core/NineSliceSystem.hpp
+@@ -188,7 +188,6 @@ public:
+             if (slice.bakedFor != entity) {
+                 slice.bakedHash = 0;
+                 slice.meshID = NineSliceComponent::kNoMesh;
+-                slice.bakedFor = entity;
+             }
+ 
+             // The picture's size, 0 by 0 when the registry does not know it (a path that has not loaded, an id that names nothing): Bake draws a

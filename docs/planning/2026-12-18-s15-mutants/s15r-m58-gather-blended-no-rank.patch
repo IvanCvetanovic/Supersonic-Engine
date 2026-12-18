@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..1afbf11 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1222,7 +1222,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+                 renderable.glossTextureID,
+                 clampToEdge,
+                 renderable.sortLayer,
+-                YRankOf(renderable, world.matrix)});
++                kNoYRank});
+             continue;
+         }
+ 

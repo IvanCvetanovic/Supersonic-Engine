@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..669f327 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1189,7 +1189,6 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+         const auto& world = view.get<WorldTransformComponent>(entity);
+         const auto& renderable = view.get<RenderableComponent>(entity);
+ 
+-        if (!renderable.isVisible) continue;
+         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+ 
+         const GpuMesh* mesh = meshes.Get(renderable.meshID);

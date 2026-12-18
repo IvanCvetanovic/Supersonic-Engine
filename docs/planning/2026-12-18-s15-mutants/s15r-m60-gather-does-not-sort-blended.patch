@@ -1,0 +1,13 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index bafa078..9617f14 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1254,7 +1254,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+ 
+     // The blended list's order is decided here too, and not in the pass that records it: a suite that runs the gather then sees the order a frame would draw in,
+     // and a draw that is dropped from the blended pass does not change it. Three keys and the gather order, a total order (SortTransparentDraws).
+-    SortTransparentDraws(transparent);
++    //SortTransparentDraws(transparent);
+ }
+ 
+ void RenderSystem::Render(
