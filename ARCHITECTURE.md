@@ -1304,6 +1304,37 @@ non-finite scale keeping the size) and puts the local scale back exactly. ImGuiz
 snapshot once the drag settles. A `Replace` bumps the mesh registry's generation, which makes every entity re-resolve next frame and the shadow cache rebuild: paid only
 on the frames a slice changes, which is every frame for one a tween resizes (not measured). None of it is in the state hash or a recording.
 
+### 5c. The 2D camera rig (S16)
+
+`CameraFollowComponent` (`core/CameraFollow.hpp`) sits on a camera entity beside its `CameraComponent` and is the only thing in the engine that moves that camera on a tick. A scene with none draws, saves, hashes and
+replays exactly as it did before it existed: every term below is in the state hash only for an entity that HAS the component, and the four replay pins, the corpus traces and the golden tables did not move.
+
+**On the tick.** `CameraFollowSystem::Update` is a statement of the `commands` step's block (section 8f; it is not a twenty-first step, because a step added is a change to the table `tools/verify-tick-steps.sh` holds),
+after `ScriptEngine::ApplyPendingCommands` and `AudioLedger::Tick`, behind the same gate (`tickPlan.runScripts`: a held tick passes no world time, so it moves no camera) and before `events-end` and
+`InterpolationSystem::EndTick`, so the drawn camera is smooth at any frame rate. A script that moved or destroyed the target this tick, or that asked the camera for a shake, a zoom or a cut, is read as it now is.
+Each step: the target's world position composed from the local transforms (the cached world matrices are not current inside a tick; a chain over 64 deep or a cycle holds the camera); the dead zone (a box about the camera
+inside which the target moves without the camera following; a look-ahead is applied AFTER it); the look-ahead (from the target's measured velocity, or the sign of its `scale.x`, smoothed by its own half-life and capped
+by `lookAheadDistance`); the smoothing (`Instant`, `Lag`, an exponential, or `Damped`, the exact critically damped spring, so a long tick and two short ones agree); the zoom (an orthographic height heading for `zoomTarget` inside
+`minOrthoHeight` and `maxOrthoHeight`); then the bounds, which clamp the VIEW (a rectangle smaller than the view on an axis centres it) from the NEW zoom and the aspect of `ViewportInfo`, which a recording keeps
+and a replay restores, never `CameraComponent::aspect` (the UI rewrites that after the ticks). The first tick, a `Cut` and the first tick after a target is acquired put the camera exactly on its goal; a rig with no target leaves the camera
+alone; a target that cannot be resolved holds it. The result is written to `CameraComponent::position` (xy) and `orthoHeight`; a ROOT camera's `TransformComponent` is mirrored from it (a camera under a parent is not: its
+transform is the parent's to move), and an `InterpolatedCameraComponent` is added if the entity has none. Trauma decays by `traumaDecay` a second of tick time. All of it is `+ - * /`, comparisons, `sqrt` and `DetMath`, with
+`-ffp-contract=off`; each pure function is public and held by hand numbers in `test_camera2d`.
+
+**What is state and what is not.** The runtime half (position, velocity, look-ahead, the target's last position, zoom, zoom velocity, trauma and the started flags) is folded into `StateHash` under its own domain
+(`kCameraRigDomain`) per entity that has the component, in registry order; the authored half is in the scene and in the hash only through what it does. The shake OFFSET, the pixel snap, the integer fit and the parallax
+are presentation: made where `SupersonicApp` picks the render camera (`CameraPresentation::Make`: fit, then shake along the camera's own right and up, then snap to the SCALED render target's pixel grid), from the tick's trauma
+and the clock's tick and alpha, so they are smooth between ticks and the same bits for the same tick and alpha; they are in no hash and no recording. `CameraPresentation::PickingCamera` is what a pointer ray goes through: the same
+camera without the shake, unless the rig's `shakeAffectsPicking` is set (the fit and the snap are in it, because they are what the picture is). A `ParallaxComponent` shifts its entity and everything under it by
+`(camera - anchor) * (1 - factor)` on the world matrices for one `DrawFrame` and puts them back bit for bit after it (`ApplyParallax` and `RestoreParallax`), in Play only, so nothing a tick, the debug view or the editor reads is ever moved.
+
+**Authoring.** `CameraRigCodec` writes and reads the keys `CameraFollow` and `Parallax` (the authored half only: Stop, a load, an undo and a duplicate start the rig from nothing, and a change in the runtime half is never an undo step);
+a scene is not trusted, and a value outside what its field means reads as that field's default, one field and one axis at a time. The target is an `EntityRef` (the stable id of `EntityIds`), so a save keeps it; an id inside a prefab is
+not remapped when the prefab is instantiated (the engine remaps no `EntityRef` yet). The Inspector has Camera Follow and Parallax sections and Add Component entries; with a rig camera selected the viewport draws its
+dead zone, the bounds, what the view covers now and a cross at the target (`CameraRigOverlay`, `CameraRigGizmo`). **Scripts** reach the rig through `ctx->camera` (ABI 14.14, section 6): `shake`, `setTarget`, `setZoom` and `cut`,
+all TICK scope, applied at once to the rig's state, which the hash holds. `assets/scenes/CameraFollowDemo.scene` and the sample `CameraDemoScript` are the replay-pinned example (`PIN_CAMERAFOLLOWDEMO` in `tools/check.sh`, as a
+packaged game: the rig's bounds read the view's shape, and the editor-mode app's view is its viewport panel).
+
 ### 6. Scripting & hot reload
 
 Scripts are looked up by name in `ScriptRegistry`. Built-ins and plugin scripts
@@ -1349,7 +1380,7 @@ than the include guard; it is held against a dozen spellings of the mistake, so 
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11; the minors that are planned after them, by owning card, are
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l), 14.8 is S2's character block, and 14.9 (S11's: Wave 2's three lanes took 14.9, 14.10 and 14.11 on their own branches and the merge kept those numbers) is the audio block, after the character block, below in section 11, 14.10 is S12's pad calls, 14.11 is S14's widgets block (section 10j) and 14.14 is S16's camera block (`ctx->camera`, section 5c: `shake`, `setTarget`, `setZoom` and `cut` on the 2D camera rig; Wave 3's lanes took 14.12 (S18), 14.13 (X6) and 14.14 on their own branches, and a branch that has not got the other two carries placeholder rows for them); the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
@@ -4647,7 +4678,7 @@ with `input-latch` counted as its two statements, and the frame's five around th
 | `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit, and hands it the tick's approaching pairs for the closing speed of a pair the solver braked before it touched (S1). Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. It is fed `m_contacts` as `contacts-fold` leaves it (that step appends the LAST substep's contacts), which is why the two moved above `layers` together in S1: `tracker` moved alone would read a list without the last substep, an empty one at one substep a tick. A layer's `FixedUpdate` therefore reads THIS tick's Enter, Stay and Exit, as a script does. | `m_p.contactTracker.Update(m_contacts, m_approaching);` |
 | `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics and after the tracker (S1: a layer reads this tick's contact events). They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
 | `scripts` | `ScriptEngine::Update` | The built-in and plugin scripts, on the game tick; not run under a hold. | `ScriptEngine::Update(m_p.registry, gameTick);` |
-| `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
+| `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs; then, in the same block and behind the same `runScripts` gate, the audio ledger's tick (S11) and the 2D camera rig's step (`CameraFollowSystem::Update`, S16, section 5c), which therefore read the world the scripts and their commands left. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
 | `events-end` | `EventQueue::EndTick` | The tick's events end after the last thing that can emit (the commands just applied emit `ENTITY_DESTROYED`): what was delivered is cleared and `Emit` is refused until the next `events-begin`. | `EventQueue::EndTick(m_p.registry);` |
 | `interp-end` | `InterpolationSystem::EndTick` | What this tick produced is what the next frames interpolate towards; after the scripts, so it holds the tick's whole result. | `InterpolationSystem::EndTick(m_p.registry);` |
 | `input-end` | `Input::EndReplayedTick` | The recorded input stops standing in for the devices here and not one line later: the rest of the frame is per frame, and the editor camera must not read a replayed mouse delta. | `Input::EndReplayedTick();` |

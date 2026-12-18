@@ -23,6 +23,7 @@
 #include "core/PrefabSerializer.hpp"
 #include "core/Activation.hpp"
 #include "core/AudioTypes.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/EventQueue.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/Components.hpp"
@@ -111,7 +112,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->camera;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -239,6 +240,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("audio", blocks.audio, &registry);
     // 14.11: the widgets block S14 appended. Its opaque is the registry.
     checkEverySlotIsWired("widgets", blocks.widgets, &registry);
+    // 14.14: the camera block S16 appended. Its opaque is the registry.
+    checkEverySlotIsWired("camera", blocks.camera, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -246,7 +249,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all fourteen blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all fifteen blocks, none of them null");
     forgetProbes();
 }
 
@@ -256,20 +259,23 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, camera; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
-    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0}, // PLACEHOLDER: S18's (lane B) block is not on this branch; the Wave 3 merge fills the row in
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0}, // PLACEHOLDER: X6's (lane C) block is not on this branch; the Wave 3 merge fills the row in
+    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 5}, // S16: the camera block, a new block after the widgets block: opaque and four calls
 };
 
 std::string readFile(const char* path) {
@@ -333,7 +339,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 11);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -349,7 +355,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.camera <= after.camera,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -369,6 +375,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptCharacter), now.character * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptAudio), now.audio * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptWidgets), now.widgets * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptCamera), now.camera * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -491,6 +498,11 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptWidgets, setImage), size_t{11} * kPointer);
     CHECK_EQ(SUPERSONIC_EVENT_UI_VALUE_CHANGED, 3);
     CHECK_EQ(static_cast<unsigned int>(EventQueue::kUiValueChanged), 3u);
+    // 14.14's (S16): the camera block, a block of its own after the widgets block. Every slot, in the header's order.
+    CHECK_EQ(offsetof(SupersonicScriptCamera, shake), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCamera, setTarget), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCamera, setZoom), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCamera, cut), size_t{4} * kPointer);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -520,9 +532,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, character), size_t{56} + 11 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, audio), size_t{56} + 12 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, widgets), size_t{56} + 13 * kPointer);
-    // 14.11 puts the context at 56 plus fourteen pointers, rounded to its own alignment: 168 bytes on a 64-bit
-    // build (160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 112 on a 32-bit one that aligns a 64-bit integer to 8.
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 14 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 14 * kPointer);
+    // 14.14 puts the context at 56 plus fifteen pointers, rounded to its own alignment: 176 bytes on a 64-bit
+    // build (168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 120 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 15 * 4 = 116, rounded up).
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 15 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -3446,6 +3459,261 @@ static void testAReplayHandsAScriptTheRecordedValuesAndChangesWhateverTheLivePoi
     forgetProbes();
 }
 
+// ---- The camera block (14.14, S16) ----
+
+namespace {
+
+// A rig camera in a registry in use: the scene's primary camera follows a target that stands at (5, 3). A second rig camera that is NOT primary is made FIRST, so that "the primary
+// camera" cannot be mistaken for "the first camera"; a camera with no rig and an entity that is no camera are there for the answers of 0.
+struct CameraWorld {
+    entt::registry registry;
+    entt::entity decoy{entt::null};     // a rig camera, not primary, made first
+    entt::entity camera{entt::null};    // the primary rig camera
+    entt::entity plainCamera{entt::null};
+    entt::entity target{entt::null};
+    entt::entity other{entt::null};
+    entt::entity prop{entt::null};
+
+    CameraWorld() {
+        EntityIds::Attach(registry);
+        decoy = makeCamera(false, true);
+        camera = makeCamera(true, true);
+        plainCamera = makeCamera(false, false);
+        target = makeEntity(glm::vec3(5.0f, 3.0f, 0.0f));
+        other = makeEntity(glm::vec3(-4.0f, 1.0f, 0.0f));
+        prop = makeEntity(glm::vec3(0.0f));
+        registry.get<CameraFollowComponent>(camera).target.id = EntityIds::Of(registry, target);
+    }
+    entt::entity makeEntity(const glm::vec3& at) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = at;
+        EntityIds::Assign(registry, entity);
+        return entity;
+    }
+    entt::entity makeCamera(bool primary, bool rig) {
+        const entt::entity entity = registry.create();
+        auto& view = registry.emplace<CameraComponent>(entity);
+        view.projection = CameraComponent::Projection::Orthographic;
+        view.orthoHeight = 10.0f;
+        view.isPrimary = primary;
+        view.position = glm::vec3(0.0f, 0.0f, 20.0f);
+        if (rig) registry.emplace<CameraFollowComponent>(entity);
+        return entity;
+    }
+    SupersonicEntity token(entt::entity entity) { return ScriptEngine::TokenOf(registry, entity); }
+    CameraFollowComponent& rig(entt::entity entity) { return registry.get<CameraFollowComponent>(entity); }
+};
+
+}
+
+// The four calls reach the rig of the camera they name, the token 0 is the PRIMARY camera and not the first one, and every call answers 1 only when it reached a rig and wrote.
+static void testTheCameraBlockWritesTheRigOfTheCameraItNamesAndAnswersForWhatItReached() {
+    CameraWorld world;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry);
+    const SupersonicScriptCamera& c = blocks.camera;
+    CHECK(c.opaque == &world.registry);
+
+    // shake: adds, by token and by the token 0, and holds to 1.
+    CHECK_EQ(c.shake(c.opaque, world.token(world.camera), 0.4f), 1);
+    CHECK_EQ(world.rig(world.camera).trauma, 0.4f);
+    CHECK_EQ(c.shake(c.opaque, 0, 0.3f), 1);
+    CHECK_NEAR(world.rig(world.camera).trauma, 0.7f);
+    CHECK_MSG(world.rig(world.decoy).trauma == 0.0f, "the token 0 is the primary camera, and the camera made first (which is no primary) was not touched");
+    CHECK_EQ(c.shake(c.opaque, world.token(world.camera), 0.6f), 1);
+    CHECK_EQ(world.rig(world.camera).trauma, 1.0f);
+    CHECK_EQ(c.shake(c.opaque, world.token(world.decoy), 0.25f), 1);
+    CHECK_EQ(world.rig(world.decoy).trauma, 0.25f);
+
+    // shake: a number it cannot use adds nothing and answers 0.
+    world.rig(world.camera).trauma = 0.5f;
+    const float kNaN = std::numeric_limits<float>::quiet_NaN();
+    const float kInf = std::numeric_limits<float>::infinity();
+    for (const float bad : {0.0f, -0.5f, -kInf, kNaN, kInf}) {
+        CHECK_EQ(c.shake(c.opaque, world.token(world.camera), bad), 0);
+        CHECK_EQ(c.shake(c.opaque, 0, bad), 0);
+    }
+    CHECK_EQ(world.rig(world.camera).trauma, 0.5f);
+
+    // setTarget: a token points the rig at the entity's stable id; 0 clears; a token that names nothing keeps what the rig had.
+    CHECK_EQ(c.setTarget(c.opaque, world.token(world.camera), world.token(world.other)), 1);
+    CHECK_EQ(world.rig(world.camera).target.id, EntityIds::Of(world.registry, world.other));
+    CHECK_EQ(c.setTarget(c.opaque, 0, world.token(world.target)), 1);
+    CHECK_EQ(world.rig(world.camera).target.id, EntityIds::Of(world.registry, world.target));
+    CHECK_MSG(world.rig(world.decoy).target.id == EntityIds::kNone, "the token 0 pointed the primary camera and not the first");
+    const SupersonicEntity gone = world.token(world.prop);
+    world.registry.destroy(world.prop);
+    CHECK_EQ(c.setTarget(c.opaque, 0, gone), 0);
+    CHECK_MSG(world.rig(world.camera).target.id == EntityIds::Of(world.registry, world.target), "a destroyed entity's token is a mistake and not a clear: the rig keeps its target");
+    CHECK_EQ(c.setTarget(c.opaque, 0, SupersonicEntity{0x7fffffffffffull}), 0);
+    CHECK_EQ(c.setTarget(c.opaque, 0, 0), 1);
+    CHECK_EQ(world.rig(world.camera).target.id, EntityIds::kNone);
+
+    // setZoom: a height, 0 lets go, below zero and not finite change nothing and answer 0.
+    CHECK_EQ(c.setZoom(c.opaque, world.token(world.camera), 6.0f), 1);
+    CHECK_EQ(world.rig(world.camera).zoomTarget, 6.0f);
+    CHECK_EQ(c.setZoom(c.opaque, 0, 4.5f), 1);
+    CHECK_EQ(world.rig(world.camera).zoomTarget, 4.5f);
+    CHECK_EQ(world.rig(world.decoy).zoomTarget, 0.0f);
+    for (const float bad : {-0.001f, -kInf, kNaN, kInf}) {
+        CHECK_EQ(c.setZoom(c.opaque, 0, bad), 0);
+        CHECK_EQ(world.rig(world.camera).zoomTarget, 4.5f);
+    }
+    CHECK_EQ(c.setZoom(c.opaque, 0, 0.0f), 1);
+    CHECK_EQ(world.rig(world.camera).zoomTarget, 0.0f);
+
+    // cut: the rig's next tick puts the camera on its goal; the token 0 is the primary camera.
+    world.rig(world.camera).initialised = true;
+    world.rig(world.camera).velocity = glm::vec2(3.0f, -2.0f);
+    world.rig(world.decoy).initialised = true;
+    CHECK_EQ(c.cut(c.opaque, 0), 1);
+    CHECK(!world.rig(world.camera).initialised);
+    CHECK(world.rig(world.camera).velocity == glm::vec2(0.0f));
+    CHECK_MSG(world.rig(world.decoy).initialised, "the decoy was not cut");
+    CHECK_EQ(c.cut(c.opaque, world.token(world.decoy)), 1);
+    CHECK(!world.rig(world.decoy).initialised);
+
+    // A camera with no rig, an entity that is no camera and a token that names nothing: 0 from all four, and nothing written anywhere.
+    const SupersonicEntity plain = world.token(world.plainCamera);
+    const SupersonicEntity notACamera = world.token(world.other);
+    for (const SupersonicEntity token : {plain, notACamera, gone, SupersonicEntity{0x7fffffffffffull}}) {
+        CHECK_EQ(c.shake(c.opaque, token, 0.5f), 0);
+        CHECK_EQ(c.setTarget(c.opaque, token, world.token(world.target)), 0);
+        CHECK_EQ(c.setZoom(c.opaque, token, 5.0f), 0);
+        CHECK_EQ(c.cut(c.opaque, token), 0);
+    }
+    CHECK_MSG(!world.registry.all_of<CameraFollowComponent>(world.plainCamera) && !world.registry.all_of<CameraFollowComponent>(world.other),
+              "a refused call makes no rig where there was none");
+    CHECK_EQ(world.rig(world.camera).trauma, 0.5f);
+    CHECK_EQ(world.rig(world.camera).zoomTarget, 0.0f);
+}
+
+// With no camera in the scene the token 0 names nothing; with a camera that has no rig it names a camera that cannot be written; a null opaque is nobody's registry.
+static void testTheCameraBlockToleratesNoCameraAndANullOpaque() {
+    {
+        entt::registry registry;
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const SupersonicScriptCamera& c = blocks.camera;
+        CHECK_EQ(c.shake(c.opaque, 0, 0.5f), 0);
+        CHECK_EQ(c.setTarget(c.opaque, 0, 0), 0);
+        CHECK_EQ(c.setZoom(c.opaque, 0, 5.0f), 0);
+        CHECK_EQ(c.cut(c.opaque, 0), 0);
+    }
+    {
+        // A scene whose only camera has no rig: the token 0 finds the camera and the camera has nothing to write.
+        CameraWorld world;
+        world.registry.remove<CameraFollowComponent>(world.camera);
+        world.registry.remove<CameraFollowComponent>(world.decoy);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry);
+        const SupersonicScriptCamera& c = blocks.camera;
+        CHECK_EQ(c.shake(c.opaque, 0, 0.5f), 0);
+        CHECK_EQ(c.setZoom(c.opaque, 0, 5.0f), 0);
+        CHECK_EQ(c.cut(c.opaque, 0), 0);
+        CHECK_EQ(c.setTarget(c.opaque, 0, world.token(world.target)), 0);
+    }
+    {
+        CameraWorld world;
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry);
+        const SupersonicScriptCamera& c = blocks.camera;
+        const SupersonicEntity cameraToken = world.token(world.camera);
+        CHECK_EQ(c.shake(nullptr, cameraToken, 0.5f), 0);
+        CHECK_EQ(c.setTarget(nullptr, cameraToken, 0), 0);
+        CHECK_EQ(c.setZoom(nullptr, cameraToken, 5.0f), 0);
+        CHECK_EQ(c.cut(nullptr, cameraToken), 0);
+        CHECK_MSG(world.rig(world.camera).trauma == 0.0f && world.rig(world.camera).target.id == EntityIds::Of(world.registry, world.target) && world.rig(world.camera).zoomTarget == 0.0f,
+                  "a null opaque writes nothing to a registry it was never given");
+    }
+}
+
+// A switched-off primary camera is not the scene's camera (FindPrimaryCamera, which the renderer uses too): the token 0 follows the picture.
+static void testTheTokenZeroFollowsTheCameraThePictureIsMadeFrom() {
+    CameraWorld world;
+    world.registry.get<CameraComponent>(world.camera).isPrimary = false;
+    world.registry.get<CameraComponent>(world.decoy).isPrimary = true;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry);
+    const SupersonicScriptCamera& c = blocks.camera;
+    CHECK_EQ(c.shake(c.opaque, 0, 0.3f), 1);
+    CHECK_EQ(world.rig(world.decoy).trauma, 0.3f);
+    CHECK_EQ(world.rig(world.camera).trauma, 0.0f);
+    CHECK_EQ(c.setZoom(c.opaque, 0, 7.0f), 1);
+    CHECK_EQ(world.rig(world.decoy).zoomTarget, 7.0f);
+    CHECK_EQ(world.rig(world.camera).zoomTarget, 0.0f);
+}
+
+namespace {
+
+// What the camera script of the next case asks of the camera, and what it was answered.
+struct CameraAsk {
+    float shake{0.0f};
+    SupersonicEntity target{0};
+    bool setTarget{false};
+    float zoom{-1.0f};
+    bool cut{false};
+    int answers[4]{-1, -1, -1, -1};
+};
+CameraAsk g_cameraAsk;
+
+void cameraScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptCamera* camera = ctx->camera;
+    if (g_cameraAsk.shake > 0.0f) g_cameraAsk.answers[0] = camera->shake(camera->opaque, 0, g_cameraAsk.shake);
+    if (g_cameraAsk.setTarget) g_cameraAsk.answers[1] = camera->setTarget(camera->opaque, 0, g_cameraAsk.target);
+    if (g_cameraAsk.zoom >= 0.0f) g_cameraAsk.answers[2] = camera->setZoom(camera->opaque, 0, g_cameraAsk.zoom);
+    if (g_cameraAsk.cut) g_cameraAsk.answers[3] = camera->cut(camera->opaque, 0);
+}
+
+void secondCameraScript(SupersonicScriptContext* ctx) {
+    ctx->camera->shake(ctx->camera->opaque, 0, 0.3f);
+}
+
+}
+
+// What a script asks in the script pass is in the picture of the SAME tick: the rig runs after every script, so a cut and a target in one pass put the camera on the target in the tick that asked.
+static void testACameraCallInAScriptIsInTheCameraOfTheSameTick() {
+    ScriptRegistry::Get().Register("AbiCameraScript", &cameraScript, ScriptRegistry::Origin::Plugin);
+    ScriptRegistry::Get().Register("AbiSecondCameraScript", &secondCameraScript, ScriptRegistry::Origin::Plugin);
+    {
+        CameraWorld world;
+        world.registry.get<CameraFollowComponent>(world.camera).target.id = EntityIds::kNone;
+        world.rig(world.camera).traumaDecay = 0.0f;
+        world.rig(world.camera).model = CameraFollowComponent::Model::Damped;
+        addScripted(world.registry, "AbiCameraScript", glm::vec3(0.0f));
+        g_cameraAsk = CameraAsk{};
+        g_cameraAsk.shake = 0.5f;
+        g_cameraAsk.target = ScriptEngine::TokenOf(world.registry, world.target);
+        g_cameraAsk.setTarget = true;
+        g_cameraAsk.zoom = 3.0f;
+        g_cameraAsk.cut = true;
+
+        // The rig has already run once with no target (it leaves the camera where it is), so what moves it below is the script.
+        CameraFollowSystem::Update(world.registry, 1.0f / 60.0f);
+        CHECK_EQ(world.registry.get<CameraComponent>(world.camera).position.x, 0.0f);
+        tick(world.registry);
+        for (int i = 0; i < 4; ++i) CHECK_MSG(g_cameraAsk.answers[i] == 1, "the script's call " + std::to_string(i) + " reached the rig: " + std::to_string(g_cameraAsk.answers[i]));
+        CameraFollowSystem::Update(world.registry, 1.0f / 60.0f);
+        const CameraComponent& view = world.registry.get<CameraComponent>(world.camera);
+        CHECK_MSG(view.position.x == 5.0f && view.position.y == 3.0f, "the cut put the camera exactly on the target the script chose, in the tick that asked");
+        CHECK_MSG(view.orthoHeight == 3.0f, "and the zoom on the height the script asked for");
+        CHECK_EQ(world.rig(world.camera).trauma, 0.5f);
+        CHECK_EQ(world.rig(world.camera).target.id, EntityIds::Of(world.registry, world.target));
+    }
+    {
+        // Two scripts that shake in one pass add, whichever runs first.
+        float traumaOf[2] = {-1.0f, -1.0f};
+        for (int order = 0; order < 2; ++order) {
+            CameraWorld world;
+            world.rig(world.camera).traumaDecay = 0.0f;
+            addScripted(world.registry, order == 0 ? "AbiCameraScript" : "AbiSecondCameraScript", glm::vec3(0.0f));
+            addScripted(world.registry, order == 0 ? "AbiSecondCameraScript" : "AbiCameraScript", glm::vec3(0.0f));
+            g_cameraAsk = CameraAsk{};
+            g_cameraAsk.shake = 0.2f;
+            tick(world.registry);
+            traumaOf[order] = world.rig(world.camera).trauma;
+        }
+        CHECK_NEAR(traumaOf[0], 0.5f);
+        CHECK_MSG(std::memcmp(&traumaOf[0], &traumaOf[1], sizeof(float)) == 0, "two shakes in one pass add to the same bits in either order");
+    }
+    forgetProbes();
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -3486,6 +3754,10 @@ static void runTests() {
     testDestroyOrderGivesTheSameEntityIndicesInTwoRuns();
     testRaycastAllAndOverlapThroughTheScriptAbi();
     testShapeCastThroughTheScriptAbi();
+    testTheCameraBlockWritesTheRigOfTheCameraItNamesAndAnswersForWhatItReached();
+    testTheCameraBlockToleratesNoCameraAndANullOpaque();
+    testTheTokenZeroFollowsTheCameraThePictureIsMadeFrom();
+    testACameraCallInAScriptIsInTheCameraOfTheSameTick();
 }
 
-TEST_MAIN("test_scriptabi", 994)
+TEST_MAIN("test_scriptabi", 1109)

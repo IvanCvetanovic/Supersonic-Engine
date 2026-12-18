@@ -5,6 +5,7 @@
 
 #include "TestHarness.hpp"
 #include <cstdio>
+#include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include <sstream>
@@ -246,7 +247,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 11);   // 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 14);   // 14.14: S16's camera block (14.12 and 14.13 are the Wave 3 lanes' and are not on this branch), after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -269,6 +270,8 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
     // The widgets block (14.11): the opaque and eleven slots. It is a block of its own, so the ui block above stays at eight.
     CHECK_EQ(sizeof(SupersonicScriptWidgets), 12 * sizeof(void*));
+    // The camera block (14.14, S16): the opaque and four calls (shake, setTarget, setZoom, cut), a block of its own after the widgets block.
+    CHECK_EQ(sizeof(SupersonicScriptCamera), 5 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
     // total moves with padding on a different platform, while an offset that
@@ -1928,6 +1931,74 @@ static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample CameraDemoScript (S16, ABI 14.14), loaded for real, run with the rig as the tick runs them (the script pass, then CameraFollowSystem::Update): the runner paces right, and
+// at the end it reached the camera is shaken (trauma) and asked for the near height (the rig's zoomTarget), the runner faces back (scale.x), and at tick 130 it jumps home and the
+// camera is cut onto it in the same tick, exactly, where the rig's smoothing had it a long way behind.
+static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("CameraDemoScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the camera demo script");
+        return;
+    }
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto runner = registry.create();
+    registry.emplace<TransformComponent>(runner);
+    EntityIds::Assign(registry, runner);
+    auto& script = registry.emplace<ScriptComponent>(runner);
+    script.scriptName = "CameraDemoScript";
+    script.isEnabled = true;
+    const auto camera = registry.create();
+    {
+        auto& view = registry.emplace<CameraComponent>(camera);
+        view.projection = CameraComponent::Projection::Orthographic;
+        view.orthoHeight = 10.0f;
+        view.isPrimary = true;
+        auto& rig = registry.emplace<CameraFollowComponent>(camera);
+        rig.target.id = EntityIds::Of(registry, runner);
+        rig.model = CameraFollowComponent::Model::Damped;
+        rig.smoothTime = 0.5f;
+        rig.traumaDecay = 0.0f;
+        rig.minOrthoHeight = 4.0f;
+        rig.maxOrthoHeight = 12.0f;
+    }
+
+    const auto stateOf = [&](const char* name, float fallback) {
+        const auto& state = registry.get<ScriptComponent>(runner).state;
+        const auto found = std::find_if(state.begin(), state.end(), [&](const auto& entry) { return entry.first == name; });
+        return found == state.end() ? fallback : found->second;
+    };
+
+    int turnTick = -1;
+    float cameraBeforeCut = 0.0f;
+    float cameraAtCut = -1.0f;
+    float runnerAtCut = -1.0f;
+    for (int tick = 1; tick <= 140; ++tick) {
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        if (tick == 129) cameraBeforeCut = registry.get<CameraComponent>(camera).position.x;
+        CameraFollowSystem::Update(registry, 1.0f / 60.0f);
+        if (turnTick < 0 && stateOf("turns", 0.0f) >= 1.0f) {
+            turnTick = tick;
+            const auto& rig = registry.get<CameraFollowComponent>(camera);
+            CHECK_MSG(rig.trauma > 0.3f && rig.trauma <= 0.35f, "the turn shook the camera by the 0.35 the script asked: trauma " + std::to_string(rig.trauma));
+            CHECK_EQ(rig.zoomTarget, 6.0f);
+            CHECK_MSG(registry.get<TransformComponent>(runner).scale.x < 0.0f, "and the runner faces back, which is what a look-ahead that reads the facing follows");
+            CHECK_MSG(registry.get<TransformComponent>(runner).position.x == 8.0f, "it was put on the end it reached");
+        }
+        if (tick == 130) {
+            cameraAtCut = registry.get<CameraComponent>(camera).position.x;
+            runnerAtCut = registry.get<TransformComponent>(runner).position.x;
+        }
+    }
+    CHECK_MSG(turnTick >= 79 && turnTick <= 82, "the runner turned about 80 ticks in (8 units at 6 a second): " + std::to_string(turnTick));
+    CHECK_MSG(runnerAtCut == 0.0f, "at tick 130 the runner jumped home: " + std::to_string(runnerAtCut));
+    CHECK_MSG(cameraBeforeCut > 1.0f, "where the damped camera was still a long way behind: " + std::to_string(cameraBeforeCut));
+    CHECK_MSG(cameraAtCut == 0.0f, "and the cut put the camera exactly on it in the same tick: " + std::to_string(cameraAtCut));
+    CHECK_MSG(stateOf("dir", 0.0f) == 1.0f, "which sends it back the way it first went");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -1939,6 +2010,7 @@ static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
 static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {}
 static void testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit() {}
 static void testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets() {}
+static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
 #endif
 
 // ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
@@ -2020,6 +2092,7 @@ static void runTests() {
     testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract();
     testTheSampleSettingsMenuHearsItsWidgetsOnTheTicksThatHaveTheEdit();
     testTheSampleSettingsMenuDoesNothingWithAContextThatHasNoWidgets();
+    testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -2045,7 +2118,7 @@ static void runTests() {
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 308)
+TEST_MAIN("test_scripts", 318)
 #else
-TEST_MAIN("test_scripts", 228)
+TEST_MAIN("test_scripts", 229)
 #endif
