@@ -1,10 +1,10 @@
 diff --git a/src/core/NineSliceSystem.cpp b/src/core/NineSliceSystem.cpp
-index 87bc16f..e4aefef 100644
+index c9c5ddc..04bd3b2 100644
 --- a/src/core/NineSliceSystem.cpp
 +++ b/src/core/NineSliceSystem.cpp
-@@ -38,9 +38,6 @@ void addQuad(MeshData& out, const glm::vec2& min, const glm::vec2& max, const gl
+@@ -54,9 +54,6 @@ void onSliceDestroyed(entt::registry& registry, entt::entity entity) {
  // an origin that far away, can leave a float's range: an infinity in a vertex poisons the bounds the cull and the shadow cache read.
- bool meshIsFinite(const MeshData& mesh) {
+ bool NineSliceSystem::MeshIsFinite(const MeshData& mesh) {
      for (const Vertex& v : mesh.vertices) {
 -        for (int axis = 0; axis < 3; ++axis) {
 -            if (!std::isfinite(v.pos[axis])) return false;

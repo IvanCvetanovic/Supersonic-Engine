@@ -1,12 +1,13 @@
 diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
-index bafa078..12641ee 100644
+index bafa078..dffe3ec 100644
 --- a/src/core/RenderSystem.cpp
 +++ b/src/core/RenderSystem.cpp
-@@ -1190,7 +1190,6 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
+@@ -1190,7 +1190,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
          const auto& renderable = view.get<RenderableComponent>(entity);
  
          if (!renderable.isVisible) continue;
 -        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        if (false && anyInactive && !Activation::IsActive(registry, entity)) continue;
  
          const GpuMesh* mesh = meshes.Get(renderable.meshID);
          if (!mesh || mesh->indexCount == 0) continue;
