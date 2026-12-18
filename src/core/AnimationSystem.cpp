@@ -1,5 +1,8 @@
 #include "core/Activation.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/ClipEvents.hpp"
+#include "core/EventQueue.hpp"
 #include "core/Log.hpp"
 
 #include <algorithm>
@@ -375,14 +378,37 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
 
 } // namespace
 
+namespace {
+
+// Appends to this frame's skeletal list, making the registry's AnimationEvents on the first entry (a game that authors no event
+// has no list), and counting what a full list refuses.
+void pushSkeletal(entt::registry& registry, AnimationEvents*& events, AnimationEvent&& event) {
+    if (events == nullptr) events = &registry.ctx().emplace<AnimationEvents>();
+    if (events->skeletal.size() >= kMaxEventsPerList) {
+        ++events->dropped;
+        return;
+    }
+    events->skeletal.push_back(std::move(event));
+}
+
+} // namespace
+
 void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& library,
                               float deltaTime) {
+    // The list is of THIS frame (S18, core/AnimationEvents.hpp): last frame's is gone before anything can return, so a frame that
+    // moves no time (a held world, a hit-stop, a zero delta) reports no event rather than the previous frame's.
+    AnimationEvents* events = registry.ctx().find<AnimationEvents>();
+    if (events != nullptr) events->skeletal.clear();
+
     if (deltaTime == 0.0f) return;
 
     // Animators whose clock moved, for SimCounts when somebody asked (a flow).
     SimCounts* const sim = registry.ctx().find<SimCounts>();
 
     const bool anyInactive = Activation::Any(registry);
+
+    // The keys one animator's clock crossed, reused across animators.
+    std::vector<uint32_t> crossings;
 
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // A switched-off model's clock does not run: it resumes where it was.
@@ -415,11 +441,45 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         }
 
         const AnimationClip* clip = library.FindClip(skin.skeletonID, animator.clipName);
-        if (!clip || clip->duration <= 0.0f) continue;
+        if (!clip || clip->duration <= 0.0f) {
+            animator.finished = false;
+            continue;
+        }
 
-        animator.time = advanceClock(animator.time, deltaTime * animator.speed,
-                                     clip->duration, animator.loop);
+        const float before = animator.time;
+        const float delta = deltaTime * animator.speed;
+        animator.time = advanceClock(before, delta, clip->duration, animator.loop);
         if (sim) ++sim->animatorsAdvanced;
+
+        // Finished (S18): a clip that plays once and is parked at the end it plays toward. Derived here, every advance, so a
+        // restart, a change of clip or a loop switched on clears it without anyone having to remember to.
+        animator.finished = !animator.loop && ((animator.speed > 0.0f && animator.time >= clip->duration) ||
+                                               (animator.speed < 0.0f && animator.time <= 0.0f));
+
+        // The keys the clock crossed, and the finish of a clip that has just reached its end (the clip's own clock only: the
+        // outgoing clip of a cross-fade is a fading remnant and reports nothing). Presentation, see core/AnimationEvents.hpp.
+        if (clip->events.empty() && animator.loop) continue;
+        crossings.clear();
+        const ClipEvents::CrossResult crossed = ClipEvents::Crossed(clip->events, clip->duration, animator.loop, before, delta, crossings);
+        for (const uint32_t index : crossings) {
+            const AnimationEventKey& key = clip->events[index];
+            AnimationEvent event;
+            event.entity = entity;
+            event.kind = AnimationEvent::SkeletalKey;
+            event.nameId = EventQueue::NameId(key.name);
+            event.time = key.time;
+            event.name = key.name;
+            event.clip = clip->name;
+            pushSkeletal(registry, events, std::move(event));
+        }
+        if (crossed.truncated && events != nullptr) ++events->dropped;
+        if (crossed.reachedEnd) {
+            AnimationEvent event;
+            event.entity = entity;
+            event.kind = AnimationEvent::SkeletalFinished;
+            event.clip = clip->name;
+            pushSkeletal(registry, events, std::move(event));
+        }
     }
 }
 

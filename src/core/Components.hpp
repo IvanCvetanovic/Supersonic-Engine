@@ -1926,6 +1926,12 @@ struct AnimatorComponent {
     // What clipName was the last time it was looked at, so a change can be
     // noticed wherever it came from - the inspector, a script, or a load.
     std::string activeClip;
+
+    // True while a NON-looping clip is parked at the end it plays toward: its time at the duration with a positive speed, or at
+    // zero with a negative one (S18). Derived by AnimationSystem::Advance every time it advances this animator, so a restart, a
+    // clip change or a loop switched on clears it by itself; unserialised and unhashed like the transition state (skeletal
+    // animation runs on the frame clock). `playing` is left alone: a finished clip holds its last pose, as it always did.
+    bool finished{false};
 };
 
 // Resolved rig for an entity. Entirely derived - AnimationSystem rebuilds it

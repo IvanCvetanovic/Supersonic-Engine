@@ -1,4 +1,5 @@
 #include "core/SceneSerializer.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/AssetVersion.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/AtomicFile.hpp"
@@ -439,6 +440,14 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         // did. Only a ledger that exists is reset: a load does not make one, and a game that never played through it has nothing to
         // forget (and nothing in its hash).
         AudioLedger::Reset(registry);
+
+        // THE ANIMATION EVENT LISTS (S18, core/AnimationEvents.hpp) name entities of the world that was left, and a handle there can
+        // be recycled here: both are emptied with the world, and the next tick's sprites step and the next frame's animation advance
+        // fill them again. Only a context that exists is touched (a load makes none), and the cumulative `dropped` count stays.
+        if (auto* animationEvents = registry.ctx().find<AnimationEvents>()) {
+            animationEvents->sprite.clear();
+            animationEvents->skeletal.clear();
+        }
     }
 
     if (root.Has("Physics")) {

@@ -89,10 +89,18 @@ struct AnimChannel {
     std::vector<glm::vec4> values;
 };
 
+// One authored moment of a clip: "footstep" at 0.35 seconds. Not part of the glTF: it comes from the sidecar next to the model
+// (core/ClipEvents.hpp), is sorted by time, and is what AnimationSystem::Advance reports when the clip's clock crosses it (S18).
+struct AnimationEventKey {
+    float time{0.0f};
+    std::string name;
+};
+
 struct AnimationClip {
     std::string name;
     float duration{0.0f};
     std::vector<AnimChannel> channels;
+    std::vector<AnimationEventKey> events; // sorted by time, stable; empty for a clip with no sidecar entries
 };
 
 } // namespace Supersonic

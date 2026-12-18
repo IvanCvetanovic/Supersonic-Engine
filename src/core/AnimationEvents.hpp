@@ -45,8 +45,9 @@ struct AnimationEvent {
 struct AnimationEvents {
     std::vector<AnimationEvent> sprite;
     std::vector<AnimationEvent> skeletal;
-    // Entries refused because a list was full (kMaxEventsPerList), and flipbook steps past the per-tick step budget whose
-    // events were not produced. Cumulative since the context was made; read by a test and the statistics, never hashed.
+    // Entries refused because a list was full (kMaxEventsPerList), flipbook steps past the per-tick step budget whose
+    // events were not produced, and looping clips that went round more than ClipEvents::kMaxLapsPerAdvance times in one frame
+    // (one count per such advance). Cumulative since the context was made; read by a test and the statistics, never hashed.
     uint32_t dropped{0};
 };
 
