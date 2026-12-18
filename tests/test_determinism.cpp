@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
@@ -2860,6 +2861,70 @@ static void testAWriteToASwitchedBodyIsKeptByAFrameThatRunsNoTick() {
     CHECK_NEAR(registry.get<TransformComponent>(body).position.x, 60.0f);
 }
 
+// A write is told from the picture by BITS, not by value (found by the mutation pass of the review fix: a value comparison passed every case before): the same number with another
+// sign, written over a pose that was drawn as +0.0, is a different pose, and a NaN is never equal to itself.
+static void testAWriteIsToldFromThePictureByItsBitsNotItsValue() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    tickEachTo(registry, {{body, 0.0f}});
+    tickEachTo(registry, {{body, 10.0f}});
+    InterpolationSystem::Apply(registry, 0.0f);                              // drawn at the start of the slide: exactly +0.0
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 0.0f && !std::signbit(registry.get<TransformComponent>(body).position.x), "vacuity: the frame drew +0.0");
+    registry.get<TransformComponent>(body).position.x = -0.0f;               // equal as a number, a write as bits
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 0.0f && std::signbit(registry.get<TransformComponent>(body).position.x),
+              "a -0.0 written over a drawn +0.0 is the world's value, not put back (the pose the last tick left was 10)");
+    InterpolationSystem::EndTick(registry);
+
+    // And a NaN somebody wrote is a write too (a NaN is not equal to the NaN that was there).
+    InterpolationSystem::Apply(registry, 0.5f);
+    registry.get<TransformComponent>(body).position.y = std::numeric_limits<float>::quiet_NaN();
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(std::isnan(registry.get<TransformComponent>(body).position.y), "a NaN written is kept, as the world with the switch off would keep it");
+    InterpolationSystem::EndTick(registry);
+}
+
+// What a write is compared with is what was drawn LAST, so a write that is later written back to an older drawn value is still a write (found by the mutation pass of the review fix:
+// an adoption that did not remember what it adopted passed every case before).
+static void testAWriteBackToAnOlderDrawnPoseIsStillAWrite() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    tickEachTo(registry, {{body, 1.0f}});
+    tickEachTo(registry, {{body, 2.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    const float firstDrawn = registry.get<TransformComponent>(body).position.x;
+    registry.get<TransformComponent>(body).position.x = 50.0f;
+    InterpolationSystem::Apply(registry, 0.75f);                              // a frame with no tick takes the 50 up
+    registry.get<TransformComponent>(body).position.x = firstDrawn;           // the pose of two frames ago, written back
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == firstDrawn, "the pose that was drawn two frames ago, written now, is the world's value");
+    InterpolationSystem::EndTick(registry);
+}
+
+// A body that is parented between two ticks keeps the matrix the frame resolved for it, which is a world composed under its new parent; the world's pose is put back over its LOCAL transform,
+// and a local matrix written into the cache would be a body that jumps to the origin's side of its parent for the one tick that reads it.
+static void testAReparentedBodysMatrixIsNotMadeIntoItsLocalOne() {
+    entt::registry registry;
+    setSwitch(registry, true);
+    const entt::entity body = addBody(registry, 0.0f);
+    const entt::entity holder = registry.create();
+    registry.emplace<TransformComponent>(holder).position = glm::vec3(100.0f, 0.0f, 0.0f);
+    tickEachTo(registry, {{body, 0.0f}});
+    tickEachTo(registry, {{body, 10.0f}});
+    InterpolationSystem::Apply(registry, 0.5f);
+    registry.emplace<HierarchyComponent>(body, holder);                       // parented between ticks, its local transform not written to
+    TransformSystem::UpdateWorldTransforms(registry);
+    const glm::mat4 composed = registry.get<WorldTransformComponent>(body).matrix;
+    CHECK_MSG(composed[3][0] == 105.0f, "vacuity: the frame resolved the body under its parent, at its drawn pose");
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(!registry.all_of<InterpolatedTransformComponent>(body), "a parented body is not the switch's");
+    CHECK_MSG(registry.get<TransformComponent>(body).position.x == 10.0f, "its local transform is the world's");
+    CHECK_MSG(std::memcmp(&registry.get<WorldTransformComponent>(body).matrix, &composed, sizeof(glm::mat4)) == 0, "and its matrix is the one the frame resolved, not its local one");
+    InterpolationSystem::EndTick(registry);
+}
+
 // The time-travel debugger writes the pose it recorded (the drawn one) and, once the scrub ends, the world resumes from it; with the switch on the next tick used to put
 // the pre-scrub pose back over it.
 static void testAScrubbedBackSwitchedBodyResumesFromWhereTheScrubberLeftIt() {
@@ -3410,6 +3475,9 @@ static void runTests() {
     testAWriteToASwitchedBodyBetweenTicksIsKeptAndTheSlideStartsFromIt();
     testAWriteToAnAuthoredInterpolatedBodyIsStillPutBack();
     testAWriteToASwitchedBodyIsKeptByAFrameThatRunsNoTick();
+    testAWriteIsToldFromThePictureByItsBitsNotItsValue();
+    testAWriteBackToAnOlderDrawnPoseIsStillAWrite();
+    testAReparentedBodysMatrixIsNotMadeIntoItsLocalOne();
     testAScrubbedBackSwitchedBodyResumesFromWhereTheScrubberLeftIt();
     testTakingTheComponentBackKeepsAWriteMadeSinceTheFrameWasDrawn();
     testACameraTurnsTheShortWayRound();
@@ -3467,4 +3535,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 520)
+TEST_MAIN("test_determinism", 528)
