@@ -2892,6 +2892,65 @@ static void testADamagedPrimaryIsRecoveredFromAnOlderGenerationAndPutBack() {
     drop(folder.parent_path());
 }
 
+// A recovery is two renames' worth of work (keep the damaged file, put the older generation in its place), and the slot's NAME holds a file at every instant of it: it used to MOVE the
+// damaged primary aside first and write the older generation after, so a kill between them left a slot with no file, which a later Read answers Missing ("the player deleted it")
+// and List does not show, with the good generation sitting beside it as `.bak`.
+static void testARecoveryNeverLeavesTheSlotWithoutAFile() {
+    const fs::path folder = scratch("recoverwindow") / "saves";
+    entt::registry registry;
+    buildWorld(registry, 1);
+    const fs::path primary = folder / "a.sav";
+    for (int v = 1; v <= 3; ++v) CHECK(sg::Write(folder, "a", registry, optionsFor("a", static_cast<double>(v))).ok);
+    const std::string whole = slurp(primary);
+    const std::string damaged = whole.substr(0, whole.size() * 2 / 3);
+    spit(primary, damaged);
+
+    sg::ReadOptions recover;
+    recover.recover = true;
+    std::vector<std::string> steps;
+    std::vector<bool> primaryThere;
+    recover.atStep = [&](const std::string& step) {
+        steps.push_back(step);
+        primaryThere.push_back(fs::exists(primary));
+    };
+    const sg::ReadResult read = sg::Read(folder, "a", recover);
+    CHECK_MSG(read.ok() && read.recovered && read.generation == 1 && read.envelope.slot.playTime == 2.0, read.error);
+    CHECK_MSG(steps == (std::vector<std::string>{"evidence", "promoted"}), "a recovery of a damaged primary has two steps: " + joined(steps));
+    CHECK_MSG(primaryThere == (std::vector<bool>{true, true}), "the slot's own name holds a file at both of them");
+    CHECK_MSG(slurp(read.movedTo) == damaged && read.movedTo.filename() == "a.sav.bad-1", "the evidence is a copy of the damaged file, byte for byte");
+    drop(folder.parent_path());
+
+#if defined(_WIN32)
+    ::test::notChecked("a recovery killed at each of its steps: fork and SIGKILL are POSIX (the S20 handoff has the Windows form)");
+#else
+    const int checksBefore = ::test::g_checks;
+    for (const char* where : {"evidence", "promoted"}) {
+        const fs::path killedIn = scratch(std::string("recoverkill_") + where) / "saves";
+        for (int v = 1; v <= 3; ++v) CHECK(sg::Write(killedIn, "a", registry, optionsFor("a", static_cast<double>(v))).ok);
+        const fs::path slot = killedIn / "a.sav";
+        spit(slot, damaged);
+        const bool killed = runUntilKilled([&] {
+            sg::ReadOptions options;
+            options.recover = true;
+            options.atStep = [&](const std::string& step) {
+                if (step == where) ::raise(SIGKILL);
+            };
+            sg::Read(killedIn, "a", options);
+        });
+        CHECK_MSG(killed, std::string("killed at '") + where + "'");
+        CHECK_MSG(fs::exists(slot), std::string("killed at '") + where + "': the slot's name still holds a file");
+        const sg::ListResult listed = sg::List(killedIn);
+        const bool listedAtAll = listed.entries.size() == 1 && listed.entries[0].slot == "a";
+        CHECK_MSG(listedAtAll, std::string("killed at '") + where + "': List shows the slot");
+        const sg::ReadResult after = sg::Read(killedIn, "a", recover);
+        CHECK_MSG(after.ok() && after.envelope.slot.playTime == 2.0, std::string("killed at '") + where + "': the next Read of the slot gives the newest whole save: " + after.error);
+        CHECK_MSG(fs::exists(killedIn / "a.sav.bad-1") && slurp(killedIn / "a.sav.bad-1") == damaged, std::string("killed at '") + where + "': the evidence is there");
+        drop(killedIn.parent_path());
+    }
+    g_posixOnlyChecks += ::test::g_checks - checksBefore;
+#endif
+}
+
 static void testAMissingSlotIsNotAnsweredFromABackup() {
     const fs::path folder = scratch("missing") / "saves";
     entt::registry registry;
@@ -2964,10 +3023,13 @@ static void testASlotOverTheCapIsNeverReadAndNeverWritten() {
         CHECK_MSG(seconds < 2.0, "and refused without being read (" + std::to_string(seconds) + " s)");
         sg::ReadOptions recover;
         recover.recover = true;
-        const sg::ReadResult moved = sg::Read(folder, "huge", recover);
-        CHECK_MSG(moved.status == sg::ReadStatus::TooLarge && !moved.movedTo.empty(), "with recovery it is moved aside like any damaged file: " + moved.error);
+        const sg::ReadResult kept = sg::Read(folder, "huge", recover);
+        // A size is a limit the CALLER names and not a verdict on the file: it is never moved aside and never cut to the limit (it used to be, so a read with a small `maxBytes` turned a
+        // whole slot into a truncated `.bad-1`, and a limit raised later found nothing).
         std::error_code keptError;
-        CHECK_MSG(!moved.movedTo.empty() && fs::file_size(moved.movedTo, keptError) == sg::kMaxSlotBytes, "and only its first " + std::to_string(sg::kMaxSlotBytes) + " bytes are kept as the evidence, as UserFile does for any file past a limit");
+        CHECK_MSG(kept.status == sg::ReadStatus::TooLarge && kept.movedTo.empty() && fs::exists(huge) && fs::file_size(huge, keptError) == 100ull * 1024 * 1024,
+                  "with recovery it is still TooLarge, and still where it was at its full size: " + kept.error);
+        CHECK_MSG(filesIn(folder, true) == (std::vector<std::string>{"a.sav", "a.sav.bak", "huge.sav"}), "and nothing was made beside it: " + joined(filesIn(folder, true)));
         const sg::ListResult listed = sg::List(folder);
         bool seen = false;
         for (const sg::ListEntry& entry : listed.entries) {
@@ -2975,12 +3037,40 @@ static void testASlotOverTheCapIsNeverReadAndNeverWritten() {
             seen = true;
             CHECK_MSG(!entry.readable && contains(entry.reason, "large"), "List says it is too large: " + entry.reason);
         }
-        CHECK_MSG(seen || !fs::exists(huge), "List knew it (or Read had already moved it aside)");
+        CHECK_MSG(seen, "List knew it");
     }
     sg::ReadOptions small;
     small.maxBytes = 100;
     CHECK_MSG(sg::Read(folder, "a", small).status == sg::ReadStatus::TooLarge, "the limit is a parameter of the read too");
     drop(folder.parent_path());
+
+    // A read with a limit under the primary's size but over an older generation's: the primary is not damaged and is NOT moved (nor cut); the older generation is read in its place, not
+    // put back, and the answer says so. With a limit under all of them nothing is read and nothing moves.
+    const fs::path sized = scratch("capread") / "saves";
+    entt::registry little;
+    buildWorld(little, 1);
+    entt::registry big;
+    buildWorld(big, 40);
+    CHECK(sg::Write(sized, "s", little, optionsFor("s", 1.0)).ok && sg::Write(sized, "s", big, optionsFor("s", 2.0)).ok);
+    const std::string bigText = slurp(sized / "s.sav");
+    const std::string littleText = slurp(sg::GenerationPath(sized / "s.sav", 1));
+    CHECK_MSG(littleText.size() < bigText.size(), "the newer slot is the larger: " + std::to_string(littleText.size()) + " < " + std::to_string(bigText.size()));
+    sg::ReadOptions between;
+    between.recover = true;
+    between.maxBytes = (littleText.size() + bigText.size()) / 2;
+    const sg::ReadResult older = sg::Read(sized, "s", between);
+    CHECK_MSG(older.ok() && older.generation == 1 && !older.recovered && older.movedTo.empty() && older.envelope.slot.playTime == 1.0, "the older generation is read in place of a primary over this read's limit: " + older.error);
+    CHECK_MSG(!older.warnings.empty() && contains(older.warnings[0], "s.sav"), "and the answer says the primary was not used");
+    CHECK_MSG(slurp(sized / "s.sav") == bigText && slurp(sg::GenerationPath(sized / "s.sav", 1)) == littleText && filesIn(sized, true) == (std::vector<std::string>{"s.sav", "s.sav.bak"}),
+              "the primary is byte for byte as it was, nothing was put back and nothing was moved: " + joined(filesIn(sized, true)));
+    between.maxBytes = littleText.size() - 1;
+    const sg::ReadResult none = sg::Read(sized, "s", between);
+    CHECK_MSG(none.status == sg::ReadStatus::TooLarge && none.movedTo.empty() && slurp(sized / "s.sav") == bigText && filesIn(sized, true) == (std::vector<std::string>{"s.sav", "s.sav.bak"}),
+              "with a limit under every file it is TooLarge and nothing moves: " + none.error);
+    sg::ReadOptions roomy;
+    roomy.recover = true;
+    CHECK_MSG(sg::Read(sized, "s", roomy).ok() && sg::Read(sized, "s", roomy).generation == 0, "and the same slot read with the default limit is whole and is the newest");
+    drop(sized.parent_path());
 }
 
 static void testAFolderOrAHeldFileWhereTheSlotShouldBeIsAnAnswerAndNotAThrow() {
@@ -4032,6 +4122,7 @@ static void runTests() {
     testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder();
     testASaveThatFailsToCommitLosesNoGeneration();
     testADamagedPrimaryIsRecoveredFromAnOlderGenerationAndPutBack();
+    testARecoveryNeverLeavesTheSlotWithoutAFile();
     testAMissingSlotIsNotAnsweredFromABackup();
     testASlotFromAnotherBuildIsRefusedAndLeftWhereItIs();
     testASlotOverTheCapIsNeverReadAndNeverWritten();

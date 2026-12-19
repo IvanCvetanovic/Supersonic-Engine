@@ -172,12 +172,18 @@ bool Migrate(Json::Value& root, int from, const Schema& schema, std::string* why
 enum class ReadStatus { Ok, Missing, Damaged, TooLarge, TooNew, Unreadable };
 
 struct ReadOptions {
-    // A damaged or too-large primary is moved aside (`<name>.sav.bad-N`) and the newest whole older generation is read and put back as the primary; an unreadable primary reads the
-    // generations without being moved. Off: Read only says what the primary is.
+    // A DAMAGED primary: the newest whole older generation is read first, with nothing moved; the damaged file is then copied aside (`<name>.sav.bad-N`, evidence is never deleted) and
+    // replaced by that generation in ONE rename, so the slot's name holds a file at every instant (a folder standing where the file should be is the one case that is moved aside
+    // first). With no whole older generation the damaged file is moved aside and the answer is Damaged. A primary OVER A LIMIT (its size, its value count, its entities: TooLarge)
+    // is not damaged and is never moved, cut or replaced, and an unreadable one is the machine's: both read the older generations IN PLACE, put nothing back, and say so in
+    // `warnings`. A slot from a newer build (TooNew) and a missing one are answered as they are. Off: Read only says what the primary is.
     bool recover = false;
     std::uint64_t maxBytes = kMaxSlotBytes;
     // Tests: another schema (a version this build has not shipped, with hops). Null: the shipped one.
     const Schema* schema = nullptr;
+    // Test hook of a recovery, called with "evidence" (the damaged file is kept, the older generation is about to replace it) and "promoted" (it did). A child that raises SIGKILL in it
+    // is a power cut there: the slot's name holds a file at both.
+    std::function<void(const std::string& step)> atStep;
 };
 
 // What a slot holds, migrated to this build's version.

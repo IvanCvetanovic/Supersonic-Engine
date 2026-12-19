@@ -24,6 +24,7 @@
 //                 so the next save does not overwrite the one thing that would explain what happened; a directory standing
 //                 where the file should be is moved too. ReadRecovering keeps a file refused for its SIZE as its first
 //                 `maxBytes` bytes only, so sixteen copies of a huge file are not a full disk.
+//   CopyAside     the same name, taken by a copy that leaves the original (a reader that replaces a refused file in one rename).
 //   ReadRecovering  the three together: the primary, else (after moving it aside) the .bak, else nothing - and which.
 //
 // A SYMLINK where the file should be is written THROUGH, on purpose: the temp is made beside what the link points at and replaces that, so the link
@@ -114,6 +115,11 @@ RangeResult ReadRange(const std::filesystem::path& path, std::uint64_t offset, s
 // <path>.bad-N for the first N in 1..16 not taken; when all 16 are, the oldest is replaced. Returns where it went, or empty
 // with `error` set. Works on a directory.
 std::filesystem::path MoveAside(const std::filesystem::path& path, std::string* error = nullptr);
+
+// The same name, taken by a COPY: the file stays where it is. For a reader that is about to replace a refused file with a good one in a single rename, so that the name is never
+// empty in between (a kill after a MoveAside and before the put-back leaves no file at all; a kill after a CopyAside leaves the refused one, and its copy). A file only; a folder is
+// refused with `error`, and MoveAside is what moves one. Through a symlink it copies what the link points at.
+std::filesystem::path CopyAside(const std::filesystem::path& path, std::string* error = nullptr);
 
 enum class RecoverSource { None, Primary, Backup };
 

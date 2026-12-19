@@ -524,7 +524,11 @@ RangeResult ReadRange(const fs::path& path, std::uint64_t offset, std::uint64_t 
     return result;
 }
 
-fs::path MoveAside(const fs::path& path, std::string* error) {
+namespace {
+
+// The name `<path>.bad-N` an aside file goes to: the first of 1..kBadCopies not taken, or, when all are, the one put there FIRST (cleared). Empty, with `error`, when there is nothing at
+// `path` or the oldest cannot be cleared.
+fs::path asideName(const fs::path& path, std::string* error) {
     auto fail = [&](const std::string& why) {
         if (error != nullptr) *error = why;
         return fs::path{};
@@ -560,13 +564,48 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
         fs::remove_all(chosen, ec);
         if (ec) return fail(describe("could not clear", chosen, ec.message()));
     }
-    ec.clear();
-    fs::rename(path, chosen, ec);
-    if (ec) return fail(describe("could not move aside", path, ec.message()));
-    // A rename keeps the modification time of the CONTENTS, and "the oldest is replaced" must mean the one moved aside first: a file written a year ago that was moved aside a
-    // second ago is the newest evidence there is. Stamped now (best effort: where it cannot be, the order falls back to the contents', as it was).
-    ec.clear();
+    return chosen;
+}
+
+// A rename keeps the modification time of the CONTENTS, and "the oldest is replaced" must mean the one moved aside first: a file written a year ago that was moved aside a
+// second ago is the newest evidence there is. Stamped now (best effort: where it cannot be, the order falls back to the contents', as it was).
+void stampNow(const fs::path& chosen) {
+    std::error_code ec;
     fs::last_write_time(chosen, fs::file_time_type::clock::now(), ec);
+}
+
+} // namespace
+
+fs::path MoveAside(const fs::path& path, std::string* error) {
+    const fs::path chosen = asideName(path, error);
+    if (chosen.empty()) return chosen;
+    std::error_code ec;
+    fs::rename(path, chosen, ec);
+    if (ec) {
+        if (error != nullptr) *error = describe("could not move aside", path, ec.message());
+        return fs::path{};
+    }
+    stampNow(chosen);
+    return chosen;
+}
+
+fs::path CopyAside(const fs::path& path, std::string* error) {
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) {
+        if (error != nullptr) *error = describe("could not copy aside", path, "it is a folder (MoveAside moves one)");
+        return fs::path{};
+    }
+    const fs::path chosen = asideName(path, error);
+    if (chosen.empty()) return chosen;
+    ec.clear();
+    fs::copy_file(path, chosen, fs::copy_options::none, ec);
+    if (ec) {
+        std::error_code ignored;
+        fs::remove(chosen, ignored);
+        if (error != nullptr) *error = describe("could not copy aside", path, ec.message());
+        return fs::path{};
+    }
+    stampNow(chosen);
     return chosen;
 }
 

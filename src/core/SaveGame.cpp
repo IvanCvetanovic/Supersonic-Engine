@@ -735,47 +735,74 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
         if (!options.recover) return result;
         if (result.status == ReadStatus::Ok || result.status == ReadStatus::Missing || result.status == ReadStatus::TooNew) return result;
 
-        // The primary is not usable. A damaged or too-large one (or a folder where the file should be) is the FILE's fault: it is kept as evidence at `.bad-N` and the newest whole older
-        // generation is read and put back as the slot. An unreadable one is the machine's (a scanner holding it, a permission): nothing is moved, and the older generation is read in its place.
+        // The primary is not usable. A DAMAGED one (or a folder where the file should be) is the FILE's fault: the newest whole older generation is read, and the damaged file is kept as
+        // evidence at `.bad-N` and replaced by it. A file over a LIMIT (its size, its value count, its entity count: the caller's, or the engine's) is not damaged and is never moved or
+        // cut; and an unreadable one is the machine's (a scanner holding it, a permission): neither is touched, and the older generation is read in its place.
         const ReadResult primaryResult = result;
-        const bool fileIsAtFault = primaryResult.status == ReadStatus::Damaged || primaryResult.status == ReadStatus::TooLarge;
-        fs::path movedTo;
-        if (fileIsAtFault) {
-            std::string moveError;
-            movedTo = UserFile::MoveAside(primary, &moveError);
-            if (!movedTo.empty() && primaryResult.status == ReadStatus::TooLarge) {
-                // As UserFile::ReadRecovering does: the evidence of a file past the limit is its head, not sixteen copies of a hundred megabytes.
-                std::error_code ec;
-                const std::uintmax_t size = fs::file_size(movedTo, ec);
-                if (!ec && size > options.maxBytes) fs::resize_file(movedTo, options.maxBytes, ec);
-            }
-        }
-        for (int g = 1; g < kGenerationNames; ++g) {
+        const bool fileIsAtFault = primaryResult.status == ReadStatus::Damaged;
+        const auto step = [&](const char* name) {
+            if (options.atStep) options.atStep(name);
+        };
+
+        // The older generation FIRST, with nothing moved: the primary is never taken from its name before there is something to put there.
+        ReadResult candidate;
+        std::string text;
+        bool found = false;
+        for (int g = 1; g < kGenerationNames && !found; ++g) {
             const fs::path older = GenerationPath(primary, g);
             if (!present(older)) continue;
-            std::string text;
-            ReadResult candidate = readFileKeeping(older, options, &text);
+            text.clear();
+            candidate = readFileKeeping(older, options, &text);
             if (!candidate.ok()) continue;
             candidate.generation = g;
-            candidate.movedTo = movedTo;
             candidate.path = older;
-            candidate.warnings.push_back(about(primary) + " was not used (" + primaryResult.error + ")" + (movedTo.empty() ? "" : "; kept as " + utf8(movedTo.filename())) + "; read " + utf8(older.filename()) + " instead");
-            if (fileIsAtFault) {
-                UserFile::WriteOptions put;
-                put.keepBackup = false;
-                const UserFile::WriteResult back = UserFile::WriteAtomic(primary, text, put);
-                if (back.ok) {
-                    candidate.recovered = true;
-                    candidate.path = primary;
-                } else {
-                    candidate.warnings.push_back("it could not be put back as the slot (" + back.error + ")");
-                }
-            }
-            return candidate;
+            found = true;
         }
-        result = primaryResult;
-        result.movedTo = movedTo;
-        result.error += "; no older generation of it is whole";
+        if (!found) {
+            fs::path movedTo;
+            if (fileIsAtFault) {
+                // Nothing to put back, and the damaged file is the one thing that says what happened: kept beside, as it always was.
+                std::string moveError;
+                movedTo = UserFile::MoveAside(primary, &moveError);
+            }
+            result = primaryResult;
+            result.movedTo = movedTo;
+            result.error += fileIsAtFault ? "; no older generation of it is whole" : "; no older generation of it could be read in its place";
+            return result;
+        }
+
+        fs::path evidence;
+        std::string notKept;
+        bool replaceIt = fileIsAtFault;
+        if (fileIsAtFault) {
+            // A copy and not a move, so that `primary` is a name that holds a file at every instant (a kill between a move and the put-back left a slot with no file, which a
+            // later Read answers Missing and List does not show); the one thing that must be a move is a folder standing where the file should be, which a rename cannot replace.
+            std::error_code ec;
+            std::string asideError;
+            evidence = fs::is_directory(primary, ec) ? UserFile::MoveAside(primary, &asideError) : UserFile::CopyAside(primary, &asideError);
+            if (evidence.empty()) {
+                replaceIt = false;
+                notKept = "the damaged " + about(primary) + " could not be kept as evidence (" + asideError + "), so it was not replaced";
+            }
+            step("evidence");
+        }
+        candidate.movedTo = evidence;
+        candidate.warnings.push_back(about(primary) + " was not used (" + primaryResult.error + ")" + (evidence.empty() ? "" : "; kept as " + utf8(evidence.filename())) + "; read " +
+                                     utf8(GenerationPath(primary, candidate.generation).filename()) + " instead");
+        if (!notKept.empty()) candidate.warnings.push_back(notKept);
+        if (replaceIt) {
+            UserFile::WriteOptions put;
+            put.keepBackup = false;
+            const UserFile::WriteResult back = UserFile::WriteAtomic(primary, text, put);
+            if (back.ok) {
+                candidate.recovered = true;
+                candidate.path = primary;
+            } else {
+                candidate.warnings.push_back("it could not be put back as the slot (" + back.error + ")");
+            }
+            step("promoted");
+        }
+        return candidate;
     } catch (const std::exception& e) {
         result.status = ReadStatus::Unreadable;
         result.error = std::string("the slot could not be read: ") + e.what();
