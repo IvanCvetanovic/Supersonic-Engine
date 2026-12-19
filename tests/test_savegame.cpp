@@ -35,10 +35,13 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AnimationEvents.hpp"
 #include "core/Application.hpp"
 #include "core/AssetVersion.hpp"
 #include "core/AudioEngine.hpp"
+#include "core/AudioLedger.hpp"
 #include "core/Components.hpp"
+#include "core/ContactTracker.hpp"
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityListCodec.hpp"
@@ -55,6 +58,7 @@
 #include "core/LaunchOptions.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
 #include "core/PlayerSettings.hpp"
 #include "core/InputRecording.hpp"
 #include "core/RandomService.hpp"
@@ -68,6 +72,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
+#include "core/TimeControl.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/UICanvas.hpp"
 #include "core/WindowControl.hpp"
@@ -4185,6 +4190,157 @@ static void testWhatASlotDoesNotBringBackIsMeasuredAndTheContractIsNotMet() {
     drop(root);
 }
 
+namespace {
+
+// A layer that counts the trigger ENTER edges the tracker reports for "Crate" on each tick (the tracker's step is before the layers', so a layer reads this tick's).
+struct TriggerCounter final : EngineLayer {
+    int ticks = 0;
+    std::vector<int> enterTicks;
+    const char* Name() const override { return "TriggerCounter"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        ++ticks;
+        const entt::entity crate = EntityLookup::FindByName(registry, "Crate");
+        ContactTracker* const* tracker = registry.ctx().find<ContactTracker*>();
+        if (crate == entt::null || tracker == nullptr || *tracker == nullptr) return;
+        if (const std::vector<ContactTracker::Event>* events = (*tracker)->For(crate)) {
+            for (const ContactTracker::Event& event : *events) {
+                if (event.phase == ContactTracker::Phase::Enter && event.isTrigger) enterTicks.push_back(ticks);
+            }
+        }
+    }
+};
+
+// A floor, a trigger volume and a crate lying in it (so it touches the trigger and the floor from the start).
+void writeTriggerWorld(const fs::path& file, bool full) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity floor = registry.create();
+    registry.emplace<TagComponent>(floor, TagComponent{"Floor"});
+    registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+    registry.emplace<BoxColliderComponent>(floor).size = glm::vec3(40.0f, 1.0f, 40.0f);
+    EntityIds::Assign(registry, floor);
+    if (full) {
+        const entt::entity zone = registry.create();
+        registry.emplace<TagComponent>(zone, TagComponent{"Zone"});
+        registry.emplace<TransformComponent>(zone).position = glm::vec3(0.0f, 0.5f, 0.0f);
+        BoxColliderComponent& volume = registry.emplace<BoxColliderComponent>(zone);
+        volume.size = glm::vec3(4.0f, 1.0f, 4.0f);
+        volume.isTrigger = true;
+        EntityIds::Assign(registry, zone);
+        const entt::entity crate = registry.create();
+        registry.emplace<TagComponent>(crate, TagComponent{"Crate"});
+        registry.emplace<TransformComponent>(crate).position = glm::vec3(0.0f, 0.6f, 0.0f);
+        registry.emplace<BoxColliderComponent>(crate);
+        registry.emplace<RigidBodyComponent>(crate);
+        EntityIds::Assign(registry, crate);
+    }
+    CHECK(SceneSerializer::Serialize(registry, file.string()).ok);
+}
+
+} // namespace
+
+// What a restore does that the table above does not show, because it is not in the world's hash of that case and not in the slot either. Each fact below is a thing a game has at the
+// moment it saves that a slot neither holds nor reports: the engine's own memory (what was touching, what was emitted and not yet heard), the dial of time, the audio ledger, the
+// frame's animation events, the collision exceptions. A restore RESETS each of them, as a scene load does (SceneSerializer's load, SimulationDriver::ApplyPendingSceneLoad), and the
+// case measures the reset so that ARCHITECTURE.md 8j states what it saw and not what the code's comments say.
+static void testWhatElseARestoreResetsIsMeasured() {
+    const fs::path root = scratch("resets");
+    entt::registry registry;
+    buildWorld(registry, 1);
+    SceneManager manager;
+    registry.ctx().emplace<SceneManager*>(&manager);
+    const fs::path folder = root / "saves";
+    CHECK(sg::Write(folder, "state", registry, optionsFor("state")).ok);
+
+    // The state a game holds when it saves.
+    TimeControl& dial = TimeControl::Get(registry);
+    dial.scale = 0.25f;
+    dial.paused = true;
+    dial.worldHeld = true;
+    dial.holdTicksRemaining = 30;
+    dial.hitStopRemaining = 0.5f;
+    dial.unscaledSeconds = 12.5;
+    EventQueue::BeginTick(registry);
+    EventQueue::Event boss;
+    boss.name = EventQueue::NameId("boss_dead");
+    CHECK(EventQueue::Emit(registry, boss));
+    EventQueue::EndTick(registry);
+    const std::size_t pendingBefore = EventQueue::Pending(registry).size();
+    AudioLedger& ledger = AudioLedger::For(registry);
+    const AudioHandle handle = ledger.Play("assets/audio/there_is_no_such_clip.wav", AudioPlayParams{});
+    AnimationEvents& animation = registry.ctx().emplace<AnimationEvents>();
+    animation.sprite.push_back(AnimationEvent{});
+    animation.skeletal.push_back(AnimationEvent{});
+    const auto crates = registry.view<TagComponent, RigidBodyComponent>();
+    entt::entity a = entt::null;
+    entt::entity b = entt::null;
+    for (const entt::entity entity : registry.view<TagComponent>()) {
+        if (a == entt::null) a = entity;
+        else if (b == entt::null) b = entity;
+    }
+    (void)crates;
+    CHECK(PhysicsSystem::IgnoreCollision(registry, a, b));
+    const std::size_t exceptionsBefore = registry.ctx().get<CollisionExceptions>().pairs.size();
+    CHECK_MSG(dial.Held() && dial.Stopped() && pendingBefore == 1 && handle != 0 && ledger.EntryCount() == 1 && !animation.sprite.empty() && exceptionsBefore == 1, "the state a game holds when it saves is set (the control)");
+
+    CHECK(sg::Restore(registry, folder, "state").queued);
+    SerializationResult applied;
+    CHECK(manager.ApplyPending(registry, applied) && applied.ok);
+
+    const TimeControl& after = TimeControl::Get(registry);
+    CHECK_MSG(after.scale == 1.0f && !after.paused && !after.worldHeld && after.holdTicksRemaining == 0 && after.hitStopRemaining == 0.0f && !after.Held() && !after.Stopped(),
+              "the dial of time is back at real time: no scale, pause, hold, counted hold or hit-stop survives a restore");
+    CHECK_MSG(after.unscaledSeconds == 12.5, "except the process's own clock of unscaled seconds, which stays");
+    CHECK_MSG(EventQueue::Pending(registry).empty() && EventQueue::Current(registry).empty(), "an event emitted and not yet delivered is gone with the world it was about");
+    EventQueue::BeginTick(registry);
+    CHECK_MSG(EventQueue::Current(registry).size() == 1 && EventQueue::Current(registry)[0].kind == EventQueue::kSceneLoaded, "and the first tick after a restore is told the scene was loaded, once, by a SCENE_LOADED event");
+    EventQueue::EndTick(registry);
+    CHECK_MSG(AudioLedger::For(registry).EntryCount() == 0 && AudioLedger::For(registry).NextHandle() == 1, "the audio ledger is empty and counts from 1 again: a handle a game kept names nothing");
+    CHECK_MSG(registry.ctx().get<AnimationEvents>().sprite.empty() && registry.ctx().get<AnimationEvents>().skeletal.empty(), "the frame's animation events are empty");
+    CHECK_MSG(registry.ctx().get<CollisionExceptions>().pairs.empty(), "and so are the collision exceptions: a game that uses them sets them again from its own state");
+    std::printf("[S20 measured] reset by a restore, with what each held before: time dial (scale 0.25, paused, hold 30) -> real time; pending events %zu -> 0, then one SCENE_LOADED; audio ledger entries 1 -> 0, next handle -> 1; "
+                "animation events 2 -> 0; collision exceptions %zu -> 0\n", pendingBefore, exceptionsBefore);
+
+    // The tracker's memory, through a real host: what was touching is not carried, so a pair that was already touching when the slot was written is announced as an ENTER again.
+    const fs::path world = root / "trigger.scene";
+    const fs::path floorOnly = root / "trigger_floor.scene";
+    writeTriggerWorld(world, true);
+    writeTriggerWorld(floorOnly, false);
+    constexpr int kBefore = 90;
+    constexpr int kAfter = 30;
+    std::vector<int> originalEnters;
+    int originalEntersAfterSave = 0;
+    {
+        SimulationHost host(headlessOptions(kBefore + kAfter, Shape{world.string()}));
+        auto layer = std::make_unique<TriggerCounter>();
+        TriggerCounter* counter = layer.get();
+        host.PushLayer(std::move(layer));
+        host.RunFrames(kBefore);
+        CHECK(sg::Write(root / "tracker", "touching", host.Registry(), optionsFor("touching")).ok);
+        const std::size_t seenAtSave = counter->enterTicks.size();
+        host.RunFrames(kAfter);
+        originalEnters = counter->enterTicks;
+        originalEntersAfterSave = static_cast<int>(counter->enterTicks.size() - seenAtSave);
+    }
+    restProcess();
+    std::vector<int> restoredEnters;
+    {
+        SimulationHost host(headlessOptions(kAfter + 2, Shape{floorOnly.string()}));
+        auto layer = std::make_unique<TriggerCounter>();
+        TriggerCounter* counter = layer.get();
+        host.PushLayer(std::move(layer));
+        CHECK(sg::Restore(host.Registry(), root / "tracker", "touching").queued);
+        host.RunFrames(1 + kAfter);
+        restoredEnters = counter->enterTicks;
+    }
+    restProcess();
+    std::printf("[S20 measured] tracker: the original saw %zu trigger ENTER(s) in its first %d ticks and %d more in the %d after the save; the restored run saw %zu in its first %d ticks (first at tick %d)\n",
+                originalEnters.size(), kBefore, originalEntersAfterSave, kAfter, restoredEnters.size(), kAfter, restoredEnters.empty() ? -1 : restoredEnters.front());
+    CHECK_MSG(originalEnters.size() == 1 && originalEntersAfterSave == 0, "the original: one ENTER when the crate first touched the trigger, and none after the save, because it was already touching");
+    CHECK_MSG(!restoredEnters.empty() && restoredEnters.front() <= 2, "the restored run: the same pair is announced as an ENTER again, on the first tick after the restore (the tracker's memory of what was touching is not in a slot, and a load clears it)");
+    drop(root);
+}
+
 static void testWhatASlotDoesBringBackIsBroughtBackBitForBit() {
     const fs::path root = scratch("brings");
     const fs::path world = root / "world.scene";
@@ -4390,6 +4546,7 @@ static void runTests() {
     testARestoreReplacesThePersistentEntitiesWhereASwitchWouldRestoreEachTwice();
     testARecordedRestoreIsALoadLineAndTheNextCheckpointHoldsTheSlot();
     testARunThatUsesNoSlotAndARunThatOnlyWritesOneAreTheRunsTheyWere();
+    testWhatElseARestoreResetsIsMeasured();
     testWhatASlotDoesBringBackIsBroughtBackBitForBit();
     testWhatASlotDoesNotBringBackIsMeasuredAndTheContractIsNotMet();
     testASlotIsWrittenAndReadWithAPointUnderALocaleWithAComma();
