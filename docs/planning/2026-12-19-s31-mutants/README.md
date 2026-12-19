@@ -2,6 +2,8 @@
 
 Made on `wave4/b` (19 December 2026) against the code of the closing commits. GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, in the main tree (`build-check/release`), with the harness in [`tools/mut.py`](tools/mut.py): it applies one mutant to a source file, rebuilds what the file feeds, runs `test_assetwatcher` (and, for a mutant that survives it, `test_gameruntime` and `test_simdriver` built with the mutant too), records the verdict, and puts the file back byte for byte. Every patch is in [`patches/`](patches/) (`git apply` against the tip it was made on), the specs that made them are in [`tools/specs2.json`](tools/specs2.json), `specs3.json` and `specs4.json`, and the logs are on the cloud box in `/home/user/w4-evidence/S31/` (not in git).
 
+**Everything from here to the review pass at the foot is the state at the first closing tip.** The review pass that followed (sixteen findings, twelve commits) has its own sections at the foot: [its mutants](#the-review-pass-s31-19-december-2026-after-the-first-closing) (58, `r01` to `r74` and `w01` to `w10`) and [its statement sweep](#the-statement-sweep-of-the-review-pass) (172 statements); the totals in this paragraph and the next do not include them.
+
 **Two kinds of mutant.** (1) *Hand-made*: one meaningful change to the new code (a rule dropped, a comparison turned, an ordering swapped), 89 of them in several rounds, of which the table below is the last verdict of each (one, m03, is a spec that did not compile, and was made again as m03b). (2) *Statement sweep*: every whole statement of the new code deleted in turn (228 of them, [the second table](#the-statement-sweep)), so that nothing is only there for show. A statement whose deletion does not compile (an unused parameter under `-Werror`, a declaration something else reads) is counted as held by the compiler, and where deleting it would have changed behaviour a replacement mutant (`(void)x;` in its place) was made by hand (m100 to m111).
 
 **Totals (hand-made):** 1 does not build, 85 killed, 3 survived. The one that does not build is m03, made again as m03b (killed); of the three survivors, m21b and m64 are argued equivalent below, and m90 is a link artefact of the quick build whose rebuilt-everywhere twin m90c is killed (see the harness note). **No survivor is unexplained.**
@@ -385,3 +387,107 @@ AssetWatcher.hpp: 4 KILLED, 5 NOT BUILT
 | 83-83 | `std::array<bool, N> m_stale{};` | NOT BUILT |
 
 EnvironmentSlots.hpp: 9 KILLED, 10 NOT BUILT
+
+
+## The review pass (S31, 19 December 2026, after the first closing)
+
+Two independent reviews of the closing tip (`7208278`) produced sixteen findings, and the pass that fixed them made code ([the card's section](../2026-11-27-plan/cards/S31.md#review-and-fix-pass) lists them by subject). This section is the mutation work of that pass. It was made in a scratch worktree (`/tmp/w4-mut-s31`, a detached checkout with a build tree of its own, removed afterwards), with the same harness, which gained a mode: `text` (no rebuild, only `test_simdriver` is run) for `SupersonicApp.cpp`, whose wiring no suite can construct and `test_simdriver` holds as source text (w01 to w10). The specs are [`tools/specs7.json`](tools/specs7.json) (47, the second run's) and [`tools/specs8.json`](tools/specs8.json) (5, the raw-string prefix); every patch is in [`patches/`](patches/) (the six of removed code apply to `de32c9c`, before their statements were taken out).
+
+**Three runs.** (1) The first, at `de32c9c` (53 specs): 40 killed, 4 did not build (an unused parameter under `-Werror`: r12, r13, r29, r40, each made again with a `static_cast<void>`), 9 survived. The survivors were work: r24, r26 and r27 deleted a reset of the unsettled count that the reset at the start of a change makes redundant, r50 and r51 deleted a regex and a branch of the lint reader that the shape of a declaration already rejects, so **those five statements were taken out** (`9b9312a`); r42 (a multi-line `#define`) was a planted case outside a struct, now inside one; r25 and r37 are below; r61 was a control and not a mutant. (2) The second, at `9b9312a` (47 specs): 45 killed, 2 survived. r25 survived a case that was in the tree: its bound (1.2 s) was above both counts (0.5625 s with the reset, 1.1250 s without), so it held nothing; `af5691d` made it 0.75 s and the mutant is killed (`mutants7c`). r37 is argued below. (3) The third, at `2a2d015` (5 new specs for `endsARawPrefix`): 3 killed, 2 survived because the planted raw strings had no quote in them and an ordinary string hides the same text; `7fdd821` put a quote in each and both are killed.
+
+**Totals:** 58 mutants: 51 killed, 1 survives and is argued equivalent (r37), 5 led to the removal of the statement they deleted (r24, r26, r27, r50, r51) and 1 was a control and not a mutant (r61).
+
+| Mutant | File | What it breaks | Verdict | History |
+|---|---|---|---|---|
+| `r01-playing-writes-the-status-line` | `core/AssetReload.cpp` | a playing scene's answer writes the status line again: the viewport loses a row at the moment somebody saves the file, and a scene that reads the view hashes differently | **KILLED** | killed |
+| `r02-edited-answer-without-a-status-line` | `core/AssetReload.cpp` | the kept-because-edited answer is no longer drawn in the warning colour | **KILLED** | killed |
+| `r03-reload-answer-silent-in-the-log` | `core/AssetReload.cpp` | a scene opened again says nothing in the log | **KILLED** | killed |
+| `r10-keeps-without-the-stale-flag` | `renderer/EnvironmentSlots.hpp` | a slot that was never invalidated keeps a map its read failed to replace | **KILLED** | killed |
+| `r11-keeps-without-a-map` | `renderer/EnvironmentSlots.hpp` | a slot that held no map is given one by a failed read | **KILLED** | killed |
+| `r12-keeps-for-another-path` | `renderer/EnvironmentSlots.hpp` | a failed read of ANOTHER file leaves the slot lit by the first file's cubes | **KILLED** | did not build (unused parameter under WERROR), then killed |
+| `r13-record-never-keeps` | `renderer/EnvironmentSlots.hpp` | the defect: a failed re-read turns the mask bit off and drops the scene to the analytic grey | **KILLED** | did not build, then killed |
+| `r14-record-keeps-the-failed-path-unrecorded` | `renderer/EnvironmentSlots.hpp` | the failed file is not recorded: the slot is wanted again on every frame (a reload loop) | **KILLED** | killed |
+| `r20-quick-looks-one-short` | `core/AssetWatcher.cpp` | the cadence falls back one look early | **KILLED** | killed |
+| `r21-held-and-moving-swapped` | `core/AssetWatcher.cpp` | a file that is moving backs off and one that is stuck is looked at once an interval | **KILLED** | killed |
+| `r22-unsettled-floor-lost` | `core/AssetWatcher.cpp` | an interval shorter than the settle interval is looked at more often than a settle interval | **KILLED** | killed |
+| `r23-backoff-exponent-from-the-first-look` | `core/AssetWatcher.cpp` | the held back-off starts eight doublings in | **KILLED** | killed |
+| `r24-counter-kept-after-a-settle` | (code since removed) | the next change of a path that once took long to settle starts at the slow cadence | **code removed** | survived: the reset it deleted was redundant with the one that starts a change; **the statement was taken out** (9b9312a) |
+| `r25-counter-kept-after-a-new-change` | `core/AssetWatcher.cpp` | a new change starts where the last one left the count (the only reset left: the three deleted ones were redundant with it) | **KILLED** | survived twice: the case written for it allowed 1.2 s and both counts met it (0.5625 s with the reset, 1.1250 s without); bound tightened to 0.75 s in `af5691d`, then **killed** |
+| `r26-counter-kept-after-a-revert` | (code since removed) | a change that went back keeps its count for the next one | **code removed** | survived: redundant with the reset that starts a change; **statement taken out** (9b9312a) |
+| `r27-counter-kept-by-acknowledge` | (code since removed) | an acknowledged write keeps the count of the change it ended | **code removed** | survived: redundant likewise; **statement taken out** (9b9312a) |
+| `r28-warning-every-look` | `core/AssetWatcher.cpp` | the log says it at every look past the eighth | **KILLED** | killed |
+| `r29-folder-key-ignores-the-extension` | `core/AssetWatcher.cpp` | a second extension for a folder is ignored without a word (the defect) | **KILLED** | did not build, then killed |
+| `r30-unsaved-never-commits` | `editor/EditorLayer.cpp` | an edit the flag has not heard of is not found | **KILLED** | killed |
+| `r31-unsaved-commits-in-flight` | `editor/EditorLayer.cpp` | a drag in flight is serialised and committed as one undo step | **KILLED** | killed |
+| `r32-unsaved-ignores-the-flag` | `editor/EditorLayer.cpp` | an edit the flag already knows is looked for again (and, when the history has it, missed) | **KILLED** | killed |
+| `r33-unsaved-does-not-flag` | `editor/EditorLayer.cpp` | the edit is found and the scene is not flagged: the title bar and the quit prompt do not know | **KILLED** | killed |
+| `r34-unsaved-in-flight-needs-no-context` | `editor/EditorLayer.cpp` | ImGui is asked without a context (a headless call crashes) | **KILLED** | killed |
+| `r35-unsaved-mouse-not-read` | `editor/EditorLayer.cpp` | the held mouse button is not an edit in flight | **KILLED** | killed |
+| `r36-unsaved-widget-not-read` | `editor/EditorLayer.cpp` | an active widget is not an edit in flight | **KILLED** | killed |
+| `r37-unsaved-gizmo-not-read` | `editor/EditorLayer.cpp` | a gizmo drag is not an edit in flight | **SURVIVED (equivalent)** | **survived, argued equivalent** (below) |
+| `r40-digit-separator-never` | `core/AssetRefs.cpp` | 1'000'000'000 opens a character literal that swallows the header | **KILLED** | did not build, then killed |
+| `r41-raw-string-not-read` | `core/AssetRefs.cpp` | a raw string is read as an ordinary one: a `//` or a `"` in it is a comment or a string | **KILLED** | killed |
+| `r42-define-continuation-lost` | `core/AssetRefs.cpp` | the lines of a multi-line #define are read as code | **KILLED** | survived: the planted `#define` was outside a struct; moved inside one (`9b9312a`), then killed |
+| `r43-aliases-forgotten-between-headers` | `core/AssetRefs.cpp` | an alias made in one header is not known in the next | **KILLED** | killed |
+| `r44-only-the-first-declarator` | `core/AssetRefs.cpp` | `std::string a, b;` names only a | **KILLED** | killed |
+| `r45-containers-not-opened` | `core/AssetRefs.cpp` | an optional, an array, a vector of strings are not strings | **KILLED** | killed |
+| `r46-char-arrays-not-read` | `core/AssetRefs.cpp` | `char path[260]` is no member | **KILLED** | killed |
+| `r47-char-pointers-not-read` | `core/AssetRefs.cpp` | `const char* path` is no member | **KILLED** | killed |
+| `r48-anonymous-scope-not-inherited` | `core/AssetRefs.cpp` | an anonymous union or struct is not its struct | **KILLED** | killed |
+| `r49-attributes-on-a-struct-not-read` | `core/AssetRefs.cpp` | `struct alignas(16) C` and `struct [[nodiscard]] C` are no struct | **KILLED** | killed |
+| `r50-static-members-read` | (code since removed) | a static is a member | **code removed** | survived: the regex that named `static`, `typedef`, `friend` and `template` could not change an answer (the shape of the declaration rejects them); **regex taken out** (`9b9312a`) |
+| `r51-references-read` | (code since removed) | a reference is a member | **code removed** | survived: the `&` branch likewise; **taken out** (`9b9312a`) |
+| `r52-using-alias-ignored` | `core/AssetRefs.cpp` | `using P = std::string;` makes no alias | **KILLED** | killed |
+| `r53-typedef-ignored` | `core/AssetRefs.cpp` | `typedef std::string P;` makes no alias | **KILLED** | killed |
+| `r54-fs-path-not-read` | `core/AssetRefs.cpp` | `fs::path` is no path | **KILLED** | killed |
+| `r60-a-component-header-left-off-the-list` | `tests/test_assetwatcher.cpp` | a header that defines a component and is not scanned (the guard must fail) | **KILLED** | killed |
+| `r61-the-list-guard-reads-nothing` | (code since removed) | the guard is switched off: a header left off the list is not noticed (the control that the guard is what fails r60) | **dropped** | not a mutant of the code: a control that switches the guard off; dropped |
+| `r70-raw-prefix-after-underscore` | `core/AssetRefs.cpp` | a name with an underscore before its R (`k_R"x"`) is taken for a raw string's prefix | **KILLED** | killed |
+| `r71-raw-prefix-after-digit` | `core/AssetRefs.cpp` | a name with a digit before its R (`k2R"x"`) is taken for a raw string's prefix | **KILLED** | killed |
+| `r72-u8-prefix-not-known` | `core/AssetRefs.cpp` | `u8R"(...)"` is no raw string: what is inside it is read as members | **KILLED** | survived at `2a2d015`: the planted raw strings held no quote and an ordinary string hides the same text; each holds a quote since `7fdd821`, then killed |
+| `r73-wide-prefixes-not-known` | `core/AssetRefs.cpp` | `LR`, `uR` and `UR` strings are no raw strings | **KILLED** | survived at `2a2d015`, likewise; killed since `7fdd821` |
+| `r74-no-name-check` | `core/AssetRefs.cpp` | any R before a quote is a raw string's (the reader before the review pass) | **KILLED** | killed |
+| `w01-meta-literal-true` | `core/SupersonicApp.cpp` | a packaged game watches a .meta per picture | **KILLED** | killed |
+| `w02-bulk-literal-true` | `core/SupersonicApp.cpp` | the overlay is watched whatever the game asks | **KILLED** | killed |
+| `w03-bulk-and-meta-swapped` | `core/SupersonicApp.cpp` | the policy's two answers swapped | **KILLED** | killed |
+| `w04-saved-hook-in-games-too` | `core/SupersonicApp.cpp` | a game acknowledges saves of a scene it never watches | **KILLED** | killed |
+| `w05-drag-drop-request-dropped` | `core/SupersonicApp.cpp` | a path dropped on a component is watched up to eight frames late | **KILLED** | killed |
+| `w06-scene-load-request-dropped` | `core/SupersonicApp.cpp` | the paths of a scene just loaded are watched up to eight frames late | **KILLED** | killed |
+| `w07-prefab-folder-extension-wrong` | `core/SupersonicApp.cpp` | the prefab folder lists nothing | **KILLED** | killed |
+| `w08-status-line-unconditional` | `core/SupersonicApp.cpp` | an announcement with no words blanks the status line | **KILLED** | killed |
+| `w09-unsaved-question-dropped` | `core/SupersonicApp.cpp` | a scene edited in the last eight frames is read over from disk | **KILLED** | killed |
+| `w10-scene-watched-in-games-too` | `core/SupersonicApp.cpp` | a packaged game watches a scene file it never saves | **KILLED** | killed |
+
+### Survivors argued equivalent (review pass)
+
+- `r37-unsaved-gizmo-not-read`: `ImGuizmo::IsUsing()` is true only while a drag holds the left button, and the check beside it is `ImGui::IsMouseDown(ImGuiMouseButton_Left)`; every state in which the first is true makes the second true, so the answer is the same. The call stays as the statement of what the check is for (a comment in `EditorLayer::HasUnsavedEdits` says so).
+
+## The statement sweep of the review pass
+
+The code the pass added or changed, one statement deleted at a time (`mut.py sweep`, ranges from `tools/stmts.py`; run at `af5691d`, whose sources are those of `9b9312a`, a test file apart): **172 statements** in five files, **90 killed, 61 refused by the compiler** (a declaration, a return, a name left unused under `-Werror`), **21 alive**. Per file: `AssetReload.cpp` (`AnnounceOpenSceneChange`) 10: 8 killed, 2 not built; `AssetWatcher.cpp` (`UnsettledWait`, `directoryKey`, `WatchDirectory`, the pending part of `Poll`) 26: 20 killed, 4 not built, 2 alive; `EditorLayer.cpp` (`HasUnsavedEdits`) 2, and its parts 4 more (3 killed, 1 not built); `EnvironmentSlots.hpp` (`Record`, `KeepsOnFailedRead`, `Clear`, `Invalidate`) 10: 7 killed, 3 not built; `AssetRefs.cpp` (the lint reader, `collapsed` to `FindDrift`) 124: 54 killed, 51 not built, 19 alive. **Every alive statement is below with what was done**; the ones that got a check were run again against the commit that carries it (`sweep8`, `sweep8b`, `sweep8c` in the evidence) and are killed.
+
+| Statement (file:line at `af5691d`) | What it does | Disposition |
+|---|---|---|
+| `AssetWatcher.cpp:281` `entry.pending = false;` (the settle in `Poll`) | leaves a settled path pending, so a change made before the next look is taken for a still-moving old one and carries its count | **check**: `testAChangeRightAfterASlowOneIsDecidedAtTheSettleInterval`; killed |
+| `AssetWatcher.cpp:156` `if (path.empty()) return;` (`Acknowledge`) | the empty path | **equivalent**: `Watch("")` returns on its own empty guard, and the path is not in the table, so `Acknowledge("")` reaches the same state without the line; kept as the statement of what is meant |
+| `AssetRefs.cpp:241` `if (open == npos) return i;` | an `R"` with no `(` after it is no raw string | **check**: the ill-formed header of the lint case; killed |
+| `:260` the `\r` before a continuation backslash | a `#define` that continues over lines ends at the backslash before a CR | **check**: the same headers with CRLF line endings must say the same; killed |
+| `:284` `out.push_back(' ');` | a block comment between two tokens is a space | **check**: `std::string/* glue */heroGluedFile;`; killed |
+| `:298-299` the depth count of `splitTopLevel` | a comma inside a call, a template or an index is not a separator | **check**: `std::string(1, 'x')` in a default value and a template inside a template; killed |
+| `:315` the `const` taken off a type | `std::string const`, `char* const` | **check**; killed |
+| `:316` the trailing space taken off a type | | **redundant**: `collapsed()` takes leading and trailing white space off, so **the statement was taken out** (`7fdd821`) |
+| `:320` a leading `::` | `::std::string` | **check**; killed |
+| `:356` a space before `<` | `std::vector <std::string>` | **check**; killed |
+| `:368` spaces before `const` and `*` | `const char * name` | **check**; killed |
+| `:387` `declaration.type += "[]"` | the type text of a character array in the message | **check**: the message says `char[]`; killed |
+| `:252` `out.reserve(text.size())` | an allocation | **equivalent**: speed only |
+| `:267` `lineStart = false` | a `#` that is not first on its line starts a directive | **equivalent**: in a header a `#` that is not first on its line occurs only in a macro body (skipped as a directive), a string, a character literal or a comment, each consumed by its own branch before this statement matters |
+| `:272`, `:276` (the appends of a string and of a character literal) and `:418` (the `""` and `''` `membersOf` puts in their place) | what a literal is replaced by | **equivalent**: the member scanner only has to SKIP a literal (its `;`, `{`, `}` and `(` must not count), and the text of one never reaches a decision; each of the three alone is enough, so no input tells them apart |
+| `:355` `if (at == 0) return nullopt;` | a statement that starts with no name | **equivalent**: type `""` is not string-like and not a character, so the next check returns the same |
+| `:364` `if (depth != 0) return nullopt;` | an angle bracket that never closes | **equivalent**: the type then does not end in `>`, is not a container and is not a string, so the next check returns the same |
+| `:386` `if (declaration.names.empty()) return nullopt;` | a character that is no array has no names | **equivalent**: `membersOf` adds one member per name, so an empty list adds none; the `{` branch's other use of the answer reads a scope or an initialiser, and both read the same members |
+| `:453` `statement.clear();` at a `}` | the text before a closing brace | **equivalent** for any header that compiles: the text before a `}` is empty after the last `;`, except in an enumerator list, which is not a declaration of a string |
+
+`endsARawPrefix`, which the pass added (`2a2d015`), was swept and mutated at once (r70 to r74, `sweep8`, `sweep8b`): the statements that can be deleted are killed, and the other two (the `return`, the declaration of `start`) are refused by the compiler.
+
+`SupersonicApp.cpp` is not in the sweep, as before; its statements the review touched (the callback's three answers, the dirty question, the status line's condition, the saved hook, the sweep's triggers) are held as source text by `testTheEditorsAssetWatchingIsWiredTheWayTheCardSays` (19 checks) and the ten mutants w01 to w10.

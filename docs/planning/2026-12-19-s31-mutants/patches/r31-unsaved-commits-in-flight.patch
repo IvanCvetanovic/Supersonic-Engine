@@ -1,0 +1,10 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -114,6 +114,5 @@
+     // context there is no pointer and no item, so nothing is in flight. (`ImGuizmo::IsUsing()` is true only while a drag holds the button, so it adds nothing to the
+     // button's condition that a suite could tell apart; it stays as the statement of what the check is for.)
+-    if (ImGui::GetCurrentContext() &&
+-        (ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
++    if (false) {
+         return true;
+     }

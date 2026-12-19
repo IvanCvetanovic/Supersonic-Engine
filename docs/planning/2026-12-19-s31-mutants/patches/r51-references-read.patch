@@ -1,0 +1,8 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -370,5 +370,4 @@
+         if (statement.compare(next, 5, "const") == 0 && (next + 5 == statement.size() || !isNameChar(statement[next + 5]))) at = next + 5;
+         else if (next < statement.size() && statement[next] == '*') at = next + 1;
+-        else if (next < statement.size() && statement[next] == '&') return std::nullopt;
+         else break;
+     }

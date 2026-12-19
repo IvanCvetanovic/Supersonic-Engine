@@ -1,0 +1,8 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -74,4 +74,5 @@
+             // runs of one scene would diverge by when somebody saved its file. A scene that is not playing has no tick to move, so the other answers keep the line.
+             said.log = openPath + " changed on disk while it is playing; the playing scene is left alone. Stop, then open it again.";
++            said.statusLine = said.log;
+             said.warn = true;
+             break;

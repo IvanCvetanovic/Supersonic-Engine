@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -377,5 +377,5 @@
+     if (!stringLike && !characters) return std::nullopt;
+ 
+-    for (const std::string& piece : splitTopLevel(statement.substr(at))) {
++    for (const std::string& piece : std::vector<std::string>{splitTopLevel(statement.substr(at)).front()}) {
+         const std::string one = collapsed(piece);
+         std::smatch parts;

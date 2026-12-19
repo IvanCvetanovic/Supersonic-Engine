@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -320,5 +320,5 @@
+     if (name.rfind("::", 0) == 0) name = name.substr(2);
+     if (name.rfind("std::", 0) == 0) name = name.substr(5);
+-    if (name == "string" || name == "string_view" || name == "filesystem::path" || name == "fs::path") return true;
++    if (name == "string" || name == "string_view" || name == "filesystem::path") return true;
+     if (aliases.count(name)) return true;
+     static const std::set<std::string> containers = {"optional", "vector", "array", "set", "unordered_set", "list", "deque", "map", "unordered_map", "pair"};

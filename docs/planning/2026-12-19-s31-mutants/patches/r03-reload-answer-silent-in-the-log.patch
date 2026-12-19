@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -60,5 +60,5 @@
+             break;
+         case OpenSceneChange::Reload:
+-            said.log = openPath + " changed on disk and has no unsaved edits here; opening it again.";
++            
+             said.statusLine = openPath + " changed on disk: opened again.";
+             break;

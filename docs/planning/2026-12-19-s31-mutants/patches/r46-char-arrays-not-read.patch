@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -382,5 +382,5 @@
+         if (!std::regex_match(one, parts, declarator)) return std::nullopt;
+         // A character is no name of a file, an array of them is (`char path[260]`).
+-        if (stringLike || parts[2].matched) declaration.names.push_back(parts[1].str());
++        if (stringLike) declaration.names.push_back(parts[1].str());
+     }
+     if (declaration.names.empty()) return std::nullopt;

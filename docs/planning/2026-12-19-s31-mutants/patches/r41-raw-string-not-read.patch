@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -237,5 +237,5 @@
+ // The end of the raw string literal whose `R"` starts at `i` (`R"delim( ... )delim"`), or `i` when it is not one.
+ size_t endOfRawString(const std::string& text, size_t i) {
+-    if (i == 0 || text[i] != '"' || text[i - 1] != 'R') return i;
++    return i;
+     const size_t open = text.find('(', i);
+     if (open == std::string::npos) return i;

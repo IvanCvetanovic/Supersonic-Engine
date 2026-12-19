@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -83,5 +83,5 @@
+ 
+ double AssetWatcher::UnsettledWait(const Options& options, uint32_t looks, bool held) {
+-    if (looks <= kQuickLooks) return options.settleInterval;
++    if (looks < kQuickLooks) return options.settleInterval;
+     // Past the quick looks: a file still moving is looked at once an interval, and one that has held its state backs off with the failures' own arithmetic (look 9 is
+     // the first failure of the count). Neither is ever looked at more often than a settle interval: the floor of both is the caller's.

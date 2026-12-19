@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -241,5 +241,5 @@
+     if (start >= 2 && text[start - 2] == 'u' && text[start - 1] == '8') start -= 2;
+     else if (start >= 1 && (text[start - 1] == 'L' || text[start - 1] == 'u' || text[start - 1] == 'U')) start -= 1;
+-    return start == 0 || !(std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_');
++    return true;
+ }
+ 

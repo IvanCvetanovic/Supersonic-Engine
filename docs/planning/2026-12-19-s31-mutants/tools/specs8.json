@@ -1,0 +1,22 @@
+[
+ {"id": "r70-raw-prefix-after-underscore", "file": "src/core/AssetRefs.cpp",
+  "old": "!(std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_')",
+  "new": "!std::isalnum(static_cast<unsigned char>(text[start - 1]))",
+  "what": "a name with an underscore before its R (`k_R\"x\"`) is taken for a raw string's prefix", "mode": "cpp"},
+ {"id": "r71-raw-prefix-after-digit", "file": "src/core/AssetRefs.cpp",
+  "old": "!(std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_')",
+  "new": "!(std::isalpha(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_')",
+  "what": "a name with a digit before its R (`k2R\"x\"`) is taken for a raw string's prefix", "mode": "cpp"},
+ {"id": "r72-u8-prefix-not-known", "file": "src/core/AssetRefs.cpp",
+  "old": "    if (start >= 2 && text[start - 2] == 'u' && text[start - 1] == '8') start -= 2;\n    else if (",
+  "new": "    if (",
+  "what": "`u8R\"(...)\"` is no raw string: what is inside it is read as members", "mode": "cpp"},
+ {"id": "r73-wide-prefixes-not-known", "file": "src/core/AssetRefs.cpp",
+  "old": "    else if (start >= 1 && (text[start - 1] == 'L' || text[start - 1] == 'u' || text[start - 1] == 'U')) start -= 1;\n",
+  "new": "",
+  "what": "`LR`, `uR` and `UR` strings are no raw strings", "mode": "cpp"},
+ {"id": "r74-no-name-check", "file": "src/core/AssetRefs.cpp",
+  "old": "return start == 0 || !(std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_');",
+  "new": "return true;",
+  "what": "any R before a quote is a raw string's (the reader before the review pass)", "mode": "cpp"}
+]

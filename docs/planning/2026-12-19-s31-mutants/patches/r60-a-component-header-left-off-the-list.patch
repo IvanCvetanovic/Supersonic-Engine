@@ -1,0 +1,9 @@
+--- a/tests/test_assetwatcher.cpp
++++ b/tests/test_assetwatcher.cpp
+@@ -1235,5 +1235,5 @@
+     // not on this list fails the case below, so a new component's header cannot be left out of the scan by never being added to it.
+     static const char* const kScanned[] = {
+-        "src/core/Components.hpp",    "src/core/EnvironmentSettings.hpp", "src/core/CameraFollow.hpp", "src/core/Light2D.hpp",     "src/core/SpriteEvents.hpp", "src/core/TweenComponent.hpp",
++        "src/core/Components.hpp",    "src/core/EnvironmentSettings.hpp", "src/core/CameraFollow.hpp",     "src/core/SpriteEvents.hpp", "src/core/TweenComponent.hpp",
+         "src/core/SocketSystem.hpp",  "src/core/NineSliceSystem.hpp",     "src/core/TransformMemo.hpp", "src/core/PhysicsSettings.hpp", "src/core/RenderSettings.hpp",
+     };

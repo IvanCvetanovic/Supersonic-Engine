@@ -43,7 +43,7 @@
   "id": "r12-keeps-for-another-path",
   "file": "src/renderer/EnvironmentSlots.hpp",
   "old": "m_stale[slot] && m_hasMap[slot] && m_paths[slot] == path",
-  "new": "m_stale[slot] && m_hasMap[slot]",
+  "new": "(static_cast<void>(path), m_stale[slot] && m_hasMap[slot])",
   "what": "a failed read of ANOTHER file leaves the slot lit by the first file's cubes",
   "mode": "hdr"
  },
@@ -51,7 +51,7 @@
   "id": "r13-record-never-keeps",
   "file": "src/renderer/EnvironmentSlots.hpp",
   "old": "m_hasMap[slot] = hasMap || keepsWhatItHad;",
-  "new": "m_hasMap[slot] = hasMap;",
+  "new": "m_hasMap[slot] = hasMap || (keepsWhatItHad && false);",
   "what": "the defect: a failed re-read turns the mask bit off and drops the scene to the analytic grey",
   "mode": "hdr"
  },
@@ -96,35 +96,11 @@
   "mode": "cpp"
  },
  {
-  "id": "r24-counter-kept-after-a-settle",
-  "file": "src/core/AssetWatcher.cpp",
-  "old": "        entry.pending = false;\n        entry.unsettled = 0;\n        entry.nextDue = nextRegular(entry.origin, now);\n        changed.push_back(path);",
-  "new": "        entry.pending = false;\n        entry.nextDue = nextRegular(entry.origin, now);\n        changed.push_back(path);",
-  "what": "the next change of a path that once took long to settle starts at the slow cadence",
-  "mode": "cpp"
- },
- {
   "id": "r25-counter-kept-after-a-new-change",
   "file": "src/core/AssetWatcher.cpp",
-  "old": "            entry.pendingStat = seen;\n            entry.unsettled = 0;",
+  "old": "            entry.pendingStat = seen;\n            entry.unsettled = 0;   // the count of a change starts here, and nothing reads it between two (a settle, a revert and an Acknowledge need not clear it)",
   "new": "            entry.pendingStat = seen;",
-  "what": "a new change starts where the last one left the count",
-  "mode": "cpp"
- },
- {
-  "id": "r26-counter-kept-after-a-revert",
-  "file": "src/core/AssetWatcher.cpp",
-  "old": "            entry.pending = false;   // it went back to what it was: nothing to reload\n            entry.unsettled = 0;",
-  "new": "            entry.pending = false;   // it went back to what it was: nothing to reload",
-  "what": "a change that went back keeps its count for the next one",
-  "mode": "cpp"
- },
- {
-  "id": "r27-counter-kept-by-acknowledge",
-  "file": "src/core/AssetWatcher.cpp",
-  "old": "    it->second.confirmed = now;\n    it->second.present = true;\n    it->second.pending = false;\n    it->second.unsettled = 0;",
-  "new": "    it->second.confirmed = now;\n    it->second.present = true;\n    it->second.pending = false;",
-  "what": "an acknowledged write keeps the count of the change it ended",
+  "what": "a new change starts where the last one left the count (the only reset left: the three deleted ones were redundant with it)",
   "mode": "cpp"
  },
  {
@@ -139,7 +115,7 @@
   "id": "r29-folder-key-ignores-the-extension",
   "file": "src/core/AssetWatcher.cpp",
   "old": "return directory + '\\n' + extension;",
-  "new": "return directory;",
+  "new": "static_cast<void>(extension);\n    return directory;",
   "what": "a second extension for a folder is ignored without a word (the defect)",
   "mode": "cpp"
  },
@@ -211,7 +187,7 @@
   "id": "r40-digit-separator-never",
   "file": "src/core/AssetRefs.cpp",
   "old": "    return i > 0 && i + 1 < text.size() && std::isxdigit(static_cast<unsigned char>(text[i - 1])) && std::isxdigit(static_cast<unsigned char>(text[i + 1]));",
-  "new": "    return false;",
+  "new": "    static_cast<void>(text);\n    static_cast<void>(i);\n    return false;",
   "what": "1'000'000'000 opens a character literal that swallows the header",
   "mode": "cpp"
  },
@@ -288,22 +264,6 @@
   "mode": "cpp"
  },
  {
-  "id": "r50-static-members-read",
-  "file": "src/core/AssetRefs.cpp",
-  "old": "static|typedef|using|friend|extern|return|template|operator|virtual",
-  "new": "typedef|using|friend|extern|return|template|operator|virtual",
-  "what": "a static is a member",
-  "mode": "cpp"
- },
- {
-  "id": "r51-references-read",
-  "file": "src/core/AssetRefs.cpp",
-  "old": "        else if (next < statement.size() && statement[next] == '&') return std::nullopt;\n",
-  "new": "",
-  "what": "a reference is a member",
-  "mode": "cpp"
- },
- {
   "id": "r52-using-alias-ignored",
   "file": "src/core/AssetRefs.cpp",
   "old": "    static const std::regex usingAlias(R\"(^\\s*using\\s+(\\w+)\\s*=\\s*(.+)$)\");",
@@ -333,14 +293,6 @@
   "old": "\"src/core/Light2D.hpp\", ",
   "new": "",
   "what": "a header that defines a component and is not scanned (the guard must fail)",
-  "mode": "cpp"
- },
- {
-  "id": "r61-the-list-guard-reads-nothing",
-  "file": "tests/test_assetwatcher.cpp",
-  "old": "CHECK_MSG(defining >= 8 && unlisted.empty(),",
-  "new": "CHECK_MSG(true,",
-  "what": "the guard is switched off: a header left off the list is not noticed (the control that the guard is what fails r60)",
   "mode": "cpp"
  },
  {

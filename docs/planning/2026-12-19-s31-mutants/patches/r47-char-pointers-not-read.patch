@@ -1,0 +1,8 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -315,5 +315,4 @@
+     type = collapsed(std::regex_replace(type, constWord, " "));
+     while (!type.empty() && type.back() == ' ') type.pop_back();
+-    if (type == "char *" || type == "char*") return true;
+     const size_t angle = type.find('<');
+     std::string name = collapsed(type.substr(0, angle));

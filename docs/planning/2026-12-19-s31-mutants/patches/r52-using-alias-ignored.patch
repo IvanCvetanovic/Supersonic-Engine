@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -403,5 +403,5 @@
+     static const std::regex attributes(R"(\[\[[^\]]*\]\])");
+     static const std::regex alignas_(R"(\balignas\s*\([^)]*\))");
+-    static const std::regex usingAlias(R"(^\s*using\s+(\w+)\s*=\s*(.+)$)");
++    static const std::regex usingAlias(R"(^\s*usingg\s+(\w+)\s*=\s*(.+)$)");
+     static const std::regex typedefAlias(R"(^\s*typedef\s+(.+?)\s+(\w+)\s*$)");
+ 

@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -42,5 +42,5 @@
+         m_paths[slot] = path;
+         m_intensities[slot] = intensity;
+-        m_hasMap[slot] = hasMap || keepsWhatItHad;
++        m_hasMap[slot] = hasMap || (keepsWhatItHad && false);
+         m_stale[slot] = false;
+     }

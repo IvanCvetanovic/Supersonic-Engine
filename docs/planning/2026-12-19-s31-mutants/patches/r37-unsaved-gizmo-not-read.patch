@@ -1,0 +1,9 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -115,5 +115,5 @@
+     // button's condition that a suite could tell apart; it stays as the statement of what the check is for.)
+     if (ImGui::GetCurrentContext() &&
+-        (ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
++        (ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+         return true;
+     }
