@@ -34,7 +34,7 @@
 //     older text is written over the primary in one atomic rename, so the slot's name holds a file at every instant. A file over a LIMIT (size, values, entities: kMaxSlotBytes or the
 //     caller's maxBytes) is TooLarge, never moved, cut or replaced, and the older generation is read in its place.
 //   - List never throws, reads at most the first 16 KiB and the last 64 bytes of a file, reports a hostile or truncated file as unreadable with its reason, and moves nothing. Past
-//     kMaxListEntries files it lists the first names in order (not the file system's), and says truncated. It is a HINT: Read is the verdict (a snapshot damaged in its middle lists
+//     kMaxListEntries files it lists the first names in order (not the file system's), and says truncated; it looks at no more than `maxVisited` directory entries (kMaxVisitedEntries, a second argument that only a test lowers). It is a HINT: Read is the verdict (a snapshot damaged in its middle lists
 //     as readable).
 //   - Delete removes the oldest generation first and the slot itself last, so an interrupted delete leaves a slot that is still whole and listed.
 //   - Restore is a REPLACE through the S19 load path (SceneManager::RequestRestore): at the frame boundary and never inside a tick; the persistent entities are replaced with
