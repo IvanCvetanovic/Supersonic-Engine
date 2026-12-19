@@ -1227,14 +1227,16 @@ static void runTests() {
     testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows();
 }
 
-// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 322 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every
-// case running; when every fault-injection leg says NOT CHECKED (a container that can neither drop to nobody nor chmod: the read-only folder, the full disk, the two unreadable-file
-// legs) the per-case counts leave 309, so the floor is 305 - tight enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not
-// measured (no MSVC here): the pure cases and the replace-over-a-file cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor
-// stays at the old conservative 120 until the first MSVC run records the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
+// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 353 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every case
+// running. When every fault-injection leg says NOT CHECKED (a container that can neither drop to nobody nor chmod: the read-only folder, the full disk, the two unreadable-file legs)
+// they leave out 13 checks, and the cases added by the review pass (the retried open, the kept head, the order of the sixteen copies, the sweep, AtomicFile's temp, the guard's rows)
+// need no privilege and make 31 more, so that configuration is 340 - DERIVED from the per-case counts and not measured, since this box can do either - and the floor is 336: tight
+// enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not measured (no MSVC here): the pure cases and the replace-over-a-file
+// cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor stays at the old conservative 120 until the first MSVC run records
+// the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
 #if defined(_WIN32)
 constexpr int kMinChecks = 120;
 #else
-constexpr int kMinChecks = 305;
+constexpr int kMinChecks = 336;
 #endif
 TEST_MAIN("test_userdata", kMinChecks)
