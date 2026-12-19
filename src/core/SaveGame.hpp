@@ -32,9 +32,17 @@
 //     everything else (a slot already holds them: a Switch would restore each twice); a failed restore destroys nothing and is SceneManager::LastLoadFailed. A recording of a run
 //     that restored holds the `load` line (`load <tick> replace saves/<slot>.sav`) and the checkpoint after it, and NOT the slot's bytes: a replay needs the same slot, and a
 //     different one diverges at the first checkpoint on or after the load.
+//   - WHERE to call Write and Restore: from a tick (a layer's OnFixedUpdate, a script), as TweenSystem::Start is documented. Restore applies at the frame boundary either way, but the
+//     tick the `load` line records is the ticks the frame had run when it ended: queued from a tick the load-break ends the frame's ticks right there, so the line and the checkpoint
+//     after it do not depend on how many ticks a frame holds; queued from per-frame code (OnUpdate, a frame-scope UI handler) that tick is wherever the frame happened to end, so in a
+//     real-time run the recording differs with the frame rate (it still replays: the line holds the tick). The engine does not refuse either. Measured only at one tick a frame (a
+//     headless host runs no other); the rest is read from SimulationDriver::ApplyPendingSceneLoad. Write from a tick holds the simulation's own state at a tick's end, and from
+//     per-frame code the state of whichever tick the frame ended on.
 //
 // What a slot does not bring back is what the snapshot does not carry: ARCHITECTURE.md 8j has the measured table (the sleep state of a body, a script's state, the clock inside the
-// scene, the random streams). A restored world is the same world and not, bit for bit, the same continuation of it.
+// scene, the random streams) and, beside it, what a restore RESETS as a scene load does (the time dial and any hold or hit-stop, events emitted and not yet delivered, the audio
+// ledger, the frame's animation events, the collision exceptions, the contact tracker's memory: a pair already touching is announced as an Enter again). A restored world is the same
+// world and not, bit for bit, the same continuation of it; a game that needs one of those across a save keeps it in its own state.
 
 #include <cstdint>
 #include <filesystem>
