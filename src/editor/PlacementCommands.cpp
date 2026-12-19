@@ -98,8 +98,8 @@ PlaceResult PlaceAsset(entt::registry& registry, AssetKind kind, const std::stri
     return result;
 }
 
-bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3& outMin, glm::vec3& outMax) {
-    if (entity == entt::null || !registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) return false;
+bool LocalBounds(const entt::registry& registry, entt::entity entity, glm::vec3& outMin, glm::vec3& outMax) {
+    if (entity == entt::null || !registry.valid(entity)) return false;
 
     glm::vec3 localMin(0.0f);
     glm::vec3 localMax(0.0f);
@@ -120,6 +120,17 @@ bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3&
     } else {
         return false;
     }
+    outMin = localMin;
+    outMax = localMax;
+    return true;
+}
+
+bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3& outMin, glm::vec3& outMax) {
+    if (entity == entt::null || !registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) return false;
+
+    glm::vec3 localMin(0.0f);
+    glm::vec3 localMax(0.0f);
+    if (!LocalBounds(registry, entity, localMin, localMax)) return false;
 
     glm::vec3 worldMin(0.0f);
     glm::vec3 worldMax(0.0f);

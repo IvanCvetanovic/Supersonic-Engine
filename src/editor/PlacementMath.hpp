@@ -73,7 +73,7 @@ glm::vec3 PivotPoint(PivotMode mode, const glm::mat4& entityWorld, bool hasBound
 // Whatever the operation was, a gizmo drawn at the pivot turned or scaled the whole entity ABOUT that pivot. When the gizmo was drawn
 // on the entity's own matrix (the Origin pivot, `gizmoBefore == entityWorld`) the answer is `gizmoAfter` exactly, with no round trip
 // through an inverse, so that pivot writes back what ImGuizmo gave bit for bit as it always did. A gizmo matrix with no inverse
-// returns `entityWorld` (nothing moves).
+// returns `entityWorld` (nothing moves), and so does a gizmo that came back as it went in (a click that has not dragged yet).
 glm::mat4 ApplyGizmoDelta(const glm::mat4& entityWorld, const glm::mat4& gizmoBefore, const glm::mat4& gizmoAfter);
 
 // ---- 2D ------------------------------------------------------------------------------------------------------------------

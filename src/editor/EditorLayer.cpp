@@ -9,6 +9,7 @@
 #include "core/Log.hpp"
 #include "editor/CameraRigGizmo.hpp"
 #include "editor/EditorIcons.hpp"
+#include "editor/PlacementCommands.hpp"
 #include "editor/Theme.hpp"
 #include "core/MaterialSystem.hpp"
 
@@ -203,6 +204,47 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Collider  (C)\nDrag the selected collider's faces, corners, radius and ends.\n"
                                   "Hold Ctrl to snap to 0.25.");
+            }
+        }
+
+        // The placement row (card S23): snapping, the space the handles lie in and where they sit. Words and not icons, because the icon
+        // font is a subset and each of these is a state to read, not a verb. None of it is in a scene or persisted.
+        {
+            InspectorPanel::GizmoSettings& gizmo = m_inspectorPanel.GizmoSettingsRef();
+            const auto stateButton = [&](const char* label, bool lit, const char* tip) {
+                if (lit) ImGui::PushStyleColor(ImGuiCol_Button, Brand::Amber);
+                const bool pressed = ImGui::Button(label);
+                if (lit) ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                return pressed;
+            };
+
+            if (stateButton("Snap##gizmoSnap", gizmo.snap.enabled,
+                            "Snap to a grid while dragging a handle.\nMove rounds to the lattice of the steps (not to a step from where you began);\n"
+                            "rotate and scale step from where the drag began.\nHold Ctrl to do the opposite while you drag.")) {
+                gizmo.snap.enabled = !gizmo.snap.enabled;
+            }
+            ImGui::SameLine(0.0f, 2.0f);
+            if (ImGui::ArrowButton("##gizmoSnapSteps", ImGuiDir_Down)) ImGui::OpenPopup("##gizmoSnapStepsPopup");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Snap steps");
+            if (ImGui::BeginPopup("##gizmoSnapStepsPopup")) {
+                ImGui::TextUnformatted("Snap steps");
+                ImGui::DragFloat3("Move", &gizmo.snap.step.x, 0.01f, 0.001f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("Rotate", &gizmo.snap.rotateDegrees, 0.5f, 0.1f, 180.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("Scale", &gizmo.snap.scaleStep, 0.005f, 0.001f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine();
+            if (stateButton(gizmo.worldSpace ? "World##gizmoSpace" : "Local##gizmoSpace", gizmo.worldSpace,
+                            "The space the move and rotate handles lie in: the entity's own axes (Local) or the world's (World).\n"
+                            "The scale handles are always the entity's own.")) {
+                gizmo.worldSpace = !gizmo.worldSpace;
+            }
+            ImGui::SameLine();
+            const bool centre = gizmo.pivot == Placement::PivotMode::Center;
+            if (stateButton(centre ? "Center##gizmoPivot" : "Origin##gizmoPivot", centre,
+                            "Where the handles sit and what a turn or a scale is about:\nthe entity's origin, or the middle of its bounds.")) {
+                gizmo.pivot = centre ? Placement::PivotMode::Origin : Placement::PivotMode::Center;
             }
         }
     }

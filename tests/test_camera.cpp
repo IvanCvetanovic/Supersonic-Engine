@@ -785,6 +785,16 @@ static void testAScaleAboutThePivotKeepsThePivot() {
     CHECK_MSG(glm::length(glm::vec3(moved[0])) > 3.99f && glm::length(glm::vec3(moved[0])) < 4.01f, "twice the 2 it had on X");
 }
 
+static void testAGizmoThatDidNotMoveLeavesTheEntityBitForBit() {
+    // The click frame of a drag: ImGuizmo hands back the matrix it was given. Through an inverse that is world to within an ulp or two,
+    // and a write-back of that is an undo step for a click that moved nothing.
+    const glm::mat4 world = turnedAndStretched();
+    const glm::vec3 pivot = Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(0.0f), glm::vec3(2.0f));
+    const glm::mat4 before = gizmoAt(world, pivot);
+    CHECK_MSG(before != world, "the premise: this pivot is not the origin, so the exact-write path is not the one taken");
+    CHECK(Placement::ApplyGizmoDelta(world, before, before) == world);
+}
+
 static void testAGizmoWithNoInverseMovesNothing() {
     const glm::mat4 world = turnedAndStretched();
     const glm::mat4 flat = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 1.0f));
@@ -1785,6 +1795,7 @@ static void runTests() {
     testARotationAboutThePivotKeepsThePivotWhereItIs();
     testATranslationOfTheGizmoIsATranslationOfTheEntity();
     testAScaleAboutThePivotKeepsThePivot();
+    testAGizmoThatDidNotMoveLeavesTheEntityBitForBit();
     testAGizmoWithNoInverseMovesNothing();
     testAPlaneViewIsOrthographicAndSquareToZ();
     testThePlaneViewHidesTheZAxisOfTheGizmo();
@@ -1837,6 +1848,6 @@ static void runTests() {
     testDropToGroundMovesAChildThroughItsWorldMatrix();
 }
 
-// The floor is the measured count: 724 checks (S23), GCC 13.3, Release, Linux. None of the cases branches on the configuration, a compiler or a
+// The floor is the measured count: 726 checks (S23), GCC 13.3, Release, Linux. None of the cases branches on the configuration, a compiler or a
 // window, so the number is the same in Debug and under Clang (re-measured at the S23 closing gates, below).
-TEST_MAIN("test_camera", 724)
+TEST_MAIN("test_camera", 726)

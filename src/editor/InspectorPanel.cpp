@@ -26,6 +26,7 @@
 #include "editor/Theme.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/TransformSystem.hpp"
+#include "editor/PlacementCommands.hpp"
 #include "renderer/VulkanPipeline.hpp"   // LightType
 
 // GLM_ENABLE_EXPERIMENTAL is set on the target in CMakeLists.txt.
@@ -3211,16 +3212,57 @@ void InspectorPanel::RenderGizmo(
 
     // The gizmo manipulates in WORLD space, so a child of a moved parent shows
     // its handles where it actually appears rather than at its local offset.
-    glm::mat4 model = TransformSystem::GetWorldMatrix(registry, selectedEntity);
-    const glm::mat4 before = model;
+    const glm::mat4 entityWorld = TransformSystem::GetWorldMatrix(registry, selectedEntity);
+    const glm::mat4 before = entityWorld;
+
+    NineSliceComponent* slice = registry.try_get<NineSliceComponent>(selectedEntity);
+
+    // The card S23 additions, each of which is today's gizmo when its setting is at its default:
+    //  - the pivot: where the handles sit (Origin is the entity's own matrix, exactly as before). A nine-slice keeps the Origin: its scale
+    //    tool grows the box from the origin and puts the matrix's lengths back, and a pivot at the box's middle would move the origin.
+    //  - the axis mask: in the plane view of a 2D scene only the axes that mean something are drawn and pickable.
+    //  - Alt held: Alt+left drag orbits the camera (EditorCamera), so the gizmo is switched off under it rather than started by the
+    //    click that begins an orbit. Never in the middle of a drag, which Alt would cancel.
+    //  - snapping: rotate and scale go to ImGuizmo's own snap array; a move is rounded below, to the lattice and not to a step from where
+    //    the drag began.
+    const GizmoSettings& settings = m_gizmoSettings;
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool snapping = Placement::SnapActive(settings.snap, io.KeyCtrl);
+
+    glm::mat4 gizmo = entityWorld;
+    if (settings.pivot == Placement::PivotMode::Center && slice == nullptr) {
+        glm::vec3 localMin(0.0f);
+        glm::vec3 localMax(0.0f);
+        const bool hasBounds = Placement::LocalBounds(registry, selectedEntity, localMin, localMax);
+        const glm::vec3 pivot = Placement::PivotPoint(settings.pivot, entityWorld, hasBounds, localMin, localMax);
+        gizmo[3] = glm::vec4(pivot, entityWorld[3].w);
+    }
+    const glm::mat4 gizmoBefore = gizmo;
+
+    const glm::bvec3 mask = Placement::GizmoAxisMask(camera);
+    ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
+    ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));
+
+    Placement::GizmoKind kind = Placement::GizmoKind::Translate;
+    if ((static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::ROTATE)) != 0) kind = Placement::GizmoKind::Rotate;
+    else if ((static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0) kind = Placement::GizmoKind::Scale;
+    const float relativeSnap = Placement::RelativeSnap(settings.snap, snapping, kind);
+    const float snapValues[3] = {relativeSnap, relativeSnap, relativeSnap};
 
     ImGuizmo::Manipulate(
         glm::value_ptr(view),
         glm::value_ptr(proj),
         m_gizmoOperation,
-        ImGuizmo::LOCAL,
-        glm::value_ptr(model)
+        // Scale is always the entity's own axes (ImGuizmo forces it), whatever this says.
+        settings.worldSpace ? ImGuizmo::WORLD : ImGuizmo::LOCAL,
+        glm::value_ptr(gizmo),
+        nullptr,
+        relativeSnap > 0.0f ? snapValues : nullptr
     );
+
+    // What the gizmo did to the entity: the gizmo's own move, turn or scale applied about the pivot. With the Origin pivot the gizmo WAS
+    // the entity's matrix and this is what ImGuizmo wrote, bit for bit.
+    glm::mat4 model = Placement::ApplyGizmoDelta(entityWorld, gizmoBefore, gizmo);
 
     // A nine-slice (S15) is resized through its SIZE, never its scale: the scale multiplies the whole mesh, corners included, and a
     // nine-slice resized by scaling is a plain sprite. So the scale tool grows the box and gives the matrix its old axis lengths back.
@@ -3229,7 +3271,6 @@ void InspectorPanel::RenderGizmo(
     // with, so after / before is the factor the mouse has made so far and the box is the size it had when the mouse went down times it
     // (NineSliceSystem::ScaleDrag). It is taken on every frame of the drag, including one where the matrix did not change (a factor brought
     // back to exactly one is the box the drag began with, and nothing below would write it).
-    NineSliceComponent* slice = registry.try_get<NineSliceComponent>(selectedEntity);
     const bool scaling = (static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0;
     if (!ImGuizmo::IsUsing() || slice == nullptr || !scaling) m_nineSliceDrag.End();
     glm::vec3 localScaleBefore(1.0f);
@@ -3246,6 +3287,21 @@ void InspectorPanel::RenderGizmo(
             }
         }
         localScaleBefore = registry.get<TransformComponent>(selectedEntity).scale;
+    }
+
+    // The absolute snap of a move (the toolbar's, or Ctrl's): the entity's origin is rounded to the lattice of the step along the axes the
+    // drag moved, in the frame of its parent (what the inspector's position fields are) or in the world's when the toggle says World.
+    // Only a move: a turn or a scale leaves the origin where it is, and rounding it would move an object that was only turned.
+    if (ImGuizmo::IsUsing() && snapping && kind == Placement::GizmoKind::Translate && model != before) {
+        glm::mat4 frame(1.0f);
+        if (!settings.worldSpace) {
+            if (const auto* hierarchy = registry.try_get<HierarchyComponent>(selectedEntity);
+                hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {
+                frame = TransformSystem::GetWorldMatrix(registry, hierarchy->parent);
+            }
+        }
+        const glm::vec3 snapped = Placement::SnapMovedAxes(glm::vec3(before[3]), glm::vec3(model[3]), settings.snap.step, frame);
+        model[3] = glm::vec4(snapped, model[3].w);
     }
 
     // Only write back when the gizmo actually changed the matrix. IsUsing() is
