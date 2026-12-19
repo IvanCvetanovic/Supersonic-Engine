@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -32,7 +32,7 @@
+     return true;
+ }
+ 
+-bool GlobalState::HasFloat(std::string_view name) const { return m_floats.find(name) != m_floats.end(); }
++bool GlobalState::HasFloat(std::string_view name) const { return !m_floats.empty() && !name.empty(); }
+ 
+ float GlobalState::GetFloat(std::string_view name, float fallback) const {
+     const auto found = m_floats.find(name);

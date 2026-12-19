@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -676,7 +676,7 @@
+                                                << (renumbered.size() == 1 ? "it follow" : "them follow") << "." << std::endl;
+         }
+         SceneSwitch::WarnAboutCopies(registry, plan, created);
+-        SceneSwitch::CutKept(registry, plan);
++        (void)plan;
+     }
+ 
+     // Everything the scene asked for that no asset answers to, in one line

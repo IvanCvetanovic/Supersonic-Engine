@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -196,7 +196,7 @@
+         // A load the file lists at or before this tick that the run has not made: it diverged where the load was due, and the checkpoint that
+         // would show it may be sixty ticks away. Looked at before the checkpoint, so a world that differs BECAUSE of the missing load says so in
+         // words and not as a pair of hashes.
+-        if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick <= tick) {
++        if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick < tick) {
+             const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
+             divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
+         }

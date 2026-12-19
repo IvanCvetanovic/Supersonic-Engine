@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -85,7 +85,7 @@
+ 
+     ReferenceVisitor visitor(visit);
+     for (const ComponentFields::Described& described : ComponentFields::All()) {
+-        if (described.has(registry, entity)) described.visit(registry, entity, visitor);
++        (void)described;
+     }
+ }
+ 

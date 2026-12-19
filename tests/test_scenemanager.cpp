@@ -25,6 +25,7 @@
 #include "core/StateHash.hpp"
 #include "core/SceneLoadInfo.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SceneSwitch.hpp"
 #include "core/Components.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -33,6 +34,7 @@
 #include <limits>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -472,6 +474,11 @@ static void testAFailedLoadPublishesNothingAndSaysSoUntilTheNextOneWorks() {
     // Nothing pending is not a load at all: neither the flag nor the info moves.
     CHECK_MSG(!scenes.ApplyPending(registry, result), "nothing queued: nothing applied");
     CHECK_MSG(scenes.LastLoadFailed(), "and a call that applied nothing leaves the last answer alone");
+
+    // A New scene is an answer of its own: after a failure it did not fail, and its words are its own (the statement sweep of S19 deleted each of those two assignments).
+    scenes.RequestNew();
+    CHECK(scenes.ApplyPending(registry, result));
+    CHECK_MSG(result.ok && !scenes.LastLoadFailed() && scenes.LastLoadMessage() == "New scene.", "a New scene after a failed load clears the failure and says what it was: " + scenes.LastLoadMessage());
 }
 
 static void testANewSceneIsALoadOfItsOwn() {
@@ -728,6 +735,14 @@ static void testTheDescendantsOfAKeptEntityAreKeptAndAKeptEntityWhoseParentGoesK
     const entt::entity gear = makeIded(registry, "Gear");
     registry.get<TransformComponent>(gear).position = glm::vec3(0.0f, 0.25f, 0.0f);
     registry.emplace<HierarchyComponent>(gear, rider);
+    // A kept entity with a Hierarchy component and no parent is a root already: a Switch does not rewrite its placement or say anything of it (the sweep of S19).
+    const entt::entity rooted = makeIded(registry, "Rooted");
+    registry.get<TransformComponent>(rooted).position = glm::vec3(0.3f, 0.7f, -1.1f);
+    registry.get<TransformComponent>(rooted).rotation = glm::vec3(0.37f, 1.1f, -0.6f);
+    registry.get<TransformComponent>(rooted).scale = glm::vec3(1.3f, 0.7f, 2.9f);
+    registry.emplace<HierarchyComponent>(rooted, entt::null);
+    registry.emplace<PersistOnLoadComponent>(rooted);
+    const TransformComponent rootedBefore = registry.get<TransformComponent>(rooted);
     const glm::mat4 carriedBefore = TransformSystem::CurrentWorldMatrix(registry, carried);
     const glm::mat4 gearBefore = TransformSystem::CurrentWorldMatrix(registry, gear);
     const glm::vec3 riderLocalBefore = registry.get<TransformComponent>(rider).position;
@@ -748,6 +763,10 @@ static void testTheDescendantsOfAKeptEntityAreKeptAndAKeptEntityWhoseParentGoesK
     CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, carried), carriedBefore, 1e-4f), "and it stands where it stood in the world (its local placement was rewritten from its world one)");
     CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, gear), gearBefore, 1e-4f), "so does what hangs from it");
     CHECK_MSG(loggedLines(Log::Level::Info, "Carried") == 1, "one line says which entity was made a root: " + std::to_string(loggedLines(Log::Level::Info, "Carried")));
+    CHECK_MSG(loggedLines(Log::Level::Info, "") == 1, "and it is the only one: not the parent's other child, which goes, and not a kept root: " + std::to_string(loggedLines(Log::Level::Info, "")));
+    const TransformComponent& rootedAfter = registry.get<TransformComponent>(rooted);
+    CHECK_MSG(registry.valid(rooted) && rootedAfter.position == rootedBefore.position && rootedAfter.rotation == rootedBefore.rotation && rootedAfter.scale == rootedBefore.scale,
+              "a kept root's local placement is untouched, bit for bit");
 }
 
 static void testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot() {
@@ -765,6 +784,12 @@ static void testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot
     registry.emplace<PersistOnLoadComponent>(partner);
     registry.emplace<JointComponent>(pendulum).connectedBody = gone;
     registry.emplace<JointComponent>(pair).connectedBody = partner;
+    // A kept joint with no other end has nothing to let go of, and a joint that goes with its entity is not let go of: neither is said (the sweep of S19).
+    const entt::entity free = makeIded(registry, "Free");
+    registry.emplace<PersistOnLoadComponent>(free);
+    registry.emplace<JointComponent>(free);
+    const entt::entity doomed = makeIded(registry, "Doomed");
+    registry.emplace<JointComponent>(doomed).connectedBody = gone;
 
     Log::Clear();
     SceneManager scenes;
@@ -775,6 +800,35 @@ static void testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot
     CHECK_MSG(registry.get<JointComponent>(pendulum).connectedBody == entt::null, "a kept joint whose other end was destroyed hangs from the world anchor, and holds no handle of a dead entity");
     CHECK_MSG(registry.get<JointComponent>(pair).connectedBody == partner, "a kept joint whose other end is kept too is left alone");
     CHECK_MSG(loggedLines(Log::Level::Info, "Pendulum") == 1 && loggedLines(Log::Level::Info, "PairA") == 0, "one line names the joint that was released, and none the joint that was not");
+    CHECK_MSG(loggedLines(Log::Level::Info, "") == 1, "and it is the only line: no kept joint with no other end and no joint that went with its entity is named: " + std::to_string(loggedLines(Log::Level::Info, "")));
+    CHECK_MSG(registry.valid(free) && registry.get<JointComponent>(free).connectedBody == entt::null, "(the kept joint with no other end is as it was)");
+}
+
+// An entity is named in the log by its tag, else by its stable id, else by its slot (the statement sweep of S19 deleted the second).
+static void testAKeptEntityWithNoNameIsNamedInTheLogByItsIdAndFailingThatByItsSlot() {
+    const std::string level = "test_sm_switch_names_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity parent = makeIded(registry, "Parent");
+    const entt::entity withId = registry.create();
+    registry.emplace<TransformComponent>(withId);
+    registry.emplace<HierarchyComponent>(withId, parent);
+    registry.emplace<PersistOnLoadComponent>(withId);
+    const EntityIds::Id id = EntityIds::Assign(registry, withId);
+    const entt::entity bare = registry.create();
+    registry.emplace<TransformComponent>(bare);
+    registry.emplace<HierarchyComponent>(bare, parent);
+    registry.emplace<PersistOnLoadComponent>(bare);
+    CHECK_MSG(id != EntityIds::kNone && EntityIds::Of(registry, bare) == EntityIds::kNone, "(the setup: one has an id and one has none)");
+
+    Log::Clear();
+    SceneManager scenes;
+    CHECK(loadThrough(scenes, registry, level, LoadMode::Switch).ok);
+    std::remove(level.c_str());
+    CHECK_MSG(loggedLines(Log::Level::Info, "the entity with id " + std::to_string(id) + " is kept") == 1, "an entity with no tag is named by its stable id");
+    CHECK_MSG(loggedLines(Log::Level::Info, "entity #") == 1 && loggedLines(Log::Level::Info, "") == 2, "and one with neither by its slot: " + std::to_string(loggedLines(Log::Level::Info, "entity #")));
 }
 
 static void testAnIncomingIdThatAKeptEntityHoldsIsRenumberedAndTheReferencesToItFollow() {
@@ -1002,6 +1056,106 @@ static void testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity() {
     CHECK_MSG(hashA == hashB, "and the same hash");
 }
 
+// Added by the mutation pass of S19: a hand-edited scene can hold a Parent ring, and the plan's walk up a chain has to stop at the first entity it has seen. (A planner without
+// that stop never returns, so the failing run of this case is the mutant's: a hang the harness ends, and a memory limit on the process the mutation harness runs it in.)
+static void testAParentRingDoesNotHangThePlanAndOnlyWhatReachesAKeptEntityStays() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity keeper = makeIded(registry, "Keeper");
+    registry.emplace<PersistOnLoadComponent>(keeper);
+    const entt::entity leaf = makeIded(registry, "Leaf");
+    registry.emplace<HierarchyComponent>(leaf, keeper);
+
+    // A ring of two that no kept entity reaches, a chain that leads into it, and an entity that is its own parent.
+    const entt::entity ringA = makeIded(registry, "RingA");
+    const entt::entity ringB = makeIded(registry, "RingB");
+    registry.emplace<HierarchyComponent>(ringA, ringB);
+    registry.emplace<HierarchyComponent>(ringB, ringA);
+    const entt::entity tail = makeIded(registry, "Tail");
+    registry.emplace<HierarchyComponent>(tail, ringA);
+    const entt::entity selfLoop = makeIded(registry, "SelfLoop");
+    registry.emplace<HierarchyComponent>(selfLoop, selfLoop);
+
+    // A ring that a kept entity is part of: both ends stay.
+    const entt::entity anchored = makeIded(registry, "Anchored");
+    registry.emplace<PersistOnLoadComponent>(anchored);
+    const entt::entity partner = makeIded(registry, "RingPartner");
+    registry.emplace<HierarchyComponent>(partner, anchored);
+    registry.emplace<HierarchyComponent>(anchored, partner);
+
+    const SceneSwitch::Plan plan = SceneSwitch::MakePlan(registry);
+    CHECK_MSG(plan.kept.size() == 4, "a ring is walked once: four entities stay, " + std::to_string(plan.kept.size()));
+    CHECK_MSG(plan.kept.count(keeper) == 1 && plan.kept.count(leaf) == 1 && plan.kept.count(anchored) == 1 && plan.kept.count(partner) == 1, "the tagged ones, what hangs from one and the other end of a ring through one");
+    CHECK_MSG(plan.kept.count(ringA) == 0 && plan.kept.count(ringB) == 0 && plan.kept.count(tail) == 0 && plan.kept.count(selfLoop) == 0, "a ring that reaches no kept entity is not kept, nor what hangs from it, nor an entity that is its own parent");
+}
+
+// Added by the mutation pass of S19: with nothing tagged a Switch IS a Replace, whole (the id counter goes back to the file's and the registry is cleared in one call, so the free list
+// is the Replace's): the same file loaded both ways into worlds of one history leaves the same handles, the same ids, the same next entity and the same hash.
+static void testASwitchOfAWorldWithNothingTaggedIsAReplaceBitForBit() {
+    const std::string level = "test_sm_switch_nothing_tmp.scene";
+    writeLevel(level, {"LevelA", "LevelB"}, true);
+
+    struct Left { std::vector<uint32_t> slots; std::vector<EntityIds::Id> ids; uint64_t hash{0}; };
+    auto run = [&](LoadMode mode) {
+        Left left;
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        for (int i = 0; i < 7; ++i) makeIded(registry, "Filler");
+        registry.destroy(findByTag(registry, "Filler"));   // a history with a hole in it, and an id counter ahead of the file's
+        SceneManager scenes;
+        CHECK(loadThrough(scenes, registry, level, mode).ok);
+        const entt::entity next = makeIded(registry, "NextMade");
+        for (const entt::entity entity : registry.view<TagComponent>()) {
+            left.slots.push_back(entt::to_integral(entity));
+            left.ids.push_back(EntityIds::Of(registry, entity));
+        }
+        left.slots.push_back(entt::to_integral(next));
+        left.hash = StateHash::Compute(registry);
+        return left;
+    };
+    const Left replaced = run(LoadMode::Replace);
+    const Left switched = run(LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(replaced.slots.size() == 4, "(the control: the file's two entities and the next one, which is listed again at the end) " + std::to_string(replaced.slots.size()));
+    CHECK_MSG(replaced.slots == switched.slots, "a Switch with nothing tagged leaves the handles a Replace leaves");
+    CHECK_MSG(replaced.ids == switched.ids, "and the ids: the counter went back to the file's, not on from the world's");
+    CHECK_MSG(replaced.hash == switched.hash, "and the hash");
+}
+
+// A file that carries only the counter (a NextEntityId and no ids) loaded into a registry that never held an id: the load attaches the allocator, raises its counter to the file's and
+// gives the entities their ids from there (the statement sweep of S19: deleting the attach left the counter at 1, because raising a counter that is not there is a no-op).
+static void testAFileThatOnlyNamesTheNextIdAttachesTheAllocatorAndStartsTheCounterThere() {
+    const std::string level = "test_sm_nextid_only_tmp.scene";
+    {
+        entt::registry source;
+        makeTagged(source, "Lone");
+        CHECK(SceneSerializer::Serialize(source, level).ok);
+    }
+    std::string text;
+    {
+        std::ifstream in(level);
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const size_t at = text.find("\"Entities\"");
+    CHECK_MSG(at != std::string::npos && text.find("\"Id\"") == std::string::npos, "(the setup: a file with no ids)");
+    if (at == std::string::npos) { std::remove(level.c_str()); return; }
+    text.insert(at, "\"NextEntityId\": 50, ");
+    {
+        std::ofstream out(level);
+        out << text;
+    }
+
+    entt::registry registry;
+    CHECK_MSG(!EntityIds::InUse(registry), "(the setup: a registry that never held an id)");
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Replace);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(EntityIds::InUse(registry), "a file that names the counter puts the allocator in use");
+    const entt::entity lone = findByTag(registry, "Lone");
+    CHECK_MSG(lone != entt::null && EntityIds::Of(registry, lone) == 50, "and the entity without an id takes the counter the file named");
+}
+
 // ---- S19, step 4: the globals, which a load does not touch ---------------------------------------------------------------------------------
 
 static void testTheGlobalStoreHoldsNumbersAndStringsInSortedOrderAndRefusesWhatItCannotCarry() {
@@ -1030,6 +1184,9 @@ static void testTheGlobalStoreHoldsNumbersAndStringsInSortedOrderAndRefusesWhatI
     CHECK_MSG(store.SetFloat(std::string(GlobalState::kMaxNameBytes + 1, 'n'), 1.0f) == GlobalState::SetResult::BadName, "and at most the bound");
     CHECK_MSG(store.SetFloat(std::string(GlobalState::kMaxNameBytes, 'n'), 1.0f) == GlobalState::SetResult::Ok, "the bound itself is allowed");
     CHECK_MSG(store.SetFloat(std::string("tab\there"), 1.0f) == GlobalState::SetResult::BadName && store.SetString(std::string("nl\nhere"), "x") == GlobalState::SetResult::BadName, "a control character in a name is refused: it is a JSON key");
+    // Where the control characters end (the mutation pass of S19 asked for these two: the DEL byte allowed, and a space refused, both survived).
+    CHECK_MSG(!GlobalState::ValidName(std::string("del\x7f")) && !GlobalState::ValidName(std::string("\x1f")) && !GlobalState::ValidName(std::string("a\0b", 3)), "the DEL byte, the last control character below the space and a zero byte are refused");
+    CHECK_MSG(GlobalState::ValidName("a b") && GlobalState::ValidName(" ") && GlobalState::ValidName("~") && GlobalState::ValidName("caf\xC3\xA9"), "a space, a tilde and a byte past ASCII are names (a level may be called 'level 2')");
     CHECK_MSG(store.SetString("long", std::string(GlobalState::kMaxStringBytes + 1, 's')) == GlobalState::SetResult::TooLong, "a string past the bound is refused");
     CHECK_MSG(store.SetString("long", std::string(GlobalState::kMaxStringBytes, 's')) == GlobalState::SetResult::Ok && store.GetString("long").size() == GlobalState::kMaxStringBytes, "and the bound itself is allowed");
     CHECK_MSG(!store.HasFloat("bad") && store.FloatCount() == 3, "a refused number left no entry (score, lives and the 64-byte name)");
@@ -1048,6 +1205,8 @@ static void testTheGlobalStoreHoldsNumbersAndStringsInSortedOrderAndRefusesWhatI
     for (size_t i = 1; i < GlobalState::kMaxEntries; ++i) allTaken = allTaken && full.SetString("s" + std::to_string(i), "x") == GlobalState::SetResult::Ok;
     CHECK_MSG(allTaken, "and kMaxEntries strings");
     CHECK_MSG(full.SetString("one-too-many", "x") == GlobalState::SetResult::Full, "the 257th string is refused");
+    CHECK_MSG(full.SetString("s7", "replaced") == GlobalState::SetResult::Ok && full.GetString("s7") == "replaced" && full.StringCount() == GlobalState::kMaxEntries,
+              "and a full store of strings still replaces one it holds (the statement sweep of S19 deleted that return and a full store refused it)");
 
     const char* refusals[] = { GlobalState::Describe(GlobalState::SetResult::BadName), GlobalState::Describe(GlobalState::SetResult::NotFinite),
                                GlobalState::Describe(GlobalState::SetResult::TooLong), GlobalState::Describe(GlobalState::SetResult::Full) };
@@ -1140,6 +1299,10 @@ static void runTests() {
     testASwitchThatFailsDestroysNothing();
     testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo();
     testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity();
+    testAParentRingDoesNotHangThePlanAndOnlyWhatReachesAKeptEntityStays();
+    testASwitchOfAWorldWithNothingTaggedIsAReplaceBitForBit();
+    testAKeptEntityWithNoNameIsNamedInTheLogByItsIdAndFailingThatByItsSlot();
+    testAFileThatOnlyNamesTheNextIdAttachesTheAllocatorAndStartsTheCounterThere();
     testTheGlobalStoreHoldsNumbersAndStringsInSortedOrderAndRefusesWhatItCannotCarry();
     testTheGlobalsOutliveEveryKindOfLoadAndAFailedOne();
 }
@@ -1147,6 +1310,7 @@ static void runTests() {
 // 72 before S19 step 1; its four cases (a load publishes what it was, a failed load publishes nothing, a New scene is a load of its own, each load replaces the
 // info) make 119; step 3's eleven (a Switch keeps what carries the tag and destroys the rest, the default load is a Replace, the tree, the joint, the renumbered id,
 // the dangling reference, the cut, the events, a failed Switch, an authored copy, the same history twice) make 228; step 4's two (the globals store and what it refuses, and the globals a load of every kind leaves alone)
-// make 273. Nothing in this suite is conditional on the
-// machine, so the floor is the count.
-TEST_MAIN("test_scenemanager", 273)
+// make 273; step 6's (the mutation pass: two more name rules, a Parent ring in the plan, and a Switch of a world with nothing tagged being a Replace bit for bit) make 287
+// (GCC 13.3, Release); the statement sweep's (a full store replaces a string, a New scene after a failed load, a kept root and a kept joint with no other end that say nothing, an entity named by its id or its slot,
+// and a file that only names the counter) make it 307. Nothing in this suite is conditional on the machine, so the floor is the count.
+TEST_MAIN("test_scenemanager", 307)

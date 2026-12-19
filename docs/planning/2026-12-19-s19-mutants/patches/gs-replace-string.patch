@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -65,7 +65,7 @@
+     if (value.size() > kMaxStringBytes) return SetResult::TooLong;
+     const auto found = m_strings.find(name);
+     if (found != m_strings.end()) {
+-        found->second.assign(value.data(), value.size());
++        (void)found;
+         return SetResult::Ok;
+     }
+     if (m_strings.size() >= kMaxEntries) return SetResult::Full;

@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -621,7 +621,7 @@
+     }
+ 
+     if (switching) {
+-        SceneSwitch::MakeRoom(registry, plan);
++        registry.clear();
+     } else {
+         registry.clear();
+     }

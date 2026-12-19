@@ -1,0 +1,11 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -141,7 +141,7 @@
+         //
+         // The index is the RUN's tick (S19): a scene load starts `clock.tick` over, and a recording that crossed one indexed its input, took its
+         // checkpoints and ended its replay by a number that had started again.
+-        if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;
++        if (!m_p.recording.Step(m_p.registry, clock.tick)) break;
+ 
+         // THE DIAL'S TICK BEGINS here, and not earlier: after RecordingSession::Step has accepted the tick, so a
+         // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as

@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -58,7 +58,7 @@
+     int needed = kBaseVersion;
+     if (recording.hasSeed) needed = std::max(needed, 3);
+     // A `load` line is a version 3 key: a recording that crossed a scene load (S19). One that never did is the file it always was.
+-    if (!recording.sceneLoads.empty()) needed = std::max(needed, 3);
++    (void)0;
+     for (const Input::TickInput& tick : recording.ticks) {
+         for (const uint64_t key : tick.clicked) {
+             if (!isIndexKey(key)) needed = std::max(needed, 3);

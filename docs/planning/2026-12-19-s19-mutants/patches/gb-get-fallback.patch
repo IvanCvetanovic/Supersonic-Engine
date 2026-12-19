@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -63,7 +63,7 @@
+     entt::registry* registry = registryOf(opaque);
+     if (registry == nullptr || name == nullptr) return fallback;
+     const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(*registry));
+-    return store != nullptr ? store->GetFloat(name, fallback) : fallback;
++    return store != nullptr ? store->GetFloat(name, 0.0f) : fallback;
+ }
+ 
+ int setGlobal(void* opaque, const char* name, float value) {

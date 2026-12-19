@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -112,7 +112,7 @@
+ 
+ void loadSceneMode(void* opaque, const char* scenePath, int mode) {
+     entt::registry* registry = registryOf(opaque);
+-    if (registry == nullptr || scenePath == nullptr || *scenePath == '\0') return;
++    if (registry == nullptr || scenePath == nullptr) return;
+     // A mode that is neither number asks for nothing: a typo must not pick a kind of load, and Switch is the one that keeps entities, so a guess either way is a wrong guess about what is lost.
+     if (mode != SUPERSONIC_LOAD_REPLACE && mode != SUPERSONIC_LOAD_SWITCH) {
+         SaidOnce& said = saidOf(*registry);

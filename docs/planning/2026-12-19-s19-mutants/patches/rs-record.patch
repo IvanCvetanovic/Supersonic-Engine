@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -136,7 +136,7 @@
+     const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : info->to};
+ 
+     if (m_recording) {
+-        m_recording->sceneLoads.push_back(load);
++        (void)load;
+         return;
+     }
+     if (!m_replay || m_replayDiverged) return;

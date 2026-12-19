@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1245,7 +1245,7 @@
+         if (node["PersistOnLoad"].AsBool(false)) {
+             if (!registry.all_of<PersistOnLoadComponent>(entity)) registry.emplace<PersistOnLoadComponent>(entity);
+         } else {
+-            registry.remove<PersistOnLoadComponent>(entity);
++            (void)0;
+         }
+     }
+ 

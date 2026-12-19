@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1075,7 +1075,7 @@
+     // A load applied after the last tick ran is at the declared count (the checkpoint's own convention); one past it is a run that was
+     // never made.
+     for (const ReplaySceneLoad& load : recording.sceneLoads) {
+-        if (load.tick > declaredTicks) {
++        if (load.tick >= declaredTicks) {
+             return fail(lineNumber, "a load names tick " + std::to_string(load.tick) + ", which the run never reached");
+         }
+     }

@@ -1,0 +1,9 @@
+# statehash src/core/StateHash.cpp lines 0-0: 8 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_scriptabi,test_scripts
+statehash:255	NOT-A-MUTANT (does not build)	const bool anyPersist = PersistOnLoad::Any(registry);
+statehash:520	KILLED	test_determinism	hash = mix(hash, &kPersistDomain, sizeof(kPersistDomain)); | the two-entity world with the second kept is the number this build recorded | 6s
+statehash:521	NOT-A-MUTANT (does not build)	const unsigned char kept = 1u;
+statehash:522	NOT-A-MUTANT (does not build)	hash = mix(hash, &kept, 1);
+statehash:719	NOT-A-MUTANT (does not build)	Mixer folded(mix(kSeed, &kGlobalsDomain, sizeof(kGlobalsDomain)));
+statehash:720	KILLED	test_determinism	globals->FoldInto(folded); | the value is folded | 5s
+statehash:721	NOT-A-MUTANT (does not build)	const uint64_t value = folded.Value();
+statehash:722	NOT-A-MUTANT (does not build)	hash = mix(hash, &value, sizeof(value));

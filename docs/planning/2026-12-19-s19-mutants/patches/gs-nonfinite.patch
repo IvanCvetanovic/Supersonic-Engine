@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -41,7 +41,7 @@
+ 
+ GlobalState::SetResult GlobalState::SetFloat(std::string_view name, float value) {
+     if (!ValidName(name)) return SetResult::BadName;
+-    if (!std::isfinite(value)) return SetResult::NotFinite;
++    if (std::isnan(value)) return SetResult::NotFinite;
+     const auto found = m_floats.find(name);
+     if (found != m_floats.end()) {
+         found->second = value;

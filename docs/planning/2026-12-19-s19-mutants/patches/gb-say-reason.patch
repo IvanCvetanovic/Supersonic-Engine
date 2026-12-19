@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -39,7 +39,7 @@
+     bool* flag = nullptr;
+     switch (result) {
+         case GlobalState::SetResult::BadName: flag = &said.badName; break;
+-        case GlobalState::SetResult::NotFinite: flag = &said.notFinite; break;
++        case GlobalState::SetResult::NotFinite: flag = &said.badName; break;
+         case GlobalState::SetResult::TooLong: flag = &said.tooLong; break;
+         case GlobalState::SetResult::Full: flag = &said.full; break;
+         case GlobalState::SetResult::Ok: return;

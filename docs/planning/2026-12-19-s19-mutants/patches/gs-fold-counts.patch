@@ -1,0 +1,13 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -79,9 +79,7 @@
+ }
+ 
+ void GlobalState::FoldInto(StateHash::Mixer& out) const {
+-    out.U64(static_cast<uint64_t>(m_floats.size()));
+-    out.U64(static_cast<uint64_t>(m_strings.size()));
+-
++    
+     // Each entry mixed on its own and ADDED, so the order is not state: the same argument the entity walk and the random service make. The two kinds
+     // start from different seeds, so a number called "a" and a string called "a" are two different things in the hash as they are in the store.
+     uint64_t numbers = 0;

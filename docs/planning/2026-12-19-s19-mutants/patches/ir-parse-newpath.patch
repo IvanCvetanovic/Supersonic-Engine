@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1009,7 +1009,7 @@
+             if (!path.empty() && path.front() == ' ') path.erase(0, 1);
+             ReplaySceneLoad load{tick, LoadMode::Replace, false, path};
+             if (modeToken == "new") {
+-                if (!path.empty()) return fail(lineNumber, "a new scene names no path");
++                (void)0;
+                 load.isNew = true;
+             } else if (modeToken == "replace" || modeToken == "switch") {
+                 if (path.empty()) return fail(lineNumber, "a load needs the path of the scene it opened");

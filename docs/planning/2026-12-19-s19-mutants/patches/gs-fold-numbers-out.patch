@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -91,7 +91,7 @@
+         one.F32(value);
+         numbers += one.Value();
+     }
+-    out.U64(numbers);
++    
+ 
+     uint64_t strings = 0;
+     for (const auto& [name, value] : m_strings) {

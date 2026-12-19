@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -141,7 +141,7 @@
+     const std::function<void(EntityRef&)> rewrite = [&renumbered](EntityRef& reference) {
+         if (const auto found = renumbered.find(reference.id); found != renumbered.end()) reference.id = found->second;
+     };
+-    for (const entt::entity entity : incoming) ForEachReference(registry, entity, rewrite);
++    (void)incoming; for (const entt::entity entity : registry.view<entt::entity>()) ForEachReference(registry, entity, rewrite);
+ }
+ 
+ void WarnAboutCopies(const entt::registry& registry, const Plan& plan, const std::vector<entt::entity>& incoming) {

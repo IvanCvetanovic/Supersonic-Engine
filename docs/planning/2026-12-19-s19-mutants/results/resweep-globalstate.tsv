@@ -1,0 +1,3 @@
+# globalstate src/core/GlobalState.cpp lines 0-0: 2 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_replay,test_simdriver,test_scriptabi,test_scripts
+globalstate:19	SURVIVED		if (auto* found = registry.ctx().find<GlobalState>()) return *found; |  | 7s
+globalstate:69	KILLED	test_scenemanager	return SetResult::Ok; | and a full store of strings still replaces one it holds (the statement sweep of S19 deleted that ret | 5s

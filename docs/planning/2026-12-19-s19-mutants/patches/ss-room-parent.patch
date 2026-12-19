@@ -1,0 +1,10 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -111,7 +111,6 @@
+         if (registry.valid(parent) && plan.kept.count(parent) != 0) continue;
+ 
+         const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+-        hierarchy.parent = entt::null;
+         TransformSystem::SetWorldMatrix(registry, entity, world);
+         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: it is a root now, at the world placement it had." << std::endl;
+     }

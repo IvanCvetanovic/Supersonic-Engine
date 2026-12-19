@@ -1,0 +1,3 @@
+# sceneserializer src/core/SceneSerializer.cpp lines 0-0: 2 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_replay,test_simdriver,test_scriptabi,test_scripts
+sceneserializer:607	KILLED	test_scenemanager	if (mint) EntityIds::Attach(registry); | and the entity without an id takes the counter the file named | 115s
+sceneserializer:705	SURVIVED		return; |  | 9s

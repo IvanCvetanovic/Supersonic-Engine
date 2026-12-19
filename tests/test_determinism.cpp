@@ -3677,6 +3677,19 @@ static void testTheGlobalsAreInTheHashOnlyWhileThereAreAnyAndEveryPartOfAnEntryI
     constexpr uint64_t kStreamGlobalsAndContributor = 0xfba606c6024f7e4full;
     CHECK_MSG(streamAndGlobals == kStreamAndGlobals, "a world with a stream and two globals hashes to the number this build recorded");
     CHECK_MSG(withContributor == kStreamGlobalsAndContributor, "and with a contributor it hashes to the number this build recorded");
+
+    // THREE NUMBERS AND TWO STRINGS, pinned (the mutation pass of S19 asked for it): the fold ADDS the entries, and with one entry of a kind a sum and an exclusive or are the same
+    // number, so the pin above could not tell them apart; with several they are not. Recorded by this card from the build that added it, GCC 13.3, x64 Linux.
+    const uint64_t several = hashOfASmallWorld([](entt::registry& r) {
+        GlobalState::Of(r).SetFloat("score", 40.0f);
+        GlobalState::Of(r).SetFloat("lives", 3.0f);
+        GlobalState::Of(r).SetFloat("door", 7.0f);
+        GlobalState::Of(r).SetString("slot", "B");
+        GlobalState::Of(r).SetString("last", "level1");
+    });
+    std::printf("    three numbers and two strings: %016llx\n", static_cast<unsigned long long>(several));
+    constexpr uint64_t kSeveralGlobals = 0x00ab9b2bc58bf438ull;
+    CHECK_MSG(several == kSeveralGlobals, "three numbers and two strings hash to the number this build recorded");
 }
 
 static void testInterpolationRuleIsPinnedBeforeActivation() {
@@ -3797,6 +3810,6 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589.
+// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589; step 6: a world of several numbers and strings is pinned, since with one of a kind a sum and an exclusive or are the same number (one check): 590.
 // Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 589)
+TEST_MAIN("test_determinism", 590)

@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -335,7 +335,7 @@
+             // Plain stdout as well as the log, because this is the ANSWER the
+             // run was asked for rather than a diagnostic about producing it -
+             // the same argument the profiler summary makes in SupersonicApp.cpp.
+-            if (!m_replayDivergedWhy.empty()) {
++            if (false) {
+                 // A scene load that was not the file's: in words, because no two hashes were compared.
+                 out << "Replay diverged at tick " << m_replayDivergedAtTick << ": " << m_replayDivergedWhy << std::endl;
+             } else {

@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -44,7 +44,7 @@
+     if (!std::isfinite(value)) return SetResult::NotFinite;
+     const auto found = m_floats.find(name);
+     if (found != m_floats.end()) {
+-        found->second = value;
++        (void)found;
+         return SetResult::Ok;
+     }
+     if (m_floats.size() >= kMaxEntries) return SetResult::Full;

@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -99,7 +99,7 @@
+ // The run tick the registry's clock is at: the number of ticks the run has run, which a scene load does not restart.
+ uint64_t runTickOf(const entt::registry& registry) {
+     const auto* clock = registry.ctx().find<const SimulationClock>();
+-    return clock != nullptr ? clock->runTick : 0;
++    return clock != nullptr ? clock->tick : 0;
+ }
+ 
+ const char* modeWord(const ReplaySceneLoad& load) {

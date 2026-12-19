@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -79,7 +79,7 @@
+ // holds no string writes an empty string (a caller that does not check the answer reads "" and not what its buffer held) and answers -1.
+ int getGlobalString(void* opaque, const char* name, char* out, int outSize) {
+     const auto writeEmpty = [&]() {
+-        if (out != nullptr && outSize > 0) out[0] = '\0';
++        (void)0;
+     };
+     entt::registry* registry = registryOf(opaque);
+     if (registry == nullptr || name == nullptr) {

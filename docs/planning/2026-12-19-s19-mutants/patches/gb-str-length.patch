@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -98,7 +98,7 @@
+         std::memcpy(out, value.data(), count);
+         out[count] = '\0';
+     }
+-    return static_cast<int>(value.size());
++    return static_cast<int>(value.size() < static_cast<size_t>(outSize > 0 ? outSize - 1 : 0) ? value.size() : static_cast<size_t>(outSize > 0 ? outSize - 1 : 0));
+ }
+ 
+ int setGlobalString(void* opaque, const char* name, const char* value) {

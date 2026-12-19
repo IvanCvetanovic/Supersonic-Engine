@@ -4795,6 +4795,9 @@ static void testTheGlobalsBlockRefusesWhatTheStoreRefusesAndSaysSoOncePerReason(
     const SupersonicScriptGlobals& g = blocks.globals;
     CHECK(g.setGlobal(g.opaque, "kept", 1.0f) == 1);
     CHECK(g.setGlobalString(g.opaque, "keptString", "x") == 1);
+    // A store that exists and holds other names answers the caller's fallback for one it does not hold (the mutation pass of S19: reading 0 there survived every case with an empty store).
+    CHECK_MSG(g.getGlobal(g.opaque, "absent", 3.5f) == 3.5f && g.getGlobal(g.opaque, "absent", -2.0f) == -2.0f && g.hasGlobal(g.opaque, "absent") == 0,
+              "a name the store does not hold reads the fallback the caller gave, whatever else it holds");
     const uint64_t held = StateHash::Compute(registry);
     const int linesBefore = warningsOfScriptGlobals();
 
@@ -4820,6 +4823,9 @@ static void testTheGlobalsBlockRefusesWhatTheStoreRefusesAndSaysSoOncePerReason(
     char out[8] = {'k'};
     CHECK_MSG(g.hasGlobal(nullptr, "kept") == 0 && g.getGlobal(nullptr, "kept", 7.0f) == 7.0f && g.setGlobal(nullptr, "kept", 2.0f) == 0 && g.getGlobalString(nullptr, "keptString", out, 8) == -1 &&
                   g.setGlobalString(nullptr, "keptString", "y") == 0 && g.lastLoadFailed(nullptr) == 0, "a null opaque answers the fallback and refuses the writes");
+    CHECK_MSG(out[0] == '\0', "and a string read through it leaves an empty string, not what the buffer held (the statement sweep of S19)");
+    char outToo[8] = {'k'};
+    CHECK_MSG(g.getGlobalString(g.opaque, nullptr, outToo, 8) == -1 && outToo[0] == '\0', "so does a read of a null name through a real block");
     g.loadSceneMode(nullptr, "x.scene", SUPERSONIC_LOAD_SWITCH);
     CHECK_MSG(g.getGlobal(g.opaque, "kept", 0.0f) == 1.0f, "and the store is as it was");
 }
@@ -5003,6 +5009,7 @@ static void runTests() {
     testLoadSceneModeAsksForTheKindOfLoadAndLastLoadFailedReadsTheAnswer();
 }
 
-// 1512 checks measured at S19 step 5 (GCC 13.3, Release; the suite has no configuration that changes its count: no device, no plugin), which is 1424 at S27 step 3 (the Wave 3 merge's 1387 plus the effects block's
-// slot, layout and behaviour cases) plus the globals block's slot, layout and behaviour cases; the floor is that count.
-TEST_MAIN("test_scriptabi", 1512)
+// 1515 checks measured at S19 step 6 (GCC 13.3, Release; the suite has no configuration that changes its count: no device, no plugin), which is 1424 at S27 step 3 (the Wave 3 merge's 1387 plus the effects block's
+// slot, layout and behaviour cases) plus the globals block's slot, layout and behaviour cases (1512 at step 5) plus the three checks the mutation pass and the statement sweep added (a fallback read from a store that holds
+// other names; a string read through a null opaque and through a null name leaves an empty string); the floor is that count.
+TEST_MAIN("test_scriptabi", 1515)

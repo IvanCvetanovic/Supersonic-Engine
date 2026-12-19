@@ -5299,6 +5299,10 @@ static void testASnapshotPutsTheGlobalsBackToTheBitAndABlocklessOneEmptiesTheSto
     entt::registry none;
     CHECK(SceneSerializer::DeserializeFromString(none, bare).ok);
     CHECK_MSG(GlobalState::Find(static_cast<const entt::registry&>(none)) == nullptr, "a registry that had no store is not given one by a blockless snapshot");
+    // Nor by a block with nothing in it, or one that is not a block (the statement sweep of S19 deleted the return that says so).
+    CHECK(SceneSerializer::DeserializeFromString(none, "{\"Entities\": [], \"Globals\": {\"Floats\": {}, \"Strings\": {}}}").ok);
+    CHECK(SceneSerializer::DeserializeFromString(none, "{\"Entities\": [], \"Globals\": 5}").ok);
+    CHECK_MSG(GlobalState::Find(static_cast<const entt::registry&>(none)) == nullptr, "nor by a block with nothing in it, nor by one that is not an object");
 
     // A file load is not a snapshot: it neither reads a block nor empties the store.
     const std::string path = "test_serialize_globals_file_tmp.scene";
@@ -5455,5 +5459,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-// (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510.)
-TEST_MAIN("test_serialize", 1510)
+// (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
+TEST_MAIN("test_serialize", 1513)

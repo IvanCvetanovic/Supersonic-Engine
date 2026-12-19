@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -95,7 +95,7 @@
+ 
+     uint64_t strings = 0;
+     for (const auto& [name, value] : m_strings) {
+-        StateHash::Mixer one(0x84222325cbf29ce4ull);
++        StateHash::Mixer one(0xcbf29ce484222325ull);
+         one.Text(name);
+         // The length of the name goes in before the value, so "ab" + "c" and "a" + "bc" are two entries (Text mixes bytes with no framing).
+         one.U64(static_cast<uint64_t>(name.size()));

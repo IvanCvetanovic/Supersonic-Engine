@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -330,7 +330,7 @@
+     // as `scene`'s is. Present only when the run loaded after it started, and then the file is version 3 (versionNeededBy).
+     for (const ReplaySceneLoad& load : recording.sceneLoads) {
+         out << "load " << load.tick << ' ' << (load.isNew ? "new" : load.mode == LoadMode::Switch ? "switch" : "replace");
+-        if (!load.isNew) out << ' ' << load.path;
++        (void)load;
+         out << '\n';
+     }
+ 

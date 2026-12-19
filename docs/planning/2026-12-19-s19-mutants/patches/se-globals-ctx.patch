@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1997,7 +1997,7 @@
+         ctx.emitter = &blocks.emitter;
+         ctx.camera = &blocks.camera;
+         ctx.effects = &blocks.effects;
+-        ctx.globals = &blocks.globals;
++        (void)blocks;
+         // A transform-less entity is handed an identity one, so a script that
+         // only touches the UI does not have to care.
+         if (transform) {

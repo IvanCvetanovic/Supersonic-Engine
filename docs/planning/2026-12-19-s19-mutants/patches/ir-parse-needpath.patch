@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1012,7 +1012,7 @@
+                 if (!path.empty()) return fail(lineNumber, "a new scene names no path");
+                 load.isNew = true;
+             } else if (modeToken == "replace" || modeToken == "switch") {
+-                if (path.empty()) return fail(lineNumber, "a load needs the path of the scene it opened");
++                (void)0;
+                 if (modeToken == "switch") load.mode = LoadMode::Switch;
+             } else {
+                 return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)");

@@ -1,0 +1,63 @@
+# globalsblock src/core/ScriptGlobalsBlock.cpp lines 0-0: 62 candidate statements; suites test_scriptabi,test_scripts
+globalsblock:22	NOT-A-MUTANT (does not build)	bool badName{false};
+globalsblock:23	NOT-A-MUTANT (does not build)	bool notFinite{false};
+globalsblock:24	NOT-A-MUTANT (does not build)	bool tooLong{false};
+globalsblock:25	NOT-A-MUTANT (does not build)	bool full{false};
+globalsblock:26	NOT-A-MUTANT (does not build)	bool unknownMode{false};
+globalsblock:30	NOT-A-MUTANT (does not build)	return registry.ctx().contains<SaidOnce>() ? registry.ctx().get<SaidOnce>() : registry.ctx().emplace
+globalsblock:38	NOT-A-MUTANT (does not build)	SaidOnce& said = saidOf(registry);
+globalsblock:39	NOT-A-MUTANT (does not build)	bool* flag = nullptr;
+globalsblock:41	NOT-A-MUTANT (does not build)	case GlobalState::SetResult::BadName: flag = &said.badName; break;
+globalsblock:42	NOT-A-MUTANT (does not build)	case GlobalState::SetResult::NotFinite: flag = &said.notFinite; break;
+globalsblock:43	NOT-A-MUTANT (does not build)	case GlobalState::SetResult::TooLong: flag = &said.tooLong; break;
+globalsblock:44	NOT-A-MUTANT (does not build)	case GlobalState::SetResult::Full: flag = &said.full; break;
+globalsblock:45	NOT-A-MUTANT (does not build)	case GlobalState::SetResult::Ok: return;
+globalsblock:47	KILLED	test_scriptabi	if (*flag) return; | four reasons, said once each however often the call repeats: 34 | 1s
+globalsblock:50	NOT-A-MUTANT (does not build)	const std::string shown = std::string(name).substr(0, 40);
+globalsblock:56	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:57	KILLED	test_scriptabi	if (registry == nullptr || name == nullptr) return 0; | exit 139 | 1s
+globalsblock:58	NOT-A-MUTANT (does not build)	const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(*registry));
+globalsblock:59	NOT-A-MUTANT (does not build)	return store != nullptr && store->HasFloat(name) ? 1 : 0;
+globalsblock:63	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:64	KILLED	test_scriptabi	if (registry == nullptr || name == nullptr) return fallback; | exit 139 | 1s
+globalsblock:65	NOT-A-MUTANT (does not build)	const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(*registry));
+globalsblock:66	NOT-A-MUTANT (does not build)	return store != nullptr ? store->GetFloat(name, fallback) : fallback;
+globalsblock:70	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:71	KILLED	test_scriptabi	if (registry == nullptr || name == nullptr) return 0; | exit 139 | 1s
+globalsblock:72	NOT-A-MUTANT (does not build)	const GlobalState::SetResult result = GlobalState::Of(*registry).SetFloat(name, value);
+globalsblock:73	KILLED	test_scriptabi	if (result == GlobalState::SetResult::Ok) return 1; | a set is stored and read back in the same call: it is not queued to the end of the tick | 1s
+globalsblock:74	KILLED	test_scriptabi	sayRefusedOnce(*registry, result, "setGlobal", name); | four reasons, said once each however often the call repeats: 1 | 1s
+globalsblock:75	NOT-A-MUTANT (does not build)	return 0;
+globalsblock:82	KILLED	test_scriptabi	if (out != nullptr && outSize > 0) out[0] = '\0'; | a name that holds no string is -1 and an empty string is written | 1s
+globalsblock:84	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:86	SURVIVED		writeEmpty(); |  | 1s
+globalsblock:87	KILLED	test_scriptabi	return -1; | exit 139 | 1s
+globalsblock:89	NOT-A-MUTANT (does not build)	const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(*registry));
+globalsblock:91	KILLED	test_scriptabi	writeEmpty(); | a name that holds no string is -1 and an empty string is written | 1s
+globalsblock:92	KILLED	test_scriptabi	return -1; | a name that holds a number holds no string | 1s
+globalsblock:94	NOT-A-MUTANT (does not build)	const std::string& value = store->GetString(name);
+globalsblock:96	NOT-A-MUTANT (does not build)	const size_t room = static_cast<size_t>(outSize) - 1u;
+globalsblock:97	NOT-A-MUTANT (does not build)	const size_t count = value.size() < room ? value.size() : room;
+globalsblock:98	KILLED	test_scriptabi	std::memcpy(out, value.data(), count); | a string is stored and copied out, with its length | 1s
+globalsblock:99	KILLED	test_scriptabi	out[count] = '\0'; | a buffer that fits it exactly gets it and its zero | 1s
+globalsblock:101	NOT-A-MUTANT (does not build)	return static_cast<int>(value.size());
+globalsblock:105	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:106	KILLED	test_scriptabi	if (registry == nullptr || name == nullptr || value == nullptr) return 0; | exit 139 | 1s
+globalsblock:107	NOT-A-MUTANT (does not build)	const GlobalState::SetResult result = GlobalState::Of(*registry).SetString(name, value);
+globalsblock:108	KILLED	test_scriptabi	if (result == GlobalState::SetResult::Ok) return 1; | a string is stored and copied out, with its length | 1s
+globalsblock:109	KILLED	test_scriptabi	sayRefusedOnce(*registry, result, "setGlobalString", name); | four reasons, said once each however often the call repeats: 3 | 1s
+globalsblock:110	NOT-A-MUTANT (does not build)	return 0;
+globalsblock:114	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:115	KILLED	test_scriptabi	if (registry == nullptr || scenePath == nullptr || *scenePath == '\0') return; | exit 139 | 1s
+globalsblock:118	NOT-A-MUTANT (does not build)	SaidOnce& said = saidOf(*registry);
+globalsblock:120	KILLED	test_scriptabi	said.unknownMode = true; | and an unknown mode says so once: 3 | 1s
+globalsblock:124	KILLED	test_scriptabi	return; | none of them queued a load | 1s
+globalsblock:127	NOT-A-MUTANT (does not build)	auto* slot = registry->ctx().find<SceneManager*>();
+globalsblock:128	KILLED	test_scriptabi	if (slot == nullptr || *slot == nullptr) return; | exit 139 | 1s
+globalsblock:130	KILLED	test_scriptabi,test_scripts	(*slot)->RequestLoad(scenePath, mode == SUPERSONIC_LOAD_SWITCH ? LoadMode::Switch : LoadMode::Replac | a Switch was queued and the frame's end applies it | 1s
+globalsblock:134	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+globalsblock:135	KILLED	test_scriptabi	if (registry == nullptr) return 0; | exit 139 | 1s
+globalsblock:136	NOT-A-MUTANT (does not build)	auto* slot = registry->ctx().find<SceneManager*>();
+globalsblock:137	KILLED	test_scriptabi	if (slot == nullptr || *slot == nullptr) return 0; | exit 139 | 2s
+globalsblock:138	NOT-A-MUTANT (does not build)	return (*slot)->LastLoadFailed() ? 1 : 0;
+globalsblock:144	NOT-A-MUTANT (does not build)	return SupersonicScriptGlobals{&registry, &hasGlobal, &getGlobal, &setGlobal, &getGlobalString, &set

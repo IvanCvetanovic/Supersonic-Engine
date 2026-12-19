@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -27,7 +27,7 @@
+     if (name.empty() || name.size() > kMaxNameBytes) return false;
+     for (const char c : name) {
+         const unsigned char byte = static_cast<unsigned char>(c);
+-        if (byte < 0x20 || byte == 0x7f) return false;
++        if (byte < 0x20) return false;
+     }
+     return true;
+ }

@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -86,7 +86,6 @@
+     const std::string path = m_pendingPath;
+     const LoadMode mode = m_pendingMode;
+     m_pendingPath.clear();
+-    m_pendingMode = LoadMode::Replace;
+ 
+     outResult = SceneSerializer::Deserialize(registry, path, mode);
+ 

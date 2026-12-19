@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -88,7 +88,7 @@
+     m_pendingPath.clear();
+     m_pendingMode = LoadMode::Replace;
+ 
+-    outResult = SceneSerializer::Deserialize(registry, path, mode);
++    outResult = SceneSerializer::Deserialize(registry, path);
+ 
+     // Only adopt the path on success. Deserialize is deliberately
+     // non-destructive - it parses before it touches the registry - so a failed

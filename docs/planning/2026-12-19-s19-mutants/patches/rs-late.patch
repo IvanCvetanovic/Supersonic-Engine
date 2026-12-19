@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -154,7 +154,7 @@
+                                           " and the run made none there (it loaded " + describe(load) + " at tick " + std::to_string(tick) + ")");
+         return;
+     }
+-    if (want.tick > tick) {
++    if (false) {
+         divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " at tick " + std::to_string(tick) + " and the recording lists " + describe(want) +
+                                      " at tick " + std::to_string(want.tick));
+         return;

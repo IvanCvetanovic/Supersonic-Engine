@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -168,7 +168,7 @@
+         // the same (as for the scene the whole replay was recorded against).
+         SUPERSONIC_LOG_WARN("Replay") << "the load at tick " << tick << " opened " << load.path << " where the recording opened " << want.path << "." << std::endl;
+     }
+-    ++m_nextSceneLoad;
++    (void)0;
+ }
+ 
+ // THE end-of-replay rule (HU17, C6), the comparison Step made inline: a tick at or past the recording's end has no recorded tick. Step asks it,

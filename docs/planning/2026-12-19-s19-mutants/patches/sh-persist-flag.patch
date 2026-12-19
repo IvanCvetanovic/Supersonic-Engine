@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -519,7 +519,7 @@
+         if (anyPersist && registry.all_of<PersistOnLoadComponent>(entity)) {
+             hash = mix(hash, &kPersistDomain, sizeof(kPersistDomain));
+             const unsigned char kept = 1u;
+-            hash = mix(hash, &kept, 1);
++            (void)kept;
+         }
+ 
+         // Addition, so the order entities are visited in cannot change the

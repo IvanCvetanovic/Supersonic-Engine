@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -62,7 +62,7 @@
+ 
+ GlobalState::SetResult GlobalState::SetString(std::string_view name, std::string_view value) {
+     if (!ValidName(name)) return SetResult::BadName;
+-    if (value.size() > kMaxStringBytes) return SetResult::TooLong;
++    if (value.size() >= kMaxStringBytes) return SetResult::TooLong;
+     const auto found = m_strings.find(name);
+     if (found != m_strings.end()) {
+         found->second.assign(value.data(), value.size());

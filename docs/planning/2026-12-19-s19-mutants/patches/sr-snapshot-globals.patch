@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -743,7 +743,7 @@
+     // FiniteNumbersOnly installs formats a finite value with the stream's own
+     // precision, so this is the whole change.
+     out.precision(std::numeric_limits<float>::max_digits10);
+-    writeScene(registry, out, true);
++    writeScene(registry, out, false);
+     return out.str();
+ }
+ 

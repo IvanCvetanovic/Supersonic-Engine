@@ -1,0 +1,11 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -487,7 +487,7 @@
+         // And the focus navigation holds: a handle in the registry's context survives the clear, and may now name another element (S14, stage 4).
+         UIInput::ResetNavigation(m_p.registry);
+         // A recording writes the load down at the run tick it was applied at, and a replay checks that it is the load the file lists (S19).
+-        m_p.recording.NoteSceneLoaded(m_p.registry);
++        (void)0;
+     } else {
+         // A failed load leaves the previous scene open - Deserialize parses
+         // before it touches the registry - so this is a report, not a crash.

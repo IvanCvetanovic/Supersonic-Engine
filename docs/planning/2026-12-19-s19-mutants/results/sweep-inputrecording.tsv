@@ -1,0 +1,21 @@
+# inputrecording src/core/InputRecording.cpp lines 0-0: 20 candidate statements; suites test_replay,test_simdriver,test_scenemanager,test_determinism
+inputrecording:61	KILLED	test_replay,test_simdriver	if (!recording.sceneLoads.empty()) needed = std::max(needed, 3); | a recording with a load line is version 3 | 7s
+inputrecording:332	KILLED	test_replay,test_simdriver	out << "load " << load.tick << ' ' << (load.isNew ? "new" : load.mode == LoadMode::Switch ? "switch" | a Replace is `load <tick> replace <path>` | 7s
+inputrecording:333	KILLED	test_replay,test_simdriver	if (!load.isNew) out << ' ' << load.path; | a Replace is `load <tick> replace <path>` | 7s
+inputrecording:334	KILLED	test_replay,test_simdriver	out << '\n'; | a Replace is `load <tick> replace <path>` | 7s
+inputrecording:999	KILLED	test_replay	return fail(lineNumber, "a 'load' line belongs to version 3 and this file says version " + std::to_s | a version 2 file with a load line is refused, naming version 3: | 7s
+inputrecording:1001	NOT-A-MUTANT (does not build)	std::string tickToken;
+inputrecording:1002	NOT-A-MUTANT (does not build)	std::string modeToken;
+inputrecording:1003	NOT-A-MUTANT (does not build)	uint64_t tick = 0;
+inputrecording:1005	KILLED	test_replay	return fail(lineNumber, "a load is a tick, a mode (replace, switch or new) and a path"); | refused: a tick that is not a number | 8s
+inputrecording:1007	NOT-A-MUTANT (does not build)	std::string path;
+inputrecording:1008	KILLED	test_replay,test_simdriver	std::getline(line, path); | and it parses: crossing:5: a load needs the path of the scene it opened (nothing was replayed) | 7s
+inputrecording:1009	KILLED	test_replay,test_simdriver	if (!path.empty() && path.front() == ' ') path.erase(0, 1); | with every load as it was written, in order | 7s
+inputrecording:1010	NOT-A-MUTANT (does not build)	ReplaySceneLoad load{tick, LoadMode::Replace, false, path};
+inputrecording:1012	KILLED	test_replay	if (!path.empty()) return fail(lineNumber, "a new scene names no path"); | refused: a new scene names no path | 8s
+inputrecording:1013	KILLED	test_replay	load.isNew = true; | with every load as it was written, in order | 7s
+inputrecording:1015	KILLED	test_replay	if (path.empty()) return fail(lineNumber, "a load needs the path of the scene it opened"); | refused: a replace needs a path | 7s
+inputrecording:1016	KILLED	test_replay	if (modeToken == "switch") load.mode = LoadMode::Switch; | with every load as it was written, in order | 7s
+inputrecording:1018	KILLED	test_replay	return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)"); | refused: an unknown mode | 7s
+inputrecording:1024	KILLED	test_replay,test_simdriver	recording.sceneLoads.push_back(std::move(load)); | with every load as it was written, in order | 7s
+inputrecording:1079	KILLED	test_replay	return fail(lineNumber, "a load names tick " + std::to_string(load.tick) + ", which the run never re | a load past the run is refused, naming the line: | 7s

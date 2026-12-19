@@ -1,0 +1,10 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -100,7 +100,6 @@
+         // The length of the name goes in before the value, so "ab" + "c" and "a" + "bc" are two entries (Text mixes bytes with no framing).
+         one.U64(static_cast<uint64_t>(name.size()));
+         one.Text(value);
+-        one.U64(static_cast<uint64_t>(value.size()));
+         strings += one.Value();
+     }
+     out.U64(strings);

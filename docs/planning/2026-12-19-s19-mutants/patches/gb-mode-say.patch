@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -116,7 +116,7 @@
+     // A mode that is neither number asks for nothing: a typo must not pick a kind of load, and Switch is the one that keeps entities, so a guess either way is a wrong guess about what is lost.
+     if (mode != SUPERSONIC_LOAD_REPLACE && mode != SUPERSONIC_LOAD_SWITCH) {
+         SaidOnce& said = saidOf(*registry);
+-        if (!said.unknownMode) {
++        if (true) {
+             said.unknownMode = true;
+             Log::Submit(Log::Level::Warning, "ScriptGlobals",
+                         "loadSceneMode(" + std::to_string(mode) + ") is not a load mode (0 replaces the world, 1 switches and keeps what is tagged PersistOnLoad); nothing was queued (said once)");
