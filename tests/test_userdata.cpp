@@ -231,6 +231,17 @@ void testAGameWithNoUsableNameGetsNoDirectory() {
     // it back would put one game's save beside every other application's data.
     CHECK_MSG(UserDataDirectory("").empty(), "an empty name gets nothing");
     CHECK_MSG(UserDataDirectory("...").empty(), "and so does one that sanitises away");
+    // A folder named for a Windows device cannot be made there, and a save that moves between machines must not depend on which one it is on.
+    for (const char* device : {"CON", "nul", "Aux", "COM1", "lpt0", "  con  "}) {
+        CHECK_MSG(UserDataDirectory(device).empty(), std::string("a game called '") + device + "' gets nothing");
+    }
+    CHECK_MSG(SanitiseForPathComponent("CON") == "CON", "the sanitiser is only text, and says what it always said");
+    {
+        std::error_code ec;
+        const std::filesystem::path console = UserDataDirectory("Supersonic Console Test");
+        CHECK_MSG(!console.empty(), "a name that merely starts like a device is a name");
+        std::filesystem::remove(console, ec);
+    }
 }
 
 void testTheSameNameGivesTheSamePlaceTwice() {
@@ -1072,6 +1083,19 @@ void testTheGuardAcceptsOnlyANameThatIsSafeToJoinToThePlayersFolder() {
         {"settings.json.bak", "reserved"},
         {"settings.json.bad-1", "reserved"},
         {"settings.json.tmp-ab12", "reserved"},
+        // What the review found past the first table: Windows ignores the spaces after a device's name, knows COM0 and LPT0, and its file systems (and macOS's default) do not
+        // tell .BAK from .bak, so a name that differs from the layer's own only in case is the same file there.
+        {"con .txt", "device"},
+        {"nul  .json", "device"},
+        {"Aux ", "space"},
+        {"COM0", "device"},
+        {"lpt0.log", "device"},
+        {"settings.json.BAK", "reserved"},
+        {"settings.json.Bak", "reserved"},
+        {"a.Bad-1", "reserved"},
+        {"a.json.BAD-16", "reserved"},
+        {"a.json.TMP-abc", "reserved"},
+        {"saves/slot.json.Tmp-3F9A", "reserved"},
         {"a/b/c/d/e/f/g/h/i.json", "deep"},
         {std::string(101, 'n'), "long"},
         {std::string("a\0b", 3), "character"},
@@ -1087,6 +1111,8 @@ void testTheGuardAcceptsOnlyANameThatIsSafeToJoinToThePlayersFolder() {
     // Windows devices are named whatever the case, and "console" is not one.
     CHECK(!IsSafeUserRelativePath("Com3") && !IsSafeUserRelativePath("nUl.txt"));
     CHECK(IsSafeUserRelativePath("console.json") && IsSafeUserRelativePath("com10") && IsSafeUserRelativePath("com") && IsSafeUserRelativePath("lpt"));
+    // And what is near a rule without being it stays accepted: a space INSIDE the base is a name, ".bak" in the middle is a name, a ".tmp-" with nothing after it is a name.
+    CHECK(IsSafeUserRelativePath("con x.txt") && IsSafeUserRelativePath("a.bak.json") && IsSafeUserRelativePath("a.tmp-") && IsSafeUserRelativePath("a.bad-x") && IsSafeUserRelativePath("com5x"));
 }
 
 void testAFileNameIsJoinedToTheGamesFolderAndNothingElseIsMade() {

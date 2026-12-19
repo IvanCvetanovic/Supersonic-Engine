@@ -158,8 +158,10 @@ std::filesystem::path AssetRoot();
 //
 // The name is SANITISED, not trusted: it becomes a path component, and a title
 // carrying a separator or a `..` would otherwise write outside the folder it
-// names. Returns empty for a name with nothing usable left in it, and for a
-// platform that will not say where home is - a game that cannot persist is
+// names. Returns empty for a name with nothing usable left in it, for one that is a
+// Windows device name once cleaned ("Con", "nul", "COM1": a folder that cannot be made
+// there, and a save that moves between machines must not depend on which one it is on),
+// and for a platform that will not say where home is - a game that cannot persist is
 // still playable, and that is a better answer than writing somewhere
 // unpredictable.
 std::filesystem::path UserDataDirectory(const std::string& application);
@@ -192,8 +194,8 @@ std::filesystem::path UserDataRoot();
 
 // Whether `relative` is a name a game may give a file under its user-data folder: one to eight parts separated by '/', each
 // of one to 100 characters from [A-Za-z0-9 ._-], not beginning with a dot, not ending in a dot or a space, not a Windows
-// device name (CON, PRN, AUX, NUL, COM1 to 9, LPT1 to 9, with or without an extension), and not ending in what UserFile
-// makes beside a file (".bak", ".bad-N", ".tmp-token"). The names a game uses are its own and the folder is the player's:
+// device name (CON, PRN, AUX, NUL, COM0 to 9, LPT0 to 9, with or without an extension, and with or without spaces after the base), and not ending in what UserFile
+// makes beside a file (".bak", ".bad-N", ".tmp-token", in any letter case: the file systems Windows uses do not tell them apart). The names a game uses are its own and the folder is the player's:
 // a '..', a drive letter, a backslash or an absolute path never reaches the join. `why` says which rule a refusal broke.
 bool IsSafeUserRelativePath(const std::string& relative, std::string* why = nullptr);
 

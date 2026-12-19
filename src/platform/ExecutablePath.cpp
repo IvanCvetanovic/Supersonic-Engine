@@ -188,9 +188,15 @@ std::string SanitiseForPathComponent(const std::string& name) {
     return out;
 }
 
+namespace {
+bool isDeviceName(std::string part);
+}
+
 std::filesystem::path UserDataDirectory(const std::string& application) {
     const std::string folder = SanitiseForPathComponent(application);
     if (folder.empty()) return {};
+    // A folder named for a Windows device cannot be made there (a game called "Con"), and a save must not depend on which machine it is on: no folder, as for a name with nothing usable.
+    if (isDeviceName(folder)) return {};
 
     // An override (--user-data, SUPERSONIC_USER_DATA) REPLACES the platform's root; the game's own folder name still follows it. One that is not an absolute path is
     // refused, and the platform's folder is never the fallback: a test that asked for a scratch folder must not write to the player's own.
@@ -284,16 +290,21 @@ std::filesystem::path userRootFromEnvironment() {
 }
 
 bool isDeviceName(std::string part) {
-    // The name before the first dot, in lower case: Windows reserves "con.txt" as it reserves "con".
+    // The name before the first dot, in lower case: Windows reserves "con.txt" as it reserves "con". And the spaces after the base are ignored there as the dot's tail is
+    // ("con .txt" and "nul  " are the devices), which Go's own list of reserved names strips for the same reason.
     const std::size_t dot = part.find('.');
     if (dot != std::string::npos) part.resize(dot);
+    while (!part.empty() && part.back() == ' ') part.pop_back();
     for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
     if (part == "con" || part == "prn" || part == "aux" || part == "nul") return true;
-    return part.size() == 4 && (part.compare(0, 3, "com") == 0 || part.compare(0, 3, "lpt") == 0) && part[3] >= '1' && part[3] <= '9';
+    // COM0 and LPT0 are reserved too (Microsoft's naming page lists 0 to 9 since the superscript digits joined it).
+    return part.size() == 4 && (part.compare(0, 3, "com") == 0 || part.compare(0, 3, "lpt") == 0) && part[3] >= '0' && part[3] <= '9';
 }
 
-// What UserFile makes beside a file: ".bak", ".bad-<digits>" and ".tmp-<letters or digits>", at the END of a part.
-bool endsLikeAFileLayerArtifact(const std::string& part) {
+// What UserFile makes beside a file: ".bak", ".bad-<digits>" and ".tmp-<letters or digits>", at the END of a part, whatever the case: the file systems Windows uses and macOS's
+// default do not tell ".BAK" from ".bak", so a name that differs from the layer's own only in case IS the layer's own there.
+bool endsLikeAFileLayerArtifact(std::string part) {
+    for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
     const auto endsWith = [&](const char* suffix) {
         const std::size_t n = std::char_traits<char>::length(suffix);
         return part.size() >= n && part.compare(part.size() - n, n, suffix) == 0;
@@ -306,7 +317,7 @@ bool endsLikeAFileLayerArtifact(const std::string& part) {
         bool token = at + 5 < part.size();
         for (std::size_t i = at + 5; token && i < part.size(); ++i) {
             const char c = part[i];
-            token = digitsOnly ? (c >= '0' && c <= '9') : ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+            token = digitsOnly ? (c >= '0' && c <= '9') : ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'));
         }
         if (token) return true;
     }
