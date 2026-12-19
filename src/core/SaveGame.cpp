@@ -32,7 +32,6 @@ namespace {
 
 constexpr std::size_t kMaxDepth = 64;                       // the parser's own cap on nesting
 constexpr std::uint64_t kListFallbackBytes = 1024 * 1024;   // a slot whose head said nothing is read whole only up to this
-constexpr std::uint64_t kMaxVisited = 1'048'576;            // directory entries List looks at in one folder before it stops (the first kMaxListEntries names of those it saw are listed)
 
 std::string utf8(const fs::path& path) {
     const auto text = path.u8string();
@@ -1010,13 +1009,13 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
 
 // ---- list ----------------------------------------------------------------------------------------------------------------------------
 
-ListResult List(const fs::path& folder) {
+ListResult List(const fs::path& folder, std::uint64_t maxVisited) {
     ListResult listed;
     try {
         std::error_code ec;
         if (!fs::exists(folder, ec)) return listed;
         // The first kMaxListEntries NAMES, in order, whatever order the file system hands them out in: every entry is looked at and a bounded heap keeps the smallest names seen (a
-        // folder of 66,000 slots listed whichever 4,096 came first, which differ between machines). Past kMaxVisited directory entries it stops looking, and the list is best effort.
+        // folder of 66,000 slots listed whichever 4,096 came first, which differ between machines). Past `maxVisited` (kMaxVisitedEntries) directory entries it stops looking, and the list is best effort.
         std::priority_queue<std::string> kept;
         std::uint64_t visited = 0;
         bool tooMany = false;
@@ -1030,7 +1029,7 @@ ListResult List(const fs::path& folder) {
                 listed.error = "the slots in " + about(folder) + " could not be listed to the end: " + ec.message();
                 break;
             }
-            if (++visited > kMaxVisited) {
+            if (++visited > maxVisited) {
                 tooMany = true;
                 break;
             }

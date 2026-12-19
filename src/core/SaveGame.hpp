@@ -83,6 +83,7 @@ inline constexpr std::size_t kMaxDisplayNameBytes = 128;
 inline constexpr std::size_t kMaxSceneBytes = 512;
 inline constexpr std::size_t kMaxEngineVersionBytes = 32;
 inline constexpr std::size_t kMaxListEntries = 4096;
+inline constexpr std::uint64_t kMaxVisitedEntries = 1'048'576;   // the directory entries List looks at in one folder before it stops (`List`'s second argument, which only a test lowers)
 inline constexpr std::uint64_t kHeadBytes = 16 * 1024;
 inline constexpr std::uint64_t kTailBytes = 64;
 
@@ -253,7 +254,7 @@ struct ListResult {
     std::string error;                // the folder could not be listed (a missing folder is an empty list, not an error)
 };
 
-ListResult List(const std::filesystem::path& folder);
+ListResult List(const std::filesystem::path& folder, std::uint64_t maxVisited = kMaxVisitedEntries);
 
 // ---- delete ------------------------------------------------------------------------------------------------------------------------
 

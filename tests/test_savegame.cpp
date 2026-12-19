@@ -3632,6 +3632,35 @@ static void testAListOfAFolderPastTheCandidateLimitIsTheFirstNamesInOrder() {
 #endif
 }
 
+// List looks at no more than `maxVisited` directory entries of a folder (kMaxVisitedEntries, a million, by default: a folder of millions of files must not hold a menu for minutes), says
+// truncated when it stopped, and lists the slots among the entries it did look at. A suite cannot make a million files; the second argument is what lets it make twelve.
+static void testAListStopsLookingAfterAsManyEntriesAsItMayVisit() {
+    CHECK_MSG(sg::kMaxVisitedEntries == 1'048'576, "a million and a few entries is what a list looks at by default");
+    const fs::path folder = scratch("visitcap") / "saves";
+    entt::registry registry;
+    buildWorld(registry, 1);
+    for (int i = 0; i < 12; ++i) {
+        char name[16];
+        std::snprintf(name, sizeof name, "s%02d", i);
+        CHECK(sg::Write(folder, name, registry, optionsFor(name)).ok);
+    }
+    CHECK_MSG(filesIn(folder).size() == 12, "twelve files in the folder: " + joined(filesIn(folder)));
+    const sg::ListResult all = sg::List(folder);
+    CHECK_MSG(!all.truncated && all.entries.size() == 12, "by default all twelve are listed: " + std::to_string(all.entries.size()));
+    const sg::ListResult exact = sg::List(folder, 12);
+    CHECK_MSG(!exact.truncated && exact.entries.size() == 12, "allowed to look at exactly twelve, it lists twelve and does not say it stopped");
+    const sg::ListResult one = sg::List(folder, 11);
+    CHECK_MSG(one.truncated && one.entries.size() == 11, "allowed eleven, it stops at the twelfth entry and says so: " + std::to_string(one.entries.size()) + " entries");
+    const sg::ListResult few = sg::List(folder, 5);
+    CHECK_MSG(few.truncated && few.entries.size() == 5, "allowed five, it lists the slots among five entries and says it stopped: " + std::to_string(few.entries.size()));
+    // Files that are not slots are entries too: they are looked at, and use up the allowance.
+    spit(folder / "notes.txt", "x");
+    spit(folder / "readme", "x");
+    const sg::ListResult mixed = sg::List(folder, 12);
+    CHECK_MSG(mixed.truncated && mixed.entries.size() <= 12, "two files that are no slots take two of the entries it may look at, so twelve entries no longer reach every slot");
+    drop(folder.parent_path());
+}
+
 // A slot an editor on Windows saved with a UTF-8 byte order mark: Read parses it (the strict parser reads past one) and List said "does not begin with '{'". And List is a glance: a
 // file cut at a closing brace inside the snapshot is listed (its head and its last bytes look like a slot) and Read, which sees all of it, says Damaged. The header says List is a hint.
 static void testAListAndAReadAgreeAboutABOMAndTheListIsAHint() {
@@ -4689,6 +4718,7 @@ static void runTests() {
     testListGlancesAtTheHeadAndTheTailAndNeverParsesASnapshot();
     testAListOfThousandsOfSlotsIsCapped();
     testAListOfAFolderPastTheCandidateLimitIsTheFirstNamesInOrder();
+    testAListStopsLookingAfterAsManyEntriesAsItMayVisit();
     testAListAndAReadAgreeAboutABOMAndTheListIsAHint();
     testDeleteRemovesTheOldestGenerationFirstAndTheSlotLast();
     testARestoreIsQueuedAtOnceAndAppliedAtTheFrameBoundaryAsAReplace();
@@ -4705,17 +4735,17 @@ static void runTests() {
 }
 
 // THE FLOOR is the count reachable in every configuration, and says which configuration measured it. Measured on Linux (GCC 13.3, Release, run as root and as nobody, the same
-// number both ways) after the mutation pass of the S20 review pass: 2070 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the
-// camera demo's window case says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2075 with the plugin beside it, which
-// the build puts there; 2088 with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 132 of the 2070 are checks that exist only where a process can fork
+// number both ways) after the mutation pass of the S20 review pass: 2089 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the
+// camera demo's window case says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2094 with the plugin beside it, which
+// the build puts there; 2107 with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 132 of the 2089 are checks that exist only where a process can fork
 // or be dropped to another user, a link can be made or a folder of 66,000 files is cheap (the killed writers, the read-only folder, the symlinks, the big List: `[S20] checks that
-// exist only where ...` is printed at the end), so the WINDOWS floor is 1938, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and
-// puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the mutation pass of the review it was 2023 (1895 on Windows, 128 POSIX-only); before the review pass
+// exist only where ...` is printed at the end), so the WINDOWS floor is 1957, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and
+// puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the case of List's allowance it was 2070 (1938 on Windows), before the mutation pass of the review 2023 (1895 on Windows, 128 POSIX-only), before the review pass
 // 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136 with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under
 // its floor, which this exists to catch; raised with the cases.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1938;
+constexpr int kMinChecks = 1957;
 #else
-constexpr int kMinChecks = 2070;
+constexpr int kMinChecks = 2089;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)

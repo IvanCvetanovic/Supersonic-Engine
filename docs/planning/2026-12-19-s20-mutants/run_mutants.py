@@ -451,8 +451,8 @@ MUTANTS += [
     ("rv-42", [(SG, "if (kept.size() < kMaxListEntries) {", "if (kept.size() <= kMaxListEntries) {")], "List keeps one name more than the cap"),
     ("rv-43", [(SG, "                tooMany = true;\n                if (name < kept.top()) {", "                if (name < kept.top()) {")], "a folder past the cap is not reported as truncated"),
     ("rv-44", [(SG, "        std::sort(names.begin(), names.end());\n        if (tooMany)", "        if (tooMany)")], "List answers in the heap's order, not in name order"),
-    ("rv-45", [(SG, "            if (++visited > kMaxVisited) {", "            if (++visited > kMaxVisited && false) {")],
-     "List never stops looking in a folder of millions of entries: NOT REACHABLE by a suite (a million files), held by the constant and the handoff"),
+    ("rv-45", [(SG, "            if (++visited > maxVisited) {", "            if (++visited > maxVisited && false) {")],
+     "List never stops looking in a folder of millions of entries (was NOT REACHABLE by a suite until `List` took the allowance as a second argument, which a case lowers to five)"),
     # finding 18 (JSON numbering 19): the scene path a slot may make the open one, one statement at a time
     ("rv-46", [(SG, "    if (scene.empty() || scene.size() > kMaxSceneBytes) return false;", "    if (scene.empty()) return false;")], "a scene path of any length is plausible"),
     ("rv-47", [(SG, "    if (scene.empty() || scene.size() > kMaxSceneBytes) return false;", "    if (scene.size() > kMaxSceneBytes) return false;")], "an empty scene path is plausible"),
