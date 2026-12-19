@@ -16,6 +16,7 @@
 #include "TestHarness.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRefs.hpp"
+#include "core/AssetReload.hpp"
 #include "core/AssetRepointer.hpp"
 #include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
@@ -803,6 +804,149 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
     }
 }
 
+// ---- The reload callback, as a seam --------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// Eight owners in the engine, and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
+// its own set, as a registry answers for what it holds, so what a call's answer does to the outcome is held too.
+class RecordingTargets : public AssetReload::Targets {
+public:
+    std::vector<std::string> calls;
+    std::map<std::string, std::set<std::string>> held;   // owner name -> the keys it holds
+
+    void NotifyEditor(const std::string& path) override { calls.push_back("editor:" + path); }
+    bool InvalidateTexture(const std::string& path) override { return ask("texture", path); }
+    bool InvalidateMesh(const std::string& key) override { return ask("mesh", key); }
+    bool InvalidateUIImage(const std::string& path) override { return ask("uiimage", path); }
+    bool InvalidateEnvironment(const std::string& path) override { return ask("environment", path); }
+    bool ReloadMaterial(const std::string& path) override { return ask("material", path); }
+    bool ReloadAnimation(const std::string& path) override { return ask("animation", path); }
+    bool ReloadAudio(const std::string& path) override { return ask("audio", path); }
+    bool InvalidateHull(const std::string& path) override { return ask("hull", path); }
+    void ClearPrefabCache() override { calls.push_back("prefabs"); }
+
+    bool called(const std::string& call) const { return std::find(calls.begin(), calls.end(), call) != calls.end(); }
+
+private:
+    bool ask(const char* owner, const std::string& key) {
+        calls.push_back(std::string(owner) + ":" + key);
+        const auto it = held.find(owner);
+        return it != held.end() && it->second.count(key) > 0;
+    }
+};
+
+} // namespace
+
+static void testAFileKindReachesTheRegistryThatOwnsIt() {
+    // Every owner is asked, in one fixed order, with the key it keys the file by (the mesh registry's is "file:" and the path), and the prefab cache is
+    // cleared once and unasked: it is the one owner that cannot say whether it held anything.
+    {
+        RecordingTargets targets;
+        const AssetReload::Outcome outcome = AssetReload::Dispatch("assets/models/crate.gltf", targets);
+        const std::vector<std::string> expected = {
+            "editor:assets/models/crate.gltf",       "texture:assets/models/crate.gltf", "mesh:file:assets/models/crate.gltf",
+            "uiimage:assets/models/crate.gltf",      "environment:assets/models/crate.gltf", "material:assets/models/crate.gltf",
+            "animation:assets/models/crate.gltf",    "audio:assets/models/crate.gltf",   "hull:assets/models/crate.gltf",
+            "prefabs"};
+        CHECK_MSG(targets.calls == expected, "every owner is told, in the order the engine always told them, and the prefab cache last");
+        CHECK_MSG(!outcome.reloaded, "nobody held it: nothing reloaded, so no 'changed on disk' line");
+    }
+
+    // One kind per owner: the owner that holds the file is the only one that makes the outcome true, whichever it is.
+    struct Kind { const char* owner; const char* path; const char* key; };
+    const Kind kinds[] = {
+        {"texture", "assets/textures/a.png", "assets/textures/a.png"},
+        {"mesh", "assets/models/a.gltf", "file:assets/models/a.gltf"},
+        {"uiimage", "assets/ui/a.png", "assets/ui/a.png"},
+        {"environment", "assets/sky/a.hdr", "assets/sky/a.hdr"},
+        {"material", "assets/materials/a.material", "assets/materials/a.material"},
+        {"animation", "assets/models/a.glb", "assets/models/a.glb"},
+        {"audio", "assets/audio/a.wav", "assets/audio/a.wav"},
+        {"hull", "assets/models/b.obj", "assets/models/b.obj"},
+    };
+    for (const Kind& kind : kinds) {
+        RecordingTargets targets;
+        targets.held[kind.owner].insert(kind.key);
+        const AssetReload::Outcome outcome = AssetReload::Dispatch(kind.path, targets);
+        CHECK_MSG(outcome.reloaded, std::string("a path only the ") + kind.owner + " holds still reloads");
+        CHECK_MSG(targets.calls.size() == size_t{10}, std::string("and the owners after the ") + kind.owner + " are still told: an || would have stopped");
+        CHECK_MSG(targets.called(std::string(kind.owner) + ":" + kind.key), std::string("the ") + kind.owner + " is asked with its own key");
+    }
+
+    // Two owners holding one file (a .gltf is both a mesh and a rig, and its hull): all of them are asked, and the answer is the OR of them.
+    {
+        RecordingTargets targets;
+        targets.held["mesh"].insert("file:assets/models/a.gltf");
+        targets.held["animation"].insert("assets/models/a.gltf");
+        targets.held["hull"].insert("assets/models/a.gltf");
+        const AssetReload::Outcome outcome = AssetReload::Dispatch("assets/models/a.gltf", targets);
+        CHECK(outcome.reloaded);
+        CHECK_MSG(targets.calls.size() == size_t{10} && targets.called("hull:assets/models/a.gltf") && targets.called("prefabs"),
+                  "a .gltf held by three owners is still sent to all of them and to the prefab cache");
+    }
+
+    // The defaults of Targets say "nothing here": a fake that overrides one owner changes nothing for the others, and the real list can grow.
+    {
+        struct OnlyTheHull : AssetReload::Targets {
+            bool InvalidateHull(const std::string&) override { return true; }
+        } hullOnly;
+        CHECK_MSG(AssetReload::Dispatch("assets/models/a.obj", hullOnly).reloaded, "a target that overrides one owner is enough");
+        AssetReload::Targets nobody;
+        CHECK_MSG(!AssetReload::Dispatch("assets/models/a.obj", nobody).reloaded, "and a target that overrides none reloads nothing");
+    }
+}
+
+static void testAMetaFileReloadsOnlyItsTexture() {
+    CHECK_MSG(AssetReload::IsMetaPath("assets/textures/a.png.meta"), "a sidecar is one");
+    CHECK_MSG(!AssetReload::IsMetaPath("assets/textures/a.png"), "a picture is not");
+    CHECK_MSG(!AssetReload::IsMetaPath(".meta") && !AssetReload::IsMetaPath("meta") && !AssetReload::IsMetaPath("assets/a.metadata") && !AssetReload::IsMetaPath("assets/a.meta.png"),
+              "nor is a name that only looks like one, or a bare .meta with nothing in front of it");
+    CHECK_MSG(!AssetReload::IsMetaPath(""), "an empty path is not");
+
+    // The picture's bytes did not change, so the only owners that can be stale are the two that read the sidecar when they load one (the texture registry
+    // and the HUD's image store), and they are asked about THE PICTURE, which is what they key by. The editor is not told (its panels hold files, not
+    // sidecars) and the prefab cache is not cleared (a sidecar is in no prefab).
+    RecordingTargets targets;
+    targets.held["texture"].insert("assets/textures/a.png");
+    const AssetReload::Outcome outcome = AssetReload::Dispatch("assets/textures/a.png.meta", targets);
+    const std::vector<std::string> expected = {"texture:assets/textures/a.png", "uiimage:assets/textures/a.png"};
+    CHECK_MSG(targets.calls == expected, "a sidecar reaches the texture and the UI image of the picture beside it, and nobody else");
+    CHECK_MSG(outcome.reloaded, "and the outcome is the texture's answer");
+
+    RecordingTargets onlyTheHud;
+    onlyTheHud.held["uiimage"].insert("ui/a.png");
+    CHECK_MSG(AssetReload::Dispatch("ui/a.png.meta", onlyTheHud).reloaded, "a HUD image's sidecar reloads through the store alone: the texture's answer is not the only one");
+
+    RecordingTargets nobody;
+    CHECK_MSG(!AssetReload::Dispatch("assets/textures/never_loaded.png.meta", nobody).reloaded, "a sidecar of a picture nobody loaded reloads nothing");
+
+    // The path that is only SHAPED like a sidecar goes through the whole list.
+    RecordingTargets lookalike;
+    AssetReload::Dispatch("assets/a.meta.png", lookalike);
+    CHECK_MSG(lookalike.calls.size() == size_t{10}, "a.meta.png is a picture");
+}
+
+static void testTheOpenSceneRule() {
+    using Change = OpenSceneChange;
+    const std::string scene = "assets/scenes/Level1.scene";
+
+    CHECK_MSG(DecideOpenSceneChange(scene, scene, false, false) == Change::Reload, "the open scene, clean, in the editor: read it again");
+    CHECK_MSG(DecideOpenSceneChange(scene, scene, true, false) == Change::KeptBecauseEdited, "with unsaved edits: keep them, and say the file changed");
+    CHECK_MSG(DecideOpenSceneChange(scene, scene, false, true) == Change::KeptBecausePlaying, "while it is playing: never under the player");
+    CHECK_MSG(DecideOpenSceneChange(scene, scene, true, true) == Change::KeptBecausePlaying, "playing beats edited: the edits are the play snapshot's business, not a prompt");
+    CHECK_MSG(DecideOpenSceneChange("assets/scenes/Other.scene", scene, false, false) == Change::Ignore, "another scene's file is not the open one");
+    CHECK_MSG(DecideOpenSceneChange("assets/scenes/Other.scene", scene, true, true) == Change::Ignore, "and is ignored whatever the editor is doing");
+    CHECK_MSG(DecideOpenSceneChange(scene, "", false, false) == Change::Ignore, "an untitled scene is nobody's file");
+    CHECK_MSG(DecideOpenSceneChange("", "", false, false) == Change::Ignore, "an empty path is not a change");
+    CHECK_MSG(DecideOpenSceneChange("", scene, false, false) == Change::Ignore, "nor is it the open scene");
+
+    // One file under two spellings: the watcher is given the path as a component wrote it, the editor holds the path as the file dialog gave it.
+    CHECK_MSG(DecideOpenSceneChange("./assets/scenes/Level1.scene", scene, false, false) == Change::Reload, "a leading ./ is the same file");
+    CHECK_MSG(DecideOpenSceneChange("assets\\scenes\\Level1.scene", scene, false, false) == Change::Reload, "a backslash is the same file");
+    CHECK_MSG(DecideOpenSceneChange(scene, ".\\assets\\scenes\\Level1.scene", true, false) == Change::KeptBecauseEdited, "on either side, and the rule after it is the same");
+}
+
 // ---- What this suite has always held: on real files, with the clock faked ------------------------------------------------------------------------------
 
 static void testAnUnchangedFileNeverFires() {
@@ -1018,6 +1162,9 @@ static void runTests() {
     testRepointReachesTheProbeTheGlossAndTheSkin();
     testTheOverlayIsWatchedOnlyWhenAsked();
     testTheMetaIsWatchedInTheEditorOnly();
+    testAFileKindReachesTheRegistryThatOwnsIt();
+    testAMetaFileReloadsOnlyItsTexture();
+    testTheOpenSceneRule();
     testAnUnchangedFileNeverFires();
     testAChangedFileFiresOnceWithItsPath();
     testADeletedFileDoesNotFire();

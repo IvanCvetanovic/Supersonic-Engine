@@ -3,6 +3,7 @@
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
 #include "core/AssetRefs.hpp"
+#include "core/AssetReload.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -557,53 +558,71 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Art hot reload. The plugin has been watched since hot reload shipped;
     // textures and meshes could not be, because nothing could un-cache them.
     // One function for both ways a file changes: the watcher saw it change on disk, or the editor's Texture Import panel rewrote the .meta
-    // beside a texture (S15; the .meta is not watched, and the texture's own bytes did not change). Either way the caches forget the path
-    // and the next draw reads the file, and its .meta, again.
-    auto reloadAsset = [this](const std::string& path) {
-        // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
-        if (m_editorLayer) m_editorLayer->NotifyAssetChanged(path);
-        bool reloaded = false;
-        if (m_renderer) {
-            reloaded |= m_renderer->GetTextureRegistry().Invalidate(path);
-            reloaded |= m_renderer->GetMeshRegistry().Invalidate("file:" + path);
-            // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
-            reloaded |= m_renderer->GetUIImageStore().Invalidate(path);
-        }
+    // beside a texture (S15; the .meta is not watched in a game, and the texture's own bytes did not change). Either way the caches forget the
+    // path and the next draw reads the file, and its .meta, again.
+    //
+    // WHICH owners hear about a path, and in what order, is core/AssetReload.cpp's (S31), tested with fakes; what each owner does with it is
+    // here, over the real ones. A local class of the constructor: it sees the same private members the constructor does.
+    class ReloadTargets final : public AssetReload::Targets {
+    public:
+        explicit ReloadTargets(SupersonicApp& app) : m_app(app) {}
 
+        // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
+        void NotifyEditor(const std::string& path) override {
+            if (m_app.m_editorLayer) m_app.m_editorLayer->NotifyAssetChanged(path);
+        }
+        bool InvalidateTexture(const std::string& path) override {
+            return m_app.m_renderer && m_app.m_renderer->GetTextureRegistry().Invalidate(path);
+        }
+        bool InvalidateMesh(const std::string& key) override {
+            return m_app.m_renderer && m_app.m_renderer->GetMeshRegistry().Invalidate(key);
+        }
+        // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
+        bool InvalidateUIImage(const std::string& path) override {
+            return m_app.m_renderer && m_app.m_renderer->GetUIImageStore().Invalidate(path);
+        }
         // Materials re-read in place, keeping their id. MaterialSystem::Sync
         // copies the asset onto every component that names it EVERY frame, so
         // re-reading the asset is the whole reload - there is nothing else to
         // notify, and an entity picks the change up on the next frame whether
         // or not it was visible when the file changed.
-        if (m_materialLibrary) reloaded |= m_materialLibrary->Reload(path);
-
+        bool ReloadMaterial(const std::string& path) override {
+            return m_app.m_materialLibrary && m_app.m_materialLibrary->Reload(path);
+        }
         // Rigs and clips live in the same .gltf/.glb as the mesh, which is
         // already watched - so this path was already arriving here every time
         // an animator re-exported, and being used to invalidate the GPU mesh
         // and nothing else. The skeleton and the clips parsed the first time
         // the file was seen were kept for the life of the session.
-        if (m_animationLibrary) reloaded |= m_animationLibrary->Reload(path);
-
+        bool ReloadAnimation(const std::string& path) override {
+            return m_app.m_animationLibrary && m_app.m_animationLibrary->Reload(path);
+        }
         // Audio is the one that cannot simply drop a cache entry: a voice reads
         // the clip's samples from an audio thread, so the clip has to stop
         // being played before it stops existing.
-        if (m_audioEngine) {
-            reloaded |= AudioSystem::ReloadClip(m_registry, *m_audioEngine, path) > 0;
+        bool ReloadAudio(const std::string& path) override {
+            return m_app.m_audioEngine && AudioSystem::ReloadClip(m_app.m_registry, *m_app.m_audioEngine, path) > 0;
         }
-
         // And the COLLISION shape built from that model. Re-uploading the mesh
         // moves what you see and leaves what you hit where it was, which is the
         // worst way for this to be half-done: the object looks edited and
         // behaves as though it is not, and nothing says which of the two is
         // lying.
-        reloaded |= ConvexHullCache::For(m_registry).Invalidate(path) > 0;
-
+        bool InvalidateHull(const std::string& path) override {
+            return ConvexHullCache::For(m_app.m_registry).Invalidate(path) > 0;
+        }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
         // enough to do unconditionally: the cache is small and a path that is
         // not a prefab simply is not in it.
-        PrefabSerializer::ClearCache();
-        if (reloaded) {
+        void ClearPrefabCache() override { PrefabSerializer::ClearCache(); }
+
+    private:
+        SupersonicApp& m_app;
+    };
+    auto reloadAsset = [this](const std::string& path) {
+        ReloadTargets targets(*this);
+        if (AssetReload::Dispatch(path, targets).reloaded) {
             // RenderSystem re-resolves every renderable each frame, so dropping
             // the cache entry is the whole reload - the next SyncResources
             // re-reads the file and hands back a fresh id.
