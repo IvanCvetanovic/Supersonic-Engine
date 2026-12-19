@@ -615,8 +615,9 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     if (mint && !switching) {
         // BEFORE the clear, as well as relying on the eraser that fires for every entity the
         // clear destroys: the counter has to be the file's and not the previous scene's, and
-        // that does not depend on a hook. (A Switch leaves the counter where it is: it only goes up, so no id a survivor holds or a
-        // destroyed entity held is ever issued again.)
+        // that does not depend on a hook. (A Switch leaves the counter where it is: it only goes up, so an entity the file does not number is minted past every id
+        // handed out so far. That does not reserve the id of an entity the Switch destroys: a file that carries it gives it to one of its own entities, and only an id
+        // a survivor holds or still names is withheld, below.)
         EntityIds::ResetForLoad(registry);
     }
 

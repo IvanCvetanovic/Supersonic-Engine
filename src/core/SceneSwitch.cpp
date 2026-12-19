@@ -142,7 +142,7 @@ void MakeRoom(entt::registry& registry, const Plan& plan) {
         // WHAT A TRANSFORM CANNOT HOLD (review pass). A rotated child under a parent of uneven scale has a world matrix that is sheared, and a TransformComponent is a position, a
         // rotation and a scale and nothing else, so the re-root keeps the nearest one: the same rule as TransformSystem::OnParentDestroyed for any parent that is destroyed. The
         // translation is exact either way; the 3x3 is what can differ. It is said once, by name, as a warning, because the entity now looks different and the log is where a game
-        // will look. Only the log: the world is the same whether or not it is written. A matrix that is not finite (a NaN placed in) differs by NaN and is reported too.
+        // will look. Only the log: the world is the same whether or not it is written. A term that is not a number is passed over by std::max, so a world that is already NaN is not reported here (that is another bug, and not this one's to say).
         if (const auto* local = registry.try_get<TransformComponent>(entity)) {
             const glm::mat4 kept = local->getModelMatrix();
             float difference = 0.0f;
