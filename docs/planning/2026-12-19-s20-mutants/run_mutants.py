@@ -481,6 +481,12 @@ MUTANTS += [
      "Delete removes the slot first and the older generations after it: an interrupted delete leaves orphans (r2-23's, on the new loop)"),
     ("rv-67", [(SG, "for (int g = kGenerationNames - 1; g >= 0; --g) {\n            const fs::path path = GenerationPath(primary, g);", "for (int g = kMaxGenerations - 1; g >= 0; --g) {\n            const fs::path path = GenerationPath(primary, g);")],
      "Delete leaves the spare generation a killed save may have left, so a deleted slot's name still lists a `.bak<N>` orphan"),
+    # a statement-at-a-time sweep of looksWhole (the gate on what a rotation keeps), the last of the pure functions the review pass changed
+    ("rv-68", [(SG, "    if (text.empty() || lastNonSpace(text) != '}') return false;", "    if (text.empty()) return false;")], "a file that does not end where a slot ends looks whole and is rotated in"),
+    ("rv-69", [(SG, '    if (head.find("\\"Version\\"") == std::string::npos || head.find("\\"Slot\\"") == std::string::npos) return false;', '    if (head.find("\\"Version\\"") == std::string::npos) return false;')], "a file with no Slot at its head looks whole"),
+    ("rv-70", [(SG, '    if (head.find("\\"Version\\"") == std::string::npos || head.find("\\"Slot\\"") == std::string::npos) return false;', '    if (head.find("\\"Slot\\"") == std::string::npos) return false;')], "a file with no Version at its head looks whole"),
+    ("rv-71", [(SG, "    return scan.ok && scan.values <= kMaxValues;", "    return scan.values <= kMaxValues;")], "a file whose structure is not whole looks whole"),
+    ("rv-72", [(SG, "    const std::string head = text.substr(0, static_cast<std::size_t>(std::min<std::uint64_t>(text.size(), kHeadBytes)));\n    if (head.find", "    const std::string head = text;\n    if (head.find")], "Version and Slot are looked for in the whole file and not in its head"),
 ]
 # Round 2's mutants whose anchors the review pass's rewrite of the rotation and of the recovery removed from SaveGame.cpp: they were killed against the code they were made for
 # (results-r2.tsv, unchanged), `--check` reports them as superseded and not as stale, and the new code's version of each is the mutant named here.

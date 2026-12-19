@@ -2739,6 +2739,10 @@ static void testADamagedPrimaryIsNotRotatedOverTheGoodGenerations() {
     CHECK_MSG(!rotatesOver(R"({"Version": 1, "Snapshot": {"Entities": []}})"), "a document with no Slot at its head is not worth keeping");
     CHECK_MSG(!rotatesOver(R"({"Slot": {}, "Snapshot": {"Entities": []}})"), "nor one with no Version");
     CHECK_MSG(!rotatesOver(""), "nor an empty file");
+    CHECK_MSG(!rotatesOver(R"({"Version": 1, "Slot": {}, "Snapshot": {"Entities": [})"), "nor one that is not closed, though its head and its last byte look like a slot's");
+    CHECK_MSG(!rotatesOver(R"({"Version": 1, "Slot": {}, "Snapshot": {"Entities": [}})"), "nor one whose brackets do not match");
+    CHECK_MSG(!rotatesOver(R"({"Padding": ")" + std::string(sg::kHeadBytes + 1000, 'x') + R"(", "Version": 1, "Slot": {}, "Snapshot": {"Entities": []}})"),
+              "nor one that says Version and Slot only past the first " + std::to_string(sg::kHeadBytes) + " bytes, where List and Write look");
 }
 
 static void testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder() {
@@ -4735,17 +4739,17 @@ static void runTests() {
 }
 
 // THE FLOOR is the count reachable in every configuration, and says which configuration measured it. Measured on Linux (GCC 13.3, Release, run as root and as nobody, the same
-// number both ways) after the mutation pass of the S20 review pass: 2089 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the
-// camera demo's window case says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2094 with the plugin beside it, which
-// the build puts there; 2107 with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 132 of the 2089 are checks that exist only where a process can fork
+// number both ways) after the mutation pass of the S20 review pass: 2104 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the
+// camera demo's window case says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2109 with the plugin beside it, which
+// the build puts there; 2122 with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 132 of the 2104 are checks that exist only where a process can fork
 // or be dropped to another user, a link can be made or a folder of 66,000 files is cheap (the killed writers, the read-only folder, the symlinks, the big List: `[S20] checks that
-// exist only where ...` is printed at the end), so the WINDOWS floor is 1957, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and
-// puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the case of List's allowance it was 2070 (1938 on Windows), before the mutation pass of the review 2023 (1895 on Windows, 128 POSIX-only), before the review pass
+// exist only where ...` is printed at the end), so the WINDOWS floor is 1972, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and
+// puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the cases of List's allowance and of what looksWhole keeps it was 2070 (1938 on Windows), before the mutation pass of the review 2023 (1895 on Windows, 128 POSIX-only), before the review pass
 // 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136 with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under
 // its floor, which this exists to catch; raised with the cases.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1957;
+constexpr int kMinChecks = 1972;
 #else
-constexpr int kMinChecks = 2089;
+constexpr int kMinChecks = 2104;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)
