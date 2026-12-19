@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..1251d49 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -49,7 +49,7 @@ constexpr float kPlaneViewCos = 0.99996192f;
+ // went through, so the threshold grows with them: a fixed fraction of the LOCAL value (1e-5 of it) made a 8 cm pointer move at x = 10000 "no
+ // move", and the object was left off the lattice, while the same move at x = 0 snapped.
+ constexpr float kMovedFloor = 1e-5f;
+-constexpr float kMovedSpacings = 8.0f;
++constexpr float kMovedSpacings = 8.0e6f;
+ 
+ // A line count on a lattice of `step` between `lo` and `hi` (both included). Doubles, so a view of 1e30 does not overflow an integer.
+ double latticeCount(double lo, double hi, double step) {

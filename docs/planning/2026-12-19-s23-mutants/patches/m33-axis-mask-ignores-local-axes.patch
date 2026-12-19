@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..a5bd2a4 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -171,7 +171,7 @@ glm::bvec3 GizmoAxisMask(const CameraComponent& camera, bool localAxes, const gl
+     for (int axis = 0; axis < 3; ++axis) {
+         glm::vec3 direction(0.0f);
+         direction[axis] = 1.0f;
+-        if (localAxes) {
++        if (false && localAxes) {
+             // The entity's own axis: the column, as a direction. A column that has none (zero, or not a number) is not along anything.
+             const glm::vec3 column(gizmo[axis]);
+             const float length = glm::length(column);

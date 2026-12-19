@@ -150,6 +150,12 @@ public:
     ViewportTool GetViewportTool() const { return m_tool; }
     void SetViewportTool(ViewportTool tool) { m_tool = tool; }
 
+    // The XY grid of the 2D view (card S23): the View menu's switch (on by default; a view option, in no scene) and how many lines the last frame emitted
+    // (0 in Play, in a packaged game, with the switch off and in any view that is not a plane view), which a host reads to show the draw happened.
+    bool ViewGridVisible() const { return m_viewGrid; }
+    void SetViewGridVisible(bool visible) { m_viewGrid = visible; }
+    int GridLinesLastFrame() const { return m_gridLinesLastFrame; }
+
     // Whether the viewport panel currently owns the pointer / the keyboard.
     // The camera used to be gated on ImGui's WantCaptureMouse, which is true
     // for the whole viewport window - so right-drag look never fired at all.
@@ -220,6 +226,13 @@ private:
 
     // F frames the selection; Ctrl+D copies it beside itself.
     void focusSelected(entt::registry& registry, entt::entity selected);
+    // Home (card S23): the view that holds everything that is drawn and switched on, or a status line saying there is nothing to frame.
+    void frameAll(entt::registry& registry);
+    // The viewport as a drop target for the content browser's prefabs, meshes and textures (card S23): the last item must be the viewport image. A
+    // drop lands on the ground under the cursor (Placement::DropPointUnderRay), selects what it made and is ONE undo step.
+    void acceptViewportDrop(entt::registry& registry, const ImVec2& viewportPos, const ImVec2& viewportSize);
+    // Edit > Drop to Ground (End): the selected entity straight down onto the first collider below it, else y = 0. One undo step.
+    void dropSelectedToGround(entt::registry& registry);
     // Copies the entity and everything under it (EntityListCodec::CloneSubtree) and returns the copy of the root, or entt::null.
     // `outCount` receives how many entities were copied.
     entt::entity duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount = nullptr);
@@ -249,6 +262,8 @@ private:
     TextureImportPanel m_textureImportPanel;
 
     bool m_gameMode{false};
+    bool m_viewGrid{true};
+    int m_gridLinesLastFrame{0};
     float m_renderScale{1.0f};
     bool m_showDemoWindow{false};
 
@@ -289,7 +304,7 @@ private:
     // whenever the brush OWNS the click - whether or not a cell was hit - so
     // the caller skips picking: a stroke that missed the map by a pixel must
     // not deselect the map it was painting.
-    bool paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered,
+    bool paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered, bool cameraOwnsClick,
                     const ImVec2& viewportPos, const ImVec2& viewportSize);
 
     // The whole of the UI in game mode: the rendered scene, edge to edge.

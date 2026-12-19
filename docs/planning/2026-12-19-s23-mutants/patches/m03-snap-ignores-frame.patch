@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..d022385 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -74,7 +74,7 @@ float SnapValue(float value, float step) {
+ glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const glm::vec3& step, const glm::mat4& frame) {
+     if (!isFinite3(before) || !isFinite3(after)) return after;
+ 
+-    const bool identity = frame == glm::mat4(1.0f);
++    const bool identity = true;
+     if (!identity && !isInvertible(frame)) return after;
+     const glm::mat4 toLocal = identity ? glm::mat4(1.0f) : glm::inverse(frame);
+ 

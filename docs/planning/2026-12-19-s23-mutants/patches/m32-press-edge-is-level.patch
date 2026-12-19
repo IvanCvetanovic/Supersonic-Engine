@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..fb52a67 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -313,7 +313,7 @@ bool EditorCamera::OrbitStarts(bool altHeld, bool leftPressedThisFrame, bool vie
+ }
+ 
+ bool EditorCamera::PressEdge(bool& wasHeld, bool held) {
+-    const bool pressed = held && !wasHeld;
++    const bool pressed = held;
+     wasHeld = held;
+     return pressed;
+ }

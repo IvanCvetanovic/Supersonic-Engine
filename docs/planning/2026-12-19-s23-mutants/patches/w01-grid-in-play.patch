@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorLayer.cpp b/src/editor/EditorLayer.cpp
+index 24a78ef..6a65ce4 100644
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1284,7 +1284,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
+         // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (BuildUI hands a game to its own view and returns before this half) and
+         // the --screenshot of a game never see it. Its step is the snap step's X and Y, so the lines are the lattice a snapped move lands on.
+         m_gridLinesLastFrame = 0;
+-        if (Placement::GridVisible(editingForCamera, m_gameMode, m_viewGrid, m_editorCamera.Get())) {
++        if (Placement::GridVisible(true, m_gameMode, m_viewGrid, m_editorCamera.Get())) {
+             if (auto** shapeSlot = registry.ctx().find<WorldShapes*>(); shapeSlot != nullptr && *shapeSlot != nullptr) {
+                 const glm::vec3& step = m_inspectorPanel.GetGizmoSettings().snap.step;
+                 m_gridLinesLastFrame = Placement::EmitXYGrid(**shapeSlot, m_editorCamera.Get(), glm::vec2(step.x, step.y));

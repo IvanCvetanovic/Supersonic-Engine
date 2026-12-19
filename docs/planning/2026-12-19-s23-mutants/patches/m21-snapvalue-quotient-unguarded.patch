@@ -1,0 +1,12 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..646adda 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -65,7 +65,6 @@ float SnapValue(float value, float step) {
+     if (!std::isfinite(value) || !usableStep(step)) return value;
+     // A step so small that value / step is not a float, or a product that is not one, is a lattice a float cannot hold: the value stays.
+     const float quotient = value / step;
+-    if (!std::isfinite(quotient)) return value;
+     // std::round is halves away from zero; the product is the lattice point.
+     const float snapped = std::round(quotient) * step;
+     return std::isfinite(snapped) ? snapped : value;

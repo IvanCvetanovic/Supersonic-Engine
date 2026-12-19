@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..b59dfaf 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -248,7 +248,7 @@ bool DropToGround(entt::registry& registry, entt::entity entity) {
+             const auto* hierarchy = registry.try_get<HierarchyComponent>(up);
+             up = hierarchy != nullptr ? hierarchy->parent : entt::null;
+         }
+-        if (off) continue;
++        if (off && false) continue;
+         glm::vec3 memberLo(0.0f);
+         glm::vec3 memberHi(0.0f);
+         if (!WorldBounds(registry, member, memberLo, memberHi)) continue;

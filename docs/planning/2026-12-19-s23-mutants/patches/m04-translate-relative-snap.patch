@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..8b100a3 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -108,7 +108,7 @@ bool SnapActive(const SnapSettings& settings, bool ctrlHeld) {
+ float RelativeSnap(const SnapSettings& settings, bool active, GizmoKind kind) {
+     if (!active) return 0.0f;
+     switch (kind) {
+-        case GizmoKind::Translate: return 0.0f;
++        case GizmoKind::Translate: return settings.step.x;
+         case GizmoKind::Rotate: return usableStep(settings.rotateDegrees) ? settings.rotateDegrees : 0.0f;
+         case GizmoKind::Scale: return usableStep(settings.scaleStep) ? settings.scaleStep : 0.0f;
+     }

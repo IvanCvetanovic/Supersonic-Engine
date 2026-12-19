@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..c3e0d1c 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -318,7 +318,7 @@ DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const D
+     // cannot be seen and cannot be found again. (The editor camera's far plane grows with a framed scene, so the limit is this camera's.)
+     const float farLimit = (std::isfinite(camera.farPlane) && camera.farPlane > 0.0f) ? camera.farPlane : 1000.0f;
+     float t = 0.0f;
+-    if (RayPlane(ray.origin, direction, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t) && t <= farLimit) {
++    if (RayPlane(ray.origin, direction, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t) && t <= farLimit + 1.0e30f) {
+         result.point = ray.origin + direction * t;
+         result.point.y = 0.0f;
+         result.source = DropSource::Plane;

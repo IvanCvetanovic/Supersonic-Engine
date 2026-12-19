@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..08adce7 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -241,7 +241,7 @@ bool DropToGround(entt::registry& registry, entt::entity entity) {
+     glm::vec3 hi(std::numeric_limits<float>::lowest());
+     bool any = false;
+     for (const entt::entity member : registry.view<TransformComponent>()) {
+-        if (!TransformSystem::IsDescendantOf(registry, member, entity)) continue;
++        if (member != entity) continue;
+         bool off = false;
+         for (entt::entity up = member; up != entity && up != entt::null; ) {
+             if (registry.all_of<InactiveComponent>(up)) { off = true; break; }

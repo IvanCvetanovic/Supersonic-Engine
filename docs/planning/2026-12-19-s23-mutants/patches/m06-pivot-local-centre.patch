@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..1b9d5a8 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -141,7 +141,7 @@ glm::vec3 PivotPoint(PivotMode mode, const glm::mat4& entityWorld, bool hasBound
+     // A world matrix with no inverse cannot carry a gizmo about its own pivot (ApplyGizmoDelta divides by it).
+     if (!isInvertible(entityWorld)) return origin;
+ 
+-    const glm::vec3 centre = glm::vec3(entityWorld * glm::vec4((localBoundsMin + localBoundsMax) * 0.5f, 1.0f));
++    const glm::vec3 centre = (localBoundsMin + localBoundsMax) * 0.5f;
+     return isFinite3(centre) ? centre : origin;
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..5f9cd31 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -425,7 +425,7 @@ EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, flo
+     }
+ 
+     const float newYaw = yaw + deltaYaw;
+-    const float newPitch = std::clamp(pitch + deltaPitch, -kPolePitch, kPolePitch);
++    const float newPitch = std::clamp(pitch + deltaPitch, -90.0f, 90.0f);
+     if (newYaw == yaw && newPitch == pitch) return {position, yaw, pitch};
+ 
+     // The pivot's place in VIEW space is what is held. Where the eye stands is a consequence: its offset from the pivot, written in the

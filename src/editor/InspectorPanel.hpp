@@ -8,6 +8,7 @@
 #include "core/Components.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/ColliderEdit.hpp"
+#include "editor/PlacementMath.hpp"
 
 namespace Supersonic {
 
@@ -41,6 +42,17 @@ public:
 
     ImGuizmo::OPERATION GetGizmoOperation() const { return m_gizmoOperation; }
     void SetGizmoOperation(ImGuizmo::OPERATION op) { m_gizmoOperation = op; }
+
+    // What the viewport toolbar holds about the gizmo (card S23): snapping, the space its handles lie in and where it sits. Editor state,
+    // like the tile brush: not in a scene, not persisted, not in any hash. The defaults are today's gizmo (no rounding, the entity's own
+    // axes, drawn at its origin).
+    struct GizmoSettings {
+        Placement::SnapSettings snap;
+        bool worldSpace{false};   // false = Local, as the gizmo has always been
+        Placement::PivotMode pivot{Placement::PivotMode::Origin};
+    };
+    GizmoSettings& GizmoSettingsRef() { return m_gizmoSettings; }
+    const GizmoSettings& GetGizmoSettings() const { return m_gizmoSettings; }
 
     // The tilemap brush. Editor state rather than a component's, because
     // which tile the next click paints is a fact about the person editing
@@ -92,6 +104,8 @@ private:
     static void decomposeToTransform(const glm::mat4& model, TransformComponent& transform);
 
     ImGuizmo::OPERATION m_gizmoOperation{ImGuizmo::TRANSLATE};
+    GizmoSettings m_gizmoSettings;
+    Placement::DragSnapGate m_dragSnapGate;   // S23: the relative snap waits for the pointer to move, so a bare click changes nothing
     // The drag of the scale tool over a nine-slice (S15): the box it began with, so that a cumulative scale is not applied to every frame's size.
     NineSliceSystem::ScaleDrag m_nineSliceDrag;
     bool m_viewIs2D{false};

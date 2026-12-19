@@ -382,6 +382,27 @@ SUPERSONIC_COLLIDER_HOST_SELECT=capsule xvfb-run -a -s "-screen 0 1600x900x24" b
 device; the host is for the one thing that suite cannot say, that the tool draws on the real window.
 
 ```bash
+# The editor's placement tools (S23) on the REAL window, with nobody at the mouse: a program that runs the editor on a small scene with the XY grid on, a gizmo placed on
+# a selected entity, and a camera in one of the six axis views, so that --screenshot-ui shows the grid and the gizmo's handles. It prints how many grid lines the editor
+# emitted in its last frame (`[PlacementHost] scene=2d gridLines=18`): above 0 in a plane view of the 2D scene with the grid on (18 at 1600x900 in the default layout; the count follows the viewport's size), 0 in Play, with the grid off and in every view that is not a plane view.
+SUPERSONIC_PLACEMENT_HOST_SCENE=2d SUPERSONIC_PLACEMENT_HOST_VIEW=front SUPERSONIC_PLACEMENT_HOST_SELECT=marker xvfb-run -a -s "-screen 0 1600x900x24" build/tests/placement_host \
+    --hidden --frames 12 --fixed-step --window 1600x900 --screenshot-ui shot_ui.png
+# SCENE=3d|2d|none (none loads nothing: the Play control, with --scene), VIEW=front|back|left|right|top|bottom|perspective, ORTHOGRAPHIC=1|0, GRID=on|off, SNAP=1, SPACE=local|world,
+# PIVOT=origin|center, TOOL=translate|rotate|scale, SELECT=none|marker|crate|volume (each with the prefix SUPERSONIC_PLACEMENT_HOST_)
+```
+
+`tests/placement_host.cpp` is built with the suites and is not one. The rules (snapping, pivots, the axis mask, the camera's arithmetic, the grid's lines, the drop point) are
+`tests/test_camera.cpp`, which needs no window and no device; the host is for what that suite cannot say, that the grid and the gizmo draw on the real window and that Play and a
+packaged game draw no grid. A hidden window has no pointer, so a drag, an orbit, a wheel and a drop are a person's (`docs/planning/2026-12-19-s23-local-handoff.md`). It exits non-zero on a
+validation error or a capture it owed and did not write, and prints the clean-exit line only when the validation layers were loaded (a Release tree leaves them off).
+
+```bash
+tools/verify-placement-host.sh --exe build-check/release/tests/placement_host     # five runs of the host at 1600x900, in a scratch project folder (the checkout's imgui.ini is never touched): the grid's line count above 0 where it must be drawn and 0 where it must not, and the Play control's run really in Play, with eight controls that must fail
+```
+
+`tools/verify-placement-host.sh` holds the one statement of `EditorLayer::BuildUI` that decides when the editor emits the XY grid (editing, not Play, the toggle on, a plane view), which no suite can run. It does not compare the picture (the statistics overlay prints the frame time, so two runs differ in that corner), so what the gizmo draws is the handoff's eyes check. It is not part of `tools/check.sh`; NOT CHECKED (exit 77) without a display or `xvfb-run`.
+
+```bash
 # The editor's Input Map panel (S12, stage D) on the REAL window, with nobody at the mouse: a program that runs the editor with the panel open on a map, so that
 # --screenshot-ui shows it through ImGui's own Vulkan backend. A hidden window has no pointer, so this shows the panel at rest (and, with LISTEN=1, its prompt).
 SUPERSONIC_INPUTMAP_HOST_LISTEN=1 xvfb-run -a -s "-screen 0 1600x900x24" build/tests/inputmap_panel_host \

@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..a153ab7 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -281,7 +281,7 @@ DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const D
+     }
+     const glm::vec3 direction = ray.direction / directionLength;
+ 
+-    if (IsPlaneView2D(camera)) {
++    if (false) {
+         // The author is in one plane: z = 0, square to the view, whatever stands in front of it.
+         const glm::vec3 normal(0.0f, 0.0f, camera.front.z < 0.0f ? 1.0f : -1.0f);
+         float t = 0.0f;

@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..5e7bfa3 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -84,7 +84,7 @@ glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const g
+     // The noise floor is measured in WORLD coordinates (the frame's own translation is one of them: the inverse carries it), and handed to each
+     // local axis through the length of that axis's row of the inverse, so a parent that is scaled gets its own units.
+     const float magnitude = std::max(maxAbs(before), std::max(maxAbs(after), identity ? 0.0f : maxAbs(glm::vec3(frame[3]))));
+-    const float worldThreshold = std::max(kMovedFloor, kMovedSpacings * std::numeric_limits<float>::epsilon() * magnitude);
++    const float worldThreshold = kMovedFloor + 0.0f * magnitude;
+     const glm::mat3 toLocalLinear(toLocal);
+ 
+     glm::vec3 snapped = to;

@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..7c8cae8 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -348,7 +348,7 @@ glm::vec3 SnapDrop(const glm::vec3& point, const glm::vec3& surfaceNormal, const
+     glm::vec3 snapped = point;
+     for (int axis = 0; axis < 3; ++axis) {
+         // The axis the surface lies across keeps the surface's own height there.
+-        if (std::fabs(surfaceNormal[axis]) >= 0.9f) continue;
++        if (std::fabs(surfaceNormal[axis]) >= 2.0f) continue;
+         snapped[axis] = SnapValue(point[axis], step[axis]);
+     }
+     return snapped;

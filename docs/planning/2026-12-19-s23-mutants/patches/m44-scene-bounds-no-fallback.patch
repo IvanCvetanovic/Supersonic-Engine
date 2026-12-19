@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..1a40fb2 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -147,7 +147,7 @@ bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3&
+ bool SceneBounds(const entt::registry& registry, glm::vec3& outMin, glm::vec3& outMax) {
+     // Two passes over the same rule: what is DRAWN (a visible renderable, active in the hierarchy) is the picture a view is fitted to; a scene
+     // that draws nothing (a level of trigger volumes and colliders) has no picture, and its solids are what there is to frame.
+-    for (const bool drawnOnly : {true, false}) {
++    for (const bool drawnOnly : {true}) {
+         bool any = false;
+         glm::vec3 lo(std::numeric_limits<float>::max());
+         glm::vec3 hi(std::numeric_limits<float>::lowest());

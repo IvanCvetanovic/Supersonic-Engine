@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..ceaaf36 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -48,7 +48,7 @@ constexpr float kBaseFarPlane = 100.0f;
+ 
+ // How far from the origin a box can be and still be framed. Past it the half diagonal of a box of +-2e19 overflows a float (the eye and the far
+ // plane went infinite and the projection NaN), and a metre is below the spacing of the floats anyway.
+-constexpr float kMaxFrameCoordinate = 1.0e7f;
++constexpr float kMaxFrameCoordinate = 3.0e38f;
+ 
+ bool isFinite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+ 

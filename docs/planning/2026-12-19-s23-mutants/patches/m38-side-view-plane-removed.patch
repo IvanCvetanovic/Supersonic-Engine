@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..f74323b 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -327,7 +327,7 @@ DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const D
+ 
+     // The Left and Right views look along X with the ground edge-on: the plane square to the view (x = 0) is the one such an author means,
+     // as z = 0 is a 2D author's. It is not asked for before the colliders and bounds above, because a 3D author in a side view drops on things.
+-    if (camera.isOrthographic() && std::isfinite(camera.front.x) && std::fabs(camera.front.x) >= kPlaneViewCos) {
++    if (false && camera.isOrthographic() && std::isfinite(camera.front.x) && std::fabs(camera.front.x) >= kPlaneViewCos) {
+         const glm::vec3 normal(camera.front.x < 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+         if (RayPlane(ray.origin, direction, glm::vec3(0.0f), normal, t)) {
+             result.point = ray.origin + direction * t;

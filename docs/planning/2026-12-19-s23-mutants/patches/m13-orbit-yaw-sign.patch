@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..b50480d 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -424,7 +424,7 @@ EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, flo
+         return {position, yaw, pitch};
+     }
+ 
+-    const float newYaw = yaw + deltaYaw;
++    const float newYaw = yaw - deltaYaw;
+     const float newPitch = std::clamp(pitch + deltaPitch, -kPolePitch, kPolePitch);
+     if (newYaw == yaw && newPitch == pitch) return {position, yaw, pitch};
+ 

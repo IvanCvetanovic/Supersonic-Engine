@@ -330,6 +330,25 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: a host that runs the real SupersonicApp in edit mode with a scene to place things in, the editor's placement toolbar in a chosen state, the 2D view
+# (or an axis view) and one entity selected (card S23), so that a scripted run (--hidden --frames N --screenshot-ui) shows the gizmo and the XY grid through ImGui's own
+# Vulkan backend and prints how many grid lines the last frame emitted. The arithmetic is held by test_camera; whether the grid and the gizmo draw on the real window is
+# not something a suite can see. A hidden window has no pointer, so every drag, orbit, pan, wheel and drop is the owner's (docs/planning/2026-12-19-s23-local-handoff.md).
+add_executable(placement_host placement_host.cpp)
+target_link_libraries(placement_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(placement_host PRIVATE /W4)
+else()
+    target_compile_options(placement_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(placement_host PRIVATE /WX)
+    else()
+        target_compile_options(placement_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: a listening pass for the voice transport of S11 (pause, resume, seek, two fades, loop points, a stop with a fade) on a real output device, with a
 # line printed for every action. A suite holds the numbers and cannot hear a click; `--headless` runs the same sequence on the engine's own mixer with no waiting, so
 # the cloud could run it (and heard nothing). Run by the person at the keyboard (docs/planning/2026-12-12-s11-local-handoff.md, step 6).

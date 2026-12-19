@@ -1,0 +1,12 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..03d7ebe 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -269,7 +269,6 @@ bool DropToGround(entt::registry& registry, entt::entity entity) {
+     std::vector<PhysicsSystem::RayHit> hits;
+     PhysicsSystem::RaycastAll(registry, bottom, glm::vec3(0.0f, -1.0f, 0.0f), kQueryRange, filter, hits);
+     for (const PhysicsSystem::RayHit& hit : hits) {
+-        if (TransformSystem::IsDescendantOf(registry, hit.entity, entity)) continue;
+         restY = hit.point.y;
+         break;
+     }

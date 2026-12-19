@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..c928cbf 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -154,7 +154,7 @@ bool SceneBounds(const entt::registry& registry, glm::vec3& outMin, glm::vec3& o
+         for (const entt::entity entity : registry.view<TransformComponent>()) {
+             if (drawnOnly) {
+                 const auto* renderable = registry.try_get<RenderableComponent>(entity);
+-                if (renderable == nullptr || !renderable->isVisible) continue;
++                if (renderable == nullptr) continue;
+             }
+             if (!Activation::IsActive(registry, entity)) continue;
+             glm::vec3 entityLo(0.0f);

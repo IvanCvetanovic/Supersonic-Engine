@@ -1,0 +1,13 @@
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+index fe2333e..672b4ea 100644
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -3244,7 +3244,7 @@ void InspectorPanel::RenderGizmo(
+     else if ((static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0) kind = Placement::GizmoKind::Scale;
+ 
+     // ImGuizmo indexes the mask by the GIZMO's axes: the world's in World mode, the entity's in Local mode and in scale (always Local).
+-    const bool gizmoAxesAreLocal = !settings.worldSpace || kind == Placement::GizmoKind::Scale;
++    const bool gizmoAxesAreLocal = false;
+     const glm::bvec3 mask = Placement::GizmoAxisMask(camera, gizmoAxesAreLocal, gizmo);
+     ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
+     ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));

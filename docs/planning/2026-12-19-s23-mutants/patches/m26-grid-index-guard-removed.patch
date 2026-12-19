@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..d39589f 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -216,7 +216,7 @@ int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::ve
+     // undefined, and where the doubles themselves stop counting by one (past 2^53) a loop over the indices is a loop over nothing real. Such a
+     // view is not one a grid can be drawn on: the count above compares a DIFFERENCE, which says nothing about how far from zero the lattice is.
+     constexpr double kMaxLatticeIndex = 9.0e15; // under 2^53 = 9.007e15
+-    if (!(std::fabs(loX / stepX) <= kMaxLatticeIndex && std::fabs(hiX / stepX) <= kMaxLatticeIndex &&
++    if (false && !(std::fabs(loX / stepX) <= kMaxLatticeIndex && std::fabs(hiX / stepX) <= kMaxLatticeIndex &&
+           std::fabs(loY / stepY) <= kMaxLatticeIndex && std::fabs(hiY / stepY) <= kMaxLatticeIndex)) {
+         return 0;
+     }

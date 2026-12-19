@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..c11ad7c 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -454,7 +454,7 @@ float EditorCamera::DollyOffset(float depth, float scroll) {
+     if (!std::isfinite(depth) || !std::isfinite(scroll) || scroll == 0.0f) return 0.0f;
+     const float from = std::clamp(depth, kMinDollyDepth, kMaxDollyDepth);
+     const float to = std::clamp(from * std::pow(kDollyPerNotch, scroll), kMinDollyDepth, kMaxDollyDepth);
+-    return from - to;
++    return to - from;
+ }
+ 
+ float EditorCamera::WorldPerPixel(float fovDegrees, float depth, float viewportHeight) {

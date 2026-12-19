@@ -9,6 +9,7 @@
 #include "core/Log.hpp"
 #include "editor/CameraRigGizmo.hpp"
 #include "editor/EditorIcons.hpp"
+#include "editor/PlacementCommands.hpp"
 #include "editor/Theme.hpp"
 #include "core/MaterialSystem.hpp"
 
@@ -20,6 +21,7 @@
 #include "core/SceneSerializer.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
+#include "core/WorldShapes.hpp"
 #include "core/ViewportInfo.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ComponentCodec.hpp"
@@ -205,6 +207,47 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
                                   "Hold Ctrl to snap to 0.25.");
             }
         }
+
+        // The placement row (card S23): snapping, the space the handles lie in and where they sit. Words and not icons, because the icon
+        // font is a subset and each of these is a state to read, not a verb. None of it is in a scene or persisted.
+        {
+            InspectorPanel::GizmoSettings& gizmo = m_inspectorPanel.GizmoSettingsRef();
+            const auto stateButton = [&](const char* label, bool lit, const char* tip) {
+                if (lit) ImGui::PushStyleColor(ImGuiCol_Button, Brand::Amber);
+                const bool pressed = ImGui::Button(label);
+                if (lit) ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                return pressed;
+            };
+
+            if (stateButton("Snap##gizmoSnap", gizmo.snap.enabled,
+                            "Snap to a grid while dragging a handle.\nMove rounds to the lattice of the steps (not to a step from where you began);\n"
+                            "rotate and scale step from where the drag began.\nHold Ctrl to do the opposite while you drag.")) {
+                gizmo.snap.enabled = !gizmo.snap.enabled;
+            }
+            ImGui::SameLine(0.0f, 2.0f);
+            if (ImGui::ArrowButton("##gizmoSnapSteps", ImGuiDir_Down)) ImGui::OpenPopup("##gizmoSnapStepsPopup");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Snap steps");
+            if (ImGui::BeginPopup("##gizmoSnapStepsPopup")) {
+                ImGui::TextUnformatted("Snap steps");
+                ImGui::DragFloat3("Move", &gizmo.snap.step.x, 0.01f, 0.001f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("Rotate", &gizmo.snap.rotateDegrees, 0.5f, 0.1f, 180.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("Scale", &gizmo.snap.scaleStep, 0.005f, 0.001f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine();
+            if (stateButton(gizmo.worldSpace ? "World##gizmoSpace" : "Local##gizmoSpace", gizmo.worldSpace,
+                            "The space the move and rotate handles lie in: the entity's own axes (Local) or the world's (World).\n"
+                            "The scale handles are always the entity's own.")) {
+                gizmo.worldSpace = !gizmo.worldSpace;
+            }
+            ImGui::SameLine();
+            const bool centre = gizmo.pivot == Placement::PivotMode::Center;
+            if (stateButton(centre ? "Center##gizmoPivot" : "Origin##gizmoPivot", centre,
+                            "Where the handles sit and what a turn or a scale is about:\nthe entity's origin, or the middle of its bounds.")) {
+                gizmo.pivot = centre ? Placement::PivotMode::Origin : Placement::PivotMode::Center;
+            }
+        }
     }
     ImGui::End();
 
@@ -223,6 +266,13 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
         ImGui::PushStyleColor(ImGuiCol_Text, Brand::TextDim);
         ImGui::Text(ICON_FA_EYE "  %u drawn  %u culled", m_renderStats.drawn, m_renderStats.culled);
         ImGui::PopStyleColor();
+
+        // While the right button holds the fly camera: how fast it flies, which the wheel changes (card S23).
+        if (m_editorCamera.IsLooking() && !m_editorCamera.IsOrthographic() && (!m_playMode || m_playMode->IsEditing())) {
+            ImGui::PushStyleColor(ImGuiCol_Text, Brand::TextDim);
+            ImGui::Text("fly speed %.2f  (wheel)", m_editorCamera.FlySpeed());
+            ImGui::PopStyleColor();
+        }
     }
     ImGui::End();
 
@@ -269,7 +319,7 @@ CameraComponent EditorLayer::pickingCamera(entt::registry& registry) {
     return m_editorCamera.Get();
 }
 
-bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered,
+bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered, bool cameraOwnsClick,
                              const ImVec2& viewportPos, const ImVec2& viewportSize) {
     const InspectorPanel::TileBrush& brush = m_inspectorPanel.GetTileBrush();
     if (!brush.painting) return false;
@@ -279,7 +329,9 @@ bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bo
     // From here the brush owns the click even when nothing is painted: a
     // stroke that runs off the edge of the map must not pick whatever is
     // behind it and drop the map out of the inspector mid-stroke.
-    if (!imageHovered || ImGuizmo::IsOver() || ImGuizmo::IsUsing()) return true;
+    // `cameraOwnsClick`: Alt + the left button is the editor camera's orbit (card S23), which paints nothing. It is a parameter of its own and not folded into
+    // `imageHovered` so that the caller's `imageHovered && !uiOwnsTheClick` (held as source text by test_simdriver) stays what S14 wrote.
+    if (!imageHovered || cameraOwnsClick || ImGuizmo::IsOver() || ImGuizmo::IsUsing()) return true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) return true;
 
     const ImVec2 mousePos = ImGui::GetMousePos();
@@ -660,6 +712,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             }
             ImGui::EndDisabled();
             ImGui::Separator();
+            ImGui::BeginDisabled(!menuEditing || m_hierarchyPanel.GetSelectedEntity() == entt::null);
+            if (ImGui::MenuItem("Drop to Ground", "End")) dropSelectedToGround(registry);
+            ImGui::EndDisabled();
+            ImGui::Separator();
             ImGui::TextDisabled("%zu step(s) of history", m_history.UndoDepth());
             ImGui::EndMenu();
         }
@@ -682,9 +738,39 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 m_editorCamera.SetOrthographic(ortho);
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Right-drag pans, the wheel zooms, WASD pans. "
+                ImGui::SetTooltip("The middle button pans, the wheel zooms, and with the right button down the drag pans and WASD pans too. "
                                   "Flying forward is not offered because under a "
                                   "parallel projection it changes nothing you can see.");
+            }
+            // The six views down an axis, the projection toggle and "frame all" (card S23). The keys are the numeric keypad's, as in the tools
+            // people already know (Ctrl for the opposite side), and the menu is for a keyboard that has no keypad.
+            if (ImGui::BeginMenu("Camera")) {
+                const auto axisItem = [&](const char* label, EditorCamera::AxisView view) {
+                    if (ImGui::MenuItem(label)) m_editorCamera.SetAxisView(view);
+                };
+                axisItem("Front   (Numpad 1)", EditorCamera::AxisView::Front);
+                axisItem("Back   (Ctrl+Numpad 1)", EditorCamera::AxisView::Back);
+                axisItem("Right   (Numpad 3)", EditorCamera::AxisView::Right);
+                axisItem("Left   (Ctrl+Numpad 3)", EditorCamera::AxisView::Left);
+                axisItem("Top   (Numpad 7)", EditorCamera::AxisView::Top);
+                axisItem("Bottom   (Ctrl+Numpad 7)", EditorCamera::AxisView::Bottom);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Perspective / Orthographic   (Numpad 5)")) {
+                    m_editorCamera.SetOrthographic(!m_editorCamera.IsOrthographic());
+                }
+                if (ImGui::MenuItem("Frame All   (Home)")) frameAll(registry);
+                ImGui::Separator();
+                float flySpeed = m_editorCamera.FlySpeed();
+                ImGui::SetNextItemWidth(160.0f);
+                if (ImGui::SliderFloat("Fly speed", &flySpeed, 0.25f, 200.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+                    m_editorCamera.SetFlySpeed(flySpeed);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also the wheel while the right button is down.");
+                ImGui::EndMenu();
+            }
+            ImGui::MenuItem("XY Grid (2D view)", nullptr, &m_viewGrid);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Lines on the snap step across the 2D (front or back) view. Drawn only while editing; never in Play or in a game.");
             }
             // What the physics debug view draws (core/DebugDraw.hpp), bound to the registry's context object: a view option,
             // never part of the scene. Also --debug-draw.
@@ -924,6 +1010,24 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 }
             }
         }
+
+        // The camera's keys (card S23), edit mode only (the editor camera is not what Play looks through). The keypad's 1, 3 and 7 are the
+        // six views (Ctrl for the other side of each), 5 flips the projection, Home frames everything that is drawn and End drops the selection to the ground. None of these is a
+        // letter, so a field that is being typed in never sees them (WantTextInput stands this whole block down).
+        if (editing) {
+            const auto axisKey = [&](ImGuiKey key, EditorCamera::AxisView side, EditorCamera::AxisView opposite) {
+                if (ImGui::IsKeyPressed(key, false)) m_editorCamera.SetAxisView(io.KeyCtrl ? opposite : side);
+            };
+            axisKey(ImGuiKey_Keypad1, EditorCamera::AxisView::Front, EditorCamera::AxisView::Back);
+            axisKey(ImGuiKey_Keypad3, EditorCamera::AxisView::Right, EditorCamera::AxisView::Left);
+            axisKey(ImGuiKey_Keypad7, EditorCamera::AxisView::Top, EditorCamera::AxisView::Bottom);
+            if (ImGui::IsKeyPressed(ImGuiKey_Keypad5, false)) m_editorCamera.SetOrthographic(!m_editorCamera.IsOrthographic());
+            // Home and End are ImGui's navigation keys too (the hierarchy's first and last row), so the scene takes them only where the viewport is
+            // being worked in; the keypad's keys above are nobody else's.
+            const bool sceneKeys = Placement::SceneKeysApply(m_viewportHovered, m_viewportFocused);
+            if (sceneKeys && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
+            if (sceneKeys && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_End, false)) dropSelectedToGround(registry);
+        }
     }
 
     // The dockspace is submitted AFTER the menu bar, toolbar and status
@@ -1068,6 +1172,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
     // 4. Game Viewport Window displaying Offscreen Texture
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    m_gridLinesLastFrame = 0;   // set again below when the viewport is drawn and its view takes a grid
     const bool viewportVisible = ImGui::Begin("Viewport");
 
     // Sampled here rather than from io.WantCaptureMouse, which is true
@@ -1105,6 +1210,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // not over the image - which is what keeps a brush stroke from
         // landing on the cell under a tool button.
         const bool imageHovered = ImGui::IsItemHovered();
+
+        // The viewport takes what the content browser drags (card S23). Right after the image, which the target is attached to, and only while
+        // editing: Play is the simulation's registry, and Stop would revert a placement.
+        if (!m_playMode || m_playMode->IsEditing()) acceptViewportDrop(registry, viewportPos, viewportPanelSize);
 
         // After the image, so it draws over it rather than under.
         drawViewportOverlay(viewportPos, viewportPanelSize);
@@ -1159,13 +1268,36 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // The collider tool (card S22b), when it is the viewport's tool: it draws the selected collider and runs its handles BEFORE the
         // click below is acted on, because a click on a handle is the start of a drag and never a pick. Play shows the outline and no
         // handles (Stop would revert what they wrote). It submits no ImGui item, so the image is still the last item here.
+        //
+        // Alt + the left button orbits the editor camera (card S23, perspective, edit mode): that press is the camera's, so it neither picks, paints a
+        // tile nor starts a handle of either tool. ImGuizmo is switched off for it in RenderGizmo. The selection's centre is also handed to the camera
+        // each frame: it is what an orbit turns about and a dolly runs toward (the next frame's Update reads it).
+        const bool editingForCamera = !m_playMode || m_playMode->IsEditing();
+        const bool altOrbit = editingForCamera && io.KeyAlt && !m_editorCamera.IsOrthographic();
+        if (glm::vec3 selectionCentre(0.0f); editingForCamera && Placement::SelectionCentre(registry, selectedEntity, selectionCentre)) {
+            m_editorCamera.SetPivotHint(selectionCentre);
+        } else {
+            m_editorCamera.ClearPivotHint();
+        }
+
+        // The XY grid of the 2D view (card S23), through WorldShapes like every other line the world shows: the depth-tested list, cleared by the renderer
+        // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (BuildUI hands a game to its own view and returns before this half) and
+        // the --screenshot of a game never see it. Its step is the snap step's X and Y, so the lines are the lattice a snapped move lands on.
+        m_gridLinesLastFrame = 0;
+        if (Placement::GridVisible(editingForCamera, m_gameMode, m_viewGrid, m_editorCamera.Get())) {
+            if (auto** shapeSlot = registry.ctx().find<WorldShapes*>(); shapeSlot != nullptr && *shapeSlot != nullptr) {
+                const glm::vec3& step = m_inspectorPanel.GetGizmoSettings().snap.step;
+                m_gridLinesLastFrame = Placement::EmitXYGrid(**shapeSlot, m_editorCamera.Get(), glm::vec2(step.x, step.y));
+            }
+        }
+
         bool colliderOwnsClick = false;
         if (m_tool == ViewportTool::Collider) {
             const bool editingNow = !m_playMode || m_playMode->IsEditing();
             // The handles are projected through the camera a click is (pickingCamera), so they sit on what the picture shows (the review of S16: through the raw
             // camera a rig's fit and snap put them off the drawn object).
             const CameraComponent handleCamera = pickingCamera(registry);
-            m_colliderGizmo.Draw(registry, selectedEntity, handleCamera, viewportPos, viewportPanelSize, editingNow, imageHovered);
+            m_colliderGizmo.Draw(registry, selectedEntity, handleCamera, viewportPos, viewportPanelSize, editingNow, imageHovered && !altOrbit);
             colliderOwnsClick = m_colliderGizmo.OwnsPointer();
         } else {
             m_colliderGizmo.Cancel();
@@ -1185,11 +1317,11 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // it keeps painting.
         const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
         const bool brushOwnsClick =
-            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, viewportPos, viewportPanelSize);
+            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, altOrbit, viewportPos, viewportPanelSize);
 
         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
         // called): ViewportToolRules::ClickPicks says whether this click picks.
-        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick, m_tool, ImGuizmo::IsOver())) {
+        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick && !altOrbit, m_tool, ImGuizmo::IsOver())) {
             const ImVec2 mousePos = ImGui::GetMousePos();
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 
@@ -1699,6 +1831,78 @@ void EditorLayer::focusSelected(entt::registry& registry, entt::entity selected)
     }
     if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) return;
     m_editorCamera.FocusOn(target, distance);
+}
+
+void EditorLayer::acceptViewportDrop(entt::registry& registry, const ImVec2& viewportPos, const ImVec2& viewportSize) {
+    if (!ImGui::BeginDragDropTarget()) return;
+
+    // The three payload types the content browser makes that a viewport can place. AcceptBeforeDelivery makes the payload visible while the
+    // cursor is over the viewport (the preview), and it is delivered on release.
+    static constexpr const char* kTypes[] = {"SUPERSONIC_PREFAB", "SUPERSONIC_MESH", "SUPERSONIC_TEXTURE"};
+    for (const char* type : kTypes) {
+        const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
+            type, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+        if (payload == nullptr) continue;
+
+        // A path is a NUL-terminated string the browser copied at drag time; anything else is not ours to read.
+        const char* data = static_cast<const char*>(payload->Data);
+        if (data == nullptr || payload->DataSize < 2 || data[payload->DataSize - 1] != '\0') break;
+
+        const CameraComponent camera = pickingCamera(registry);
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const Ray ray = Raycast::ScreenPointToRay(glm::vec2(mouse.x - viewportPos.x, mouse.y - viewportPos.y),
+                                                  glm::vec2(viewportSize.x, viewportSize.y), camera);
+        const InspectorPanel::GizmoSettings& gizmo = m_inspectorPanel.GetGizmoSettings();
+        const bool snap = Placement::SnapActive(gizmo.snap, ImGui::GetIO().KeyCtrl);
+        const Placement::DropPoint drop = Placement::DropPointUnderRay(registry, camera, ray, snap, gizmo.snap.step);
+
+        if (payload->IsDelivery()) {
+            Placement::AssetKind kind = Placement::AssetKind::Prefab;
+            Placement::AssetKindForPayload(type, kind);
+            const std::string path(data);
+            const Placement::PlaceResult placed = Placement::PlaceAsset(registry, kind, path, drop.point);
+            if (placed.ok) {
+                m_hierarchyPanel.SetSelectedEntity(placed.entity);
+                // The whole drop, entity and any children, is one step: committed here, once, as the prefab double-click does.
+                if (m_history.CommitIfChanged(registry) && m_sceneManager) m_sceneManager->MarkDirty();
+                SetStatus(placed.message.empty() ? "Placed " + std::filesystem::path(path).filename().string() + "." : placed.message);
+            } else {
+                SetStatus(placed.message, true);
+            }
+        } else if (auto** shapeSlot = registry.ctx().find<WorldShapes*>(); shapeSlot != nullptr && *shapeSlot != nullptr) {
+            // Where it would land, as a cross in the overlay list (drawn over geometry): about 3 percent of the view across, whatever the zoom.
+            const float reach = camera.isOrthographic() ? camera.orthoHeight : std::max(glm::length(drop.point - camera.position), 1.0f);
+            (*shapeSlot)->AddCross(drop.point, 0.03f * reach, glm::vec4(1.0f, 0.85f, 0.2f, 1.0f), WorldShapePass::Overlay);
+        }
+        break;
+    }
+    ImGui::EndDragDropTarget();
+}
+
+void EditorLayer::dropSelectedToGround(entt::registry& registry) {
+    const entt::entity selected = m_hierarchyPanel.GetSelectedEntity();
+    if (selected == entt::null || !registry.valid(selected)) {
+        SetStatus("Select an entity first, then drop it to the ground.");
+        return;
+    }
+    if (Placement::DropToGround(registry, selected)) {
+        if (m_history.CommitIfChanged(registry) && m_sceneManager) m_sceneManager->MarkDirty();
+        SetStatus("Dropped to the ground.");
+    } else {
+        SetStatus("Nothing to drop: the entity is already resting, or has no size to rest on.");
+    }
+}
+
+void EditorLayer::frameAll(entt::registry& registry) {
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    if (!Placement::SceneBounds(registry, lo, hi)) {
+        SetStatus("Nothing to frame: no entity in the scene has a size.");
+        return;
+    }
+    if (!m_editorCamera.FrameBounds(lo, hi)) {
+        SetStatus("Nothing to frame: the scene reaches further from the origin than a view can show (10 million metres).", true);
+    }
 }
 
 entt::entity EditorLayer::duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount) {

@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..6b1c51e 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -179,7 +179,7 @@ glm::bvec3 GizmoAxisMask(const CameraComponent& camera, bool localAxes, const gl
+             direction = column / length;
+         }
+         const float along = std::fabs(glm::dot(direction, camera.front));
+-        if (along >= kPlaneViewCos) mask[axis] = true;
++        if (along >= kPlaneViewCos) mask[(axis + 1) % 3] = true;
+     }
+     return mask;
+ }
