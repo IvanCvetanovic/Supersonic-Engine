@@ -19,8 +19,11 @@
 
 #include "TestHarness.hpp"
 #include "core/Json.hpp"
+#include "core/JsonWriter.hpp"
 
 #include <clocale>
+#include <cmath>
+#include <cstdlib>
 
 #include <string>
 #include <utility>
@@ -65,6 +68,54 @@ std::string errorFor(const std::string& text) {
     Json::Parse(text, out, error);
     return error;
 }
+
+// Two parsed documents equal in type, value, key set and, for objects, key ORDER; the writer's Tree() has to keep all four.
+bool sameTree(const Json::Value& a, const Json::Value& b) {
+    if (a.GetType() != b.GetType()) return false;
+    switch (a.GetType()) {
+        case Json::Type::Null: return true;
+        case Json::Type::Bool: return a.AsBool() == b.AsBool();
+        case Json::Type::Number: return a.AsNumber() == b.AsNumber() || (std::signbit(a.AsNumber()) == std::signbit(b.AsNumber()) && a.AsNumber() == 0.0);
+        case Json::Type::String: return a.AsString() == b.AsString();
+        case Json::Type::Array: {
+            if (a.AsArray().size() != b.AsArray().size()) return false;
+            for (size_t i = 0; i < a.AsArray().size(); ++i) {
+                if (!sameTree(a.AsArray()[i], b.AsArray()[i])) return false;
+            }
+            return true;
+        }
+        case Json::Type::Object: {
+            const Keys keys = a.OrderedKeys();
+            if (keys != b.OrderedKeys()) return false;
+            for (const std::string& key : keys) {
+                if (!sameTree(a[key], b[key])) return false;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+// What Number() wrote, read back through the engine's own parser: the one that matters.
+double readBack(const std::string& text) {
+    Json::Value out;
+    std::string error;
+    if (!Json::Parse(text, out, error) || !out.IsNumber()) return std::nan("");
+    return out.AsNumber();
+}
+
+std::string numberDoc(double value) {
+    Json::Writer writer(false);
+    writer.Number(value);
+    return writer.Take();
+}
+
+std::string floatDoc(float value) {
+    Json::Writer writer(false);
+    writer.Float(value);
+    return writer.Take();
+}
+
 
 } // namespace
 
@@ -372,6 +423,257 @@ static void testTheStrictParseRefusesARepeatedKeyAndNothingElse() {
     CHECK(Json::Parse(R"({"a": 1, "a": 2})", loose, error) && loose["a"].AsNumber() == 2.0);
 }
 
+
+// ---- The writer (S20) --------------------------------------------------------------------------------------------
+
+static void testTheWriterWritesTheDocumentItWasToldAndTheParserReadsItBack() {
+    auto write = [](bool pretty) {
+        Json::Writer w(pretty);
+        w.BeginObject();
+        w.Key("A").Int(1);
+        w.Key("B").BeginArray(Json::Writer::Layout::Inline).Int(1).Number(2.5).Bool(true).Null().String("x").EndArray();
+        w.Key("C").BeginObject().EndObject();
+        w.Key("D").BeginArray();
+        w.BeginObject().Key("X").Bool(true).EndObject();
+        w.String("s");
+        w.EndArray();
+        w.Key("E").BeginArray().EndArray();
+        w.EndObject();
+        CHECK_MSG(w.Ok(), w.Error());
+        CHECK(w.Complete());
+        return w.Take();
+    };
+
+    CHECK_MSG(write(false) == R"({"A":1,"B":[1,2.5,true,null,"x"],"C":{},"D":[{"X":true},"s"],"E":[]})", write(false));
+    const std::string pretty =
+        "{\n"
+        "  \"A\": 1,\n"
+        "  \"B\": [1, 2.5, true, null, \"x\"],\n"
+        "  \"C\": {},\n"
+        "  \"D\": [\n"
+        "    {\n"
+        "      \"X\": true\n"
+        "    },\n"
+        "    \"s\"\n"
+        "  ],\n"
+        "  \"E\": []\n"
+        "}\n";
+    CHECK_MSG(write(true) == pretty, write(true));
+    CHECK_MSG(sameTree(parsed(write(true)), parsed(write(false))), "pretty and compact are one document");
+
+    // A lone scalar is a document too, and a finished writer starts a new one.
+    Json::Writer w(false);
+    CHECK(w.String("a\"b").Complete() && w.Take() == "\"a\\\"b\"");
+    CHECK(w.Take().empty() && !w.Ok());
+    w.Take();
+    Json::Writer reused(false);
+    reused.Int(7);
+    CHECK(reused.Take() == "7");
+    CHECK(reused.Ok() && reused.Int(8).Take() == "8");
+}
+
+static void testTheWritersStringsSurviveTheParserWhateverTheyHold() {
+    const std::string tricky = std::string("quote\" back\\ slash/ tab\t nl\n cr\r bs\b ff\f bell\x07 nul") + '\0' + "end \x7f \xC3\xA9 \xE2\x82\xAC";
+    Json::Writer w(false);
+    w.BeginObject();
+    w.Key(tricky).String(tricky);
+    w.Key("").String("");
+    w.EndObject();
+    CHECK_MSG(w.Ok(), w.Error());
+    const std::string text = w.Take();
+    Json::Value back;
+    std::string error;
+    CHECK_MSG(Json::Parse(text, back, error), error + " in " + text);
+    CHECK_MSG(back[tricky].AsString() == tricky, "a key and its string come back byte for byte, a NUL and UTF-8 included");
+    CHECK_MSG(back.Has("") && back[""].AsString().empty(), "an empty key and an empty string are kept");
+    CHECK_MSG(text.find('\n') == std::string::npos && text.find('\t') == std::string::npos, "no raw control character reaches the file");
+}
+
+static void testTheWritersNumbersAreTheShortestThatReadBackAndAlwaysUseAPoint() {
+    CHECK(numberDoc(0.1) == "0.1");
+    CHECK(numberDoc(2.5) == "2.5");
+    CHECK(numberDoc(-1234.5) == "-1234.5");
+    CHECK(numberDoc(100000.0) == "100000");
+    CHECK(numberDoc(42.0) == "42");
+    CHECK(numberDoc(-7.0) == "-7");
+    CHECK(numberDoc(0.0) == "0");
+    CHECK_MSG(numberDoc(-0.0) == "-0", "negative zero keeps its sign");
+    CHECK(numberDoc(1e21) == "1e+21");
+    CHECK(numberDoc(1e-7) == "1e-07");
+    CHECK_MSG(numberDoc(1e15) == "1e+15", "a whole number from 1e15 up is not spelled out in digits");
+    CHECK_MSG(numberDoc(999999999999999.0) == "999999999999999", "and one below it is");
+
+    // The documents the parser must read as exactly the double that was written.
+    const double doubles[] = {0.1, 1.0 / 3.0, 2.0 / 3.0, 1e-300, 1.7976931348623157e308, 4.9406564584124654e-324, 123456789.123456789,
+                              0.30000000000000004, 9007199254740993.0, -2.5e-8, 1e22, 5e-324, 65536.0, 0.001};
+    for (const double value : doubles) {
+        const std::string text = numberDoc(value);
+        CHECK_MSG(readBack(text) == value, "wrote " + text + " for a double that did not read back as itself");
+        CHECK_MSG(text.find(',') == std::string::npos, "a point, never a comma: " + text);
+    }
+
+    // A float is the shortest text of the FLOAT: 0.1f reads "0.1", not the 17 digits of the double it widens to.
+    CHECK(floatDoc(0.1f) == "0.1");
+    CHECK(floatDoc(1.0f / 3.0f) == "0.33333334");
+    CHECK(floatDoc(16777216.0f) == "16777216");
+    CHECK(floatDoc(-0.0f) == "-0");
+    CHECK(floatDoc(3.4028235e38f) == "3.4028235e+38");
+    CHECK(floatDoc(1e-7f) == "1e-07");
+    const float floats[] = {0.1f, 0.2f, 1.0f / 3.0f, 1e-38f, 3.4028235e38f, 1.17549435e-38f, 123456.79f, 0.7071068f, 1.4e-45f};
+    for (const float value : floats) {
+        const std::string text = floatDoc(value);
+        CHECK_MSG(static_cast<float>(readBack(text)) == value, "wrote " + text + " for a float that did not read back as itself");
+    }
+
+    // The parser has no literal for these, so a document that held one would not load again: they are null.
+    CHECK(numberDoc(std::nan("")) == "null");
+    CHECK(numberDoc(HUGE_VAL) == "null");
+    CHECK(numberDoc(-HUGE_VAL) == "null");
+    CHECK(floatDoc(std::nanf("")) == "null");
+    CHECK(floatDoc(static_cast<float>(HUGE_VAL)) == "null");
+
+    // Integers past 2^53 are exact in the text and the nearest double on the way back.
+    Json::Writer w(false);
+    w.Int(9223372036854775807LL);
+    CHECK(w.Take() == "9223372036854775807");
+    w.Int(-9223372036854775807LL - 1);
+    CHECK(w.Take() == "-9223372036854775808");
+    w.Int(0);
+    CHECK(w.Take() == "0");
+
+    // The point is a point under a comma locale too, where the machine has one (this one may not: the digits above do not depend on it).
+    const char* candidates[] = {"de_DE.UTF-8", "de_DE", "German_Germany.1252", "German", "fr_FR.UTF-8"};
+    const std::string saved = std::setlocale(LC_NUMERIC, nullptr);
+    bool changed = false;
+    for (const char* name : candidates) {
+        if (std::setlocale(LC_NUMERIC, name) != nullptr && std::string(std::localeconv()->decimal_point) != ".") {
+            changed = true;
+            break;
+        }
+    }
+    if (changed) {
+        CHECK(numberDoc(1.5) == "1.5");
+        CHECK(floatDoc(0.25f) == "0.25");
+        CHECK(numberDoc(1.0 / 3.0).find(',') == std::string::npos);
+    } else {
+        CHECK_MSG(true, "no comma-decimal locale installed here; the text is made by std::to_chars, which has no locale");
+    }
+    std::setlocale(LC_NUMERIC, saved.c_str());
+}
+
+static void testTheWriterRefusesNestingTheParserWouldRefuse() {
+    // For every depth: the writer takes a nest of arrays holding one leaf exactly when the parser reads the same text back.
+    int widest = 0;
+    for (int levels = 1; levels <= 70; ++levels) {
+        Json::Writer w(false);
+        for (int i = 0; i < levels; ++i) w.BeginArray();
+        w.Int(1);
+        for (int i = 0; i < levels; ++i) w.EndArray();
+        const std::string text = w.Take();
+
+        std::string nest;
+        for (int i = 0; i < levels; ++i) nest += "[";
+        nest += "1";
+        for (int i = 0; i < levels; ++i) nest += "]";
+        const bool parserTakes = parses(nest);
+        CHECK_MSG(w.Ok() == parserTakes, "at " + std::to_string(levels) + " levels the writer and the parser disagree");
+        CHECK_MSG(w.Ok() == !text.empty(), "a refused nest leaves no text at " + std::to_string(levels));
+        if (w.Ok()) {
+            CHECK_MSG(parses(text), "what the writer wrote at " + std::to_string(levels) + " levels does not read");
+            widest = levels;
+        }
+    }
+    CHECK_MSG(widest == 63, "63 containers around a leaf, as the parser counts (the leaf is the 64th value)");
+
+    // 64 containers with nothing in the innermost, 65 refused.
+    Json::Writer deep(false);
+    for (int i = 0; i < 64; ++i) deep.BeginArray();
+    CHECK_MSG(deep.Ok(), deep.Error());
+    deep.BeginArray();
+    CHECK(!deep.Ok());
+    CHECK_MSG(deep.Error().find("64") != std::string::npos, deep.Error());
+
+    // A parsed tree is held to the same count whatever depth it starts at.
+    Json::Writer under(false);
+    for (int i = 0; i < 60; ++i) under.BeginArray();
+    under.Tree(parsed("[[[[[1]]]]]"));
+    CHECK_MSG(!under.Ok(), "60 open containers and a tree 5 deep is 65");
+}
+
+static void testTheWriterRecordsMisuseAndWritesNothingAfterIt() {
+    auto failed = [](auto&& use, const char* what) {
+        Json::Writer w(false);
+        use(w);
+        CHECK_MSG(!w.Ok(), what);
+        CHECK_MSG(!w.Error().empty(), std::string(what) + " has a reason");
+        CHECK_MSG(w.Take().empty(), std::string(what) + " leaves no text");
+    };
+    failed([](Json::Writer& w) { w.BeginObject().Int(1); }, "a value in an object with no key");
+    failed([](Json::Writer& w) { w.BeginArray().Key("a"); }, "a key in an array");
+    failed([](Json::Writer& w) { w.Key("a"); }, "a key at the top");
+    failed([](Json::Writer& w) { w.BeginObject().Key("a").Key("b"); }, "two keys in a row");
+    failed([](Json::Writer& w) { w.BeginObject().Key("a").EndObject(); }, "an object closed with a key waiting");
+    failed([](Json::Writer& w) { w.BeginObject().EndArray(); }, "an object closed as an array");
+    failed([](Json::Writer& w) { w.BeginArray().EndObject(); }, "an array closed as an object");
+    failed([](Json::Writer& w) { w.EndObject(); }, "an End with nothing open");
+    failed([](Json::Writer& w) { w.Int(1).Int(2); }, "a second top-level value");
+    failed([](Json::Writer& w) { w.BeginObject().Key("a").Int(1).Key("a").Int(2).EndObject(); }, "a key twice in one object");
+    failed([](Json::Writer& w) { w.BeginArray(Json::Writer::Layout::Inline).BeginArray(); }, "a container inside an inline array");
+    failed([](Json::Writer& w) { w.BeginArray(Json::Writer::Layout::Inline).BeginObject(); }, "an object inside an inline array");
+
+    // An unfinished document is not Ok to take: the text would be a half.
+    Json::Writer open(false);
+    open.BeginObject().Key("a").Int(1);
+    CHECK(open.Ok() && !open.Complete());
+    CHECK(open.Take().empty() && !open.Ok() && !open.Error().empty());
+    Json::Writer none(false);
+    CHECK(!none.Complete() && none.Take().empty() && !none.Ok());
+
+    // The same key under two parents is not a repeat; a repeat in a sibling object is not a repeat either.
+    Json::Writer fine(false);
+    fine.BeginObject().Key("a").BeginObject().Key("k").Int(1).EndObject().Key("b").BeginObject().Key("k").Int(2).EndObject().EndObject();
+    CHECK_MSG(fine.Ok(), fine.Error());
+    CHECK(fine.Take() == R"({"a":{"k":1},"b":{"k":2}})");
+
+    // The first reason is kept, and nothing after it writes.
+    Json::Writer first(false);
+    first.BeginObject().Int(1);
+    const std::string reason = first.Error();
+    first.Key("a").Int(2).EndObject().BeginArray();
+    CHECK(!first.Ok() && first.Error() == reason);
+}
+
+static void testTheWriterWritesAParsedTreeInTheOrderItsAuthorChose() {
+    const std::string source = R"({"zeta": 1, "alpha": [1, 2.5, {"y": true, "b": null, "m": "x"}], "mid": {"q": [], "a": {}}, "last": "end"})";
+    const Json::Value tree = parsed(source);
+    Json::Writer w(false);
+    w.Tree(tree);
+    CHECK_MSG(w.Ok(), w.Error());
+    const std::string text = w.Take();
+    CHECK_MSG(text == R"({"zeta":1,"alpha":[1,2.5,{"y":true,"b":null,"m":"x"}],"mid":{"q":[],"a":{}},"last":"end"})", text);
+    CHECK_MSG(sameTree(parsed(text), tree), "read back, the same tree in the same order");
+
+    // Inside a document under construction, as a member; an array of scalars is written inline when pretty.
+    Json::Writer in(true);
+    in.BeginObject().Key("Extra").Tree(parsed(R"({"b": [1, 2], "a": 1})")).Key("Last").Int(1).EndObject();
+    CHECK_MSG(in.Ok(), in.Error());
+    CHECK(in.Take() == "{\n  \"Extra\": {\n    \"b\": [1, 2],\n    \"a\": 1\n  },\n  \"Last\": 1\n}\n");
+
+    // Every type, written and read twice, is a fixed point.
+    const Json::Value every = parsed(R"([null, true, false, 0, -0, 1.25e-3, "s", [], {}, [[]], {"k": {"k": {"k": null}}}])");
+    Json::Writer once(true);
+    once.Tree(every);
+    const std::string first = once.Take();
+    Json::Writer twice(true);
+    twice.Tree(parsed(first));
+    CHECK_MSG(twice.Take() == first, first);
+
+    // A tree whose number is not finite (1e999 parses as infinity) is null on the way out.
+    Json::Writer inf(false);
+    inf.Tree(parsed("[1e999, -1e999]"));
+    CHECK(inf.Take() == "[null,null]");
+}
+
 static void runTests() {
     testParsesTheShapesTheEngineWrites();
     testDeepNestingIsRefusedRatherThanRecursedInto();
@@ -391,6 +693,13 @@ static void runTests() {
     testAByteOrderMarkIsNotPartOfTheDocument();
     testANumberIsReadWhateverTheLocalesDecimalPointIs();
     testTheStrictParseRefusesARepeatedKeyAndNothingElse();
+    testTheWriterWritesTheDocumentItWasToldAndTheParserReadsItBack();
+    testTheWritersStringsSurviveTheParserWhateverTheyHold();
+    testTheWritersNumbersAreTheShortestThatReadBackAndAlwaysUseAPoint();
+    testTheWriterRefusesNestingTheParserWouldRefuse();
+    testTheWriterRecordsMisuseAndWritesNothingAfterIt();
+    testTheWriterWritesAParsedTreeInTheOrderItsAuthorChose();
 }
 
-TEST_MAIN("test_json", 103)
+// 448 is the count on a machine with no comma-decimal locale (the writer's number case and the reader's each run fewer checks there); with one installed the count is higher, never lower.
+TEST_MAIN("test_json", 448)
