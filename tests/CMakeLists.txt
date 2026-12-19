@@ -170,6 +170,9 @@ add_engine_test(test_imagepixels)
 add_engine_test(test_gameruntime)
 add_engine_test(test_packaging)
 add_engine_test(test_userdata)
+# SKIP_RETURN_CODE 77: the user-file layer's fault injection needs a way to take the write permission away (becoming `nobody` as root, a chmod otherwise), a resource limit
+# and a fork; a leg this machine cannot make says NOT CHECKED (tests/TestHarness.hpp notChecked), and a suite that passed everything it ran and ended with one is Skipped.
+set_tests_properties(test_userdata PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_mixer)
 # The Android sound's policy, pure and header-only: when a stream is closed, opened anew and retried
 # (core/AudioStreamKeeper.hpp), and when the app has earned its sound back (platform/AudioWake.hpp).

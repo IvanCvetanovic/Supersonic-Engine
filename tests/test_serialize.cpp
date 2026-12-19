@@ -13,6 +13,7 @@
 #include "core/AssetVersion.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "core/AtomicFile.hpp"
+#include "platform/UserFile.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/Log.hpp"
 #include "core/CameraFollow.hpp"
@@ -1303,7 +1304,7 @@ static void testASceneSaveThatFailsPartWayLeavesThePreviousScene() {
 
     CHECK_MSG(slurp(path) == before,
               "the scene on disk is still the one before the failed save, not a truncated one");
-    CHECK_MSG(!exists(path + ".tmp"), "and no half-written temporary is left beside it");
+    CHECK_MSG(::test::tempFilesBeside(path).empty(), "and no half-written temporary is left beside it");
     std::remove(path.c_str());
 }
 
@@ -1332,7 +1333,7 @@ static void testAPrefabSaveThatFailsPartWayLeavesThePreviousPrefab() {
     }
 
     CHECK_MSG(slurp(path) == before, "the prefab on disk is still the previous one");
-    CHECK(!exists(path + ".tmp"));
+    CHECK_MSG(::test::tempFilesBeside(path).empty(), "no temporary is left beside it");
     std::remove(path.c_str());
 }
 
@@ -1350,7 +1351,7 @@ static void testAtomicFileReplacesTheTargetOnlyOnCommit() {
         CHECK(file.Commit());
     }
     CHECK(slurp(path) == "first\n");
-    CHECK(!exists(path + ".tmp"));
+    CHECK_MSG(::test::tempFilesBeside(path).empty(), "no temporary is left beside it");
 
     // Abandoned: the target is untouched, and the temporary is gone.
     {
@@ -1358,7 +1359,7 @@ static void testAtomicFileReplacesTheTargetOnlyOnCommit() {
         file.Stream() << "never committed";
     }
     CHECK_MSG(slurp(path) == "first\n", "an abandoned write does not touch the target");
-    CHECK(!exists(path + ".tmp"));
+    CHECK_MSG(::test::tempFilesBeside(path).empty(), "no temporary is left beside it");
 
     // Until the commit, the OLD content is what a reader sees.
     {
@@ -1369,7 +1370,7 @@ static void testAtomicFileReplacesTheTargetOnlyOnCommit() {
         CHECK(file.Commit());
     }
     CHECK(slurp(path) == "second\n");
-    CHECK(!exists(path + ".tmp"));
+    CHECK_MSG(::test::tempFilesBeside(path).empty(), "no temporary is left beside it");
 
     // A second Commit is refused rather than renaming a file that is gone.
     {
@@ -1379,6 +1380,73 @@ static void testAtomicFileReplacesTheTargetOnlyOnCommit() {
         CHECK(!file.Commit());
     }
     CHECK(slurp(path) == "third\n");
+    std::remove(path.c_str());
+}
+
+
+// S20: the temporary is a UNIQUE name made by exclusive create, so a second writer, a stale file and a planted one are never clobbered, and the content is
+// synced before the rename. The fallback in place (a temporary that cannot be made) is kept for a file a person authors.
+static void testAtomicFileMakesAUniqueTempAndSyncsBeforeTheRename() {
+    const std::string path = "test_atomic_unique_tmp.txt";
+    std::remove(path.c_str());
+    std::remove((path + ".tmp").c_str());
+    std::remove((path + ".tmp-planted").c_str());
+    {
+        std::ofstream plant(path + ".tmp", std::ios::binary);
+        plant << "an old fixed-name temporary somebody left";
+    }
+    {
+        std::ofstream plant(path + ".tmp-planted", std::ios::binary);
+        plant << "another writer's half";
+    }
+
+    // Two writers on one target at once: each has a temporary of its own, both commit, the last commit is the file.
+    {
+        AtomicFile a(path, /*binary*/ true);
+        AtomicFile b(path, /*binary*/ true);
+        CHECK(a.IsOpen() && b.IsOpen());
+        a.Stream() << "AAAA";
+        b.Stream() << "BBBB";
+        a.Stream() << "aaaa";
+        b.Stream() << "bbbb";
+        const std::uint64_t before = UserFile::SyncCalls();
+        CHECK_MSG(a.Commit(), "the first commits");
+        CHECK_MSG(UserFile::SyncCalls() >= before + 2, "its content and its folder were synced");
+        CHECK(slurp(path) == "AAAAaaaa");
+        CHECK_MSG(b.Commit(), "and the second, whose temporary was never the first's");
+    }
+    CHECK_MSG(slurp(path) == "BBBBbbbb", "the last commit is the file, whole");
+    CHECK_MSG(slurp(path + ".tmp") == "an old fixed-name temporary somebody left", "a file at the old fixed temporary name is not consumed");
+    CHECK_MSG(slurp(path + ".tmp-planted") == "another writer's half", "nor is another writer's temporary");
+    CHECK_MSG(::test::tempFilesBeside(path) == (std::vector<std::string>{path + ".tmp", path + ".tmp-planted"}), "and nothing else is left beside it");
+    std::remove(path.c_str());
+    std::remove((path + ".tmp").c_str());
+    std::remove((path + ".tmp-planted").c_str());
+}
+
+static void testAtomicFileWritesInPlaceWhereNoTemporaryCanBeMade() {
+    const std::string path = "test_atomic_inplace_tmp.txt";
+    std::remove(path.c_str());
+    {
+        std::ofstream first(path, std::ios::binary);
+        first << "old";
+    }
+    // Every temporary name the writer tries is a folder: none can be made, which is what a read-only folder beside a writable file is.
+    std::error_code ec;
+    std::filesystem::create_directories(path + ".tmp-fixed", ec);
+    UserFile::SetTempNameSource([](int) { return std::string("fixed"); });
+    {
+        AtomicFile file(path, /*binary*/ true);
+        CHECK_MSG(file.IsOpen(), "the save still goes ahead, as it did before temporaries were unique");
+        file.Stream() << "in place";
+        file.Stream().flush();
+        CHECK_MSG(slurp(path) == "in place", "and it is written in place (the target changes before the commit)");
+        CHECK(file.Commit());
+    }
+    UserFile::SetTempNameSource(nullptr);
+    CHECK(slurp(path) == "in place");
+    CHECK_MSG(std::filesystem::is_directory(path + ".tmp-fixed", ec), "what held the temporary's name is left as it was");
+    std::filesystem::remove_all(path + ".tmp-fixed", ec);
     std::remove(path.c_str());
 }
 
@@ -5164,6 +5232,8 @@ static void runTests() {
     testAPrefabWithANonFiniteNumberIsStillReadable();
     testAPrefabSaveThatFailsPartWayLeavesThePreviousPrefab();
     testAtomicFileReplacesTheTargetOnlyOnCommit();
+    testAtomicFileMakesAUniqueTempAndSyncsBeforeTheRename();
+    testAtomicFileWritesInPlaceWhereNoTemporaryCanBeMade();
     testASaveToAnUnwritablePathFailsAndCreatesNothing();
     testJsonRoundTrip();
     testJsonRejectsGarbage();
@@ -5222,4 +5292,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1446)
+TEST_MAIN("test_serialize", 1460)

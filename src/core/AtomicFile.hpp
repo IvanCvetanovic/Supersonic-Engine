@@ -20,6 +20,12 @@ namespace Supersonic {
 // sibling always is. PipelineCache has done this since it was written; this is
 // the same thing for the files a person authors.
 //
+// The temporary has a name of its own ("<file>.tmp-<token>", made by exclusive create, S20)
+// and its bytes are synced before the rename and the folder after it. It used to be the one
+// fixed "<file>.tmp": two writers of one file shared it, and a stale one was overwritten.
+// Where no temporary can be made the save is still written in place, as it always was; a
+// PLAYER's file has no such fallback (platform/UserFile.hpp).
+//
 //     AtomicFile file(path);
 //     if (!file.IsOpen()) return failure;
 //     file.Stream() << content;

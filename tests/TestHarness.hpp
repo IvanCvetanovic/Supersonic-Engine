@@ -6,10 +6,13 @@
 // pure-logic checks would cost more than it returns. Each test binary is a
 // plain executable that returns non-zero on failure, which is all CTest needs.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #if defined(_MSC_VER)
 #include <crtdbg.h>
@@ -70,6 +73,23 @@ inline void notChecked(const std::string& what) {
     if (!g_notCheckedWhat.empty()) g_notCheckedWhat += "; ";
     g_notCheckedWhat += what;
     report(true, "(NOT CHECKED)", __FILE__, __LINE__, what);
+}
+
+// The names beside `path` that a writer's temporary would carry: `<name>.tmp`, `<name>.tmp-<token>`, `<name>.part`. A check that "no temporary is
+// left" used to look for the one fixed name `<name>.tmp`; AtomicFile's temps are unique since S20, so a check for that name alone can never fail.
+inline std::vector<std::string> tempFilesBeside(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> found;
+    std::error_code ec;
+    const fs::path file(path);
+    const fs::path folder = file.parent_path().empty() ? fs::path(".") : file.parent_path();
+    const std::string base = file.filename().string();
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.rfind(base + ".tmp", 0) == 0 || name.rfind(base + ".part", 0) == 0) found.push_back(name);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
 }
 
 inline bool nearly(float a, float b, float eps = 1e-4f) {
