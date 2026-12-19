@@ -271,6 +271,11 @@ struct RestoreResult {
 // the reason, when the slot cannot be read or there is no manager: nothing was queued and the world was not touched.
 RestoreResult Restore(entt::registry& registry, const std::filesystem::path& folder, const std::string& slot, const RestoreOptions& options = {});
 
+// Whether a slot's `Scene` is a path a restore may make the open scene's: non-empty, at most kMaxSceneBytes, no control character, not absolute (no leading `/` or `\`), no drive
+// letter, and no `..` component. The slot file is data a player may have edited or been given, and the open path is what "Save Scene" writes to: a restore adopts the scene only when
+// this says yes (the slot still reports what it said, in SlotInfo::scene), and Restore says in `read.warnings` when it did not.
+bool PlausibleScenePath(const std::string& scene);
+
 // Queues an envelope already read. The snapshot gets the envelope's Globals (or none, which empties the store). By reference it COPIES the snapshot's tree (the envelope stays whole, for a
 // caller that queues it twice); given up with std::move it moves the tree into the request and leaves the envelope's `snapshot` empty, which is what Restore does and why a queued
 // Restore's `read.envelope.snapshot` is empty.

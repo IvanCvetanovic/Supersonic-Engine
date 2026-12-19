@@ -1184,6 +1184,23 @@ DeleteResult Delete(const fs::path& folder, const std::string& slot) {
 
 // ---- restore -------------------------------------------------------------------------------------------------------------------------
 
+bool PlausibleScenePath(const std::string& scene) {
+    if (scene.empty() || scene.size() > kMaxSceneBytes) return false;
+    for (const char c : scene) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return false;
+    }
+    if (scene[0] == '/' || scene[0] == '\\') return false;
+    if (scene.size() >= 2 && scene[1] == ':' && std::isalpha(static_cast<unsigned char>(scene[0])) != 0) return false;
+    std::size_t start = 0;
+    while (start <= scene.size()) {
+        std::size_t end = scene.find_first_of("/\\", start);
+        if (end == std::string::npos) end = scene.size();
+        if (scene.compare(start, end - start, "..") == 0) return false;
+        start = end + 1;
+    }
+    return true;
+}
+
 namespace {
 
 // What both Queue overloads do once they hold a snapshot of their own to hand on.
@@ -1195,7 +1212,8 @@ bool queueSnapshot(SceneManager& manager, Json::Value snapshot, const Envelope& 
         }
         // The slot's globals and nobody else's: the member the snapshot loader reads is set from the envelope, or to null, which it treats as none and so empties the store.
         snapshot.Set("Globals", envelope.hasGlobals ? envelope.globals : Json::Value{});
-        manager.RequestRestore(std::move(snapshot), label, envelope.slot.scene);
+        // The scene the slot names becomes the open path only when it is one of the game's (PlausibleScenePath); otherwise the open path is left as it is.
+        manager.RequestRestore(std::move(snapshot), label, PlausibleScenePath(envelope.slot.scene) ? envelope.slot.scene : std::string());
         return true;
     } catch (const std::exception& e) {
         if (why != nullptr) *why = std::string("the restore could not be queued: ") + e.what();
@@ -1251,6 +1269,9 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
             return result;
         }
         result.queued = true;
+        if (!result.read.envelope.slot.scene.empty() && !PlausibleScenePath(result.read.envelope.slot.scene)) {
+            result.read.warnings.push_back(result.label + " names a scene (" + capText(result.read.envelope.slot.scene, 60) + ") that is not a relative path inside the game, so the scene was not adopted as the open one");
+        }
     } catch (const std::exception& e) {
         result.queued = false;
         result.error = std::string("the slot could not be restored: ") + e.what();

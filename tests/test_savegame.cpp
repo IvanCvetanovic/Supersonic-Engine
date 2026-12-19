@@ -3653,6 +3653,50 @@ static void testARestoreIsQueuedAtOnceAndAppliedAtTheFrameBoundaryAsAReplace() {
     drop(folder.parent_path());
 }
 
+// The slot's `Scene` becomes the manager's open path, which "Save Scene" writes to and the editor reloads from: it is a string out of a file the player may have edited or got from
+// somebody else. An absolute path, a drive, a `..` or a control character is not a scene of the game, and is not adopted (the slot still lists it as its words); a path of the
+// game's own is.
+static void testASlotsSceneNameIsAdoptedOnlyIfItIsAPlausibleRelativePath() {
+    const std::vector<std::pair<std::string, bool>> rows = {
+        {"assets/scenes/Cave.scene", true},   {"Cave.scene", true},          {"assets\\scenes\\Cave.scene", true}, {"scenes/a b/c.scene", true},     {"a..b/c.scene", true},
+        {"/etc/cron.d/x", false},             {"\\\\server\\share\\x.scene", false}, {"C:/Windows/x.scene", false}, {"c:x.scene", false},    {"../../x.scene", false},
+        {"scenes/../../x.scene", false},      {"scenes/..", false},          {"scenes\\..\\x.scene", false},  {"a\nb.scene", false},               {std::string("a\0b", 3), false},
+    };
+    for (const auto& row : rows) {
+        const bool plausible = sg::PlausibleScenePath(row.first);
+        CHECK_MSG(plausible == row.second, "'" + row.first + "' " + (row.second ? "is" : "is not") + " a path a slot may name");
+    }
+    CHECK_MSG(!sg::PlausibleScenePath("") && !sg::PlausibleScenePath(std::string(sg::kMaxSceneBytes + 1, 'a')), "an empty path and one past the cap are not");
+
+    const fs::path folder = scratch("scenepath") / "saves";
+    for (const auto& row : rows) {
+        const std::string text = envelopeText("1", std::string(R"({"Name": "N", "PlayTime": 1, "Scene": )") + "\"" + Json::Escape(row.first) + "\"" + "}");
+        const sg::ReadResult read = sg::ParseEnvelope(text, "scene.sav");
+        CHECK_MSG(read.ok(), read.error);
+        entt::registry registry;
+        SceneManager manager;
+        manager.AdoptLoaded("assets/scenes/Open.scene");
+        registry.ctx().emplace<SceneManager*>(&manager);
+        std::string why;
+        CHECK_MSG(sg::Queue(manager, read.envelope, "saves/scene.sav", &why), why);
+        SerializationResult applied;
+        CHECK(manager.ApplyPending(registry, applied) && applied.ok);
+        CHECK_MSG(manager.CurrentPath() == (row.second ? row.first : std::string("assets/scenes/Open.scene")), "a slot that names '" + row.first + "' leaves the open path as '" + manager.CurrentPath() + "'");
+    }
+    // Through Restore the answer says what was not adopted, and the slot still tells a menu what it said.
+    spit(folder / "odd.sav", envelopeText("1", R"({"Name": "N", "PlayTime": 1, "Scene": "../../elsewhere.scene"})"));
+    entt::registry target;
+    SceneManager open;
+    open.AdoptLoaded("assets/scenes/Open.scene");
+    target.ctx().emplace<SceneManager*>(&open);
+    const sg::RestoreResult restored = sg::Restore(target, folder, "odd");
+    CHECK_MSG(restored.queued && restored.read.envelope.slot.scene == "../../elsewhere.scene", "the slot's own words are kept: " + restored.error);
+    bool said = false;
+    for (const std::string& warning : restored.read.warnings) said = said || (contains(warning, "scene") && contains(warning, "not adopted"));
+    CHECK_MSG(said, "and the answer says the scene was not adopted: " + joined(restored.read.warnings));
+    drop(folder.parent_path());
+}
+
 static void testARestoreThatCannotBeAppliedDestroysNothingAndSaysSo() {
     const fs::path folder = scratch("restorefail") / "saves";
     entt::registry target;
@@ -4341,6 +4385,7 @@ static void runTests() {
     testAListAndAReadAgreeAboutABOMAndTheListIsAHint();
     testDeleteRemovesTheOldestGenerationFirstAndTheSlotLast();
     testARestoreIsQueuedAtOnceAndAppliedAtTheFrameBoundaryAsAReplace();
+    testASlotsSceneNameIsAdoptedOnlyIfItIsAPlausibleRelativePath();
     testARestoreThatCannotBeAppliedDestroysNothingAndSaysSo();
     testARestoreReplacesThePersistentEntitiesWhereASwitchWouldRestoreEachTwice();
     testARecordedRestoreIsALoadLineAndTheNextCheckpointHoldsTheSlot();
