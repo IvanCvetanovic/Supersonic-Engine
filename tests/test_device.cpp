@@ -1044,22 +1044,26 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
             r = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
             b = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
         };
+        // The compact scene set (a GPU that allows few storage buffers, or SUPERSONIC_TEST_COMPACT_SCENE=1) has no sky and no lit surface, so there is no picture of the environment to read: the
+        // slot is still built and invalidated there (the renderer's answers and its log line are held either way), and what is not held is the colour. The first run of the validation step's
+        // compact leg found it out: the middle of the picture was black, r and b equal.
+        const bool seesTheSky = !f.device->UsesCompactSceneSet();
         double r = 0.0, b = 0.0;
         harness.Render(camera, 2);
         middle(r, b);
-        CHECK_MSG(r > 2.0 * b && r > 0.1, "a scene whose HDRI is red is lit, and its sky drawn, red (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
+        if (seesTheSky) CHECK_MSG(r > 2.0 * b && r > 0.1, "a scene whose HDRI is red is lit, and its sky drawn, red (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
 
         writeFlatRadiance(path, blue);   // edited in another program
         harness.Render(camera, 2);
         middle(r, b);
-        CHECK_MSG(r > 2.0 * b, "an edit alone changes nothing: the slot was built from this path and the scene still names it (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
+        if (seesTheSky) CHECK_MSG(r > 2.0 * b, "an edit alone changes nothing: the slot was built from this path and the scene still names it (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
 
         Log::Clear();
         CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "the renderer says a slot held the file");
         CHECK_MSG(!harness.Renderer().InvalidateEnvironment((folder / "never_loaded.hdr").generic_string()), "and says no for a file no slot was built from");
         harness.Render(camera, 2);
         middle(r, b);
-        CHECK_MSG(b > 2.0 * r && b > 0.1, "and the next frame reads the edited file: the same sky, blue (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
+        if (seesTheSky) CHECK_MSG(b > 2.0 * r && b > 0.1, "and the next frame reads the edited file: the same sky, blue (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
         bool timed = false;
         for (const Log::Entry& entry : Log::Snapshot()) {
             if (entry.category == "VulkanRenderer" && entry.message.find(path + " changed on disk and was read again in ") != std::string::npos) timed = true;
@@ -1118,5 +1122,5 @@ int main() {
     // extension) exists only without them, so the suite makes 141 checks in a tree with none and 140 in the validation tree. S15's review pass
     // set 141 from the first and `tools/check.sh validation` failed it as "skipped work" at 140; a floor that one of the two legs cannot reach
     // is not a floor.
-    return ::test::summary("test_device", 140);
+    return ::test::summary("test_device", 154);
 }
