@@ -360,6 +360,25 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: the host of S20's checks that only a real machine can make (docs/planning/2026-12-19-s20-local-handoff.md). In its `write` and `check`
+# modes it needs no window: it writes and reads a settings file through PlayerSettings and the user-file layer (and, with a pause, through WriteAtomic's
+# half-written seam, so that a script can kill it there: Windows' TerminateProcess is the leg the cloud box cannot run). In its `apply` mode it runs the
+# real SupersonicApp with a layer that applies the file to the real window, so that a saved fullscreen mode is tried against a real mode list.
+add_executable(settings_host settings_host.cpp)
+target_link_libraries(settings_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(settings_host PRIVATE /W4)
+else()
+    target_compile_options(settings_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(settings_host PRIVATE /WX)
+    else()
+        target_compile_options(settings_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: THE TRACE HOST of the simulation corpus (HU17, C0, FROZEN once it landed). The real SupersonicApp with
 # the observer tests/trace/TraceLayer.hpp and the corpus's extras (tests/trace/Extras.hpp) pushed, writing one text line per
 # tick and per frame to the file named by SUPERSONIC_TRACE, so that tools/verify-sim-corpus.sh can compare two builds of
