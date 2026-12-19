@@ -1630,7 +1630,10 @@ void SupersonicApp::Run() {
 
         // The plugin poll above is one stat. This one is a clock read and a scan of the table until a path's turn comes: each path is looked at once
         // an interval (a quarter of a second), not once a frame, and a file that changed is reported one settle delay after it was seen (S31).
-        if (m_manifest.assetWatching) m_assetWatcher.Poll();
+        if (m_manifest.assetWatching) {
+            SUPERSONIC_PROFILE(AssetWatch);
+            m_assetWatcher.Poll();
+        }
         if (m_options.maxFrames > 0 && frame == 2) {
             SUPERSONIC_LOG_INFO("SelfCheck") << "Watching "
                 << m_assetWatcher.WatchedCount() << " asset path(s) for changes.";
@@ -2080,6 +2083,7 @@ void SupersonicApp::Run() {
             m_assetSweepPacer.Request();
         }
         if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {
+            SUPERSONIC_PROFILE(AssetWatch);
             // One table of every path a scene can hold (core/AssetRefs.hpp), which the rename repointer reads too. The list that was here, written out
             // component by component, had no gloss map, no reflection probe and no scene HDRI, and said in a comment why it had no overlay: a 2D game
             // names hundreds (Magic Portals ships 730 lightmaps), `Watch` never forgets a path and each watched path is a look every interval, which

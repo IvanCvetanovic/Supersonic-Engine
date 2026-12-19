@@ -3100,6 +3100,28 @@ static void testTheProfilerCountsAndTimesQueueDrains() {
     CHECK_MSG(Profiler::QueueDrains() == 0 && Profiler::Milliseconds(ProfileZone::QueueDrain) == 0.0, "a frame starts at zero");
 }
 
+static void testTheProfilerHasAZoneForTheAssetWatcherAndANameForEveryZone() {
+    // S31: the watcher's poll and its sweep are one zone, so that the cost of watching files can be read in the [Profiler] block and in the statistics panel.
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < Profiler::kZoneCount; ++i) {
+        const char* name = Profiler::Name(static_cast<ProfileZone>(i));
+        CHECK_MSG(name != nullptr && name[0] != '\0', "zone " + std::to_string(i) + " has a name");
+        if (name) names.insert(name);
+    }
+    CHECK_MSG(names.size() == Profiler::kZoneCount, "and no two zones share one");
+    const char* watch = Profiler::Name(ProfileZone::AssetWatch);
+    CHECK_MSG(watch != nullptr && std::string(watch) == "Asset Watch", "the watcher's zone is Asset Watch");
+
+    // Two scopes in a frame (the poll, then the sweep) add up and a new frame starts at zero.
+    Profiler::BeginFrame();
+    { SUPERSONIC_PROFILE(AssetWatch); }
+    { SUPERSONIC_PROFILE(AssetWatch); }
+    CHECK(Profiler::Milliseconds(ProfileZone::AssetWatch) >= 0.0);
+    CHECK_MSG(Profiler::Milliseconds(ProfileZone::Physics) == 0.0, "and no other zone moved");
+    Profiler::BeginFrame();
+    CHECK_MSG(Profiler::Milliseconds(ProfileZone::AssetWatch) == 0.0, "a frame starts at zero");
+}
+
 static void testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour() {
     GameManifest manifest;
     CHECK_EQ(manifest.sceneSamples, 0u);
@@ -4394,6 +4416,7 @@ static void runTests() {
     testPerfVerdictSaysWhereTheFrameWaited();
     testThePerfOverlayKeepsAReportOfEachSizeMeasured();
     testTheProfilerCountsAndTimesQueueDrains();
+    testTheProfilerHasAZoneForTheAssetWatcherAndANameForEveryZone();
     testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
@@ -4430,4 +4453,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_gameruntime", 4089)
+TEST_MAIN("test_gameruntime", 4114)

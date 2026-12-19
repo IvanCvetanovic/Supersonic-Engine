@@ -113,6 +113,19 @@ public:
     size_t LastPollStats() const { return m_lastPollStats; }
     uint64_t TotalStats() const { return m_totalStats; }
 
+    // The three pieces of arithmetic the cost model rests on, public and pure so that each is held with the very bits that make it matter (tests/test_assetwatcher.cpp)
+    // and not only through the watcher that calls them.
+    //
+    // Where the n-th path ever watched starts in the interval, as a fraction of it: frac(n * 0.6180339887498949), the golden ratio's fractional part, so that any run of
+    // consecutive paths is spread over the interval as evenly as numbers can be.
+    static double PhaseOfNthWatch(uint64_t n);
+    // The wait after `failures` failed looks in a row: the interval doubled once for each, never past the ceiling and never below the interval (a ceiling under the
+    // interval is the interval), and no loop that runs for a path that has failed for a year.
+    static double Backoff(const Options& options, uint32_t failures);
+    // The first of a path's own times (origin + n * interval) that is AFTER `now`: late by a whole interval or more (a hitch, a breakpoint) it is still one of them. For an
+    // interval of 0 or less every poll is a look, and the answer is `now`.
+    static double NextRegular(double origin, double interval, double now);
+
     std::vector<std::string> WatchedPaths() const {
         std::vector<std::string> paths;
         paths.reserve(m_watched.size());

@@ -150,6 +150,57 @@ static void testTheOptionsAreTheDocumentedDefaults() {
     CHECK_NEAR(watcher.GetOptions().interval, 1.0);
 }
 
+static void testThePureArithmeticOfTheCostModelHoldsItsBits() {
+    // The phase of the n-th path: frac(n * 0.6180339887498949), and any run of them is spread over the interval as evenly as numbers can be.
+    CHECK_MSG(AssetWatcher::PhaseOfNthWatch(0) == 0.0, "the zeroth is the start");
+    CHECK_MSG(AssetWatcher::PhaseOfNthWatch(1) == 0.6180339887498949, "the first is the golden fraction itself");
+    CHECK_MSG(std::abs(AssetWatcher::PhaseOfNthWatch(2) - 0.2360679774997898) < 1e-15, "the second is the next multiple, taken mod 1");
+    CHECK_MSG(std::abs(AssetWatcher::PhaseOfNthWatch(3) - 0.8541019662496847) < 1e-15, "and the third");
+    std::vector<size_t> sixteenths(16, 0);
+    bool inside = true;
+    for (uint64_t n = 1; n <= 1000; ++n) {
+        const double phase = AssetWatcher::PhaseOfNthWatch(n);
+        inside = inside && phase >= 0.0 && phase < 1.0;
+        if (phase >= 0.0 && phase < 1.0) ++sixteenths[static_cast<size_t>(phase * 16.0)];
+    }
+    CHECK_MSG(inside, "every phase is in [0, 1)");
+    bool even = true;
+    for (size_t count : sixteenths) even = even && count >= 61 && count <= 64;
+    CHECK_MSG(even, "a thousand paths put 62 or 63 (61 to 64) in each sixteenth of the interval");
+
+    // The back-off: the interval doubled for each failure in a row, to the ceiling, and never below the interval.
+    const AssetWatcher::Options defaults;
+    const double expected[] = {0.25, 0.5, 1.0, 2.0, 4.0, 4.0, 4.0};
+    for (uint32_t failures = 0; failures < 7; ++failures)
+        CHECK_MSG(AssetWatcher::Backoff(defaults, failures) == expected[failures], "failures " + std::to_string(failures) + ": " + std::to_string(AssetWatcher::Backoff(defaults, failures)));
+    CHECK_MSG(AssetWatcher::Backoff(defaults, 4000000000u) == 4.0, "and a path that has failed for a year waits what a path that failed six times does");
+    AssetWatcher::Options oddCeiling = defaults;
+    oddCeiling.maxBackoff = 3.0;
+    CHECK_MSG(AssetWatcher::Backoff(oddCeiling, 4) == 3.0 && AssetWatcher::Backoff(oddCeiling, 3) == 2.0, "a ceiling between two doublings is where it stops");
+    AssetWatcher::Options underTheInterval = defaults;
+    underTheInterval.maxBackoff = 0.1;
+    CHECK_MSG(AssetWatcher::Backoff(underTheInterval, 0) == 0.25 && AssetWatcher::Backoff(underTheInterval, 9) == 0.25, "a ceiling under the interval is the interval");
+    AssetWatcher::Options everyPoll = defaults;
+    everyPoll.interval = 0.0;
+    CHECK_MSG(AssetWatcher::Backoff(everyPoll, 0) == 0.0 && AssetWatcher::Backoff(everyPoll, 4000000000u) == 0.0, "an interval of 0 has no back-off, and is not a loop of four billion turns");
+
+    // The next of a path's own times after now.
+    CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.25, 100.1) == 100.25, "the next place after a look soon after the last");
+    CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.25, 100.25) == 100.5, "a look exactly on a place is followed by the next one, not the same");
+    CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.25, 100.3) == 100.5, "a look between two");
+    CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.25, 1000.1) == 1000.25, "a hitch of fifteen minutes lands on a place of its own, not 0.25 s after the late look");
+    CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.25, 99.0) == 99.25, "the places run both ways from the origin");
+    CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.0, 100.3) == 100.3 && AssetWatcher::NextRegular(100.0, -1.0, 100.3) == 100.3, "an interval of 0 or less is a look at every poll");
+    // Rounding: where the quotient of (now - origin) by a non-binary interval comes out just under the whole number it should be, the product lands ON now, and the place
+    // must still be after it. Each of these (origin, interval, now) is a real case found by search: without the last line of the function it answers `now`.
+    struct Rounded { double origin, interval, now; };
+    const Rounded rounded[] = {{101.18447048926951, 0.3, 160.5844704892695}, {101.30093705098716, 0.1, 130.00093705098715}, {100.72198900038107, 0.05, 213.62198900038106}};
+    for (const Rounded& c : rounded) {
+        const double next = AssetWatcher::NextRegular(c.origin, c.interval, c.now);
+        CHECK_MSG(next > c.now && next <= c.now + c.interval * 1.0000001, "the place after " + std::to_string(c.now) + " is after it, and no more than an interval on: " + std::to_string(next));
+    }
+}
+
 static void testAThousandPathsCostAboutASixteenthOfThemAFrame() {
     // 16 frames to an interval (a quarter of a second at 64 frames a second), 1,000 paths: each frame looks at 61 to 64 of them, never at 1,000 and never at
     // none after the first interval, and every 16 frames look at each path exactly once.
@@ -288,6 +339,67 @@ static void testAReappearingFileStillFiresWithinTheBackedOffInterval() {
     CHECK_MSG(rig.looksOf(path) - before >= 7 && rig.looksOf(path) - before <= 9, "back to a look every quarter second: " + std::to_string(rig.looksOf(path) - before) + " in 2 s");
 }
 
+static void testABackOffNeverPassesTheCeilingOrUndercutsTheInterval() {
+    // The ceiling is a number of seconds and not a power of two times the interval: the doubling alone steps over it (0.25, 0.5, 1, 2, 4).
+    {
+        AssetWatcher::Options options;
+        options.maxBackoff = 3.0;
+        Rig rig(false, options);
+        rig.watcher.Watch("virtual:key");
+        rig.runFor(60.0);
+        const std::vector<double>& at = rig.looks["virtual:key"];
+        bool capped = at.size() > 10;
+        std::string gaps;
+        for (size_t i = at.size() < 5 ? 1 : at.size() - 4; i < at.size(); ++i) {
+            gaps += std::to_string(at[i] - at[i - 1]) + " ";
+            capped = capped && std::abs((at[i] - at[i - 1]) - 3.0) < 1e-9;
+        }
+        CHECK_MSG(capped, "a ceiling of 3 s holds at 3 s, not at the 4 s the next doubling would give: " + gaps);
+    }
+    // A ceiling below the interval is no reason to look more often than the interval on a path that cannot be looked at.
+    {
+        AssetWatcher::Options options;
+        options.maxBackoff = 0.1;
+        Rig rig(false, options);
+        rig.watcher.Watch("virtual:key");
+        rig.runFor(10.0);
+        const std::vector<double>& at = rig.looks["virtual:key"];
+        bool atTheInterval = at.size() > 20;
+        std::string gaps;
+        for (size_t i = at.size() < 5 ? 1 : at.size() - 4; i < at.size(); ++i) {
+            gaps += std::to_string(at[i] - at[i - 1]) + " ";
+            atTheInterval = atTheInterval && std::abs((at[i] - at[i - 1]) - options.interval) < 1e-9;
+        }
+        CHECK_MSG(atTheInterval, "a ceiling under the interval is the interval: " + gaps);
+    }
+}
+
+static void testASuccessEndsABackOff() {
+    // A path that was missing for long enough to be at the ceiling, and then came back and was reloaded, is on the regular interval again: if it goes missing
+    // once more, the first wait is the short one and not the ceiling it had reached before.
+    Rig rig;
+    const std::string path = "assets/models/flaky.gltf";
+    rig.watcher.Watch(path);
+    rig.runFor(30.0);
+    rig.files[path] = {5000, 2048};
+    rig.runFor(6.0);
+    CHECK_EQ(rig.fired.size(), size_t{1});
+
+    rig.files.erase(path);
+    const size_t before = rig.looks[path].size();
+    rig.runFor(10.0);
+    const std::vector<double>& at = rig.looks[path];
+    CHECK_MSG(at.size() >= before + 4, "looked at again after it went: " + std::to_string(at.size() - before));
+    if (at.size() >= before + 4) {
+        // at[before] is the look that found it gone (the failure that starts the new back-off); the waits after it are 0.5, 1, 2, as for a path never seen before.
+        const double first = at[before + 1] - at[before];
+        const double second = at[before + 2] - at[before + 1];
+        const double third = at[before + 3] - at[before + 2];
+        CHECK_MSG(std::abs(first - 0.5) < 1e-9 && std::abs(second - 1.0) < 1e-9 && std::abs(third - 2.0) < 1e-9,
+                  "the back-off starts over: " + std::to_string(first) + " " + std::to_string(second) + " " + std::to_string(third));
+    }
+}
+
 static void testAnEditedFileFiresAfterOneIntervalAndASettleDelayAtMost() {
     Rig rig;
     rig.files["a.png"] = {1000, 10};
@@ -359,9 +471,62 @@ static void testAFileStillBeingWrittenDoesNotFire() {
     CHECK_EQ(rig.fired.size(), size_t{1});
     // Five looks saw it growing; the sixth saw the same as the fifth, and that is the first that may fire: not one of the five before it.
     CHECK_EQ(rig.looksOf("big.png") - looksBefore, size_t{6});
+    {
+        // And the looks of a file that is still moving are a settle interval apart, not one a frame: the wait is what lets a writer finish.
+        const std::vector<double>& at = rig.looks["big.png"];
+        bool apart = at.size() == looksBefore + 6;
+        std::string gaps;
+        for (size_t i = looksBefore + 1; i < at.size(); ++i) {
+            gaps += std::to_string(at[i] - at[i - 1]) + " ";
+            apart = apart && at[i] - at[i - 1] >= AssetWatcher::Options{}.settleInterval - 1e-9;
+        }
+        CHECK_MSG(apart, "the looks at a file being written are a settle interval apart: " + gaps);
+    }
     CHECK_MSG(growsLeft == 0, "the writer had finished when it fired");
     CHECK_EQ(rig.files["big.png"].size, uint64_t{600});
     CHECK_EQ(rig.runFor(3.0), size_t{0});
+}
+
+static void testAChangeCostsOneExtraLookAndNoMoreAndTheTwoLooksAreASettleIntervalApart() {
+    // The same path on the same clock, three ways: never touched, changed and left changed, and changed and put back after the look that saw it. A change costs the look
+    // that settles it (or cancels it) and nothing else: the one that saw it was a look the path was owed anyway, and the next owed one comes at its own place.
+    const double end = 112.0;
+    const auto make = [](Rig& rig) {
+        rig.files["x.png"] = {1000, 10};
+        rig.watcher.Watch("x.png");
+        rig.runFor(2.0);
+    };
+    Rig quiet;
+    make(quiet);
+    quiet.runFor(end - quiet.now);
+
+    Rig changed;
+    make(changed);
+    const double editedAt = changed.now;
+    changed.files["x.png"] = {1002, 14};
+    changed.runFor(end - changed.now);
+    CHECK_EQ(changed.fired.size(), size_t{1});
+    CHECK_MSG(changed.looksOf("x.png") == quiet.looksOf("x.png") + 1, "a change that settles costs one look more than none: " + std::to_string(changed.looksOf("x.png")) + " against " + std::to_string(quiet.looksOf("x.png")));
+
+    Rig revoked;
+    make(revoked);
+    revoked.files["x.png"] = {1002, 14};
+    CHECK_MSG(revoked.frameUntilLooked("x.png"), "the change is looked at");
+    revoked.files["x.png"] = {1000, 10};
+    revoked.runFor(end - revoked.now);
+    CHECK_EQ(revoked.fired.size(), size_t{0});
+    CHECK_MSG(revoked.looksOf("x.png") == quiet.looksOf("x.png") + 1, "and so does one that is put back: " + std::to_string(revoked.looksOf("x.png")) + " against " + std::to_string(quiet.looksOf("x.png")));
+
+    // The two looks that settle it are a settle interval apart (and not more than a frame over it), and the callback is made on the second.
+    const std::vector<double>& at = changed.looks["x.png"];
+    size_t first = 0;
+    while (first < at.size() && at[first] <= editedAt) ++first;
+    CHECK_MSG(first + 1 < at.size() && !changed.firedAt.empty(), "both looks are there");
+    if (first + 1 < at.size() && !changed.firedAt.empty()) {
+        const double settle = AssetWatcher::Options{}.settleInterval;
+        CHECK_MSG(at[first + 1] - at[first] >= settle - 1e-9 && at[first + 1] - at[first] <= settle + kFrame + 1e-9, "the second look is a settle interval after the first: " + std::to_string(at[first + 1] - at[first]));
+        CHECK_MSG(changed.firedAt[0] == at[first + 1], "and the callback is made on it");
+    }
 }
 
 static void testAFileThatChangesUnderAnUnchangedTimeIsStillChanged() {
@@ -413,6 +578,38 @@ static void testAChangedBackFileDoesNotFire() {
     CHECK_EQ(rig.runFor(1.0), size_t{1});
 }
 
+static void testAChangeSeenAgainAfterItWasCancelledNeedsItsOwnSettling() {
+    // A file seen at a new state and then back at its old one, and then at the new one again: the first sighting of the second change settles like any other. It does not
+    // fire on the strength of the look that saw the first.
+    Rig rig;
+    rig.files["flip.png"] = {1000, 10};
+    rig.watcher.Watch("flip.png");
+    rig.runFor(1.0);
+    const AssetStat changed{1002, 14};
+    rig.files["flip.png"] = changed;
+    CHECK_MSG(rig.frameUntilLooked("flip.png"), "the change is looked at");
+    rig.files["flip.png"] = {1000, 10};
+    CHECK_MSG(rig.frameUntilLooked("flip.png"), "and the file is seen back as it was");
+    rig.files["flip.png"] = changed;
+    CHECK_MSG(rig.frameUntilLooked("flip.png"), "and changed once more");
+    CHECK_MSG(rig.fired.empty(), "that look fires nothing");
+    CHECK_EQ(rig.runFor(1.0), size_t{1});
+}
+
+static void testAFileThatWentAndCameBackAsItWasIsAFileThatCameBack() {
+    // A failed look is a file that is not there, and the file that is there again after it is NEW, whatever its time and size say: several art tools save by deleting and
+    // writing again, and the second write can have the first one's stat.
+    Rig rig;
+    rig.files["tool.png"] = {1000, 10};
+    rig.watcher.Watch("tool.png");
+    rig.runFor(1.0);
+    rig.files.erase("tool.png");
+    rig.runFor(1.0);
+    CHECK_EQ(rig.fired.size(), size_t{0});
+    rig.files["tool.png"] = {1000, 10};
+    CHECK_MSG(rig.runFor(6.0) == size_t{1}, "it fires, once");
+}
+
 static void testAZeroSizedFileNeverSettles() {
     // A writer that truncates first and writes after: the file of no bytes is what it looks like in the middle, as it is for the script plugin.
     Rig rig;
@@ -439,6 +636,192 @@ static void testAcknowledgeClearsAPendingChange() {
     CHECK_EQ(rig.runFor(2.0), size_t{0});
     rig.files["m.material"] = {1005, 15};
     CHECK_EQ(rig.runFor(1.0), size_t{1});
+}
+
+static void testAcknowledgeForgetsWhatTheChangeWasPendingOn() {
+    // A change was seen and is waiting to settle; the engine then writes the file itself and says so. A later look that finds the file at the stat the OLD change was
+    // pending on is a change of its own (somebody saved over the engine's write), and it settles like any other: it does not fire on the strength of a look that was
+    // made before the engine's write.
+    Rig rig;
+    rig.files["m.material"] = {1000, 10};
+    rig.watcher.Watch("m.material");
+    rig.runFor(1.0);
+
+    const AssetStat edited{1002, 14};
+    rig.files["m.material"] = edited;
+    CHECK_MSG(rig.frameUntilLooked("m.material"), "the change is looked at");   // pending on `edited`
+    rig.files["m.material"] = {1003, 15};
+    rig.watcher.Acknowledge("m.material");                                       // the engine's own write
+    rig.files["m.material"] = edited;
+    CHECK_MSG(rig.frameUntilLooked("m.material"), "and the file is looked at again");
+    CHECK_MSG(rig.fired.empty(), "the first look at a new change fires nothing");
+    CHECK_EQ(rig.runFor(1.0), size_t{1});
+}
+
+static void testAcknowledgeAdoptsWhatItFound() {
+    // (a) A file that was not there when it was watched, written by the engine and acknowledged: it is the engine's own, and the next look does not read it as one
+    // that has just appeared.
+    {
+        Rig rig;
+        rig.watcher.Watch("new.material");
+        rig.files["new.material"] = {2000, 30};
+        rig.watcher.Acknowledge("new.material");
+        CHECK_MSG(rig.runFor(2.0) == size_t{0}, "an acknowledged file that was missing does not fire for having appeared");
+        rig.files["new.material"] = {2005, 31};
+        CHECK_EQ(rig.runFor(1.0), size_t{1});
+    }
+    // (b) Acknowledging is a look that succeeded: a path that had failed its way to the ceiling starts its back-off over.
+    {
+        Rig rig;
+        const std::string path = "assets/models/flaky.gltf";
+        rig.watcher.Watch(path);
+        rig.runFor(30.0);
+        rig.files[path] = {5000, 2048};
+        rig.watcher.Acknowledge(path);
+        const size_t after = rig.looks[path].size();
+        rig.files.erase(path);
+        rig.runFor(12.0);
+        const std::vector<double>& at = rig.looks[path];
+        CHECK_MSG(at.size() >= after + 3, "looked at again: " + std::to_string(at.size() - after));
+        if (at.size() >= after + 3) {
+            const double first = at[after + 1] - at[after];
+            const double second = at[after + 2] - at[after + 1];
+            CHECK_MSG(std::abs(first - 0.5) < 1e-9 && std::abs(second - 1.0) < 1e-9, "the next failure waits 0.5 s, then 1: " + std::to_string(first) + " " + std::to_string(second));
+        }
+    }
+    // (c) Acknowledging a file that is gone (the write failed, or something moved it): the watcher does not pretend to know it. It comes back as new, however it comes back, and
+    // a change that was waiting to settle is forgotten with it.
+    {
+        Rig rig;
+        rig.files["gone.png"] = {1000, 10};
+        rig.watcher.Watch("gone.png");
+        rig.runFor(1.0);
+        rig.files.erase("gone.png");
+        rig.watcher.Acknowledge("gone.png");
+        rig.files["gone.png"] = {1000, 10};   // back, exactly as it was
+        CHECK_MSG(rig.runFor(2.0) == size_t{1}, "a file that came back after a failed acknowledge is a file that has appeared");
+    }
+    {
+        Rig rig;
+        rig.files["gone.png"] = {1000, 10};
+        rig.watcher.Watch("gone.png");
+        rig.runFor(1.0);
+        const AssetStat edited{1002, 14};
+        rig.files["gone.png"] = edited;
+        CHECK_MSG(rig.frameUntilLooked("gone.png"), "the change is looked at");
+        rig.files.erase("gone.png");
+        rig.watcher.Acknowledge("gone.png");
+        rig.files["gone.png"] = edited;
+        CHECK_MSG(rig.frameUntilLooked("gone.png"), "and it is looked at again");
+        CHECK_MSG(rig.fired.empty(), "a change that was pending before the file went is settled again, not carried over");
+        CHECK_EQ(rig.runFor(1.0), size_t{1});
+    }
+}
+
+static void testAWatchedFolderIsLookedAtOnTheSameTermsAsAFile() {
+    int lists = 0;
+    std::vector<std::string> listing = {"assets/prefabs/a.prefab"};
+    const auto make = [&](Rig& rig) {
+        rig.watcher.SetListFunction([&](const std::string&, const std::string&) {
+            ++lists;
+            return listing;
+        });
+        rig.files["assets/prefabs"] = {500, 0};
+        rig.files["assets/prefabs/a.prefab"] = {600, 100};
+    };
+
+    // Not looked at again until an interval and its place in it have gone, and then about four times a second: the numbers a file's are.
+    {
+        Rig rig;
+        make(rig);
+        CHECK_EQ(rig.watcher.WatchDirectory("assets/prefabs", ".prefab"), size_t{1});
+        CHECK_EQ(rig.looksOf("assets/prefabs"), size_t{1});
+        rig.runFor(0.2);
+        CHECK_MSG(rig.looksOf("assets/prefabs") == size_t{1}, "no look within the first interval");
+        rig.runFor(0.4);
+        CHECK_MSG(rig.looksOf("assets/prefabs") == size_t{2}, "and one in the next quarter second after that: " + std::to_string(rig.looksOf("assets/prefabs")));
+        const size_t before = rig.looksOf("assets/prefabs");
+        const uint64_t statsBefore = rig.watcher.TotalStats();
+        rig.runFor(4.0);
+        CHECK_MSG(rig.looksOf("assets/prefabs") - before >= 15 && rig.looksOf("assets/prefabs") - before <= 17, "four looks a second: " + std::to_string(rig.looksOf("assets/prefabs") - before));
+        CHECK_MSG(rig.watcher.TotalStats() - statsBefore >= 30, "and the file's own, counted with it: " + std::to_string(rig.watcher.TotalStats() - statsBefore));
+        // The folder's look is in what a Poll reports it did: one frame in four of these has two (the folder and the file) when their places fall on one frame, and over the
+        // whole of a second the sum of what each poll did is the total.
+        uint64_t summed = 0;
+        const uint64_t totalBefore = rig.watcher.TotalStats();
+        for (int i = 0; i < 64; ++i) {
+            rig.frame();
+            summed += rig.watcher.LastPollStats();
+        }
+        CHECK_MSG(summed == rig.watcher.TotalStats() - totalBefore && summed >= 7, "what each poll reports adds up to what was done, the folder's looks included: " + std::to_string(summed));
+    }
+    // A folder that is not there backs off as a path does, and starts over when it is back: its files are listed then, and only then.
+    {
+        Rig rig;
+        make(rig);
+        rig.files.erase("assets/prefabs");
+        rig.watcher.WatchDirectory("assets/prefabs", ".prefab");   // listed at once: files that exist are watched
+        const int listsAtWatch = lists;
+        rig.runFor(30.0);
+        const std::vector<double>& at = rig.looks["assets/prefabs"];
+        bool doubling = at.size() > 8;
+        std::string gaps;
+        for (size_t i = 2; i < at.size() && i < 8; ++i) {
+            const double gap = at[i] - at[i - 1];
+            const double want = i == 2 ? 0.5 : (i == 3 ? 1.0 : (i == 4 ? 2.0 : 4.0));
+            gaps += std::to_string(gap) + " ";
+            doubling = doubling && std::abs(gap - want) < 1e-9;
+        }
+        CHECK_MSG(doubling, "a folder that is not there is looked at 0.5, 1, 2, 4, 4 s apart: " + gaps);
+        CHECK_MSG(lists == listsAtWatch, "and not listed while it is not there");
+        rig.files["assets/prefabs"] = {900, 0};
+        listing.push_back("assets/prefabs/b.prefab");
+        rig.files["assets/prefabs/b.prefab"] = {901, 50};
+        rig.runFor(6.0);
+        CHECK_MSG(lists == listsAtWatch + 1, "listed when it came back: " + std::to_string(lists - listsAtWatch));
+        CHECK_MSG(rig.watcher.WatchedCount() == size_t{2}, "and what it held is watched");
+        // Gone again: the wait is the first one, not the ceiling it had reached.
+        const size_t after = rig.looks["assets/prefabs"].size();
+        rig.files.erase("assets/prefabs");
+        rig.runFor(10.0);
+        const std::vector<double>& again = rig.looks["assets/prefabs"];
+        CHECK_MSG(again.size() >= after + 4, "looked at again after it went");
+        if (again.size() >= after + 4) {
+            const double first = again[after + 1] - again[after];
+            const double second = again[after + 2] - again[after + 1];
+            CHECK_MSG(std::abs(first - 0.5) < 1e-9 && std::abs(second - 1.0) < 1e-9, "the back-off starts over: " + std::to_string(first) + " " + std::to_string(second));
+        }
+    }
+    // A file that was already watched is not new: WatchDirectory says how many it ADDED.
+    {
+        Rig rig;
+        make(rig);
+        listing = {"assets/prefabs/a.prefab", "assets/prefabs/b.prefab"};
+        rig.files["assets/prefabs/b.prefab"] = {601, 100};
+        rig.watcher.Watch("assets/prefabs/a.prefab");
+        CHECK_MSG(rig.watcher.WatchDirectory("assets/prefabs", ".prefab") == size_t{1}, "one of the two was already named");
+    }
+}
+
+static void testClearForgetsEveryPathAndFolder() {
+    Rig rig;
+    rig.files["a.png"] = {1, 1};
+    rig.files["b.png"] = {1, 1};
+    rig.files["dir"] = {1, 0};
+    rig.watcher.SetListFunction([](const std::string&, const std::string&) { return std::vector<std::string>{"b.png"}; });
+    rig.watcher.Watch("a.png");
+    rig.watcher.WatchDirectory("dir", ".png");
+    CHECK_EQ(rig.watcher.WatchedCount(), size_t{2});
+    CHECK_EQ(rig.watcher.WatchedDirectoryCount(), size_t{1});
+    rig.watcher.Clear();
+    CHECK_EQ(rig.watcher.WatchedCount(), size_t{0});
+    CHECK_EQ(rig.watcher.WatchedDirectoryCount(), size_t{0});
+    const uint64_t before = rig.watcher.TotalStats();
+    rig.files["a.png"] = {2, 2};
+    CHECK_EQ(rig.runFor(2.0), size_t{0});
+    CHECK_MSG(rig.watcher.TotalStats() == before, "and nothing is looked at");
+    // A folder watched again after a Clear is a new one, not a no-op.
+    CHECK_EQ(rig.watcher.WatchDirectory("dir", ".png"), size_t{1});
 }
 
 static void testCallbacksFireInPathOrder() {
@@ -621,6 +1004,25 @@ static void testTheTableAndTheHeadersAgree() {
     for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
     CHECK_EQ(AssetRefs::Table().size(), size_t{24});
     CHECK_EQ(AssetRefs::Exemptions().size(), size_t{5});
+}
+
+static void testTheLintReadsEverySuffixItClaimsAndNoOther() {
+    // One member for each suffix the lint documents, so that a suffix dropped from its list is a failure here and not a quiet hole in the table; then the plurals (-s and
+    // -es), and the names that are not paths.
+    const char* suffixes[] = {"Path", "File", "Texture", "Image", "Hdri", "Cue", "Clip", "Sound", "Mesh", "Material", "Prefab", "Scene", "Atlas", "Sheet"};
+    std::string text = "struct Planted {\n";
+    for (const char* suffix : suffixes) text += std::string("    std::string hero") + suffix + ";\n";
+    text += "    std::vector<std::string> heroPaths;\n    std::vector<std::string> heroMeshes;\n    std::vector<std::string> heroSounds;\n";
+    text += "    std::string heroName;\n    std::string description;\n    std::string pass;\n    std::string bus;\n    std::string format;\n};\n";
+
+    const std::vector<std::string> found = AssetRefs::FindDrift({{"suffixes.hpp", text}}, {}, {});
+    for (const char* suffix : suffixes) CHECK_MSG(anyContains(found, std::string("Planted::hero") + suffix + " ("), std::string("a member ending in ") + suffix + " is read:" + joined(found));
+    CHECK_MSG(anyContains(found, "Planted::heroPaths (") && anyContains(found, "Planted::heroMeshes (") && anyContains(found, "Planted::heroSounds ("),
+              "and the plural of one, with -s or -es:" + joined(found));
+    CHECK_MSG(!anyContains(found, "heroName") && !anyContains(found, "description") && !anyContains(found, "Planted::pass") && !anyContains(found, "Planted::bus") &&
+                  !anyContains(found, "Planted::format"),
+              "a name that is no path, though one ends in s, is not:" + joined(found));
+    CHECK_MSG(found.size() == size_t{14 + 3}, "nothing else is said: " + std::to_string(found.size()) + joined(found));
 }
 
 static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
@@ -1015,6 +1417,10 @@ static void testASceneSaveIsNotReadBackAsAnEdit() {
     const std::string impossible = (folder / "Level.scene" / "inside.scene").generic_string();   // under a FILE
     CHECK(!scenes.SaveAs(registry, impossible).ok);
     CHECK_MSG(saved.size() == size_t{2}, "a save that failed tells nobody");
+    // The same through Save, which writes the scene's own path: made unwritable by adopting a path under a file.
+    scenes.AdoptLoaded(impossible);
+    CHECK(!scenes.Save(registry).ok);
+    CHECK_MSG(saved.size() == size_t{2}, "nor does a Save that failed");
 
     // Control: a write by somebody else to the file the watcher holds is still a change.
     writeAsALaterEdit(path, "{\"Entities\": []}");
@@ -1151,6 +1557,28 @@ static void testWatchingTheSamePathTwiceIsOneEntry() {
 
     watcher.Forget(path);
     CHECK_EQ(watcher.WatchedCount(), size_t{0});
+
+    // And a no-op that costs nothing: the sweep names every path again every eighth frame, and a look for each would be the cost it exists to remove.
+    Rig rig;
+    rig.files["a.png"] = {10, 10};
+    rig.watcher.Watch("a.png");
+    rig.watcher.Watch("a.png");
+    rig.watcher.Watch("a.png");
+    CHECK_MSG(rig.looksOf("a.png") == size_t{1} && rig.watcher.TotalStats() == uint64_t{1}, "three Watch calls are one look: " + std::to_string(rig.looksOf("a.png")));
+    rig.watcher.Watch("");
+    CHECK_MSG(rig.watcher.WatchedCount() == size_t{1} && rig.watcher.TotalStats() == uint64_t{1}, "and an empty path is nothing");
+    // The place it was given is the first one's: a path watched twice does not use up the next path's.
+    Rig once, twice;
+    once.files["a.png"] = twice.files["a.png"] = {10, 10};
+    once.files["b.png"] = twice.files["b.png"] = {10, 10};
+    once.watcher.Watch("a.png");
+    once.watcher.Watch("b.png");
+    twice.watcher.Watch("a.png");
+    twice.watcher.Watch("a.png");
+    twice.watcher.Watch("b.png");
+    once.runFor(1.0);
+    twice.runFor(1.0);
+    CHECK_MSG(once.looks["b.png"] == twice.looks["b.png"], "so b.png is looked at at the same times whether or not a.png was named twice");
 }
 
 static void testAMissingPathIsHarmless() {
@@ -1253,21 +1681,32 @@ static void testACallbackMayWatchMorePaths() {
 
 static void runTests() {
     testTheOptionsAreTheDocumentedDefaults();
+    testThePureArithmeticOfTheCostModelHoldsItsBits();
     testAThousandPathsCostAboutASixteenthOfThemAFrame();
     testAHitchDoesNotPutEveryPathOnOneFrameAgain();
     testAPathThatNeverStatsBacksOffExponentially();
     testAReappearingFileStillFiresWithinTheBackedOffInterval();
+    testABackOffNeverPassesTheCeilingOrUndercutsTheInterval();
+    testASuccessEndsABackOff();
     testAnEditedFileFiresAfterOneIntervalAndASettleDelayAtMost();
     testTheSweepPacerIsDueFirstEveryEighthAndOnRequest();
     testAFileStillBeingWrittenDoesNotFire();
+    testAChangeCostsOneExtraLookAndNoMoreAndTheTwoLooksAreASettleIntervalApart();
     testAFileThatChangesUnderAnUnchangedTimeIsStillChanged();
     testAFailedStatKeepsAChangePending();
     testAChangedBackFileDoesNotFire();
+    testAChangeSeenAgainAfterItWasCancelledNeedsItsOwnSettling();
+    testAFileThatWentAndCameBackAsItWasIsAFileThatCameBack();
     testAZeroSizedFileNeverSettles();
     testAcknowledgeClearsAPendingChange();
+    testAcknowledgeForgetsWhatTheChangeWasPendingOn();
+    testAcknowledgeAdoptsWhatItFound();
+    testAWatchedFolderIsLookedAtOnTheSameTermsAsAFile();
+    testClearForgetsEveryPathAndFolder();
     testCallbacksFireInPathOrder();
     testANewPrefabInTheWatchedFolderIsWatched();
     testTheTableAndTheHeadersAgree();
+    testTheLintReadsEverySuffixItClaimsAndNoOther();
     testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne();
     testCollectNamesEveryFileWithItsKindAndColourSpace();
     testRepointReachesTheProbeTheGlossAndTheSkin();
@@ -1290,4 +1729,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 32)
+TEST_MAIN("test_assetwatcher", 439)

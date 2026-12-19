@@ -62,29 +62,38 @@ bool AssetWatcher::stat(const std::string& path, AssetStat& out) {
     return m_stat(path, out);
 }
 
-double AssetWatcher::phaseOfNextWatch() {
-    const double n = static_cast<double>(++m_watchSerial);
+double AssetWatcher::PhaseOfNthWatch(uint64_t n) {
     double whole = 0.0;
-    return std::modf(n * kGoldenFraction, &whole);
+    return std::modf(static_cast<double>(n) * kGoldenFraction, &whole);
 }
 
-double AssetWatcher::backoff(uint32_t failures) const {
+double AssetWatcher::phaseOfNextWatch() { return PhaseOfNthWatch(++m_watchSerial); }
+
+double AssetWatcher::Backoff(const Options& options, uint32_t failures) {
     // interval * 2^failures, but never past the ceiling and never an overflow for a path that has failed for a year.
-    double wait = m_options.interval;
-    for (uint32_t i = 0; i < failures && wait < m_options.maxBackoff; ++i) wait *= 2.0;
-    return std::min(wait, std::max(m_options.maxBackoff, m_options.interval));
+    double wait = options.interval;
+    const double ceiling = std::max(options.maxBackoff, options.interval);
+    // `wait > 0` because an interval of 0 doubles to 0 for ever: four billion failures would be four billion turns of this loop, on the frame.
+    for (uint32_t i = 0; i < failures && wait > 0.0 && wait < ceiling; ++i) wait *= 2.0;
+    return std::min(wait, ceiling);
 }
 
-double AssetWatcher::nextRegular(double origin, double now) const {
-    if (m_options.interval <= 0.0) return now;
+double AssetWatcher::backoff(uint32_t failures) const { return Backoff(m_options, failures); }
+
+double AssetWatcher::NextRegular(double origin, double interval, double now) {
+    if (interval <= 0.0) return now;
     // The first of the path's OWN times (origin + n * interval) after now. Late by a whole interval or more (a hitch, a breakpoint) it is
     // still one of them, so a hitch does not put every path on the frame that was late again. A path edited, or one that failed, comes back
     // to its own place too, and not to the place its last look happened to fall on.
-    const double steps = std::floor((now - origin) / m_options.interval) + 1.0;
-    double next = origin + steps * m_options.interval;
-    if (next <= now) next += m_options.interval;
+    const double steps = std::floor((now - origin) / interval) + 1.0;
+    double next = origin + steps * interval;
+    // Rounding can land the product on `now` or just under it (a quotient of 2.9999999999999996 where the exact one is 3), and a look due at `now` would be made again by
+    // the next poll of the same frame: one stat too many in an interval, which is the number the cost model counts.
+    if (next <= now) next += interval;
     return next;
 }
+
+double AssetWatcher::nextRegular(double origin, double now) const { return NextRegular(origin, m_options.interval, now); }
 
 void AssetWatcher::Watch(const std::string& path) {
     if (path.empty()) return;
