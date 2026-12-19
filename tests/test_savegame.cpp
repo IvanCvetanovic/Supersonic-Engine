@@ -2158,6 +2158,9 @@ static void testTheGlobalsOfAHostileSlotAreSkippedOrTheSlotIsDamaged() {
     // A Globals that is not an object is read as none, with a warning.
     const sg::ReadResult odd = sg::ParseEnvelope(envelopeText("1", R"({"Name": "N"})", R"({"Version": 3, "Entities": []})", "\"x\""), "odd.sav");
     CHECK_MSG(odd.ok() && !odd.envelope.hasGlobals && !odd.warnings.empty() && contains(odd.warnings.front(), "Globals"), "a Globals that is a string is none, and says so");
+    // A Globals block INSIDE the snapshot of a hand-edited slot is not the slot's word about the globals: Read leaves it out of what it hands on, and the store is none.
+    const sg::ReadResult inner = sg::ParseEnvelope(envelopeText("1", R"({"Name": "N"})", R"({"Version": 3, "Entities": [], "Globals": {"Floats": {"sneaky": 5}}})"), "inner.sav");
+    CHECK_MSG(inner.ok() && !inner.envelope.hasGlobals && !inner.envelope.snapshot.Has("Globals") && inner.envelope.snapshot.Has("Entities"), "a Globals inside the Snapshot is not read as the slot's: " + inner.error);
 }
 
 static void testEverySlotThatIsNotWholeIsRefusedWithAReason() {
@@ -2239,6 +2242,9 @@ static void testWhatTheGameSaysIsSanitisedAndNoClockIsRead() {
     const sg::Composed composed = sg::Compose(snapshot, info, "slot");
     CHECK_MSG(composed.ok, composed.error);
     CHECK_MSG(!composed.warning.empty(), "what was repaired is said: " + composed.warning);
+    CHECK_MSG(contains(composed.warning, "name was cut") && contains(composed.warning, "scene's path was cut") && contains(composed.warning, "engine version was cut") && contains(composed.warning, "PlayTime") &&
+                  contains(composed.warning, "SavedAt"),
+              "and each repair is named, not only the first: " + composed.warning);
     const sg::ReadResult read = sg::ParseEnvelope(composed.text, "composed.sav");
     CHECK_MSG(read.ok(), read.error);
     CHECK_MSG(read.envelope.slot.name == std::string(127, 'a') && Json::IsValidUtf8(read.envelope.slot.name), "a name is cut at a character and not in the middle of one");
@@ -2253,6 +2259,20 @@ static void testWhatTheGameSaysIsSanitisedAndNoClockIsRead() {
     CHECK_MSG(a.ok && b.ok && a.text == b.text, "the same world and the same words, a second apart, are the same bytes");
     const sg::ReadResult defaults = sg::ParseEnvelope(a.text, "defaults.sav");
     CHECK_MSG(defaults.envelope.slot.savedAt == 0.0 && defaults.envelope.slot.name == "slot", "SavedAt is the game's number and 0 when it gave none; the name defaults to the slot's");
+
+    // The same through Write, which is where a clock could be read: a game that gave no SavedAt has 0 in its file and not the time it was written.
+    const fs::path folder = scratch("noclock") / "saves";
+    CHECK(sg::Write(folder, "noclock", registry, sg::WriteOptions{}).ok);
+    CHECK_MSG(sg::Read(folder, "noclock").envelope.slot.savedAt == 0.0 && contains(slurp(folder / "noclock.sav"), "\"SavedAt\": 0"), "Write stamps no time of its own: " + slurp(folder / "noclock.sav").substr(0, 160));
+    drop(folder.parent_path());
+
+    // A store with nothing in it is no block: the bytes of a slot of a game that never used the globals are the bytes of one with the member left out, and it reads as having none.
+    const sg::Composed emptyStore = sg::Compose(R"({"Version": 3, "Entities": [], "Globals": {"Floats": {}, "Strings": {}}})", sg::SlotInfo{}, "s");
+    const sg::Composed noStore = sg::Compose(R"({"Version": 3, "Entities": []})", sg::SlotInfo{}, "s");
+    CHECK_MSG(emptyStore.ok && noStore.ok && emptyStore.text == noStore.text && !contains(emptyStore.text, "Globals"), "an empty store is written as no Globals at all");
+    const sg::Composed oneEntry = sg::Compose(R"({"Version": 3, "Entities": [], "Globals": {"Floats": {"k": 1}, "Strings": {}}})", sg::SlotInfo{}, "s");
+    CHECK_MSG(oneEntry.ok && contains(oneEntry.text, "\"Globals\"") && sg::ParseEnvelope(oneEntry.text, "one.sav").envelope.hasGlobals && !sg::ParseEnvelope(noStore.text, "none.sav").envelope.hasGlobals,
+              "and a store with one entry is a block, which reads back");
 }
 
 static void testRunSecondsIsTheRunsTicksTimesTheStep() {
@@ -2747,6 +2767,17 @@ static void testListGlancesAtTheHeadAndTheTailAndNeverParsesASnapshot() {
     }
     CHECK_MSG(lateSeen && tooLateSeen, "both are listed");
 
+    // What the scanner skips it skips by its brackets and its quotes, and a quote inside a string can be escaped: a member in front of the Slot whose text holds an escaped quote and
+    // the brackets of a document, and a name that holds them too. A scanner that ended a string at an escaped quote, or counted a bracket inside one, would read the wrong span.
+    spit(folder / "quoted.sav", "{\n  \"Note\": \"she said \\\"hi\\\" and then } ] {\",\n  \"Version\": 1,\n  \"Slot\": {\"Name\": \"Half } of \\\"it\\\" [\", \"PlayTime\": 7},\n  \"Snapshot\": {\"Version\": 3, \"Entities\": []}\n}\n");
+    bool quotedSeen = false;
+    for (const sg::ListEntry& e : sg::List(folder).entries) {
+        if (e.slot != "quoted") continue;
+        quotedSeen = true;
+        CHECK_MSG(e.readable && e.info.name == "Half } of \"it\" [" && e.info.playTime == 7.0, "a slot whose head holds quotes, escaped quotes and brackets in its strings is listed with its own name: '" + e.info.name + "' " + e.reason);
+    }
+    CHECK_MSG(quotedSeen, "the slot with the quoted text is listed");
+
     // A folder that is not there is an empty list, and a file where the folder should be is an error and not a throw.
     CHECK_MSG(sg::List(folder / "nowhere").entries.empty() && sg::List(folder / "nowhere").error.empty(), "no folder, no slots, no error: a first run");
     CHECK_MSG(sg::List(folder / "alpha.sav").entries.empty() && !sg::List(folder / "alpha.sav").error.empty(), "a file is no folder, and the sentence says so");
@@ -2869,6 +2900,15 @@ static void testARestoreIsQueuedAtOnceAndAppliedAtTheFrameBoundaryAsAReplace() {
     CHECK_MSG(!manager.HasPending(), "the restore that a New scene replaced is gone");
     manager.RequestNew();
     CHECK(sg::Restore(target, folder, "Slot 1").queued && manager.ApplyPending(target, result) && target.ctx().find<const SceneLoadInfo>()->isRestore);
+    // The same with a load of a scene file, in both orders: the later request wins and the earlier one is gone, not run a frame later.
+    const std::string plainPath = (folder.parent_path() / "plain.scene").string();
+    CHECK(sg::Restore(target, folder, "Slot 1").queued);
+    manager.RequestLoad(plainPath);
+    CHECK_MSG(manager.ApplyPending(target, result) && !target.ctx().find<const SceneLoadInfo>()->isRestore && !manager.HasPending(), "a load requested after a restore replaces it");
+    manager.RequestLoad(plainPath);
+    CHECK(sg::Restore(target, folder, "Slot 1").queued);
+    CHECK_MSG(manager.ApplyPending(target, result) && target.ctx().find<const SceneLoadInfo>()->isRestore, "a restore requested after a load replaces it");
+    CHECK_MSG(!manager.HasPending() && !manager.ApplyPending(target, result), "and the load it replaced is gone and does not run a frame later");
 
     // The scene a slot did not record leaves the open scene as it was; the scene of a registry with a manager is what a game that named none gets written.
     entt::registry named;
@@ -2933,6 +2973,17 @@ static void testARestoreThatCannotBeAppliedDestroysNothingAndSaysSo() {
     spit(folder / "cut.sav", slurp(folder / "good.sav").substr(0, 80));
     const sg::RestoreResult cut = sg::Restore(target, folder, "cut");
     CHECK_MSG(!cut.queued && cut.read.status == sg::ReadStatus::Damaged && !manager.HasPending(), "a damaged slot with nothing older to recover from queues nothing: " + cut.error);
+    // A damaged primary with whole older generations behind it is recovered by default, and left alone when the caller said not to.
+    for (int i = 0; i < 2; ++i) CHECK(sg::Write(folder, "good", good, optionsFor("good " + std::to_string(i))).ok);
+    const std::string goodText = slurp(folder / "good.sav");
+    spit(folder / "good.sav", goodText.substr(0, goodText.size() / 3));
+    sg::RestoreOptions keepAsIs;
+    keepAsIs.recover = false;
+    const sg::RestoreResult refused = sg::Restore(target, folder, "good", keepAsIs);
+    CHECK_MSG(!refused.queued && refused.read.status == sg::ReadStatus::Damaged && !manager.HasPending() && !fs::exists(folder / "good.sav.bad-1"), "told not to recover, a damaged primary queues nothing and is not moved: " + refused.error);
+    const sg::RestoreResult recovered = sg::Restore(target, folder, "good");
+    CHECK_MSG(recovered.queued && recovered.read.recovered && recovered.read.generation == 1 && fs::exists(folder / "good.sav.bad-1"), "a damaged primary is recovered from the generation behind it, and kept as evidence: " + recovered.error);
+    CHECK_MSG(manager.ApplyPending(target, result) && result.ok && sg::Read(folder, "good").ok(), "and the recovered slot is the one restored, and is the primary again");
     entt::registry noManager;
     const sg::RestoreResult orphan = sg::Restore(noManager, folder, "good");
     CHECK_MSG(!orphan.queued && contains(orphan.error, "SceneManager"), "a registry that publishes no SceneManager says so: " + orphan.error);
@@ -3570,15 +3621,15 @@ static void runTests() {
 }
 
 // THE FLOOR is the count reachable in every configuration, and says which configuration measured it. Measured on Linux (GCC 13.3, Release, run as root and as nobody, the same
-// number both ways): 1666 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case says NOT CHECKED) and no
-// locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 1671 with the plugin beside it, which the build puts there; 1684 with a de_DE.UTF-8
-// made by localedef (LOCPATH) as well, which ends green. 76 of the 1666 are checks that exist only where a process can fork or be dropped to another user (the killed writer and the
-// read-only folder: `[S20] checks that exist only where ...` is printed at the end), so the WINDOWS floor is 1590, DERIVED from that count and not measured (no MSVC here): the first
+// number both ways): 1684 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case says NOT CHECKED) and no
+// locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 1689 with the plugin beside it, which the build puts there; 1702 with a de_DE.UTF-8
+// made by localedef (LOCPATH) as well, which ends green. 76 of the 1684 are checks that exist only where a process can fork or be dropped to another user (the killed writer and the
+// read-only folder: `[S20] checks that exist only where ...` is printed at the end), so the WINDOWS floor is 1608, DERIVED from that count and not measured (no MSVC here): the first
 // MSVC run records the real one and puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before round 2 the minimal configuration was 1131 (1136 with the plugin,
 // 1145 with the locale). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1590;
+constexpr int kMinChecks = 1608;
 #else
-constexpr int kMinChecks = 1666;
+constexpr int kMinChecks = 1684;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)
