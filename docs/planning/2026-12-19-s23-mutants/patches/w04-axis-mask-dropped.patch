@@ -1,13 +1,13 @@
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index 742fc74..617b277 100644
+index fe2333e..1bb8a5f 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
-@@ -3240,7 +3240,7 @@ void InspectorPanel::RenderGizmo(
-     const glm::mat4 gizmoBefore = gizmo;
- 
-     const glm::bvec3 mask = Placement::GizmoAxisMask(camera);
+@@ -3246,7 +3246,7 @@ void InspectorPanel::RenderGizmo(
+     // ImGuizmo indexes the mask by the GIZMO's axes: the world's in World mode, the entity's in Local mode and in scale (always Local).
+     const bool gizmoAxesAreLocal = !settings.worldSpace || kind == Placement::GizmoKind::Scale;
+     const glm::bvec3 mask = Placement::GizmoAxisMask(camera, gizmoAxesAreLocal, gizmo);
 -    ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
 +    ImGuizmo::SetAxisMask(false && mask.x, false && mask.y, false && mask.z);
      ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));
- 
-     Placement::GizmoKind kind = Placement::GizmoKind::Translate;
+     // The gate runs every frame, snapping or not, so that it has seen the press: ImGuizmo snaps the drag's cumulative value, and on the
+     // click frame that is the value the drag starts from (a scale of 1.0 under a step of 0.3 is 0.9), so a bare click would resize.

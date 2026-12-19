@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..0d27c12 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -102,7 +102,7 @@ glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const g
+ }
+ 
+ bool SnapActive(const SnapSettings& settings, bool ctrlHeld) {
+-    return settings.enabled != ctrlHeld;
++    return settings.enabled && !ctrlHeld;
+ }
+ 
+ float RelativeSnap(const SnapSettings& settings, bool active, GizmoKind kind) {

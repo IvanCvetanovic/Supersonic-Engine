@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..480bc35 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -121,7 +121,7 @@ bool DragSnapGate::Frame(bool wasUsing, float pointerX, float pointerY) {
+         m_moved = false;
+         m_pressX = pointerX;
+         m_pressY = pointerY;
+-        return false;
++        return true;
+     }
+     // A pointer that is not a number has not moved anywhere, and does not close a gate that is already open.
+     if (!m_moved && std::isfinite(pointerX) && std::isfinite(pointerY) && (pointerX != m_pressX || pointerY != m_pressY)) m_moved = true;

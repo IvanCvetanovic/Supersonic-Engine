@@ -1,5 +1,5 @@
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index 742fc74..b99405f 100644
+index fe2333e..e365dab 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
 @@ -3230,7 +3230,7 @@ void InspectorPanel::RenderGizmo(

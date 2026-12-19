@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..321a702 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -467,7 +467,7 @@ float EditorCamera::WorldPerPixel(float fovDegrees, float depth, float viewportH
+ float EditorCamera::FlySpeedAfterScroll(float current, float scroll) {
+     if (!std::isfinite(current)) current = 6.0f;
+     if (!std::isfinite(scroll)) scroll = 0.0f;
+-    return std::clamp(current * std::pow(kFlySpeedPerNotch, scroll), kMinFlySpeed, kMaxFlySpeed);
++    return current * std::pow(kFlySpeedPerNotch, scroll);
+ }
+ 
+ bool EditorCamera::OrthoKeyPan(bool rightHeld, bool looking) {

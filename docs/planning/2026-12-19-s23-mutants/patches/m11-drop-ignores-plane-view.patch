@@ -1,8 +1,8 @@
 diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
-index 9b50e54..830ef96 100644
+index 3a087d1..a153ab7 100644
 --- a/src/editor/PlacementMath.cpp
 +++ b/src/editor/PlacementMath.cpp
-@@ -220,7 +220,7 @@ DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const D
+@@ -281,7 +281,7 @@ DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const D
      }
      const glm::vec3 direction = ray.direction / directionLength;
  

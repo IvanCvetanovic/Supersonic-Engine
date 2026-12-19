@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..bf79526 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -201,7 +201,7 @@ DropPoint DropPointUnderRay(entt::registry& registry, const CameraComponent& cam
+         QueryFilter filter;
+         filter.ignore = ignore;
+         filter.includeTriggers = false;
+-        filter.hitFromInside = false;
++        filter.hitFromInside = true;
+         const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, ray.origin, direction, kQueryRange, filter);
+         if (hit.hit) {
+             collider.hit = true;

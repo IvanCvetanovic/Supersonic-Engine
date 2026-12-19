@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..cca7719 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -245,7 +245,7 @@ int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::ve
+     int emitted = 0;
+     for (long long index = firstX; index <= lastX; ++index) {
+         const float x = static_cast<float>(static_cast<double>(index) * stepX);
+-        const glm::vec4& colour = index == 0 ? yAxis : (index % 10 == 0 ? major : minor);
++        const glm::vec4& colour = index == 0 ? xAxis : (index % 10 == 0 ? major : minor);
+         shapes.AddLine(glm::vec3(x, fromY, z), glm::vec3(x, toY, z), colour);
+         ++emitted;
+     }

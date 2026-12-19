@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorLayer.cpp b/src/editor/EditorLayer.cpp
+index 24a78ef..d50e952 100644
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1025,7 +1025,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
+             // Home and End are ImGui's navigation keys too (the hierarchy's first and last row), so the scene takes them only where the viewport is
+             // being worked in; the keypad's keys above are nobody else's.
+             const bool sceneKeys = Placement::SceneKeysApply(m_viewportHovered, m_viewportFocused);
+-            if (sceneKeys && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
++            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
+             if (sceneKeys && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_End, false)) dropSelectedToGround(registry);
+         }
+     }

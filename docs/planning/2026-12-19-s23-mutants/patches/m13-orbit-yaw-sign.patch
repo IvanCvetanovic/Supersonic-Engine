@@ -1,8 +1,8 @@
 diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
-index 5d66bcd..b53e466 100644
+index 794780f..b50480d 100644
 --- a/src/editor/EditorCamera.cpp
 +++ b/src/editor/EditorCamera.cpp
-@@ -398,7 +398,7 @@ EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, flo
+@@ -424,7 +424,7 @@ EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, flo
          return {position, yaw, pitch};
      }
  

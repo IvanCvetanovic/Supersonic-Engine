@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..dc8f730 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -148,7 +148,7 @@ glm::vec3 PivotPoint(PivotMode mode, const glm::mat4& entityWorld, bool hasBound
+ glm::mat4 ApplyGizmoDelta(const glm::mat4& entityWorld, const glm::mat4& gizmoBefore, const glm::mat4& gizmoAfter) {
+     // A gizmo that did not move (the click frame of a drag, where ImGuizmo hands back what it was given) moved nothing: not through an
+     // inverse, which would give the entity back to within an ulp or two and call that an edit.
+-    if (gizmoAfter == gizmoBefore) return entityWorld;
++    
+     // The gizmo was drawn on the entity itself: what ImGuizmo made IS the entity's matrix, exactly as before pivots existed.
+     if (gizmoBefore == entityWorld) return gizmoAfter;
+     if (!isInvertible(gizmoBefore)) return entityWorld;

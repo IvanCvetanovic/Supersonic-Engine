@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..4bb5460 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -507,7 +507,7 @@ EditorCamera::Framing EditorCamera::FrameBoundsFor(const CameraComponent& camera
+ 
+     framing.position = centre - camera.front * distance;
+     // The far plane is what THIS box needs, down to the editor camera's own and no lower: it follows the scene both ways.
+-    framing.farPlane = std::max(kBaseFarPlane, (distance + radius) * kFarPlaneMargin);
++    framing.farPlane = std::max(camera.farPlane, (distance + radius) * kFarPlaneMargin);
+     return framing;
+ }
+ 

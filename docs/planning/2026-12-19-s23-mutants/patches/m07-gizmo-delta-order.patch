@@ -1,8 +1,8 @@
 diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
-index 9b50e54..282a2de 100644
+index 3a087d1..391b135 100644
 --- a/src/editor/PlacementMath.cpp
 +++ b/src/editor/PlacementMath.cpp
-@@ -115,7 +115,7 @@ glm::mat4 ApplyGizmoDelta(const glm::mat4& entityWorld, const glm::mat4& gizmoBe
+@@ -152,7 +152,7 @@ glm::mat4 ApplyGizmoDelta(const glm::mat4& entityWorld, const glm::mat4& gizmoBe
      // The gizmo was drawn on the entity itself: what ImGuizmo made IS the entity's matrix, exactly as before pivots existed.
      if (gizmoBefore == entityWorld) return gizmoAfter;
      if (!isInvertible(gizmoBefore)) return entityWorld;

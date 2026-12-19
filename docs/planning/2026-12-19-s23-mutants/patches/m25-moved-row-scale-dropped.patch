@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..6889e69 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -90,7 +90,7 @@ glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const g
+     glm::vec3 snapped = to;
+     bool moved = false;
+     for (int axis = 0; axis < 3; ++axis) {
+-        const float rowScale = identity ? 1.0f : glm::length(glm::vec3(toLocalLinear[0][axis], toLocalLinear[1][axis], toLocalLinear[2][axis]));
++        const float rowScale = 1.0f + 0.0f * glm::length(glm::vec3(toLocalLinear[0][axis], toLocalLinear[1][axis], toLocalLinear[2][axis]));
+         if (std::fabs(to[axis] - from[axis]) > worldThreshold * rowScale) {
+             moved = true;
+             snapped[axis] = SnapValue(to[axis], step[axis]);

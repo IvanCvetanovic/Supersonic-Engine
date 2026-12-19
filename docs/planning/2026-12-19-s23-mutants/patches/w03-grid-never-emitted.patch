@@ -1,9 +1,9 @@
 diff --git a/src/editor/EditorLayer.cpp b/src/editor/EditorLayer.cpp
-index 6ba1a74..91310d3 100644
+index 24a78ef..ba4f4b7 100644
 --- a/src/editor/EditorLayer.cpp
 +++ b/src/editor/EditorLayer.cpp
-@@ -1279,7 +1279,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
-         // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (buildGameView returns before this half) and
+@@ -1284,7 +1284,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
+         // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (BuildUI hands a game to its own view and returns before this half) and
          // the --screenshot of a game never see it. Its step is the snap step's X and Y, so the lines are the lattice a snapped move lands on.
          m_gridLinesLastFrame = 0;
 -        if (Placement::GridVisible(editingForCamera, m_gameMode, m_viewGrid, m_editorCamera.Get())) {

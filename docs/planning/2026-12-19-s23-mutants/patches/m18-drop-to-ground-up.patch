@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementCommands.cpp b/src/editor/PlacementCommands.cpp
+index c3a8fe8..4f5d8f6 100644
+--- a/src/editor/PlacementCommands.cpp
++++ b/src/editor/PlacementCommands.cpp
+@@ -276,7 +276,7 @@ bool DropToGround(entt::registry& registry, entt::entity entity) {
+ 
+     // Down only: a thing already resting, or below the surface it would "drop" onto, is left where it is.
+     const float delta = restY - bottom.y;
+-    if (!(delta < -1e-6f)) return false;
++    if (!(std::fabs(delta) > 1e-6f)) return false;
+ 
+     TransformComponent& transform = registry.get<TransformComponent>(entity);
+     glm::vec3 localDelta(0.0f, delta, 0.0f);

@@ -1,8 +1,8 @@
 diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
-index 9b50e54..9e25100 100644
+index 3a087d1..443329f 100644
 --- a/src/editor/PlacementMath.cpp
 +++ b/src/editor/PlacementMath.cpp
-@@ -170,7 +170,7 @@ int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::ve
+@@ -231,7 +231,7 @@ int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::ve
      if (!shapes.ReserveLines(static_cast<size_t>(lines))) return 0;
  
      // A hair toward the camera, so a tile written at z = 0 does not hide it.

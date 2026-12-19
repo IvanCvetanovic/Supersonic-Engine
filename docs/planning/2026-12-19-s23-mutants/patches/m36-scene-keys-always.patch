@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 3a087d1..551bfca 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -128,7 +128,7 @@ bool DragSnapGate::Frame(bool wasUsing, float pointerX, float pointerY) {
+     return m_moved;
+ }
+ 
+-bool SceneKeysApply(bool viewportHovered, bool viewportFocused) { return viewportHovered || viewportFocused; }
++bool SceneKeysApply(bool viewportHovered, bool viewportFocused) { return viewportHovered || viewportFocused || true; }
+ 
+ // ---- Pivot -------------------------------------------------------------------------------------------------------------
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..d787cd1 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -309,7 +309,7 @@ void EditorCamera::updateOrthographic(GLFWwindow* native, float deltaTime,
+ 
+ bool EditorCamera::OrbitStarts(bool altHeld, bool leftPressedThisFrame, bool viewportHovered, bool rightOwnsPointer, bool panning,
+                                bool middleHeld, bool orthographic) {
+-    return altHeld && leftPressedThisFrame && viewportHovered && !rightOwnsPointer && !panning && !middleHeld && !orthographic;
++    return altHeld && (leftPressedThisFrame || true) && viewportHovered && !rightOwnsPointer && !panning && !middleHeld && !orthographic;
+ }
+ 
+ bool EditorCamera::PressEdge(bool& wasHeld, bool held) {

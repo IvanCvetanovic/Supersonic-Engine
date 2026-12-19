@@ -1,13 +1,13 @@
 diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
-index 9b50e54..8508a2a 100644
+index 3a087d1..9719854 100644
 --- a/src/editor/PlacementMath.cpp
 +++ b/src/editor/PlacementMath.cpp
-@@ -52,7 +52,7 @@ double latticeCount(double lo, double hi, double step) {
- float SnapValue(float value, float step) {
-     if (!std::isfinite(value) || !usableStep(step)) return value;
+@@ -67,7 +67,7 @@ float SnapValue(float value, float step) {
+     const float quotient = value / step;
+     if (!std::isfinite(quotient)) return value;
      // std::round is halves away from zero; the product is the lattice point.
--    return std::round(value / step) * step;
-+    return std::floor(value / step + 0.5f) * step;
+-    const float snapped = std::round(quotient) * step;
++    const float snapped = std::floor(quotient + 0.5f) * step;
+     return std::isfinite(snapped) ? snapped : value;
  }
  
- glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const glm::vec3& step, const glm::mat4& frame) {

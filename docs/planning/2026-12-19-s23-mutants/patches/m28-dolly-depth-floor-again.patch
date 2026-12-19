@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 794780f..8c61138 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -442,7 +442,7 @@ EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, flo
+ float EditorCamera::DollyDepth(const glm::vec3& eye, const glm::vec3& front, const glm::vec3& pivot) {
+     if (!isFinite3(eye) || !isFinite3(front) || !isFinite3(pivot)) return kDollyDepthWhenUnknown;
+     const float ahead = glm::dot(pivot - eye, front);
+-    if (ahead >= kMinDollyDepth) return std::min(ahead, kMaxDollyDepth);
++    return std::clamp(ahead, kMinDollyDepth, kMaxDollyDepth);
+     // The pivot is behind the eye, abeam of it or on it (the selection, flown past). Its depth along the view is no scale to move by there:
+     // the floor made a dolly of 0 and a pan of 7 mm. How far away it is IS a scale, and 10 is the answer when it has none.
+     const float distance = glm::length(pivot - eye);
