@@ -799,6 +799,11 @@ static void testAWatchedFolderIsLookedAtOnTheSameTermsAsAFile() {
             const double second = again[after + 2] - again[after + 1];
             CHECK_MSG(std::abs(first - 0.5) < 1e-9 && std::abs(second - 1.0) < 1e-9, "the back-off starts over: " + std::to_string(first) + " " + std::to_string(second));
         }
+        // And back with the very time it had: a restored folder, a copy that kept its times. Its files may have changed under it, so it is listed again.
+        const int listsBeforeReturn = lists;
+        rig.files["assets/prefabs"] = {900, 0};
+        rig.runFor(6.0);
+        CHECK_MSG(lists == listsBeforeReturn + 1, "a folder that went away and came back is listed again, whatever its time says: " + std::to_string(lists - listsBeforeReturn));
     }
     // A file that was already watched is not new: WatchDirectory says how many it ADDED.
     {
@@ -808,6 +813,76 @@ static void testAWatchedFolderIsLookedAtOnTheSameTermsAsAFile() {
         rig.files["assets/prefabs/b.prefab"] = {601, 100};
         rig.watcher.Watch("assets/prefabs/a.prefab");
         CHECK_MSG(rig.watcher.WatchDirectory("assets/prefabs", ".prefab") == size_t{1}, "one of the two was already named");
+    }
+}
+
+// The defaults of the two functions the rig replaces everywhere else: what the real file system says of a path that is not there, and the order it lists a folder in.
+static void testTheDefaultStatAndListAreTheFileSystemsAndAreDeterministic() {
+    const fs::path folder = scratchFolder("defaults");
+    {
+        // A path that is not there fails its stat (it backs off), and is not a file of no bytes that exists: that would be looked at four times a second for ever.
+        double now = 100.0;
+        AssetWatcher watcher;
+        watcher.SetClock([&] { return now; });
+        watcher.Watch((folder / "nothing.png").generic_string());
+        for (int frame = 0; frame < 640; ++frame) {
+            now += kFrame;
+            watcher.Poll();
+        }
+        CHECK_MSG(watcher.TotalStats() <= 8, "ten seconds of a path that is not there cost a handful of stats, not forty: " + std::to_string(watcher.TotalStats()));
+    }
+    {
+        // The default listing is sorted, so the paths a folder adds are watched (and given their places in the interval) in the same order on every machine and not in the
+        // order this file system happens to hand them out. Files made in the reverse of the alphabet, so that a creation order is not the sorted one either.
+        const fs::path prefabs = folder / "prefabs";
+        fs::create_directories(prefabs);
+        for (const char* name : {"h", "g", "f", "e", "d", "c", "b", "a"}) write((prefabs / (std::string(name) + ".prefab")).generic_string().c_str(), "x");
+        // What is not a prefab is not listed: another extension, no extension, and a FOLDER whose name ends in the extension.
+        write((prefabs / "notes.txt").generic_string().c_str(), "x");
+        write((prefabs / "prefab").generic_string().c_str(), "x");
+        fs::create_directories(prefabs / "folder.prefab");
+        double now = 100.0;
+        AssetWatcher watcher;
+        watcher.SetClock([&] { return now; });
+        std::vector<std::string> looked;
+        watcher.SetStatFunction([&](const std::string& path, AssetStat& out) {
+            looked.push_back(path);
+            out = {1, 1};
+            return true;
+        });
+        CHECK_EQ(watcher.WatchDirectory(prefabs.generic_string(), ".prefab"), size_t{8});
+        looked.clear();
+        for (int frame = 0; frame < 64; ++frame) {
+            now += kFrame;
+            watcher.Poll();
+        }
+        std::vector<std::string> firstLooks;
+        for (const std::string& path : looked) {
+            if (path.size() > 7 && path.compare(path.size() - 7, 7, ".prefab") == 0 && std::find(firstLooks.begin(), firstLooks.end(), path) == firstLooks.end()) firstLooks.push_back(path);
+        }
+        // The folder was the first path watched (serial 1), so the files, sorted, are serials 2 to 9; the first looks come in the order of their places in the interval.
+        std::vector<std::pair<double, std::string>> byPlace;
+        const char letters[] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'};
+        for (size_t i = 0; i < 8; ++i) byPlace.push_back({AssetWatcher::PhaseOfNthWatch(2 + i), (prefabs / (std::string(1, letters[i]) + ".prefab")).generic_string()});
+        std::sort(byPlace.begin(), byPlace.end());
+        std::string got, want;
+        for (const std::string& path : firstLooks) got += path.substr(path.size() - 8, 1);
+        for (const auto& [place, path] : byPlace) want += path.substr(path.size() - 8, 1);
+        CHECK_MSG(got == want, "the files of a folder are watched in sorted order: first looks " + got + ", wanted " + want);
+        CHECK_MSG(watcher.WatchedCount() == size_t{8} && std::none_of(looked.begin(), looked.end(), [](const std::string& path) { return path.find("notes") != std::string::npos || path.find("folder.prefab") != std::string::npos; }),
+                  "and only the folder's regular files with its extension: " + std::to_string(watcher.WatchedCount()));
+    }
+    {
+        // The default stat reads the write time as well as the size: a file rewritten to the same length, its time later, is an edit.
+        const std::string path = (folder / "same_length.txt").generic_string();
+        write(path, "aaaa");
+        Rig rig(true);
+        rig.watcher.Watch(path);
+        rig.runFor(1.0);
+        CHECK_MSG(rig.fired.empty(), "nothing has happened to it yet");
+        writeAsALaterEdit(path, "bbbb");
+        rig.runFor(2.0);
+        CHECK_MSG(rig.fired.size() == size_t{1} && rig.fired[0] == path, "a file of the same length with a later time was seen to change: " + std::to_string(rig.fired.size()));
     }
 }
 
@@ -1033,6 +1108,38 @@ static void testTheLintReadsEverySuffixItClaimsAndNoOther() {
     CHECK_MSG(found.size() == size_t{14 + 3}, "nothing else is said: " + std::to_string(found.size()) + joined(found));
 }
 
+// What the lint's reader takes out of a header before it reads a member (comments, preprocessor lines, access specifiers), each held by a case of its own: a statement
+// sweep deleted every one of these lines in turn and the suite did not notice.
+static void testTheLintReaderTakesOutCommentsPreprocessorLinesAndAccessSpecifiers() {
+    const std::string text =
+        "#include <string>\n"
+        "#define HERO_HASH \"#\"\n"
+        "class Planted {\n"
+        "public:\n"
+        "    /* a block comment\n"
+        "       std::string ghostBlockPath;\n"
+        "       spanning lines */\n"
+        "    // std::string ghostLinePath;\n"
+        "    /*/ std::string ghostOddPath; */\n"
+        "    std::string heroPath;\n"
+        "private:\n"
+        "    std::string heroFile{\"a\"};\n"
+        "#if EDITOR\n"
+        "    std::string heroTexture;\n"
+        "#endif\n"
+        "    const char* hash = \"#\"; std::string heroMesh;\n"
+        "    std::string tag; /* the next one follows its comment on the same statement */ std::string heroSheet;\n"
+        "    std::string note; // #pragma std::string ghostTrailPath;\n"
+        "    std::string heroMaterial = \"a;b\";\n"
+        "};\n";
+    const std::vector<std::string> found = AssetRefs::FindDrift({{"reader.hpp", text}}, {}, {});
+    for (const char* member : {"heroPath", "heroFile", "heroTexture", "heroMesh", "heroSheet", "heroMaterial"})
+        CHECK_MSG(anyContains(found, std::string("Planted::") + member + " ("), std::string(member) + " is read:" + joined(found));
+    CHECK_MSG(!anyContains(found, "ghost"), "and nothing a comment holds is:" + joined(found));
+    CHECK_MSG(!anyContains(found, "Planted::tag") && !anyContains(found, "Planted::note"), "nor a name that is no path:" + joined(found));
+    CHECK_MSG(found.size() == size_t{6}, "nothing else is said:" + joined(found));
+}
+
 static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
     entt::registry registry;
     const entt::entity entity = fillEveryField(registry);
@@ -1093,6 +1200,22 @@ static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
     registry.get<MeshComponent>(entity).filePath.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { if (std::string(ref.row.component) == "MeshComponent") ++none; });
     CHECK_EQ(none, size_t{0});
+}
+
+// A source with no cue asks the cue library for nothing, and one whose cue file is not there is a cue row with no clips: neither is a crash, and the first is not even a
+// warning ("No cue file at ''") with a negative slot kept for the empty name.
+static void testASourceWithNoCueOrAMissingOneNamesNoClips() {
+    entt::registry registry;
+    registry.emplace<AudioSourceComponent>(registry.create());
+    registry.emplace<AudioSourceComponent>(registry.create()).cue = "p/a_cue_nobody_wrote.cue";
+    std::vector<std::string> clips, cues;
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) {
+        if (std::string(ref.row.field) == "cue") cues.push_back(ref.path);
+        if (ref.row.derived) clips.push_back(ref.path);
+    }, {.bulk = true, .derived = true});
+    CHECK_MSG(clips.empty(), "no clip is named by a cue that is not there");
+    CHECK_MSG(cues.size() == size_t{1} && cues[0] == "p/a_cue_nobody_wrote.cue", "the cue itself is named, and the source with none names none");
+    CHECK_MSG(SoundCueLibrary::For(registry).Count() == size_t{1}, "and the library was asked about the one file only, not about the empty name: " + std::to_string(SoundCueLibrary::For(registry).Count()));
 }
 
 static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
@@ -1719,11 +1842,14 @@ static void runTests() {
     testAcknowledgeForgetsWhatTheChangeWasPendingOn();
     testAcknowledgeAdoptsWhatItFound();
     testAWatchedFolderIsLookedAtOnTheSameTermsAsAFile();
+    testTheDefaultStatAndListAreTheFileSystemsAndAreDeterministic();
     testClearForgetsEveryPathAndFolder();
     testCallbacksFireInPathOrder();
     testANewPrefabInTheWatchedFolderIsWatched();
     testTheTableAndTheHeadersAgree();
     testTheLintReadsEverySuffixItClaimsAndNoOther();
+    testTheLintReaderTakesOutCommentsPreprocessorLinesAndAccessSpecifiers();
+    testASourceWithNoCueOrAMissingOneNamesNoClips();
     testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne();
     testCollectNamesEveryFileWithItsKindAndColourSpace();
     testRepointReachesTheProbeTheGlossAndTheSkin();
@@ -1746,4 +1872,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 443)
+TEST_MAIN("test_assetwatcher", 462)
