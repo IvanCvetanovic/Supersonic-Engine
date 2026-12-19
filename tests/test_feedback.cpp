@@ -14,22 +14,28 @@
 #include "core/AssetRepointer.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/Application.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
 #include "core/PresentationRandom.hpp"
 #include "core/RandomService.hpp"
 #include "core/SoundCue.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/Effects.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptRegistry.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/StateHash.hpp"
+#include "core/TimeControl.hpp"
 #include "editor/InspectorPanel.hpp"
 
 #include <algorithm>
@@ -1899,6 +1905,188 @@ void testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain() {
     CHECK_MSG(!audio.failedToLoad && SoundCueLibrary::For(rig.registry).Count() == 1u, "Retry on a clip clears the flag and leaves the cue library alone");
 }
 
+// ---- an effect's lifetime through the real driver, at several frame cadences ---------------------------------------------
+//
+// Everything above runs ScriptEngine::Update by hand. This is the tick as the driver runs it (SimulationHost: the same SimulationDriver::RunFrame the app's frame is
+// held to), with a layer that makes one effect entity whose TimedDestroyScript has a one-second Lifetime and records, in every tick's `layers` step, the state hash and
+// whether the effect is still there. The claim held: the tick the effect ends on, and the hash of every tick, are functions of the TICK, and not of how many ticks a frame
+// ran, of a hit-stop, of a slowed clock or of a counted hold (which passes ticks in which no script runs and so ages nothing).
+// What the layer asks of the dial, and on which tick (a layer is not copyable, so the scenario is data).
+struct ProbeSetup {
+    uint64_t holdAtTick{0};        // 0: never. The tick that asks (inside a tick, as a hold must be) for `holdTicks` held ticks after it
+    uint32_t holdTicks{0};
+    uint64_t hitStopAtTick{0};     // the tick that asks for a hit-stop of `hitStopSeconds` (real seconds of FRAME time: it takes more frames at a faster display)
+    float hitStopSeconds{0.0f};
+    uint64_t scaleAtTick{0};       // the tick that sets the dial's time scale to `scale`
+    float scale{1.0f};
+};
+
+struct EffectProbe final : EngineLayer {
+    ProbeSetup setup;
+    entt::entity effect{entt::null};
+    std::vector<uint64_t> hashByTick;     // the hash the layers saw in tick k (index k; index 0 unused)
+    std::vector<char> aliveByTick;        // whether the effect existed then
+    uint64_t lastTick{0};
+
+    const char* Name() const override { return "EffectProbe"; }
+    void OnAttach(entt::registry& registry) override {
+        effect = registry.create();
+        registry.emplace<TagComponent>(effect, "Effect");
+        registry.emplace<TransformComponent>(effect);
+        EntityIds::Assign(registry, effect);
+        auto& script = registry.emplace<ScriptComponent>(effect);
+        script.scriptName = Effects::kTimedDestroyScript;
+        script.isEnabled = true;
+        script.parameters.emplace_back(Effects::kLifetimeParameter, 1.0f);
+    }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        if (clock == nullptr) return;
+        const uint64_t tick = clock->tick;
+        if (hashByTick.size() <= tick) {
+            hashByTick.resize(static_cast<size_t>(tick) + 1, 0);
+            aliveByTick.resize(static_cast<size_t>(tick) + 1, 0);
+        }
+        hashByTick[static_cast<size_t>(tick)] = StateHash::Compute(registry);
+        aliveByTick[static_cast<size_t>(tick)] = registry.valid(effect) ? 1 : 0;
+        lastTick = tick;
+        TimeControl& dial = TimeControl::Get(registry);
+        if (setup.holdAtTick != 0 && tick == setup.holdAtTick) dial.RequestWorldHold(setup.holdTicks);
+        if (setup.hitStopAtTick != 0 && tick == setup.hitStopAtTick) dial.RequestHitStop(setup.hitStopSeconds);
+        if (setup.scaleAtTick != 0 && tick == setup.scaleAtTick) dial.SetScale(setup.scale);
+    }
+    // The first tick in whose layers step the effect was gone; 0 if it never was.
+    uint64_t firstTickSeenGone() const {
+        for (size_t tick = 1; tick < aliveByTick.size(); ++tick) {
+            if (aliveByTick[tick] == 0) return tick;
+        }
+        return 0;
+    }
+};
+
+// The process as a host case begins and ends it (a host resets no process global): devices live again, the quit latch clear.
+void restHostProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+// The probe's record of a run that fed the driver frames of `frameSeconds` until the world had run `untilTick` ticks (the tick LENGTH is 1/60 throughout).
+struct DriverRun {
+    std::vector<uint64_t> hashByTick;
+    uint64_t goneAt{0};
+    int frames{0};
+    bool ran{false};
+};
+DriverRun runEffectThroughTheDriver(const std::string& scene, float frameSeconds, uint64_t untilTick, const ProbeSetup& setup) {
+    restHostProcess();
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = 100000;
+    options.fixedDelta = kStep;
+    DriverRun run;
+    {
+        SimulationHost host(options);
+        auto layer = std::make_unique<EffectProbe>();
+        layer->setup = setup;
+        EffectProbe* probe = layer.get();
+        host.PushLayer(std::move(layer));
+        while (probe->lastTick < untilTick && run.frames < 20000) {
+            host.RunFrame(frameSeconds);
+            ++run.frames;
+        }
+        run.hashByTick = probe->hashByTick;
+        run.goneAt = probe->firstTickSeenGone();
+        run.ran = probe->lastTick >= untilTick;
+    }
+    restHostProcess();
+    return run;
+}
+
+void testATimedEffectEndsOnTheSameTickAndHashesTheSameAtEveryFrameCadence() {
+    const std::string scene = "test_feedback_driver.scene";
+    TempFile file(scene);
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        const entt::entity anchor = source.create();
+        source.emplace<TagComponent>(anchor, "Anchor");
+        source.emplace<TransformComponent>(anchor);
+        EntityIds::Assign(source, anchor);
+        CHECK(SceneSerializer::Serialize(source, scene).ok);
+    }
+
+    struct Scenario {
+        const char* name;
+        ProbeSetup setup;
+        uint64_t expectedGone;   // a one-second lifetime is 60 runs; the first tick whose layers see the effect gone is the one after the 60th run
+    };
+    ProbeSetup plain;
+    ProbeSetup held;
+    held.holdAtTick = 20;
+    held.holdTicks = 5;                 // ticks 21 to 25 pass no world time: the script does not run and the effect does not age
+    ProbeSetup stopped;
+    stopped.hitStopAtTick = 30;
+    stopped.hitStopSeconds = 0.1f;      // frames pass with no tick at all
+    ProbeSetup slowed;
+    slowed.scaleAtTick = 10;
+    slowed.scale = 0.5f;                // the world is fed half the time: half the ticks a second, and every one of them is a tick
+    ProbeSetup everything;
+    everything.holdAtTick = 15;
+    everything.holdTicks = 3;
+    everything.scaleAtTick = 25;
+    everything.scale = 0.5f;
+    everything.hitStopAtTick = 40;
+    everything.hitStopSeconds = 0.05f;
+    const Scenario scenarios[] = {
+        {"no dial", plain, 61},
+        {"a counted hold of five ticks", held, 66},
+        {"a hit-stop", stopped, 61},
+        {"a time scale of one half", slowed, 61},
+        {"a hold, a time scale and a hit-stop", everything, 64},
+    };
+    constexpr uint64_t kUntil = 90;
+    // Frames of 1/60 s (a tick a frame), 1/30 (two ticks a frame), 1/120 (a tick every second frame) and 1/20 (three ticks a frame, as far as a float step can say).
+    const float cadences[] = {kStep, 1.0f / 30.0f, 1.0f / 120.0f, 0.05f};
+    for (const Scenario& scenario : scenarios) {
+        std::vector<DriverRun> runs;
+        for (const float cadence : cadences) runs.push_back(runEffectThroughTheDriver(scene, cadence, kUntil, scenario.setup));
+        for (size_t i = 0; i < runs.size(); ++i) {
+            const std::string where = std::string(scenario.name) + ", frames of " + std::to_string(cadences[i]) + " s";
+            CHECK_MSG(runs[i].ran, where + ": the run reached tick " + std::to_string(kUntil));
+            if (!runs[i].ran) continue;
+            CHECK_MSG(runs[i].goneAt == scenario.expectedGone, where + ": the effect was first seen gone on tick " + std::to_string(runs[i].goneAt) + ", not " + std::to_string(scenario.expectedGone) +
+                                                                  " (its 60 runs, plus the held ticks that did not run it)");
+            // Every tick's hash is the one the first cadence saw: the hash is a function of the tick, whatever number of ticks a frame held.
+            const size_t common = std::min(runs[0].hashByTick.size(), runs[i].hashByTick.size());
+            size_t firstDifferent = 0;
+            for (size_t tick = 1; tick < common && firstDifferent == 0; ++tick) {
+                if (runs[0].hashByTick[tick] != runs[i].hashByTick[tick]) firstDifferent = tick;
+            }
+            CHECK_MSG(firstDifferent == 0, where + ": the hash of tick " + std::to_string(firstDifferent) + " differs from the one a tick a frame saw");
+            CHECK_MSG(common > static_cast<size_t>(kUntil), where + ": a hash for every tick to " + std::to_string(kUntil));
+        }
+    }
+
+    // The control: a hold and no hold are different runs (the gone tick moves by the held ticks and the hashes part where the hold begins), so the cases above see a hold.
+    const DriverRun withHold = runEffectThroughTheDriver(scene, kStep, kUntil, held);
+    const DriverRun without = runEffectThroughTheDriver(scene, kStep, kUntil, plain);
+    CHECK_MSG(withHold.goneAt == without.goneAt + 5, "(control) the hold moves the end by its five ticks");
+    size_t parts = 0;
+    for (size_t tick = 1; tick < std::min(withHold.hashByTick.size(), without.hashByTick.size()) && parts == 0; ++tick) {
+        if (withHold.hashByTick[tick] != without.hashByTick[tick]) parts = tick;
+    }
+    CHECK_MSG(parts >= 21 && parts <= 22, "(control) and the two hashes part where the hold begins (tick " + std::to_string(parts) + ")");
+}
+
 void testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt() {
     TempFile file("test_feedback_queued.prefab");
     writeSparkPrefab(file.path, RootScript::None);
@@ -2899,6 +3087,7 @@ void runTests() {
     testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared();
     testTheInspectorsCueFieldIsAppliedOnEnterOrWhenLeftAndNotAtEveryKey();
     testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain();
+    testATimedEffectEndsOnTheSameTickAndHashesTheSameAtEveryFrameCadence();
     testARenamedCueFileIsFollowedByTheSourcesThatNameIt();
     testScaleCountRoundsHalfUpHasAFloorOfOneAndReadsNonsenseAsNoScale();
     testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks();
@@ -2948,4 +3137,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 20704)
+TEST_MAIN("test_feedback", 20787)
