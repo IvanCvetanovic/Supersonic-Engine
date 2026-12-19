@@ -595,7 +595,8 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
         readSlotInfo(root["Slot"], envelope.slot, result.warnings, label);
 
         // The snapshot is its own versioned document, and a restore from a string never ran the migrations a scene FILE does: this is where they run.
-        Json::Value snapshot = root["Snapshot"];
+        // MOVED out of the parsed document and not copied: the tree is the largest thing a restore holds (about 150 bytes a value), and a copy of it doubled the peak.
+        Json::Value snapshot = root.Take("Snapshot");
         const int snapshotVersion = AssetVersion::Read(snapshot);
         if (!AssetVersion::IsReadable(snapshotVersion, AssetVersion::kScene)) {
             result.status = ReadStatus::TooNew;
@@ -614,9 +615,7 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
         }
         if (snapshot.Has("Globals")) {
             // A hand-edited slot with a block of its own inside the snapshot: it is not the envelope's word about the globals, and is left out.
-            Json::Object members = snapshot.AsObject();
-            members.erase("Globals");
-            snapshot = Json::Value(std::move(members));
+            snapshot.Take("Globals");
         }
         envelope.snapshot = std::move(snapshot);
         result.envelope = std::move(envelope);
@@ -1059,14 +1058,16 @@ DeleteResult Delete(const fs::path& folder, const std::string& slot) {
 
 // ---- restore -------------------------------------------------------------------------------------------------------------------------
 
-bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& label, std::string* why) {
+namespace {
+
+// What both Queue overloads do once they hold a snapshot of their own to hand on.
+bool queueSnapshot(SceneManager& manager, Json::Value snapshot, const Envelope& envelope, const std::string& label, std::string* why) {
     try {
-        if (!envelope.snapshot.IsObject()) {
+        if (!snapshot.IsObject()) {
             if (why != nullptr) *why = "the envelope holds no snapshot to restore";
             return false;
         }
         // The slot's globals and nobody else's: the member the snapshot loader reads is set from the envelope, or to null, which it treats as none and so empties the store.
-        Json::Value snapshot = envelope.snapshot;
         snapshot.Set("Globals", envelope.hasGlobals ? envelope.globals : Json::Value{});
         manager.RequestRestore(std::move(snapshot), label, envelope.slot.scene);
         return true;
@@ -1074,6 +1075,30 @@ bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& l
         if (why != nullptr) *why = std::string("the restore could not be queued: ") + e.what();
         return false;
     }
+}
+
+} // namespace
+
+bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& label, std::string* why) {
+    // A copy of the tree, for a caller that keeps its envelope. The copy's allocation is inside the try: a sentence, and not a throw out of the game's frame.
+    try {
+        return queueSnapshot(manager, envelope.snapshot, envelope, label, why);
+    } catch (const std::exception& e) {
+        if (why != nullptr) *why = std::string("the restore could not be queued: ") + e.what();
+        return false;
+    }
+}
+
+bool Queue(SceneManager& manager, Envelope&& envelope, const std::string& label, std::string* why) {
+    // The snapshot moves into the request and nothing is left of it in the envelope (the slot's own words and the globals stay). A snapshot that is not an object is refused and stays.
+    if (!envelope.snapshot.IsObject()) {
+        if (why != nullptr) *why = "the envelope holds no snapshot to restore";
+        return false;
+    }
+    // A moved-from Json::Value keeps its type (an empty object), so the empty tree is written out and not left to the move.
+    Json::Value snapshot = std::move(envelope.snapshot);
+    envelope.snapshot = Json::Value{};
+    return queueSnapshot(manager, std::move(snapshot), envelope, label, why);
 }
 
 RestoreResult Restore(entt::registry& registry, const fs::path& folder, const std::string& slot, const RestoreOptions& options) {
@@ -1095,7 +1120,7 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
             return result;
         }
         std::string why;
-        if (!Queue(**published, result.read.envelope, result.label, &why)) {
+        if (!Queue(**published, std::move(result.read.envelope), result.label, &why)) {
             result.error = why;
             return result;
         }

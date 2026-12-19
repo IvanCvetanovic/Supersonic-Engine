@@ -2408,6 +2408,51 @@ static void testASlotThatIsNotAWorldIsRefusedBeforeItWipesOne() {
     drop(folder.parent_path());
 }
 
+// The tree of a big slot is the largest thing a restore makes (about 150 bytes a value, so about 600 MB at the cap): it is parsed once, moved out of the document it was parsed
+// in, and moved into the request. It was copied twice, which made the peak twice the figure the header stated. The suite cannot read a process's peak, so what it holds is the
+// move: the snapshot a queued Restore hands on is no longer in the result, and the envelope a caller still reads is intact in everything else.
+static void testARestoreMovesTheSnapshotOnAndDoesNotCopyItTwice() {
+    const fs::path folder = scratch("moves") / "saves";
+    entt::registry original;
+    buildWorld(original, 1);
+    CHECK(sg::Write(folder, "Slot 1", original, optionsFor("Cave")).ok);
+    const std::string saved = SceneSerializer::SerializeSnapshot(original);
+
+    entt::registry target;
+    SceneManager manager;
+    target.ctx().emplace<SceneManager*>(&manager);
+    const sg::RestoreResult restored = sg::Restore(target, folder, "Slot 1");
+    CHECK_MSG(restored.queued, restored.error);
+    CHECK_MSG(!restored.read.envelope.snapshot.IsObject(), "a queued Restore moved the snapshot into the request: the result no longer holds a second copy of the world");
+    CHECK_MSG(restored.read.ok() && restored.read.envelope.slot.name == "Cave" && restored.read.envelope.slot.scene == "assets/scenes/Cave.scene", "and everything else of what was read is still there");
+    SerializationResult applied;
+    CHECK_MSG(manager.ApplyPending(target, applied) && applied.ok && SceneSerializer::SerializeSnapshot(target) == saved, "the world is the slot's, byte for byte: " + applied.message);
+
+    // Queue by reference copies and leaves the envelope whole (a caller that keeps the envelope, as a menu that restores one slot twice would); Queue of an envelope it is given to
+    // keep moves it.
+    sg::ReadResult read = sg::Read(folder, "Slot 1");
+    CHECK_MSG(read.ok(), read.error);
+    entt::registry second;
+    SceneManager secondManager;
+    second.ctx().emplace<SceneManager*>(&secondManager);
+    std::string why;
+    CHECK_MSG(sg::Queue(secondManager, read.envelope, "saves/Slot 1.sav", &why) && read.envelope.snapshot.IsObject(), "Queue of an envelope by reference leaves its snapshot where it was: " + why);
+    CHECK_MSG(sg::Queue(secondManager, std::move(read.envelope), "saves/Slot 1.sav", &why) && !read.envelope.snapshot.IsObject(), "Queue of an envelope given up moves its snapshot: " + why);
+    CHECK_MSG(secondManager.ApplyPending(second, applied) && applied.ok && SceneSerializer::SerializeSnapshot(second) == saved, "both queued the same world: " + applied.message);
+
+    // The member's move out of a parsed document, which is what removes the first copy: the member is gone from the document, and nothing else is.
+    Json::Value doc;
+    std::string parseError;
+    CHECK(Json::Parse(R"({"A": {"x": [1, 2, 3]}, "B": 2})", doc, parseError));
+    const Json::Value taken = doc.Take("A");
+    CHECK_MSG(taken["x"].AsArray().size() == 3 && !doc.Has("A") && doc["B"].AsNumber() == 2.0, "Take moves a member out and leaves the others");
+    CHECK_MSG(doc.Take("nothing").GetType() == Json::Type::Null && doc.Take("A").GetType() == Json::Type::Null, "a member that is not there, or already taken, is null");
+    CHECK_MSG(doc.OrderedKeys() == std::vector<std::string>{"B"}, "and the document's key order does not list the one that left");
+    Json::Value notAnObject(1.0);
+    CHECK_MSG(notAnObject.Take("A").GetType() == Json::Type::Null && notAnObject.IsNumber(), "a value that is not an object has nothing to take and is left alone");
+    drop(folder.parent_path());
+}
+
 static void testNoSlotAsksTheRegistryForMoreEntitiesThanItHas() {
     const std::size_t limit = EntityListCodec::kMaxSceneEntities;
     CHECK_MSG(limit == 1'000'000 && limit < (1u << 20) - 1, "the limit is a million and below the registry's 20-bit entity number");
@@ -3876,6 +3921,7 @@ static void runTests() {
     testTheGlobalsOfAHostileSlotAreSkippedOrTheSlotIsDamaged();
     testEverySlotThatIsNotWholeIsRefusedWithAReason();
     testASlotThatIsNotAWorldIsRefusedBeforeItWipesOne();
+    testARestoreMovesTheSnapshotOnAndDoesNotCopyItTwice();
     testNoSlotAsksTheRegistryForMoreEntitiesThanItHas();
     testTheMetadataOfASlotIsReadTolerantlyAndCapped();
     testWhatTheGameSaysIsSanitisedAndNoClockIsRead();

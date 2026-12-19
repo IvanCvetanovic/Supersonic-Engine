@@ -53,7 +53,8 @@ inline constexpr int kVersion = 1;
 // A slot file this large is refused on write and on read (ReadWhole looks at the size first, so a 100 MB file is never read).
 inline constexpr std::uint64_t kMaxSlotBytes = 32ull * 1024 * 1024;
 // A slot with more values (members and elements) than this is refused before it is parsed: a Json::Value is about 150 bytes, so this is the 600 MB a hostile 32 MiB array of ones
-// would otherwise ask for.
+// would otherwise ask for. Measured (GCC 13.3, Release, 3,990,000 values in a 7.98 MB slot): a parse peaks at 611 MB and Restore through the apply at 625 MB, because the tree is moved
+// and not copied on the way (it peaked at 1,143 MB while two copies of it were made: S20's review pass, finding 4).
 inline constexpr std::uint64_t kMaxValues = 4'000'000;
 inline constexpr int kDefaultGenerations = 3;
 inline constexpr int kMaxGenerations = 8;
@@ -252,6 +253,8 @@ struct RestoreResult {
     bool queued = false;
     std::string error;
     std::string label;
+    // What was read: the slot's own words, its globals, how it was read. When `queued`, `read.envelope.snapshot` is EMPTY: the tree moved into the request (a second copy of a big
+    // slot's world was the largest allocation a restore made). A caller that wants the snapshot reads the slot itself and queues the envelope by reference.
     ReadResult read;
 };
 
@@ -259,7 +262,10 @@ struct RestoreResult {
 // the reason, when the slot cannot be read or there is no manager: nothing was queued and the world was not touched.
 RestoreResult Restore(entt::registry& registry, const std::filesystem::path& folder, const std::string& slot, const RestoreOptions& options = {});
 
-// Queues an envelope already read. The snapshot gets the envelope's Globals (or none, which empties the store).
+// Queues an envelope already read. The snapshot gets the envelope's Globals (or none, which empties the store). By reference it COPIES the snapshot's tree (the envelope stays whole, for a
+// caller that queues it twice); given up with std::move it moves the tree into the request and leaves the envelope's `snapshot` empty, which is what Restore does and why a queued
+// Restore's `read.envelope.snapshot` is empty.
 bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& label, std::string* why = nullptr);
+bool Queue(SceneManager& manager, Envelope&& envelope, const std::string& label, std::string* why = nullptr);
 
 } // namespace Supersonic::SaveGame
