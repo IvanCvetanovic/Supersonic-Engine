@@ -44,7 +44,7 @@ struct SoundCueHistory {
 
 // One sound asked of a cue.
 struct SoundCueRequest {
-    uint64_t counter{0};   // the tick or frame the sound was asked for
+    uint64_t counter{0};   // the tick (a sprite event's route) or the audio system's frame count (a skeletal event's and an AudioSource's) the sound was asked for
     uint64_t key{0};       // the caller: RandomService::EntitySalt of the entity that made it
     uint64_t ordinal{0};   // the caller's n-th sound of this cue (so two in one tick differ)
     double now{0.0};       // seconds, on any clock that only grows: what Cooldown compares

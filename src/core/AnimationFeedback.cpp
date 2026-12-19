@@ -106,7 +106,7 @@ void DispatchSkeletal(entt::registry& registry) {
             queue.warnedSkeletalEffect = true;
             SUPERSONIC_LOG_WARN("AnimationFeedback")
                 << "the skeletal event '" << event.name << "' names an effect, which a model's clip cannot start: a clip runs on the frame's clock, and an entity made from it "
-                   "would make the state hash a function of the frame rate. Play the effect from a layer's OnUpdate, or author the event on a sprite flipbook.";
+                   "would make the state hash a function of the frame rate. Make the effect from simulation state (a tick script or a layer's OnFixedUpdate), or author the event on a sprite flipbook.";
         }
     }
 }

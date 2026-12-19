@@ -27,7 +27,7 @@ Outcome at the foot, on a branch (`local-verification-s27`), and do not edit the
 - **An effect is simulation state; what it draws and sounds is presentation.** An effect is a prefab made by `Effects::Play` (from a script's `playEffect`, or from a sprite event named `fx:<prefab>`), an ordinary entity
   that is in the state hash from the tick it is made until the tick it is destroyed. What ends it is a built-in script, **`TimedDestroyScript`** (parameter `Lifetime`, in seconds, read as TICKS of the fixed step and rounded
   to the nearest, never fewer than one): a counter in the script's hashed state, so the entity is destroyed on exactly the Nth run of the script and a replay agrees. **Its particles, its sound and a cue's pick are
-  presentation**: they follow the frame's delta, are in no hash and no recording, and IGNORE hit-stop (a hit-stop freezes the world, not the sparks); an effect destroyed on a tick cuts its particles at once.
+  presentation**: they are in no hash and no recording. The particles age by the dial's `worldDelta` (S7), so a hit-stop, a hold and a pause freeze them with the entities and a time scale slows both (the first form of this document said they follow the frame's delta and ignore a hit-stop, which the review pass corrected); an effect destroyed on a tick cuts its particles, by about a tick of the clock.
 - **`SoundCue`** (a `.cue` JSON file, `core/SoundCue.hpp`): a list of clips with weights and a Mode (`Random`, `Shuffle`, `NoRepeat`), a Volume and a Pitch range and a Cooldown. `Resolve` is a pure function of (cue,
   counter, key, ordinal, the cue's own memory); the draw is **integer arithmetic over S8's mixing** (`PresentationRandom`), and no simulation stream is touched. An audio source with `Cue` set starts the clip the cue
   chooses each time it starts, at the cue's volume and pitch times its own; `soundFile` is not read. A cue is never in the audio ledger or the hash.
@@ -77,7 +77,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 | **How a varied cue SOUNDS** on a real audio backend (XAudio2, ALSA, AAudio): whether the variation is audible and natural and a pitch change does not click or zipper | The cloud rendered a headless mixer and compared samples; nothing was heard. A volume of 0.5 to 0.9 and a pitch of 0.85 to 1.15 are numbers a test holds and not a judgement of taste | L3 |
 | **What an effect looks like on a real GPU and under the validation layers** | Lavapipe drew the glue scene and its layers are clean, but a software rasteriser says nothing about a real driver's synchronisation or about how a burst of 24 cube particles reads | L4 |
 | **The hot-reload swap of `GameScripts` with `EffectDemoScript` running** (the Windows-specific leg) | No Windows box. `test_hotreload` checks the swap and ends Skipped as root | L5 |
-| **The Inspector's Cue field with a mouse**: typing a path, Retry Load for a cue that failed, the field after a file is renamed in the asset browser | A headless ImGui frame draws the panel but cannot click; the repointing is held by a suite on the codec and the repointer | L6 |
+| **The Inspector's Cue field with a mouse**: typing a path, Retry Load for a cue that failed, the field applying on Enter or when left and not at every key | A headless ImGui frame in `test_feedback` types, presses Enter, clicks away and presses Retry Load through the real panel; a real window and a real mouse are the owner's | L6 |
 | **Magic Portals' and Penumbra's suites against this engine** | Neither repository is on the cloud box and neither may be edited. Neither uses the script plugin ABI, `ScriptComponent`, `AudioSourceComponent` or the emitter; both call `AudioEngine` directly, whose signature is unchanged | L7 |
 | **`spawn_bench` on the laptops** | The decision not to build a pool rests on one box's timings | L8 |
 | **A cue's shuffle position after a resumed replay** | Not built, by decision: the cue's memory is presentation and is in no recording, so a replay resumed from a checkpoint does not reproduce a shuffle's place in its round (the hash is unaffected: audio is not hashed). Documented in ARCHITECTURE.md 8h | none |
@@ -141,8 +141,7 @@ The scene is a flipbook of four cells that loops at six frames a second (a loop 
 `ambient.wav` listed twice at weights 1 and 2, a volume between 0.5 and 0.9, a pitch between 0.85 and 1.15, and a cooldown of a quarter second). Let it run for a minute. **Listen for:** sounds that are the same clip
 but never exactly the same loudness and pitch; no click or zipper where a sound starts at another pitch; no sound missing (one every two thirds of a second, the cooldown of a quarter second being shorter than the loop). Then copy the cue, list
 two or three DIFFERENT clips of your own in it (the clips are paths, `Weight` is optional), point the scene's event at the copy and listen again for the clips alternating without the same one twice running and
-without a clip that is never chosen. Close the window, run it a second time and listen to the first dozen sounds: they are NOT expected to repeat the first run's order (a cue's variation depends on the frame, and
-frames are not the same twice). **What a failure means:** a click at a pitch change is the mixer's resampler (an S10 or S11 finding: say which backend); a silent cue with `Cue failed to load` in the Inspector is the path
+without a clip that is never chosen. Close the window, run it a second time and listen to the first dozen sounds: they ARE expected to repeat the first run's order (the cue is started by a sprite event, whose variant is a function of the tick it fired on and the entity, which a second run reproduces, and the cue's `NoRepeat` memory follows the same sounds; a cue on an `AudioSource`, L6, is keyed by the frame and is NOT expected to repeat). That the second run repeats is the cloud's reading of a pure function (`test_feedback` holds the variant per tick at five frame cadences), not something it has heard: a second run that sounds different is a finding about a frame-keyed number reaching the sprite route. **What a failure means:** a click at a pitch change is the mixer's resampler (an S10 or S11 finding: say which backend); a silent cue with `Cue failed to load` in the Inspector is the path
 (L6); the same clip every time with several different ones listed is the pick and a finding.
 
 ### L4: What an effect looks like, and the validation layers (both laptops; with and without the layers)
@@ -161,7 +160,7 @@ pixels, faint orange and red dots just above the cube's top edge, fewer at 36 an
 sample prefab too faint to be a useful sample (its look is a judgement the cloud cannot make; the numbers to change are in `assets/prefabs/SparkBurst.prefab`: `ParticleSize`, `VelocityRange`, `StartColor`)? Then run the repository's picture
 gate where you have a recorded baseline: `python tools/fixtures.py check --require-validation --exe build\Release\SupersonicEngine.exe` and expect every fixture unchanged (this step moves no picture; a baseline for your GPU exists only
 if you recorded one). **What a failure means:** a fixture picture that moved is a finding of its own, with `python tools/fixtures.py diff` showing where; a validation error naming a particle buffer is the emitter's storage (X6's) and not
-the effect's; two runs of one frame that differ on a real GPU are a finding about the particles' stepping (they follow the frame delta, which `--fixed-step` fixes).
+the effect's; two runs of one frame that differ on a real GPU are a finding about the particles' stepping (they age by the dial's `worldDelta`, which is the frame's delta under `--fixed-step` while nothing stops or scales the world).
 
 ### L5: Hot-reload of `GameScripts` with the effect script running (Windows)
 
@@ -179,13 +178,13 @@ pass); bursts that stop after a reload are a script state that did not survive (
 
 In the editor, with `tests/smoke/feedback_glue.scene` open: select any entity, Add Component > Audio Source and look at its Cue field, under Priority and above the Clip.
 
-1. Type `tests/smoke/feedback_glue.cue` into Cue and press Play. Expect a sound a second or so later (the source plays the clip the cue chooses, at the cue's volume, and its own Clip is not played). Type a path that is not
+1. Type `tests/smoke/feedback_glue.cue` into Cue, press Enter (or click elsewhere: the field is applied then and not at every key, the Escape key giving the edit up) and press Play. Expect a sound a second or so later (the source plays the clip the cue chooses, at the cue's volume, and its own Clip is not played). Type a path that is not
    there: the source stops and shows `Cue failed to load, or has nothing it can play.` and a Retry Load button; create the file, press Retry Load: the sound starts.
 2. Save the scene and open the file: the audio source has a `Cue` key; clear the field and save again: the key is gone. Ctrl+Z over each edit.
-3. In the asset browser rename `feedback_glue.cue` and watch the audio source's Cue field follow it (the repointer; the clips INSIDE a cue are text and are not rewritten).
+3. Type a path one key at a time, slowly, in Play with the log open: expect NO `No cue file at ...` line for the prefixes, one line at most after Enter, and one undo step for the whole edit. (A `.cue` renamed in the file system is NOT followed: it is not an asset-database kind and has no `.meta`, so the field keeps the old path and the source reports `Cue failed to load`; the first form of this step expected a rename to be followed, which the review pass found false.)
 
 Expect each to behave as written, and selecting an audio source without touching anything to leave the editor's title without a `*`. **What a failure means:** a `*` after only selecting is a number the panel
-rewrote; a Cue that does not follow a rename is the repointer (`AssetRepointer`).
+rewrote; a Cue field that applies at every key (the Inspector's undo list growing a step per character, or `No cue file at ...` once per prefix in the log) is the path box's rule, which is Enter or leaving the box.
 
 ### L7: Magic Portals and Penumbra (the games)
 

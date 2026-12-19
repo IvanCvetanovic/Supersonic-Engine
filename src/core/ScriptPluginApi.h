@@ -153,14 +153,14 @@
  *       QUEUED, and in the simulation. Like spawnPrefabEx (14.6) both calls are queued and applied in the `commands` step, at the END OF THE TICK THAT ASKED: the entity does not exist until
  *       then, the token (a reserved stable id) names nothing until then, and it names the root from the next tick on. The effect's entities are hashed like any entity, so they are made on a tick and
  *       end on a tick: that is why the lifetime is counted in TICKS of the fixed step and not in seconds of the frame (the built-in script `TimedDestroyScript`, parameter `Lifetime`: the root is
- *       destroyed on exactly the N-th tick it ran, a held world or a switched-off entity does not count, and a replay agrees). What the effect LOOKS like is presentation (the particles run on the
- *       frame's delta, in no hash and no recording), so an effect ignores a hit-stop and a slowed clock for how it is drawn, and when it ends its particles are cut.
+ *       destroyed on exactly the N-th tick it ran, a held world or a switched-off entity does not count, and a replay agrees). What the effect LOOKS like is presentation (the particles age by
+ *       the dial's `worldDelta`, in no hash and no recording), so a hit-stop, a hold and a pause freeze the effect's particles together with its entities, a time scale slows both, and when it ends its particles are cut.
  *       playEffect: `params` may be null (the prefab as authored). With it, `flags` says which parts apply: SUPERSONIC_EFFECT_COLOUR (1: every emitter of the effect gets colour[0..2] as its start and
  *       end colour and its alphas are multiplied by colour[3]), SUPERSONIC_EFFECT_COUNT_SCALE (2: every emitter's capacity, rate and burst counts are multiplied by countScale, a count rounding to the
  *       nearest whole number and never to 0 from above 0) and SUPERSONIC_EFFECT_LIFETIME (4: `lifetime` seconds, read as ticks, becomes the root's `Lifetime`, and a root with no script is given
  *       the lifetime script; a root that has another script is not given one, the request is refused in the log and the rest applies). A part whose number is unusable (a NaN or infinite colour, a
  *       count scale that is not a positive finite number) is left out; an unusable lifetime is one tick. `reserved` is zero. The prefab path is copied; a path that is empty, a spawn queue that is
- *       full (the same 256 a frame as spawnPrefab and spawnPrefabEx share) and ids that have run out answer 0 and queue nothing; a prefab that cannot be read answers a token that names nothing for
+ *       full (the same 256 a tick as spawnPrefab and spawnPrefabEx share) and ids that have run out answer 0 and queue nothing; a prefab that cannot be read answers a token that names nothing for
  *       good, as spawnPrefabEx does.
  *       stopEffect: queued the same way, applied after the spawns of the tick (so an effect made and stopped in one tick is stopped) and before the destroys. The emitters of the effect's subtree stop
  *       emitting and the live particles finish, and the root ends on a tick, as many ticks later as its longest particle lifetime takes (rounded up, at least one): a graceful end where a

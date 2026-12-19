@@ -9,6 +9,12 @@
 // of the SIMULATION (core/RandomService.hpp, whose streams are in the state hash) is never read or advanced, so adding a
 // varied footstep to a game cannot move one number a tick computes.
 //
+// WHAT A VARIANT IS STABLE ACROSS is what the caller's counter is. The sprite-event route (AnimationFeedback::DispatchSprite) passes the TICK
+// and counts its ordinal per (cue, key, tick) in a drain, so its variants are the same whatever number of ticks a frame batched. A skeletal
+// event and an AudioSource's `Cue` pass the audio system's FRAME count, so their variants are the frame's (the frames of a machine are not
+// another machine's) and are in no recording; the cue's own memory (Shuffle's position, NoRepeat's last clip, Cooldown's last time) is
+// presentation and arrives in the order the frames drain it, on every route. None of it is read by a tick.
+//
 // Built on S8's mixing (RandomService::Mix64 and Hash) and nothing else: integer arithmetic for every pick (a weighted
 // choice is a multiply-shift, never a float comparison), the 24-bit exact UnitFloat for a range, and never
 // std::uniform_real_distribution, whose bits differ between the standard libraries. tools/cue_ref.py transcribes all of

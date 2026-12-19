@@ -946,6 +946,7 @@ int scriptContactAtEx(void* opaque, SupersonicEntity entity, int index,
 // Bounded. A script spawning every frame without meaning to would otherwise
 // fill memory before anyone noticed, and the symptom would be an
 // out-of-memory crash rather than a scene full of crates.
+// (The name is older than the tick that applies the queue: the cap is per tick, the queue being drained in every tick's `commands` step.)
 constexpr size_t kMaxSpawnsPerFrame = 256;
 
 void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float position[3]) {
@@ -1712,7 +1713,7 @@ void ScriptEngine::RegisterBuiltInScripts() {
 
 // 14.15. The queue, the cap and the reserved id of spawnPrefabEx, with the caller's parameters kept beside the spawn: the effect is made in the `commands` step
 // of the tick that asked (ApplyPendingCommands: Effects::Play), and the token handed back names nothing until then. A refusal is 0: no path, the cap (shared
-// with spawnPrefab and spawnPrefabEx: 256 spawns a frame in all) or ids that have run out; a prefab that cannot be read, found at the end of the tick, leaves a
+// with spawnPrefab and spawnPrefabEx: 256 spawns a tick in all) or ids that have run out; a prefab that cannot be read, found at the end of the tick, leaves a
 // token that names nothing for good.
 SupersonicEntity ScriptEngine::QueueEffect(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const Effects::Parameters* parameters) {
     if (!prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE;

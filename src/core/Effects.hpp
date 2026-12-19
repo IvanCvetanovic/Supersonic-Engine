@@ -18,9 +18,9 @@
 //
 // WHAT IS HASHED AND WHAT IS NOT. The entities, the lifetime script's state and the `Lifetime` parameter's effect are simulation: they
 // are made on a tick and end on a tick. The emitters' colour, capacity and rate, and everything the particles do, are presentation (an
-// emitter is in no hash): `Parameters` changes them freely. The consequence the docs state once: an effect follows the FRAME's delta for
-// what is drawn and the TICK clock for how long it exists, so a hit-stop does not slow an effect, and an effect that ends cuts the
-// particles it still has.
+// emitter is in no hash): `Parameters` changes them freely. The consequence the docs state once (ARCHITECTURE.md 8h): the entities age in
+// TICKS and the particles by TimeControl::worldDelta, so a hit-stop, a hold and a pause freeze both and a time scale slows both, frame pacing alone
+// moves neither, and an effect that ends cuts the particles it still has (by about a tick of the clock).
 
 #include <cstdint>
 #include <string>

@@ -23,8 +23,9 @@
 //     cue:  goes through the same queue, with the audio system's FRAME count as its counter (the request is marked, and the
 //           drain fills it in).
 //     fx:   is REFUSED, with one log line for the run: an entity made from frame state would make the state hash a function of
-//           the frame rate. A game that wants a puff on a footstep plays it from a layer's OnUpdate by its own decision, or
-//           authors the footstep as a sprite event.
+//           the frame rate. A game that wants a puff on a footstep makes it from simulation state, in a tick (a script, or a layer's
+//           OnFixedUpdate: OnUpdate is the frame's half and would make it on a tick that depends on the frame rate), or authors the footstep
+//           as a sprite event.
 //
 // The queue is presentation: bounded (kMaxPresentationCues; what a full queue refuses is counted), in no hash and no recording,
 // and filled the same with or without an audio device, so the simulation does not branch on there being one. A headless run

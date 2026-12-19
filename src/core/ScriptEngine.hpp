@@ -107,7 +107,7 @@ public:
 
     // The effects block's two calls (14.15), as the engine's own functions so the block's file is only the ABI's shape: queue an effect's spawn
     // (parameters null for the prefab as authored) and get the token its root will have, SUPERSONIC_ENTITY_NONE for an empty path, the shared cap of
-    // 256 spawns a frame and ids that have run out; queue a stop for the effect a token names, 1 when queued and 0 for a token that names nothing
+    // 256 spawns a tick (the queue is applied in every tick's `commands` step) and ids that have run out; queue a stop for the effect a token names, 1 when queued and 0 for a token that names nothing
     // in this scene.
     static SupersonicEntity QueueEffect(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const Effects::Parameters* parameters);
     static int QueueEffectStop(entt::registry& registry, SupersonicEntity token);
