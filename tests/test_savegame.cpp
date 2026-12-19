@@ -45,6 +45,7 @@
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityListCodec.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/EventQueue.hpp"
@@ -2192,6 +2193,13 @@ static void testTheSnapshotComesBackByteForByteIntoAnotherRegistry() {
     const fs::path folder = scratch("bytes") / "saves";
     entt::registry original;
     const World world = buildWorld(original, 3);
+    // A component that refers to another entity (the 2D camera rig's target: an EntityRef, which is a stable id and never a handle), so that what "an entity is found by the id it had" is
+    // held for a reference somebody stored and not only for a lookup the test makes.
+    const entt::entity rig = original.create();
+    original.emplace<TagComponent>(rig, TagComponent{"Rig"});
+    original.emplace<TransformComponent>(rig);
+    original.emplace<CameraFollowComponent>(rig).target.id = EntityIds::Of(original, world.crates[1]);
+    EntityIds::Assign(original, rig);
     CHECK(sg::Write(folder, "s", original, optionsFor("s")).ok);
     const sg::ReadResult read = sg::Read(folder, "s");
     CHECK_MSG(read.ok(), read.error);
@@ -2213,6 +2221,15 @@ static void testTheSnapshotComesBackByteForByteIntoAnotherRegistry() {
     const GlobalState* globals = GlobalState::Find(other);
     CHECK_MSG(globals != nullptr && globals->GetFloat("score") == 12.0f && globals->GetString("mood") == "grim" && !globals->HasFloat("leftover"), "the globals are the slot's and nothing is left of the registry's own");
     CHECK_MSG(EntityIds::Of(other, EntityIds::Find(other, EntityIds::Of(original, world.crates[1]))) == EntityIds::Of(original, world.crates[1]), "an entity is found by the id it had");
+    const entt::entity restoredRig = EntityLookup::FindByName(other, "Rig");
+    const CameraFollowComponent* follow = restoredRig == entt::null ? nullptr : other.try_get<CameraFollowComponent>(restoredRig);
+    const entt::entity followed = follow == nullptr ? entt::null : follow->target.Resolve(other);
+    CHECK_MSG(restoredRig != entt::null && follow != nullptr, "the camera rig came back with its component");
+    CHECK_MSG(followed != entt::null, "and its target resolves to an entity of the restored world");
+    if (followed != entt::null) {
+        CHECK_MSG(other.get<TagComponent>(followed).tag == original.get<TagComponent>(world.crates[1]).tag && EntityIds::Of(other, followed) == EntityIds::Of(original, world.crates[1]),
+                  "a reference stored in a component (a camera's target) still names the same entity (by name and by id) after a restore into a registry with a history of its own");
+    }
     drop(folder.parent_path());
 }
 
@@ -3346,6 +3363,15 @@ static void testMigrationIsOnePureFunctionPerHopAndAGapIsRefused() {
               "a version 1 snapshot is migrated as a version 1 scene file is: " + oldSnapshot.error);
     const sg::ReadResult unversioned = sg::ParseEnvelope(envelopeText("1", "{}", R"({"Entities": []})"), "unversioned.sav");
     CHECK_MSG(unversioned.ok() && unversioned.envelope.snapshotVersion == 0 && unversioned.envelope.snapshot.Has("Physics"), "and a snapshot with no version is the oldest shape");
+    // Version 2 is past the only hop AssetVersion has (1 to 2, the ground plane): it reads as it is, and a key it does not have is not made up for it.
+    const sg::ReadResult twoSnapshot = sg::ParseEnvelope(envelopeText("1", "{}", R"({"Version": 2, "Entities": []})"), "twoscene.sav");
+    CHECK_MSG(twoSnapshot.ok() && twoSnapshot.envelope.snapshotVersion == 2 && !twoSnapshot.envelope.snapshot.Has("Physics"),
+              "a version 2 snapshot reads as it is, with no ground plane made up for it: " + twoSnapshot.error);
+    // And a Version 1 snapshot that already says what it wants is taken at its word (AssetVersion's rule: only when the key is absent).
+    const sg::ReadResult saysItself = sg::ParseEnvelope(envelopeText("1", "{}", R"({"Version": 1, "Entities": [], "Physics": {"GroundPlane": false}})"), "says.sav");
+    CHECK_MSG(saysItself.ok() && !saysItself.envelope.snapshot["Physics"]["GroundPlane"].AsBool(true), "a version 1 snapshot that states its ground plane keeps it: " + saysItself.error);
+    const sg::ReadResult newerScene = sg::ParseEnvelope(envelopeText("1", "{}", R"({"Version": 4, "Entities": []})"), "newerscene.sav");
+    CHECK_MSG(newerScene.status == sg::ReadStatus::TooNew, "and a snapshot of a version this build does not know is TooNew, not a world with parts dropped: " + newerScene.error);
 }
 
 // ---- list -------------------------------------------------------------------------------------------------------------------------
