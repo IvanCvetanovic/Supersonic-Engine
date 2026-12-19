@@ -901,7 +901,7 @@ tools/verify-replay.sh --headless --exe build/SupersonicHeadless --scene assets/
 ```
 
 It runs `"$EXE" --headless ...` with no runner and no `--hidden`, keeps both corrupted-checkpoint controls (the last, and tick 60), and maps a headless refusal of an unregistered
-script to NOT CHECKED. The five pinned recordings (MainScene, TimeStutter, RandomWalk, SignalDemo, and S18's AnimationDemo) are reproduced by `SupersonicHeadless` exactly as by the app, with both controls caught at their ticks.
+script to NOT CHECKED. The pinned recordings (MainScene, TimeStutter, RandomWalk, SignalDemo, S18's AnimationDemo, S16's CameraFollowDemo and S19's LevelSwitchReplace and LevelSwitchSwitch, whose recordings hold a scene load made by a script) are reproduced by `SupersonicHeadless` exactly as by the app, with both controls caught at their ticks.
 
 A replay that reproduces its own recording says the run is self-consistent and nothing more: a build whose
 tick loop was wired wrong (physics running while the world is held, say) records and replays itself cleanly

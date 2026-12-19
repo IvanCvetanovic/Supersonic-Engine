@@ -30,6 +30,10 @@
  *    assets/scenes/CameraFollowDemo.scene.
  *  - Effects are played and stopped through ctx->effects (14.15): playEffect makes a prefab at a place with a colour, a count and a lifetime asked for, queued to the end of the tick
  *    that asked (the token it returns names nothing until then), and stopEffect ends one gracefully. EffectDemoScript below is the sample, over assets/prefabs/SparkBurst.prefab.
+ *  - A level change is asked for through ctx->globals (14.16): loadSceneMode(path, 0) replaces the world as loadScene does, loadSceneMode(path, 1) is a Switch that keeps every entity
+ *    tagged PersistOnLoad, and lastLoadFailed answers whether the load before it failed. The same block holds the named numbers and strings a game keeps between levels (score,
+ *    lives, a slot name): setGlobal and getGlobal act at once, no load touches them, and they are in the hash and the recording. LevelSwitchScript below is the sample, over
+ *    assets/scenes/LevelSwitchReplace.scene and LevelSwitchSwitch.scene.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
@@ -923,6 +927,47 @@ void effectDemoScript(SupersonicScriptContext* ctx) {
     data->setState(data->opaque, self, "ticks", ticks + 1.0f);
 }
 
+// A level change from a script (S19, ABI 14.16): the globals a game keeps between levels, and the two kinds of scene load. Put it on one entity of a level; the sample scenes are
+// assets/scenes/LevelSwitchReplace.scene (asks for assets/scenes/LevelSwitchNext.scene as a Replace, mode 0: the whole world goes, the player with it) and
+// assets/scenes/LevelSwitchSwitch.scene (the same level, the player tagged PersistOnLoad, asking as a Switch, mode 1: the player stays and the file's entities arrive around it).
+//
+// What it shows, and what a game copies:
+//  - The globals are the score, the lives, the slot name: state the engine owns, which no load touches (a load replaces ENTITIES), which the hash and a recording hold, and
+//    which Stop puts back. A script that keeps its number in a static of its own would be in none of them. setGlobal acts at once (the store is the simulation's own state,
+//    in the pass's order), so two scripts that run in one tick see each other's writes in the order the pass runs them, which is the same on a replay.
+//  - A level's first tick counts the visit (`visits`, a number) and writes which level it was (`last`, a string, "level1"), so a recording of two levels is a recording in
+//    which the second level's script READ what the first wrote across a load. `score` goes up by 0.5 a tick wherever it is.
+//  - loadSceneMode is a request, applied at the end of the frame after every tick of it (loadScene is the same with mode 0); the next level's scripts run from the frame after.
+//    lastLoadFailed is the answer to the request before: a scene that was missing or unreadable leaves the world as it was and reads 1, which this script writes down as
+//    `loadFailed` (a game would show a message and stay on its menu).
+// Parameters: at 0 (the tick, counted from this script's first, at which it asks for the next level; 0 asks for none), mode 0 (0 replaces the world, 1 switches and keeps what is
+// tagged PersistOnLoad), level 1 (the number its `last` string says).
+// State: `ticks` (ticks it has run).
+void levelSwitchScript(SupersonicScriptContext* ctx) {
+    if (!ctx->globals || !ctx->data) return;
+    const SupersonicScriptGlobals* globals = ctx->globals;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    const float at = data->param(data->opaque, self, "at", 0.0f);
+    const float mode = data->param(data->opaque, self, "mode", 0.0f);
+    const float level = data->param(data->opaque, self, "level", 1.0f);
+
+    if (ticks == 0.0f) {
+        globals->setGlobal(globals->opaque, "visits", globals->getGlobal(globals->opaque, "visits", 0.0f) + 1.0f);
+        char name[32];
+        std::snprintf(name, sizeof name, "level%d", static_cast<int>(level));
+        globals->setGlobalString(globals->opaque, "last", name);
+    }
+    globals->setGlobal(globals->opaque, "score", globals->getGlobal(globals->opaque, "score", 0.0f) + 0.5f);
+    if (globals->lastLoadFailed(globals->opaque) != 0) globals->setGlobal(globals->opaque, "loadFailed", 1.0f);
+    if (at >= 1.0f && ticks == std::floor(at)) {
+        globals->loadSceneMode(globals->opaque, "assets/scenes/LevelSwitchNext.scene", mode >= 1.0f ? SUPERSONIC_LOAD_SWITCH : SUPERSONIC_LOAD_REPLACE);
+    }
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+}
+
 // An emitter run from a script (X6, ABI 14.13): ctx->emitter starts, pauses, stops and clears the emitter the script's own entity carries, and asks for a burst of
 // particles. Assign it to an entity that has a Particle Emitter (give that emitter "Play On Awake" off, or the engine has already started it).
 //
@@ -1001,6 +1046,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "EmitterDemoScript", &emitterDemoScript);
     host->registerScript(host->opaque, "CameraDemoScript", &cameraDemoScript);
     host->registerScript(host->opaque, "EffectDemoScript", &effectDemoScript);
+    host->registerScript(host->opaque, "LevelSwitchScript", &levelSwitchScript);
 }
 
 } // extern "C"

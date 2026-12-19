@@ -96,6 +96,26 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.16 (S19; after S27's 14.15, the first of Wave 4) - the globals block (S19): one new BLOCK, SupersonicScriptGlobals, after the last pointer of the context (`globals`): named numbers and named
+ *       strings that OUTLIVE A LEVEL, and the two calls a level change is made of (a scene load that says which kind it is, and whether the last one failed). The store is the engine's (core/GlobalState.hpp):
+ *       it is in the registry, no scene load touches it (that is what it is for: the score, the lives left, which door the player came through), it is in the state hash while it holds an entry, so a replay
+ *       that reads a global the recording did not set diverges at the next checkpoint, and the editor's Play snapshot and undo steps carry it, so Stop forgets what a play session set.
+ *       IMMEDIATE, and in the simulation. The five calls on the store (hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString) act at once, not at the end of the tick: a script that sets a global is read
+ *       by the next script of the pass, in the pass's order, and by every tick after it. (Scope: tick.) A name is 1 to 64 bytes with no control character; a number is finite (a NaN or an infinity is
+ *       refused); a string is at most 1024 bytes; the store holds at most 256 numbers and 256 strings, and a name it already holds is always replaceable. A refused set answers 0, changes nothing and logs
+ *       one line (once for each reason, not one per tick); an accepted one answers 1.
+ *       hasGlobal answers 1 for a name that holds a number and 0 otherwise. getGlobal answers the number, or `fallback` for a name that holds none. getGlobalString copies the value into `out` as getenv-and-snprintf
+ *       would: it writes at most `outSize - 1` bytes and a terminating zero (nothing at all for an outSize of 0 or a null `out`), and answers the value's FULL length in bytes, so a caller that passed a buffer
+ *       too small sees a length of `outSize` or more; it answers -1, writing an empty string, for a name that holds no string. A number and a string of one name are two entries. A value that holds a zero byte is
+ *       cut at it by a C reader (a script's strings cannot hold one: setGlobalString takes a C string).
+ *       loadSceneMode(path, mode) is loadScene (the world block, 8) with a choice: SUPERSONIC_LOAD_REPLACE (0) is the load every scene load always was and what loadScene means; SUPERSONIC_LOAD_SWITCH (1) keeps
+ *       every entity that carries the PersistOnLoad tag (and everything that hangs from one) and loads the file beside it (ARCHITECTURE.md 8i). Like loadScene it is QUEUED to the end of the FRAME, after the
+ *       last tick the frame ran, and the path is copied; a later request replaces an earlier one, mode included. A mode that is neither number is refused: nothing is queued and one line is logged (a typo
+ *       must not pick a load by luck). A null or empty path queues nothing. Where nobody is driving a frame loop (a bare registry) it is a no-op, as loadScene is.
+ *       lastLoadFailed answers 1 when the last scene load that was APPLIED failed (a missing file, a file the loader refused), 0 before any was applied and after one that worked: a script that asked for a load
+ *       reads the answer to ITS request a frame later, and a failed load keeps the scene that was open. 0 where nobody is driving a frame loop.
+ *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of 14.16 and has no
+ *       globals block; one built against 14.16 is refused by an older engine.
  *  14.15 (S27; the last of Wave 3's four, after S18's 14.12, X6's 14.13 and S16's 14.14) - the effects block (S27): one new BLOCK, SupersonicScriptEffects, after the last pointer of the context (`effects`), two
  *       calls and a parameter record, for the one-shot pieces of feedback a game is made of (a hit spark, a dust puff, a pickup glint). An EFFECT is an ordinary prefab: a root entity that carries
  *       a particle emitter (X6) and usually a script that ends it, perhaps with children. playEffect(path, position, params) makes one and returns the TOKEN the root will have; stopEffect(token)
@@ -338,7 +358,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block) and 14.15 (S27's effects block); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block) and 14.16 (S19's globals block); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -389,12 +409,13 @@
  *  14.14 [S16] LANDED   the camera block (shake, setTarget, setZoom and cut on a 2D camera rig; token 0 is the primary camera), a new block after the emitter block; see the 14.14 entry above.
  *  14.15 [S27] LANDED   the effects block (playEffect with colour, count and lifetime parameters, and stopEffect), a new block after the camera block; see the 14.15 entry above. Animation
  *                       events drive it without a script: an event named `fx:<prefab>` plays an effect and `cue:<cue>` sounds a cue (core/AnimationFeedback.hpp), which is the engine's, not a slot.
- *  next [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
- *                       requests (they take the next free minor when they land).
+ *  14.16 [S19] LANDED   the globals block (named numbers and strings that outlive a level, a scene load that says Replace or Switch, and whether the last load failed), a new block after the
+ *                       effects block; see the 14.16 entry above.
+ *  next [S20]           queued save and load requests (they take the next free minor when they land).
  * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 15
+#define SUPERSONIC_SCRIPT_API_MINOR 16
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -1585,6 +1606,39 @@ typedef struct SupersonicScriptEffects {
     int (*stopEffect)(void* opaque, SupersonicEntity effect);
 } SupersonicScriptEffects;
 
+/* The globals block, appended in 14.16, see the history: named numbers and strings the engine keeps across a level change (in the state hash and in the editor's snapshots), and a scene load
+ * that says which kind it is. Scope: tick for the store (immediate), queued for loadSceneMode (the end of the frame, as loadScene). */
+#define SUPERSONIC_LOAD_REPLACE 0   /* the load every scene load was: the whole world goes */
+#define SUPERSONIC_LOAD_SWITCH  1   /* the entities that carry the PersistOnLoad tag, and what hangs from them, stay */
+
+typedef struct SupersonicScriptGlobals {
+    void* opaque;
+
+    /* 1 when `name` holds a number, 0 when it does not and for a null or empty name. */
+    int (*hasGlobal)(void* opaque, const char* name);
+
+    /* The number `name` holds, or `fallback` for a name that holds none (a null or empty name included). */
+    float (*getGlobal)(void* opaque, const char* name, float fallback);
+
+    /* Stores a number, now. 1 when stored; 0, with nothing changed and one line in the log, for a name the store refuses (empty, over 64 bytes, a control character), a NaN or an infinity, and a NEW
+     * name when 256 numbers are held already. */
+    int (*setGlobal)(void* opaque, const char* name, float value);
+
+    /* Copies the string `name` holds into `out` (at most `outSize - 1` bytes and a terminating zero; nothing for a null `out` or an `outSize` of 0) and answers its FULL length in bytes, so a
+     * length of `outSize` or more says the buffer was too small. -1, with an empty string written, for a name that holds no string. */
+    int (*getGlobalString)(void* opaque, const char* name, char* out, int outSize);
+
+    /* Stores a string, now. 1 when stored; 0 for a bad name, a null value, a value over 1024 bytes, and a NEW name when 256 strings are held, with nothing changed and one line in the log. */
+    int (*setGlobalString)(void* opaque, const char* name, const char* value);
+
+    /* loadScene with a mode: SUPERSONIC_LOAD_REPLACE or SUPERSONIC_LOAD_SWITCH. QUEUED to the end of the frame; the path is copied. Any other mode, and a null or empty path, queue nothing (the first
+     * with one line in the log). */
+    void (*loadSceneMode)(void* opaque, const char* scenePath, int mode);
+
+    /* 1 when the last scene load that was applied failed, 0 otherwise (and where nobody is driving a frame loop). */
+    int (*lastLoadFailed)(void* opaque);
+} SupersonicScriptGlobals;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1631,6 +1685,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptEmitter* emitter;   /* appended in 14.13 */
     const SupersonicScriptCamera* camera;   /* appended in 14.14 */
     const SupersonicScriptEffects* effects;   /* appended in 14.15 */
+    const SupersonicScriptGlobals* globals;   /* appended in 14.16 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1764,6 +1819,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEffects) == 3 * sizeof(void*),
     "SupersonicScriptEffects changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEffectParams) == 32,
     "SupersonicEffectParams changed; it is 32 bytes on every ABI");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptGlobals) == 8 * sizeof(void*),
+    "SupersonicScriptGlobals changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1903,6 +1960,16 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicEffectParams, flags) == 0 && offsetof(S
 SUPERSONIC_ABI_ASSERT(SUPERSONIC_EFFECT_COLOUR == 1 && SUPERSONIC_EFFECT_COUNT_SCALE == 2 && SUPERSONIC_EFFECT_LIFETIME == 4,
                       "the effect parameter flags are the numbers 1, 2 and 4");
 
+/* 14.16, frozen: the globals block (S19), every slot, and the two load modes. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, hasGlobal)       == 1 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, getGlobal)       == 2 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, setGlobal)       == 3 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, getGlobalString) == 4 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, setGlobalString) == 5 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, loadSceneMode)   == 6 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptGlobals, lastLoadFailed)  == 7 * sizeof(void*), "14.16 globals layout changed");
+SUPERSONIC_ABI_ASSERT(SUPERSONIC_LOAD_REPLACE == 0 && SUPERSONIC_LOAD_SWITCH == 1, "the load modes are the numbers 0 and 1");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -1938,11 +2005,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEmitter, burst) == 5 * sizeof(voi
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, emitter)   == 56 + 15 * sizeof(void*), "14.13 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, camera)    == 56 + 16 * sizeof(void*), "14.14 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, effects)   == 56 + 17 * sizeof(void*), "14.15 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, globals)   == 56 + 18 * sizeof(void*), "14.16 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 18 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 19 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

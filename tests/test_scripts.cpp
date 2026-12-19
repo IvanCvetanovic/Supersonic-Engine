@@ -8,6 +8,10 @@
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/GlobalState.hpp"
+#include "core/PersistOnLoad.hpp"
+#include "core/SceneLoadInfo.hpp"
+#include "core/SceneSerializer.hpp"
 #include <sstream>
 #include "core/Json.hpp"
 #include "core/ComponentCodec.hpp"
@@ -254,7 +258,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 15);   // 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 16);   // 14.16: S19's globals block, after 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -2428,6 +2432,126 @@ static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock(
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample LevelSwitchScript (S19, ABI 14.16), loaded for real over the two sample scenes: a level's script counts its visit and writes which level it was into the globals, adds to the
+// score every tick, and at tick 45 asks for assets/scenes/LevelSwitchNext.scene. As a Replace (mode 0) the whole world goes, the player with it; as a Switch (mode 1) the player, which
+// the scene tags PersistOnLoad, stays. In both the globals are what the first level left them, and the second level's script READS them on its first tick: that is a number carried across
+// a load by the engine and not by a static of the script's own.
+static void testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch() {
+    ScriptEngine::RegisterBuiltInScripts();   // the player's BobScript; the suite's registry-state cases have all run by now
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("LevelSwitchScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the level switch script");
+        return;
+    }
+    const auto find = [](entt::registry& registry, const char* name) {
+        for (const entt::entity entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == name) return entity;
+        }
+        return entt::entity{entt::null};
+    };
+    // One frame of one tick, as the driver runs it: the scripts, the commands, and the frame's end where a requested load is applied.
+    const auto frame = [](entt::registry& registry, SceneManager& scenes) {
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        SerializationResult result{};
+        return scenes.ApplyPending(registry, result) && result.ok;
+    };
+    struct Run {
+        bool loadedFirst{false};
+        bool loadHappened{false};
+        int loadFrame{-1};
+        float visitsAtLoad{-1.0f};
+        float scoreAtLoad{-1.0f};
+        std::string lastAtLoad;
+        bool playerAtLoad{false}, floor1AtLoad{false}, floor2AtLoad{false}, markerAtLoad{false};
+        LoadMode modeAtLoad{LoadMode::Replace};
+        float visitsAfter{-1.0f};
+        float scoreAfter{-1.0f};
+        std::string lastAfter;
+        bool failedFlag{true};
+        uint64_t hashAtLoad{0};
+        uint64_t hashAfter{0};
+        uint64_t hashAfterWithoutGlobals{0};
+    };
+    const auto run = [&](const char* first) {
+        Run out;
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        SceneManager scenes;
+        registry.ctx().emplace<SceneManager*>(&scenes);
+        scenes.RequestLoad(first);
+        SerializationResult loaded{};
+        out.loadedFirst = scenes.ApplyPending(registry, loaded) && loaded.ok;
+        if (!out.loadedFirst) return out;
+        for (int f = 0; f < 120 && !out.loadHappened; ++f) {
+            if (frame(registry, scenes)) {
+                out.loadHappened = true;
+                out.loadFrame = f;
+            }
+        }
+        if (!out.loadHappened) return out;
+        const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(registry));
+        if (store == nullptr) return out;
+        out.visitsAtLoad = store->GetFloat("visits", -1.0f);
+        out.scoreAtLoad = store->GetFloat("score", -1.0f);
+        out.lastAtLoad = store->GetString("last");
+        out.playerAtLoad = find(registry, "Player") != entt::null;
+        out.floor1AtLoad = find(registry, "Level 1 Floor") != entt::null;
+        out.floor2AtLoad = find(registry, "Level 2 Floor") != entt::null;
+        out.markerAtLoad = find(registry, "Marker") != entt::null;
+        if (const auto* info = registry.ctx().find<const SceneLoadInfo>()) out.modeAtLoad = info->mode;
+        out.hashAtLoad = StateHash::Compute(registry);
+        frame(registry, scenes);   // the next level's first tick
+        out.visitsAfter = store->GetFloat("visits", -1.0f);
+        out.scoreAfter = store->GetFloat("score", -1.0f);
+        out.lastAfter = store->GetString("last");
+        out.failedFlag = store->HasFloat("loadFailed");
+        out.hashAfter = StateHash::Compute(registry);
+        GlobalState::Find(registry)->Clear();
+        out.hashAfterWithoutGlobals = StateHash::Compute(registry);
+        return out;
+    };
+
+    // A Replace: the whole world goes.
+    {
+        const Run a = run("assets/scenes/LevelSwitchReplace.scene");
+        CHECK_MSG(a.loadedFirst && a.loadHappened, "the first level loads from the repository root and its script asks for the next");
+        CHECK_MSG(a.loadFrame == 45, "the request is made on the script's tick 45 and applied at the end of that frame: " + std::to_string(a.loadFrame));
+        CHECK_MSG(a.modeAtLoad == LoadMode::Replace && !a.playerAtLoad && !a.floor1AtLoad && a.floor2AtLoad && a.markerAtLoad, "mode 0 replaced the world: the player and the first floor went, the second level's came");
+        CHECK_MSG(a.visitsAtLoad == 1.0f && a.scoreAtLoad == 23.0f && a.lastAtLoad == "level1", "the globals are what the first level left them, across the load (46 ticks at half a point)");
+        CHECK_MSG(a.visitsAfter == 2.0f && a.scoreAfter == 23.5f && a.lastAfter == "level2", "and the second level's first tick READS them: the second visit, the score carried on, the string of the second level");
+        CHECK_MSG(!a.failedFlag, "no load failed");
+        CHECK_MSG(a.hashAfter != a.hashAfterWithoutGlobals, "and they are in the hash");
+        const Run b = run("assets/scenes/LevelSwitchReplace.scene");
+        CHECK_MSG(a.hashAtLoad == b.hashAtLoad && a.hashAfter == b.hashAfter, "a second run of it is the same, to the hash, at the load and a tick after");
+    }
+    // A Switch: the tagged player stays and the second level's entities arrive around it.
+    {
+        const Run a = run("assets/scenes/LevelSwitchSwitch.scene");
+        CHECK_MSG(a.loadedFirst && a.loadHappened && a.loadFrame == 45, "the same level with the player tagged asks at the same tick");
+        CHECK_MSG(a.modeAtLoad == LoadMode::Switch && a.playerAtLoad && !a.floor1AtLoad && a.floor2AtLoad && a.markerAtLoad, "mode 1 switched: the player stayed, the first floor went, the second level's came");
+        CHECK_MSG(a.visitsAtLoad == 1.0f && a.scoreAtLoad == 23.0f && a.lastAtLoad == "level1" && a.visitsAfter == 2.0f && a.scoreAfter == 23.5f && a.lastAfter == "level2",
+                  "and the globals are carried the same");
+        const Run replaced = run("assets/scenes/LevelSwitchReplace.scene");
+        CHECK_MSG(a.hashAtLoad != replaced.hashAtLoad, "a world that kept its player is not the world that did not, to the hash");
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// A context an older engine would give it (no globals block, no data): the script returns and does nothing.
+static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("LevelSwitchScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the level switch script");
+        return;
+    }
+    const auto* entry = ScriptRegistry::Get().Find("LevelSwitchScript");
+    SupersonicScriptContext ctx{};
+    entry->update(&ctx);
+    CHECK_MSG(ctx.globals == nullptr && ctx.data == nullptr, "a context with no globals block and no data is returned from without a crash, and left as it was given");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginsAudioScriptPlaysThroughTheLedgerAndCountsWhatEnded() {}
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
@@ -2449,6 +2573,8 @@ static void testTheSampleEmitterDemoDoesNothingWithAContextThatHasNoEmitterBlock
 static void testTheSampleCameraDemoScriptShakesZoomsAndCutsThroughTheCameraBlock() {}
 static void testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock() {}
 static void testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock() {}
+static void testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch() {}
+static void testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock() {}
 #endif
 
 // ---- S12: the pad calls of the input block, through the engine's own table ------------------------------------------------------------------------------------------
@@ -2559,14 +2685,16 @@ static void runTests() {
     // Last: it registers the built-in scripts for the rest of the process, which the registry-state cases above count.
     testTheSampleEffectDemoDoesNothingWithAContextThatHasNoEffectsBlock();
     testTheSampleEffectDemoPlaysAndStopsEffectsThroughTheEffectsBlock();
+    testTheSampleLevelSwitchScriptDoesNothingWithAContextThatHasNoGlobalsBlock();
+    testTheSampleLevelSwitchScriptCarriesItsGlobalsAcrossAReplaceAndASwitch();
 }
 
-// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (375 checks, measured at S27 step 3: S11's audio script, S12's pad script, S14's settings-menu cases, S18's animation demo cases, X6's emitter demo cases, S16's camera demo case and S27's effect demo cases included; 358 at the Wave 3 merge); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
-// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 234 checks, measured at S27 step 3 by compiling the suite without the plugin's path (232 at the Wave 3 merge, plus S27's two size pins) (230 at S18's review pass; 228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 375, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (388 checks, measured at S19 step 5 with S19's two level-switch cases included; 375 at S27 step 3: S11's audio script, S12's pad script, S14's settings-menu cases, S18's animation demo cases, X6's emitter demo cases, S16's camera demo case and S27's effect demo cases included; 358 at the Wave 3 merge); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 234 checks, measured at S27 step 3 and again at S19 step 5 (its two cases are plugin cases; the API-minor pin changed a value and added no check) by compiling the suite without the plugin's path (232 at the Wave 3 merge, plus S27's two size pins) (230 at S18's review pass; 228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 375, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 375)
+TEST_MAIN("test_scripts", 388)
 #else
 TEST_MAIN("test_scripts", 234)
 #endif

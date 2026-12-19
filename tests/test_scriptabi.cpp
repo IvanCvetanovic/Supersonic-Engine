@@ -34,6 +34,10 @@
 #include "core/SpriteEvents.hpp"
 #include "core/TweenSystem.hpp"
 #include "core/EntityIds.hpp"
+#include "core/GlobalState.hpp"
+#include "core/PersistOnLoad.hpp"
+#include "core/SceneLoadInfo.hpp"
+#include "core/SceneManager.hpp"
 #include "core/HotReloadEngine.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
@@ -121,7 +125,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects && ctx->globals;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -257,6 +261,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("camera", blocks.camera, &registry);
     // 14.15: the effects block S27 appended. Its opaque is the registry.
     checkEverySlotIsWired("effects", blocks.effects, &registry);
+    // 14.16: the globals block S19 appended. Its opaque is the registry.
+    checkEverySlotIsWired("globals", blocks.globals, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -274,24 +280,25 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects, globals; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
-    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
-    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
-    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
-    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
-    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
+    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
+    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 0}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
+    /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
 };
 
 std::string readFile(const char* path) {
@@ -355,7 +362,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 15);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 16);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -371,7 +378,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects && before.globals <= after.globals,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -395,6 +402,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptEmitter), now.emitter * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptCamera), now.camera * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptEffects), now.effects * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptGlobals), now.globals * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -575,6 +583,16 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_EFFECT_COLOUR, 1);
     CHECK_EQ(SUPERSONIC_EFFECT_COUNT_SCALE, 2);
     CHECK_EQ(SUPERSONIC_EFFECT_LIFETIME, 4);
+    // 14.16's (S19): the globals block, a block of its own after the effects block, and the two load modes a script passes by number.
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, hasGlobal), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, getGlobal), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, setGlobal), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, getGlobalString), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, setGlobalString), size_t{5} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, loadSceneMode), size_t{6} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptGlobals, lastLoadFailed), size_t{7} * kPointer);
+    CHECK_EQ(SUPERSONIC_LOAD_REPLACE, 0);
+    CHECK_EQ(SUPERSONIC_LOAD_SWITCH, 1);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -608,9 +626,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, emitter), size_t{56} + 15 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 16 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, effects), size_t{56} + 17 * kPointer);
-    // 14.15 puts the context at 56 plus eighteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14 and the effects block's 14.15), rounded to its own alignment: 200 bytes on a 64-bit
-    // build (192 at 14.14, 184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 128 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 18 * 4 = 128).
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 18 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(offsetof(SupersonicScriptContext, globals), size_t{56} + 18 * kPointer);
+    // 14.16 puts the context at 56 plus nineteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14, the effects block's 14.15 and the globals block's 14.16), rounded to its own alignment: 208 bytes on a 64-bit
+    // build (200 at 14.15, 192 at 14.14, 184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 132 rounded up to 136 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 19 * 4 = 132).
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 19 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -4668,6 +4687,253 @@ static void testTheHeaderAndTheEngineNameTheEndOfTheTickAndNotAFrameBoundaryForQ
     CHECK_MSG(header.find("END OF THE TICK THAT ASKED") != std::string::npos, "the header says in capitals what the queued calls wait for");
 }
 
+// ---- 14.16 (S19): the globals block ---------------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct GlobalsSeen {
+    bool blockWasNull{true};
+    int hadBefore{-1};
+    float readBefore{-1.0f};
+    int setAnswer{-1};
+    float readAfter{-1.0f};
+    int hasAfter{-1};
+    int stringSet{-1};
+    int stringLength{-9};
+    char stringOut[16]{};
+    int notThere{-9};
+} g_globalsSeen;
+
+int g_globalsScriptRuns = 0;
+
+void globalsDriverScript(SupersonicScriptContext* ctx) {
+    ++g_globalsScriptRuns;
+    g_globalsSeen.blockWasNull = ctx->globals == nullptr;
+    if (ctx->globals == nullptr) return;
+    const SupersonicScriptGlobals* g = ctx->globals;
+    if (g_globalsScriptRuns == 1) {
+        g_globalsSeen.hadBefore = g->hasGlobal(g->opaque, "score");
+        g_globalsSeen.readBefore = g->getGlobal(g->opaque, "score", 3.5f);
+        g_globalsSeen.setAnswer = g->setGlobal(g->opaque, "score", 40.0f);
+        g_globalsSeen.readAfter = g->getGlobal(g->opaque, "score", 3.5f);   // in the SAME call: the store acts at once, it is not queued to the end of the tick
+        g_globalsSeen.hasAfter = g->hasGlobal(g->opaque, "score");
+        g_globalsSeen.stringSet = g->setGlobalString(g->opaque, "slot", "slot B");
+        g_globalsSeen.stringLength = g->getGlobalString(g->opaque, "slot", g_globalsSeen.stringOut, static_cast<int>(sizeof(g_globalsSeen.stringOut)));
+        g_globalsSeen.notThere = g->getGlobalString(g->opaque, "score", g_globalsSeen.stringOut, 0);   // a number's name holds no string
+    }
+}
+
+int warningsOfScriptGlobals() {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "ScriptGlobals") ++count;
+    }
+    return count;
+}
+
+entt::entity makeKept(entt::registry& registry, const char* name, bool kept) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, name);
+    registry.emplace<TransformComponent>(entity);
+    EntityIds::Assign(registry, entity);
+    if (kept) registry.emplace<PersistOnLoadComponent>(entity);
+    return entity;
+}
+
+} // namespace
+
+static void testAScriptRunThroughTheEnginePassIsHandedTheGlobalsBlockAndItsStoreActsAtOnce() {
+    entt::registry registry;
+    g_globalsSeen = GlobalsSeen{};
+    g_globalsScriptRuns = 0;
+    ScriptRegistry::Get().Register("AbiGlobalsDriver", &globalsDriverScript, ScriptRegistry::Origin::Plugin);
+    addScripted(registry, "AbiGlobalsDriver", glm::vec3(0.0f));
+    const uint64_t before = StateHash::Compute(registry);
+    tick(registry);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+
+    CHECK_MSG(!g_globalsSeen.blockWasNull, "the pass hands a script the globals block");
+    CHECK_MSG(g_globalsSeen.hadBefore == 0 && g_globalsSeen.readBefore == 3.5f, "a name nothing set is not there, and reads as the fallback");
+    CHECK_MSG(g_globalsSeen.setAnswer == 1 && g_globalsSeen.readAfter == 40.0f && g_globalsSeen.hasAfter == 1, "a set is stored and read back in the same call: it is not queued to the end of the tick");
+    CHECK_MSG(g_globalsSeen.stringSet == 1 && g_globalsSeen.stringLength == 6 && std::string(g_globalsSeen.stringOut) == "slot B", "a string is stored and copied out, with its length");
+    CHECK_MSG(g_globalsSeen.notThere == -1, "a name that holds a number holds no string");
+    const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(registry));
+    CHECK_MSG(store != nullptr && store->GetFloat("score") == 40.0f && store->GetString("slot") == "slot B", "and what the script wrote is the engine's store");
+    CHECK_MSG(StateHash::Compute(registry) != before, "which is state: the hash moved");
+}
+
+static void testTheGlobalsBlockCopiesAStringTheWaySnprintfDoes() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptGlobals& g = blocks.globals;
+    CHECK(g.setGlobalString(g.opaque, "name", "Wolf Brigade") == 1);
+    char exact[13];
+    std::memset(exact, 'x', sizeof(exact));
+    CHECK_MSG(g.getGlobalString(g.opaque, "name", exact, 13) == 12 && std::strcmp(exact, "Wolf Brigade") == 0, "a buffer that fits it exactly gets it and its zero");
+    char small[5];
+    std::memset(small, 'x', sizeof(small));
+    CHECK_MSG(g.getGlobalString(g.opaque, "name", small, 5) == 12 && std::strcmp(small, "Wolf") == 0, "a buffer too small gets the front of it, zero-terminated, and the FULL length comes back");
+    char untouched[4] = {'a', 'b', 'c', 'd'};
+    CHECK_MSG(g.getGlobalString(g.opaque, "name", untouched, 0) == 12 && std::memcmp(untouched, "abcd", 4) == 0, "an outSize of 0 writes nothing and still answers the length");
+    CHECK_MSG(g.getGlobalString(g.opaque, "name", nullptr, 8) == 12, "so does a null buffer");
+    char one[1] = {'q'};
+    CHECK_MSG(g.getGlobalString(g.opaque, "name", one, 1) == 12 && one[0] == '\0', "a buffer of one byte gets the zero");
+    CHECK(g.setGlobalString(g.opaque, "empty", "") == 1);
+    char buffer[4] = {'z', 'z', 'z', 'z'};
+    CHECK_MSG(g.getGlobalString(g.opaque, "empty", buffer, 4) == 0 && buffer[0] == '\0', "an empty string is length 0, present, and written as a zero");
+    std::memset(buffer, 'z', sizeof(buffer));
+    CHECK_MSG(g.getGlobalString(g.opaque, "nothing", buffer, 4) == -1 && buffer[0] == '\0', "a name that holds no string is -1 and an empty string is written");
+    CHECK_MSG(g.getGlobalString(g.opaque, nullptr, buffer, 4) == -1 && g.getGlobalString(g.opaque, "", buffer, 4) == -1, "a null or empty name holds none");
+    CHECK(g.setGlobal(g.opaque, "n", 1.0f) == 1);
+    CHECK_MSG(g.hasGlobal(g.opaque, "name") == 0 && g.getGlobalString(g.opaque, "n", buffer, 4) == -1, "a string's name is not a number's, nor the other way round");
+    CHECK_MSG(g.setGlobalString(g.opaque, "name", "Pup") == 1 && g.getGlobalString(g.opaque, "name", exact, 13) == 3 && std::strcmp(exact, "Pup") == 0, "a second set replaces the value");
+}
+
+static void testTheGlobalsBlockRefusesWhatTheStoreRefusesAndSaysSoOncePerReason() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptGlobals& g = blocks.globals;
+    CHECK(g.setGlobal(g.opaque, "kept", 1.0f) == 1);
+    CHECK(g.setGlobalString(g.opaque, "keptString", "x") == 1);
+    const uint64_t held = StateHash::Compute(registry);
+    const int linesBefore = warningsOfScriptGlobals();
+
+    const std::string tooLongName(GlobalState::kMaxNameBytes + 1, 'n');
+    const std::string tooLongValue(GlobalState::kMaxStringBytes + 1, 's');
+    for (int repeat = 0; repeat < 5; ++repeat) {
+        CHECK_MSG(g.setGlobal(g.opaque, tooLongName.c_str(), 1.0f) == 0 && g.setGlobal(g.opaque, "", 1.0f) == 0 && g.setGlobal(g.opaque, nullptr, 1.0f) == 0 &&
+                      g.setGlobal(g.opaque, "tab\there", 1.0f) == 0, "a name the store refuses is refused: " + std::to_string(repeat));
+        CHECK_MSG(g.setGlobal(g.opaque, "nan", std::numeric_limits<float>::quiet_NaN()) == 0 && g.setGlobal(g.opaque, "inf", std::numeric_limits<float>::infinity()) == 0,
+                  "a NaN and an infinity are refused");
+        CHECK_MSG(g.setGlobalString(g.opaque, "long", tooLongValue.c_str()) == 0 && g.setGlobalString(g.opaque, "null", nullptr) == 0 && g.setGlobalString(g.opaque, nullptr, "x") == 0,
+                  "a string past the bound, a null value and a null name are refused");
+    }
+    CHECK_MSG(StateHash::Compute(registry) == held, "none of them changed the store");
+    // Four reasons (a bad name, a number that is not finite, a string that is too long, and a store that is full) say so once each, and a null pointer is a plain refusal.
+    for (size_t i = 0; i < GlobalState::kMaxEntries; ++i) g.setGlobal(g.opaque, ("n" + std::to_string(i)).c_str(), 1.0f);
+    for (int repeat = 0; repeat < 3; ++repeat) CHECK_MSG(g.setGlobal(g.opaque, "one-too-many", 1.0f) == 0, "a new name in a full store is refused");
+    CHECK_MSG(g.setGlobal(g.opaque, "n7", 9.0f) == 1 && g.getGlobal(g.opaque, "n7", 0.0f) == 9.0f, "and a name it holds is still replaced");
+    const int said = warningsOfScriptGlobals() - linesBefore;
+    CHECK_MSG(said == 4, "four reasons, said once each however often the call repeats: " + std::to_string(said));
+
+    // A null opaque (a plugin that calls with a pointer it was never given) answers nothing and writes nothing.
+    char out[8] = {'k'};
+    CHECK_MSG(g.hasGlobal(nullptr, "kept") == 0 && g.getGlobal(nullptr, "kept", 7.0f) == 7.0f && g.setGlobal(nullptr, "kept", 2.0f) == 0 && g.getGlobalString(nullptr, "keptString", out, 8) == -1 &&
+                  g.setGlobalString(nullptr, "keptString", "y") == 0 && g.lastLoadFailed(nullptr) == 0, "a null opaque answers the fallback and refuses the writes");
+    g.loadSceneMode(nullptr, "x.scene", SUPERSONIC_LOAD_SWITCH);
+    CHECK_MSG(g.getGlobal(g.opaque, "kept", 0.0f) == 1.0f, "and the store is as it was");
+}
+
+static void testLoadSceneModeAsksForTheKindOfLoadAndLastLoadFailedReadsTheAnswer() {
+    const std::string level = "test_scriptabi_globals_level_tmp.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        makeKept(source, "FileA", false);
+        makeKept(source, "FileB", false);
+        CHECK(SceneSerializer::Serialize(source, level).ok);
+    }
+    const auto build = [&](entt::registry& registry, SceneManager& scenes) {
+        EntityIds::Attach(registry);
+        registry.ctx().emplace<SceneManager*>(&scenes);
+        makeKept(registry, "Player", true);
+        makeKept(registry, "Doomed", false);
+    };
+    const auto find = [](entt::registry& registry, const char* name) {
+        for (const entt::entity entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == name) return entity;
+        }
+        return entt::entity{entt::null};
+    };
+
+    // A Switch: the tagged entity stays, the other goes, the file's entities arrive, and the load says what it was.
+    {
+        entt::registry registry;
+        SceneManager scenes;
+        build(registry, scenes);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const SupersonicScriptGlobals& g = blocks.globals;
+        g.loadSceneMode(g.opaque, level.c_str(), SUPERSONIC_LOAD_SWITCH);
+        SerializationResult result{};
+        CHECK_MSG(scenes.ApplyPending(registry, result) && result.ok, "a Switch was queued and the frame's end applies it");
+        const auto* info = registry.ctx().find<const SceneLoadInfo>();
+        CHECK_MSG(info != nullptr && info->mode == LoadMode::Switch, "the load published that it was a Switch");
+        CHECK_MSG(find(registry, "Player") != entt::null && find(registry, "Doomed") == entt::null && find(registry, "FileA") != entt::null && find(registry, "FileB") != entt::null,
+                  "the tagged entity stayed, the other went, and the file's came");
+        CHECK_MSG(g.lastLoadFailed(g.opaque) == 0, "and the load did not fail");
+    }
+    // A Replace by number, and by the void loadScene: both the whole world.
+    for (const bool byNumber : {true, false}) {
+        entt::registry registry;
+        SceneManager scenes;
+        build(registry, scenes);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        if (byNumber) blocks.globals.loadSceneMode(blocks.globals.opaque, level.c_str(), SUPERSONIC_LOAD_REPLACE);
+        else blocks.world.loadScene(blocks.world.opaque, level.c_str());
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result) && result.ok);
+        const auto* info = registry.ctx().find<const SceneLoadInfo>();
+        CHECK_MSG(info != nullptr && info->mode == LoadMode::Replace, "a Replace says so");
+        CHECK_MSG(find(registry, "Player") == entt::null && find(registry, "Doomed") == entt::null && find(registry, "FileA") != entt::null,
+                  std::string("the whole world went (") + (byNumber ? "loadSceneMode 0" : "loadScene") + ")");
+    }
+    // A later request replaces an earlier one, its mode with it.
+    {
+        entt::registry registry;
+        SceneManager scenes;
+        build(registry, scenes);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        blocks.globals.loadSceneMode(blocks.globals.opaque, level.c_str(), SUPERSONIC_LOAD_SWITCH);
+        blocks.globals.loadSceneMode(blocks.globals.opaque, level.c_str(), SUPERSONIC_LOAD_REPLACE);
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result));
+        CHECK_MSG(find(registry, "Player") == entt::null, "the later Replace is the one that was applied");
+    }
+    // What it refuses queues nothing: a mode that is neither number (with one line in the log), a null and an empty path.
+    {
+        entt::registry registry;
+        SceneManager scenes;
+        build(registry, scenes);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const SupersonicScriptGlobals& g = blocks.globals;
+        const int linesBefore = warningsOfScriptGlobals();
+        g.loadSceneMode(g.opaque, level.c_str(), 2);
+        g.loadSceneMode(g.opaque, level.c_str(), -1);
+        g.loadSceneMode(g.opaque, level.c_str(), 2);
+        g.loadSceneMode(g.opaque, nullptr, SUPERSONIC_LOAD_SWITCH);
+        g.loadSceneMode(g.opaque, "", SUPERSONIC_LOAD_SWITCH);
+        SerializationResult result{};
+        CHECK_MSG(!scenes.ApplyPending(registry, result), "none of them queued a load");
+        CHECK_MSG(warningsOfScriptGlobals() == linesBefore + 1, "and an unknown mode says so once: " + std::to_string(warningsOfScriptGlobals() - linesBefore));
+        CHECK_MSG(find(registry, "Player") != entt::null && find(registry, "Doomed") != entt::null, "the world is as it was");
+    }
+    // lastLoadFailed: the answer to the request, a frame later.
+    {
+        entt::registry registry;
+        SceneManager scenes;
+        build(registry, scenes);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const SupersonicScriptGlobals& g = blocks.globals;
+        CHECK_MSG(g.lastLoadFailed(g.opaque) == 0, "before any load was applied it is 0");
+        g.loadSceneMode(g.opaque, "test_scriptabi_globals_no_such_scene.scene", SUPERSONIC_LOAD_SWITCH);
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result));
+        CHECK_MSG(!result.ok && g.lastLoadFailed(g.opaque) == 1, "a load that failed is 1");
+        CHECK_MSG(find(registry, "Player") != entt::null && find(registry, "Doomed") != entt::null, "and a failed Switch took nothing");
+        g.loadSceneMode(g.opaque, level.c_str(), SUPERSONIC_LOAD_SWITCH);
+        CHECK(scenes.ApplyPending(registry, result));
+        CHECK_MSG(result.ok && g.lastLoadFailed(g.opaque) == 0, "the next load that works clears it");
+    }
+    // No frame loop (no manager published): a no-op, as loadScene is, and 0.
+    {
+        entt::registry registry;
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        blocks.globals.loadSceneMode(blocks.globals.opaque, level.c_str(), SUPERSONIC_LOAD_SWITCH);
+        CHECK_MSG(blocks.globals.lastLoadFailed(blocks.globals.opaque) == 0, "with nobody driving a frame loop a request is a no-op and nothing failed");
+    }
+    std::remove(level.c_str());
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -4731,7 +4997,12 @@ static void runTests() {
     testAScriptRunThroughTheEnginePassIsHandedTheEffectsBlockAndItsEffectLandsAtTheEndOfTheTick();
     testTheEffectsBlocksCallsAreRefusedWithAnOpaqueOfNullAndATokenThatNamesNothing();
     testTheHeaderAndTheEngineNameTheEndOfTheTickAndNotAFrameBoundaryForQueuedSpawns();
+    testAScriptRunThroughTheEnginePassIsHandedTheGlobalsBlockAndItsStoreActsAtOnce();
+    testTheGlobalsBlockCopiesAStringTheWaySnprintfDoes();
+    testTheGlobalsBlockRefusesWhatTheStoreRefusesAndSaysSoOncePerReason();
+    testLoadSceneModeAsksForTheKindOfLoadAndLastLoadFailedReadsTheAnswer();
 }
 
-// 1424 checks measured at S27 step 3 (the Wave 3 merge's 1387 plus the effects block's slot, layout and behaviour cases); the floor is that count.
-TEST_MAIN("test_scriptabi", 1424)
+// 1512 checks measured at S19 step 5 (GCC 13.3, Release; the suite has no configuration that changes its count: no device, no plugin), which is 1424 at S27 step 3 (the Wave 3 merge's 1387 plus the effects block's
+// slot, layout and behaviour cases) plus the globals block's slot, layout and behaviour cases; the floor is that count.
+TEST_MAIN("test_scriptabi", 1512)
