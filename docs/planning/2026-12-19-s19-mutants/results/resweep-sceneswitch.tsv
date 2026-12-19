@@ -1,0 +1,11 @@
+# sceneswitch src/core/SceneSwitch.cpp lines 0-0: 10 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_replay,test_simdriver,test_scriptabi,test_scripts
+sceneswitch:25	KILLED	test_scenemanager	if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) return "the en | an entity with no tag is named by its stable id | 9s
+sceneswitch:52	SURVIVED		if (kept.empty()) return kept; |  | 7s
+sceneswitch:56	SURVIVED		if (kept.count(start) != 0 || rejected.count(start) != 0) continue; |  | 7s
+sceneswitch:67	SURVIVED		if (rejected.count(cursor) != 0) break; |  | 6s
+sceneswitch:107	KILLED	test_scenemanager	if (plan.kept.count(entity) == 0) continue; | and it is the only one: not the parent's other child, which goes, and not a kept root: 2 | 7s
+sceneswitch:110	KILLED	test_scenemanager	if (parent == entt::null) continue; | and it is the only one: not the parent's other child, which goes, and not a kept root: 2 | 7s
+sceneswitch:121	KILLED	test_scenemanager	if (plan.kept.count(entity) == 0) continue; | and it is the only line: no kept joint with no other end and no joint that went with its entity is n | 7s
+sceneswitch:123	KILLED	test_scenemanager	if (joint.connectedBody == entt::null) continue; | and it is the only line: no kept joint with no other end and no joint that went with its entity is n | 7s
+sceneswitch:140	SURVIVED		if (renumbered.empty()) return; |  | 7s
+sceneswitch:148	SURVIVED		if (plan.kept.empty()) return; |  | 7s

@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -93,7 +93,7 @@
+     }
+     const std::string& value = store->GetString(name);
+     if (out != nullptr && outSize > 0) {
+-        const size_t room = static_cast<size_t>(outSize) - 1u;
++        const size_t room = static_cast<size_t>(outSize);
+         const size_t count = value.size() < room ? value.size() : room;
+         std::memcpy(out, value.data(), count);
+         out[count] = '\0';

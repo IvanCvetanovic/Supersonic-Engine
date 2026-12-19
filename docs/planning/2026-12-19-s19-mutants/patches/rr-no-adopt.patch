@@ -1,0 +1,10 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -136,7 +136,6 @@
+         const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+         hierarchy.parent = entt::null;
+         TransformSystem::SetWorldMatrix(registry, entity, world);
+-        InterpolationSystem::AdoptPose(registry, entity);
+         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: it is a root now, at the world placement it had." << std::endl;
+ 
+         // WHAT A TRANSFORM CANNOT HOLD (review pass). A rotated child under a parent of uneven scale has a world matrix that is sheared, and a TransformComponent is a position, a

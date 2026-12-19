@@ -1,0 +1,10 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -75,7 +75,6 @@
+ 
+ void GlobalState::Clear() {
+     m_floats.clear();
+-    m_strings.clear();
+ }
+ 
+ void GlobalState::FoldInto(StateHash::Mixer& out) const {

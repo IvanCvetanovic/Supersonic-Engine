@@ -30,7 +30,7 @@
 #                                 tick); a replay a pause stopped must fail; what a layer is
 #                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
 #                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
-#   tools/check.sh headless       the engine's window-less run (HU17): the five pinned worlds (the four of HU17 and S18's AnimationDemo) and the corpus's seven (K9 to K12) through SupersonicHeadless and
+#   tools/check.sh headless       the engine's window-less run (HU17): the eight pinned worlds (the four of HU17, S18's AnimationDemo, S16's CameraFollowDemo and S19's two level changes) and the corpus's seven (K9 to K12) through SupersonicHeadless and
 #                                 sim_trace_headless with both corrupted-checkpoint controls, two processes beside one plugin writing nothing there, the exit-code
 #                                 table read off real processes (the mains included), and the link check (no Vulkan loader, ALSA or window in the headless
 #                                 programs, four sub-checks, each with a control that must fail on SupersonicEngine). Needs NO display, except one control of the two-process
@@ -119,7 +119,7 @@
 # headless (HU17, C7) is the claim that the window-less run reproduces the pins and is what it says it is, and it needs no display, no Vulkan device and no
 # window: that is the point of it, and the one claim of the card's that survives a box where `replay` says NOT CHECKED. It builds SupersonicHeadless, the
 # headless trace host (tests/sim_trace_headless.cpp), headless_probe_host, test_simdriver, SupersonicEngine and the sample plugin in the Release tree, then runs
-# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk, SignalDemo and AnimationDemo with the pins of `replay`, plain and as a packaged game, and over K9 to
+# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk, SignalDemo, AnimationDemo, CameraFollowDemo and S19's LevelSwitchReplace and LevelSwitchSwitch with the pins of `replay`, plain and as a packaged game, and over K9 to
 # K12 through sim_trace_headless with theirs, each with the last-checkpoint and the mid-run controls the script carries; (2) tools/verify-headless-two-process.sh
 # (two runs started together beside one plugin: both exit 0 with one hash and no *.loaded* file appears at any poll, with its controls); (3)
 # tools/verify-headless-exit-table.sh (the status and the stderr line of every row of the exit-code table, SupersonicEngine --headless's included, read off real
@@ -183,8 +183,8 @@ fail_msg() {
 
 step() { printf '\n==== %s ====\n' "$1"; }
 
-# The pinned checkpoints of the five scenes every replay gate runs, written ONCE: `replay` (the windowed engine) and `headless` (SupersonicHeadless) check the
-# same five values, and a pin that is re-pinned in one place and not the other would be a gate that disagrees with itself. A value that moved on purpose is
+# The pinned checkpoints of the scenes every replay gate runs, written ONCE: `replay` (the windowed engine) and `headless` (SupersonicHeadless) check the
+# same values, and a pin that is re-pinned in one place and not the other would be a gate that disagrees with itself. A value that moved on purpose is
 # re-pinned HERE, in the commit that carries its UPGRADING entry with the old and the new; never to get green.
 PIN_MAINSCENE=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
 PIN_TIMESTUTTER=0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
@@ -196,6 +196,13 @@ PIN_ANIMATIONDEMO=0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,18
 # S16's scene, ADDED beside the four above (adding a pin is not re-pinning one): a runner paced to and fro under a damped follow camera with a dead zone, a facing look-ahead,
 # bounds and a zoom, whose sample script shakes, re-zooms and cuts through the camera block (14.14). Recorded by SupersonicHeadless at S16 (GCC 13.3, Linux x64), plain and packaged.
 PIN_CAMERAFOLLOWDEMO=0:b086263be8971b01,60:a7b1991c1bbadc19,120:6f790cded9ba06e6,180:5ec126fd8a1d1939
+# S19's two level changes, ADDED beside the six above (adding a pin is not re-pinning one): LevelSwitchReplace and LevelSwitchSwitch are one level (a floor, a player that bobs, a
+# conductor) whose sample script (LevelSwitchScript, script ABI 14.16) counts its visit, writes the level's name and adds to the score in the GLOBALS, and at its tick 45 asks for
+# LevelSwitchNext as a Replace (the whole world goes) or as a Switch (the player, tagged PersistOnLoad, stays), so the recording holds a `load` line at tick 46 and the second level's
+# script READS what the first wrote across the load. Recorded by SupersonicHeadless at S19 step 5 (GCC 13.3, Linux x64), and reproduced by it plain and packaged and by the windowed
+# engine, plain and packaged.
+PIN_LEVELSWITCH_REPLACE=0:778181e9889a5038,60:2ba59b0c53c171dd,120:8c21c6666af3c9ab,180:1404df547295f773
+PIN_LEVELSWITCH_SWITCH=0:3ad44278a1ca074e,60:b0f8d495dddec4eb,120:adcf7618ebd2a6e1,180:6c61ab72550d04e9
 
 # The seven pinned worlds of HU17's corpus (K9 to K12 of tests/trace/corpus.txt) through ONE program: the windowed trace host or the headless one. The parented
 # collider under a moving parent, the interpolated worlds and the final hash of the drawn pose: what no pinned scene above reaches (see check_replay). Every
@@ -1293,6 +1300,13 @@ check_replay() {
     #   which is also the headless host's.
     bash tools/verify-replay.sh --packaged --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/CameraFollowDemo.scene --window 320x180 \
         --expect-checkpoints "$PIN_CAMERAFOLLOWDEMO"
+    #   LevelSwitchReplace and LevelSwitchSwitch, 180 frames (S19): a scene load made BY A SCRIPT inside a recorded run, the one thing the pins above never do. The load is a
+    #   `load 46 replace|switch <path>` line of the file (the recording is indexed by the run's tick, which a scene load does not reset), the globals the script wrote are in the hash
+    #   from tick 1 and survive the load, and a Switch keeps the tagged player (so the two worlds differ at every checkpoint). As a packaged game and in the editor-mode app alike.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/LevelSwitchReplace.scene --window 320x180 \
+        --expect-checkpoints "$PIN_LEVELSWITCH_REPLACE"
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/LevelSwitchSwitch.scene --window 320x180 \
+        --expect-checkpoints "$PIN_LEVELSWITCH_SWITCH"
     #   THE PARENT CACHE AND THE DRAWN POSE (HU17 H1 and H3), which no pinned scene above reaches: a parented collider under a
     #   moving parent reads the world matrix the PREVIOUS FRAME left, and a final checkpoint of an interpolated world hashes the
     #   DRAWN pose. Recorded through the trace host (tests/sim_trace_host.cpp, which adds the runtime-only interpolation
@@ -1340,6 +1354,8 @@ check_headless() {
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/SignalDemo.scene --expect-checkpoints "$PIN_SIGNALDEMO"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/AnimationDemo.scene --expect-checkpoints "$PIN_ANIMATIONDEMO"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/CameraFollowDemo.scene --expect-checkpoints "$PIN_CAMERAFOLLOWDEMO"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/LevelSwitchReplace.scene --expect-checkpoints "$PIN_LEVELSWITCH_REPLACE"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/LevelSwitchSwitch.scene --expect-checkpoints "$PIN_LEVELSWITCH_SWITCH"
     done
     # The corpus's seven pinned worlds (K9 to K12): the parented collider and the interpolated worlds, through the headless trace host.
     verify_corpus_pins "$tree/tests/sim_trace_headless" --headless

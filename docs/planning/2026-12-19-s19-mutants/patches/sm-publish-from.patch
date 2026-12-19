@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -19,7 +19,7 @@
+ void SceneManager::publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
+                                const SerializationResult& result) {
+     SceneLoadInfo info;
+-    info.from = from;
++    (void)from;
+     info.to = to;
+     info.mode = mode;
+     info.isNew = isNew;

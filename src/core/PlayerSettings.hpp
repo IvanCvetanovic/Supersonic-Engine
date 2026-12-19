@@ -23,7 +23,7 @@
 // things let a tick read one: a game's own layer reading a setting into the simulation (a difficulty: put it in the game's own
 // state and record it with the run), the script ABI's widgets.uiScale, which returns UIScaleSettings::userScale, and the frame
 // cadence, which the frame limit and the present mode change in a real-time run, for a world a cadence reaches (a parented
-// collider, an interpolated entity: H1 and H3 of ARCHITECTURE.md 8f). ARCHITECTURE.md 8i has the table and tests/test_savegame.cpp
+// collider, an interpolated entity: H1 and H3 of ARCHITECTURE.md 8f). ARCHITECTURE.md 8j has the table and tests/test_savegame.cpp
 // holds a case for each.
 //
 // THE FILE is JSON, written only through UserFile::WriteAtomic (a kill leaves the old file or the new, never half), and READ

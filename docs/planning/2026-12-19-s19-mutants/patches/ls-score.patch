@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -960,7 +960,7 @@
+         std::snprintf(name, sizeof name, "level%d", static_cast<int>(level));
+         globals->setGlobalString(globals->opaque, "last", name);
+     }
+-    globals->setGlobal(globals->opaque, "score", globals->getGlobal(globals->opaque, "score", 0.0f) + 0.5f);
++    globals->setGlobal(globals->opaque, "score", globals->getGlobal(globals->opaque, "score", 0.0f) + 0.25f);
+     if (globals->lastLoadFailed(globals->opaque) != 0) globals->setGlobal(globals->opaque, "loadFailed", 1.0f);
+     if (at >= 1.0f && ticks == std::floor(at)) {
+         globals->loadSceneMode(globals->opaque, "assets/scenes/LevelSwitchNext.scene", mode >= 1.0f ? SUPERSONIC_LOAD_SWITCH : SUPERSONIC_LOAD_REPLACE);

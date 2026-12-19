@@ -1,0 +1,10 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -91,6 +91,7 @@
+     std::unordered_set<entt::entity> seen;
+     for (entt::entity current = entity; current != entt::null && registry.valid(current) && seen.size() < kMaxChain && seen.insert(current).second;) {
+         InterpolationSystem::PutWorldPoseBack(registry, current);
++        break;
+         const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
+         if (hierarchy == nullptr) break;
+         current = hierarchy->parent;

@@ -5,12 +5,22 @@
 #include "core/Components.hpp"
 #include "core/Log.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/SceneManager.hpp"
 #include "core/TimeTravelDebugger.hpp"
 #include "core/UIInput.hpp"
 
 #include <iostream>
 
 namespace Supersonic {
+
+namespace {
+
+// A run starts and ends with no failed load on record (SceneManager::ForgetLastLoad). The manager is the one the registry publishes; a registry with none has nothing to forget.
+void forgetTheLastLoad(entt::registry& registry) {
+    if (SceneManager** manager = registry.ctx().find<SceneManager*>(); manager != nullptr && *manager != nullptr) (*manager)->ForgetLastLoad();
+}
+
+} // namespace
 
 SerializationResult PlayMode::Play(entt::registry& registry) {
     if (m_state == State::Paused) {
@@ -60,6 +70,9 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     m_navigationBefore = navigation != nullptr ? std::optional<UICanvas::UINavigationSettings>(*navigation) : std::nullopt;
     m_scaleBefore = scale != nullptr ? std::optional<UICanvas::UIScaleSettings>(*scale) : std::nullopt;
 
+    // The answer of the last load belongs to the run it was made in (see forgetTheLastLoad): this one starts with none.
+    forgetTheLastLoad(registry);
+
     m_state = State::Play;
     SUPERSONIC_LOG_INFO("PlayMode") << "Entering play mode (scene snapshotted)." << std::endl;
     return { true, "Playing. Stop restores the scene as it was." };
@@ -89,6 +102,7 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     m_state = State::Edit;
     m_singleStepRequested = false;
     Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
+    forgetTheLastLoad(registry);                // and so is the load it failed (SceneManager::ForgetLastLoad)
 
     if (m_snapshot.empty()) {
         return { false, "No snapshot to restore; the scene is left as it is." };

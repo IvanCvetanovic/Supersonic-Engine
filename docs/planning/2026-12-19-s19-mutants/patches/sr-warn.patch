@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -675,7 +675,7 @@
+                                                << " renumbered, because an id they ask for is held (or still named) by an entity that is kept; the references to "
+                                                << (renumbered.size() == 1 ? "it follow" : "them follow") << "." << std::endl;
+         }
+-        SceneSwitch::WarnAboutCopies(registry, plan, created);
++        (void)created;
+         SceneSwitch::CutKept(registry, plan);
+     }
+ 

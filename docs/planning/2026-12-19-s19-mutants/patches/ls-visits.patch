@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -955,7 +955,7 @@
+     const float level = data->param(data->opaque, self, "level", 1.0f);
+ 
+     if (ticks == 0.0f) {
+-        globals->setGlobal(globals->opaque, "visits", globals->getGlobal(globals->opaque, "visits", 0.0f) + 1.0f);
++        globals->setGlobal(globals->opaque, "visits", globals->getGlobal(globals->opaque, "visits", 0.0f) + 0.0f);
+         char name[32];
+         std::snprintf(name, sizeof name, "level%d", static_cast<int>(level));
+         globals->setGlobalString(globals->opaque, "last", name);

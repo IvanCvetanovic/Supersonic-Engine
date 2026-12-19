@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -95,7 +95,7 @@
+     for (const entt::entity entity : plan.kept) {
+         if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) plan.reserved.insert(id);
+         ForEachReference(registry, entity, [&plan](EntityRef& reference) {
+-            if (reference.id != EntityIds::kNone) plan.reserved.insert(reference.id);
++            (void)reference;
+         });
+     }
+     return plan;

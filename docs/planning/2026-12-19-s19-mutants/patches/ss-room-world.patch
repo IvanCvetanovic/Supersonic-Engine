@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -112,7 +112,7 @@
+ 
+         const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+         hierarchy.parent = entt::null;
+-        TransformSystem::SetWorldMatrix(registry, entity, world);
++        (void)world;
+         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: it is a root now, at the world placement it had." << std::endl;
+     }
+ 

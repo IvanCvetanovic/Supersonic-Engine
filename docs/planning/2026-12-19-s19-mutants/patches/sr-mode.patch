@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -609,7 +609,7 @@
+     // WHO STAYS (a Switch only), decided before anything is changed and after the ids are attached (the plan reads them). An empty plan, no entity carrying the
+     // tag, is a Replace: everything below then runs as it always did, the id counter going back to the file's included.
+     SceneSwitch::Plan plan;
+-    if (mode == LoadMode::Switch) plan = SceneSwitch::MakePlan(registry);
++    if (mode == LoadMode::Switch && false) plan = SceneSwitch::MakePlan(registry);
+     const bool switching = !plan.kept.empty();
+ 
+     if (mint && !switching) {

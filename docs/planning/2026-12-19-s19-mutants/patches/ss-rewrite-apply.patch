@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -139,7 +139,7 @@
+                        const std::unordered_map<EntityIds::Id, EntityIds::Id>& renumbered) {
+     if (renumbered.empty()) return;
+     const std::function<void(EntityRef&)> rewrite = [&renumbered](EntityRef& reference) {
+-        if (const auto found = renumbered.find(reference.id); found != renumbered.end()) reference.id = found->second;
++        if (const auto found = renumbered.find(reference.id); found != renumbered.end()) (void)found;
+     };
+     for (const entt::entity entity : incoming) ForEachReference(registry, entity, rewrite);
+ }

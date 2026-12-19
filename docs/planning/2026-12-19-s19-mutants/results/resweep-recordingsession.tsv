@@ -1,0 +1,8 @@
+# recordingsession src/core/RecordingSession.cpp lines 0-0: 7 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_replay,test_simdriver,test_scriptabi,test_scripts
+recordingsession:120	SURVIVED		if (m_replayDiverged) return; |  | 7s
+recordingsession:124	KILLED	test_replay	SUPERSONIC_LOG_ERROR("Replay") << "diverged at tick " << tick << ": " << why << "." << std::endl; | got 0, expected 1 | 5s
+recordingsession:140	SURVIVED		return; |  | 5s
+recordingsession:155	KILLED	test_replay	return; | and says nothing of a path after a finding | 5s
+recordingsession:160	KILLED	test_replay	return; | and says nothing of a path after a finding | 5s
+recordingsession:163	KILLED	test_replay	divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists " + describe | a Switch where the file lists a Replace is a divergence at once, before any tick steps | 6s
+recordingsession:164	KILLED	test_replay	return; | and says nothing of a path after a finding | 6s

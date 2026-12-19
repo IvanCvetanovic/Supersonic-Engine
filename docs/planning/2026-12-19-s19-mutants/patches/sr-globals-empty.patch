@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -269,7 +269,7 @@
+     // with none writes the bytes it always did. Sorted by name (the store is), so the same store is the same text and EditHistory's comparison of texts sees no change
+     // where there is none. The stream's precision is the snapshot's (nine digits), so a number reads back as the same float.
+     if (withGlobals) {
+-        if (const GlobalState* globals = GlobalState::Find(static_cast<const entt::registry&>(registry)); globals != nullptr && !globals->Empty()) {
++        if (const GlobalState* globals = GlobalState::Find(static_cast<const entt::registry&>(registry)); globals != nullptr) {
+             file << "  \"Globals\": {";
+             bool firstKind = true;
+             if (globals->FloatCount() > 0) {

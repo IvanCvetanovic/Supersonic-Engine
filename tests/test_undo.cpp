@@ -13,7 +13,9 @@
 #include "core/EntityIds.hpp"
 #include "core/Easing.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/GlobalState.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
@@ -540,6 +542,87 @@ static void testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop() {
     CHECK(play.Stop(registry).ok);
     CHECK_MSG(registry.all_of<InactiveComponent>(EntityIds::Find(registry, 1)),
               "Stop restores the flag the scene had at Play");
+}
+
+static void testAnEntitysPersistOnLoadTagIsAStepAndSurvivesUndoRedoAndPlayStop() {
+    // PersistOnLoadComponent is authored data (card S19), so it is in the codec and in the history, like the Active flag: an undo that
+    // lost it would turn a level switch's kept entity into one that is destroyed. And Stop gives the snapshot's world back, so a tag a
+    // game wrote during Play does not leak out of it (and a kept entity of the play world is not in the edit world).
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto hero = addEntity(registry, "Hero");
+    EntityIds::Assign(registry, hero);
+
+    EditHistory history;
+    history.Reset(registry);
+    registry.emplace<PersistOnLoadComponent>(hero);
+    CHECK_MSG(history.CommitIfChanged(registry), "keeping an entity across scene switches is a step");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(!registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "undo takes the tag off");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "redo puts it back");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "Play keeps what the scene had (the snapshot carries the tag)");
+    registry.remove<PersistOnLoadComponent>(EntityIds::Find(registry, 1));
+    const auto spawned = addEntity(registry, "SpawnedInPlay");
+    EntityIds::Assign(registry, spawned);
+    registry.emplace<PersistOnLoadComponent>(spawned);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "Stop restores the tag the scene had at Play");
+    size_t kept = 0;
+    for (const auto entity : registry.view<PersistOnLoadComponent>()) {
+        (void)entity;
+        ++kept;
+    }
+    CHECK_MSG(kept == 1, "and the entity the play world made, with its tag, is not in the edit world: " + std::to_string(kept));
+}
+
+static void testTheGlobalsAreStateOfTheSnapshotSoStopForgetsWhatPlayMadeAndAnUndoRestoresThem() {
+    // The globals (card S19, core/GlobalState.hpp) are in the snapshot while there are any, so Stop puts back what Play found and an undo step puts back
+    // what its snapshot held. Without it a score set during Play outlived Stop, and the next Play began with it.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto hero = addEntity(registry, "Hero");
+    EntityIds::Assign(registry, hero);
+    GlobalState::Of(registry).SetFloat("score", 3.0f);
+    GlobalState::Of(registry).SetString("slot", "A");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    CHECK_MSG(GlobalState::Of(registry).GetFloat("score") == 3.0f && GlobalState::Of(registry).GetString("slot") == "A", "Play does not disturb them (it snapshots, and loads nothing)");
+    GlobalState::Of(registry).SetFloat("score", 900.0f);
+    GlobalState::Of(registry).SetFloat("made-in-play", 1.0f);
+    GlobalState::Of(registry).SetString("slot", "C");
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(GlobalState::Of(registry).GetFloat("score") == 3.0f && GlobalState::Of(registry).GetString("slot") == "A", "Stop puts back the values Play found");
+    CHECK_MSG(!GlobalState::Of(registry).HasFloat("made-in-play") && GlobalState::Of(registry).FloatCount() == 1, "and takes away what Play made");
+
+    // A Play that started with none: whatever it set is gone at Stop.
+    entt::registry bare;
+    EntityIds::Attach(bare);
+    const auto lone = addEntity(bare, "Lone");
+    EntityIds::Assign(bare, lone);
+    PlayMode playBare;
+    CHECK(playBare.Play(bare).ok);
+    GlobalState::Of(bare).SetFloat("score", 7.0f);
+    CHECK(playBare.Stop(bare).ok);
+    CHECK_MSG(GlobalState::Of(bare).Empty(), "a Play that began with no globals ends with none");
+
+    // History: the store is part of what a step compares, and an undo puts back the store its snapshot held.
+    entt::registry edited;
+    EntityIds::Attach(edited);
+    const auto thing = addEntity(edited, "Thing");
+    EntityIds::Assign(edited, thing);
+    EditHistory history;
+    history.Reset(edited);
+    GlobalState::Of(edited).SetFloat("score", 5.0f);
+    CHECK_MSG(history.CommitIfChanged(edited), "a change to the globals is a step, as a change to a component is");
+    CHECK(history.Undo(edited));
+    CHECK_MSG(GlobalState::Of(edited).Empty(), "undo puts back the store it found: none");
+    CHECK(history.Redo(edited));
+    CHECK_MSG(GlobalState::Of(edited).GetFloat("score") == 5.0f && GlobalState::Of(edited).FloatCount() == 1, "redo puts the value back");
 }
 
 static void testEmitterSettingsSurviveAnUndo() {
@@ -1501,6 +1584,8 @@ static void runTests() {
     testUndoRestoresADeletedEntityWithItsId();
     testAnEntitysGroupsAreAStepAndSurviveUndoRedoAndPlayStop();
     testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop();
+    testAnEntitysPersistOnLoadTagIsAStepAndSurvivesUndoRedoAndPlayStop();
+    testTheGlobalsAreStateOfTheSnapshotSoStopForgetsWhatPlayMadeAndAnUndoRestoresThem();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
     testEveryNewEmitterFieldAndTheBurstListAreUndoable();
@@ -1534,4 +1619,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 553)
+// (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; nothing here depends on the machine)
+TEST_MAIN("test_undo", 576)

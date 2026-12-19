@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1017,7 +1017,7 @@
+             } else {
+                 return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)");
+             }
+-            if (!recording.sceneLoads.empty() && tick < recording.sceneLoads.back().tick) {
++            if (false) {
+                 return fail(lineNumber, "a load at tick " + std::to_string(tick) + " follows one at tick " +
+                                             std::to_string(recording.sceneLoads.back().tick) + ": the loads are in order");
+             }

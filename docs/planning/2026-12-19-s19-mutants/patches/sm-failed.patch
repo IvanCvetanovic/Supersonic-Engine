@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -94,7 +94,7 @@
+     // non-destructive - it parses before it touches the registry - so a failed
+     // load leaves the previous scene open, and the name has to agree with that
+     // rather than pointing at a file that was never loaded.
+-    m_lastLoadFailed = !outResult.ok;
++    m_lastLoadFailed = false;
+     m_lastLoadMessage = outResult.message;
+     if (outResult.ok) {
+         const std::string left = m_currentPath;

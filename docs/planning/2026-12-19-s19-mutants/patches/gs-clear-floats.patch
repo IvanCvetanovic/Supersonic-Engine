@@ -1,0 +1,10 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -74,7 +74,6 @@
+ }
+ 
+ void GlobalState::Clear() {
+-    m_floats.clear();
+     m_strings.clear();
+ }
+ 

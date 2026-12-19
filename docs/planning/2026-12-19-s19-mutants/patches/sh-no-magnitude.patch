@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -150,7 +150,7 @@
+             for (int column = 0; column < 3; ++column) {
+                 for (int row = 0; row < 3; ++row) {
+                     difference = std::max(difference, std::fabs(kept[column][row] - world[column][row]));
+-                    magnitude = std::max(magnitude, std::fabs(world[column][row]));
++                    (void)magnitude;
+                 }
+             }
+             if (!(difference <= kShearTolerance * magnitude)) {

@@ -1,0 +1,10 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -944,7 +944,6 @@
+ // tagged PersistOnLoad), level 1 (the number its `last` string says).
+ // State: `ticks` (ticks it has run).
+ void levelSwitchScript(SupersonicScriptContext* ctx) {
+-    if (!ctx->globals || !ctx->data) return;
+     const SupersonicScriptGlobals* globals = ctx->globals;
+     const SupersonicScriptData* data = ctx->data;
+     const SupersonicEntity self = ctx->entityId;

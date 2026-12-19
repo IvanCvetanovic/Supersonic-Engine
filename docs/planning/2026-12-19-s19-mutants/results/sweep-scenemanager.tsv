@@ -1,0 +1,25 @@
+# scenemanager src/core/SceneManager.cpp lines 0-0: 24 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_scripts,test_scriptabi
+scenemanager:11	NOT-A-MUTANT (does not build)	const SceneGeneration* generation = registry.ctx().find<const SceneGeneration>();
+scenemanager:12	NOT-A-MUTANT (does not build)	return generation != nullptr ? generation->value : 0;
+scenemanager:21	NOT-A-MUTANT (does not build)	SceneLoadInfo info;
+scenemanager:22	NOT-A-MUTANT (does not build)	info.from = from;
+scenemanager:23	NOT-A-MUTANT (does not build)	info.to = to;
+scenemanager:24	NOT-A-MUTANT (does not build)	info.mode = mode;
+scenemanager:25	NOT-A-MUTANT (does not build)	info.isNew = isNew;
+scenemanager:26	NOT-A-MUTANT (does not build)	info.generation = generationNow(registry);
+scenemanager:27	NOT-A-MUTANT (does not build)	info.message = result.message;
+scenemanager:28	KILLED	test_scenemanager,test_scripts,test_scriptabi	registry.ctx().insert_or_assign<SceneLoadInfo>(std::move(info)); | a load that worked publishes what it was | 2s
+scenemanager:52	NOT-A-MUTANT (does not build)	m_pendingMode = mode;
+scenemanager:59	SURVIVED		m_pendingMode = LoadMode::Replace; |  | 3s
+scenemanager:71	NOT-A-MUTANT (does not build)	SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}", false);
+scenemanager:73	NOT-A-MUTANT (does not build)	const std::string left = m_currentPath;
+scenemanager:77	SURVIVED		m_lastLoadFailed = false; |  | 3s
+scenemanager:78	SURVIVED		m_lastLoadMessage = outResult.message; |  | 3s
+scenemanager:79	KILLED	test_scenemanager	publishLoad(registry, left, m_currentPath, LoadMode::Replace, true, outResult); | a new scene publishes what it was | 3s
+scenemanager:87	NOT-A-MUTANT (does not build)	const LoadMode mode = m_pendingMode;
+scenemanager:89	SURVIVED		m_pendingMode = LoadMode::Replace; |  | 3s
+scenemanager:91	KILLED	test_scenemanager,test_scripts,test_scriptabi	outResult = SceneSerializer::Deserialize(registry, path, mode); | FAIL /tmp/w4-mut-s19/tests/test_scenemanager.cpp:92 | 3s
+scenemanager:97	KILLED	test_scenemanager,test_scriptabi	m_lastLoadFailed = !outResult.ok; | the failure is the manager's to report: the flag and the message | 3s
+scenemanager:98	KILLED	test_scenemanager	m_lastLoadMessage = outResult.message; | and the last load did not fail | 3s
+scenemanager:100	NOT-A-MUTANT (does not build)	const std::string left = m_currentPath;
+scenemanager:103	KILLED	test_scenemanager,test_scripts,test_scriptabi	publishLoad(registry, left, m_currentPath, mode, false, outResult); | a load that worked publishes what it was | 3s

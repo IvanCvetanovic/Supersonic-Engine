@@ -20,7 +20,7 @@ Vulkan device and no display but Xvfb's, and everything below that says "Windows
 | `88e2978` | `--user-data` and `SUPERSONIC_USER_DATA` move the player's folder; a file name under it is guarded (`UserDataFile`) |
 | `c24a1db` | `PlayerSettings`, the player's volumes and controls as a file, `ExportPlayerControls` and `ImportPlayerControls`, `AudioVoiceControl::GroupByName`, and the new suite `test_savegame` |
 | `60ee5c5` | `tests/settings_host.cpp`, the program the Windows and laptop steps below run |
-| the commits after it | the mutation pass and what its survivors asked for, the documents (ARCHITECTURE.md 8i, README, the card's As built, the tracker row) and this file |
+| the commits after it | the mutation pass and what its survivors asked for, the documents (ARCHITECTURE.md 8j, README, the card's As built, the tracker row) and this file |
 | `e7a1090` to `3011cb0`, and the commits after them | **the review pass** (two independent reviews of the above, each finding re-checked against the code by a probe and fixed failing-test-first or rejected with evidence): the file layer's retries, move-aside order and sweep, the name guard, the JSON reader's `\u` and the writer's UTF-8 and floats, `PlayerSettings`'s limits, the qualified determinism claim, the suites' floors. UPGRADING's second S20 entry says what changed; the section after the table below says what it adds to the checklist |
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Like the other records in this directory this is a dated snapshot: append your results to the
@@ -70,7 +70,7 @@ The remaining gates of the lane (replay, the corpus compare, `options`, `headles
 | **`%APPDATA%` with a profile folder that is not ANSI** (a c-acute on a Western European code page) | `UserDataDirectory` reads it wide; nothing here could set it. **`--user-data` and `SUPERSONIC_USER_DATA` are read NARROW**, like every path flag the engine has, so a non-ANSI override is best-fitted by the code page: give such a folder through `APPDATA` | V5 |
 | **macOS**: `F_FULLFSYNC` | written, never compiled on a Mac | V8 |
 | **A real mode list**: a saved fullscreen mode applied from what a laptop's monitor offers, with the refresh rate. Xvfb offers one mode, `1600x900@0`, so only the exact-mode path ran, and a fall-back from a rate the monitor lacks ran only against a stand-in | No real monitor. The two laptops have different ones | V7, on EACH laptop |
-| **A power cut** on a drive that acknowledges a flush without making it | nothing can show it; the layer asks for the flush and says in ARCHITECTURE.md 8i that it cannot do more | none |
+| **A power cut** on a drive that acknowledges a flush without making it | nothing can show it; the layer asks for the flush and says in ARCHITECTURE.md 8j that it cannot do more | none |
 | **Penumbra (pin `1a05128`) and Magic Portals (pin `1fc77be`)** against this engine | their repositories are not on the cloud box; neither uses the engine's UI or settings, and both call `UserDataDirectory` with the manifest title, which keeps its paths and its sanitising | V9 |
 
 ## What the review pass added to this list

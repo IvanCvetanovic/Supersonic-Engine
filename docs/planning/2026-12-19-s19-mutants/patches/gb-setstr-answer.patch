@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -107,7 +107,7 @@
+     const GlobalState::SetResult result = GlobalState::Of(*registry).SetString(name, value);
+     if (result == GlobalState::SetResult::Ok) return 1;
+     sayRefusedOnce(*registry, result, "setGlobalString", name);
+-    return 0;
++    return 1;
+ }
+ 
+ void loadSceneMode(void* opaque, const char* scenePath, int mode) {

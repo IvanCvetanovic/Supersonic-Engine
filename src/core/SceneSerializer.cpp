@@ -15,12 +15,14 @@
 #include "core/ComponentCodec.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/GlobalState.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/SolverSettingsFields.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SceneSwitch.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -127,7 +129,7 @@ SolverSettings readSolverSettings(const Json::Value& node) {
 // prefabs cannot describe the same entity differently.
 // One writer, used by both the on-disk save and the in-memory Play snapshot, so
 // the two formats cannot drift apart.
-size_t writeScene(entt::registry& registry, std::ostream& file) {
+size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals = false) {
     // Nothing that reaches this stream can be a NaN or an infinity, which Json::Parse
     // refuses: one of either anywhere made the whole scene unreadable. See
     // FiniteNumbersOnly. Held for the whole write, so every entity's components go
@@ -261,6 +263,36 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
             file << ", \"Quantize\": \"Rgb565\"";
         }
         file << " },\n";
+    }
+
+    // The globals (core/GlobalState.hpp), in a SNAPSHOT only and only while there are any: a scene file is a level and the score is not part of one, and a registry
+    // with none writes the bytes it always did. Sorted by name (the store is), so the same store is the same text and EditHistory's comparison of texts sees no change
+    // where there is none. The stream's precision is the snapshot's (nine digits), so a number reads back as the same float.
+    if (withGlobals) {
+        if (const GlobalState* globals = GlobalState::Find(static_cast<const entt::registry&>(registry)); globals != nullptr && !globals->Empty()) {
+            file << "  \"Globals\": {";
+            bool firstKind = true;
+            if (globals->FloatCount() > 0) {
+                file << " \"Floats\": {";
+                bool first = true;
+                for (const auto& [name, value] : globals->Floats()) {
+                    file << (first ? " " : ", ") << '"' << Json::Escape(name) << "\": " << value;
+                    first = false;
+                }
+                file << " }";
+                firstKind = false;
+            }
+            if (globals->StringCount() > 0) {
+                file << (firstKind ? " " : ", ") << "\"Strings\": {";
+                bool first = true;
+                for (const auto& [name, value] : globals->Strings()) {
+                    file << (first ? " " : ", ") << '"' << Json::Escape(name) << "\": \"" << Json::Escape(value) << '"';
+                    first = false;
+                }
+                file << " }";
+            }
+            file << " },\n";
+        }
     }
 
     file << "  \"Entities\": [\n";
@@ -417,6 +449,10 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         // and a script driving std::sin off it moved to a different place.
         SimulationClock clock;
         clock.fixedDelta = 1.0f / clamped;
+        // ...EXCEPT the run's own tick (card S19). `tick` is the scene's and starts again, as above; `runTick` counts the ticks of the RUN, which a
+        // recording is indexed by (the recorded tick, the checkpoint cadence, the end of a replay), and a load - of any kind: a file, a New scene, an
+        // undo, a redo, Stop - does not start a run over. Carried from the clock this one replaces, 0 where there was none; in no hash and in no file.
+        if (const SimulationClock* previous = registry.ctx().find<const SimulationClock>()) clock.runTick = previous->runTick;
         registry.ctx().insert_or_assign<SimulationClock>(std::move(clock));
 
         // THE GAME'S PACING DIAL goes back to real time with it (core/TimeControl.hpp): a scale of 0.1, a
@@ -537,8 +573,13 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
 }
 
 // One reader, shared by the on-disk load and the Play-mode restore.
+//
+// `mode` is LoadMode::Switch only for a load a scene manager was asked to make as one (card S19, core/SceneSwitch.hpp): the entities that carry
+// PersistOnLoadComponent, and what hangs from them, stay, and the rest of the registry is destroyed one entity at a time instead of cleared. Every other caller
+// - a snapshot restore (undo, redo, Play, Stop), a New scene, a plain load - is a Replace, which is the function as it was and ignores the tag. A Switch of a
+// registry in which nothing carries the tag is a Replace too.
 SerializationResult applyScene(entt::registry& registry, const Json::Value& root,
-                               const std::string& source) {
+                               const std::string& source, LoadMode mode = LoadMode::Replace) {
     const Json::Array& entities = root["Entities"].AsArray();
 
     std::string error;
@@ -563,15 +604,28 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // was read before it.
     AssetDatabase::Instance().ResetStats();
 
-    if (mint) {
-        EntityIds::Attach(registry);
+    if (mint) EntityIds::Attach(registry);
+
+    // WHO STAYS (a Switch only), decided before anything is changed and after the ids are attached (the plan reads them). An empty plan, no entity carrying the
+    // tag, is a Replace: everything below then runs as it always did, the id counter going back to the file's included.
+    SceneSwitch::Plan plan;
+    if (mode == LoadMode::Switch) plan = SceneSwitch::MakePlan(registry);
+    const bool switching = !plan.kept.empty();
+
+    if (mint && !switching) {
         // BEFORE the clear, as well as relying on the eraser that fires for every entity the
         // clear destroys: the counter has to be the file's and not the previous scene's, and
-        // that does not depend on a hook.
+        // that does not depend on a hook. (A Switch leaves the counter where it is: it only goes up, so an entity the file does not number is minted past every id
+        // handed out so far. That does not reserve the id of an entity the Switch destroys: a file that carries it gives it to one of its own entities, and only an id
+        // a survivor holds or still names is withheld, below.)
         EntityIds::ResetForLoad(registry);
     }
 
-    registry.clear();
+    if (switching) {
+        SceneSwitch::MakeRoom(registry, plan);
+    } else {
+        registry.clear();
+    }
 
     // What was emitted about the world that has just gone is not delivered into the one that replaces
     // it: an undo, a Stop and a load all come through here, and an event naming an entity of the old
@@ -582,12 +636,21 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // Created up front, so a Parent reference resolves even when the parent appears later in the array, and linked
     // by EntityListCodec (the one reader of Parent and JointConnectedBody). What the scene adds is the id: every id
     // the file carries is placed before any is minted, so an entity without one can never take an id that a later
-    // entity in the file asks for. Validated already: in range and unique, and the lookup was emptied above, so
-    // this cannot be refused.
+    // entity in the file asks for. Validated already: in range and unique, and the lookup was emptied above (a
+    // Switch's survivors still hold theirs, which is what the reservation below is for), so this cannot be refused.
+    //
+    // A SWITCH: a file id that a survivor holds (or still names) is not placed. The entity waits, with no id, for the pass below that gives the ones that came
+    // without, which is a fresh one from the counter, and the file's id is remembered so that the references to it can follow.
+    std::vector<std::pair<entt::entity, EntityIds::Id>> renumbering;   // in file order
     const std::vector<entt::entity> created = EntityListCodec::ReadArray(
         registry, entities, [&](entt::entity entity, const Json::Value& node) {
             if (mint && node.Has("Id")) {
-                EntityIds::AssignExact(registry, entity, asId(node["Id"].AsNumber(0.0)));
+                const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+                if (switching && plan.reserved.count(fileId) != 0) {
+                    renumbering.emplace_back(entity, fileId);
+                } else {
+                    EntityIds::AssignExact(registry, entity, fileId);
+                }
             }
         });
 
@@ -595,11 +658,26 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
         // The counter is what the file says it was, or one past its highest id if the file
         // is behind itself (AssignExact has already moved it past each id it placed). Then
         // the entities that came without an id get theirs, in file order, so one file always
-        // gives one set of ids whatever the registry did before it.
+        // gives one set of ids whatever the registry did before it. (A Switch's counter is
+        // the larger of the file's and the one it already had: RaiseNext never lowers it.)
         EntityIds::RaiseNext(registry, declaredNext);
         for (const entt::entity entity : created) {
             if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
         }
+    }
+
+    if (switching) {
+        // The references of the file's entities that named a number a survivor holds meant the file's own entity of that number, which has another now.
+        std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+        for (const auto& [entity, fileId] : renumbering) renumbered.emplace(fileId, EntityIds::Of(registry, entity));
+        SceneSwitch::RewriteReferences(registry, created, renumbered);
+        if (!renumbered.empty()) {
+            SUPERSONIC_LOG_INFO("SceneSwitch") << renumbered.size() << (renumbered.size() == 1 ? " entity of the scene was" : " entities of the scene were")
+                                               << " renumbered, because an id they ask for is held (or still named) by an entity that is kept; the references to "
+                                               << (renumbered.size() == 1 ? "it follow" : "them follow") << "." << std::endl;
+        }
+        SceneSwitch::WarnAboutCopies(registry, plan, created);
+        SceneSwitch::CutKept(registry, plan);
     }
 
     // Everything the scene asked for that no asset answers to, in one line
@@ -617,6 +695,40 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + "." };
 }
 
+// The snapshot's "Globals" block (core/GlobalState.hpp). A snapshot is the truth about the store: the entries it holds are put back and nothing else stays, and a snapshot
+// that has none empties a store that exists (it never makes one). A hand-edited block loads what it can: an entry whose name the store refuses, whose value is not a number
+// (or not a string), or that does not fit is skipped, and ONE warning says how many, never one for each.
+void applyGlobals(entt::registry& registry, const Json::Value& root) {
+    const bool present = root.Has("Globals");
+    GlobalState* store = GlobalState::Find(registry);
+    if (!present) {
+        if (store != nullptr) store->Clear();
+        return;
+    }
+    if (store == nullptr) {
+        // Nothing to put back and no store to empty: do not make one for a block with nothing in it.
+        const Json::Value& block = root["Globals"];
+        if (!block.IsObject() || (block["Floats"].AsObject().empty() && block["Strings"].AsObject().empty())) return;
+        store = &GlobalState::Of(registry);
+    }
+    store->Clear();
+    const Json::Value& block = root["Globals"];
+    size_t skipped = 0;
+    if (block.IsObject()) {
+        for (const auto& [name, value] : block["Floats"].AsObject()) {
+            if (!value.IsNumber() || store->SetFloat(name, value.AsFloat()) != GlobalState::SetResult::Ok) ++skipped;
+        }
+        for (const auto& [name, value] : block["Strings"].AsObject()) {
+            if (!value.IsString() || store->SetString(name, value.AsString()) != GlobalState::SetResult::Ok) ++skipped;
+        }
+    }
+    if (skipped > 0) {
+        SUPERSONIC_LOG_WARN("GlobalState") << skipped << (skipped == 1 ? " entry" : " entries") << " of the snapshot's Globals block could not be loaded and "
+                                           << (skipped == 1 ? "was" : "were") << " skipped (a name of 1 to " << GlobalState::kMaxNameBytes << " bytes with no control character, a finite number or a string of at most "
+                                           << GlobalState::kMaxStringBytes << " bytes, and at most " << GlobalState::kMaxEntries << " of each kind).";
+    }
+}
+
 } // namespace
 
 std::string SceneSerializer::SerializeToString(entt::registry& registry) {
@@ -632,11 +744,11 @@ std::string SceneSerializer::SerializeSnapshot(entt::registry& registry) {
     // FiniteNumbersOnly installs formats a finite value with the stream's own
     // precision, so this is the whole change.
     out.precision(std::numeric_limits<float>::max_digits10);
-    writeScene(registry, out);
+    writeScene(registry, out, true);
     return out.str();
 }
 
-SerializationResult SceneSerializer::DeserializeFromString(entt::registry& registry, const std::string& text) {
+SerializationResult SceneSerializer::DeserializeFromString(entt::registry& registry, const std::string& text, bool restoreGlobals) {
     Json::Value root;
     std::string error;
     if (!Json::Parse(text, root, error)) {
@@ -648,6 +760,7 @@ SerializationResult SceneSerializer::DeserializeFromString(entt::registry& regis
     const SerializationResult result = applyScene(registry, root, "snapshot");
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
+    if (result.ok && restoreGlobals) applyGlobals(registry, root);
     return result;
 }
 
@@ -679,7 +792,7 @@ SerializationResult SceneSerializer::Serialize(entt::registry& registry, const s
     return { true, "Saved " + std::to_string(count) + " entities to " + filepath + "." };
 }
 
-SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const std::string& filepath) {
+SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const std::string& filepath, LoadMode mode) {
     std::ifstream file(filepath);
     if (!file.is_open()) {
         return { false, "No scene file at " + filepath + "." };
@@ -710,7 +823,7 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
     }
     AssetVersion::Migrate(root, version);
 
-    const SerializationResult result = applyScene(registry, root, filepath);
+    const SerializationResult result = applyScene(registry, root, filepath, mode);
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;

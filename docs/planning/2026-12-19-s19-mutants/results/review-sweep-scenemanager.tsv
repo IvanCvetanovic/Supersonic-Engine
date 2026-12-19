@@ -1,0 +1,3 @@
+# SceneManager.hpp src/core/SceneManager.hpp lines 0-0: 2 candidate statements; suites test_scenemanager,test_simdriver,test_replay
+SceneManager.hpp:86	KILLED	test_scenemanager	m_lastLoadFailed = false; | and a run starts from no failed load, whatever edit mode left | 87s
+SceneManager.hpp:87	KILLED	test_scenemanager	m_lastLoadMessage.clear(); | and a run starts from no failed load, whatever edit mode left | 86s

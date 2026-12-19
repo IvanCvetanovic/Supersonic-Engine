@@ -1,0 +1,5 @@
+# scenemanager src/core/SceneManager.cpp lines 0-0: 4 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_replay,test_simdriver,test_scriptabi,test_scripts
+scenemanager:59	SURVIVED		m_pendingMode = LoadMode::Replace; |  | 4s
+scenemanager:77	KILLED	test_scenemanager	m_lastLoadFailed = false; | a New scene after a failed load clears the failure and says what it was: New scene. | 4s
+scenemanager:78	KILLED	test_scenemanager	m_lastLoadMessage = outResult.message; | a New scene after a failed load clears the failure and says what it was: No scene file at test_sm_de | 4s
+scenemanager:89	SURVIVED		m_pendingMode = LoadMode::Replace; |  | 4s

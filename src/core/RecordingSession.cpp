@@ -3,6 +3,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
+#include "core/SceneLoadInfo.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/UIInput.hpp"
@@ -93,6 +94,83 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
     return true;
 }
 
+namespace {
+
+// The run tick the registry's clock is at: the number of ticks the run has run, which a scene load does not restart.
+uint64_t runTickOf(const entt::registry& registry) {
+    const auto* clock = registry.ctx().find<const SimulationClock>();
+    return clock != nullptr ? clock->runTick : 0;
+}
+
+const char* modeWord(const ReplaySceneLoad& load) {
+    return load.isNew ? "a New scene" : load.mode == LoadMode::Switch ? "a Switch" : "a Replace";
+}
+
+std::string describe(const ReplaySceneLoad& load) {
+    std::string text = modeWord(load);
+    if (!load.isNew) text += " of " + load.path;
+    return text;
+}
+
+} // namespace
+
+// The first divergence only, as the checkpoint compare keeps; the reason is in words because there is no pair of hashes to show (a load that is not in
+// the file changes the world at THAT tick, and the first checkpoint that would have said so can be sixty ticks away).
+void RecordingSession::divergeOnSceneLoad(uint64_t tick, const std::string& why) {
+    if (m_replayDiverged) return;
+    m_replayDiverged = true;
+    m_replayDivergedAtTick = tick;
+    m_replayDivergedWhy = why;
+    SUPERSONIC_LOG_ERROR("Replay") << "diverged at tick " << tick << ": " << why << "." << std::endl;
+}
+
+// A scene load was just applied (S19): written down by a recording, compared by a replay.
+//
+// The tick is the run's, read from the clock the load carried over, and it is the NUMBER OF TICKS THAT HAD RUN: the load was applied between ticks
+// (at the frame's end, or at the top of one), so the first tick of the new scene is the recorded tick with this index and the checkpoint at it is the
+// new scene's.
+void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
+    const SceneLoadInfo* info = registry.ctx().find<const SceneLoadInfo>();
+    if (info == nullptr) return;   // not a load the scene manager made: nothing to say about it
+    const uint64_t tick = runTickOf(registry);
+    const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : info->to};
+
+    if (m_recording) {
+        m_recording->sceneLoads.push_back(load);
+        return;
+    }
+    if (!m_replay || m_replayDiverged) return;
+
+    const std::vector<ReplaySceneLoad>& listed = m_replay->sceneLoads;
+    if (m_nextSceneLoad >= listed.size()) {
+        divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists no more loads");
+        return;
+    }
+    const ReplaySceneLoad& want = listed[m_nextSceneLoad];
+    if (want.tick < tick) {
+        // Listed earlier than it came: the run did not make the load the file lists at its tick (Step names it when it reaches that tick; this is the same
+        // finding for a caller that never stepped through it).
+        divergeOnSceneLoad(want.tick, "the recording lists " + describe(want) + " at tick " + std::to_string(want.tick) +
+                                          " and the run made none there (it loaded " + describe(load) + " at tick " + std::to_string(tick) + ")");
+        return;
+    }
+    if (want.tick > tick) {
+        divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " at tick " + std::to_string(tick) + " and the recording lists " + describe(want) +
+                                     " at tick " + std::to_string(want.tick));
+        return;
+    }
+    if (want.isNew != load.isNew || want.mode != load.mode) {
+        divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists " + describe(want));
+        return;
+    }
+    if (want.path != load.path) {
+        // A name, not the world: the scene may have been renamed or moved since the recording, and the checkpoints are what say whether the world is
+        // the same (as for the scene the whole replay was recorded against).
+        SUPERSONIC_LOG_WARN("Replay") << "the load at tick " << tick << " opened " << load.path << " where the recording opened " << want.path << "." << std::endl;
+    }
+    ++m_nextSceneLoad;
+}
+
 // THE end-of-replay rule (HU17, C6), the comparison Step made inline: a tick at or past the recording's end has no recorded tick. Step asks it,
 // and so does the loop of RunHeadless, so the cards that edit the rule edit one function.
 bool RecordingSession::ReplayExhausted(uint64_t tick) const {
@@ -114,6 +192,14 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
 
     if (m_replay) {
         if (ReplayExhausted(tick)) return false;
+
+        // A load the file lists at or before this tick that the run has not made: it diverged where the load was due, and the checkpoint that
+        // would show it may be sixty ticks away. Looked at before the checkpoint, so a world that differs BECAUSE of the missing load says so in
+        // words and not as a pair of hashes.
+        if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick <= tick) {
+            const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
+            divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
+        }
 
         if (atCheckpoint) {
             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(tick)) {
@@ -152,8 +238,8 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
         // one, RandomService::ClaimRunSeed) and before anything has drawn. It is the seed the game claimed, which
         // a replay pins and hands back to the game's own claim. Written only if one was claimed; a recording that
         // never needed one is the file it always was. Keyed on the recording having no tick yet and NOT on
-        // `tick == 0`: a scene load starts the clock over (SceneSerializer), so a second level is a second
-        // tick 0 in the same recording, and a seed taken again there would not be the run's. A claim made after the
+        // `tick == 0`: a scene load starts the SCENE's clock over (SceneSerializer; the run's tick, which `tick` is now, does not restart), and a
+        // seed taken again after one would not be the run's. A claim made after the
         // first tick is not recorded, and a game that reseeds mid-run does it from simulation state, which a
         // replay reproduces.
         if (m_recording->ticks.empty()) m_recording->CaptureRunSeed(registry);
@@ -187,8 +273,8 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
         // the session is checked even when it does not land on the interval.
         // Without it the last few seconds of every recording are unverified,
         // which is where a bug being recorded usually is.
-        const auto* clock = registry.ctx().find<SimulationClock>();
-        const uint64_t finalTick = clock ? clock->tick : 0;
+        // The RUN's tick (S19): the scene's started again at every load, and a checkpoint is compared at the index of a recorded tick.
+        const uint64_t finalTick = runTickOf(registry);
         if (m_recording->CheckpointAt(finalTick) == nullptr) {
             m_recording->checkpoints.push_back(
                 ReplayCheckpoint{finalTick, StateHash::Compute(registry)});
@@ -221,9 +307,16 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
         // tools/verify-replay corrupts the LAST checkpoint rather than the
         // first. The roadmap's own Done-when is "reproduces its final StateHash
         // byte for byte", and that was the one comparison not being made.
+        const uint64_t finalTick = runTickOf(registry);
+
+        // A load the file lists that the run reached the tick of and never made (a listed load past where a --frames prefix ended is not one: the
+        // run did not get there).
+        if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick <= finalTick) {
+            const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
+            divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
+        }
+
         if (!m_replayDiverged) {
-            const auto* clock = registry.ctx().find<SimulationClock>();
-            const uint64_t finalTick = clock ? clock->tick : 0;
             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(finalTick)) {
                 const uint64_t actual = StateHash::Compute(registry);
                 if (actual != expected->hash) {
@@ -242,12 +335,16 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
             // Plain stdout as well as the log, because this is the ANSWER the
             // run was asked for rather than a diagnostic about producing it -
             // the same argument the profiler summary makes in SupersonicApp.cpp.
-            out << "Replay diverged at tick " << m_replayDivergedAtTick
-                << ": expected " << m_replayExpectedHash
-                << ", got " << m_replayActualHash << std::endl;
+            if (!m_replayDivergedWhy.empty()) {
+                // A scene load that was not the file's: in words, because no two hashes were compared.
+                out << "Replay diverged at tick " << m_replayDivergedAtTick << ": " << m_replayDivergedWhy << std::endl;
+            } else {
+                out << "Replay diverged at tick " << m_replayDivergedAtTick
+                    << ": expected " << m_replayExpectedHash
+                    << ", got " << m_replayActualHash << std::endl;
+            }
         } else if (!m_replayStalled) {
-            const auto* clock = registry.ctx().find<SimulationClock>();
-            const uint64_t reached = clock ? clock->tick : 0;
+            const uint64_t reached = finalTick;
             out << "Replay reproduced " << reached << " of "
                 << m_replay->ticks.size() << " recorded tick(s) across "
                 << m_replay->checkpoints.size() << " checkpoint(s)." << std::endl;

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -282,7 +282,7 @@
+     // KEPT WHEN THE GAME SWITCHES SCENE (PersistOnLoadComponent, core/PersistOnLoad.hpp, card S19), written ONLY WHEN SET, as the flag above is: an entity
+     // that nothing keeps - every entity of every scene, prefab and snapshot that existed before the tag - writes no key and so the bytes it always did.
+     // Authored data like Active: it travels with a scene, a prefab, a duplicate and every undo step. A trailing comma like the members around it.
+-    if (registry.all_of<PersistOnLoadComponent>(entity)) {
++    if (true) {
+         out << indent << "\"PersistOnLoad\": true,\n";
+     }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -311,7 +311,7 @@
+ 
+         // A load the file lists that the run reached the tick of and never made (a listed load past where a --frames prefix ended is not one: the
+         // run did not get there).
+-        if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick <= finalTick) {
++        if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick < finalTick) {
+             const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
+             divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
+         }

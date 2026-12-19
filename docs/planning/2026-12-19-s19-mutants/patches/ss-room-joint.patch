@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -124,7 +124,7 @@
+         if (registry.valid(joint.connectedBody) && plan.kept.count(joint.connectedBody) != 0) continue;
+         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and the body its joint was connected to is not: the joint hangs from the world anchor now."
+                                            << std::endl;
+-        joint.connectedBody = entt::null;
++        (void)joint;
+     }
+ 
+     // Everything else goes, one entity at a time, in the registry's own view order (collected first: a view is not walked while it is destroyed from).

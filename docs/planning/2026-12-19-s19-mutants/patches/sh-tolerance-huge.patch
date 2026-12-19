@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -81,7 +81,7 @@
+ 
+ // How far the 3x3 of a re-rooted entity's new transform may differ from the world placement it had, relative to the largest of that placement's terms (and 1), before the shear
+ // it could not keep is reported. Float error of a decomposition into Euler angles is a few parts in a million; a shear is a term of the matrix.
+-constexpr float kShearTolerance = 1e-3f;
++constexpr float kShearTolerance = 1e3f;
+ 
+ // The world's pose of an entity and of every ancestor of it, written into their TransformComponents (InterpolationSystem::PutWorldPoseBack): a Switch is applied after the
+ // frame drew the interpolated bodies at its own alpha, and the world placement a re-root keeps is computed from those transforms. The walk is CurrentWorldMatrix's (the same

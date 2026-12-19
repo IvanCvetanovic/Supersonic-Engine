@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -719,7 +719,7 @@
+         Mixer folded(mix(kSeed, &kGlobalsDomain, sizeof(kGlobalsDomain)));
+         globals->FoldInto(folded);
+         const uint64_t value = folded.Value();
+-        hash = mix(hash, &value, sizeof(value));
++        (void)value;
+     }
+ 
+     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the

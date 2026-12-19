@@ -1,0 +1,52 @@
+# globalstate src/core/GlobalState.cpp lines 0-0: 51 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_scriptabi,test_scripts
+globalstate:9	NOT-A-MUTANT (does not build)	case SetResult::Ok:        return "accepted";
+globalstate:10	NOT-A-MUTANT (does not build)	case SetResult::BadName:   return "a name is 1 to 64 bytes with no control character";
+globalstate:11	NOT-A-MUTANT (does not build)	case SetResult::NotFinite: return "a number must be finite (not a NaN or an infinity)";
+globalstate:12	NOT-A-MUTANT (does not build)	case SetResult::TooLong:   return "a string is at most 1024 bytes";
+globalstate:13	NOT-A-MUTANT (does not build)	case SetResult::Full:      return "the store already holds 256 of that kind, and this name is a new 
+globalstate:15	NOT-A-MUTANT (does not build)	return "refused";
+globalstate:19	SURVIVED		if (auto* found = registry.ctx().find<GlobalState>()) return *found; |  | 3s
+globalstate:20	NOT-A-MUTANT (does not build)	return registry.ctx().emplace<GlobalState>();
+globalstate:27	KILLED	test_scenemanager,test_serialize,test_scriptabi	if (name.empty() || name.size() > kMaxNameBytes) return false; | a name has at least a byte | 3s
+globalstate:29	NOT-A-MUTANT (does not build)	const unsigned char byte = static_cast<unsigned char>(c);
+globalstate:30	NOT-A-MUTANT (does not build)	if (byte < 0x20 || byte == 0x7f) return false;
+globalstate:32	NOT-A-MUTANT (does not build)	return true;
+globalstate:38	NOT-A-MUTANT (does not build)	const auto found = m_floats.find(name);
+globalstate:39	NOT-A-MUTANT (does not build)	return found == m_floats.end() ? fallback : found->second;
+globalstate:43	KILLED	test_scenemanager,test_serialize,test_scriptabi	if (!ValidName(name)) return SetResult::BadName; | a name has at least a byte | 3s
+globalstate:44	KILLED	test_scenemanager,test_scriptabi	if (!std::isfinite(value)) return SetResult::NotFinite; | a NaN is refused: Json::Parse would refuse a snapshot that held one | 3s
+globalstate:45	NOT-A-MUTANT (does not build)	const auto found = m_floats.find(name);
+globalstate:47	KILLED	test_scenemanager,test_scriptabi,test_scripts	found->second = value; | a second set of a name replaces it and does not add one | 3s
+globalstate:48	KILLED	test_scenemanager,test_scriptabi	return SetResult::Ok; | a full store still replaces a value it holds | 3s
+globalstate:50	KILLED	test_scenemanager,test_serialize,test_scriptabi	if (m_floats.size() >= kMaxEntries) return SetResult::Full; | the 257th number is refused | 4s
+globalstate:51	KILLED	test_scenemanager,test_serialize,test_undo,test_determinism,test_scriptabi,test_scripts	m_floats.emplace(std::string(name), value); | a number comes back as it went in | 3s
+globalstate:52	NOT-A-MUTANT (does not build)	return SetResult::Ok;
+globalstate:58	NOT-A-MUTANT (does not build)	static const std::string kNone;
+globalstate:59	NOT-A-MUTANT (does not build)	const auto found = m_strings.find(name);
+globalstate:60	NOT-A-MUTANT (does not build)	return found == m_strings.end() ? kNone : found->second;
+globalstate:64	KILLED	test_scenemanager	if (!ValidName(name)) return SetResult::BadName; | a name has at least a byte | 4s
+globalstate:65	KILLED	test_scenemanager,test_scriptabi	if (value.size() > kMaxStringBytes) return SetResult::TooLong; | a string past the bound is refused | 3s
+globalstate:66	NOT-A-MUTANT (does not build)	const auto found = m_strings.find(name);
+globalstate:68	KILLED	test_scriptabi,test_scripts	found->second.assign(value.data(), value.size()); | a second set replaces the value | 3s
+globalstate:69	SURVIVED		return SetResult::Ok; |  | 3s
+globalstate:71	KILLED	test_scenemanager	if (m_strings.size() >= kMaxEntries) return SetResult::Full; | the 257th string is refused | 3s
+globalstate:72	KILLED	test_scenemanager,test_serialize,test_undo,test_determinism,test_scriptabi,test_scripts	m_strings.emplace(std::string(name), std::string(value)); | a string is its own kind: a number's name is not a string's | 3s
+globalstate:73	NOT-A-MUTANT (does not build)	return SetResult::Ok;
+globalstate:77	KILLED	test_scenemanager,test_serialize,test_undo,test_determinism	m_floats.clear(); | Clear empties the store and keeps it | 3s
+globalstate:78	KILLED	test_scenemanager,test_serialize	m_strings.clear(); | Clear empties the store and keeps it | 4s
+globalstate:82	KILLED	test_determinism	out.U64(static_cast<uint64_t>(m_floats.size())); | a world with a stream and two globals hashes to the number this build recorded | 4s
+globalstate:83	KILLED	test_determinism	out.U64(static_cast<uint64_t>(m_strings.size())); | a world with a stream and two globals hashes to the number this build recorded | 3s
+globalstate:87	NOT-A-MUTANT (does not build)	uint64_t numbers = 0;
+globalstate:89	NOT-A-MUTANT (does not build)	StateHash::Mixer one(0xcbf29ce484222325ull);
+globalstate:90	KILLED	test_determinism	one.Text(name); | and so is the name | 3s
+globalstate:91	KILLED	test_determinism	one.F32(value); | the value is folded | 3s
+globalstate:92	KILLED	test_determinism	numbers += one.Value(); | the value is folded | 4s
+globalstate:94	KILLED	test_determinism	out.U64(numbers); | the value is folded | 4s
+globalstate:96	NOT-A-MUTANT (does not build)	uint64_t strings = 0;
+globalstate:98	NOT-A-MUTANT (does not build)	StateHash::Mixer one(0x84222325cbf29ce4ull);
+globalstate:99	KILLED	test_determinism	one.Text(name); | and its name | 4s
+globalstate:101	KILLED	test_determinism	one.U64(static_cast<uint64_t>(name.size())); | a world with a stream and two globals hashes to the number this build recorded | 3s
+globalstate:102	KILLED	test_determinism	one.Text(value); | its value is folded | 4s
+globalstate:103	KILLED	test_determinism	one.U64(static_cast<uint64_t>(value.size())); | a world with a stream and two globals hashes to the number this build recorded | 4s
+globalstate:104	KILLED	test_determinism	strings += one.Value(); | its value is folded | 3s
+globalstate:106	KILLED	test_determinism	out.U64(strings); | its value is folded | 4s

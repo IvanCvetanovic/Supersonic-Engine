@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -23,7 +23,7 @@
+     info.to = to;
+     info.mode = mode;
+     info.isNew = isNew;
+-    info.generation = generationNow(registry);
++    info.generation = generationNow(registry) * 0;
+     info.message = result.message;
+     registry.ctx().insert_or_assign<SceneLoadInfo>(std::move(info));
+ }

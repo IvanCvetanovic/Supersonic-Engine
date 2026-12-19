@@ -9,6 +9,7 @@
 
 #include "core/CameraRigCodec.hpp"
 #include "core/Components.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -276,6 +277,13 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     // starts inactive), a duplicate and every undo step. A trailing comma like every member above HasRenderable.
     if (registry.all_of<InactiveComponent>(entity)) {
         out << indent << "\"Active\": false,\n";
+    }
+
+    // KEPT WHEN THE GAME SWITCHES SCENE (PersistOnLoadComponent, core/PersistOnLoad.hpp, card S19), written ONLY WHEN SET, as the flag above is: an entity
+    // that nothing keeps - every entity of every scene, prefab and snapshot that existed before the tag - writes no key and so the bytes it always did.
+    // Authored data like Active: it travels with a scene, a prefab, a duplicate and every undo step. A trailing comma like the members around it.
+    if (registry.all_of<PersistOnLoadComponent>(entity)) {
+        out << indent << "\"PersistOnLoad\": true,\n";
     }
 
     // The groups, written only when there are any: a scene whose entities have none is the file it
@@ -1228,6 +1236,16 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             registry.remove<InactiveComponent>(entity);
         } else if (!registry.all_of<InactiveComponent>(entity)) {
             registry.emplace<InactiveComponent>(entity);
+        }
+    }
+
+    // The same contract for the tag that keeps an entity across a scene switch (core/PersistOnLoad.hpp): an absent key leaves the entity as it is, a value that
+    // is not a boolean is no answer, `true` keeps it (never a second emplace), `false` takes the tag off.
+    if (node.Has("PersistOnLoad") && node["PersistOnLoad"].IsBool()) {
+        if (node["PersistOnLoad"].AsBool(false)) {
+            if (!registry.all_of<PersistOnLoadComponent>(entity)) registry.emplace<PersistOnLoadComponent>(entity);
+        } else {
+            registry.remove<PersistOnLoadComponent>(entity);
         }
     }
 

@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -132,7 +132,7 @@
+     for (const entt::entity entity : registry.view<entt::entity>()) {
+         if (plan.kept.count(entity) == 0) doomed.push_back(entity);
+     }
+-    for (const entt::entity entity : doomed) registry.destroy(entity);
++    for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) registry.destroy(*it);
+ }
+ 
+ void RewriteReferences(entt::registry& registry, const std::vector<entt::entity>& incoming,

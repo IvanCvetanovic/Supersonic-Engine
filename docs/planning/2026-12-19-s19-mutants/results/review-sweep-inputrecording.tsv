@@ -1,0 +1,6 @@
+# InputRecording.cpp src/core/InputRecording.cpp lines 0-0: 5 candidate statements; suites test_scenemanager,test_simdriver,test_replay
+InputRecording.cpp:309	NOT-A-MUTANT (does not build)	if (c == '\r' || c == '\n') c = '?';
+InputRecording.cpp:311	KILLED	test_replay	if (path.find_first_not_of(" \t") == std::string::npos) return "?"; | a file Write made from paths with a line break or nothing visible in them reads back: awkward:7: a l | 8s
+InputRecording.cpp:312	NOT-A-MUTANT (does not build)	return path;
+InputRecording.cpp:348	NOT-A-MUTANT (does not build)	if (!load.isNew) out << ' ' << pathTheFileCanCarry(load.path);
+InputRecording.cpp:1031	KILLED	test_replay	if (path.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "a load needs the pa | refused: a replace needs a path | 11s

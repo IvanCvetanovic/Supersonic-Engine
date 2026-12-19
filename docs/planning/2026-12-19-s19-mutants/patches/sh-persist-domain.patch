@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -517,7 +517,7 @@
+         // when the tag is there, so no world that never used it hashes differently. Authored, and state all the same: a script's loadSceneMode and a layer's
+         // RequestLoad read it through what survives, so two runs that disagree on which entity is kept have not agreed, and the world each leaves is different.
+         if (anyPersist && registry.all_of<PersistOnLoadComponent>(entity)) {
+-            hash = mix(hash, &kPersistDomain, sizeof(kPersistDomain));
++            
+             const unsigned char kept = 1u;
+             hash = mix(hash, &kept, 1);
+         }

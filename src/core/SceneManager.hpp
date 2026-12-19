@@ -4,6 +4,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/SceneLoadInfo.hpp"
 #include "core/SceneSerializer.hpp"
 
 namespace Supersonic {
@@ -57,22 +58,49 @@ public:
     SerializationResult SaveAs(entt::registry& registry, const std::string& path);
 
     // Queues a load. Nothing happens to the registry until ApplyPending runs.
-    void RequestLoad(const std::string& path);
+    //
+    // `mode` is what the load does to the entities already there (core/SceneLoadInfo.hpp): Replace, the default and every load there ever
+    // was, clears them; Switch keeps the entities that carry PersistOnLoadComponent (and what hangs from them) and destroys the rest.
+    void RequestLoad(const std::string& path, LoadMode mode = LoadMode::Replace);
     void RequestNew();
 
     bool HasPending() const { return m_pendingLoad || m_pendingNew; }
 
     // Performs a queued load or new-scene, and reports what happened. Returns
     // false when there was nothing to do, so a caller can skip the rest.
+    //
+    // On SUCCESS it publishes a SceneLoadInfo in the registry's context (card S19: which scene was left, which is open, the mode, the
+    // SceneGeneration the load produced); on a failure it publishes nothing, bumps nothing and keeps the scene that was open.
     bool ApplyPending(entt::registry& registry, SerializationResult& outResult);
 
+    // Whether the last load or New scene that was APPLIED failed, and its message. False before any was applied and after a success,
+    // so a script that asks after loadScene reads the answer to ITS request (a frame later: the load is deferred to the frame's
+    // end). A failed load keeps the open scene; this is how a caller learns that it did.
+    bool LastLoadFailed() const { return m_lastLoadFailed; }
+    const std::string& LastLoadMessage() const { return m_lastLoadMessage; }
+
+    // Forgets that answer: no load has failed, no message. The manager lives outside the registry, so the answer is in no hash, snapshot or replay, and a RUN must not start from
+    // the last one's (card S19, review pass): PlayMode::Play and Stop call it (the editor's Play 2 would otherwise read Play 1's failed load on its first tick, where a fresh
+    // start reads none), through the manager the registry publishes. The scene that is open, the dirty flag and a queued load are not touched.
+    void ForgetLastLoad() {
+        m_lastLoadFailed = false;
+        m_lastLoadMessage.clear();
+    }
+
 private:
+    void publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
+                     const SerializationResult& result);
+
     std::string m_currentPath{kDefaultScene};
     bool m_dirty{false};
 
     bool m_pendingLoad{false};
     bool m_pendingNew{false};
     std::string m_pendingPath;
+    LoadMode m_pendingMode{LoadMode::Replace};
+
+    bool m_lastLoadFailed{false};
+    std::string m_lastLoadMessage;
 };
 
 } // namespace Supersonic

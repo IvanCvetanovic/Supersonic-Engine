@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -610,7 +610,7 @@
+     // tag, is a Replace: everything below then runs as it always did, the id counter going back to the file's included.
+     SceneSwitch::Plan plan;
+     if (mode == LoadMode::Switch) plan = SceneSwitch::MakePlan(registry);
+-    const bool switching = !plan.kept.empty();
++    const bool switching = mode == LoadMode::Switch;
+ 
+     if (mint && !switching) {
+         // BEFORE the clear, as well as relying on the eraser that fires for every entity the

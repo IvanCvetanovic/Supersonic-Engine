@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -147,7 +147,7 @@
+         return;
+     }
+     const ReplaySceneLoad& want = listed[m_nextSceneLoad];
+-    if (want.tick < tick) {
++    if (false) {
+         // Listed earlier than it came: the run did not make the load the file lists at its tick (Step names it when it reaches that tick; this is the same
+         // finding for a caller that never stepped through it).
+         divergeOnSceneLoad(want.tick, "the recording lists " + describe(want) + " at tick " + std::to_string(want.tick) +

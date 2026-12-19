@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -282,7 +282,7 @@
+                 file << " }";
+                 firstKind = false;
+             }
+-            if (globals->StringCount() > 0) {
++            if (false) {
+                 file << (firstKind ? " " : ", ") << "\"Strings\": {";
+                 bool first = true;
+                 for (const auto& [name, value] : globals->Strings()) {

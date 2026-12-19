@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -72,7 +72,7 @@
+     const GlobalState::SetResult result = GlobalState::Of(*registry).SetFloat(name, value);
+     if (result == GlobalState::SetResult::Ok) return 1;
+     sayRefusedOnce(*registry, result, "setGlobal", name);
+-    return 0;
++    return 1;
+ }
+ 
+ // snprintf's contract: at most outSize - 1 bytes and a zero, nothing written for a null buffer or an outSize of 0, and the FULL length returned so a caller that wants all of it can ask again with room. A name that

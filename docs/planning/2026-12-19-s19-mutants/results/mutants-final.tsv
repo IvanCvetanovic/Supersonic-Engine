@@ -1,0 +1,121 @@
+gs-name-empty	KILLED	test_scenemanager,test_serialize,test_scriptabi	an empty name is a name | test_scenemanager: a name has at least a byte | 55s
+gs-name-max	KILLED	test_scenemanager	the longest name is one byte short of 64 | test_scenemanager: the bound itself is allowed | 4s
+gs-name-del	KILLED	test_scenemanager	the DEL byte is allowed in a name | test_scenemanager: the DEL byte, the last control character below the space and a zero byte are refused | 3s
+gs-name-space	KILLED	test_scenemanager	a space is a control character | test_scenemanager: a space, a tilde and a byte past ASCII are names (a level may be called 'level 2') | 3s
+gs-nonfinite	KILLED	test_scenemanager,test_scriptabi	an infinity is a number | test_scenemanager: and so is an infinity | 3s
+gs-full-float	KILLED	test_scenemanager,test_serialize	a store holds 257 numbers | test_scenemanager: the 257th number is refused | 3s
+gs-full-string	KILLED	test_scenemanager	a store holds 257 strings | test_scenemanager: the 257th string is refused | 3s
+gs-replace-float	KILLED	test_scenemanager,test_scriptabi	a second set of a number answers Ok and keeps the first value | test_scenemanager: a second set of a name replaces it and does not add one | 3s
+gs-replace-string	KILLED	test_scriptabi	a second set of a string answers Ok and keeps the first value | test_scriptabi: a second set replaces the value | 3s
+gs-string-max	KILLED	test_scenemanager	the longest string is one byte short of 1024 | test_scenemanager: and the bound itself is allowed | 3s
+gs-has-float	KILLED	test_scenemanager,test_serialize,test_undo,test_scriptabi	a number is there when any number is | test_scenemanager: a name that is not there answers the fallback | 3s
+gs-clear-floats	KILLED	test_scenemanager,test_serialize,test_undo,test_determinism	Clear leaves the numbers | test_scenemanager: Clear empties the store and keeps it | 3s
+gs-clear-strings	KILLED	test_scenemanager,test_serialize	Clear leaves the strings | test_scenemanager: Clear empties the store and keeps it | 3s
+gs-fold-counts	KILLED	test_determinism	the number of entries of each kind is not folded | test_determinism: a world with a stream and two globals hashes to the number this build recorded | 3s
+gs-fold-name	KILLED	test_determinism	a number's name is not folded | test_determinism: and so is the name | 3s
+gs-fold-value	KILLED	test_determinism	a number's value is not folded | test_determinism: the value is folded | 3s
+gs-fold-add	KILLED	test_determinism	the numbers are combined by xor and not by sum | test_determinism: three numbers and two strings hash to the number this build recorded | 3s
+gs-fold-seed	KILLED	test_determinism	a string and a number start from one seed | test_determinism: a world with a stream and two globals hashes to the number this build recorded | 3s
+gs-fold-str-namelen	KILLED	test_determinism	a string entry does not fold its name's length | test_determinism: a world with a stream and two globals hashes to the number this build recorded | 3s
+gs-fold-str-value	KILLED	test_determinism	a string's bytes are not folded (only their count) | test_determinism: its value is folded | 3s
+gs-fold-str-vallen	KILLED	test_determinism	a string's length is not folded | test_determinism: a world with a stream and two globals hashes to the number this build recorded | 3s
+gs-fold-numbers-out	KILLED	test_determinism	the sum of the numbers is not folded | test_determinism: the value is folded | 3s
+gs-fold-strings-out	KILLED	test_determinism	the sum of the strings is not folded | test_determinism: its value is folded | 3s
+sh-globals-guard	KILLED	test_determinism	a store that exists and is empty is hashed (a registry that set one global and cleared it hashes otherwise) | test_determinism: a store that was made and holds nothing folds nothing: the hash of a build that never heard of it | 6s
+sh-globals-domain	KILLED	test_determinism	the globals term has no domain word | test_determinism: a world with a stream and two globals hashes to the number this build recorded | 5s
+sh-globals-mix	KILLED	test_scenemanager,test_determinism	the globals are folded and not mixed into the hash | test_scenemanager: the same world with a global set hashes differently from the same world without | 4s
+sh-persist-domain	KILLED	test_determinism	a kept entity's flag has no domain word | test_determinism: the two-entity world with the second kept is the number this build recorded | 4s
+sh-persist-flag	KILLED	test_determinism	whether an entity is kept is not in the hash | test_determinism: the two-entity world with the second kept is the number this build recorded | 4s
+ss-descendants	KILLED	test_scenemanager	what hangs from a kept entity does not stay | test_scenemanager: a kept entity keeps what hangs from it, tagged or not, to any depth | 5s
+ss-chain-ring	KILLED	test_scenemanager	a Parent ring in a hand-edited scene walks forever | test_scenemanager: exit 134 | 9s
+ss-plan-own-id	KILLED	test_scenemanager	the ids kept entities hold are not reserved against the file's | test_scenemanager: the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entit | 5s
+ss-plan-ref-ids	KILLED	test_scenemanager	the ids a kept entity still names are not reserved | test_scenemanager: the kept camera's target was destroyed and the file has another entity under that number: the camera must not  | 5s
+ss-room-parent	KILLED	test_scenemanager	a kept entity keeps a parent that is destroyed | test_scenemanager: the kept entity whose parent went is a root: no handle of a destroyed entity is left in the world | 5s
+ss-room-world	KILLED	test_scenemanager	a kept entity whose parent goes jumps to its local placement | test_scenemanager: and it stands where it stood in the world (its local placement was rewritten from its world one) | 5s
+ss-room-parent-kept	KILLED	test_scenemanager	a kept entity under a parent that is not kept is left attached to it | test_scenemanager: the kept entity whose parent went is a root: no handle of a destroyed entity is left in the world | 5s
+ss-room-joint	KILLED	test_scenemanager	a kept joint keeps a body that went | test_scenemanager: a kept joint whose other end was destroyed hangs from the world anchor, and holds no handle of a dead entity | 5s
+ss-room-joint-kept	KILLED	test_scenemanager	a kept joint is not let go of a body that is not kept | test_scenemanager: a kept joint whose other end was destroyed hangs from the world anchor, and holds no handle of a dead entity | 6s
+ss-room-doomed	KILLED	test_scenemanager,test_scripts	the kept entities are the ones destroyed | test_scenemanager: the kept entity and the file's two stay, the rest are gone: 4 | 5s
+ss-room-order	KILLED	test_scenemanager	the doomed are destroyed in the reverse of the registry's order, so the free list and the file's handles differ | test_scenemanager: the slots come back in creation order of what they held: the destroy order is the registry's own, so a replay  | 6s
+ss-rewrite-apply	KILLED	test_scenemanager	a renumbered entity's references are looked up and not rewritten | test_scenemanager: the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entit | 5s
+ss-rewrite-scope	KILLED	test_scenemanager	the references of the KEPT entities are rewritten too | test_scenemanager: the kept camera's target was destroyed and the file has another entity under that number: the camera must not  | 5s
+ss-foreach-follow	KILLED	test_scenemanager	a camera rig's target is not a reference | test_scenemanager: the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entit | 5s
+ss-foreach-attach	KILLED	test_scenemanager	a socket's skinned entity is not a reference | test_scenemanager: so does a socket's skinned entity | 5s
+ss-foreach-described	KILLED	test_scenemanager	the described components' entity fields are not references | test_scenemanager: and a game's own described component | 4s
+ss-copies-name	KILLED	test_scenemanager	every named entity of the scene is a copy of a kept one | test_scenemanager: a Switch whose file shares no name with a kept entity logs no warning | 4s
+ss-copies-none	KILLED	test_scenemanager	a scene with no copy still warns of "0 entities" | test_scenemanager: a Switch whose file shares no name with a kept entity logs no warning | 5s
+ss-cut	KILLED	test_scenemanager	a kept interpolated entity slides in from the scene that was left | test_scenemanager: a kept interpolated entity is asked to cut at the next tick's end: no frame slides it from the old scene to th | 5s
+sr-mode	KILLED	test_scenemanager,test_scripts	a Switch is a Replace | test_scenemanager: the kept entity and the file's two stay, the rest are gone: 2 | 6s
+sr-switching	KILLED	test_scenemanager	a Switch of a world that keeps nothing is not a Replace (the id counter stays) | test_scenemanager: and the ids: the counter went back to the file's, not on from the world's | 5s
+sr-mint	KILLED	test_scenemanager	a Switch puts the id counter back to the file's | test_scenemanager: its stable id is the one it had, and finds it | 5s
+sr-room	KILLED	test_scenemanager,test_scripts	a Switch clears the registry | test_scenemanager: the kept entity and the file's two stay, the rest are gone: 2 | 6s
+sr-reserved	KILLED	test_scenemanager	a file entity takes the id a kept entity holds (AssignExact refuses and the entity has none) | test_scenemanager: the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entit | 6s
+sr-rewrite	KILLED	test_scenemanager	the references to a renumbered entity are left naming the kept one | test_scenemanager: the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entit | 6s
+sr-warn	KILLED	test_scenemanager	a copy of a kept entity is not warned of | test_scenemanager: one warning names it: 0 | 6s
+sr-cut	KILLED	test_scenemanager	the kept entities are not asked to cut | test_scenemanager: a kept interpolated entity is asked to cut at the next tick's end: no frame slides it from the old scene to th | 6s
+sr-runtick	KILLED	test_replay,test_simdriver,test_determinism	a load starts the run's tick over | test_replay: it holds the one load, at the run tick it was applied at, in the mode it was, with the path it opened | 19s
+sr-snapshot-globals	KILLED	test_serialize,test_undo	a snapshot carries no globals | test_serialize: a snapshot of a registry with globals carries the block, ahead of the entities | 5s
+sr-globals-empty	KILLED	test_serialize	a snapshot of an emptied store writes an empty block | test_serialize: and a store that is empty writes the same bytes: nothing about it reaches the text | 6s
+sr-globals-strings	KILLED	test_serialize,test_undo	a snapshot writes no strings | test_serialize: its numbers and strings are under their names | 6s
+sr-globals-absent	KILLED	test_serialize,test_undo	a snapshot with no block leaves the store (Stop does not forget what Play set) | test_serialize: the default empties it | 6s
+sr-globals-warn	KILLED	test_serialize	a hand-edited block that loses entries says nothing | test_serialize: one warning says that entries were skipped, however many: 0 | 5s
+sr-globals-restore	KILLED	test_scenemanager,test_serialize	the New scene empties the store | test_scenemanager: the globals are as they were after a New scene, which takes the registry down to nothing | 6s
+sm-mode	KILLED	test_scenemanager,test_scripts	a load asked for as a Switch is a Replace | test_scenemanager: the kept entity and the file's two stay, the rest are gone: 2 | 5s
+sm-pending	SURVIVED		the next request after a Switch is a Switch too |  | 2s
+sm-failed	KILLED	test_scenemanager,test_scriptabi	a load that failed says it did not | test_scenemanager: the failure is the manager's to report: the flag and the message | 2s
+sm-new-globals	KILLED	test_scenemanager	a New scene empties the store | test_scenemanager: the globals are as they were after a New scene, which takes the registry down to nothing | 2s
+sm-publish-generation	KILLED	test_scenemanager	the info does not say which replacement it was | test_scenemanager: its generation is the SceneGeneration the load produced (0 against 1) | 2s
+sm-publish-mode	KILLED	test_scenemanager,test_scripts,test_scriptabi	the info says every load was a Replace | test_scenemanager: the load says it was a Switch | 2s
+sm-publish-from	KILLED	test_scenemanager	the info does not say the scene that was left | test_scenemanager: it names the scene that was open: '' | 2s
+sm-publish-new	KILLED	test_scenemanager	a New scene is published as a load of a file | test_scenemanager: it is marked as a New scene, and a Replace | 2s
+ir-version	KILLED	test_replay,test_simdriver	a recording with a load line is written as the version 2 file | test_replay: a recording with a load line is version 3 | 7s
+ir-write-mode	KILLED	test_replay	a Switch is written as a Replace | test_replay: a Switch is `switch`, and the path is the rest of the line (a space is fine) | 7s
+ir-write-path	KILLED	test_replay,test_simdriver	a load line names no scene | test_replay: a Replace is `load <tick> replace <path>` | 7s
+ir-parse-order	KILLED	test_replay	the loads of a file may go backwards in time | test_replay: refused: ticks that go backwards | 7s
+ir-parse-declared	KILLED	test_replay	a load at the last tick (a load applied after the run's last tick) is a run that never was | test_replay: and it parses: crossing:8: a load names tick 5, which the run never reached (nothing was replayed) | 7s
+ir-parse-newpath	KILLED	test_replay	a New scene may name a path | test_replay: refused: a new scene names no path | 7s
+ir-parse-needpath	KILLED	test_replay	a replace or a switch may name no scene | test_replay: refused: a replace needs a path | 7s
+ir-parse-switch	KILLED	test_replay	a Switch is read as a Replace | test_replay: with every load as it was written, in order | 7s
+rs-runtick	KILLED	test_replay,test_simdriver	the session reads the scene's tick and not the run's | test_replay: the last checkpoint is at the run's tick 6, the six ticks recorded and not the scene's 3, and is the world's h | 7s
+rs-record	KILLED	test_replay,test_simdriver	a recording does not write a load down | test_replay: a recording that loaded is version 3 | 5s
+rs-next	KILLED	test_replay,test_simdriver	a second load is compared with the first | test_replay: the replay reproduces: Replay diverged at tick 40: the recording lists a Replace of /tmp/supersonic_replay_tes | 5s
+rs-early	KILLED	test_replay	a load listed at an earlier tick than the run made it is not a divergence | test_replay: the replay diverged where the file lists the load, not where it was made (found 0) | 5s
+rs-late	KILLED	test_replay,test_simdriver	a load listed at a later tick than the run made it is not a divergence | test_replay: a load one tick early diverges at the tick it happened (found 60) | 4s
+rs-mode	KILLED	test_replay	a Switch listed where the run made a Replace is not a divergence | test_replay: a Switch where the file says Replace diverges at the load | 4s
+rs-path	KILLED	test_replay	another path is not said | test_replay: and says once that the path is not the recorded one | 4s
+rs-due-step	KILLED	test_replay	a load that is due at this tick is noticed one tick late | test_replay: and the run that made no load is found AT tick 40, by the step of tick 40 itself and not the next (found 0) | 4s
+rs-due-finish	KILLED	test_replay	a load listed at the last tick that the run never made is not noticed | test_replay: a load listed at tick 100 that a run of 100 ticks never made is a divergence at tick 100 (found 0) | 4s
+rs-why	KILLED	test_replay,test_simdriver	a divergence on a load prints two hashes that were never compared | test_replay: said in words and not as two hashes nobody computed: Replay diverged at tick 40: expected 0, got 0 | 4s
+rs-first	SURVIVED		a second divergence replaces the first |  | 4s
+sd-index	KILLED	test_simdriver	the recording is indexed by the scene's tick | test_simdriver: the checkpoints are at the run's ticks 0, 60 and 100 (the final one used to be at the scene's tick, 60: found) | 5s
+sd-count	KILLED	test_simdriver	the run's tick is not counted | test_simdriver: (over 120 seconds: a hang) | 124s
+sd-note	KILLED	test_simdriver	the driver does not tell the session of a load | test_simdriver: the recording is version 3 and holds the one load, at the run's tick 40, with the scene it opened: | 6s
+sd-stall	KILLED	test_simdriver	the stall guard counts the scene's ticks against the recording's | test_simdriver: the stall guard's 'nobody is watching' is what Run hands in: --frames | 6s
+sx-tick	KILLED	test_simdriver	the headless host reports the scene's tick as the run's | test_simdriver: (over 120 seconds: a hang) | 125s
+cc-write-always	KILLED	test_scenemanager,test_serialize,test_undo,test_determinism	every entity writes the key (every scene on disk changes) | test_scenemanager: the file's entities do not carry the tag | 33s
+cc-read-false	KILLED	test_serialize	a `false` does not take the tag off | test_serialize: false takes it off | 31s
+cc-read-twice	SURVIVED		the tag is emplaced a second time (equivalent in EnTT 3.13.2 for an empty tag: argued) |  | 32s
+se-globals-ctx	KILLED	test_scriptabi,test_scripts	the pass hands a script no globals block | test_scriptabi: a script is handed every block of the context, none of them null | 35s
+gb-has	KILLED	test_scriptabi	hasGlobal says 1 for every name once the store exists | test_scriptabi: a string's name is not a number's, nor the other way round | 13s
+gb-get-fallback	KILLED	test_scriptabi	getGlobal reads 0 and not the caller's fallback for a name that is not there | test_scriptabi: a name the store does not hold reads the fallback the caller gave, whatever else it holds | 3s
+gb-set-answer	KILLED	test_scriptabi	a refused number answers 1 | test_scriptabi: a name the store refuses is refused: 0 | 2s
+gb-setstr-answer	KILLED	test_scriptabi	a refused string answers 1 | test_scriptabi: a string past the bound, a null value and a null name are refused | 2s
+gb-say-once	KILLED	test_scriptabi	a refusal is said every time it happens | test_scriptabi: four reasons, said once each however often the call repeats: 34 | 2s
+gb-say-reason	KILLED	test_scriptabi	a bad name and a number that is not finite share their line | test_scriptabi: four reasons, said once each however often the call repeats: 3 | 2s
+gb-say-full	KILLED	test_scriptabi	a full store and a string that is too long share their line | test_scriptabi: four reasons, said once each however often the call repeats: 3 | 3s
+gb-str-room	KILLED	test_scriptabi	a string is copied one byte too far for its buffer | test_scriptabi: a buffer too small gets the front of it, zero-terminated, and the FULL length comes back | 3s
+gb-str-zero	KILLED	test_scriptabi	the copy is not zero-terminated | test_scriptabi: a buffer that fits it exactly gets it and its zero | 3s
+gb-str-length	KILLED	test_scriptabi	getGlobalString answers the copied length and not the full one | test_scriptabi: a buffer too small gets the front of it, zero-terminated, and the FULL length comes back | 2s
+gb-str-empty	KILLED	test_scriptabi	a name that holds no string leaves the caller's buffer as it was | test_scriptabi: a name that holds no string is -1 and an empty string is written | 3s
+gb-mode-unknown	KILLED	test_scriptabi	a mode that is neither number is a Replace | test_scriptabi: none of them queued a load | 2s
+gb-mode-map	KILLED	test_scriptabi,test_scripts	loadSceneMode(path, 1) is a Replace | test_scriptabi: the load published that it was a Switch | 2s
+gb-mode-say	KILLED	test_scriptabi	an unknown mode is said every time | test_scriptabi: and an unknown mode says so once: 3 | 3s
+gb-path	KILLED	test_scriptabi	an empty path queues a load | test_scriptabi: none of them queued a load | 2s
+gb-failed	KILLED	test_scriptabi,test_scripts	lastLoadFailed answers the opposite | test_scriptabi: and the load did not fail | 2s
+ls-visits	KILLED	test_scripts	a level does not count its visit | test_scripts: the globals are what the first level left them, across the load (46 ticks at half a point) | 2s
+ls-first	KILLED	test_scripts	the visit is counted on every tick | test_scripts: the globals are what the first level left them, across the load (46 ticks at half a point) | 0s
+ls-last	KILLED	test_scripts	the level's name is not written | test_scripts: the globals are what the first level left them, across the load (46 ticks at half a point) | 1s
+ls-score	KILLED	test_scripts	the score goes up by a quarter | test_scripts: the globals are what the first level left them, across the load (46 ticks at half a point) | 1s
+ls-mode	KILLED	test_scripts	the sample always asks for a Replace | test_scripts: mode 1 switched: the player stayed, the first floor went, the second level's came | 0s
+ls-at	KILLED	test_scripts	the sample asks one tick late | test_scripts: the request is made on the script's tick 45 and applied at the end of that frame: 46 | 0s
+ls-guard	KILLED	test_scripts	the sample dereferences a null globals block | test_scripts: exit 139 | 1s

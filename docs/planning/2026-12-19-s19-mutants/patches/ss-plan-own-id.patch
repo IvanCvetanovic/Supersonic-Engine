@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -93,7 +93,7 @@
+     Plan plan;
+     plan.kept = collectKept(registry);
+     for (const entt::entity entity : plan.kept) {
+-        if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) plan.reserved.insert(id);
++        (void)0;
+         ForEachReference(registry, entity, [&plan](EntityRef& reference) {
+             if (reference.id != EntityIds::kNone) plan.reserved.insert(reference.id);
+         });

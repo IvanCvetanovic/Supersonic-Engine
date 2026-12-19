@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -127,7 +127,7 @@
+     auto* slot = registry->ctx().find<SceneManager*>();
+     if (slot == nullptr || *slot == nullptr) return;
+     // Deferred by the manager: the load is applied at the end of the frame, after every tick of it, as loadScene's is.
+-    (*slot)->RequestLoad(scenePath, mode == SUPERSONIC_LOAD_SWITCH ? LoadMode::Switch : LoadMode::Replace);
++    (*slot)->RequestLoad(scenePath, LoadMode::Replace);
+ }
+ 
+ int lastLoadFailed(void* opaque) {

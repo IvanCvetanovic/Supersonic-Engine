@@ -1,0 +1,4 @@
+# componentcodec src/core/ComponentCodec.cpp lines 0-0: 3 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_scripts
+componentcodec:286	KILLED	test_scenemanager,test_serialize,test_undo	out << indent << "\"PersistOnLoad\": true,\n"; | and the tag is in the snapshot like any other authored data | 28s
+componentcodec:1246	KILLED	test_scenemanager,test_serialize,test_undo,test_scripts	if (!registry.all_of<PersistOnLoadComponent>(entity)) registry.emplace<PersistOnLoadComponent>(entit | and the tag is in the snapshot like any other authored data | 25s
+componentcodec:1248	KILLED	test_serialize	registry.remove<PersistOnLoadComponent>(entity); | false takes it off | 24s

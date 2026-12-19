@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -1028,7 +1028,7 @@
+                 load.isNew = true;
+             } else if (modeToken == "replace" || modeToken == "switch") {
+                 // A path of nothing but blanks is no path: `load 5 switch   ` is a mode and some spaces, and a writer never makes one (pathTheFileCanCarry).
+-                if (path.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "a load needs the path of the scene it opened");
++                if (path.find_first_not_of(" ") == std::string::npos) return fail(lineNumber, "a load needs the path of the scene it opened");
+                 if (modeToken == "switch") load.mode = LoadMode::Switch;
+             } else {
+                 return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)");

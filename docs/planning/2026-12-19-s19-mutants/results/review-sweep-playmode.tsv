@@ -1,0 +1,3 @@
+# PlayMode.cpp src/core/PlayMode.cpp lines 0-0: 2 candidate statements; suites test_scenemanager,test_simdriver,test_replay
+PlayMode.cpp:20	NOT-A-MUTANT (does not build)	if (SceneManager** manager = registry.ctx().find<SceneManager*>(); manager != nullptr && *manager !=
+PlayMode.cpp:74	KILLED	test_scenemanager	forgetTheLastLoad(registry); | and a run starts from no failed load, whatever edit mode left | 5s

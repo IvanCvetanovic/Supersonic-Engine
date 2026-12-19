@@ -1,0 +1,11 @@
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -287,7 +287,7 @@
+     if (interp == nullptr || transform == nullptr) return;
+     interp->currentPosition = interp->previousPosition = transform->position;
+     interp->currentRotation = interp->previousRotation = transform->rotation;
+-    interp->currentScale = interp->previousScale = transform->scale;
++    interp->currentScale = transform->scale;
+     interp->drawn = false;
+ }
+ 

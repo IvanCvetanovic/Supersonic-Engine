@@ -1,0 +1,11 @@
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -205,7 +205,7 @@
+         // instead cannot be replayed.
+         ++clock.tick;
+         // The run's own count, which a scene load does not start over (SimulationClock::runTick): what the recording session is indexed by.
+-        ++clock.runTick;
++        (void)clock;
+         // A held tick is counted by the clock, so a replay's tick numbers and a recording's index stay
+         // what they are, and counted again as held: the world's own time, which a script's elapsed is
+         // read from, does not advance for it (SimulationClock::WorldSeconds).

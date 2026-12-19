@@ -1,0 +1,2 @@
+# globalsblock src/core/ScriptGlobalsBlock.cpp lines 0-0: 1 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_replay,test_simdriver,test_scriptabi,test_scripts
+globalsblock:86	KILLED	test_scriptabi	writeEmpty(); | and a string read through it leaves an empty string, not what the buffer held (the statement sweep o | 5s

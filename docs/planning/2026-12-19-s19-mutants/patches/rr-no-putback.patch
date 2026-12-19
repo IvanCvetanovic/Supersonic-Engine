@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -132,7 +132,7 @@
+ 
+         // The placement it keeps is the SIMULATION's, never the picture's (review pass): the frame being loaded in has drawn every interpolated body at its alpha, and a number that
+         // depends on how the frame boundary fell would be a function of the frame rate in the hashed world. What is written is then the pose the simulation continues from.
+-        putTheWorldsPoseBackAlongTheChain(registry, entity);
++        (void)&putTheWorldsPoseBackAlongTheChain;
+         const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+         hierarchy.parent = entt::null;
+         TransformSystem::SetWorldMatrix(registry, entity, world);

@@ -272,6 +272,25 @@ void InterpolationSystem::SnapAll(entt::registry& registry) {
     }
 }
 
+void InterpolationSystem::PutWorldPoseBack(entt::registry& registry, entt::entity entity) {
+    if (entity == entt::null || !registry.valid(entity)) return;
+    auto* interp = registry.try_get<InterpolatedTransformComponent>(entity);
+    auto* transform = registry.try_get<TransformComponent>(entity);
+    if (interp == nullptr || transform == nullptr) return;
+    putTheWorldsPoseBack(registry, entity, *interp, *transform);
+}
+
+void InterpolationSystem::AdoptPose(entt::registry& registry, entt::entity entity) {
+    if (entity == entt::null || !registry.valid(entity)) return;
+    auto* interp = registry.try_get<InterpolatedTransformComponent>(entity);
+    auto* transform = registry.try_get<TransformComponent>(entity);
+    if (interp == nullptr || transform == nullptr) return;
+    interp->currentPosition = interp->previousPosition = transform->position;
+    interp->currentRotation = interp->previousRotation = transform->rotation;
+    interp->currentScale = interp->previousScale = transform->scale;
+    interp->drawn = false;
+}
+
 void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
     const float t = std::clamp(alpha, 0.0f, 1.0f);
 

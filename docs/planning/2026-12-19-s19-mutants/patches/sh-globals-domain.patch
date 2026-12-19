@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -716,7 +716,7 @@
+     // THE GLOBALS (S19): the named numbers and strings a level change keeps (core/GlobalState.hpp), only while there are any, guarded like the terms above and for the same reason: a
+     // registry that never set one hashes exactly as it did before they existed. After the audio ledger and before the game's contributors, which is the fold order every card shares.
+     if (const auto* globals = registry.ctx().find<GlobalState>(); globals != nullptr && !globals->Empty()) {
+-        Mixer folded(mix(kSeed, &kGlobalsDomain, sizeof(kGlobalsDomain)));
++        Mixer folded(kSeed);
+         globals->FoldInto(folded);
+         const uint64_t value = folded.Value();
+         hash = mix(hash, &value, sizeof(value));

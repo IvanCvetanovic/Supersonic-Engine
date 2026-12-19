@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -306,7 +306,7 @@
+ // only to warn (the checkpoint is the proof), so the sentence for a path that cannot be said is a warning and not a file nobody can read. Every other path is written as it is.
+ std::string pathTheFileCanCarry(std::string path) {
+     for (char& c : path) {
+-        if (c == '\r' || c == '\n') c = '?';
++        if (c == '\r') c = '?';
+     }
+     if (path.find_first_not_of(" \t") == std::string::npos) return "?";
+     return path;

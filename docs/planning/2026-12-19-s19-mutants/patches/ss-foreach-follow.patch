@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -80,7 +80,7 @@
+ } // namespace
+ 
+ void ForEachReference(entt::registry& registry, entt::entity entity, const std::function<void(EntityRef&)>& visit) {
+-    if (auto* follow = registry.try_get<CameraFollowComponent>(entity)) visit(follow->target);
++    (void)0;
+     if (auto* attach = registry.try_get<BoneAttachComponent>(entity)) visit(attach->skinned);
+ 
+     ReferenceVisitor visitor(visit);

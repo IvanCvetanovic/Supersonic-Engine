@@ -83,6 +83,7 @@
 #include "core/InputRecording.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/LayerStack.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/MovingPlatformSystem.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -3450,6 +3451,105 @@ void testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRe
     restInput();
 }
 
+// S19 (review pass, finding 1): a layer that moves an interpolated platform every tick, hashes the world after every tick and asks for a SWITCH on one of them. The platform is the
+// parent of a kept entity, so the Switch re-roots that entity at its world placement; the frame the load is applied in has drawn the platform at ITS alpha, and the placement
+// must not depend on it.
+struct PlatformMover final : EngineLayer {
+    entt::entity platform{entt::null};
+    uint64_t at{0};
+    std::string scene;
+    std::vector<uint64_t> hashes;
+    float platformXWhenAsked{0.0f};   // where the simulation had the platform on the tick that asked
+    const char* Name() const override { return "PlatformMover"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (registry.valid(platform)) registry.get<TransformComponent>(platform).position.x += 0.1f;
+        hashes.push_back(StateHash::Compute(registry));
+        if (hashes.size() == at) {
+            platformXWhenAsked = registry.get<TransformComponent>(platform).position.x;
+            registry.ctx().get<SceneManager*>()->RequestLoad(scene, LoadMode::Switch);
+        }
+    }
+};
+
+void testASwitchThatReRootsAKeptEntityLeavesTheSameWorldAtAnyFrameStep() {
+    // A recording is a list of ticks and a replay may be run at any frame step, so what a load writes into the world must be a function of the ticks and never of the frame it was applied in.
+    // The same world is run at six frame steps through the driver's frame (the app's own order: the frame's interpolation is drawn BEFORE the load is applied); the state hash of
+    // every tick, across the load, must be the same at every step. One step is exactly one tick a frame (the draw is at alpha 0), the others fall at an alpha of their own.
+    const fs::path level = scratchDirectory() / "s19_reroot_level.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        const entt::entity entity = source.create();
+        source.emplace<TagComponent>(entity, "NextLevel");
+        source.emplace<TransformComponent>(entity);
+        EntityIds::Assign(source, entity);
+        CHECK_MSG(SceneSerializer::Serialize(source, level.string()).ok, "the next level is written");
+    }
+    struct Result {
+        std::vector<uint64_t> hashes;
+        bool switched{false};
+        float keptX{0.0f};           // where the kept entity stands when the run ends
+        float expectedKeptX{0.0f};   // the platform's x on the tick that asked, plus the kept entity's local 1: its world placement then, which a root keeps
+    };
+    const auto run = [&level](float frameStep, bool keptInterpolated) {
+        restInput();
+        DriverWorld w;
+        w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+        w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+        EntityIds::Attach(w.registry);
+        const entt::entity platform = w.registry.create();
+        w.registry.emplace<TagComponent>(platform, "Platform");
+        w.registry.emplace<TransformComponent>(platform).position = glm::vec3(10.0f, 0.0f, 0.0f);
+        w.registry.emplace<InterpolatedTransformComponent>(platform);
+        const entt::entity kept = w.registry.create();
+        w.registry.emplace<TagComponent>(kept, "Player");
+        w.registry.emplace<TransformComponent>(kept).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        w.registry.emplace<HierarchyComponent>(kept, platform);
+        w.registry.emplace<PersistOnLoadComponent>(kept);
+        if (keptInterpolated) w.registry.emplace<InterpolatedTransformComponent>(kept);
+        EntityIds::Assign(w.registry, platform);
+        EntityIds::Assign(w.registry, kept);
+        auto moverOwner = std::make_unique<PlatformMover>();
+        PlatformMover* mover = moverOwner.get();
+        mover->platform = platform;
+        mover->at = 46;
+        mover->scene = level.string();
+        w.layers.Push(std::move(moverOwner), w.registry);
+
+        legacy::FrameIn in;
+        in.deltaTime = frameStep;
+        for (int frame = 0; frame < 400 && mover->hashes.size() < 140; ++frame) appFrame(w, in);
+        Result result;
+        result.hashes = mover->hashes;
+        result.switched = findByTag(w.registry, "NextLevel") != entt::null && w.registry.valid(kept) && !w.registry.valid(platform) &&
+                          w.registry.get<HierarchyComponent>(kept).parent == entt::null;
+        result.keptX = w.registry.valid(kept) ? w.registry.get<TransformComponent>(kept).position.x : 0.0f;
+        result.expectedKeptX = mover->platformXWhenAsked + 1.0f;
+        restInput();
+        return result;
+    };
+    for (const bool keptInterpolated : {false, true}) {
+        const std::string which = keptInterpolated ? "an interpolated platform under an interpolated kept entity" : "an interpolated platform under a plain kept entity";
+        const Result reference = run(1.0f / 60.0f, keptInterpolated);
+        CHECK_MSG(reference.switched && reference.hashes.size() >= 140, which + ": the reference run switched levels and ran its ticks (" + std::to_string(reference.hashes.size()) + ")");
+        CHECK_MSG(reference.keptX == reference.expectedKeptX,
+                  which + ": the kept entity stands where it stood in the world on the tick that asked, " + std::to_string(reference.expectedKeptX) + " (found " + std::to_string(reference.keptX) + ")");
+        for (const float step : {0.0249f, 0.05f, 0.0123f, 0.0151f, 0.0199f, 0.0333f}) {
+            const Result other = run(step, keptInterpolated);
+            CHECK_MSG(other.switched && other.hashes.size() >= 140, which + ": the run at a frame step of " + std::to_string(step) + " switched levels too");
+            CHECK_MSG(other.keptX == other.expectedKeptX, which + ": and at a frame step of " + std::to_string(step) + " the kept entity stands where it stood (found " + std::to_string(other.keptX) + ", wanted " + std::to_string(other.expectedKeptX) + ")");
+            size_t firstDifference = 0;
+            const size_t common = std::min(reference.hashes.size(), other.hashes.size());
+            while (firstDifference < common && reference.hashes[firstDifference] == other.hashes[firstDifference]) ++firstDifference;
+            CHECK_MSG(firstDifference == common,
+                      which + ": the world after every tick is the same at a frame step of " + std::to_string(step) + " as at 1/60 (the first difference is at tick " +
+                          std::to_string(firstDifference + 1) + " of " + std::to_string(common) + "; the load was asked for on tick 46)");
+        }
+    }
+    std::error_code ec;
+    fs::remove(level, ec);
+}
+
 // A layer whose state is a function of EVERY field of EVERY event the tracker holds: it folds the phase, the partner, the normal, the trigger flag, the point, the impulse and
 // the approach speed of each into a running digest, and writes the digest into a marker entity's position (so the state hash reads it), and it moves a kinematic body across a
 // trigger by position and velocity, as a game that owns a mover does. The point of it is a recording that depends on what S1 put in the events.
@@ -4650,6 +4750,71 @@ void testApplyPendingSceneLoadClearsAndResetsInOrder() {
         CHECK_MSG(countTransforms(w.registry) == entities && entities > 0, "and the registry is the old scene's, untouched");
         CHECK_MSG(!w.sceneManager.HasPending(), "the failed request is spent: nothing is pending");
     }
+    restInput();
+}
+
+void testTheLoadInfoIsPublishedBeforeTheHookAndTheNextFramesLayerReadsIt() {
+    // S19, step 1. SceneManager::ApplyPending publishes a SceneLoadInfo for a load that worked; the driver's statements after it are
+    // the ones above, so by the time the host's hook runs the info is there (the editor reads it as it reads the result) and the
+    // tracker is already cleared; a layer is told by the NEXT frame's PreSimulate (the only caller of SyncScene) and finds the info of
+    // that very load; a load that fails publishes nothing and tells nobody.
+    restInput();
+    LoadWorld world;
+    if (!world.started) {
+        CHECK_MSG(false, "the load world starts: " + world.w.error);
+        return;
+    }
+    DriverWorld& w = world.w;
+    struct Reader : EngineLayer {
+        const char* Name() const override { return "load-info-reader"; }
+        void OnSceneChanged(entt::registry& registry) override {
+            ++told;
+            const auto* info = registry.ctx().find<const SceneLoadInfo>();
+            const auto* generation = registry.ctx().find<const SceneGeneration>();
+            matched = info != nullptr && generation != nullptr && info->generation == generation->value;
+            to = matched ? info->to : std::string();
+        }
+        int told{0};
+        bool matched{false};
+        std::string to;
+    };
+    auto owned = std::make_unique<Reader>();
+    Reader* reader = owned.get();
+    w.layers.Push(std::move(owned), w.registry);
+
+    struct Seen { bool hasInfo{false}; std::string to; std::string message; size_t tracked{99}; uint64_t generation{0}; uint64_t infoGeneration{1}; };
+    Seen seen;
+    w.atTheHook = [&](const SerializationResult&) {
+        const auto* info = w.registry.ctx().find<const SceneLoadInfo>();
+        seen.hasInfo = info != nullptr;
+        if (info != nullptr) {
+            seen.to = info->to;
+            seen.message = info->message;
+            seen.infoGeneration = info->generation;
+        }
+        seen.tracked = w.contactTracker.TrackedEntityCount();
+        seen.generation = w.registry.ctx().get<SceneGeneration>().value;
+    };
+    w.sceneManager.RequestLoad(kParented);
+    w.driver->ApplyPendingSceneLoad();
+    CHECK_MSG(seen.hasInfo && seen.to == kParented, "the hook runs with the info already published, and it names the scene that is open ('" + seen.to + "')");
+    CHECK_MSG(seen.message == w.lastHookResult.message && !seen.message.empty() && seen.infoGeneration == seen.generation,
+              "the info is the load's own: the message the hook is handed, and the generation the load produced");
+    CHECK_MSG(seen.tracked == 0, "and the tracker was cleared before the hook as well (" + std::to_string(seen.tracked) + " tracked)");
+    CHECK_MSG(reader->told == 0, "a layer is not told inside the load: the frame's PreSimulate does that");
+
+    legacy::FrameIn in;
+    in.deltaTime = 0.025f;
+    appFrame(w, in);
+    CHECK_MSG(reader->told == 1 && reader->matched && reader->to == kParented,
+              "the next frame tells the layer once, and the info it finds is the load's (told " + std::to_string(reader->told) + ", to '" + reader->to + "')");
+
+    // A load that fails: nothing published, nobody told, and the manager says so.
+    w.sceneManager.RequestLoad("tests/smoke/there_is_no_such_scene.scene");
+    w.driver->ApplyPendingSceneLoad();
+    CHECK_MSG(seen.to == kParented && w.sceneManager.LastLoadFailed(), "a failed load leaves the info of the one that worked and is the manager's to report");
+    appFrame(w, in);
+    CHECK_MSG(reader->told == 1, "and tells no layer");
     restInput();
 }
 
@@ -6087,11 +6252,14 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(simulate, "m_p.pacer.BeginFrame(timeControl, in.deltaTime, gameTick, in.clampedAway, in.stepping);",
         "the pacer is handed the frame's delta, the tick, what the clamp threw away and whether the editor stepped (M23, M24)");
     has(simulate, "m_framePaused = m_p.pacer.FramePaused();", "the dial's pause as the frame's pacing saw it");
-    has(simulate, "if (!m_p.recording.Step(m_p.registry, clock.tick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick");
+    has(simulate, "if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick, "
+        "and the tick it is indexed by is the RUN's (S19: a scene load starts the scene's tick over, and a recording that crossed one was indexed by a number that had restarted)");
     has(simulate, "if (m_p.sceneManager.HasPending()) break;", "a load asked for by a tick ends the frame's ticks");
-    has(simulate, "TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.tick, m_p.recording.ReplayTickCount())",
+    has(simulate, "TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.runTick, m_p.recording.ReplayTickCount())",
         "the stall guard's 'nobody is watching' is what Run hands in: --frames");
-    has(simulate, "m_p.recording.NoteStalled(clock.tick);", "and the stall is noted on the session");
+    has(simulate, "m_p.recording.NoteStalled(clock.runTick);", "and the stall is noted on the session, at the run's tick like the recorded ticks it is compared with");
+    has(simulate, "++clock.tick; ++clock.runTick; if (tickPlan.held) ++clock.heldTicks;",
+        "the clock step counts the scene's tick, then the run's (S19), then the held one: a held tick is counted by both, and nothing else counts the run");
     // The statements the tick is built from that no comparison world can vary (the tick length's fallback and the solver's substeps are
     // held by testTheTickLengthDecidesTheSolversSteps and its worlds; these are the spelling of the same statements, so that an edit shows
     // here first and a reader finds the reason): the default is used for a step that is not above zero, the substep count has a floor of one
@@ -6160,10 +6328,10 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(!load.empty(), "SimulationDriver::ApplyPendingSceneLoad is found");
     has(load,
         "if (!m_p.sceneManager.HasPending()) return; SerializationResult result{}; if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return; "
-        "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); UIInput::ResetNavigation(m_p.registry); } else { "
+        "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); UIInput::ResetNavigation(m_p.registry); m_p.recording.NoteSceneLoaded(m_p.registry); } else { "
         "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); }",
         "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list and forgets the navigation focus "
-        "(S14, stage 4: a deliberate edit of this marker), a failure only logs, the hook is called once with the result either way, and the pacer is reset last (X46, M19)");
+        "(S14, stage 4: a deliberate edit of this marker) and tells the recording session of the load, last of the success branch (S19, step 2: the same), a failure only logs, the hook is called once with the result either way, and the pacer is reset last (X46, M19)");
     const std::string close = functionText("void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {");
     has(close,
         "if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_p.registry); } "
@@ -6227,7 +6395,7 @@ const std::vector<Phase>& driverPhases() {
         {"InterpolationSystem::BeginTick(m_p.registry);", "tick: interp-begin"},
         {"Input::BeginTickInput();", "tick: input latch"},
         {"UIInput::BeginTickClicks(m_p.registry);", "tick: click latch"},
-        {"if (!m_p.recording.Step(m_p.registry, clock.tick)) break;", "tick: input-phase (RecordingSession::Step)"},
+        {"if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;", "tick: input-phase (RecordingSession::Step)"},
         {"m_p.pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
         {"EventQueue::BeginTick(m_p.registry, tickPlan.held);", "tick: events-begin"},
         {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "tick: physics"},
@@ -7165,6 +7333,81 @@ void testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun() {
     // The whole replay says nothing of the kind.
     const HeadlessOutcome whole = replayHeadless(kMainScene, file, 180);
     CHECK_MSG(whole.err.empty(), "a replay that ran all its ticks has no note: " + whole.err);
+    restHeadlessProcess();
+}
+
+// =============================================================================================================================
+// S19, STEP 2: A RUN THAT LOADS A SCENE, recorded and replayed through the real driver, with no window
+// =============================================================================================================================
+//
+// The two-scene run: MainScene for the first 40 ticks, then a layer's request (Trace::LoadExtra, the frozen layer the corpus uses, which asks when the clock reads
+// its tick) opens tests/smoke/driver_parented.scene at the end of that frame, so the load is applied at RUN tick 40 and the scene's own clock starts again at 0. The
+// recording is indexed, checkpointed and ended by the run's tick (SimulationClock::runTick), and carries one `load` line.
+const HeadlessAttach crossingLoader(uint64_t atSceneTick) {
+    return [atSceneTick](SimulationHost& host) { host.PushLayer(std::make_unique<Trace::LoadExtra>(atSceneTick, kParented)); };
+}
+
+// The checkpoints this run records, RECORDED by this item (S19 step 2) and not predicted: no value of an earlier build, since no earlier build wrote a recording that crossed a
+// load that a later one reads. Tick 0 is MainScene's own pin; 60 and 100 are the new scene's, at the RUN's ticks. The value at 100 is the run's final hash.
+constexpr const char* kCrossingPin = "0:4b4f6070b2b09b25,60:94568de850e94d2c,100:f2badbc0f2afe701";
+
+void testARunThatLoadsASceneIsRecordedAndReplayedByTheRunsTick() {
+    restHeadlessProcess();
+    HeadlessOutcome run;
+    const fs::path file = recordHeadless(kMainScene, 100, "headless_crossing", 1.0f / 60.0f, crossingLoader(40), &run);
+    if (file.empty()) return;
+    const std::string text = readTextFile(file);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0 && text.find(std::string("\nload 40 replace ") + kParented + "\n") != std::string::npos,
+              "the recording is version 3 and holds the one load, at the run's tick 40, with the scene it opened:\n" + text.substr(0, 400));
+    CHECK_MSG(headlessField(run.out, "frames") == "100" && headlessField(run.out, "ticks") == "100" && headlessField(run.out, "recorded") == "100" &&
+                  headlessField(run.out, "result") == "ok",
+              "the result line counts the RUN's ticks (100), not the new scene's (60): " + run.out);
+    CHECK_MSG(checkpointsOfFile(file) == kCrossingPin, "the checkpoints are at the run's ticks 0, 60 and 100 (the final one used to be at the scene's tick, 60: found)\n    got: " + checkpointsOfFile(file));
+    const std::string finalHash = headlessField(run.out, "hash");
+    CHECK_MSG(!finalHash.empty() && checkpointsOfFile(file).size() >= finalHash.size() &&
+                  checkpointsOfFile(file).compare(checkpointsOfFile(file).size() - finalHash.size(), finalHash.size(), finalHash) == 0,
+              "and the last of them is the hash the run ended on: " + finalHash);
+
+    // THE REPLAY reproduces it, through the same layer, and says it reached the run's tick 100.
+    const HeadlessOutcome replay = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, crossingLoader(40));
+    CHECK_MSG(replay.code == 0 && headlessField(replay.out, "result") == "ok" && headlessField(replay.out, "ticks") == "100" && headlessField(replay.out, "frames") == "100" &&
+                  headlessField(replay.out, "hash") == finalHash,
+              "a replay with no --frames ends where the recording does, at run tick 100, on the same hash: " + replay.out + replay.err);
+    CHECK_MSG(replay.out.find("Replay reproduced 100 of 100 recorded tick(s) across 3 checkpoint(s)") != std::string::npos, "in the windowed app's words: " + replay.out);
+
+    // THE CONTROLS THAT MATTER: a checkpoint after the load, corrupted, is caught at its tick, and so are the final one and the first.
+    const HeadlessOutcome mid = replayHeadless(kMainScene, corruptedCopy(file, {"60"}, "headless_crossing_mid.replay"), 100, 1.0f / 60.0f, crossingLoader(40));
+    CHECK_MSG(mid.code == 1 && mid.out.find("Replay diverged at tick 60: expected ") != std::string::npos && headlessField(mid.out, "result") == "diverged",
+              "a corrupted checkpoint after the load fails at tick 60 (the first tick of the interval that is the run's, not the scene's): " + mid.out);
+    const HeadlessOutcome last = replayHeadless(kMainScene, corruptedCopy(file, {"100"}, "headless_crossing_last.replay"), 100, 1.0f / 60.0f, crossingLoader(40));
+    CHECK_MSG(last.code == 1 && last.out.find("Replay diverged at tick 100: expected ") != std::string::npos, "the final checkpoint's, at 100: " + last.out);
+    const HeadlessOutcome first = replayHeadless(kMainScene, corruptedCopy(file, {"0"}, "headless_crossing_first.replay"), 100, 1.0f / 60.0f, crossingLoader(40));
+    CHECK_MSG(first.code == 1 && first.out.find("Replay diverged at tick 0: expected ") != std::string::npos, "and the first's, before the load: " + first.out);
+
+    // A PREFIX that ends before the load reproduces (the run did not get there), and one that ends after it does too.
+    const HeadlessOutcome before = replayHeadless(kMainScene, file, 30, 1.0f / 60.0f, crossingLoader(40));
+    CHECK_MSG(before.code == 0 && headlessField(before.out, "result") == "ok" && headlessField(before.out, "ticks") == "30",
+              "a --frames prefix that ends before the load is a prefix, not a missed load: " + before.out + before.err);
+    const HeadlessOutcome after = replayHeadless(kMainScene, file, 70, 1.0f / 60.0f, crossingLoader(40));
+    CHECK_MSG(after.code == 0 && headlessField(after.out, "result") == "ok" && headlessField(after.out, "ticks") == "70", "and one that ends after it: " + after.out + after.err);
+
+    // THE LOAD IS PART OF WHAT IS REPLAYED. A world that never makes it diverges at the tick it was due (40), in words and with no pair of hashes, and the exit status is 1; one that makes it
+    // on another tick diverges at the tick it happened; and a recording that never loaded replayed by a world that does diverges at the load too.
+    const HeadlessOutcome never = replayHeadless(kMainScene, file, 100);
+    CHECK_MSG(never.code == 1 && never.out.find(std::string("Replay diverged at tick 40: the recording lists a Replace of ") + kParented + " at tick 40 and the run made none by then") != std::string::npos &&
+                  never.out.find("expected") == std::string::npos && headlessField(never.out, "result") == "diverged",
+              "a replay in a world that never loads: " + never.out + never.err);
+    const HeadlessOutcome early = replayHeadless(kMainScene, file, 100, 1.0f / 60.0f, crossingLoader(30));
+    CHECK_MSG(early.code == 1 && early.out.find("Replay diverged at tick 30: the run loaded a Replace of ") != std::string::npos, "a load ten ticks early is a divergence at tick 30: " + early.out + early.err);
+    const fs::path flat = recordHeadless(kMainScene, 100, "headless_crossing_flat");
+    if (!flat.empty()) {
+        CHECK_MSG(readTextFile(flat).rfind("SUPERSONICREPLAY 2\n", 0) == 0 && checkpointsOfFile(flat).rfind("0:4b4f6070b2b09b25,60:d6a63d7ced40b341,100:", 0) == 0,
+                  "the same run that loads nothing is the version 2 file it always was, with MainScene's own checkpoints: " + checkpointsOfFile(flat));
+        const HeadlessOutcome unlisted = replayHeadless(kMainScene, flat, 100, 1.0f / 60.0f, crossingLoader(40));
+        CHECK_MSG(unlisted.code == 1 && unlisted.out.find("Replay diverged at tick 40: the run loaded a Replace of ") != std::string::npos &&
+                      unlisted.out.find("the recording lists no more loads") != std::string::npos,
+                  "and a recording that lists no load, replayed by a world that makes one, diverges at the load: " + unlisted.out + unlisted.err);
+    }
     restHeadlessProcess();
 }
 
@@ -8243,7 +8486,7 @@ namespace {
 // (1884 where there is one): both floors are that. (The first version of S35 wrote 1884 as the floor and called it the no-plugin count; a tests-on tree built with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF makes 1870 and
 // failed where it used to end Skipped. The review pass measured it, copying the binary to a folder of its own.)
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 922;
+    constexpr int kDriverOnlyChecks = 939;   // 922 + the seventeen checks of the S19 two-scene case (none of them needs the plugin)
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -8369,7 +8612,7 @@ void testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk() {
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 277;
+    constexpr int kSourceTextChecks = 278;   // 277 + the clock step's statement order (S19, step 2)
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -8416,6 +8659,7 @@ static void runTests() {
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
     testApplyPendingSceneLoadClearsAndResetsInOrder();
+    testTheLoadInfoIsPublishedBeforeTheHookAndTheNextFramesLayerReadsIt();
     testASceneLoadForgetsTheNavigationFocus();
     testTheSceneLoadedHookIsReadWhenItIsCalled();
     testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker();
@@ -8434,6 +8678,7 @@ static void runTests() {
     testTheTickHandsTheTrackerThePairsTheSolverSawComing();
     testTheApproachingListBelongsToTheTickThatMadeIt();
     testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter();
+    testASwitchThatReRootsAKeptEntityLeavesTheSameWorldAtAnyFrameStep();
     testAWorldWhoseHashDependsOnEveryFieldOfTheEventsIsTheSameAtAnyCadenceInBothWirings();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
@@ -8453,6 +8698,7 @@ static void runTests() {
     testHeadlessCatchesACorruptedCheckpoint();
     testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds();
     testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun();
+    testARunThatLoadsASceneIsRecordedAndReplayedByTheRunsTick();
     testHeadlessRefusesWhatItCannotRun();
     testHeadlessInputIsAwayAndTheWindowIsUnfocused();
     testTheCtxContractOfAHeadlessHost();
@@ -8511,4 +8757,10 @@ static void runTests() {
 // And the Wave 3 merge (S15, S16, S17 and X6 on top of S18): 1966 with no plugin beside the binary and 1980 where there is one (measured both ways at the merge, by copying the binary to a folder of its own), and the floor was the first.
 // And S27's step 4 (a sprite event named `fx:` makes its effect in the tick's `commands` step and a held tick makes none; the glue statement's place in the sprites block): fourteen checks, so 1980 with no plugin beside the binary
 // and 1994 where there is one (measured both ways at the review pass of S27, by copying the binary to a folder of its own), and the floor is the first, as it was before: 1980, which is the count with no plugin.
-TEST_MAIN("test_simdriver", 1980)
+// And S19's step 1 (the load info is published before the hook runs and the next frame's layer reads it; a failed load leaves it and sets the failure flag): seven checks, so 1987 with no plugin beside the binary
+// and 2001 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+// And S19's step 2 (a run that crosses a load is recorded and replayed by the run's tick, through the real driver: seventeen checks, none of them needing the plugin, and the clock step's statement order in the
+// source-text window): eighteen more, so 2005 with no plugin beside the binary and 2019 where there is one, and the floor is the first.
+// And the S19 review pass's one case (a Switch that re-roots a kept entity under an interpolated platform leaves the same world at any frame step: seven frame steps, two kinds of kept entity, the hash of every
+// tick compared, 41 checks and none of them needing the plugin): 2046 with no plugin beside the binary and 2060 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 2046)

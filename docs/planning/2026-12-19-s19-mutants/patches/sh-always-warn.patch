@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -153,7 +153,7 @@
+                     magnitude = std::max(magnitude, std::fabs(world[column][row]));
+                 }
+             }
+-            if (!(difference <= kShearTolerance * magnitude)) {
++            if (true) {
+                 SUPERSONIC_LOG_WARN("SceneSwitch") << nameOf(registry, entity) << " was sheared (a rotated child of a parent that is scaled unevenly) and a transform holds no shear: it keeps the nearest position, rotation and scale,"
+                                                    << " which differs from the placement it had by " << difference << " in a rotation or scale term." << std::endl;
+             }

@@ -1,0 +1,4 @@
+# InterpolationSystem.cpp src/core/InterpolationSystem.cpp lines 0-0: 3 candidate statements; suites test_scenemanager,test_simdriver,test_replay
+InterpolationSystem.cpp:276	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return; |  | 7s
+InterpolationSystem.cpp:284	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return; |  | 6s
+InterpolationSystem.cpp:291	KILLED	test_scenemanager	interp->drawn = false; | the adopted pose is the simulation's and not a picture of it | 5s

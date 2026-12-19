@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -701,7 +701,7 @@
+     const bool present = root.Has("Globals");
+     GlobalState* store = GlobalState::Find(registry);
+     if (!present) {
+-        if (store != nullptr) store->Clear();
++        (void)store;
+         return;
+     }
+     if (store == nullptr) {

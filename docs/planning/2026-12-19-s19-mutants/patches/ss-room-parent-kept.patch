@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -108,7 +108,7 @@
+         HierarchyComponent& hierarchy = registry.get<HierarchyComponent>(entity);
+         const entt::entity parent = hierarchy.parent;
+         if (parent == entt::null) continue;
+-        if (registry.valid(parent) && plan.kept.count(parent) != 0) continue;
++        if (registry.valid(parent)) continue;
+ 
+         const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+         hierarchy.parent = entt::null;

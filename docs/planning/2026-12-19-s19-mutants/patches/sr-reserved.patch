@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -645,7 +645,7 @@
+         registry, entities, [&](entt::entity entity, const Json::Value& node) {
+             if (mint && node.Has("Id")) {
+                 const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+-                if (switching && plan.reserved.count(fileId) != 0) {
++                if (false) {
+                     renumbering.emplace_back(entity, fileId);
+                 } else {
+                     EntityIds::AssignExact(registry, entity, fileId);

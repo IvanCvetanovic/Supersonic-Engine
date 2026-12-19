@@ -138,7 +138,10 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // here rather than carrying on: a run fed nothing would keep
         // simulating, keep hashing, and eventually be described as a
         // reproduction of something it stopped following.
-        if (!m_p.recording.Step(m_p.registry, clock.tick)) break;
+        //
+        // The index is the RUN's tick (S19): a scene load starts `clock.tick` over, and a recording that crossed one indexed its input, took its
+        // checkpoints and ended its replay by a number that had started again.
+        if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;
 
         // THE DIAL'S TICK BEGINS here, and not earlier: after RecordingSession::Step has accepted the tick, so a
         // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
@@ -201,6 +204,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // it is in the world reads this; anything reading a wall clock
         // instead cannot be replayed.
         ++clock.tick;
+        // The run's own count, which a scene load does not start over (SimulationClock::runTick): what the recording session is indexed by.
+        ++clock.runTick;
         // A held tick is counted by the clock, so a replay's tick numbers and a recording's index stay
         // what they are, and counted again as held: the world's own time, which a script's elapsed is
         // read from, does not advance for it (SimulationClock::WorldSeconds).
@@ -386,11 +391,11 @@ void SimulationDriver::Simulate(const FrameInput& in) {
     // nobody watching (--frames), is reported, ended and failed. A hit-stop and a counted hold expire
     // by themselves and never count; a replay without --frames is a person's to resume.
     if (m_p.recording.Replaying() && !m_p.recording.Stalled() &&
-        TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.tick,
+        TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.runTick,
                                    m_p.recording.ReplayTickCount())) {
-        m_p.recording.NoteStalled(clock.tick);
+        m_p.recording.NoteStalled(clock.runTick);
         SUPERSONIC_LOG_ERROR("Replay")
-            << "stalled at tick " << clock.tick << " of " << m_p.recording.ReplayTickCount()
+            << "stalled at tick " << clock.runTick << " of " << m_p.recording.ReplayTickCount()
             << ": the game has been paused (or its time scale is 0) for " << m_p.pacer.StalledFrames()
             << " frames by code that runs per frame, and nothing resumed it, so the rest of the recording "
                "was never run. Ending the run." << std::endl;
@@ -481,6 +486,8 @@ void SimulationDriver::ApplyPendingSceneLoad() {
         ClearDebugContacts();
         // And the focus navigation holds: a handle in the registry's context survives the clear, and may now name another element (S14, stage 4).
         UIInput::ResetNavigation(m_p.registry);
+        // A recording writes the load down at the run tick it was applied at, and a replay checks that it is the load the file lists (S19).
+        m_p.recording.NoteSceneLoaded(m_p.registry);
     } else {
         // A failed load leaves the previous scene open - Deserialize parses
         // before it touches the registry - so this is a report, not a crash.

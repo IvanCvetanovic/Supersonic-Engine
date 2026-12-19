@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -24,7 +24,7 @@
+ GlobalState* GlobalState::Find(entt::registry& registry) { return registry.ctx().find<GlobalState>(); }
+ 
+ bool GlobalState::ValidName(std::string_view name) {
+-    if (name.empty() || name.size() > kMaxNameBytes) return false;
++    if (name.empty() || name.size() >= kMaxNameBytes) return false;
+     for (const char c : name) {
+         const unsigned char byte = static_cast<unsigned char>(c);
+         if (byte < 0x20 || byte == 0x7f) return false;

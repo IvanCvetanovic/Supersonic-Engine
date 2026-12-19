@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -121,7 +121,7 @@
+         if (plan.kept.count(entity) == 0) continue;
+         JointComponent& joint = registry.get<JointComponent>(entity);
+         if (joint.connectedBody == entt::null) continue;
+-        if (registry.valid(joint.connectedBody) && plan.kept.count(joint.connectedBody) != 0) continue;
++        if (registry.valid(joint.connectedBody)) continue;
+         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and the body its joint was connected to is not: the joint hangs from the world anchor now."
+                                            << std::endl;
+         joint.connectedBody = entt::null;

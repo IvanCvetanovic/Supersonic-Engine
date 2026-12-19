@@ -15,12 +15,15 @@
 #include "core/AtomicFile.hpp"
 #include "platform/UserFile.hpp"
 #include "core/FiniteNumbers.hpp"
+#include "core/GlobalState.hpp"
 #include "core/Log.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityListCodec.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
 
@@ -565,6 +568,9 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
 
+    // Kept when the game switches scene (card S19, step 3): the same kind of authored tag, written as "PersistOnLoad": true and only when set.
+    registry.emplace<PersistOnLoadComponent>(entity);
+
     // Interpolated (card S17, step 4): the opt-in and its one authored number. The runtime fields are set too, to show they are not carried.
     auto& interpolated = registry.emplace<InterpolatedTransformComponent>(entity);
     interpolated.teleportDistance = 7.5f;
@@ -878,6 +884,7 @@ static void testPrefabRoundTripsEveryField() {
         if (transform) CHECK_NEAR(transform->scale.x, 2.0f);
 
         CHECK_MSG(registry.all_of<InactiveComponent>(clone), "an instance of a prefab saved from a switched-off entity starts switched off");
+        CHECK_MSG(registry.all_of<PersistOnLoadComponent>(clone), "an instance of a prefab saved from a kept entity is kept (S19)");
 
         const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(clone);
         CHECK_MSG(interpolated != nullptr, "an interpolated entity's prefab instance is interpolated");
@@ -5186,6 +5193,231 @@ static void testTheFieldsAnEmitterHadBeforeX6RoundTripToo() {
     CHECK_EQ(seen, 1);
 }
 
+// S19, step 3: the tag that says "this entity stays when the game switches scene".
+static void testThePersistOnLoadTagIsWrittenOnlyWhenSetAndReadBackByEverythingThatCopiesAnEntity() {
+    const auto parse = [](const std::string& text) {
+        Json::Value node;
+        std::string error;
+        CHECK_MSG(Json::Parse(text, node, error), error);
+        return node;
+    };
+    const auto occurrences = [](const std::string& text, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) ++count;
+        return count;
+    };
+
+    entt::registry registry;
+    const entt::entity keeper = addNamed(registry, "Keeper");
+    const entt::entity plain = addNamed(registry, "Plain");
+    const std::string untagged = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(untagged.find("PersistOnLoad") == std::string::npos, "a scene whose entities are all kept by nothing writes no key: every scene written before the tag is the bytes it was");
+
+    registry.emplace<PersistOnLoadComponent>(keeper);
+    const std::string tagged = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(occurrences(tagged, "\"PersistOnLoad\": true") == 1 && occurrences(tagged, "PersistOnLoad") == 1, "the key is written once, for the one entity that carries the tag:\n" + tagged);
+    registry.remove<PersistOnLoadComponent>(keeper);
+    CHECK_MSG(SceneSerializer::SerializeToString(registry) == untagged, "and taking the tag off gives the old bytes back, exactly");
+
+    // A scene, a snapshot, a prefab and a duplicate all carry it.
+    registry.emplace<PersistOnLoadComponent>(keeper);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, tagged).ok);
+    CHECK_MSG(findNamed(loaded, "Keeper") != entt::null && loaded.all_of<PersistOnLoadComponent>(findNamed(loaded, "Keeper")), "a load gives the tag back");
+    CHECK_MSG(findNamed(loaded, "Plain") != entt::null && !loaded.all_of<PersistOnLoadComponent>(findNamed(loaded, "Plain")), "and only to the entity that had it");
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry).find("\"PersistOnLoad\": true") != std::string::npos, "an undo step and a Play snapshot carry it (the snapshot writer is the scene's)");
+
+    const std::string path = "test_persist_on_load_tmp.prefab";
+    CHECK(PrefabSerializer::SavePrefab(registry, keeper, path).ok);
+    CHECK(PrefabSerializer::SavePrefab(registry, plain, path + ".plain").ok);
+    std::ifstream plainFile(path + ".plain");
+    std::stringstream plainText;
+    plainText << plainFile.rdbuf();
+    CHECK_MSG(plainText.str().find("PersistOnLoad") == std::string::npos, "a prefab saved from an entity without the tag has no key: every prefab on disk is the bytes it was");
+    PrefabSerializer::ClearCache();
+    const entt::entity spawned = PrefabSerializer::InstantiatePrefab(registry, path);
+    CHECK_MSG(spawned != entt::null && registry.all_of<PersistOnLoadComponent>(spawned), "an instance spawned from a prefab of a kept entity is kept too");
+    PrefabSerializer::ClearCache();
+    std::remove(path.c_str());
+    std::remove((path + ".plain").c_str());
+
+    const std::vector<entt::entity> copies = EntityListCodec::CloneSubtree(registry, keeper);
+    CHECK_MSG(copies.size() == 1 && registry.all_of<PersistOnLoadComponent>(copies.front()), "the editor's duplicate of a kept entity is kept");
+
+    // The codec's layering contract: an absent key leaves the entity alone, a value that is not a boolean is no answer, true twice makes one component, false takes it off.
+    entt::registry layered;
+    const entt::entity entity = addNamed(layered, "Crate");
+    ComponentCodec::Read(layered, entity, parse(R"({ "Tag": "Renamed" })"));
+    CHECK_MSG(!layered.all_of<PersistOnLoadComponent>(entity), "an absent key leaves an entity that is not kept as it was");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": true })"));
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": true })"));
+    CHECK_MSG(layered.all_of<PersistOnLoadComponent>(entity), "true keeps it (twice without asserting)");
+    ComponentCodec::Read(layered, entity, parse(R"({ "Tag": "Again" })"));
+    CHECK_MSG(layered.all_of<PersistOnLoadComponent>(entity), "an absent key leaves a kept entity kept");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": 3 })"));
+    CHECK_MSG(layered.all_of<PersistOnLoadComponent>(entity), "a value that is not a boolean is no answer");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": false })"));
+    CHECK_MSG(!layered.all_of<PersistOnLoadComponent>(entity), "false takes it off");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": false })"));
+    CHECK_MSG(!layered.all_of<PersistOnLoadComponent>(entity), "and again, without asserting");
+}
+
+// ---- S19, step 4: the globals in a snapshot -------------------------------------------------------------------------------------------------
+
+namespace {
+
+bool sameFloatBits(float a, float b) {
+    uint32_t x = 0, y = 0;
+    std::memcpy(&x, &a, sizeof(x));
+    std::memcpy(&y, &b, sizeof(y));
+    return x == y;
+}
+
+int globalsWarnings() {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "GlobalState") ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testTheGlobalsBlockIsInASnapshotAndNowhereElseAndOnlyWhenThereAreAny() {
+    entt::registry registry;
+    const entt::entity tagged = registry.create();
+    registry.emplace<TagComponent>(tagged).tag = "Thing";
+    const std::string bare = SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(bare.find("Globals") == std::string::npos, "a registry with no store writes no block");
+
+    GlobalState& store = GlobalState::Of(registry);
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry) == bare, "and a store that is empty writes the same bytes: nothing about it reaches the text");
+
+    store.SetFloat("score", 12.5f);
+    store.SetFloat("lives", 3.0f);
+    store.SetString("slot", "B");
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    const size_t at = snapshot.find("\"Globals\"");
+    CHECK_MSG(at != std::string::npos && at < snapshot.find("\"Entities\""), "a snapshot of a registry with globals carries the block, ahead of the entities");
+
+    Json::Value root;
+    std::string error;
+    CHECK_MSG(Json::Parse(snapshot, root, error), "and the text is still a document: " + error);
+    CHECK_MSG(root["Globals"]["Floats"]["score"].AsFloat() == 12.5f && root["Globals"]["Floats"]["lives"].AsFloat() == 3.0f && root["Globals"]["Strings"]["slot"].AsString() == "B",
+              "its numbers and strings are under their names");
+
+    CHECK_MSG(SceneSerializer::SerializeToString(registry).find("Globals") == std::string::npos, "the scene writer never writes it: a level is not where a score lives");
+    const std::string path = "test_serialize_globals_tmp.scene";
+    CHECK(SceneSerializer::Serialize(registry, path).ok);
+    std::ifstream in(path);
+    const std::string onDisk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::remove(path.c_str());
+    CHECK_MSG(!onDisk.empty() && onDisk.find("Globals") == std::string::npos, "nor does a saved scene file");
+
+    entt::registry other;
+    const entt::entity otherTagged = other.create();
+    other.emplace<TagComponent>(otherTagged).tag = "Thing";
+    GlobalState& reversed = GlobalState::Of(other);
+    reversed.SetString("slot", "B");
+    reversed.SetFloat("lives", 3.0f);
+    reversed.SetFloat("score", 12.5f);
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(other) == snapshot, "the same store set in another order is the same text (EditHistory compares texts)");
+
+    // A store that is set and then cleared is the bare text again.
+    store.Clear();
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry) == bare, "cleared, it is the bare text again");
+}
+
+static void testASnapshotPutsTheGlobalsBackToTheBitAndABlocklessOneEmptiesTheStore() {
+    entt::registry registry;
+    GlobalState& store = GlobalState::Of(registry);
+    const float values[] = { 0.1f, 1e-30f, 3.4028235e38f, -2.5f, 1.0f / 3.0f, -0.0f, 123456.789f };
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) store.SetFloat("v" + std::to_string(i), values[i]);
+    const std::string awkward = std::string("quote\" back\\slash new\nline tab\t nul") + std::string(1, '\0') + " caf\xC3\xA9 ctrl\x01";
+    store.SetString("awkward", awkward);
+    store.SetString("empty", "");
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+
+    entt::registry restored;
+    GlobalState::Of(restored).SetFloat("stale", 1.0f);
+    GlobalState::Of(restored).SetString("stale-string", "x");
+    CHECK(SceneSerializer::DeserializeFromString(restored, snapshot).ok);
+    const GlobalState* back = GlobalState::Find(static_cast<const entt::registry&>(restored));
+    CHECK_MSG(back != nullptr, "the store is there");
+    if (back == nullptr) return;
+    CHECK_MSG(!back->HasFloat("stale") && !back->HasString("stale-string"), "what was there and is not in the snapshot is gone: the snapshot is the truth");
+    bool allBits = true;
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) allBits = allBits && back->HasFloat("v" + std::to_string(i)) && sameFloatBits(back->GetFloat("v" + std::to_string(i), 5.0f), values[i]);
+    CHECK_MSG(allBits, "every number comes back as the same float, to the bit (a snapshot is written at the digits that read back whole), -0 and the extremes included");
+    CHECK_MSG(back->GetString("awkward") == awkward && back->HasString("empty") && back->GetString("empty").empty(), "a string comes back byte for byte, quotes, backslashes, control characters, a NUL and UTF-8 included; an empty one is still there");
+    CHECK_MSG(back->FloatCount() == 7 && back->StringCount() == 2, "and nothing else");
+
+    // A snapshot with no block empties the store (Stop forgetting what Play made), unless the caller says it is not a snapshot of anything.
+    const std::string bare = "{\"Entities\": []}";
+    entt::registry held;
+    GlobalState::Of(held).SetFloat("score", 5.0f);
+    CHECK(SceneSerializer::DeserializeFromString(held, bare, false).ok);
+    CHECK_MSG(GlobalState::Of(held).GetFloat("score") == 5.0f, "restoreGlobals false leaves the store as it is (the New scene)");
+    CHECK(SceneSerializer::DeserializeFromString(held, snapshot, false).ok);
+    CHECK_MSG(GlobalState::Of(held).GetFloat("score") == 5.0f && !GlobalState::Of(held).HasFloat("v0"), "and does not read the block either");
+    CHECK(SceneSerializer::DeserializeFromString(held, bare).ok);
+    CHECK_MSG(GlobalState::Of(held).Empty(), "the default empties it");
+
+    entt::registry none;
+    CHECK(SceneSerializer::DeserializeFromString(none, bare).ok);
+    CHECK_MSG(GlobalState::Find(static_cast<const entt::registry&>(none)) == nullptr, "a registry that had no store is not given one by a blockless snapshot");
+    // Nor by a block with nothing in it, or one that is not a block (the statement sweep of S19 deleted the return that says so).
+    CHECK(SceneSerializer::DeserializeFromString(none, "{\"Entities\": [], \"Globals\": {\"Floats\": {}, \"Strings\": {}}}").ok);
+    CHECK(SceneSerializer::DeserializeFromString(none, "{\"Entities\": [], \"Globals\": 5}").ok);
+    CHECK_MSG(GlobalState::Find(static_cast<const entt::registry&>(none)) == nullptr, "nor by a block with nothing in it, nor by one that is not an object");
+
+    // A file load is not a snapshot: it neither reads a block nor empties the store.
+    const std::string path = "test_serialize_globals_file_tmp.scene";
+    {
+        std::ofstream out(path);
+        out << snapshot;
+    }
+    entt::registry loaded;
+    GlobalState::Of(loaded).SetFloat("score", 9.0f);
+    CHECK(SceneSerializer::Deserialize(loaded, path).ok);
+    std::remove(path.c_str());
+    CHECK_MSG(GlobalState::Of(loaded).GetFloat("score") == 9.0f && !GlobalState::Of(loaded).HasFloat("v0"), "a file load leaves the store alone and ignores a block a file happens to carry");
+}
+
+static void testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped() {
+    const std::string longName(GlobalState::kMaxNameBytes + 1, 'n');
+    const std::string text = std::string("{\"Entities\": [], \"Globals\": {\"Floats\": {\"ok\": 1.5, \"text\": \"not a number\", \"\": 2, \"") + longName +
+                             "\": 3}, \"Strings\": {\"s\": \"x\", \"n\": 5}}}";
+    entt::registry registry;
+    const int before = globalsWarnings();
+    CHECK(SceneSerializer::DeserializeFromString(registry, text).ok);
+    const GlobalState* store = GlobalState::Find(static_cast<const entt::registry&>(registry));
+    CHECK_MSG(store != nullptr && store->HasFloat("ok") && store->GetFloat("ok") == 1.5f && store->GetString("s") == "x", "what can be read is read");
+    CHECK_MSG(store != nullptr && store->FloatCount() == 1 && store->StringCount() == 1, "and an entry that is not a number, not a string or not a name is not in it");
+    CHECK_MSG(globalsWarnings() == before + 1, "one warning says that entries were skipped, however many: " + std::to_string(globalsWarnings() - before));
+
+    // More than the store holds: the first kMaxEntries in name order, and the rest said once.
+    std::string many = "{\"Entities\": [], \"Globals\": {\"Floats\": {";
+    for (int i = 0; i < 300; ++i) many += std::string(i ? ", " : "") + "\"f" + std::to_string(1000 + i) + "\": " + std::to_string(i);
+    many += "}}}";
+    entt::registry crowded;
+    const int beforeMany = globalsWarnings();
+    CHECK(SceneSerializer::DeserializeFromString(crowded, many).ok);
+    CHECK_MSG(GlobalState::Of(crowded).FloatCount() == GlobalState::kMaxEntries && GlobalState::Of(crowded).HasFloat("f1000") && !GlobalState::Of(crowded).HasFloat("f1299"),
+              "past the bound the first in name order are kept: " + std::to_string(GlobalState::Of(crowded).FloatCount()));
+    CHECK_MSG(globalsWarnings() == beforeMany + 1, "and one warning says so");
+
+    // A block that is not an object is a block with nothing in it: the store is emptied, the scene loads.
+    entt::registry odd;
+    GlobalState::Of(odd).SetFloat("stale", 1.0f);
+    CHECK(SceneSerializer::DeserializeFromString(odd, "{\"Entities\": [], \"Globals\": 7}").ok);
+    CHECK_MSG(GlobalState::Of(odd).Empty(), "a Globals value that is not an object holds nothing");
+    entt::registry oddInside;
+    CHECK(SceneSerializer::DeserializeFromString(oddInside, "{\"Entities\": [], \"Globals\": {\"Floats\": [1, 2], \"Strings\": \"x\"}}").ok);
+    CHECK_MSG(GlobalState::Of(oddInside).Empty(), "and neither are Floats or Strings that are not objects");
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -5289,7 +5521,13 @@ static void runTests() {
     testABurstsCountAndCyclesNeverWrapAroundTheWrongWay();
     testEveryShapeAndEveryDirectionIsTheWordTheFileCarries();
     testTheFieldsAnEmitterHadBeforeX6RoundTripToo();
+    // S19.
+    testThePersistOnLoadTagIsWrittenOnlyWhenSetAndReadBackByEverythingThatCopiesAnEntity();
+    testTheGlobalsBlockIsInASnapshotAndNowhereElseAndOnlyWhenThereAreAny();
+    testASnapshotPutsTheGlobalsBackToTheBitAndABlocklessOneEmptiesTheStore();
+    testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1460)
+// (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
+TEST_MAIN("test_serialize", 1513)

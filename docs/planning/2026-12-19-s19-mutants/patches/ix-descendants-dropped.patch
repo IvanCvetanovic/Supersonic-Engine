@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -73,7 +73,7 @@
+             cursor = hierarchy->parent;
+         }
+         for (const entt::entity member : chain) {
+-            if (anchored) kept.insert(member); else rejected.insert(member);
++            if (anchored && member == start) kept.insert(member); else rejected.insert(member);
+         }
+     }
+     return kept;

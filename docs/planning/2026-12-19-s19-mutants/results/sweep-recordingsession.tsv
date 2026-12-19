@@ -1,0 +1,37 @@
+# recordingsession src/core/RecordingSession.cpp lines 0-0: 36 candidate statements; suites test_replay,test_simdriver,test_scenemanager,test_determinism
+recordingsession:101	NOT-A-MUTANT (does not build)	const auto* clock = registry.ctx().find<const SimulationClock>();
+recordingsession:102	NOT-A-MUTANT (does not build)	return clock != nullptr ? clock->runTick : 0;
+recordingsession:106	NOT-A-MUTANT (does not build)	return load.isNew ? "a New scene" : load.mode == LoadMode::Switch ? "a Switch" : "a Replace";
+recordingsession:110	NOT-A-MUTANT (does not build)	std::string text = modeWord(load);
+recordingsession:111	KILLED	test_simdriver	if (!load.isNew) text += " of " + load.path; | a replay in a world that never loads: Replay diverged at tick 40: the recording lists a Replace at t | 4s
+recordingsession:112	NOT-A-MUTANT (does not build)	return text;
+recordingsession:120	SURVIVED		if (m_replayDiverged) return; |  | 5s
+recordingsession:121	KILLED	test_replay,test_simdriver	m_replayDiverged = true; | a load the recording does not list is a divergence at the tick it happened (found 40) | 4s
+recordingsession:122	KILLED	test_replay,test_simdriver	m_replayDivergedAtTick = tick; | a load the recording does not list is a divergence at the tick it happened (found 0) | 4s
+recordingsession:123	KILLED	test_replay,test_simdriver	m_replayDivergedWhy = why; | said in words and not as two hashes nobody computed: Replay diverged at tick 40: expected 0, got 0 | 4s
+recordingsession:124	SURVIVED		SUPERSONIC_LOG_ERROR("Replay") << "diverged at tick " << tick << ": " << why << "." << std::endl; |  | 4s
+recordingsession:133	NOT-A-MUTANT (does not build)	const SceneLoadInfo* info = registry.ctx().find<const SceneLoadInfo>();
+recordingsession:135	NOT-A-MUTANT (does not build)	const uint64_t tick = runTickOf(registry);
+recordingsession:136	NOT-A-MUTANT (does not build)	const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : info->to};
+recordingsession:139	KILLED	test_replay,test_simdriver	m_recording->sceneLoads.push_back(load); | a recording that loaded is version 3 | 4s
+recordingsession:140	SURVIVED		return; |  | 4s
+recordingsession:142	KILLED	test_simdriver	if (!m_replay || m_replayDiverged) return; | exit 139 | 4s
+recordingsession:144	NOT-A-MUTANT (does not build)	const std::vector<ReplaySceneLoad>& listed = m_replay->sceneLoads;
+recordingsession:146	KILLED	test_replay,test_simdriver	divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists no more load | a load the recording does not list is a divergence at the tick it happened (found 0) | 5s
+recordingsession:147	KILLED	test_replay,test_simdriver	return; | exit 139 | 5s
+recordingsession:149	NOT-A-MUTANT (does not build)	const ReplaySceneLoad& want = listed[m_nextSceneLoad];
+recordingsession:155	SURVIVED		return; |  | 4s
+recordingsession:160	SURVIVED		return; |  | 4s
+recordingsession:163	SURVIVED		divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists " + describe |  | 4s
+recordingsession:164	SURVIVED		return; |  | 4s
+recordingsession:169	KILLED	test_replay	SUPERSONIC_LOG_WARN("Replay") << "the load at tick " << tick << " opened " << load.path << " where t | and says once that the path is not the recorded one | 5s
+recordingsession:171	KILLED	test_replay,test_simdriver	++m_nextSceneLoad; | the replay reproduces: Replay diverged at tick 40: the recording lists a Replace of /tmp/supersonic_ | 4s
+recordingsession:200	NOT-A-MUTANT (does not build)	const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
+recordingsession:201	NOT-A-MUTANT (does not build)	divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(d
+recordingsession:277	NOT-A-MUTANT (does not build)	const uint64_t finalTick = runTickOf(registry);
+recordingsession:310	NOT-A-MUTANT (does not build)	const uint64_t finalTick = runTickOf(registry);
+recordingsession:315	NOT-A-MUTANT (does not build)	const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
+recordingsession:316	NOT-A-MUTANT (does not build)	divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(d
+recordingsession:340	KILLED	test_replay,test_simdriver	out << "Replay diverged at tick " << m_replayDivergedAtTick << ": " << m_replayDivergedWhy << std::e | said in words and not as two hashes nobody computed: | 5s
+recordingsession:344	NOT-A-MUTANT (does not build)	<< ", got " << m_replayActualHash << std::endl;
+recordingsession:347	NOT-A-MUTANT (does not build)	const uint64_t reached = finalTick;

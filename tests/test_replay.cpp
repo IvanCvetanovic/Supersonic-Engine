@@ -23,6 +23,8 @@
 #include "core/Log.hpp"
 #include "core/RandomService.hpp"
 #include "core/RecordingSession.hpp"
+#include "core/SceneLoadInfo.hpp"
+#include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
@@ -2125,9 +2127,10 @@ struct SessionWorld {
             Input::Update(state);
             Input::BeginTickInput();
         }
-        if (!session.Step(registry, clock.tick)) return false;
+        if (!session.Step(registry, clock.runTick)) return false;
         registry.get<TransformComponent>(body).position.x += Input::GetAxis("MoveX") * 0.1f + 0.01f;
         ++clock.tick;
+        ++clock.runTick;   // S19: the tick advances both, as SimulationDriver::Simulate's `clock` step does
         Input::EndReplayedTick();
         return true;
     }
@@ -2248,12 +2251,13 @@ bool navigationTick(SessionWorld& world, RecordingSession& session, bool driving
         Input::Update(state);
         Input::BeginTickInput();
     }
-    if (!session.Step(world.registry, clock.tick)) return false;
+    if (!session.Step(world.registry, clock.runTick)) return false;
     float push = Input::GetAxis("MoveX") * 0.1f + 0.01f;
     if (Input::IsDown("UIDown")) push += 0.5f;
     if (Input::IsDown("UIAccept")) push += 0.25f;
     world.registry.get<TransformComponent>(world.body).position.x += push;
     ++clock.tick;
+    ++clock.runTick;
     Input::EndReplayedTick();
     return true;
 }
@@ -2638,15 +2642,17 @@ static void testASeedClaimWritesTheSeedLineAndVersionThree() {
     CHECK_MSG(textOf(reloaded).find("\nseed d4d4d4d4d4d4d4d4\n") != std::string::npos,
               "a second tick 0 does not take the seed again: the file keeps the run's");
 
-    // The same world tells the final checkpoint's tick apart from the recorded count: six ticks were recorded and the clock,
-    // which the scene load started over, reads 3. The checkpoint is of the world as the CLOCK has it (it is the tick a
-    // replay's own clock reaches), so it is at 3 and not at 6, and its hash is the world's.
+    // The same world tells the final checkpoint's tick apart from the recorded count: six ticks were recorded and the scene's
+    // tick, which the load started over, reads 3. S19 moved the recording to the RUN's tick, which the load does not start over
+    // (here it is a hand-made world that sets only `tick` to 0, as the loader does), so the final checkpoint is at 6, the tick a
+    // replay's own run clock reaches, and its hash is the world's. It was at the scene's tick 3 until the recording was keyed by
+    // the run tick (UPGRADING: a recording that crossed a load before S19 had its last checkpoint at the scene's tick).
     const InputRecording reloadedBack = InputRecording::Load(reloaded.string());
     CHECK_MSG(reloadedBack.ok, "a recording across a scene load reads back: " + reloadedBack.error);
     CHECK_EQ(reloadedBack.ticks.size(), size_t{6});
     if (!reloadedBack.checkpoints.empty()) {
-        CHECK_MSG(reloadedBack.checkpoints.back().tick == 3 && reloadedBack.checkpoints.back().hash == reloadedFinalHash,
-                  "the last checkpoint is at the clock's tick 3, not at the six ticks recorded, and is the world's hash");
+        CHECK_MSG(reloadedBack.checkpoints.back().tick == 6 && reloadedBack.checkpoints.back().hash == reloadedFinalHash,
+                  "the last checkpoint is at the run's tick 6, the six ticks recorded and not the scene's 3, and is the world's hash");
     } else {
         CHECK_MSG(false, "the recording has checkpoints");
     }
@@ -3200,6 +3206,423 @@ static void testATickCanCarryPadsAndWidgetValuesAndASeedAtOnce() {
     CHECK_MSG(a != b, "another widget level is another tick");
 }
 
+// ---- S19, step 2: a recording that crosses a scene load ----------------------------------------------------------------------------
+
+namespace {
+
+std::string writeSceneFile(const std::string& name, float x, bool withMarker) {
+    entt::registry source;
+    const auto body = source.create();
+    source.emplace<TagComponent>(body, "Body");
+    source.emplace<TransformComponent>(body, glm::vec3(x, 0.0f, 0.0f));
+    if (withMarker) {
+        const auto marker = source.create();
+        source.emplace<TagComponent>(marker, "Marker");
+        source.emplace<TransformComponent>(marker, glm::vec3(x, 5.0f, 0.0f));
+    }
+    fs::create_directories(scratchDirectory());
+    const fs::path file = scratchDirectory() / (name + ".scene");
+    CHECK_MSG(SceneSerializer::Serialize(source, file.string()).ok, "the scene file is written");
+    return file.string();
+}
+
+// A game with two scenes and a body in each, moved by what the tick was handed. The scene manager does the loads (between ticks here, between
+// frames in the app), and a load that worked is told to the session as SimulationDriver::ApplyPendingSceneLoad tells it.
+struct CrossingWorld {
+    entt::registry registry;
+    SceneManager scenes;
+
+    explicit CrossingWorld(const std::string& first) {
+        EntityIds::Attach(registry);
+        CHECK_MSG(SceneSerializer::Deserialize(registry, first).ok, "the first scene loads");
+        scenes.AdoptLoaded(first);
+    }
+
+    entt::entity body() {
+        for (const entt::entity entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == "Body") return entity;
+        }
+        return entt::null;
+    }
+    const SimulationClock& clock() const { return registry.ctx().get<SimulationClock>(); }
+
+    bool tick(RecordingSession& session, bool drivingTheDevices) {
+        auto& c = registry.ctx().get<SimulationClock>();
+        if (drivingTheDevices) {
+            RawInputState state{};
+            state.keys[Key::D] = (c.runTick % 5) < 3;
+            Input::Update(state);
+            Input::BeginTickInput();
+        }
+        if (!session.Step(registry, c.runTick)) return false;
+        const entt::entity moved = body();
+        if (moved != entt::null) registry.get<TransformComponent>(moved).position.x += Input::GetAxis("MoveX") * 0.1f + 0.01f;
+        ++c.tick;
+        ++c.runTick;
+        Input::EndReplayedTick();
+        return true;
+    }
+
+    // `asMode` is what the info says the load was: a Switch is the scene manager's from step 3 on, and this suite holds the session's half of it.
+    bool load(RecordingSession& session, const std::string& path, LoadMode asMode = LoadMode::Replace) {
+        scenes.RequestLoad(path);
+        SerializationResult result{};
+        if (!scenes.ApplyPending(registry, result) || !result.ok) return false;
+        if (SceneLoadInfo* info = registry.ctx().find<SceneLoadInfo>(); info != nullptr && asMode != LoadMode::Replace) info->mode = asMode;
+        session.NoteSceneLoaded(registry);
+        return true;
+    }
+};
+
+struct Crossing {
+    std::string a;
+    std::string b;
+    std::string bCopy;   // the same scene under another name: a path that differs and a world that does not
+    Crossing() : a(writeSceneFile("s19_a", 0.0f, false)), b(writeSceneFile("s19_b", 10.0f, true)), bCopy(writeSceneFile("s19_b_copy", 10.0f, true)) {}
+};
+
+// Records `ticks` ticks of the first scene, loading `to` before tick `loadAt` (never, with loadAt >= ticks).
+struct CrossingRecorded {
+    InputRecording file;
+    uint64_t finalHash{0};
+    std::string text;
+};
+
+CrossingRecorded recordACrossing(const Crossing& scenes, const std::string& name, uint64_t ticks, uint64_t loadAt) {
+    CrossingRecorded out;
+    restDevices();
+    CrossingWorld world(scenes.a);
+    RecordingSession session;
+    const fs::path file = sessionFile(name);
+    std::error_code ec;
+    fs::remove(file, ec);
+    CHECK_MSG(session.SetUp(world.registry, {"", file.string()}, scenes.a), "a recording starts");
+    for (uint64_t i = 0; i < ticks; ++i) {
+        if (i == loadAt) CHECK_MSG(world.load(session, scenes.b), "the load applies");
+        CHECK_MSG(world.tick(session, true), "a recording never ends the run");
+    }
+    std::ostringstream said;
+    CHECK_MSG(session.Finish(world.registry, file.string(), said), "the recording was written");
+    out.finalHash = StateHash::Compute(world.registry);
+    out.file = InputRecording::Load(file.string());
+    CHECK_MSG(out.file.ok, "what the session wrote reads back: " + out.file.error);
+    out.text = textOf(file);
+    restDevices();
+    return out;
+}
+
+struct CrossingReplayed {
+    bool diverged{false};
+    uint64_t at{0};
+    std::string verdict;
+    uint64_t runTick{0};
+    uint64_t finalHash{0};
+};
+
+// Replays `file` in a world that loads `loads` (tick, path, mode) when its run tick is that tick: the world the replay is MEANT to be, or a wrong one.
+struct WorldLoad { uint64_t tick; std::string path; LoadMode mode; };
+
+CrossingReplayed replayACrossing(const Crossing& scenes, const InputRecording& file, const std::string& name, const std::vector<WorldLoad>& loads) {
+    CrossingReplayed out;
+    restDevices();
+    CrossingWorld world(scenes.a);
+    RecordingSession session;
+    const fs::path path = sessionFile(name);
+    std::string error;
+    CHECK_MSG(InputRecording::Save(file, path.string(), error), "the replay file is written: " + error);
+    CHECK_MSG(session.SetUp(world.registry, {path.string(), ""}, scenes.a), "the replay starts");
+    for (uint64_t guard = 0; guard < 100000; ++guard) {
+        for (const WorldLoad& load : loads) {
+            if (load.tick == world.clock().runTick) world.load(session, load.path, load.mode);
+        }
+        if (!world.tick(session, false)) break;
+    }
+    std::ostringstream said;
+    CHECK(session.Finish(world.registry, "", said));
+    out.diverged = session.Diverged();
+    out.at = session.DivergedAtTick();
+    out.verdict = said.str();
+    out.runTick = world.clock().runTick;
+    out.finalHash = StateHash::Compute(world.registry);
+    restDevices();
+    return out;
+}
+
+} // namespace
+
+static void testASceneLoadLineRoundTripsAndOnlyThenIsTheFileVersionThree() {
+    InputRecording plain = emptyRun(5);
+    const std::string plainText = InputRecording::Write(plain);
+    CHECK_MSG(plainText.rfind("SUPERSONICREPLAY 2\n", 0) == 0 && plainText.find("\nload ") == std::string::npos,
+              "a recording that never loaded is the version 2 file it always was, with no load line");
+
+    InputRecording crossing = emptyRun(5);
+    crossing.sceneLoads.push_back({2, LoadMode::Replace, false, "assets/scenes/Second.scene"});
+    crossing.sceneLoads.push_back({2, LoadMode::Switch, false, "assets/scenes/Third Level.scene"});
+    crossing.sceneLoads.push_back({5, LoadMode::Replace, true, ""});
+    const std::string text = InputRecording::Write(crossing);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a recording with a load line is version 3");
+    CHECK_MSG(text.find("\nload 2 replace assets/scenes/Second.scene\n") != std::string::npos, "a Replace is `load <tick> replace <path>`");
+    CHECK_MSG(text.find("\nload 2 switch assets/scenes/Third Level.scene\n") != std::string::npos, "a Switch is `switch`, and the path is the rest of the line (a space is fine)");
+    CHECK_MSG(text.find("\nload 5 new\n") != std::string::npos, "a New scene is `new` and names no path");
+    // Header lines, before the first tick (a header keyword after one is refused).
+    const size_t firstTick = text.find("\nt ");
+    CHECK_MSG(firstTick == std::string::npos || text.find("\nload 5 new\n") < firstTick, "the load lines are in the header");
+
+    const InputRecording back = InputRecording::Parse(text, "crossing");
+    CHECK_MSG(back.ok, "and it parses: " + back.error);
+    CHECK_MSG(back.sceneLoads == crossing.sceneLoads, "with every load as it was written, in order");
+    CHECK_MSG(InputRecording::Write(back) == text, "and writes back byte for byte");
+
+    // A load at the declared count is allowed (a load after the last tick ran: the checkpoint's convention), one past it is not.
+    const std::string head = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 5\n";
+    CHECK_MSG(InputRecording::Parse(head + "load 5 replace a.scene\nend 5\n", "at-end").ok, "a load at the declared tick count is read");
+    const InputRecording past = InputRecording::Parse(head + "load 6 replace a.scene\nend 5\n", "past");
+    CHECK_MSG(!past.ok && past.error.find("load") != std::string::npos, "a load past the run is refused, naming the line: " + past.error);
+
+    struct Bad { const char* line; const char* why; };
+    const Bad refused[] = {
+        {"load 3 replace\n", "a replace needs a path"},
+        {"load 3 switch\n", "a switch needs a path"},
+        {"load 3 new a.scene\n", "a new scene names no path"},
+        {"load 3 sideways a.scene\n", "an unknown mode"},
+        {"load x replace a.scene\n", "a tick that is not a number"},
+        {"load 3\n", "no mode"},
+        {"load\n", "nothing at all"},
+        {"load 4 replace a.scene\nload 3 replace b.scene\n", "ticks that go backwards"},
+        {"load 3 switch   \n", "a switch whose path is nothing but spaces"},
+        {"load 3 replace \t \n", "a replace whose path is nothing but blanks"},
+        {"load 3 replace  \n", "a replace whose path is one blank (the writer never writes one)"},
+    };
+    for (const Bad& bad : refused) {
+        const InputRecording read = InputRecording::Parse(head + bad.line + "end 5\n", "bad");
+        CHECK_MSG(!read.ok, std::string("refused: ") + bad.why);
+    }
+    // What Write could not say is not written: a CR or LF in a path ends the line (the file would refuse its own line), and a path with nothing visible in it reads as none. A path
+    // that differs is only a warning on replay (the checkpoint is the proof), so each CR and LF becomes a '?' and an empty or blank path is written as a '?'; every other
+    // path, spaces at either end and a tab inside included, is written as it is and reads back as it was.
+    InputRecording awkward = emptyRun(5);
+    awkward.sceneLoads.push_back({1, LoadMode::Replace, false, "a\nb.scene"});
+    awkward.sceneLoads.push_back({2, LoadMode::Switch, false, "carriage\r"});
+    awkward.sceneLoads.push_back({3, LoadMode::Replace, false, "   "});
+    awkward.sceneLoads.push_back({4, LoadMode::Switch, false, ""});
+    awkward.sceneLoads.push_back({5, LoadMode::Replace, false, "  padded \t name.scene  "});
+    awkward.sceneLoads.push_back({5, LoadMode::Switch, false, "\t \t"});   // blank by tabs (the review pass's mutation sweep: a writer that counted only spaces made a file nobody could read)
+    const std::string awkwardText = InputRecording::Write(awkward);
+    const InputRecording awkwardBack = InputRecording::Parse(awkwardText, "awkward");
+    CHECK_MSG(awkwardBack.ok, "a file Write made from paths with a line break or nothing visible in them reads back: " + awkwardBack.error);
+    if (awkwardBack.ok && awkwardBack.sceneLoads.size() == 6) {
+        CHECK_MSG(awkwardBack.sceneLoads[0].path == "a?b.scene" && awkwardBack.sceneLoads[1].path == "carriage?",
+                  "a line break in a path is written as a question mark: '" + awkwardBack.sceneLoads[0].path + "', '" + awkwardBack.sceneLoads[1].path + "'");
+        CHECK_MSG(awkwardBack.sceneLoads[2].path == "?" && awkwardBack.sceneLoads[3].path == "?" && awkwardBack.sceneLoads[5].path == "?" && awkwardBack.sceneLoads[5].mode == LoadMode::Switch,
+                  "and a path that is blank (by spaces or by tabs) or empty is written as one");
+        CHECK_MSG(awkwardBack.sceneLoads[4].path == "  padded \t name.scene  ", "while spaces at either end and a tab inside are kept exactly");
+        CHECK_MSG(awkwardBack.sceneLoads[0].mode == LoadMode::Replace && awkwardBack.sceneLoads[1].mode == LoadMode::Switch && awkwardBack.sceneLoads[0].tick == 1 && awkwardBack.sceneLoads[4].tick == 5,
+                  "the ticks and the modes are as they were");
+        CHECK_MSG(InputRecording::Write(awkwardBack) == awkwardText, "and a second write is the first byte for byte");
+    } else if (awkwardBack.ok) {
+        CHECK_MSG(false, "the six loads are read back (found " + std::to_string(awkwardBack.sceneLoads.size()) + ")");
+    }
+
+    const InputRecording twice = InputRecording::Parse(head + "load 3 replace a.scene\nload 3 replace b.scene\nend 5\n", "twice");
+    CHECK_MSG(twice.ok && twice.sceneLoads.size() == 2, "two loads on one tick are allowed: a script can ask twice in a frame and the later wins, but each applied one is a load");
+
+    // The key belongs to version 3: a file that says version 2 and carries one has claimed a grammar without it.
+    const InputRecording old = InputRecording::Parse("SUPERSONICREPLAY 2\nstep 3c888889\nticks 5\nload 3 replace a.scene\nend 5\n", "old");
+    CHECK_MSG(!old.ok && old.error.find("version 3") != std::string::npos, "a version 2 file with a load line is refused, naming version 3: " + old.error);
+    // And after the first tick it is a header keyword out of place, like every other.
+    const InputRecording late = InputRecording::Parse(head + "t 0\nload 3 replace a.scene\nend 5\n", "late");
+    CHECK_MSG(!late.ok, "a load line after the first tick is refused");
+}
+
+static void testARecordingThatCrossesALoadIsKeyedByTheRunTickAndReplaysThroughIt() {
+    const Crossing scenes;
+    const CrossingRecorded run = recordACrossing(scenes, "crossing", 100, 40);
+
+    CHECK_MSG(run.text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a recording that loaded is version 3");
+    const ReplaySceneLoad expectedLoad{40, LoadMode::Replace, false, scenes.b};
+    CHECK_MSG(run.file.sceneLoads.size() == 1 && run.file.sceneLoads[0] == expectedLoad,
+              "it holds the one load, at the run tick it was applied at, in the mode it was, with the path it opened");
+    CHECK_EQ(run.file.ticks.size(), size_t{100});
+    // Checkpoints at the RUN's ticks 0 and 60 and the final at 100: the scene's tick was 60 at the end, which is the interval's own multiple and
+    // used to stand for the final checkpoint, so the end of the run was never checked.
+    std::vector<uint64_t> at;
+    for (const ReplayCheckpoint& checkpoint : run.file.checkpoints) at.push_back(checkpoint.tick);
+    CHECK_MSG((at == std::vector<uint64_t>{0, 60, 100}), "the checkpoints are at run ticks 0, 60 and the final 100 (found " + std::to_string(at.size()) + ")");
+
+    const CrossingReplayed replay = replayACrossing(scenes, run.file, "crossing_replay", {{40, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(!replay.diverged, "the replay reproduces: " + replay.verdict);
+    CHECK_MSG(replay.verdict.rfind("Replay reproduced 100 of 100 recorded tick(s) across 3 checkpoint(s).", 0) == 0,
+              "and says it reached the run's tick 100, not the scene's 60: " + replay.verdict);
+    CHECK_MSG(replay.finalHash == run.finalHash && replay.runTick == 100, "on the hash the recording ended on");
+
+    // THE CONTROL that matters: a checkpoint AFTER the load, corrupted, is caught at ITS tick, and so is the final one.
+    InputRecording midway = run.file;
+    checkpointOf(midway, 60).hash ^= 1ull;
+    const CrossingReplayed caughtMid = replayACrossing(scenes, midway, "crossing_mid", {{40, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(caughtMid.diverged && caughtMid.at == 60, "a corrupted checkpoint after the load is caught at tick 60 (found " + std::to_string(caughtMid.at) + ")");
+    InputRecording last = run.file;
+    checkpointOf(last, 100).hash ^= 1ull;
+    const CrossingReplayed caughtLast = replayACrossing(scenes, last, "crossing_last", {{40, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(caughtLast.diverged && caughtLast.at == 100 && caughtLast.verdict.rfind("Replay diverged at tick 100: expected ", 0) == 0,
+              "and the final one at tick 100: " + caughtLast.verdict);
+    // And one BEFORE the load, which the load cannot have explained.
+    InputRecording first = run.file;
+    checkpointOf(first, 0).hash ^= 1ull;
+    CHECK_MSG(replayACrossing(scenes, first, "crossing_first", {{40, scenes.b, LoadMode::Replace}}).at == 0, "a corrupted tick 0 is caught at tick 0");
+}
+
+static void testAReplayDivergesAtTheLoadWhenTheRunLoadsOtherwiseThanTheFileSays() {
+    const Crossing scenes;
+    const CrossingRecorded run = recordACrossing(scenes, "linediverge", 100, 40);
+    const uint64_t marker = 40;
+
+    // A load the file does not list, on a file with none: the run diverges AT the load's tick, which no checkpoint would reach before 60.
+    InputRecording noLines = run.file;
+    noLines.sceneLoads.clear();
+    const CrossingReplayed unlisted = replayACrossing(scenes, noLines, "linediverge_unlisted", {{40, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(unlisted.diverged && unlisted.at == marker, "a load the recording does not list is a divergence at the tick it happened (found " + std::to_string(unlisted.at) + ")");
+    CHECK_MSG(unlisted.verdict.rfind("Replay diverged at tick 40: ", 0) == 0 && unlisted.verdict.find("expected") == std::string::npos,
+              "said in words and not as two hashes nobody computed: " + unlisted.verdict);
+
+    // A load the file lists and the run never makes.
+    const CrossingReplayed missed = replayACrossing(scenes, run.file, "linediverge_missed", {});
+    CHECK_MSG(missed.diverged && missed.at == marker, "a listed load the run never makes diverges at the tick the file lists it at (found " + std::to_string(missed.at) + ")");
+
+    // A load on another tick: later is a missed one (found when the run reaches the listed tick), earlier is an unlisted one.
+    const CrossingReplayed later = replayACrossing(scenes, run.file, "linediverge_later", {{41, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(later.diverged && later.at == marker, "a load one tick late diverges at the listed tick");
+    const CrossingReplayed earlier = replayACrossing(scenes, run.file, "linediverge_earlier", {{39, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(earlier.diverged && earlier.at == 39, "a load one tick early diverges at the tick it happened (found " + std::to_string(earlier.at) + ")");
+
+    // Another mode, and one load too many.
+    const CrossingReplayed switched = replayACrossing(scenes, run.file, "linediverge_mode", {{40, scenes.b, LoadMode::Switch}});
+    CHECK_MSG(switched.diverged && switched.at == marker, "a Switch where the file says Replace diverges at the load");
+    const CrossingReplayed twice = replayACrossing(scenes, run.file, "linediverge_twice", {{40, scenes.b, LoadMode::Replace}, {70, scenes.b, LoadMode::Replace}});
+    CHECK_MSG(twice.diverged && twice.at == 70, "a second load the file does not list diverges at its tick (found " + std::to_string(twice.at) + ")");
+
+    // The first divergence is the one kept, whatever follows it.
+    CHECK_MSG(missed.verdict.find("Replay diverged at tick 40") == 0, "the verdict names the first: " + missed.verdict);
+
+    // A PATH that differs is a label that differs (the scene may have been renamed), and the hash is the proof: the same scene under another name reproduces, with a warning.
+    Log::Clear();
+    const CrossingReplayed renamed = replayACrossing(scenes, run.file, "linediverge_renamed", {{40, scenes.bCopy, LoadMode::Replace}});
+    CHECK_MSG(!renamed.diverged, "the same world loaded from another path reproduces: " + renamed.verdict);
+    CHECK_MSG(loggedCount(Log::Level::Warning, "Replay", "s19_b_copy") == 1, "and says once that the path is not the recorded one");
+
+    // And a recording with no load line replays exactly as it did: nothing is expected, nothing is flagged.
+    const CrossingRecorded flat = recordACrossing(scenes, "linediverge_flat", 100, 1000);
+    CHECK_MSG(flat.file.sceneLoads.empty() && flat.text.rfind("SUPERSONICREPLAY 2\n", 0) == 0, "a run that never loaded writes no line and is version 2");
+    const CrossingReplayed flatReplay = replayACrossing(scenes, flat.file, "linediverge_flat_replay", {});
+    CHECK_MSG(!flatReplay.diverged && flatReplay.verdict.rfind("Replay reproduced 100 of 100", 0) == 0, "and replays: " + flatReplay.verdict);
+}
+
+// Added by the mutation pass of S19. A replay world stepped by hand: `ticksRun` ticks through the session as the app steps them, the file's load lines as they were written.
+namespace {
+
+struct SteppedReplay {
+    CrossingWorld world;
+    RecordingSession session;
+    SteppedReplay(const Crossing& scenes, const InputRecording& file, const std::string& name) : world(scenes.a) {
+        restDevices();
+        const fs::path path = sessionFile(name);
+        std::string error;
+        CHECK_MSG(InputRecording::Save(file, path.string(), error), "the replay file is written: " + error);
+        CHECK_MSG(session.SetUp(world.registry, {path.string(), ""}, scenes.a), "the replay starts");
+    }
+    ~SteppedReplay() { restDevices(); }
+};
+
+} // namespace
+
+static void testALoadThatIsDueAtATickIsNoticedAtThatTickAndNotATickLater() {
+    const Crossing scenes;
+    const CrossingRecorded run = recordACrossing(scenes, "due_step", 100, 40);   // lists one load, at tick 40
+    SteppedReplay replay(scenes, run.file, "due_step_replay");
+    Log::Clear();
+    bool steppedThrough = true;
+    for (int i = 0; i < 40; ++i) steppedThrough = replay.world.tick(replay.session, false) && steppedThrough;
+    CHECK_MSG(steppedThrough, "forty ticks step");
+    CHECK_MSG(!replay.session.Diverged(), "a load listed at tick 40 is not yet due when tick 39 has stepped");
+    CHECK_MSG(replay.world.tick(replay.session, false), "tick 40 steps");
+    CHECK_MSG(replay.session.Diverged() && replay.session.DivergedAtTick() == 40,
+              "and the run that made no load is found AT tick 40, by the step of tick 40 itself and not the next (found " + std::to_string(replay.session.DivergedAtTick()) + ")");
+    std::ostringstream said;
+    CHECK(replay.session.Finish(replay.world.registry, "", said));
+    CHECK_MSG(said.str().find("the run made none by then") != std::string::npos, "in words: " + said.str());
+    CHECK_EQ(loggedCount(Log::Level::Error, "Replay", "diverged at tick 40: the recording lists"), 1);   // the log says it once, as an error (the statement sweep of S19 deleted the line)
+}
+
+// A load that does not match the file's is found AT the load, in words of its own kind, and nothing else is said about it (the mutation pass and the statement sweep of S19).
+static void testALoadThatDoesNotMatchTheFilesIsFoundAtOnceAndSaysNothingMoreAboutItsPath() {
+    const Crossing scenes;
+    const CrossingRecorded run = recordACrossing(scenes, "mismatch", 100, 40);   // lists a Replace of scenes.b at tick 40
+
+    {   // another mode, on the right tick: found by the load itself, and the path (which is not the file's either) is not remarked on after a finding
+        SteppedReplay replay(scenes, run.file, "mismatch_mode");
+        Log::Clear();
+        for (int i = 0; i < 40; ++i) replay.world.tick(replay.session, false);
+        CHECK(replay.world.load(replay.session, scenes.bCopy, LoadMode::Switch));
+        CHECK_MSG(replay.session.Diverged() && replay.session.DivergedAtTick() == 40, "a Switch where the file lists a Replace is a divergence at once, before any tick steps");
+        std::ostringstream said;
+        CHECK(replay.session.Finish(replay.world.registry, "", said));
+        CHECK_MSG(said.str().find("the run loaded a Switch of") != std::string::npos && said.str().find("the recording lists a Replace of") != std::string::npos, "in the words of the mode: " + said.str());
+        CHECK_MSG(loggedCount(Log::Level::Warning, "Replay", "where the recording opened") == 0, "and says nothing of a path after a finding");
+    }
+    {   // a tick earlier than the file lists
+        SteppedReplay replay(scenes, run.file, "mismatch_early");
+        Log::Clear();
+        for (int i = 0; i < 39; ++i) replay.world.tick(replay.session, false);
+        CHECK(replay.world.load(replay.session, scenes.bCopy));
+        CHECK_MSG(replay.session.Diverged() && replay.session.DivergedAtTick() == 39, "a load a tick early is a divergence at once, at the tick it was made");
+        CHECK_MSG(loggedCount(Log::Level::Warning, "Replay", "where the recording opened") == 0, "and says nothing of a path after a finding");
+    }
+    {   // a tick later than the file lists, with no step between
+        SteppedReplay replay(scenes, run.file, "mismatch_late");
+        Log::Clear();
+        replay.world.registry.ctx().get<SimulationClock>().runTick = 50;
+        CHECK(replay.world.load(replay.session, scenes.bCopy));
+        CHECK_MSG(replay.session.Diverged() && replay.session.DivergedAtTick() == 40, "a load made after the listed tick, with no step to say so, is a divergence at the listed tick");
+        CHECK_MSG(loggedCount(Log::Level::Warning, "Replay", "where the recording opened") == 0, "and says nothing of a path after a finding");
+    }
+    {   // the control: the same path on the right tick in the right mode says it once and does not diverge
+        SteppedReplay replay(scenes, run.file, "mismatch_control");
+        Log::Clear();
+        for (int i = 0; i < 40; ++i) replay.world.tick(replay.session, false);
+        CHECK(replay.world.load(replay.session, scenes.bCopy));
+        CHECK_MSG(!replay.session.Diverged(), "(the control: the right tick and mode with another path is no divergence)");
+        CHECK_MSG(loggedCount(Log::Level::Warning, "Replay", "where the recording opened") == 1, "(and the path is remarked on, once)");
+    }
+}
+
+static void testALoadTheRunMadeAfterTheTickTheFileListsItIsAFindingEvenWithoutAStepBetween() {
+    const Crossing scenes;
+    const CrossingRecorded run = recordACrossing(scenes, "late_note", 100, 40);   // lists one load, at tick 40
+    SteppedReplay replay(scenes, run.file, "late_note_replay");
+    // A caller that carries the run on past tick 40 without a step that reaches it, and loads then: the load is applied at run tick 50 where the file lists tick 40.
+    replay.world.registry.ctx().get<SimulationClock>().runTick = 50;
+    CHECK_MSG(replay.world.load(replay.session, scenes.b), "the load applies");
+    CHECK_MSG(replay.session.Diverged() && replay.session.DivergedAtTick() == 40,
+              "the replay diverged where the file lists the load, not where it was made (found " + std::to_string(replay.session.DivergedAtTick()) + ")");
+    std::ostringstream said;
+    CHECK(replay.session.Finish(replay.world.registry, "", said));
+    CHECK_MSG(said.str().find("the run made none there (it loaded") != std::string::npos && said.str().find("at tick 50") != std::string::npos,
+              "and says both ticks: " + said.str());
+}
+
+static void testALoadListedAtTheTickTheRunEndsOnThatTheRunNeverMadeIsFoundWhenTheReplayEnds() {
+    const Crossing scenes;
+    const CrossingRecorded flat = recordACrossing(scenes, "due_finish_flat", 100, 1000);   // no load, final checkpoint at 100
+    const CrossingReplayed control = replayACrossing(scenes, flat.file, "due_finish_control", {});
+    CHECK_MSG(!control.diverged, "(the control: the recording with no load line reproduces: " + control.verdict + ")");
+
+    InputRecording listed = flat.file;
+    listed.sceneLoads.push_back({100, LoadMode::Replace, false, scenes.b});   // allowed by the file's rule: a load at the declared count
+    const CrossingReplayed missed = replayACrossing(scenes, listed, "due_finish_listed", {});
+    CHECK_MSG(missed.diverged && missed.at == 100, "a load listed at tick 100 that a run of 100 ticks never made is a divergence at tick 100 (found " + std::to_string(missed.at) + ")");
+    CHECK_MSG(missed.verdict.find("the run made none by then") != std::string::npos, "in words, since every checkpoint agreed: " + missed.verdict);
+}
+
 static void runTests() {
     testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
     testThePadMaskIsALevelAndComesBackExactly();
@@ -3276,7 +3699,22 @@ static void runTests() {
     testTheDevicesComeBackWhenTheTickEnds();
     testSaveAndLoadRoundTripThroughAFile();
     testLoadingAFileThatIsNotThereSaysSo();
+
+    // S19, step 2: a recording that crosses a scene load.
+    testASceneLoadLineRoundTripsAndOnlyThenIsTheFileVersionThree();
+    testARecordingThatCrossesALoadIsKeyedByTheRunTickAndReplaysThroughIt();
+    testAReplayDivergesAtTheLoadWhenTheRunLoadsOtherwiseThanTheFileSays();
+    testALoadThatIsDueAtATickIsNoticedAtThatTickAndNotATickLater();
+    testALoadThatDoesNotMatchTheFilesIsFoundAtOnceAndSaysNothingMoreAboutItsPath();
+    testALoadTheRunMadeAfterTheTickTheFileListsItIsAFindingEvenWithoutAStepBetween();
+    testALoadListedAtTheTickTheRunEndsOnThatTheRunNeverMadeIsFoundWhenTheReplayEnds();
 }
 
 // The floor is the count: it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_replay", 1741)
+// S19, step 2: the three cases of a recording that crosses a scene load (the `load` line's grammar and refusals, a recorded and replayed crossing with its corrupted-checkpoint
+// controls, and the replay that diverges at the load) make it 2153: the recordings step a hundred ticks each and check every one, which is most of the difference. Nothing in the suite depends on the machine.
+// S19, step 6: the mutation pass's three cases (a load noticed at the tick it is due and not a tick later, a load made after the tick the file lists it with no step between, and a load
+// listed at the run's last tick that the run never made) record three more runs of a hundred ticks and make it 2503 (GCC 13.3, Release); the statement sweep's case (a load that does not match the file's,
+// found at once and said nothing more about) makes it 2638.
+// S19 review pass: a load line whose path is only spaces is refused (three lines) and the writer says a path that has a line break, a blank or none as one that reads back (an awkward-path round trip): 2647. Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 2647)

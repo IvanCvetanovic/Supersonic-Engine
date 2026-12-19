@@ -1,0 +1,5 @@
+# simulationdriver src/core/SimulationDriver.cpp lines 0-0: 4 candidate statements; suites test_replay,test_simdriver,test_scenemanager,test_determinism
+simulationdriver:144	KILLED	test_simdriver	if (!m_p.recording.Step(m_p.registry, clock.runTick)) break; | MainScene, 1 tick a frame [Run's wiring]: the recording the run wrote is the oracle's, byte for byte | 7s
+simulationdriver:208	KILLED	test_simdriver	++clock.runTick; | (over two minutes: a hang) | 124s
+simulationdriver:396	KILLED	test_simdriver	m_p.recording.NoteStalled(clock.runTick); | a replay paused from OnUpdate at tick 40, nobody watching [Run's wiring]: what every frame left in t | 5s
+simulationdriver:490	KILLED	test_simdriver	m_p.recording.NoteSceneLoaded(m_p.registry); | the recording is version 3 and holds the one load, at the run's tick 40, with the scene it opened: | 5s

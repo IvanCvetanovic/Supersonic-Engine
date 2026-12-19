@@ -269,7 +269,7 @@ uint64_t SimulationHost::Hash() const {
 
 uint64_t SimulationHost::Tick() const {
     const auto* clock = m_registry.ctx().find<SimulationClock>();
-    return clock != nullptr ? clock->tick : 0;
+    return clock != nullptr ? clock->runTick : 0;
 }
 
 bool SimulationHost::Finish(std::ostream& out) {

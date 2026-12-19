@@ -1,0 +1,10 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -117,7 +117,6 @@
+ // The first divergence only, as the checkpoint compare keeps; the reason is in words because there is no pair of hashes to show (a load that is not in
+ // the file changes the world at THAT tick, and the first checkpoint that would have said so can be sixty ticks away).
+ void RecordingSession::divergeOnSceneLoad(uint64_t tick, const std::string& why) {
+-    if (m_replayDiverged) return;
+     m_replayDiverged = true;
+     m_replayDivergedAtTick = tick;
+     m_replayDivergedWhy = why;

@@ -4,6 +4,8 @@
 
 #include <entt/entt.hpp>
 
+#include "core/SceneLoadInfo.hpp"
+
 namespace Supersonic {
 
 // Both operations report what happened so the editor can surface it. The old
@@ -17,7 +19,7 @@ struct SerializationResult {
 class SceneSerializer {
 public:
     static SerializationResult Serialize(entt::registry& registry, const std::string& filepath);
-    static SerializationResult Deserialize(entt::registry& registry, const std::string& filepath);
+    static SerializationResult Deserialize(entt::registry& registry, const std::string& filepath, LoadMode mode = LoadMode::Replace);
 
     // In-memory variants, used by Play/Stop to snapshot and restore the scene
     // without touching the disk. Same format, so a snapshot is just a scene
@@ -36,7 +38,12 @@ public:
     // game's byte-exact baselines hold, and what a person reads, so
     // SerializeToString and Serialize are untouched and this is a separate call.
     static std::string SerializeSnapshot(entt::registry& registry);
-    static SerializationResult DeserializeFromString(entt::registry& registry, const std::string& text);
+
+    // `restoreGlobals` is whether the snapshot's "Globals" block (core/GlobalState.hpp) is the truth about the store: with it, a text
+    // that has the block puts those entries back and a text that has none EMPTIES the store, which is how Stop forgets what a play
+    // session set and an undo step forgets what came after it. Without it the store is left as it is: the New scene, which loads text
+    // that is no snapshot of anything and must not take a game's score with it.
+    static SerializationResult DeserializeFromString(entt::registry& registry, const std::string& text, bool restoreGlobals = true);
 };
 
 } // namespace Supersonic

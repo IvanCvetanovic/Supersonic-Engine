@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -157,7 +157,7 @@
+         if (tag == nullptr || keptNames.count(tag->tag) == 0) continue;
+         if (copies++ == 0) first = tag->tag;
+     }
+-    if (copies == 0) return;
++    (void)0;
+     SUPERSONIC_LOG_WARN("SceneSwitch") << copies << (copies == 1 ? " entity of the scene carries" : " entities of the scene carry") << " the name of an entity that is kept ('" << first
+                                        << "' is the first): both stay, a Switch does not de-duplicate. Destroy one, or leave it out of the scene." << std::endl;
+ }

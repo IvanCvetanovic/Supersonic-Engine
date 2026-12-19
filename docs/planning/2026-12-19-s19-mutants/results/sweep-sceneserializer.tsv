@@ -1,0 +1,40 @@
+# sceneserializer src/core/SceneSerializer.cpp lines 0-0: 39 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_scripts,test_scriptabi
+sceneserializer:274	NOT-A-MUTANT (does not build)	bool firstKind = true;
+sceneserializer:277	NOT-A-MUTANT (does not build)	bool first = true;
+sceneserializer:279	NOT-A-MUTANT (does not build)	file << (first ? " " : ", ") << '"' << Json::Escape(name) << "\": " << value;
+sceneserializer:280	KILLED	test_serialize	first = false; | and the text is still a document: | 6s
+sceneserializer:283	KILLED	test_serialize,test_undo	firstKind = false; | and the text is still a document: | 7s
+sceneserializer:287	NOT-A-MUTANT (does not build)	bool first = true;
+sceneserializer:289	NOT-A-MUTANT (does not build)	file << (first ? " " : ", ") << '"' << Json::Escape(name) << "\": \"" << Json::Escape(value) << '"';
+sceneserializer:290	KILLED	test_serialize	first = false; | FAIL /tmp/w4-mut-s19/tests/test_serialize.cpp:5281 | 6s
+sceneserializer:455	KILLED	test_determinism	if (const SimulationClock* previous = registry.ctx().find<const SimulationClock>()) clock.runTick =  | a load starts the scene's tick over and keeps the run's (0) | 7s
+sceneserializer:607	SURVIVED		if (mint) EntityIds::Attach(registry); |  | 6s
+sceneserializer:611	NOT-A-MUTANT (does not build)	SceneSwitch::Plan plan;
+sceneserializer:612	NOT-A-MUTANT (does not build)	if (mode == LoadMode::Switch) plan = SceneSwitch::MakePlan(registry);
+sceneserializer:613	NOT-A-MUTANT (does not build)	const bool switching = !plan.kept.empty();
+sceneserializer:624	KILLED	test_scenemanager,test_scripts,test_scriptabi	SceneSwitch::MakeRoom(registry, plan); | the kept entity and the file's two stay, the rest are gone: 5 | 6s
+sceneserializer:626	KILLED	test_scenemanager,test_undo,test_determinism,test_scripts,test_scriptabi	registry.clear(); | got 3, expected 1 | 6s
+sceneserializer:647	NOT-A-MUTANT (does not build)	const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+sceneserializer:649	KILLED	test_scenemanager	renumbering.emplace_back(entity, fileId); | the camera rig's target of an incoming entity follows the number P was given, and does not find the  | 6s
+sceneserializer:651	KILLED	test_scenemanager,test_serialize,test_undo,test_determinism,test_scriptabi	EntityIds::AssignExact(registry, entity, fileId); | an id nobody holds is the file's, as in any load | 6s
+sceneserializer:670	NOT-A-MUTANT (does not build)	std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+sceneserializer:671	KILLED	test_scenemanager	for (const auto& [entity, fileId] : renumbering) renumbered.emplace(fileId, EntityIds::Of(registry,  | the camera rig's target of an incoming entity follows the number P was given, and does not find the  | 5s
+sceneserializer:672	KILLED	test_scenemanager	SceneSwitch::RewriteReferences(registry, created, renumbered); | the camera rig's target of an incoming entity follows the number P was given, and does not find the  | 6s
+sceneserializer:676	NOT-A-MUTANT (does not build)	<< (renumbered.size() == 1 ? "it follow" : "them follow") << "." << std::endl;
+sceneserializer:678	KILLED	test_scenemanager	SceneSwitch::WarnAboutCopies(registry, plan, created); | one warning names it: 0 | 6s
+sceneserializer:679	KILLED	test_scenemanager	SceneSwitch::CutKept(registry, plan); | a kept interpolated entity is asked to cut at the next tick's end: no frame slides it from the old s | 7s
+sceneserializer:701	NOT-A-MUTANT (does not build)	const bool present = root.Has("Globals");
+sceneserializer:702	NOT-A-MUTANT (does not build)	GlobalState* store = GlobalState::Find(registry);
+sceneserializer:704	KILLED	test_serialize,test_undo	if (store != nullptr) store->Clear(); | the default empties it | 6s
+sceneserializer:705	SURVIVED		return; |  | 6s
+sceneserializer:709	NOT-A-MUTANT (does not build)	const Json::Value& block = root["Globals"];
+sceneserializer:710	NOT-A-MUTANT (does not build)	if (!block.IsObject() || (block["Floats"].AsObject().empty() && block["Strings"].AsObject().empty())
+sceneserializer:711	KILLED	test_serialize	store = &GlobalState::Of(registry); | exit 139 | 6s
+sceneserializer:713	KILLED	test_serialize,test_undo	store->Clear(); | what was there and is not in the snapshot is gone: the snapshot is the truth | 6s
+sceneserializer:714	NOT-A-MUTANT (does not build)	const Json::Value& block = root["Globals"];
+sceneserializer:715	NOT-A-MUTANT (does not build)	size_t skipped = 0;
+sceneserializer:718	NOT-A-MUTANT (does not build)	if (!value.IsNumber() || store->SetFloat(name, value.AsFloat()) != GlobalState::SetResult::Ok) ++ski
+sceneserializer:721	NOT-A-MUTANT (does not build)	if (!value.IsString() || store->SetString(name, value.AsString()) != GlobalState::SetResult::Ok) ++s
+sceneserializer:746	NOT-A-MUTANT (does not build)	writeScene(registry, out, true);
+sceneserializer:762	NOT-A-MUTANT (does not build)	if (result.ok && restoreGlobals) applyGlobals(registry, root);
+sceneserializer:825	NOT-A-MUTANT (does not build)	const SerializationResult result = applyScene(registry, root, filepath, mode);

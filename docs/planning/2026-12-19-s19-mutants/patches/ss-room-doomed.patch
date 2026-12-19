@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -130,7 +130,7 @@
+     // Everything else goes, one entity at a time, in the registry's own view order (collected first: a view is not walked while it is destroyed from).
+     std::vector<entt::entity> doomed;
+     for (const entt::entity entity : registry.view<entt::entity>()) {
+-        if (plan.kept.count(entity) == 0) doomed.push_back(entity);
++        if (plan.kept.count(entity) != 0) doomed.push_back(entity);
+     }
+     for (const entt::entity entity : doomed) registry.destroy(entity);
+ }

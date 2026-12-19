@@ -1,0 +1,11 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -135,7 +135,7 @@
+     if (registry == nullptr) return 0;
+     auto* slot = registry->ctx().find<SceneManager*>();
+     if (slot == nullptr || *slot == nullptr) return 0;
+-    return (*slot)->LastLoadFailed() ? 1 : 0;
++    return (*slot)->LastLoadFailed() ? 0 : 1;
+ }
+ 
+ } // namespace

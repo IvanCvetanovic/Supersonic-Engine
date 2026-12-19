@@ -1,0 +1,10 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -87,7 +87,6 @@
+     uint64_t numbers = 0;
+     for (const auto& [name, value] : m_floats) {
+         StateHash::Mixer one(0xcbf29ce484222325ull);
+-        one.Text(name);
+         one.F32(value);
+         numbers += one.Value();
+     }

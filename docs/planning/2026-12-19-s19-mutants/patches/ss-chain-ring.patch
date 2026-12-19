@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -59,7 +59,7 @@
+         std::unordered_set<entt::entity> onChain;
+         entt::entity cursor = start;
+         bool anchored = false;
+-        while (cursor != entt::null && registry.valid(cursor) && onChain.insert(cursor).second) {
++        while (cursor != entt::null && registry.valid(cursor)) {
+             if (kept.count(cursor) != 0) {
+                 anchored = true;
+                 break;

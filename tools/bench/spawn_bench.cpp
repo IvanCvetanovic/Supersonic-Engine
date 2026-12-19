@@ -22,6 +22,10 @@
 //      with the three parameters applied (a tint, a count scale, a lifetime), then its destroy. The card S27 builds no pool
 //      unless a one-shot effect costs more than it can pay at 100 effects a second; this is the number it is read against.
 //      The particles' own storage is made by the first ParticleSystem::Update of an emitter and is not here.
+//   5. (S19) A LEVEL CHANGE in a 5,000-entity world (1,250 four-entity units, the first one tagged PersistOnLoad): the scene reader's
+//      Replace, which clears the registry in one call, against its Switch, which keeps the tagged unit and destroys the other 4,996
+//      entities one by one (the card S19's risk: a destroy that fires a hook now runs thousands of times). Twenty loads of a ten-entity
+//      file into a fresh world each, the world's own construction not timed. A number to read, with no gate.
 //
 // Release only: a Debug timing measures the checks, not the engine.
 
@@ -35,11 +39,15 @@
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PrefabSerializer.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SceneSwitch.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -282,5 +290,75 @@ int main() {
     std::printf("  at the card's gate of %.0f one-shot effects a second: %.3f ms a second, %.3f ms of a 60 Hz frame (a pool's best case made the first measurement %.2fx faster)\n",
                 kGateEffectsPerSecond, kGateEffectsPerSecond * microseconds / 1000.0, kGateEffectsPerSecond * microseconds / 1000.0 / 60.0, ratio);
     std::remove(effectPath.c_str());
+
+    // 5. (S19) A level change: Replace against Switch.
+    {
+        constexpr int kUnits = 1250;   // 5,000 entities
+        constexpr int kLoads = 20;
+        const std::string levelPath = "spawn_bench_level.scene";
+        {
+            entt::registry source;
+            EntityIds::Attach(source);
+            for (int i = 0; i < 10; ++i) {
+                const entt::entity entity = source.create();
+                source.emplace<TagComponent>(entity, "LevelEntity");
+                source.emplace<TransformComponent>(entity).position = glm::vec3(static_cast<float>(i), 0.0f, 0.0f);
+                EntityIds::Assign(source, entity);
+            }
+            if (!SceneSerializer::Serialize(source, levelPath).ok) {
+                std::fprintf(stderr, "spawn_bench: the level file was not written\n");
+                return 1;
+            }
+        }
+        Measurement planned;   // SceneSwitch::MakePlan alone, on the same world (a read: it is the first of the Switch's own steps)
+        const auto changeLevel = [&](LoadMode mode, Measurement& out, size_t& left) {
+            for (int load = 0; load < kLoads; ++load) {
+                entt::registry registry;
+                EntityIds::Attach(registry);
+                for (int unit = 0; unit < kUnits; ++unit) {
+                    const entt::entity root = buildUnit(registry, glm::vec3(static_cast<float>(unit), 0.0f, 0.0f));
+                    EntityIds::Assign(registry, root);
+                    for (const entt::entity entity : registry.view<HierarchyComponent>()) {
+                        if (registry.get<HierarchyComponent>(entity).parent == root) EntityIds::Assign(registry, entity);
+                    }
+                    if (unit == 0) registry.emplace<PersistOnLoadComponent>(root);
+                }
+                if (mode == LoadMode::Switch) {
+                    const uint64_t planAllocations = Allocations::Count();
+                    const auto planStart = Clock::now();
+                    const SceneSwitch::Plan plan = SceneSwitch::MakePlan(registry);
+                    planned.ms += millisecondsSince(planStart);
+                    planned.allocations += Allocations::Count() - planAllocations;
+                    if (plan.kept.size() != 4) {
+                        std::fprintf(stderr, "spawn_bench: the plan kept %zu entities, not the unit's four\n", plan.kept.size());
+                        std::exit(1);
+                    }
+                }
+                const uint64_t allocationsBefore = Allocations::Count();
+                const auto start = Clock::now();
+                const SerializationResult result = SceneSerializer::Deserialize(registry, levelPath, mode);
+                out.ms += millisecondsSince(start);
+                out.allocations += Allocations::Count() - allocationsBefore;
+                if (!result.ok) {
+                    std::fprintf(stderr, "spawn_bench: %s\n", result.message.c_str());
+                    std::exit(1);
+                }
+                left = registry.storage<entt::entity>().free_list();
+            }
+        };
+        Measurement replaced, switched;
+        size_t replacedLeft = 0, switchedLeft = 0;
+        changeLevel(LoadMode::Replace, replaced, replacedLeft);   // the first of each is not discarded: a load is a one-off, not a steady state
+        changeLevel(LoadMode::Switch, switched, switchedLeft);
+        std::printf("a level change (S19): a ten-entity file loaded into a world of %d entities, one four-entity unit of them kept by a Switch, %d times each\n", kUnits * 4, kLoads);
+        print("Replace (the world is cleared in one call)", replaced, kLoads);
+        print("Switch (the other units are destroyed one by one)", switched, kLoads);
+        print("  of which SceneSwitch::MakePlan (who stays), measured alone", planned, kLoads);
+        std::printf("  the world after: %zu entities by a Replace, %zu by a Switch (the unit that stayed and the file's ten)\n", replacedLeft, switchedLeft);
+        const double destroyedEach = (switched.ms - replaced.ms) * 1000.0 / kLoads / static_cast<double>(kUnits * 4 - 4);
+        std::printf("  a Switch costs %.2f ms more than a Replace here: %.3f us for each of the %d entities it destroys\n",
+                    (switched.ms - replaced.ms) / kLoads, destroyedEach, kUnits * 4 - 4);
+        std::remove(levelPath.c_str());
+    }
     return 0;
 }

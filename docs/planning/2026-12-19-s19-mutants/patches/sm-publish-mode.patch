@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -21,7 +21,7 @@
+     SceneLoadInfo info;
+     info.from = from;
+     info.to = to;
+-    info.mode = mode;
++    info.mode = mode == LoadMode::Switch ? LoadMode::Replace : LoadMode::Replace;
+     info.isNew = isNew;
+     info.generation = generationNow(registry);
+     info.message = result.message;

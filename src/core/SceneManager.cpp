@@ -1,6 +1,32 @@
 #include "core/SceneManager.hpp"
 
+#include "core/EntityIds.hpp"
+
 namespace Supersonic {
+
+namespace {
+
+// The SceneGeneration the registry is at now (0 where no scene was ever loaded into it).
+uint64_t generationNow(const entt::registry& registry) {
+    const SceneGeneration* generation = registry.ctx().find<const SceneGeneration>();
+    return generation != nullptr ? generation->value : 0;
+}
+
+} // namespace
+
+// Step 1 of S19: what the load that just applied was, left where a layer told of the replacement can read it. The caller has already
+// bumped SceneGeneration (the loader does), so the generation here is the one this load produced.
+void SceneManager::publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
+                               const SerializationResult& result) {
+    SceneLoadInfo info;
+    info.from = from;
+    info.to = to;
+    info.mode = mode;
+    info.isNew = isNew;
+    info.generation = generationNow(registry);
+    info.message = result.message;
+    registry.ctx().insert_or_assign<SceneLoadInfo>(std::move(info));
+}
 
 SerializationResult SceneManager::Save(entt::registry& registry) {
     const auto result = SceneSerializer::Serialize(registry, m_currentPath);
@@ -19,16 +45,18 @@ SerializationResult SceneManager::SaveAs(entt::registry& registry, const std::st
     return result;
 }
 
-void SceneManager::RequestLoad(const std::string& path) {
+void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {
     m_pendingLoad = true;
     m_pendingNew = false;
     m_pendingPath = path;
+    m_pendingMode = mode;
 }
 
 void SceneManager::RequestNew() {
     m_pendingNew = true;
     m_pendingLoad = false;
     m_pendingPath.clear();
+    m_pendingMode = LoadMode::Replace;
 }
 
 bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& outResult) {
@@ -40,11 +68,15 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         // own. The serializer's own comment says a load must assign every
         // world setting; this goes through it, with nothing to assign from.
         const SerializationResult cleared =
-            SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}");
+            SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}", false);
         if (!cleared.ok) registry.clear();
+        const std::string left = m_currentPath;
         m_currentPath = kDefaultScene;
         m_dirty = false;
         outResult = { true, "New scene." };
+        m_lastLoadFailed = false;
+        m_lastLoadMessage = outResult.message;
+        publishLoad(registry, left, m_currentPath, LoadMode::Replace, true, outResult);
         return true;
     }
 
@@ -52,17 +84,23 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
 
     m_pendingLoad = false;
     const std::string path = m_pendingPath;
+    const LoadMode mode = m_pendingMode;
     m_pendingPath.clear();
+    m_pendingMode = LoadMode::Replace;
 
-    outResult = SceneSerializer::Deserialize(registry, path);
+    outResult = SceneSerializer::Deserialize(registry, path, mode);
 
     // Only adopt the path on success. Deserialize is deliberately
     // non-destructive - it parses before it touches the registry - so a failed
     // load leaves the previous scene open, and the name has to agree with that
     // rather than pointing at a file that was never loaded.
+    m_lastLoadFailed = !outResult.ok;
+    m_lastLoadMessage = outResult.message;
     if (outResult.ok) {
+        const std::string left = m_currentPath;
         m_currentPath = path;
         m_dirty = false;
+        publishLoad(registry, left, m_currentPath, mode, false, outResult);
     }
     return true;
 }

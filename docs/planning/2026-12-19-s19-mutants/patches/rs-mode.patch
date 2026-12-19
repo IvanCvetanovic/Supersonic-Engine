@@ -1,0 +1,11 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -159,7 +159,7 @@
+                                      " at tick " + std::to_string(want.tick));
+         return;
+     }
+-    if (want.isNew != load.isNew || want.mode != load.mode) {
++    if (want.isNew != load.isNew) {
+         divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists " + describe(want));
+         return;
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/GlobalState.cpp
++++ b/src/core/GlobalState.cpp
+@@ -47,7 +47,7 @@
+         found->second = value;
+         return SetResult::Ok;
+     }
+-    if (m_floats.size() >= kMaxEntries) return SetResult::Full;
++    if (m_floats.size() > kMaxEntries) return SetResult::Full;
+     m_floats.emplace(std::string(name), value);
+     return SetResult::Ok;
+ }

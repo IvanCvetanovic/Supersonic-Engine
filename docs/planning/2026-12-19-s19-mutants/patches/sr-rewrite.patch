@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -669,7 +669,7 @@
+         // The references of the file's entities that named a number a survivor holds meant the file's own entity of that number, which has another now.
+         std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+         for (const auto& [entity, fileId] : renumbering) renumbered.emplace(fileId, EntityIds::Of(registry, entity));
+-        SceneSwitch::RewriteReferences(registry, created, renumbered);
++        (void)renumbered;
+         if (!renumbered.empty()) {
+             SUPERSONIC_LOG_INFO("SceneSwitch") << renumbered.size() << (renumbered.size() == 1 ? " entity of the scene was" : " entities of the scene were")
+                                                << " renumbered, because an id they ask for is held (or still named) by an entity that is kept; the references to "

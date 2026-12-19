@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -721,7 +721,7 @@
+             if (!value.IsString() || store->SetString(name, value.AsString()) != GlobalState::SetResult::Ok) ++skipped;
+         }
+     }
+-    if (skipped > 0) {
++    if (false) {
+         SUPERSONIC_LOG_WARN("GlobalState") << skipped << (skipped == 1 ? " entry" : " entries") << " of the snapshot's Globals block could not be loaded and "
+                                            << (skipped == 1 ? "was" : "were") << " skipped (a name of 1 to " << GlobalState::kMaxNameBytes << " bytes with no control character, a finite number or a string of at most "
+                                            << GlobalState::kMaxStringBytes << " bytes, and at most " << GlobalState::kMaxEntries << " of each kind).";

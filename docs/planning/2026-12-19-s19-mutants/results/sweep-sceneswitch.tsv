@@ -1,0 +1,61 @@
+# sceneswitch src/core/SceneSwitch.cpp lines 0-0: 60 candidate statements; suites test_scenemanager,test_serialize,test_undo,test_determinism,test_scripts
+sceneswitch:23	KILLED	test_scenemanager	return "'" + tag->tag + "'"; | one line says which entity was made a root: 0 | 5s
+sceneswitch:25	SURVIVED		if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) return "the en |  | 5s
+sceneswitch:26	NOT-A-MUTANT (does not build)	return "entity #" + std::to_string(static_cast<uint32_t>(entt::to_entity(entity)));
+sceneswitch:43	NOT-A-MUTANT (does not build)	const std::function<void(EntityRef&)>& m_visit;
+sceneswitch:50	NOT-A-MUTANT (does not build)	std::unordered_set<entt::entity> kept;
+sceneswitch:51	KILLED	test_scenemanager,test_scripts	for (const entt::entity entity : registry.view<PersistOnLoadComponent>()) kept.insert(entity); | the kept entity and the file's two stay, the rest are gone: 2 | 4s
+sceneswitch:52	SURVIVED		if (kept.empty()) return kept; |  | 6s
+sceneswitch:56	SURVIVED		if (kept.count(start) != 0 || rejected.count(start) != 0) continue; |  | 5s
+sceneswitch:58	NOT-A-MUTANT (does not build)	std::vector<entt::entity> chain;
+sceneswitch:59	NOT-A-MUTANT (does not build)	std::unordered_set<entt::entity> onChain;
+sceneswitch:60	NOT-A-MUTANT (does not build)	entt::entity cursor = start;
+sceneswitch:61	NOT-A-MUTANT (does not build)	bool anchored = false;
+sceneswitch:64	KILLED	test_scenemanager	anchored = true; | a kept entity keeps what hangs from it, tagged or not, to any depth | 5s
+sceneswitch:65	KILLED	test_scenemanager	break; | and its parent, which does not carry the tag, goes with the rest, and so does that parent's other ch | 5s
+sceneswitch:67	SURVIVED		if (rejected.count(cursor) != 0) break; |  | 5s
+sceneswitch:68	KILLED	test_scenemanager	chain.push_back(cursor); | a kept entity keeps what hangs from it, tagged or not, to any depth | 5s
+sceneswitch:69	NOT-A-MUTANT (does not build)	const auto* hierarchy = registry.try_get<HierarchyComponent>(cursor);
+sceneswitch:70	KILLED	test_scenemanager	if (hierarchy == nullptr) break; | exit 139 | 5s
+sceneswitch:71	KILLED	test_scenemanager	cursor = hierarchy->parent; | a kept entity keeps what hangs from it, tagged or not, to any depth | 5s
+sceneswitch:74	NOT-A-MUTANT (does not build)	if (anchored) kept.insert(member); else rejected.insert(member);
+sceneswitch:77	NOT-A-MUTANT (does not build)	return kept;
+sceneswitch:83	KILLED	test_scenemanager	if (auto* follow = registry.try_get<CameraFollowComponent>(entity)) visit(follow->target); | the camera rig's target of an incoming entity follows the number P was given, and does not find the  | 4s
+sceneswitch:84	KILLED	test_scenemanager	if (auto* attach = registry.try_get<BoneAttachComponent>(entity)) visit(attach->skinned); | so does a socket's skinned entity | 5s
+sceneswitch:86	NOT-A-MUTANT (does not build)	ReferenceVisitor visitor(visit);
+sceneswitch:88	NOT-A-MUTANT (does not build)	if (described.has(registry, entity)) described.visit(registry, entity, visitor);
+sceneswitch:93	NOT-A-MUTANT (does not build)	Plan plan;
+sceneswitch:94	NOT-A-MUTANT (does not build)	plan.kept = collectKept(registry);
+sceneswitch:96	KILLED	test_scenemanager	if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) plan.reserved. | the camera rig's target of an incoming entity follows the number P was given, and does not find the  | 4s
+sceneswitch:98	NOT-A-MUTANT (does not build)	if (reference.id != EntityIds::kNone) plan.reserved.insert(reference.id);
+sceneswitch:101	NOT-A-MUTANT (does not build)	return plan;
+sceneswitch:107	SURVIVED		if (plan.kept.count(entity) == 0) continue; |  | 4s
+sceneswitch:108	NOT-A-MUTANT (does not build)	HierarchyComponent& hierarchy = registry.get<HierarchyComponent>(entity);
+sceneswitch:109	NOT-A-MUTANT (does not build)	const entt::entity parent = hierarchy.parent;
+sceneswitch:110	SURVIVED		if (parent == entt::null) continue; |  | 4s
+sceneswitch:111	KILLED	test_scenemanager	if (registry.valid(parent) && plan.kept.count(parent) != 0) continue; | the links inside the kept tree are as they were | 4s
+sceneswitch:113	NOT-A-MUTANT (does not build)	const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+sceneswitch:114	KILLED	test_scenemanager	hierarchy.parent = entt::null; | the kept entity whose parent went is a root: no handle of a destroyed entity is left in the world | 4s
+sceneswitch:115	NOT-A-MUTANT (does not build)	TransformSystem::SetWorldMatrix(registry, entity, world);
+sceneswitch:116	KILLED	test_scenemanager	SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: i | one line says which entity was made a root: 0 | 4s
+sceneswitch:121	SURVIVED		if (plan.kept.count(entity) == 0) continue; |  | 4s
+sceneswitch:122	NOT-A-MUTANT (does not build)	JointComponent& joint = registry.get<JointComponent>(entity);
+sceneswitch:123	SURVIVED		if (joint.connectedBody == entt::null) continue; |  | 4s
+sceneswitch:124	KILLED	test_scenemanager	if (registry.valid(joint.connectedBody) && plan.kept.count(joint.connectedBody) != 0) continue; | a kept joint whose other end is kept too is left alone | 4s
+sceneswitch:126	NOT-A-MUTANT (does not build)	<< std::endl;
+sceneswitch:127	KILLED	test_scenemanager	joint.connectedBody = entt::null; | a kept joint whose other end was destroyed hangs from the world anchor, and holds no handle of a dea | 4s
+sceneswitch:131	NOT-A-MUTANT (does not build)	std::vector<entt::entity> doomed;
+sceneswitch:133	NOT-A-MUTANT (does not build)	if (plan.kept.count(entity) == 0) doomed.push_back(entity);
+sceneswitch:135	KILLED	test_scenemanager,test_scripts	for (const entt::entity entity : doomed) registry.destroy(entity); | the kept entity and the file's two stay, the rest are gone: 5 | 4s
+sceneswitch:140	SURVIVED		if (renumbered.empty()) return; |  | 4s
+sceneswitch:142	NOT-A-MUTANT (does not build)	if (const auto found = renumbered.find(reference.id); found != renumbered.end()) reference.id = foun
+sceneswitch:144	NOT-A-MUTANT (does not build)	for (const entt::entity entity : incoming) ForEachReference(registry, entity, rewrite);
+sceneswitch:148	SURVIVED		if (plan.kept.empty()) return; |  | 4s
+sceneswitch:151	NOT-A-MUTANT (does not build)	if (const auto* tag = registry.try_get<TagComponent>(entity); tag != nullptr && !tag->tag.empty()) k
+sceneswitch:153	NOT-A-MUTANT (does not build)	size_t copies = 0;
+sceneswitch:154	NOT-A-MUTANT (does not build)	std::string first;
+sceneswitch:156	NOT-A-MUTANT (does not build)	const auto* tag = registry.try_get<TagComponent>(entity);
+sceneswitch:157	KILLED	test_scenemanager	if (tag == nullptr || keptNames.count(tag->tag) == 0) continue; | a Switch whose file shares no name with a kept entity logs no warning | 4s
+sceneswitch:158	KILLED	test_scenemanager	if (copies++ == 0) first = tag->tag; | one warning names it: 0 | 4s
+sceneswitch:160	KILLED	test_scenemanager	if (copies == 0) return; | a Switch whose file shares no name with a kept entity logs no warning | 4s
+sceneswitch:166	NOT-A-MUTANT (does not build)	for (const entt::entity entity : plan.kept) InterpolationSystem::Snap(registry, entity);

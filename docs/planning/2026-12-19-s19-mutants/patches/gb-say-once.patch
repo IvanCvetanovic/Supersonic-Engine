@@ -1,0 +1,10 @@
+--- a/src/core/ScriptGlobalsBlock.cpp
++++ b/src/core/ScriptGlobalsBlock.cpp
+@@ -44,7 +44,6 @@
+         case GlobalState::SetResult::Full: flag = &said.full; break;
+         case GlobalState::SetResult::Ok: return;
+     }
+-    if (*flag) return;
+     *flag = true;
+     // The name is cut for the line: it may be as long as a script cared to make it, and the line is for a person.
+     const std::string shown = std::string(name).substr(0, 40);
