@@ -3915,8 +3915,9 @@ each body of the scene ends). The `tiles` scene of `physics_bench` (a 256 x 64 m
 
 The viewport used to hand the gizmo to ImGuizmo and write back what it gave (the entity's own axes, no rounding, no pivot), fly the camera with the right button and nothing
 else, draw a ground grid on y = 0 only (edge-on in a 2D view, so nothing) and place a double-clicked prefab 6 units in front of the eye. Everything here is the EDITOR's: it is
-not in the tick (none of the twenty steps of 8f reads it), nothing in it reaches a hash, a recording, a script or a scene, a packaged game links none of it, and no `.spv` or
-`UPGRADING.md` entry moved (the card's item says none).
+not in the tick (none of the twenty steps of 8f reads it), nothing in it reaches a hash, a recording, a script or a scene, a packaged game never runs it (`BuildUI` hands a game to
+`buildGameView` and returns before any of it; it is LINKED into every program that has a `SupersonicApp`, as the rest of the editor is: 24 `Supersonic::Placement::` symbols in
+`SupersonicEngine` and none in `SupersonicHeadless`, measured with `nm`), and no `.spv` or `UPGRADING.md` entry moved (the card's item says none).
 
 **What is arithmetic is not ImGui.** `editor/PlacementMath.{hpp,cpp}` is the rules with no window and no registry: `SnapValue`, `SnapMovedAxes`, `SnapActive`, `RelativeSnap`,
 `PivotPoint`, `ApplyGizmoDelta`, `IsPlaneView2D`, `GizmoAxisMask`, `GridVisible`, `EmitXYGrid`, `RayPlane`, `ChooseDropPoint`, `SnapDrop` and `AabbEntryNormal`;
@@ -3927,9 +3928,15 @@ only call them, and are what no suite runs: a real pointer is the local handoff'
 
 **The gizmo.** ImGuizmo's translate snap rounds the CUMULATIVE delta from where the drag began, so an object at x = 0.37 with a step of 1 lands on 1.37, a lattice of its own and
 not the grid. The gizmo is therefore given no translate snap, and the move it returns is rounded to the lattice here (`SnapMovedAxes`) on the axes the drag moved (by more than
-1e-5, relative), in the frame of the entity's PARENT (so the numbers the inspector shows are the rounded ones; the toolbar's World switches to the world's axes). An axis the
-drag did not touch keeps exactly the value it had, and a move that changed nothing returns what it was given bit for bit: pressing a handle never jumps the object. Rotate and
-scale use ImGuizmo's own snap array (degrees, a factor), which is relative to the drag's start, as the item asks of position only. Ctrl inverts the toolbar's Snap while held; the
+1e-5 or by 8 ulps of the largest coordinate involved, whichever is more, so an object at x = 10000 is not frozen by the float's own rounding), in the frame of the entity's PARENT (so
+the numbers the inspector shows are the rounded ones; the toolbar's World switches to the world's axes). In the world's frame (and under no parent) an axis the drag did not touch
+keeps exactly the value it had; in a turned parent's frame it keeps it to the rounding of the world coordinates. A move that changed nothing returns what it was given bit for bit:
+pressing a handle never jumps the object. **What the snap is, and is not:** the lattice is the parent's own, so under a parent that sits at a fractional position or is turned it is
+not the drawn grid (the grid is the world's); the moved axes are those of the parent's frame (or the world's) and not the gizmo's own, so dragging along a turned object's own
+arrow moves, and rounds, every axis the arrow has a component on; with the Center pivot it is the entity's ORIGIN that is rounded and not the pivot. A step with no float lattice
+(its quotient overflows) returns the value as it was, never an infinity. Rotate and scale use ImGuizmo's own snap array (degrees, a factor), which is relative to the drag's start, as
+the item asks of position only; ImGuizmo snaps the cumulative value, so on the click frame a scale of 1.0 under a step that does not divide it (0.3: 0.9) would resize on a bare
+click, and `DragSnapGate` holds the snap back until the pointer has moved since the press. Ctrl inverts the toolbar's Snap while held; the
 toolbar (Snap with a steps popup, Local or World, Origin or Center) is `EditorLayer::drawViewportOverlay`'s second row and is not saved anywhere. **ImGuizmo forces the scale
 tool to the entity's own axes** whatever the space toggle says (`ComputeContext` is given LOCAL for a scale), so World changes move and rotate only.
 
@@ -3937,42 +3944,51 @@ The Center pivot draws the gizmo at the world image of the middle of the entity'
 `ApplyGizmoDelta(entityWorld, gizmoBefore, gizmoAfter) = gizmoAfter * inverse(gizmoBefore) * entityWorld` turns whatever the gizmo did into the entity's own move about it. With
 the Origin pivot the gizmo IS the entity's matrix and the answer is `gizmoAfter` itself, so today's write-back is bit for bit unchanged; a gizmo that came back as it went in (the
 click frame of a drag) moves nothing; a gizmo with no inverse moves nothing. A nine-slice keeps the Origin (S15's scale tool grows the box and puts the matrix's lengths back, and
-a pivot at the middle of the box would move the origin). In the plane view of a 2D scene (an orthographic camera within half a degree of square to Z) ImGuizmo's axis mask hides Z,
-which for translate leaves X, Y and the XY square, for rotate the Z ring only and for scale X and Y (one mask serves all three; it is global state and is set on every call). A
+a pivot at the middle of the box would move the origin). In the plane view of a 2D scene (an orthographic camera within half a degree of square to Z) ImGuizmo's axis mask hides the gizmo's axis that points into the screen
+(`GizmoAxisMask(camera, localAxes, gizmo)`: ImGuizmo indexes the mask by the GIZMO's own axes, which are the world's in World mode and the entity's in Local mode and in scale, so for
+an entity turned 90 degrees about Y it is its X, and for one tipped 45 degrees none), which for translate leaves the other two and the square between them, for rotate that ring only and
+for scale those two (one mask serves all three; it is global state and is set on every call). A
 Top view is square to Y and keeps all three axes. While Alt is held in a perspective view ImGuizmo is disabled (unless a drag is already in progress), because Alt + left drag is
 the orbit.
 
 **The camera.** `SetOrthographic(true)` squares the view to Front (yaw -90, pitch 0) unless it already is one of the six axis views, and restores yaw, pitch and position on
 the way back. The axis views keep the distance to the pivot (Top and Bottom are 89.99 degrees because `CameraComponent::updateCameraVectors` has no right vector at 90): View >
 Camera, Numpad 1, 3 and 7 (Ctrl for the other side), Numpad 5 flips the projection. The pivot is the selection's bounds centre, handed in every frame, else the point
-`OrbitDistance()` ahead of the eye. Alt + left drag orbits (perspective only: a 2D view stays square to its plane); the orbit turns the eye's offset from the pivot by the rotation
+`OrbitDistance()` ahead of the eye. Alt + left drag orbits (perspective only: a 2D view stays square to its plane), and starts on the CLICK with Alt already held (`EditorCamera::OrbitStarts`, with `PressEdge`), not
+whenever both are down, so Alt touched in the middle of a gizmo drag does not turn the camera under it; the orbit turns the eye's offset from the pivot by the rotation
 the camera actually made, so the pivot keeps its place on the screen even where the pitch stops short of the pole. The middle button pans in both projections at the
-world-per-pixel of the pivot's depth and wins over an orbit; the wheel dollies toward the pivot (0.88 a notch, the depth held to 0.05..5000) and, with the right button down, sets the fly speed (x1.2 a notch, 0.25..200,
-shown in the statistics overlay and a View menu slider). Home frames everything drawn and switched on (`SceneBounds`), growing the far plane when the scene is wider than it. **The W
+world-per-pixel of the pivot's depth and wins over an orbit; the wheel dollies toward the pivot (0.88 a notch; the depth is the pivot's distance along the view, held to 0.05..5000, else its distance from the eye when it is behind or abeam of it,
+else 10, so flying past the selection does not leave a dolly of nothing) and, with the right button down, sets the fly speed (x1.2 a notch, 0.25..200,
+shown in the statistics overlay and a View menu slider). Home frames everything drawn and switched on (`SceneBounds`: a visible renderable, active in the hierarchy; a scene that draws nothing falls back to every box there is), growing the far
+plane when the scene is wider than it and bringing it back to the editor camera's 100 metres when a smaller scene is framed; a box with a coordinate past 10 million metres is refused
+with a status line and the camera left alone (no float frames it). Home and End are also ImGui's keyboard-navigation keys, so the scene takes them only while the viewport is hovered or
+focused (`SceneKeysApply`). **The W
 conflict:** the 2D view's WASD pan used to need no button, so W panned the view up and set the gizmo to Translate in the same frame (the hotkeys stand down only while the right
 button is down); `OrthoKeyPan` makes the pan keys need the right button and its latch, as the fly keys do. Alt + click does not pick, paint or start a collider handle.
 
 **The XY grid.** In a plane view the ground grid draws nothing, so the editor emits one itself through `WorldShapes` (the depth-tested list the renderer consumes and clears in the
 frame it draws), from the viewport half of `EditorLayer::BuildUI`: lines on the lattice of the snap step (X and Y), thinned by doubling the step until at most 64 cross the view (a
 view 5000 units wide with a step of 0.001 draws a grid and not four million lines), every tenth heavier, the x = 0 and y = 0 lines coloured, at z = +0.01 toward the camera (Front)
-or -0.01 (Back). `GridVisible(editing, gameMode, toggle, camera)` is the only gate: **editing, not a packaged game** (`BuildUI` hands a game to `buildGameView` and returns before
+or -0.01 (Back); where a lattice index would be past what an integer counts (the view centred 1e19 away) it draws nothing. `GridVisible(editing, gameMode, toggle, camera)` is the only gate: **editing, not a packaged game** (`BuildUI` hands a game to `buildGameView` and returns before
 this half), View > XY Grid on, and a plane view. So Play, a packaged game and a `--screenshot` of a game never see a line, and `EditorLayer::GridLinesLastFrame()` is what
 `tests/placement_host.cpp` prints. No shader, no blob.
 
 **The drop target.** After `ImGui::Image`, the viewport accepts the content browser's `SUPERSONIC_PREFAB`, `SUPERSONIC_MESH` and `SUPERSONIC_TEXTURE` payloads (editing only). While
 hovering, a cross in the overlay list shows where it would land; on release `PlaceAsset` puts the asset at `DropPointUnderRay`, selects it and `m_history.CommitIfChanged` takes
 ONE undo step. The point is the NEARER of the physics hit (`PhysicsSystem::Raycast`, triggers off) and the first drawn entity's bounds along the ray (a plain mesh standing on a floor
-is hit before the floor), else the ground y = 0, else 6 units ahead; in a plane view only the plane z = 0 counts, whatever a collider or a sprite says; a snapped drop rounds every
-axis but the surface's own. A prefab is placed with its root at the point, a mesh file becomes an entity with the inspector's `importMaterialOnResolve`, a texture a 1 x 1 unlit,
-transparent Quad sprite (the file's own size is not read). Edit > Drop to Ground (End) rests the selection's world-bounds bottom on the first collider below it, else y = 0
-(down only). S23 adds no component and no path field, so `AssetRefs::Collect` (S31) enumerates a placed entity's files like any other, which `test_camera` holds.
+is hit before the floor; a solid the ray begins inside is skipped, so an eye inside a room's volume drops on what is beyond it), else the ground y = 0 where it is met within the
+camera's far plane (a ray near the horizon does not land a hundred kilometres away), else, in an orthographic Left or Right view (where the ground is edge-on), the plane x = 0, else
+6 units ahead; in a plane view only the plane z = 0 counts, whatever a collider or a sprite says; a snapped drop rounds every axis but the surface's own. A prefab is placed with its root at the point, a mesh file becomes an entity with the inspector's `importMaterialOnResolve`, a texture a 1 x 1 unlit,
+transparent Quad sprite (the file's own size is not read). Edit > Drop to Ground (End) rests the bottom of the box round the selection AND everything that hangs from it (a group or prefab root has no box of its own; a switched-off child does not
+count) on the first collider below it that is not part of that subtree, else y = 0 (down only; a second press is a no-op, and an entity sunk into a floor stays where it is). S23 adds no component and no path field, so `AssetRefs::Collect` (S31) enumerates a placed entity's files like any other, which `test_camera` holds.
 
 **What is held and what is not.** `test_camera` holds every rule above against numbers worked out by hand (and each case was written against a stub and run red first); the
 mutants of `docs/planning/2026-12-19-s23-mutants/README.md` show which of them catch which defect. `tests/placement_host.cpp` runs the real editor with the grid and a placed
 gizmo at rest and `--screenshot-ui` shows the draw (the grid-line count is 0 in Play, with the toggle off and in every view that is not a plane view), and `tools/verify-placement-host.sh`
-holds that count in five runs, with controls, which is the only thing that holds the one call in `BuildUI` that decides when the grid is emitted (it is not in `tools/check.sh`; the gizmo's
+holds that count in five runs (above 0 where the grid is drawn, 0 elsewhere, and the Play control really in Play), with eight controls and in a scratch project folder, which is the only thing that holds the one call in `BuildUI` that decides when the grid is emitted (it is not in `tools/check.sh`; the gizmo's
 picture is not compared by anything automatic, because the statistics overlay prints the frame time: two mutants of the wiring survive for that reason, and the handoff's eyes steps are what stands in for them). **Not held by anything on the cloud box:**
-a drag with snap on, an orbit, a middle-button pan, a wheel dolly, a drop, Alt on a desktop whose window manager takes it, the numeric keypad, DPI, MSVC, a real GPU.
+a drag with snap on, an orbit (and Alt touched in the middle of a gizmo drag), a middle-button pan, a wheel dolly, a drop, a bare click on a scale or rotate handle under a step of 0.3,
+a yawed entity's handles in a Front view in Local mode, Home and End with the hierarchy focused, Alt on a desktop whose window manager takes it, the numeric keypad, DPI, MSVC, a real GPU.
 
 ### 8. Concurrency
 

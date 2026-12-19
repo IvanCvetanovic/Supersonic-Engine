@@ -41,13 +41,13 @@ bool usableStep(float step) { return std::isfinite(step) && step > 0.0f; }
 
 float maxAbs(const glm::vec3& v) { return std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z))); }
 
+// Within half a degree of square to an axis: cos(0.5 degree).
+constexpr float kPlaneViewCos = 0.99996192f;
+
 // How far apart two positions must be before a drag has moved an axis: eight spacings of the floats around the largest coordinate involved, but
 // never under a hundred-thousandth of a metre. What a matrix round trip leaves on an axis nobody touched is a few spacings of the coordinates it
 // went through, so the threshold grows with them: a fixed fraction of the LOCAL value (1e-5 of it) made a 8 cm pointer move at x = 10000 "no
 // move", and the object was left off the lattice, while the same move at x = 0 snapped.
-// Within half a degree of square to an axis: cos(0.5 degree).
-constexpr float kPlaneViewCos = 0.99996192f;
-
 constexpr float kMovedFloor = 1e-5f;
 constexpr float kMovedSpacings = 8.0f;
 
