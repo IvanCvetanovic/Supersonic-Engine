@@ -299,6 +299,21 @@ void InputRecording::PinRunSeed(entt::registry& registry) const {
     if (hasSeed) RandomService::Get(registry).PinRunSeed(seed);
 }
 
+namespace {
+
+// A scene path as a `load` line can carry it (review pass of S19): the path is the rest of the line, so a CR or LF in it ends the line (the file would refuse the half that is
+// left) and a path with nothing visible in it reads back as no path. Each CR and LF is written as a '?' and an empty or blank path as one '?'. A replay compares a load's path
+// only to warn (the checkpoint is the proof), so the sentence for a path that cannot be said is a warning and not a file nobody can read. Every other path is written as it is.
+std::string pathTheFileCanCarry(std::string path) {
+    for (char& c : path) {
+        if (c == '\r' || c == '\n') c = '?';
+    }
+    if (path.find_first_not_of(" \t") == std::string::npos) return "?";
+    return path;
+}
+
+} // namespace
+
 std::string InputRecording::Write(const InputRecording& recording) {
     std::ostringstream out;
 
@@ -330,7 +345,7 @@ std::string InputRecording::Write(const InputRecording& recording) {
     // as `scene`'s is. Present only when the run loaded after it started, and then the file is version 3 (versionNeededBy).
     for (const ReplaySceneLoad& load : recording.sceneLoads) {
         out << "load " << load.tick << ' ' << (load.isNew ? "new" : load.mode == LoadMode::Switch ? "switch" : "replace");
-        if (!load.isNew) out << ' ' << load.path;
+        if (!load.isNew) out << ' ' << pathTheFileCanCarry(load.path);
         out << '\n';
     }
 
@@ -1012,7 +1027,8 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                 if (!path.empty()) return fail(lineNumber, "a new scene names no path");
                 load.isNew = true;
             } else if (modeToken == "replace" || modeToken == "switch") {
-                if (path.empty()) return fail(lineNumber, "a load needs the path of the scene it opened");
+                // A path of nothing but blanks is no path: `load 5 switch   ` is a mode and some spaces, and a writer never makes one (pathTheFileCanCarry).
+                if (path.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "a load needs the path of the scene it opened");
                 if (modeToken == "switch") load.mode = LoadMode::Switch;
             } else {
                 return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)");

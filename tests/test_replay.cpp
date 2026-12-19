@@ -3390,11 +3390,38 @@ static void testASceneLoadLineRoundTripsAndOnlyThenIsTheFileVersionThree() {
         {"load 3\n", "no mode"},
         {"load\n", "nothing at all"},
         {"load 4 replace a.scene\nload 3 replace b.scene\n", "ticks that go backwards"},
+        {"load 3 switch   \n", "a switch whose path is nothing but spaces"},
+        {"load 3 replace \t \n", "a replace whose path is nothing but blanks"},
+        {"load 3 replace  \n", "a replace whose path is one blank (the writer never writes one)"},
     };
     for (const Bad& bad : refused) {
         const InputRecording read = InputRecording::Parse(head + bad.line + "end 5\n", "bad");
         CHECK_MSG(!read.ok, std::string("refused: ") + bad.why);
     }
+    // What Write could not say is not written: a CR or LF in a path ends the line (the file would refuse its own line), and a path with nothing visible in it reads as none. A path
+    // that differs is only a warning on replay (the checkpoint is the proof), so each CR and LF becomes a '?' and an empty or blank path is written as a '?'; every other
+    // path, spaces at either end and a tab inside included, is written as it is and reads back as it was.
+    InputRecording awkward = emptyRun(5);
+    awkward.sceneLoads.push_back({1, LoadMode::Replace, false, "a\nb.scene"});
+    awkward.sceneLoads.push_back({2, LoadMode::Switch, false, "carriage\r"});
+    awkward.sceneLoads.push_back({3, LoadMode::Replace, false, "   "});
+    awkward.sceneLoads.push_back({4, LoadMode::Switch, false, ""});
+    awkward.sceneLoads.push_back({5, LoadMode::Replace, false, "  padded \t name.scene  "});
+    const std::string awkwardText = InputRecording::Write(awkward);
+    const InputRecording awkwardBack = InputRecording::Parse(awkwardText, "awkward");
+    CHECK_MSG(awkwardBack.ok, "a file Write made from paths with a line break or nothing visible in them reads back: " + awkwardBack.error);
+    if (awkwardBack.ok && awkwardBack.sceneLoads.size() == 5) {
+        CHECK_MSG(awkwardBack.sceneLoads[0].path == "a?b.scene" && awkwardBack.sceneLoads[1].path == "carriage?",
+                  "a line break in a path is written as a question mark: '" + awkwardBack.sceneLoads[0].path + "', '" + awkwardBack.sceneLoads[1].path + "'");
+        CHECK_MSG(awkwardBack.sceneLoads[2].path == "?" && awkwardBack.sceneLoads[3].path == "?", "and a path that is blank or empty is written as one");
+        CHECK_MSG(awkwardBack.sceneLoads[4].path == "  padded \t name.scene  ", "while spaces at either end and a tab inside are kept exactly");
+        CHECK_MSG(awkwardBack.sceneLoads[0].mode == LoadMode::Replace && awkwardBack.sceneLoads[1].mode == LoadMode::Switch && awkwardBack.sceneLoads[0].tick == 1 && awkwardBack.sceneLoads[4].tick == 5,
+                  "the ticks and the modes are as they were");
+        CHECK_MSG(InputRecording::Write(awkwardBack) == awkwardText, "and a second write is the first byte for byte");
+    } else if (awkwardBack.ok) {
+        CHECK_MSG(false, "the five loads are read back (found " + std::to_string(awkwardBack.sceneLoads.size()) + ")");
+    }
+
     const InputRecording twice = InputRecording::Parse(head + "load 3 replace a.scene\nload 3 replace b.scene\nend 5\n", "twice");
     CHECK_MSG(twice.ok && twice.sceneLoads.size() == 2, "two loads on one tick are allowed: a script can ask twice in a frame and the later wins, but each applied one is a load");
 
