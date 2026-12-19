@@ -5,6 +5,7 @@
   mut.py sweep <file> <mode> <out-dir> a-b [c d-e ...]   delete one line (or one range) at a time
 
 mode "cpp": the file is a .cpp; ninja rebuilds its object and relinks test_assetwatcher.
+mode "text": the file is read as text by test_simdriver (SupersonicApp.cpp's wiring): nothing is rebuilt and only test_simdriver is run.
 mode "hdr": the file is a header; only test_assetwatcher.cpp.o is recompiled and linked against the library built from the unmutated tree
             (the library members the test pulls in do not use the mutated class: checked by nm in the README).
 """
@@ -97,6 +98,13 @@ def one(spec, outdir, extra_suites):
     patch = ''.join(difflib.unified_diff(text.splitlines(True), mutated.splitlines(True), 'a/' + spec['file'], 'b/' + spec['file'], n=2))
     open(os.path.join(outdir, mid + '.patch'), 'w').write(patch)
     mode = spec.get('mode', 'cpp')
+    if mode == 'text':
+        # A statement test_simdriver reads as TEXT (SupersonicApp.cpp's wiring): nothing is rebuilt, the suite reads the mutated file as it runs.
+        code, summary, out = run_test('test_simdriver')
+        open(os.path.join(outdir, mid + '.log'), 'w').write(out[-6000:])
+        reset()
+        return {'id': mid, 'what': spec.get('what', ''), 'verdict': 'KILLED' if code != 0 else 'SURVIVED',
+                'caught': ['test_simdriver (%s failures)' % summary] if code != 0 else []}
     ok, log = build(mode, ['test_assetwatcher'])
     if not ok:
         restore(path, mode, stamp, False)

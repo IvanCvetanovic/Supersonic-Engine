@@ -759,6 +759,43 @@ static void testAPathThatStaysPendingIsLookedAtLessOftenAndStillFiresWhenItSettl
     }
 }
 
+// The count of looks that did not settle a change belongs to ONE change: a path that took long to settle once is not looked at slowly the next time it is edited. (A statement
+// sweep deleted the resets at a settle, a revert and an Acknowledge, each redundant with the reset that starts a change, and showed that the one that starts a change is the
+// only one a test could miss: this is that test.)
+static void testTheCountOfUnsettledLooksStartsOverWithEachChange() {
+    Rig rig;
+    rig.files["art.png"] = {1000, 100};
+    rig.watcher.Watch("art.png");
+    rig.runFor(1.0);
+
+    // First change: a writer that moves for three seconds, so that the count passes the quick looks many times over, then stops.
+    const double firstStops = rig.now + 3.0;
+    rig.beforeStat = [&](const std::string& path) {
+        if (path == "art.png" && rig.now < firstStops) {
+            rig.files[path].size += 10;
+            rig.files[path].writeTime += 1;
+        }
+    };
+    while (rig.fired.empty() && rig.now < firstStops + 5.0) rig.frame();
+    CHECK_EQ(rig.fired.size(), size_t{1});
+
+    // Second change: five growths at the settle interval, then it holds. It is decided at the settle interval, as a first change would be.
+    rig.runFor(1.0);
+    int growsLeft = 5;
+    rig.beforeStat = [&](const std::string& path) {
+        if (path == "art.png" && growsLeft > 0) {
+            --growsLeft;
+            rig.files[path].size += 10;
+            rig.files[path].writeTime += 1;
+        }
+    };
+    const double started = rig.now;
+    while (rig.fired.size() < 2 && rig.now < started + 6.0) rig.frame();
+    CHECK_EQ(rig.fired.size(), size_t{2});
+    const double took = rig.firedAt.size() < 2 ? -1.0 : rig.firedAt[1] - started;
+    CHECK_MSG(took > 0.0 && took <= 1.2, "a second change is looked at as a first one is (quick looks, not the interval the first one ended on): fired after " + std::to_string(took));
+}
+
 static void testAFolderIsWatchedPerExtension() {
     // `WatchDirectory(dir, ext)` called a second time for the same folder with another extension used to answer 0 and ignore the second extension without a word: a folder
     // that holds prefabs and a second kind of file asked for later was half watched.
@@ -1380,10 +1417,12 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
         "    std::string raw = R\"x(// no ; comment \" here)x\";\n"
         "    std::string heroAfterRawPath;\n"
         "};\n"
+        "struct WithAMacro {\n"
         "#define MEMBERS \\\n"
         "    std::string ghostMacroPath; \\\n"
         "    std::string ghostMacroFile;\n"
-        "struct AfterTheMacro { std::string heroAfterMacroPath; };\n";
+        "    std::string heroAfterMacroPath;\n"
+        "};\n";
     const std::vector<std::string> found = AssetRefs::FindDrift({{"shapes.hpp", text}}, {}, {});
 
     const char* heroes[][2] = {
@@ -1393,7 +1432,7 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
         {"Shapes", "heroLastFile"}, {"Aliased", "heroAliasedPath"}, {"Aliased", "heroTypedefFile"}, {"Aliased", "heroNamespaceFile"}, {"Aliased", "heroAliasedClips"},
         {"Aliased", "heroListOfAliasedMeshes"}, {"Aligned", "heroAlignedPath"}, {"Attributed", "heroAttributedStructPath"}, {"Nested", "heroUnionFile"},
         {"Nested", "heroAnonymousSheet"}, {"WithLiterals", "heroUrlPath"}, {"WithLiterals", "heroAfterLiteralsFile"}, {"WithLiterals", "heroAfterRawPath"},
-        {"AfterTheMacro", "heroAfterMacroPath"},
+        {"WithAMacro", "heroAfterMacroPath"},
     };
     for (const auto& hero : heroes) {
         CHECK_MSG(anyContains(found, std::string(hero[0]) + "::" + hero[1] + " ("), std::string(hero[0]) + "::" + hero[1] + " is read:" + joined(found));
@@ -2280,6 +2319,7 @@ static void runTests() {
     testAZeroSizedFileNeverSettles();
     testTheWaitAfterAnUnsettledLookIsHeldToItsBits();
     testAPathThatStaysPendingIsLookedAtLessOftenAndStillFiresWhenItSettles();
+    testTheCountOfUnsettledLooksStartsOverWithEachChange();
     testAFolderIsWatchedPerExtension();
     testAcknowledgeClearsAPendingChange();
     testAcknowledgeForgetsWhatTheChangeWasPendingOn();
@@ -2319,4 +2359,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 571)
+TEST_MAIN("test_assetwatcher", 574)

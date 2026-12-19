@@ -336,16 +336,15 @@ struct Declaration {
 };
 
 // What `statement` (the text up to a `;`, or up to the `{` of an initialiser) declares when it is a data member of a string-like type: `std::string a, b = "x";`,
-// `[[maybe_unused]] const std::optional<std::string> c;`, `char d[64];`. Nothing for a function (a name followed by `(`), a reference, a static, a typedef or any
-// other statement.
+// `[[maybe_unused]] const std::optional<std::string> c;`, `char d[64];`. Nothing for any other statement, and the shape of the text is what says so: a function is a
+// name followed by `(`, a reference has an `&` where a name is, and a static, a typedef, a friend or a template starts with a word that is no type, so none of them
+// is a type followed by a list of names (a sweep of the statements found a regex that named those words and could not change an answer, and it was taken out).
 std::optional<Declaration> readDeclaration(std::string statement, const std::set<std::string>& aliases) {
     static const std::regex attributes(R"(\[\[[^\]]*\]\])");
     static const std::regex alignas_(R"(\balignas\s*\([^)]*\))");
     static const std::regex declarator(R"(^(\w+)\s*(\[[^\]]*\])?\s*(?:=.*)?$)");
     static const std::regex specifier(R"(^(?:inline|mutable|const|volatile)\b\s*)");
-    static const std::regex notAMember(R"(\b(?:static|typedef|using|friend|extern|return|template|operator|virtual)\b)");
     statement = collapsed(std::regex_replace(std::regex_replace(statement, attributes, " "), alignas_, " "));
-    if (std::regex_search(statement, notAMember)) return std::nullopt;
     std::smatch match;
     while (std::regex_search(statement, match, specifier)) statement = statement.substr(match.length());
 
@@ -369,7 +368,6 @@ std::optional<Declaration> readDeclaration(std::string statement, const std::set
         while (next < statement.size() && statement[next] == ' ') ++next;
         if (statement.compare(next, 5, "const") == 0 && (next + 5 == statement.size() || !isNameChar(statement[next + 5]))) at = next + 5;
         else if (next < statement.size() && statement[next] == '*') at = next + 1;
-        else if (next < statement.size() && statement[next] == '&') return std::nullopt;
         else break;
     }
     Declaration declaration;

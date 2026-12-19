@@ -171,14 +171,12 @@ void AssetWatcher::Acknowledge(const std::string& path) {
         // anyway.
         it->second.present = false;
         it->second.pending = false;
-        it->second.unsettled = 0;
         return;
     }
 
     it->second.confirmed = now;
     it->second.present = true;
     it->second.pending = false;
-    it->second.unsettled = 0;
     it->second.failures = 0;
 }
 
@@ -252,7 +250,7 @@ size_t AssetWatcher::Poll() {
             }
             entry.pending = true;
             entry.pendingStat = seen;
-            entry.unsettled = 0;
+            entry.unsettled = 0;   // the count of a change starts here, and nothing reads it between two (a settle, a revert and an Acknowledge need not clear it)
             entry.nextDue = now + m_options.settleInterval;
             continue;
         }
@@ -260,7 +258,6 @@ size_t AssetWatcher::Poll() {
         // Pending: a change has been seen, and this look decides whether the writer has finished.
         if (entry.present && seen == entry.confirmed) {
             entry.pending = false;   // it went back to what it was: nothing to reload
-            entry.unsettled = 0;
             entry.nextDue = nextRegular(entry.origin, now);
             continue;
         }
@@ -282,7 +279,6 @@ size_t AssetWatcher::Poll() {
         entry.confirmed = seen;
         entry.present = true;
         entry.pending = false;
-        entry.unsettled = 0;
         entry.nextDue = nextRegular(entry.origin, now);
         changed.push_back(path);
     }
