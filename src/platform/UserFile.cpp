@@ -48,6 +48,17 @@ std::string utf8(const fs::path& path) {
 
 std::string reason(int code) { return std::error_code(code, std::generic_category()).message(); }
 
+// An open or a read that failed for a reason another try may not repeat: the file is held for the moment (a sharing or a lock violation from the C runtime on Windows is EACCES,
+// which is what a virus scanner or an indexer gives for the few milliseconds it has the file), it is busy, or the call was interrupted. A permission that is really missing is
+// EACCES too, and costs the other tries (three waits of the read's delay) before it is answered as what it is.
+bool transientErrno(int code) {
+    if (code == EACCES || code == EBUSY || code == EAGAIN || code == EINTR) return true;
+#if defined(ETXTBSY)
+    if (code == ETXTBSY) return true;
+#endif
+    return false;
+}
+
 std::string describe(const std::string& what, const fs::path& path, const std::string& why) {
     return what + " " + utf8(path) + ": " + why;
 }
@@ -246,26 +257,10 @@ bool renameOver(const fs::path& from, const fs::path& to, std::string& error) {
     return false;
 }
 
-void sweepStaleTemps(const fs::path& folder, const std::vector<fs::path::string_type>& prefixes, std::int64_t olderThanSeconds, std::string& warning) {
-    std::error_code ec;
-    const auto now = fs::file_time_type::clock::now();
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-        const fs::path::string_type name = it->path().filename().native();
-        if (!IsTempName(utf8(it->path().filename()))) continue;
-        bool ours = false;
-        for (const fs::path::string_type& prefix : prefixes) {
-            if (name.compare(0, prefix.size(), prefix) == 0) ours = true;
-        }
-        if (!ours) continue;
-        std::error_code entryError;
-        if (!it->is_regular_file(entryError)) continue;
-        const auto modified = it->last_write_time(entryError);
-        if (entryError) continue;
-        if (now - modified <= std::chrono::seconds(olderThanSeconds)) continue;
-        if (!fs::remove(it->path(), entryError) && entryError && warning.empty()) {
-            warning = describe("could not remove the stale temporary file", it->path(), entryError.message());
-        }
-    }
+// Whether a modification time is further than `seconds` from now in EITHER direction: a temp made when the clock was wrong is dated ahead, and never becomes old.
+bool farFromNow(fs::file_time_type modified, fs::file_time_type now, std::int64_t seconds) {
+    const auto limit = std::chrono::seconds(seconds);
+    return modified > now ? modified - now > limit : now - modified > limit;
 }
 
 } // namespace
@@ -343,7 +338,9 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
         }
     }
     if (options.staleAfterSeconds > 0) {
-        sweepStaleTemps(folder, {tempPrefix(target), tempPrefix(BackupPath(target))}, options.staleAfterSeconds, result.warning);
+        std::string sweepWarning;
+        SweepStaleTemps(target, options.staleAfterSeconds, &sweepWarning);
+        if (result.warning.empty()) result.warning = sweepWarning;
     }
     result.ok = true;
     return result;
@@ -389,9 +386,10 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
         }
 
         errno = 0;
-        FILE* file = openFile(path, "rb", L"rb");
+        const int injected = options.openFault ? options.openFault(attempt) : 0;
+        FILE* file = injected != 0 ? nullptr : openFile(path, "rb", L"rb");
         if (file == nullptr) {
-            const int code = errno;
+            const int code = injected != 0 ? injected : errno;
             if (code == ENOENT) {
                 // Gone between the look and the open: somebody is replacing it. Look again.
                 result.status = ReadStatus::Unstable;
@@ -401,6 +399,12 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
             }
             result.status = ReadStatus::Unreadable;
             result.error = describe("could not open", path, reason(code));
+            if (transientErrno(code)) {
+                // Held for the moment: a scanner, an indexer, a sync client. Wait and ask again; after the last attempt it is what the system said, Unreadable.
+                result.error += last ? "" : " (will try again)";
+                retry();
+                continue;
+            }
             return result;
         }
         std::string text;
@@ -431,6 +435,11 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
         if (failed) {
             result.status = ReadStatus::Unreadable;
             result.error = describe("could not read", path, reason(readErrno));
+            if (transientErrno(readErrno)) {
+                // A byte range another process has locked reads as a violation, for as long as it holds it.
+                retry();
+                continue;
+            }
             return result;
         }
 
@@ -493,6 +502,10 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
     ec.clear();
     fs::rename(path, chosen, ec);
     if (ec) return fail(describe("could not move aside", path, ec.message()));
+    // A rename keeps the modification time of the CONTENTS, and "the oldest is replaced" must mean the one moved aside first: a file written a year ago that was moved aside a
+    // second ago is the newest evidence there is. Stamped now (best effort: where it cannot be, the order falls back to the contents', as it was).
+    ec.clear();
+    fs::last_write_time(chosen, fs::file_time_type::clock::now(), ec);
     return chosen;
 }
 
@@ -524,6 +537,15 @@ RecoverResult ReadRecovering(const fs::path& path,
         std::string moveError;
         out.movedTo = MoveAside(path, &moveError);
         note += out.movedTo.empty() ? "; it could not be moved aside (" + moveError + ")" : "; moved to " + utf8(out.movedTo.filename());
+        if (!out.movedTo.empty() && primary.status == ReadStatus::TooLarge) {
+            // The evidence of a file past the limit is its head, kept to the limit the reader had: sixteen copies of a hundred megabytes are not evidence, they are a full disk.
+            std::error_code sizeError;
+            const std::uintmax_t size = fs::file_size(out.movedTo, sizeError);
+            if (!sizeError && size > options.maxBytes) {
+                fs::resize_file(out.movedTo, options.maxBytes, sizeError);
+                if (!sizeError) note += " (kept the first " + std::to_string(options.maxBytes) + " bytes of " + std::to_string(size) + ")";
+            }
+        }
     }
 
     const fs::path bak = BackupPath(path);
@@ -567,6 +589,34 @@ fs::path CreateTemp(const fs::path& target, std::string* error) {
     }
     std::fclose(file);
     return temp;
+}
+
+int SweepStaleTemps(const fs::path& target, std::int64_t olderThanSeconds, std::string* warning) {
+    const fs::path folder = parentOf(target);
+    const std::vector<fs::path::string_type> prefixes = {tempPrefix(target), tempPrefix(BackupPath(target))};
+    int removed = 0;
+    std::error_code ec;
+    const auto now = fs::file_time_type::clock::now();
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path::string_type name = it->path().filename().native();
+        if (!IsTempName(utf8(it->path().filename()))) continue;
+        bool ours = false;
+        for (const fs::path::string_type& prefix : prefixes) {
+            if (name.compare(0, prefix.size(), prefix) == 0) ours = true;
+        }
+        if (!ours) continue;
+        std::error_code entryError;
+        if (!it->is_regular_file(entryError)) continue;
+        const auto modified = it->last_write_time(entryError);
+        if (entryError) continue;
+        if (!farFromNow(modified, now, olderThanSeconds)) continue;
+        if (fs::remove(it->path(), entryError)) {
+            ++removed;
+        } else if (entryError && warning != nullptr && warning->empty()) {
+            *warning = describe("could not remove the stale temporary file", it->path(), entryError.message());
+        }
+    }
+    return removed;
 }
 
 bool SyncFile(const fs::path& path, std::string* error) {

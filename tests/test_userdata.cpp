@@ -16,11 +16,13 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AtomicFile.hpp"
 #include "platform/ExecutablePath.hpp"
 #include "platform/UserFile.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -857,6 +859,169 @@ void testAWriteSyncsTheFileAndTheFolderAndAnExistingFilesModeSurvives() {
 }
 
 
+// --- What the review of S20 found: a lock that clears, a size that is bounded, an order that means what it says, a sweep that reaches the editor's files --------------------
+
+void testAnOpenThatFailsForAMomentIsRetriedAndOneThatFailsForGoodIsNotHidden() {
+    Scratch scratch("transient");
+    const fs::path target = scratch / "settings.json";
+    put(target, "{\"gen\":2}");
+    put(uf::BackupPath(target), "{\"gen\":1}");
+
+    // A scanner or an indexer holding the file answers the open with a sharing violation (EACCES from the C runtime) for a few milliseconds. The read waits and tries again; it does
+    // not take the answer for the file's, read the older generation and let the next save replace the newer one with it.
+    for (const int code : {EACCES, EBUSY, EAGAIN}) {
+        int calls = 0;
+        uf::ReadOptions lock;
+        lock.retryDelayMs = 1;
+        lock.openFault = [&](int attempt) { ++calls; return attempt < 2 ? code : 0; };
+        const uf::ReadResult read = uf::ReadWhole(target, lock);
+        CHECK_MSG(read.ok() && read.text == "{\"gen\":2}", "errno " + std::to_string(code) + ": " + read.error);
+        CHECK_MSG(calls == 3, "errno " + std::to_string(code) + ": two refusals and the open that worked (" + std::to_string(calls) + " calls)");
+    }
+
+    // Recovery takes the PRIMARY when the lock clears, and moves nothing aside.
+    {
+        uf::ReadOptions lock;
+        lock.retryDelayMs = 1;
+        lock.openFault = [](int attempt) { return attempt == 0 ? EACCES : 0; };
+        const uf::RecoverResult recovered = uf::ReadRecovering(target, accepts, lock);
+        CHECK_MSG(recovered.source == uf::RecoverSource::Primary && recovered.text == "{\"gen\":2}", "the newer generation: " + recovered.note);
+        CHECK_MSG(recovered.movedTo.empty() && listing(scratch.dir).size() == 2, "and nothing moved: " + joined(listing(scratch.dir)));
+    }
+
+    // A refusal that does not clear is Unreadable after the last attempt (and not before it), not moved aside, and the backup answers: what the permission leg of M10 holds.
+    {
+        int calls = 0;
+        uf::ReadOptions locked;
+        locked.attempts = 4;
+        locked.retryDelayMs = 1;
+        locked.openFault = [&](int) { ++calls; return EACCES; };
+        const uf::ReadResult read = uf::ReadWhole(target, locked);
+        CHECK_MSG(read.status == uf::ReadStatus::Unreadable && !read.error.empty() && read.text.empty(), read.error);
+        CHECK_MSG(calls == 4, "every attempt was made (" + std::to_string(calls) + ")");
+    }
+    // An error that is not a lock is final at once: another open would say the same.
+    {
+        int calls = 0;
+        uf::ReadOptions broken;
+        broken.retryDelayMs = 1;
+        broken.openFault = [&](int) { ++calls; return EIO; };
+        const uf::ReadResult read = uf::ReadWhole(target, broken);
+        CHECK_MSG(read.status == uf::ReadStatus::Unreadable && calls == 1, "EIO is answered once (" + std::to_string(calls) + " calls): " + read.error);
+    }
+    // A file that vanished between the look and the open still reads Unstable when it never comes back, and Ok when it does.
+    {
+        int calls = 0;
+        uf::ReadOptions vanishing;
+        vanishing.retryDelayMs = 1;
+        vanishing.openFault = [&](int attempt) { ++calls; return attempt == 0 ? ENOENT : 0; };
+        CHECK_MSG(uf::ReadWhole(target, vanishing).ok() && calls == 2, "a vanished file is looked for again");
+    }
+}
+
+void testAFileTooLargeToReadIsKeptAsItsFirstBytesOnly() {
+    Scratch scratch("toolarge");
+    const fs::path target = scratch / "settings.json";
+    put(uf::BackupPath(target), "{\"gen\":1}");
+    put(target, "{\"pad\":\"" + std::string(100000, 'x') + "\"}");
+
+    uf::ReadOptions small;
+    small.maxBytes = 4096;
+    const uf::RecoverResult recovered = uf::ReadRecovering(target, accepts, small);
+    CHECK_MSG(recovered.primary == uf::ReadStatus::TooLarge && recovered.source == uf::RecoverSource::Backup, recovered.note);
+    CHECK_MSG(recovered.movedTo.filename() == "settings.json.bad-1", recovered.movedTo.string());
+    // The evidence is what a person opens to see what happened: the head of it. A hundred megabytes, sixteen times over, is not evidence and fills a disk.
+    CHECK_MSG(sizeOf(recovered.movedTo) == 4096, "kept to the limit the reader had: " + std::to_string(sizeOf(recovered.movedTo)));
+    CHECK_MSG(slurp(recovered.movedTo).compare(0, 8, "{\"pad\":\"") == 0, "and it is the head of the file");
+    CHECK_MSG(recovered.note.find("first 4096 bytes") != std::string::npos, "the note says it was cut: " + recovered.note);
+
+    // MoveAside itself keeps what it is asked to move whole (a file that was refused for another reason is all the evidence there is).
+    put(scratch / "other.json", std::string(10000, 'y'));
+    const fs::path whole = uf::MoveAside(scratch / "other.json");
+    CHECK_MSG(sizeOf(whole) == 10000, "a plain move is a rename: " + std::to_string(sizeOf(whole)));
+}
+
+void testTheCopyThatIsReplacedWhenAllSixteenAreTakenIsTheOneMovedAsideFirst() {
+    // "The oldest" is by when a file was moved aside, not by the modification time of its contents, which a rename keeps: a file whose content was last written a year ago and
+    // that was moved aside a second ago is the NEWEST evidence, and replacing it first throws away what the layer exists to keep.
+    Scratch scratch("rotation");
+    const fs::path file = scratch / "f.json";
+    for (int i = 1; i <= 17; ++i) {
+        put(file, "bad " + std::to_string(i));
+        std::error_code ec;
+        // Contents last written longer ago the later they are moved aside: content time and move order disagree.
+        fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::hours(24 * i), ec);
+        std::string error;
+        CHECK_MSG(!uf::MoveAside(file, &error).empty(), error);
+    }
+    CHECK_MSG(slurp(scratch / "f.json.bad-1") == "bad 17", "the first moved aside was replaced: " + slurp(scratch / "f.json.bad-1"));
+    CHECK_MSG(slurp(scratch / "f.json.bad-16") == "bad 16", "and the last of the sixteen, with the oldest contents, was kept: " + slurp(scratch / "f.json.bad-16"));
+}
+
+void testAStaleTempIsSweptWhetherItsClockWasRightOrNot() {
+    Scratch scratch("sweep");
+    const fs::path target = scratch / "settings.json";
+    const auto now = fs::file_time_type::clock::now();
+    std::error_code ec;
+    put(scratch / "settings.json.tmp-past", "x");
+    put(scratch / "settings.json.tmp-future", "x");
+    put(scratch / "settings.json.tmp-skew", "x");
+    fs::last_write_time(scratch / "settings.json.tmp-past", now - std::chrono::hours(72), ec);
+    fs::last_write_time(scratch / "settings.json.tmp-future", now + std::chrono::hours(72), ec);
+    fs::last_write_time(scratch / "settings.json.tmp-skew", now + std::chrono::minutes(5), ec);
+    CHECK(uf::WriteAtomic(target, "{}").ok);
+    CHECK_MSG(!fs::exists(scratch / "settings.json.tmp-past"), "a temp from three days ago is gone");
+    CHECK_MSG(!fs::exists(scratch / "settings.json.tmp-future"), "and one dated three days AHEAD (a clock that was wrong when it was made) is gone too");
+    CHECK_MSG(fs::exists(scratch / "settings.json.tmp-skew"), "five minutes ahead is a little skew, and may be another process's: left");
+
+    std::string warning;
+    CHECK_MSG(uf::SweepStaleTemps(target, 3600, &warning) == 0 && fs::exists(scratch / "settings.json.tmp-skew"), "the function counts what it removed: none");
+    fs::last_write_time(scratch / "settings.json.tmp-skew", now - std::chrono::hours(2), ec);
+    CHECK_MSG(uf::SweepStaleTemps(target, 3600, &warning) == 1 && !fs::exists(scratch / "settings.json.tmp-skew") && warning.empty(), "and one: " + warning);
+}
+
+void testAnEditorsFileLeavesNoStaleTempBehindItEither() {
+    // AtomicFile moved from one fixed "<file>.tmp", which the next save overwrote, to a temp of its own name: one more file per killed save, for ever, unless something sweeps.
+    Scratch scratch("atomicsweep");
+    const fs::path scene = scratch / "level.scene";
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(240);
+    std::error_code ec;
+    put(scratch / "level.scene.tmp-deadbeef0001", "half");
+    put(scratch / "other.scene.tmp-deadbeef0002", "half");
+    fs::last_write_time(scratch / "level.scene.tmp-deadbeef0001", old, ec);
+    fs::last_write_time(scratch / "other.scene.tmp-deadbeef0002", old, ec);
+    {
+        AtomicFile file(scene.string());
+        CHECK(file.IsOpen());
+        file.Stream() << "{}";
+        CHECK(file.Commit());
+    }
+    CHECK_MSG(!fs::exists(scratch / "level.scene.tmp-deadbeef0001"), "the file's own stale temp is swept by its next good save");
+    CHECK_MSG(fs::exists(scratch / "other.scene.tmp-deadbeef0002"), "another file's is not its to remove");
+    CHECK_MSG(slurp(scene) == "{}", "and the save is the save");
+
+    // Once per file per run: a second save does not list the folder again (a kill between the two leaves a temp the third run's save takes).
+    put(scratch / "level.scene.tmp-deadbeef0003", "half");
+    fs::last_write_time(scratch / "level.scene.tmp-deadbeef0003", old, ec);
+    {
+        AtomicFile file(scene.string());
+        file.Stream() << "{\"again\":1}";
+        CHECK(file.Commit());
+    }
+    CHECK_MSG(fs::exists(scratch / "level.scene.tmp-deadbeef0003"), "the folder is listed once per file per run, not on every save");
+
+    // A caller that writes thousands of files into one folder says no, and the folder is not listed at all.
+    const fs::path meta = scratch / "texture.png.meta";
+    put(scratch / "texture.png.meta.tmp-deadbeef0004", "half");
+    fs::last_write_time(scratch / "texture.png.meta.tmp-deadbeef0004", old, ec);
+    {
+        AtomicFile file(meta.string(), /*binary*/ true, /*sweepStaleTemps*/ false);
+        file.Stream() << "{}";
+        CHECK(file.Commit());
+    }
+    CHECK_MSG(fs::exists(scratch / "texture.png.meta.tmp-deadbeef0004"), "the opt-out leaves the folder alone");
+}
+
 // --- Where it goes, and which names a game may give a file (S20) --------------------------------------------------------
 
 // The override is process-global: a case that sets it puts it back.
@@ -1025,20 +1190,25 @@ static void runTests() {
     testRecoveryTakesThePrimaryThenTheBackupAndMovesAsideWhatItRefused();
     testAWriteKilledHalfWayLeavesTheOldFileAndALaterWriteSucceeds();
     testAWriteSyncsTheFileAndTheFolderAndAnExistingFilesModeSurvives();
+    testAnOpenThatFailsForAMomentIsRetriedAndOneThatFailsForGoodIsNotHidden();
+    testAFileTooLargeToReadIsKeptAsItsFirstBytesOnly();
+    testTheCopyThatIsReplacedWhenAllSixteenAreTakenIsTheOneMovedAsideFirst();
+    testAStaleTempIsSweptWhetherItsClockWasRightOrNot();
+    testAnEditorsFileLeavesNoStaleTempBehindItEither();
 
     testTheGuardAcceptsOnlyANameThatIsSafeToJoinToThePlayersFolder();
     testAFileNameIsJoinedToTheGamesFolderAndNothingElseIsMade();
     testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows();
 }
 
-// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 270 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every
+// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 322 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every
 // case running; when every fault-injection leg says NOT CHECKED (a container that can neither drop to nobody nor chmod: the read-only folder, the full disk, the two unreadable-file
-// legs) the per-case counts leave 257, so the floor is 255 - tight enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not
+// legs) the per-case counts leave 309, so the floor is 305 - tight enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not
 // measured (no MSVC here): the pure cases and the replace-over-a-file cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor
 // stays at the old conservative 120 until the first MSVC run records the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
 #if defined(_WIN32)
 constexpr int kMinChecks = 120;
 #else
-constexpr int kMinChecks = 255;
+constexpr int kMinChecks = 305;
 #endif
 TEST_MAIN("test_userdata", kMinChecks)

@@ -259,7 +259,8 @@ bool AssetDatabase::WriteMeta(const std::string& metaPath, const Entry& entry) {
     // Through a temporary: a truncated .meta fails its guid check, the asset is
     // minted a NEW identity on the next import, and every scene that named the old
     // one is orphaned. Binary, as it always was.
-    AtomicFile atomic(metaPath, /*binary*/ true);
+    // No sweep of stale temporaries: an import writes one of these per asset, often thousands into one folder, and a listing of the folder per file would cost more than the writes.
+    AtomicFile atomic(metaPath, /*binary*/ true, /*sweepStaleTemps*/ false);
     if (!atomic.IsOpen()) return false;
     std::ostream& file = atomic.Stream();
 

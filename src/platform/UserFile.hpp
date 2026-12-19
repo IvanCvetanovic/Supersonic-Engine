@@ -13,13 +13,17 @@
 //                 the folder fsynced. Optionally the file it replaces is kept as <name>.bak first. A temp that cannot be
 //                 made, a full disk, a read-only folder and a directory standing where the file should be are errors with
 //                 words, and the target is untouched. A temp a killed process left is never read as the file and is swept
-//                 (older than a day) by the next write.
+//                 (more than a day from now, in either direction: a clock that was wrong dates one ahead) by the next write.
 //   ReadWhole     the file, to its end, once its size and modification time are the same before and after (a file being
-//                 replaced under the read is read again, a few times, never half). Missing, not a file, too large,
+//                 replaced under the read is read again, a few times, never half; so is a file another process holds for the
+//                 moment - an open that is refused with EACCES, EBUSY or EAGAIN, which is what a scanner's sharing violation
+//                 looks like - and only after the last attempt is that "unreadable"). Missing, not a file, too large,
 //                 unreadable and unstable are different answers.
-//   MoveAside     a file the reader refused is moved to <name>.bad-N (N from 1 to 16, then the oldest is replaced), so the
-//                 next save does not overwrite the one thing that would explain what happened; a directory standing where
-//                 the file should be is moved too.
+//   MoveAside     a file the reader refused is moved to <name>.bad-N (N from 1 to 16, then the one moved aside FIRST is
+//                 replaced: the move stamps the copy with the time it was made, a rename alone would keep the contents' time),
+//                 so the next save does not overwrite the one thing that would explain what happened; a directory standing
+//                 where the file should be is moved too. ReadRecovering keeps a file refused for its SIZE as its first
+//                 `maxBytes` bytes only, so sixteen copies of a huge file are not a full disk.
 //   ReadRecovering  the three together: the primary, else (after moving it aside) the .bak, else nothing - and which.
 //
 // POSIX and Windows differ in what rename over an existing file and fsync promise: the guarantees held by
@@ -70,6 +74,9 @@ struct ReadOptions {
     int retryDelayMs = 25;
     // Test hook: called after each attempt's read and before it checks the file stayed as it was; the argument is the attempt (0...).
     std::function<void(int attempt)> afterRead;
+    // Test hook: called with the attempt (0...) before it opens the file; a non-zero answer is an errno the open fails with, as the system would have said it (EACCES is what a
+    // Windows scanner holding the file gives), and 0 opens for real. A lock cannot be planted on a file portably, and a process with the privilege to read anything cannot be refused.
+    std::function<int(int attempt)> openFault;
 };
 
 struct ReadResult {
@@ -108,6 +115,10 @@ RecoverResult ReadRecovering(const std::filesystem::path& path,
 
 // <name>.bak beside `path`.
 std::filesystem::path BackupPath(const std::filesystem::path& path);
+
+// Removes the temps of `target` (named <name>.tmp-* and <name>.bak's) in its folder whose modification time is more than `olderThanSeconds` from now, in either direction (a clock
+// that was wrong when one was made leaves one dated in the future). Returns how many were removed; a failure to remove one is a sentence in `warning`.
+int SweepStaleTemps(const std::filesystem::path& target, std::int64_t olderThanSeconds, std::string* warning = nullptr);
 
 // Whether `filename` is a temp WriteAtomic (or AtomicFile) makes for some file: contains ".tmp-" followed by a token.
 bool IsTempName(const std::string& filename);

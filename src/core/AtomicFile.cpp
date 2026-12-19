@@ -3,13 +3,33 @@
 #include "platform/UserFile.hpp"
 
 #include <filesystem>
+#include <mutex>
+#include <set>
 #include <system_error>
 
 namespace Supersonic {
 
 namespace fs = std::filesystem;
 
-AtomicFile::AtomicFile(const std::string& path, bool binary) : m_target(path) {
+namespace {
+
+// A temp a killed save left is removed once it is a day old, by the first good save of its file in a run: once per file, because a save does not need the folder listed every time
+// (a scene is saved over and over) and the temp only ever comes from a run that ended badly, which is not this one.
+constexpr std::int64_t kStaleTempSeconds = 24 * 60 * 60;
+
+void sweepOnce(const std::string& target) {
+    static std::mutex mutex;
+    static std::set<std::string> done;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!done.insert(target).second) return;
+    }
+    UserFile::SweepStaleTemps(target, kStaleTempSeconds);
+}
+
+} // namespace
+
+AtomicFile::AtomicFile(const std::string& path, bool binary, bool sweepStaleTemps) : m_target(path), m_sweep(sweepStaleTemps) {
     const std::ios::openmode mode =
         std::ios::out | std::ios::trunc | (binary ? std::ios::binary : std::ios::openmode{});
 
@@ -92,6 +112,7 @@ bool AtomicFile::Commit() {
         return false;
     }
     UserFile::SyncFolder(fs::path(m_target).parent_path().empty() ? fs::path(".") : fs::path(m_target).parent_path());
+    if (m_sweep) sweepOnce(m_target);
     return true;
 }
 
