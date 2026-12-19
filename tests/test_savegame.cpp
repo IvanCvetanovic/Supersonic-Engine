@@ -2700,8 +2700,10 @@ static void testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder() {
         CHECK(sg::Write(dry, "k", registry, options).ok);
         drop(dry.parent_path());
     }
-    CHECK_MSG(steps.size() == 6 && steps.front() == "temp-half" && steps[1] == "rotate-1-2" && steps[2] == "rotated" && steps[3] == "commit" && steps[4] == "committed" && steps.back() == "pruned",
-              "a save of three generations has six steps: " + joined(steps));
+    // Three generations are kept and the oldest is moved up too, to a name of its own (`.bak3`): it is overwritten by nothing, and the prune at the end is what drops it.
+    CHECK_MSG(steps.size() == 7 && steps.front() == "temp-half" && steps[1] == "rotate-2-3" && steps[2] == "rotate-1-2" && steps[3] == "rotated" && steps[4] == "commit" && steps[5] == "committed" &&
+                  steps.back() == "pruned",
+              "a save of three generations has seven steps: " + joined(steps));
 
     for (std::size_t kill = 0; kill < steps.size(); ++kill) {
         const std::string where = "killed at '" + steps[kill] + "'";
@@ -2719,20 +2721,25 @@ static void testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder() {
         });
         CHECK_MSG(killed, where + ": the child was killed where it was told to be");
 
+        // Over the generations AND the spare name the oldest is moved to: no save of the three from before is gone until the prune that drops the oldest (the last step) has run.
         int whole = 0;
         std::vector<double> seenTimes;
-        for (int g = 0; g < kGenerations; ++g) {
+        for (int g = 0; g <= kGenerations; ++g) {
             const double time = playTimeOf(sg::GenerationPath(primary, g));
             if (time >= 0.0) {
                 ++whole;
                 seenTimes.push_back(time);
             }
         }
-        CHECK_MSG(whole >= kGenerations - 1, where + ": at least " + std::to_string(kGenerations - 1) + " whole generations remain, found " + std::to_string(whole));
-        CHECK_MSG(std::count(seenTimes.begin(), seenTimes.end(), 4.0) >= 1, where + ": the newest save from before the kill is still readable");
+        const bool pruned = kill + 1 == steps.size();
+        for (const double before : {4.0, 3.0, 2.0}) {
+            const bool there = std::count(seenTimes.begin(), seenTimes.end(), before) >= 1;
+            CHECK_MSG(there || (pruned && before == 2.0), where + ": the save of time " + std::to_string(static_cast<int>(before)) + " from before the kill is still on disk");
+        }
+        CHECK_MSG(whole >= kGenerations, where + ": at least " + std::to_string(kGenerations) + " whole generations remain, found " + std::to_string(whole));
         CHECK_MSG(playTimeOf(primary) >= 0.0, where + ": the slot itself reads");
         const bool committed = playTimeOf(primary) == 5.0;
-        CHECK_MSG(committed == (kill >= 4), where + ": the new save is in place exactly when the rename had happened (" + std::string(committed ? "yes" : "no") + ")");
+        CHECK_MSG(committed == (kill >= 5), where + ": the new save is in place exactly when the rename had happened (" + std::string(committed ? "yes" : "no") + ")");
         const sg::ListResult listed = sg::List(folder);
         CHECK_MSG(listed.entries.size() == 1 && listed.entries[0].slot == "k" && listed.entries[0].readable, where + ": List shows the slot");
 
@@ -2753,6 +2760,100 @@ static void testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder() {
     }
     g_posixOnlyChecks += ::test::g_checks - checksBefore;
 #endif
+}
+
+// A save whose last step, the rename of the new file over the slot, fails must leave every generation where it was. It used to shift the older ones up and write the copy of the
+// primary as the first, so the failed save left the primary twice and the oldest generation gone, and three failures in a row left nothing but the same file three times.
+static void testASaveThatFailsToCommitLosesNoGeneration() {
+    const fs::path folder = scratch("failcommit") / "saves";
+    entt::registry registry;
+    buildWorld(registry, 1);
+    const fs::path primary = folder / "k.sav";
+    constexpr int kGenerations = 3;
+    for (int v = 1; v <= 4; ++v) {
+        sg::WriteOptions options = optionsFor("k", static_cast<double>(v));
+        options.generations = kGenerations;
+        CHECK(sg::Write(folder, "k", registry, options).ok);
+    }
+    CHECK_MSG(playTimeOf(primary) == 4.0 && playTimeOf(sg::GenerationPath(primary, 1)) == 3.0 && playTimeOf(sg::GenerationPath(primary, 2)) == 2.0, "four saves of three generations: 4, 3 and 2");
+
+    const auto saveWithCommitRefused = [&](double playTime) {
+        sg::WriteOptions options = optionsFor("k", playTime);
+        options.generations = kGenerations;
+        options.atStep = [&](const std::string& step) {
+            if (step != "commit") return;
+            // What a full disk, a scanner holding the file or a permission change does to the last rename: the new file is not there to rename.
+            for (const std::string& name : filesIn(folder, true)) {
+                if (UserFile::IsTempName(name)) fs::remove(folder / name);
+            }
+        };
+        return sg::Write(folder, "k", registry, options);
+    };
+    for (int attempt = 1; attempt <= 4; ++attempt) {
+        const sg::WriteResult failed = saveWithCommitRefused(10.0 + attempt);
+        CHECK_MSG(!failed.ok && !failed.error.empty(), "failed save " + std::to_string(attempt) + " says so: " + failed.error);
+        CHECK_MSG(playTimeOf(primary) == 4.0 && playTimeOf(sg::GenerationPath(primary, 1)) == 3.0 && playTimeOf(sg::GenerationPath(primary, 2)) == 2.0,
+                  "after failed save " + std::to_string(attempt) + " the slot and both older generations are as they were: " + std::to_string(playTimeOf(primary)) + ", " +
+                      std::to_string(playTimeOf(sg::GenerationPath(primary, 1))) + ", " + std::to_string(playTimeOf(sg::GenerationPath(primary, 2))));
+        CHECK_MSG(filesIn(folder) == (std::vector<std::string>{"k.sav", "k.sav.bak", "k.sav.bak2"}), "and nothing else is left in the folder: " + joined(filesIn(folder, true)));
+    }
+    sg::WriteOptions next = optionsFor("k", 5.0);
+    next.generations = kGenerations;
+    CHECK(sg::Write(folder, "k", registry, next).ok);
+    CHECK_MSG(playTimeOf(primary) == 5.0 && playTimeOf(sg::GenerationPath(primary, 1)) == 4.0 && playTimeOf(sg::GenerationPath(primary, 2)) == 3.0, "and the next save that works rotates as if nothing had failed");
+    drop(folder.parent_path());
+
+    // A slot with no older generation: the copy of the primary that the save makes first is not left behind by a save that did not land.
+    const fs::path lone = scratch("failcommit1") / "saves";
+    CHECK(sg::Write(lone, "f", registry, optionsFor("f", 1.0)).ok);
+    sg::WriteOptions refusedOnce = optionsFor("f", 2.0);
+    refusedOnce.atStep = [&](const std::string& step) {
+        if (step != "commit") return;
+        for (const std::string& name : filesIn(lone, true)) {
+            if (UserFile::IsTempName(name)) fs::remove(lone / name);
+        }
+    };
+    CHECK(!sg::Write(lone, "f", registry, refusedOnce).ok);
+    CHECK_MSG(filesIn(lone) == std::vector<std::string>{"f.sav"} && playTimeOf(lone / "f.sav") == 1.0, "a slot of one file is still one file after a failed save: " + joined(filesIn(lone)));
+    drop(lone.parent_path());
+
+    // Two generations, which used to overwrite the one older file with the copy of the primary before the rename: the same.
+    const fs::path two = scratch("failcommit2") / "saves";
+    for (int v = 1; v <= 3; ++v) {
+        sg::WriteOptions options = optionsFor("t", static_cast<double>(v));
+        options.generations = 2;
+        CHECK(sg::Write(two, "t", registry, options).ok);
+    }
+    sg::WriteOptions refused = optionsFor("t", 9.0);
+    refused.generations = 2;
+    refused.atStep = [&](const std::string& step) {
+        if (step != "commit") return;
+        for (const std::string& name : filesIn(two, true)) {
+            if (UserFile::IsTempName(name)) fs::remove(two / name);
+        }
+    };
+    CHECK(!sg::Write(two, "t", registry, refused).ok);
+    CHECK_MSG(playTimeOf(two / "t.sav") == 3.0 && playTimeOf(sg::GenerationPath(two / "t.sav", 1)) == 2.0 && filesIn(two) == (std::vector<std::string>{"t.sav", "t.sav.bak"}),
+              "two generations: the slot (3) and the one before (2) after a failed save: " + joined(filesIn(two)));
+    drop(two.parent_path());
+
+    // A rotation that cannot finish (the file it is about to move up is gone) puts back what it had moved, and the save goes on without a backup and says so.
+    const fs::path broken = scratch("failrotate") / "saves";
+    for (int v = 1; v <= 4; ++v) {
+        sg::WriteOptions options = optionsFor("r", static_cast<double>(v));
+        options.generations = kGenerations;
+        CHECK(sg::Write(broken, "r", registry, options).ok);
+    }
+    sg::WriteOptions vanish = optionsFor("r", 5.0);
+    vanish.generations = kGenerations;
+    vanish.atStep = [&](const std::string& step) {
+        if (step == "rotate-1-2") fs::remove(sg::GenerationPath(broken / "r.sav", 1));
+    };
+    const sg::WriteResult went = sg::Write(broken, "r", registry, vanish);
+    CHECK_MSG(went.ok && !went.rotated && !went.warning.empty(), "the save is written, rotates nothing and says why: " + went.error + " / " + went.warning);
+    CHECK_MSG(playTimeOf(broken / "r.sav") == 5.0 && playTimeOf(sg::GenerationPath(broken / "r.sav", 2)) == 2.0, "the slot is the new one and the generation that had been moved up is back at its own name");
+    CHECK_MSG(filesIn(broken) == (std::vector<std::string>{"r.sav", "r.sav.bak2"}), "nothing is left at the spare name: " + joined(filesIn(broken)));
+    drop(broken.parent_path());
 }
 
 // ---- reading a slot that is damaged, from the future, too large or held ----------------------------------------------------------
@@ -3929,6 +4030,7 @@ static void runTests() {
     testRotationKeepsExactlyTheGenerationsAskedFor();
     testADamagedPrimaryIsNotRotatedOverTheGoodGenerations();
     testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder();
+    testASaveThatFailsToCommitLosesNoGeneration();
     testADamagedPrimaryIsRecoveredFromAnOlderGenerationAndPutBack();
     testAMissingSlotIsNotAnsweredFromABackup();
     testASlotFromAnotherBuildIsRefusedAndLeftWhereItIs();

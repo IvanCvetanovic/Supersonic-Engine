@@ -17,8 +17,11 @@
 // What it guarantees, each held by tests/test_savegame.cpp:
 //   - A write is UserFile::WriteAtomic's: a killed writer leaves the previous slot whole, and the next write succeeds. A slot over kMaxSlotBytes is refused and the old file stays.
 //   - ROTATION keeps `generations` files (default 3, at most 8): `x.sav` is the newest, `x.sav.bak` the one before, `x.sav.bak2` the one before that. The shift happens before the
-//     new file is put in place, oldest first, one rename each, so a kill between any two steps leaves every generation where it was or one place older, and never fewer than
-//     generations - 1 whole ones. A primary that is damaged is not rotated (it must not push a good generation out).
+//     new file is put in place, oldest first, one rename each, and EVERY older generation moves up a name, the oldest onto the SPARE name `.bak<generations>` that holds nothing in
+//     a slot at rest: nothing is overwritten until the new file is in place, and the prune at the end of a save drops the spare. A kill between any two steps leaves every
+//     generation where it was or one place older, none lost (a stray spare left by a kill after the commit is read by a recovery, and dropped by the next save). A save that does
+//     not land (the last rename fails, or the copy of the old slot cannot be made) puts the generations back where they were. A primary that is damaged is not rotated (it
+//     must not push a good generation out).
 //   - A slot NAME never leaves the folder: CleanSlotName keeps `[A-Za-z0-9 ._-]`, turns anything else into '_', and ends in a name IsSafeUserRelativePath accepts, or is refused.
 //   - Read never throws and answers Ok, Missing, Damaged, TooLarge, TooNew or Unreadable. A slot from a newer build is TooNew: refused with a sentence, never loaded and never
 //     moved aside (a newer build's file is not damaged). A missing primary is Missing and is NOT answered from a backup (a slot a player deleted must not come back). With

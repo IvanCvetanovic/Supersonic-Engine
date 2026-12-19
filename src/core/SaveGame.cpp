@@ -221,6 +221,9 @@ bool renameReplace(const fs::path& from, const fs::path& to, std::string& error)
     return false;
 }
 
+// The names a slot's files can have: the generations, and the spare one the oldest is moved to while a save is in flight.
+constexpr int kGenerationNames = kMaxGenerations + 1;
+
 int generationsOnDisk(const fs::path& primary) {
     int count = 0;
     for (int g = 0; g < kMaxGenerations; ++g) {
@@ -412,19 +415,44 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
         write.makeDirectories = true;
         write.afterFirstHalf = [&](const fs::path&) { step("temp-half"); };
         write.beforeCommit = [&] { step("commit"); };
+        // Every older generation moves up one name, the oldest too: to the SPARE name `.bak<N>`, which no generation holds, so that the oldest save is not written over until the new
+        // one is in place and the prune below drops it. Before, the oldest was overwritten by the one before it up front, and a save whose last rename failed had already lost it
+        // (and written the primary over the first generation, so three failures left one file three times). A move that was made is remembered and undone when the save does not land.
+        std::vector<int> shifted;
+        const auto putTheShiftsBack = [&] {
+            for (auto it = shifted.rbegin(); it != shifted.rend(); ++it) {
+                std::string ignored;
+                // g+1 back to g, lowest first: the copy of the primary that took the first generation's name is replaced by the generation that was there.
+                renameReplace(GenerationPath(result.path, *it + 1), GenerationPath(result.path, *it), ignored);
+            }
+            shifted.clear();
+        };
+        bool firstWasFree = false;
         write.backupIf = [&](const std::string& existing) {
             // A primary that does not look like a slot is not kept and nothing is shifted for it: a cut file must not push the oldest good generation out.
             if (!looksWhole(existing)) return false;
-            // Oldest first, one rename each: after any of them every generation is where it was or one place older, and none is lost until the one past the end is written over.
-            for (int g = generations - 2; g >= 1; --g) {
+            firstWasFree = !present(GenerationPath(result.path, 1));
+            // Only the run of generations from the first name to the first gap moves (a gap is where a save was killed in the middle of a rotation, or where a backup was never made):
+            // with no gap among the kept names the run is all of them, and the last of it moves onto the spare name, over a stray generation a killed save left there (which the prune
+            // below was going to drop anyway). Oldest first, one rename each: after any of them every generation is where it was or one place older, and none is lost.
+            int firstGap = generations;
+            for (int g = 1; g < generations; ++g) {
+                if (!present(GenerationPath(result.path, g))) {
+                    firstGap = g;
+                    break;
+                }
+            }
+            for (int g = firstGap - 1; g >= 1; --g) {
                 const fs::path from = GenerationPath(result.path, g);
                 if (!present(from)) continue;
                 step("rotate-" + std::to_string(g) + "-" + std::to_string(g + 1));
                 std::string error;
                 if (!renameReplace(from, GenerationPath(result.path, g + 1), error)) {
+                    putTheShiftsBack();
                     rotationWarning = "the older generations of " + about(result.path) + " could not be moved up (" + error + "); the new save was written without a backup";
                     return false;
                 }
+                shifted.push_back(g);
             }
             step("rotated");
             return true;
@@ -432,16 +460,26 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
 
         const UserFile::WriteResult written = UserFile::WriteAtomic(result.path, envelopeText, write);
         if (!written.ok) {
+            // The slot was not replaced: the generations are where they were before this save began (the copy of the primary that was made as the first generation is the primary itself,
+            // and stays only where there was no generation to put back).
+            putTheShiftsBack();
+            // A slot with no older generation made one of the primary on the way (the same bytes as the slot): a save that did not land leaves nothing new beside it.
+            if (firstWasFree && written.backedUp) {
+                std::error_code ignored;
+                fs::remove(GenerationPath(result.path, 1), ignored);
+            }
             result.error = written.error;
             return result;
         }
+        // A save that landed with no backup of the old slot (the copy could not be made) would otherwise leave a gap at the first name and let the prune drop the oldest: put them back.
+        if (!written.backedUp) putTheShiftsBack();
         addWarning(result.warning, written.warning);
         addWarning(result.warning, rotationWarning);
         result.rotated = written.backedUp;
         step("committed");
 
-        // A slot that now keeps fewer generations than it did drops the older ones, after the new file is in place and never before.
-        for (int g = generations; g < kMaxGenerations; ++g) {
+        // A slot that now keeps fewer generations than it did drops the older ones, after the new file is in place and never before; the spare name goes with them.
+        for (int g = generations; g < kGenerationNames; ++g) {
             const fs::path old = GenerationPath(result.path, g);
             if (!present(old)) continue;
             std::error_code ec;
@@ -712,7 +750,7 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
                 if (!ec && size > options.maxBytes) fs::resize_file(movedTo, options.maxBytes, ec);
             }
         }
-        for (int g = 1; g < kMaxGenerations; ++g) {
+        for (int g = 1; g < kGenerationNames; ++g) {
             const fs::path older = GenerationPath(primary, g);
             if (!present(older)) continue;
             std::string text;
@@ -1033,7 +1071,7 @@ DeleteResult Delete(const fs::path& folder, const std::string& slot) {
             return result;
         }
         // The oldest generation first and the slot itself last: a delete that stops half way leaves a slot that is still whole, listed and loadable, and never a `.bak` with no slot over it.
-        for (int g = kMaxGenerations - 1; g >= 0; --g) {
+        for (int g = kGenerationNames - 1; g >= 0; --g) {
             const fs::path path = GenerationPath(primary, g);
             if (!present(path)) continue;
             result.existed = true;
