@@ -21,6 +21,50 @@ namespace {
 constexpr float kMinOrthoHeight = 0.05f;
 constexpr float kMaxOrthoHeight = 5000.0f;
 
+// S23. The dolly's depth, in world units ahead of the eye, is held to the same range as the orthographic zoom's height, for the same reason
+// (a multiplicative step has zero for a fixed point it can never leave, and no ceiling runs the far plane into the view).
+constexpr float kMinDollyDepth = 0.05f;
+constexpr float kMaxDollyDepth = 5000.0f;
+constexpr float kDollyPerNotch = 0.88f;
+constexpr float kDollyDepthWhenUnknown = 10.0f;
+
+// The fly speed's range and its step per wheel notch (right button held).
+constexpr float kMinFlySpeed = 0.25f;
+constexpr float kMaxFlySpeed = 200.0f;
+constexpr float kFlySpeedPerNotch = 1.2f;
+
+// An orbit's pitch stops one hundredth of a degree short of the pole: CameraComponent::updateCameraVectors builds the right vector from
+// front x worldUp, which is zero at exactly 90. The six axis views' Top and Bottom sit at this same angle.
+constexpr float kPolePitch = 89.99f;
+
+// How far a view of a whole box stands off, and how much of the view the box may fill (a tenth is left round it).
+constexpr float kFramingMargin = 1.1f;
+constexpr float kFarPlaneMargin = 1.25f;
+
+bool isFinite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+// A box a camera can be framed on: finite and not inverted (a box of no size is allowed, it is a point).
+bool usableBox(const glm::vec3& lo, const glm::vec3& hi) {
+    return isFinite3(lo) && isFinite3(hi) && lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z;
+}
+
+// The camera's own vectors for an orientation, through the one function that makes them.
+CameraComponent basisFor(float yaw, float pitch) {
+    CameraComponent camera;
+    camera.yaw = yaw;
+    camera.pitch = pitch;
+    camera.updateCameraVectors();
+    return camera;
+}
+
+// A yaw as an angle in (-180, 180].
+float wrapDegrees(float degrees) {
+    float wrapped = std::fmod(degrees, 360.0f);
+    if (wrapped > 180.0f) wrapped -= 360.0f;
+    if (wrapped <= -180.0f) wrapped += 360.0f;
+    return wrapped;
+}
+
 } // namespace
 
 glm::vec3 EditorCamera::PanOffset(float worldPerPixel, float dx, float dy,
@@ -49,7 +93,18 @@ void EditorCamera::SetOrthographic(bool orthographic) {
     if (orthographic) {
         m_perspectivePosition = m_camera.position;
         m_perspectiveFov = m_camera.fov;
+        m_perspectiveYaw = m_camera.yaw;
+        m_perspectivePitch = m_camera.pitch;
         m_camera.projection = CameraComponent::Projection::Orthographic;
+
+        // SQUARE TO THE PLANE, unless the author already chose a view down an axis. The editor camera starts tilted (yaw -92, pitch
+        // -12), and a "2D" view that is a few degrees off square puts every placement subtly out of true; the toggle never touched yaw
+        // or pitch, so it showed exactly that. An axis view the author pressed Numpad 7 for is kept: it is what they asked to look at.
+        if (!IsAxisView(m_camera.yaw, m_camera.pitch)) {
+            const Angles front = AxisAngles(AxisView::Front);
+            m_camera.yaw = front.yaw;
+            m_camera.pitch = front.pitch;
+        }
 
         // Framed to show roughly what the perspective view was showing at the
         // distance the eye was standing off the origin, so the toggle does not
@@ -64,6 +119,8 @@ void EditorCamera::SetOrthographic(bool orthographic) {
         m_camera.projection = CameraComponent::Projection::Perspective;
         m_camera.position = m_perspectivePosition;
         m_camera.fov = m_perspectiveFov;
+        m_camera.yaw = m_perspectiveYaw;
+        m_camera.pitch = m_perspectivePitch;
     }
     m_camera.updateCameraVectors();
 }
@@ -225,6 +282,194 @@ void EditorCamera::updateOrthographic(GLFWwindow* native, float deltaTime,
 void EditorCamera::FocusOn(const glm::vec3& target, float distance) {
     m_camera.position = target - m_camera.front * distance;
     m_camera.updateCameraVectors();
+    if (std::isfinite(distance)) m_orbitDistance = std::clamp(distance, kMinDollyDepth, kMaxDollyDepth);
+}
+
+// ---- S23: navigation -----------------------------------------------------------------------------------------------------
+
+EditorCamera::Angles EditorCamera::AxisAngles(AxisView view) {
+    switch (view) {
+        case AxisView::Front:  return {-90.0f, 0.0f};
+        case AxisView::Back:   return {90.0f, 0.0f};
+        case AxisView::Left:   return {0.0f, 0.0f};
+        case AxisView::Right:  return {180.0f, 0.0f};
+        case AxisView::Top:    return {-90.0f, -kPolePitch};
+        case AxisView::Bottom: return {-90.0f, kPolePitch};
+    }
+    return {-90.0f, 0.0f};
+}
+
+bool EditorCamera::IsAxisView(float yawDegrees, float pitchDegrees, AxisView& outWhich) {
+    if (!std::isfinite(yawDegrees) || !std::isfinite(pitchDegrees)) return false;
+    constexpr float kTolerance = 0.01f;
+    const AxisView all[] = {AxisView::Front, AxisView::Back, AxisView::Left, AxisView::Right, AxisView::Top, AxisView::Bottom};
+    const float yaw = wrapDegrees(yawDegrees);
+    for (const AxisView view : all) {
+        const Angles angles = AxisAngles(view);
+        // 180 and -180 are the same yaw: compare the wrapped difference.
+        const float yawGap = std::fabs(wrapDegrees(yaw - angles.yaw));
+        if (yawGap <= kTolerance && std::fabs(pitchDegrees - angles.pitch) <= kTolerance) {
+            outWhich = view;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EditorCamera::IsAxisView(float yawDegrees, float pitchDegrees) {
+    AxisView ignored = AxisView::Front;
+    return IsAxisView(yawDegrees, pitchDegrees, ignored);
+}
+
+EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, float pitch, const glm::vec3& pivot, float deltaYaw,
+                                       float deltaPitch) {
+    if (!isFinite3(position) || !isFinite3(pivot) || !std::isfinite(yaw) || !std::isfinite(pitch) || !std::isfinite(deltaYaw) ||
+        !std::isfinite(deltaPitch)) {
+        return {position, yaw, pitch};
+    }
+
+    const float newYaw = yaw + deltaYaw;
+    const float newPitch = std::clamp(pitch + deltaPitch, -kPolePitch, kPolePitch);
+    if (newYaw == yaw && newPitch == pitch) return {position, yaw, pitch};
+
+    // The pivot's place in VIEW space is what is held. Where the eye stands is a consequence: its offset from the pivot, written in the
+    // old camera's axes, is written again in the new camera's, so whatever turn the camera actually made (the pitch may have stopped
+    // short of the one asked for) is the turn the eye makes round the pivot.
+    const CameraComponent before = basisFor(yaw, pitch);
+    const CameraComponent after = basisFor(newYaw, newPitch);
+    const glm::vec3 offset = position - pivot;
+    const glm::vec3 inView(glm::dot(offset, before.right), glm::dot(offset, before.up), glm::dot(offset, before.front));
+    const glm::vec3 turned = after.right * inView.x + after.up * inView.y + after.front * inView.z;
+    return {pivot + turned, newYaw, newPitch};
+}
+
+float EditorCamera::DollyDepth(const glm::vec3& eye, const glm::vec3& front, const glm::vec3& pivot) {
+    if (!isFinite3(eye) || !isFinite3(front) || !isFinite3(pivot)) return kDollyDepthWhenUnknown;
+    return std::clamp(glm::dot(pivot - eye, front), kMinDollyDepth, kMaxDollyDepth);
+}
+
+float EditorCamera::DollyOffset(float depth, float scroll) {
+    if (!std::isfinite(depth) || !std::isfinite(scroll) || scroll == 0.0f) return 0.0f;
+    const float from = std::clamp(depth, kMinDollyDepth, kMaxDollyDepth);
+    const float to = std::clamp(from * std::pow(kDollyPerNotch, scroll), kMinDollyDepth, kMaxDollyDepth);
+    return from - to;
+}
+
+float EditorCamera::WorldPerPixel(float fovDegrees, float depth, float viewportHeight) {
+    if (!std::isfinite(fovDegrees) || !std::isfinite(depth) || !std::isfinite(viewportHeight)) return 0.0f;
+    if (fovDegrees <= 0.0f || fovDegrees >= 180.0f || depth <= 0.0f) return 0.0f;
+    const float pixels = std::max(viewportHeight, 1.0f);
+    return 2.0f * std::tan(glm::radians(fovDegrees) * 0.5f) * depth / pixels;
+}
+
+float EditorCamera::FlySpeedAfterScroll(float current, float scroll) {
+    if (!std::isfinite(current)) current = 6.0f;
+    if (!std::isfinite(scroll)) scroll = 0.0f;
+    return std::clamp(current * std::pow(kFlySpeedPerNotch, scroll), kMinFlySpeed, kMaxFlySpeed);
+}
+
+bool EditorCamera::OrthoKeyPan(bool rightHeld, bool looking) {
+    return rightHeld && looking;
+}
+
+float EditorCamera::FramingDistance(float radius, float fovDegrees, float aspect) {
+    if (!std::isfinite(radius) || radius <= 0.0f || !std::isfinite(fovDegrees) || fovDegrees <= 0.0f || fovDegrees >= 180.0f) return 0.0f;
+    if (!std::isfinite(aspect) || aspect <= 0.0f) aspect = 1.0f;
+    const float vertical = glm::radians(fovDegrees) * 0.5f;
+    const float horizontal = std::atan(std::tan(vertical) * aspect);
+    return radius / std::sin(std::min(vertical, horizontal));
+}
+
+EditorCamera::Framing EditorCamera::FrameBoundsFor(const CameraComponent& camera, const glm::vec3& boundsMin, const glm::vec3& boundsMax) {
+    Framing framing{camera.position, camera.orthoHeight, camera.farPlane};
+    if (!usableBox(boundsMin, boundsMax)) return framing;
+
+    const glm::vec3 centre = (boundsMin + boundsMax) * 0.5f;
+    const glm::vec3 half = (boundsMax - boundsMin) * 0.5f;
+    // A box of no size (one point) is framed as a box half a metre in radius, or the eye would sit inside it.
+    const float radius = std::max(glm::length(half), 0.5f);
+
+    float distance = 0.0f;
+    if (camera.isOrthographic()) {
+        // The box's extent along the view's OWN right and up axes (the support of an axis-aligned box along a direction is the sum of its
+        // half sizes weighted by the direction's components), so a box turned away from the view is not framed by its corners.
+        const auto reach = [&](const glm::vec3& axis) { return std::fabs(axis.x) * half.x + std::fabs(axis.y) * half.y + std::fabs(axis.z) * half.z; };
+        const float aspect = (std::isfinite(camera.aspect) && camera.aspect > 0.0f) ? camera.aspect : 1.0f;
+        const float wanted = std::max(2.0f * reach(camera.up), 2.0f * reach(camera.right) / aspect) * kFramingMargin;
+        framing.orthoHeight = std::clamp(wanted, kMinOrthoHeight, kMaxOrthoHeight);
+        // Orthographic depth is only about clipping: stand clear of the whole box.
+        distance = radius * 2.0f;
+    } else {
+        distance = std::max(FramingDistance(radius, camera.fov, camera.aspect) * kFramingMargin, radius * 1.5f);
+    }
+
+    framing.position = centre - camera.front * distance;
+    framing.farPlane = std::max(camera.farPlane, (distance + radius) * kFarPlaneMargin);
+    return framing;
+}
+
+glm::vec3 EditorCamera::Pivot() const {
+    return m_hasPivotHint ? m_pivotHint : m_camera.position + m_camera.front * m_orbitDistance;
+}
+
+void EditorCamera::SetFlySpeed(float speed) {
+    if (!std::isfinite(speed)) return;
+    m_camera.movementSpeed = std::clamp(speed, kMinFlySpeed, kMaxFlySpeed);
+}
+
+void EditorCamera::SetAxisView(AxisView view) {
+    const glm::vec3 pivot = Pivot();
+    float distance = glm::length(pivot - m_camera.position);
+    if (!std::isfinite(distance) || distance < kMinDollyDepth) distance = m_orbitDistance;
+    distance = std::clamp(distance, kMinDollyDepth, kMaxDollyDepth);
+
+    const Angles angles = AxisAngles(view);
+    m_camera.yaw = angles.yaw;
+    m_camera.pitch = angles.pitch;
+    m_camera.updateCameraVectors();
+    m_camera.position = pivot - m_camera.front * distance;
+    m_orbitDistance = distance;
+}
+
+void EditorCamera::OrbitBy(float dxPixels, float dyPixels) {
+    // A 2D view is authored square to its plane; a drag that tilted it would put every later placement out of true, as looking is off there.
+    if (m_camera.isOrthographic()) return;
+    // The look's own signs (yaw follows x; pitch is minus y because screen y grows down), so a drag turns the view the way a right-drag does.
+    const Pose pose = Orbit(m_camera.position, m_camera.yaw, m_camera.pitch, Pivot(), dxPixels * m_camera.mouseSensitivity,
+                            -dyPixels * m_camera.mouseSensitivity);
+    m_camera.position = pose.position;
+    m_camera.yaw = pose.yaw;
+    m_camera.pitch = pose.pitch;
+    m_camera.updateCameraVectors();
+}
+
+void EditorCamera::PanBy(float dxPixels, float dyPixels) {
+    const float perPixel = m_camera.isOrthographic()
+                               ? m_camera.orthoHeight / m_viewportHeight
+                               : WorldPerPixel(m_camera.fov, DollyDepth(m_camera.position, m_camera.front, Pivot()), m_viewportHeight);
+    if (!std::isfinite(perPixel) || perPixel <= 0.0f) return;
+    m_camera.position += PanOffset(perPixel, dxPixels, dyPixels, m_camera.right, m_camera.up);
+}
+
+void EditorCamera::DollyBy(float scroll) {
+    if (m_camera.isOrthographic()) {
+        m_camera.orthoHeight = ZoomedHeight(m_camera.orthoHeight, scroll);
+        return;
+    }
+    const float depth = DollyDepth(m_camera.position, m_camera.front, Pivot());
+    const float offset = DollyOffset(depth, scroll);
+    m_camera.position += m_camera.front * offset;
+    if (!m_hasPivotHint) m_orbitDistance = std::clamp(depth - offset, kMinDollyDepth, kMaxDollyDepth);
+}
+
+void EditorCamera::FrameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax) {
+    if (!usableBox(boundsMin, boundsMax)) return;
+    const Framing framing = FrameBoundsFor(m_camera, boundsMin, boundsMax);
+    m_camera.position = framing.position;
+    m_camera.orthoHeight = framing.orthoHeight;
+    m_camera.farPlane = framing.farPlane;
+    const float distance = glm::length((boundsMin + boundsMax) * 0.5f - framing.position);
+    if (std::isfinite(distance)) m_orbitDistance = std::clamp(distance, kMinDollyDepth, kMaxDollyDepth);
 }
 
 } // namespace Supersonic

@@ -14,15 +14,30 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AssetRefs.hpp"
 #include "core/CameraSystem.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Input.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/Raycast.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/TransformSystem.hpp"
+#include "core/WorldShapes.hpp"
+#include "editor/EditHistory.hpp"
 #include "editor/EditorCamera.hpp"
+#include "editor/PlacementCommands.hpp"
+#include "editor/PlacementMath.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <limits>
+#include <set>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -492,6 +507,1246 @@ static void testTheProjectionSaysWhichKindItIsInItsFourthDiagonal() {
               "silently produces a plausible wrong answer rather than an error");
 }
 
+// ====================================================================================================================
+// S23: placement, snapping, pivots, navigation (editor/PlacementMath.hpp, PlacementCommands.hpp, EditorCamera's statics).
+//
+// None of it needs a window: the rules are arithmetic, and the one thing arithmetic cannot say - that a real pointer drags a real gizmo
+// the way these numbers expect - is the handoff's (docs/planning/2026-12-19-s23-local-handoff.md), recorded as NOT DONE there.
+// ====================================================================================================================
+
+namespace {
+
+bool near3(const glm::vec3& a, const glm::vec3& b, float eps = 1e-3f) {
+    return std::fabs(a.x - b.x) <= eps && std::fabs(a.y - b.y) <= eps && std::fabs(a.z - b.z) <= eps;
+}
+
+bool sameBits(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
+
+bool sameBits3(const glm::vec3& a, const glm::vec3& b) { return sameBits(a.x, b.x) && sameBits(a.y, b.y) && sameBits(a.z, b.z); }
+
+// A camera that looks straight down -Z (Front) or +Z (Back) through a box: the 2D authoring view.
+CameraComponent planeCamera(bool back = false, float height = 10.0f, float aspect = 1.0f, glm::vec2 centre = glm::vec2(0.0f)) {
+    CameraComponent camera;
+    camera.projection = CameraComponent::Projection::Orthographic;
+    camera.orthoHeight = height;
+    camera.aspect = aspect;
+    camera.position = glm::vec3(centre.x, centre.y, back ? -10.0f : 10.0f);
+    camera.yaw = back ? 90.0f : -90.0f;
+    camera.pitch = 0.0f;
+    camera.updateCameraVectors();
+    return camera;
+}
+
+CameraComponent poseCamera(const glm::vec3& position, float yaw, float pitch) {
+    CameraComponent camera;
+    camera.position = position;
+    camera.yaw = yaw;
+    camera.pitch = pitch;
+    camera.updateCameraVectors();
+    return camera;
+}
+
+// Where `world` is in the camera's view space.
+glm::vec3 inView(const CameraComponent& camera, const glm::vec3& world) {
+    return glm::vec3(camera.getViewMatrix() * glm::vec4(world, 1.0f));
+}
+
+struct Line {
+    glm::vec3 a;
+    glm::vec3 b;
+    glm::vec4 colour;
+};
+
+std::vector<Line> linesOf(const WorldShapes& shapes) {
+    std::vector<Line> lines;
+    const auto& vertices = shapes.Vertices();
+    for (size_t i = 0; i + 1 < vertices.size(); i += 2) lines.push_back({vertices[i].position, vertices[i + 1].position, vertices[i].color});
+    return lines;
+}
+
+bool vertical(const Line& line) { return line.a.x == line.b.x && line.a.y != line.b.y; }
+bool horizontal(const Line& line) { return line.a.y == line.b.y && line.a.x != line.b.x; }
+
+struct SceneFile {
+    std::string path;
+    explicit SceneFile(std::string name) : path(std::move(name)) { std::remove(path.c_str()); }
+    ~SceneFile() { std::remove(path.c_str()); }
+};
+
+} // namespace
+
+// ---- Snapping ---------------------------------------------------------------------------------------------------------
+
+static void testSnapValueRoundsToTheLatticeHalvesAwayFromZero() {
+    CHECK_NEAR(Placement::SnapValue(0.37f, 1.0f), 0.0f);
+    CHECK_NEAR(Placement::SnapValue(0.5f, 1.0f), 1.0f);
+    CHECK_NEAR(Placement::SnapValue(-0.5f, 1.0f), -1.0f);
+    CHECK_NEAR(Placement::SnapValue(1.49f, 1.0f), 1.0f);
+    CHECK_NEAR(Placement::SnapValue(1.5f, 1.0f), 2.0f);
+    CHECK_NEAR(Placement::SnapValue(-1.5f, 1.0f), -2.0f);
+    CHECK_NEAR(Placement::SnapValue(0.37f, 0.25f), 0.25f);
+    CHECK_NEAR(Placement::SnapValue(7.3f, 0.5f), 7.5f);
+    CHECK_NEAR(Placement::SnapValue(-7.3f, 0.5f), -7.5f);
+    CHECK_NEAR(Placement::SnapValue(123.4f, 10.0f), 120.0f);
+}
+
+static void testSnapValuePassesThroughWhatItCannotRound() {
+    // A lattice that cannot be built is no lattice, and a position must never become NaN because a step field was cleared.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(sameBits(Placement::SnapValue(0.37f, 0.0f), 0.37f));
+    CHECK(sameBits(Placement::SnapValue(0.37f, -1.0f), 0.37f));
+    CHECK(sameBits(Placement::SnapValue(0.37f, nan), 0.37f));
+    CHECK(sameBits(Placement::SnapValue(0.37f, inf), 0.37f));
+    CHECK(std::isnan(Placement::SnapValue(nan, 1.0f)));
+    CHECK(Placement::SnapValue(inf, 1.0f) == inf);
+    CHECK(Placement::SnapValue(-inf, 1.0f) == -inf);
+}
+
+static void testSnapMovedAxesRoundsOnlyWhatTheDragMoved() {
+    const glm::vec3 before(0.37f, 2.5f, -3.2f);
+    const glm::vec3 xDragged(1.81f, 2.5f, -3.2f);
+    const glm::vec3 snapped = Placement::SnapMovedAxes(before, xDragged, glm::vec3(1.0f), glm::mat4(1.0f));
+    CHECK_NEAR(snapped.x, 2.0f);
+    CHECK_MSG(sameBits(snapped.y, 2.5f) && sameBits(snapped.z, -3.2f),
+              "the axes the drag did not touch keep exactly the value they had, off the lattice or not");
+
+    const glm::vec3 yzDragged(0.37f, 4.4f, -6.9f);
+    const glm::vec3 other = Placement::SnapMovedAxes(before, yzDragged, glm::vec3(1.0f), glm::mat4(1.0f));
+    CHECK_MSG(sameBits(other.x, 0.37f), "grabbing the Y and Z handles leaves X alone");
+    CHECK_NEAR(other.y, 4.0f);
+    CHECK_NEAR(other.z, -7.0f);
+
+    // A step per axis.
+    const glm::vec3 stepped = Placement::SnapMovedAxes(glm::vec3(0.0f), glm::vec3(1.3f, 1.3f, 1.3f), glm::vec3(0.5f, 1.0f, 2.0f), glm::mat4(1.0f));
+    CHECK_NEAR(stepped.x, 1.5f);
+    CHECK_NEAR(stepped.y, 1.0f);
+    CHECK_NEAR(stepped.z, 2.0f);
+}
+
+static void testNothingMovedIsReturnedBitForBit() {
+    // Pressing a handle (IsUsing is true on the click frame with a zero delta) must not jump the object onto the lattice.
+    const glm::vec3 here(0.37f, 2.5f, -3.2f);
+    CHECK_MSG(sameBits3(Placement::SnapMovedAxes(here, here, glm::vec3(1.0f), glm::mat4(1.0f)), here), "no move, no change");
+
+    // And a move below a hundred-thousandth of the value is the rounding noise of a matrix round trip, not a drag.
+    const glm::vec3 noisy(0.37f + 1e-7f, 2.5f, -3.2f - 1e-7f);
+    CHECK_MSG(sameBits3(Placement::SnapMovedAxes(here, noisy, glm::vec3(1.0f), glm::mat4(1.0f)), noisy),
+              "a difference of an ulp or two is not a move");
+}
+
+static void testSnapInALocalFrameRoundsTheNumbersTheInspectorShows() {
+    // A parent turned 45 degrees about Z: the lattice lies along ITS axes. The child's local position (0.37, 0, 0) is dragged to (1.4, 0.2, 0).
+    const glm::mat4 frame = glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    const glm::vec3 before = glm::vec3(frame * glm::vec4(0.37f, 0.0f, 0.0f, 1.0f));
+    const glm::vec3 after = glm::vec3(frame * glm::vec4(1.4f, 0.2f, 0.0f, 1.0f));
+
+    const glm::vec3 local = Placement::SnapMovedAxes(before, after, glm::vec3(1.0f), frame);
+    const glm::vec3 expected = glm::vec3(frame * glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+    CHECK_MSG(near3(local, expected, 1e-4f), "local (1.4, 0.2) rounds to local (1, 0) and is carried back through the frame");
+
+    const glm::vec3 world = Placement::SnapMovedAxes(before, after, glm::vec3(1.0f), glm::mat4(1.0f));
+    CHECK_MSG(!near3(world, expected, 1e-2f), "a World frame rounds the world numbers instead, and lands somewhere else");
+    CHECK_NEAR(world.x, 1.0f);
+    CHECK_NEAR(world.y, 1.0f);
+}
+
+static void testASingularFrameReturnsTheMoveUnchanged() {
+    const glm::mat4 flat = glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 1.0f));
+    const glm::vec3 before(0.37f, 0.0f, 0.0f);
+    const glm::vec3 after(1.4f, 0.2f, 0.0f);
+    CHECK(sameBits3(Placement::SnapMovedAxes(before, after, glm::vec3(1.0f), flat), after));
+    glm::mat4 broken(1.0f);
+    broken[0][0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(sameBits3(Placement::SnapMovedAxes(before, after, glm::vec3(1.0f), broken), after));
+}
+
+static void testCtrlInvertsTheToolbarsSnap() {
+    Placement::SnapSettings settings;
+    CHECK_MSG(!settings.enabled, "off by default: an editor that never asked for rounding does not start doing it");
+    CHECK(!Placement::SnapActive(settings, false));
+    CHECK(Placement::SnapActive(settings, true));
+    settings.enabled = true;
+    CHECK(Placement::SnapActive(settings, false));
+    CHECK(!Placement::SnapActive(settings, true));
+}
+
+static void testTheStepsHandedToImGuizmo() {
+    Placement::SnapSettings settings;
+    CHECK_NEAR(settings.step.x, 1.0f);
+    CHECK_NEAR(settings.rotateDegrees, 15.0f);
+    CHECK_NEAR(settings.scaleStep, 0.1f);
+
+    for (const auto kind : {Placement::GizmoKind::Translate, Placement::GizmoKind::Rotate, Placement::GizmoKind::Scale}) {
+        CHECK_MSG(Placement::RelativeSnap(settings, false, kind) == 0.0f, "inactive snapping hands ImGuizmo nothing");
+    }
+    CHECK_MSG(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Translate) == 0.0f,
+              "translate is rounded absolutely by SnapMovedAxes, never by ImGuizmo's start-relative snap");
+    CHECK_NEAR(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Rotate), 15.0f);
+    CHECK_NEAR(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Scale), 0.1f);
+
+    settings.rotateDegrees = 22.5f;
+    settings.scaleStep = 0.25f;
+    CHECK_NEAR(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Rotate), 22.5f);
+    CHECK_NEAR(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Scale), 0.25f);
+
+    settings.rotateDegrees = std::numeric_limits<float>::quiet_NaN();
+    settings.scaleStep = -1.0f;
+    CHECK(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Rotate) == 0.0f);
+    CHECK(Placement::RelativeSnap(settings, true, Placement::GizmoKind::Scale) == 0.0f);
+}
+
+// ---- Pivots ------------------------------------------------------------------------------------------------------------
+
+static glm::mat4 turnedAndStretched() {
+    return glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f)) *
+           glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
+           glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 1.0f, 1.0f));
+}
+
+static void testThePivotIsTheOriginOrTheCentreOfTheBounds() {
+    const glm::mat4 world = turnedAndStretched();
+    CHECK_MSG(near3(Placement::PivotPoint(Placement::PivotMode::Origin, world, true, glm::vec3(0.0f), glm::vec3(2.0f)), glm::vec3(5.0f, 0.0f, 0.0f), 1e-6f),
+              "the origin pivot is the world matrix's last column");
+
+    // Local centre (1, 1, 1): scaled to (2, 1, 1), turned a quarter about Y to (1, 1, -2), moved by (5, 0, 0).
+    const glm::vec3 centre = Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(0.0f), glm::vec3(2.0f));
+    CHECK_MSG(near3(centre, glm::vec3(6.0f, 1.0f, -2.0f), 1e-4f), "the world image of the bounds' middle, through rotation and scale");
+}
+
+static void testThePivotFallsBackToTheOriginWhenItHasNoCentre() {
+    const glm::mat4 world = turnedAndStretched();
+    const glm::vec3 origin(5.0f, 0.0f, 0.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+
+    CHECK(near3(Placement::PivotPoint(Placement::PivotMode::Center, world, false, glm::vec3(0.0f), glm::vec3(2.0f)), origin, 1e-6f));
+    CHECK_MSG(near3(Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(2.0f), glm::vec3(0.0f)), origin, 1e-6f), "inverted bounds");
+    CHECK_MSG(near3(Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(nan), glm::vec3(2.0f)), origin, 1e-6f), "bounds that are not a number");
+    const glm::mat4 flat = glm::translate(glm::mat4(1.0f), origin) * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 1.0f));
+    CHECK_MSG(near3(Placement::PivotPoint(Placement::PivotMode::Center, flat, true, glm::vec3(0.0f), glm::vec3(2.0f)), origin, 1e-6f),
+              "a world matrix with no inverse has no centre to draw a gizmo at");
+}
+
+// The gizmo as the editor draws it for the Center pivot: the entity's own axes, at the pivot.
+static glm::mat4 gizmoAt(const glm::mat4& entityWorld, const glm::vec3& pivot) {
+    glm::mat4 gizmo = entityWorld;
+    gizmo[3] = glm::vec4(pivot, 1.0f);
+    return gizmo;
+}
+
+static void testTheOriginPivotWritesBackWhatImGuizmoGaveExactly() {
+    const glm::mat4 world = turnedAndStretched();
+    const glm::mat4 after = glm::rotate(world, glm::radians(33.0f), glm::vec3(0.3f, 0.5f, 0.8f));
+    const glm::mat4 result = Placement::ApplyGizmoDelta(world, world, after);
+    CHECK_MSG(result == after, "no round trip through an inverse: the entity gets ImGuizmo's matrix bit for bit, as it always did");
+}
+
+static void testARotationAboutThePivotKeepsThePivotWhereItIs() {
+    const glm::mat4 world = turnedAndStretched();
+    const glm::vec3 localCentre(1.0f);
+    const glm::vec3 pivot = Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(0.0f), glm::vec3(2.0f));
+    const glm::mat4 before = gizmoAt(world, pivot);
+
+    // ImGuizmo's local rotation turns the gizmo about its own Z.
+    const glm::mat4 rotation = glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    const glm::mat4 after = before * rotation;
+    const glm::mat4 moved = Placement::ApplyGizmoDelta(world, before, after);
+
+    CHECK_MSG(near3(glm::vec3(moved * glm::vec4(localCentre, 1.0f)), pivot, 1e-3f), "the middle of the thing stays where it was: it turned about it");
+
+    // The origin went round the pivot by the same turn: pivot + A R A^-1 (origin - pivot).
+    const glm::mat3 axes(before);
+    const glm::vec3 expectedOrigin = pivot + axes * glm::mat3(rotation) * glm::inverse(axes) * (glm::vec3(world[3]) - pivot);
+    CHECK_MSG(near3(glm::vec3(moved[3]), expectedOrigin, 1e-3f), "and the origin, which is not at the pivot, swung round it");
+    CHECK_MSG(!near3(glm::vec3(moved[3]), glm::vec3(world[3]), 1e-2f), "so it really did move");
+}
+
+static void testATranslationOfTheGizmoIsATranslationOfTheEntity() {
+    const glm::mat4 world = turnedAndStretched();
+    const glm::vec3 pivot = Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(0.0f), glm::vec3(2.0f));
+    CHECK_MSG(!near3(pivot, glm::vec3(world[3]), 0.5f), "the premise: the pivot is not the origin");
+    const glm::mat4 before = gizmoAt(world, pivot);
+    glm::mat4 after = before;
+    after[3] += glm::vec4(1.0f, 2.0f, 3.0f, 0.0f);
+
+    const glm::mat4 moved = Placement::ApplyGizmoDelta(world, before, after);
+    CHECK(near3(glm::vec3(moved[3]), glm::vec3(world[3]) + glm::vec3(1.0f, 2.0f, 3.0f), 1e-3f));
+    for (int column = 0; column < 3; ++column) CHECK_MSG(near3(glm::vec3(moved[column]), glm::vec3(world[column]), 1e-4f), "its axes are untouched");
+}
+
+static void testAScaleAboutThePivotKeepsThePivot() {
+    const glm::mat4 world = turnedAndStretched();
+    const glm::vec3 pivot = Placement::PivotPoint(Placement::PivotMode::Center, world, true, glm::vec3(0.0f), glm::vec3(2.0f));
+    const glm::mat4 before = gizmoAt(world, pivot);
+    const glm::mat4 after = before * glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 2.0f, 2.0f));
+
+    const glm::mat4 moved = Placement::ApplyGizmoDelta(world, before, after);
+    CHECK(near3(glm::vec3(moved * glm::vec4(1.0f, 1.0f, 1.0f, 1.0f)), pivot, 1e-3f));
+    CHECK_MSG(glm::length(glm::vec3(moved[0])) > 3.99f && glm::length(glm::vec3(moved[0])) < 4.01f, "twice the 2 it had on X");
+}
+
+static void testAGizmoWithNoInverseMovesNothing() {
+    const glm::mat4 world = turnedAndStretched();
+    const glm::mat4 flat = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 1.0f));
+    CHECK(Placement::ApplyGizmoDelta(world, flat, glm::translate(flat, glm::vec3(1.0f, 0.0f, 0.0f))) == world);
+}
+
+// ---- 2D ------------------------------------------------------------------------------------------------------------------
+
+static void testAPlaneViewIsOrthographicAndSquareToZ() {
+    CHECK(Placement::IsPlaneView2D(planeCamera(false)));
+    CHECK(Placement::IsPlaneView2D(planeCamera(true)));
+
+    CameraComponent perspective = planeCamera(false);
+    perspective.projection = CameraComponent::Projection::Perspective;
+    CHECK_MSG(!Placement::IsPlaneView2D(perspective), "a perspective camera is not a plane view however it is aimed");
+
+    CameraComponent top = planeCamera(false);
+    top.pitch = -89.99f;
+    top.updateCameraVectors();
+    CHECK_MSG(!Placement::IsPlaneView2D(top), "a Top view is square to Y, not Z: its three axes all mean something");
+
+    CameraComponent tilted = planeCamera(false);
+    tilted.pitch = 1.0f;
+    tilted.updateCameraVectors();
+    CHECK_MSG(!Placement::IsPlaneView2D(tilted), "a degree off square is not a plane view");
+    tilted.pitch = 0.3f;
+    tilted.updateCameraVectors();
+    CHECK_MSG(Placement::IsPlaneView2D(tilted), "within half a degree is");
+}
+
+static void testThePlaneViewHidesTheZAxisOfTheGizmo() {
+    const glm::bvec3 plane = Placement::GizmoAxisMask(planeCamera(false));
+    CHECK(!plane.x && !plane.y && plane.z);
+    const glm::bvec3 back = Placement::GizmoAxisMask(planeCamera(true));
+    CHECK(!back.x && !back.y && back.z);
+
+    CameraComponent perspective;
+    const glm::bvec3 none = Placement::GizmoAxisMask(perspective);
+    CHECK(!none.x && !none.y && !none.z);
+
+    CameraComponent top = planeCamera(false);
+    top.pitch = -89.99f;
+    top.updateCameraVectors();
+    const glm::bvec3 topMask = Placement::GizmoAxisMask(top);
+    CHECK_MSG(!topMask.x && !topMask.y && !topMask.z, "a Top view keeps all three axes");
+}
+
+// ---- Axis views and the projection toggle -------------------------------------------------------------------------------
+
+static void testEachAxisViewLooksAlongItsAxis() {
+    struct Row {
+        EditorCamera::AxisView view;
+        glm::vec3 front;
+        glm::vec3 right;
+        glm::vec3 up;
+    };
+    const Row rows[] = {
+        {EditorCamera::AxisView::Front, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}},
+        {EditorCamera::AxisView::Back, {0, 0, 1}, {-1, 0, 0}, {0, 1, 0}},
+        {EditorCamera::AxisView::Left, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
+        {EditorCamera::AxisView::Right, {-1, 0, 0}, {0, 0, -1}, {0, 1, 0}},
+        {EditorCamera::AxisView::Top, {0, -1, 0}, {1, 0, 0}, {0, 0, -1}},
+        {EditorCamera::AxisView::Bottom, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}},
+    };
+    for (const Row& row : rows) {
+        const EditorCamera::Angles angles = EditorCamera::AxisAngles(row.view);
+        const CameraComponent camera = poseCamera(glm::vec3(0.0f), angles.yaw, angles.pitch);
+        CHECK_MSG(near3(camera.front, row.front, 2e-3f), "front");
+        CHECK_MSG(near3(camera.right, row.right, 2e-3f), "right");
+        CHECK_MSG(near3(camera.up, row.up, 2e-3f), "up");
+        CHECK_MSG(std::isfinite(camera.right.x + camera.right.y + camera.right.z + camera.up.x + camera.up.y + camera.up.z),
+                  "no NaN, which a pitch of exactly 90 degrees gives");
+        CHECK_NEAR(glm::length(camera.right), 1.0f);
+        CHECK_NEAR(glm::dot(camera.front, camera.right), 0.0f);
+    }
+}
+
+static void testAnAxisViewIsRecognisedAndNothingElseIs() {
+    const EditorCamera::AxisView all[] = {EditorCamera::AxisView::Front, EditorCamera::AxisView::Back, EditorCamera::AxisView::Left,
+                                          EditorCamera::AxisView::Right, EditorCamera::AxisView::Top, EditorCamera::AxisView::Bottom};
+    for (const EditorCamera::AxisView view : all) {
+        const EditorCamera::Angles angles = EditorCamera::AxisAngles(view);
+        EditorCamera::AxisView found = EditorCamera::AxisView::Front;
+        CHECK(EditorCamera::IsAxisView(angles.yaw, angles.pitch, found));
+        CHECK(found == view);
+        CHECK(EditorCamera::IsAxisView(angles.yaw, angles.pitch));
+    }
+
+    CHECK_MSG(EditorCamera::IsAxisView(270.0f, 0.0f), "270 degrees is -90: a yaw is an angle, not a number on a line");
+    CHECK(EditorCamera::IsAxisView(-90.005f, 0.0f));
+    CHECK_MSG(!EditorCamera::IsAxisView(-90.02f, 0.0f), "two hundredths of a degree is off");
+    CHECK_MSG(!EditorCamera::IsAxisView(-92.0f, -12.0f), "the editor camera's own start is no axis view");
+    CHECK(!EditorCamera::IsAxisView(0.0f, 45.0f));
+}
+
+static void testTwoDimensionsSquaresTheViewToFront() {
+    EditorCamera camera;
+    const glm::vec3 position = camera.Get().position;
+    CHECK_MSG(!EditorCamera::IsAxisView(camera.Get().yaw, camera.Get().pitch), "the editor camera starts tilted");
+
+    camera.SetOrthographic(true);
+    CHECK_NEAR(camera.Get().yaw, -90.0f);
+    CHECK_NEAR(camera.Get().pitch, 0.0f);
+    CHECK_MSG(near3(camera.Get().front, glm::vec3(0.0f, 0.0f, -1.0f), 1e-4f), "square to Z, so the view is a 2D view");
+    CHECK_MSG(Placement::IsPlaneView2D(camera.Get()), "and a plane view is what that is");
+    CHECK_MSG(camera.Get().position == position, "squaring turns the eye, it does not move it");
+}
+
+static void testTwoDimensionsKeepsAnAxisViewTheAuthorChose() {
+    EditorCamera camera;
+    camera.SetPivotHint(glm::vec3(0.0f));
+    camera.SetAxisView(EditorCamera::AxisView::Top);
+    EditorCamera::AxisView which = EditorCamera::AxisView::Front;
+    CHECK_MSG(EditorCamera::IsAxisView(camera.Get().yaw, camera.Get().pitch, which) && which == EditorCamera::AxisView::Top,
+              "the premise: the camera really is in the Top view");
+    const float yaw = camera.Get().yaw;
+    const float pitch = camera.Get().pitch;
+
+    camera.SetOrthographic(true);
+    CHECK_MSG(camera.Get().yaw == yaw && camera.Get().pitch == pitch, "a Top view made orthographic is the Top view, not Front");
+    CHECK(!Placement::IsPlaneView2D(camera.Get()));
+}
+
+static void testGoingBackRestoresWhereTheEyeWasLookingAsWellAsWhereItWas() {
+    EditorCamera camera;
+    const glm::vec3 position = camera.Get().position;
+    const float yaw = camera.Get().yaw;
+    const float pitch = camera.Get().pitch;
+
+    camera.SetOrthographic(true);
+    CHECK_MSG(camera.Get().yaw != yaw, "the premise: the 2D view really did turn the eye");
+    camera.FocusOn(glm::vec3(50.0f, 20.0f, 3.0f), 2.0f);
+    camera.SetOrthographic(false);
+    CHECK(camera.Get().position == position);
+    CHECK_NEAR(camera.Get().yaw, yaw);
+    CHECK_NEAR(camera.Get().pitch, pitch);
+    CHECK_MSG(near3(camera.Get().front, poseCamera(position, yaw, pitch).front, 1e-5f), "the vectors follow the angles");
+}
+
+static void testAnAxisViewKeepsTheDistanceAndLooksAtThePivot() {
+    EditorCamera camera;
+    const glm::vec3 pivot(0.0f);
+    camera.SetPivotHint(pivot);
+    const float distance = glm::length(camera.Get().position - pivot);
+
+    camera.SetAxisView(EditorCamera::AxisView::Top);
+    CHECK_NEAR(glm::length(camera.Get().position - pivot), distance);
+    CHECK_MSG(near3(glm::normalize(pivot - camera.Get().position), camera.Get().front, 1e-3f), "the pivot is straight ahead");
+    CHECK(camera.Get().position.y > distance * 0.999f);
+
+    camera.ClearPivotHint();
+    const glm::vec3 ahead = camera.Pivot();
+    CHECK_NEAR(glm::length(ahead - camera.Get().position), camera.OrbitDistance());
+    camera.SetAxisView(EditorCamera::AxisView::Right);
+    CHECK_MSG(near3(camera.Pivot(), ahead, 2e-3f), "with no selection the point eight ahead of the eye is the pivot, and an axis view turns about it");
+}
+
+// ---- Orbit, pan, dolly, speed ------------------------------------------------------------------------------------------
+
+static void testOrbitKeepsTheDistanceAndTheScreenPositionOfThePivot() {
+    const glm::vec3 pivot(1.0f, 2.0f, 3.0f);
+    const CameraComponent before = poseCamera(glm::vec3(0.6f, 2.6f, 9.5f), -92.0f, -12.0f);
+    const EditorCamera::Pose pose = EditorCamera::Orbit(before.position, before.yaw, before.pitch, pivot, 37.0f, 18.0f);
+
+    CHECK_NEAR(pose.yaw, before.yaw + 37.0f);
+    CHECK_NEAR(pose.pitch, before.pitch + 18.0f);
+    CHECK_MSG(glm::length(pose.position - before.position) > 1.0f, "the premise: the eye really went round");
+    CHECK_NEAR(glm::length(pose.position - pivot), glm::length(before.position - pivot));
+    const CameraComponent after = poseCamera(pose.position, pose.yaw, pose.pitch);
+    CHECK_MSG(near3(inView(after, pivot), inView(before, pivot), 1e-3f), "the pivot keeps its place in view space, so on the screen");
+}
+
+static void testOrbitHoldsThePivotEvenWhereThePitchStops() {
+    // Past the clamp the camera turns by less than it was asked to; carrying the eye through the asked-for turn would walk the pivot off
+    // its spot. The turn it really made is what moves the eye.
+    const glm::vec3 pivot(0.0f);
+    const CameraComponent before = poseCamera(glm::vec3(0.0f, 8.0f, 3.0f), -90.0f, -70.0f);
+    const EditorCamera::Pose pose = EditorCamera::Orbit(before.position, before.yaw, before.pitch, pivot, 0.0f, -50.0f);
+    CHECK_MSG(pose.pitch > -90.0f && pose.pitch < -89.9f, "held at the clamp, not past it");
+    const CameraComponent after = poseCamera(pose.position, pose.yaw, pose.pitch);
+    CHECK_MSG(near3(inView(after, pivot), inView(before, pivot), 2e-3f), "the pivot is where it was on the screen");
+    CHECK_NEAR(glm::length(pose.position - pivot), glm::length(before.position - pivot));
+
+    const EditorCamera::Pose up = EditorCamera::Orbit(before.position, before.yaw, 80.0f, pivot, 0.0f, 40.0f);
+    CHECK_MSG(up.pitch < 90.0f && up.pitch > 89.9f, "and the same at the top");
+}
+
+static void testAZeroOrbitIsTheIdentity() {
+    const glm::vec3 position(0.6f, 2.6f, 9.5f);
+    const EditorCamera::Pose pose = EditorCamera::Orbit(position, -92.0f, -12.0f, glm::vec3(1.0f, 2.0f, 3.0f), 0.0f, 0.0f);
+    CHECK(sameBits3(pose.position, position));
+    CHECK(sameBits(pose.yaw, -92.0f) && sameBits(pose.pitch, -12.0f));
+}
+
+static void testOrbitTurnsTheViewTheWayTheLookDoes() {
+    const glm::vec3 pivot(0.0f, 0.0f, 0.0f);
+    const EditorCamera::Pose right = EditorCamera::Orbit(glm::vec3(0.0f, 0.0f, 10.0f), -90.0f, 0.0f, pivot, 10.0f, 0.0f);
+    CHECK_NEAR(right.yaw, -80.0f);
+    CHECK_MSG(poseCamera(right.position, right.yaw, right.pitch).front.x > 0.0f, "a positive yaw turns the view toward +X, to the right of the Front view");
+    CHECK_MSG(right.position.x < 0.0f, "so the eye swung to the LEFT of the pivot");
+
+    const EditorCamera::Pose up = EditorCamera::Orbit(glm::vec3(0.0f, 0.0f, 10.0f), -90.0f, 0.0f, pivot, 0.0f, 10.0f);
+    CHECK_NEAR(up.pitch, 10.0f);
+    CHECK_MSG(up.position.y < 0.0f, "a positive pitch looks up, so the eye went under the pivot");
+}
+
+static void testOrbitByUsesThePixelsTheWayTheLookDoes() {
+    EditorCamera camera;
+    camera.SetPivotHint(glm::vec3(0.0f));
+    const float yaw = camera.Get().yaw;
+    const float pitch = camera.Get().pitch;
+    const glm::vec3 pivot(0.0f);
+    const CameraComponent before = camera.Get();
+
+    camera.OrbitBy(100.0f, 50.0f);
+    CHECK_NEAR(camera.Get().yaw, yaw + 10.0f);
+    CHECK_NEAR(camera.Get().pitch, pitch - 5.0f);
+    CHECK_MSG(near3(inView(camera.Get(), pivot), inView(before, pivot), 2e-3f), "and the pivot stayed put");
+
+    EditorCamera flat;
+    flat.SetOrthographic(true);
+    const CameraComponent square = flat.Get();
+    flat.OrbitBy(100.0f, 100.0f);
+    CHECK_MSG(flat.Get().yaw == square.yaw && flat.Get().pitch == square.pitch && flat.Get().position == square.position,
+              "a 2D view stays square: there is nothing to orbit");
+}
+
+static void testTheDollyDepthIsAlongTheViewAxisAndBounded() {
+    const glm::vec3 eye(0.0f);
+    const glm::vec3 front(0.0f, 0.0f, -1.0f);
+    CHECK_NEAR(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, -10.0f)), 10.0f);
+    CHECK_MSG(std::fabs(EditorCamera::DollyDepth(eye, front, glm::vec3(3.0f, 0.0f, -10.0f)) - 10.0f) < 1e-4f, "depth along the axis, not the distance");
+    CHECK_MSG(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, 10.0f)) == 0.05f, "a pivot behind the eye is the floor");
+    CHECK(EditorCamera::DollyDepth(eye, front, eye) == 0.05f);
+    CHECK(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, -1.0e7f)) == 5000.0f);
+    CHECK(EditorCamera::DollyDepth(eye, front, glm::vec3(std::numeric_limits<float>::quiet_NaN())) == 10.0f);
+}
+
+static void testTheDollyMovesTheSameProportionOfTheDepthPerNotch() {
+    CHECK(EditorCamera::DollyOffset(10.0f, 0.0f) == 0.0f);
+    CHECK_NEAR(EditorCamera::DollyOffset(10.0f, 1.0f), 10.0f - 8.8f);
+    CHECK_MSG(EditorCamera::DollyOffset(10.0f, -1.0f) < 0.0f, "a negative notch backs away");
+    CHECK_NEAR(EditorCamera::DollyOffset(10.0f, -1.0f), 10.0f - 10.0f / 0.88f);
+    CHECK_NEAR(EditorCamera::DollyOffset(100.0f, 1.0f) / 100.0f, EditorCamera::DollyOffset(10.0f, 1.0f) / 10.0f);
+
+    CHECK_NEAR(EditorCamera::DollyOffset(10.0f, 1000.0f), 10.0f - 0.05f);
+    CHECK_MSG(EditorCamera::DollyOffset(0.05f, 1.0f) == 0.0f, "at the floor there is nowhere to go");
+    CHECK_MSG(EditorCamera::DollyOffset(5000.0f, -1.0f) == 0.0f, "and none at the ceiling");
+}
+
+static void testAPixelIsWorthMoreTheFartherAwayItIs() {
+    CHECK_NEAR(EditorCamera::WorldPerPixel(90.0f, 10.0f, 1000.0f), 0.02f);
+    CHECK_NEAR(EditorCamera::WorldPerPixel(90.0f, 20.0f, 1000.0f), 0.04f);
+    CHECK_NEAR(EditorCamera::WorldPerPixel(90.0f, 10.0f, 500.0f), 0.04f);
+    CHECK_MSG(EditorCamera::WorldPerPixel(50.0f, 10.0f, 0.0f) > 0.0f && std::isfinite(EditorCamera::WorldPerPixel(50.0f, 10.0f, 0.0f)),
+              "a viewport with no height is one pixel tall, not a division by zero");
+    CHECK(EditorCamera::WorldPerPixel(50.0f, 0.0f, 720.0f) == 0.0f);
+}
+
+static void testTheWheelWithTheRightButtonSetsTheFlySpeed() {
+    CHECK_NEAR(EditorCamera::FlySpeedAfterScroll(6.0f, 1.0f), 7.2f);
+    CHECK_NEAR(EditorCamera::FlySpeedAfterScroll(6.0f, -1.0f), 5.0f);
+    CHECK_NEAR(EditorCamera::FlySpeedAfterScroll(6.0f, 0.0f), 6.0f);
+    CHECK(EditorCamera::FlySpeedAfterScroll(0.3f, -5.0f) == 0.25f);
+    CHECK(EditorCamera::FlySpeedAfterScroll(190.0f, 5.0f) == 200.0f);
+    CHECK_NEAR(EditorCamera::FlySpeedAfterScroll(6.0f, std::numeric_limits<float>::quiet_NaN()), 6.0f);
+
+    EditorCamera camera;
+    camera.SetFlySpeed(1000.0f);
+    CHECK(camera.FlySpeed() == 200.0f);
+    camera.SetFlySpeed(0.0f);
+    CHECK(camera.FlySpeed() == 0.25f);
+    camera.SetFlySpeed(std::numeric_limits<float>::quiet_NaN());
+    CHECK_MSG(camera.FlySpeed() == 0.25f, "a speed that is not a number changes nothing");
+}
+
+static void testTheTwoDimensionalKeysPanOnlyWhileTheRightButtonIsHeld() {
+    // W used to pan the view up with no button held AND set the gizmo to Translate in the same frame.
+    CHECK(EditorCamera::OrthoKeyPan(true, true));
+    CHECK_MSG(!EditorCamera::OrthoKeyPan(false, true), "a drag latch left over after the button went up is not a pan");
+    CHECK_MSG(!EditorCamera::OrthoKeyPan(true, false), "a button held that did not start over the viewport is not either");
+    CHECK(!EditorCamera::OrthoKeyPan(false, false));
+}
+
+static void testAMiddleDragPansByWhatAPixelIsWorthAtTheirDepth() {
+    EditorCamera flat;
+    flat.SetOrthographic(true);
+    flat.SetViewportHeight(720.0f);
+    const float height = flat.Get().orthoHeight;
+    const glm::vec3 start = flat.Get().position;
+    flat.PanBy(100.0f, 0.0f);
+    CHECK_MSG(near3(flat.Get().position - start, glm::vec3(-100.0f * height / 720.0f, 0.0f, 0.0f), 1e-4f),
+              "the eye goes left by the drag, so the world follows the pointer");
+
+    EditorCamera camera;
+    camera.SetViewportHeight(720.0f);
+    camera.SetPivotHint(camera.Get().position + camera.Get().front * 10.0f);
+    const glm::vec3 pivot = camera.Pivot();
+    const CameraComponent before = camera.Get();
+    const float perPixel = 2.0f * std::tan(glm::radians(before.fov) * 0.5f) * 10.0f / 720.0f;
+    camera.PanBy(100.0f, 0.0f);
+    CHECK_NEAR(inView(camera.Get(), pivot).x - inView(before, pivot).x, 100.0f * perPixel);
+    camera.PanBy(0.0f, 100.0f);
+    CHECK_MSG(inView(camera.Get(), pivot).y < inView(before, pivot).y - 99.0f * perPixel, "dragging down carries the scene down");
+}
+
+static void testTheWheelDolliesTowardThePivotOrZoomsFlat() {
+    EditorCamera camera;
+    camera.SetPivotHint(camera.Get().position + camera.Get().front * 10.0f);
+    const glm::vec3 start = camera.Get().position;
+    camera.DollyBy(1.0f);
+    CHECK_NEAR(glm::length(camera.Get().position - start), 1.2f);
+    CHECK_MSG(glm::dot(camera.Get().position - start, camera.Get().front) > 0.0f, "toward the pivot");
+
+    EditorCamera unhinted;
+    CHECK_NEAR(unhinted.OrbitDistance(), 8.0f);
+    const glm::vec3 begin = unhinted.Get().position;
+    unhinted.DollyBy(1.0f);
+    CHECK_NEAR(glm::length(unhinted.Get().position - begin), 8.0f - 7.04f);
+    CHECK_NEAR(unhinted.OrbitDistance(), 7.04f);
+    CHECK_NEAR(glm::length(unhinted.Pivot() - unhinted.Get().position), 7.04f);
+
+    EditorCamera flat;
+    flat.SetOrthographic(true);
+    const float height = flat.Get().orthoHeight;
+    const glm::vec3 where = flat.Get().position;
+    flat.DollyBy(1.0f);
+    CHECK_NEAR(flat.Get().orthoHeight, EditorCamera::ZoomedHeight(height, 1.0f));
+    CHECK_MSG(flat.Get().position == where, "an orthographic wheel zooms; the eye stays");
+}
+
+// ---- Frame all ------------------------------------------------------------------------------------------------------
+
+static void testFramingDistanceFitsTheNarrowerOfTheTwoFields() {
+    CHECK_NEAR(EditorCamera::FramingDistance(1.0f, 90.0f, 2.0f), 1.0f / std::sin(glm::radians(45.0f)));
+    CHECK_MSG(EditorCamera::FramingDistance(1.0f, 90.0f, 0.5f) > 2.2f, "a tall, narrow view is limited by its width");
+    CHECK_NEAR(EditorCamera::FramingDistance(1.0f, 90.0f, 0.5f), 1.0f / std::sin(std::atan(0.5f)));
+    CHECK(EditorCamera::FramingDistance(0.0f, 90.0f, 1.0f) == 0.0f);
+    CHECK(EditorCamera::FramingDistance(-1.0f, 90.0f, 1.0f) == 0.0f);
+    CHECK(EditorCamera::FramingDistance(1.0f, 0.0f, 1.0f) == 0.0f);
+}
+
+static void testFrameBoundsFitsThePerspectiveViewAndGrowsTheFarPlane() {
+    CameraComponent camera = poseCamera(glm::vec3(0.0f), -90.0f, 0.0f);
+    camera.fov = 60.0f;
+    camera.aspect = 1.0f;
+    const glm::vec3 lo(-1.0f, -1.0f, -11.0f);
+    const glm::vec3 hi(1.0f, 1.0f, -9.0f);
+    const EditorCamera::Framing framing = EditorCamera::FrameBoundsFor(camera, lo, hi);
+
+    const float radius = glm::length(hi - lo) * 0.5f;
+    const glm::vec3 centre = (lo + hi) * 0.5f;
+    CHECK_NEAR(glm::length(framing.position - centre), EditorCamera::FramingDistance(radius, 60.0f, 1.0f) * 1.1f);
+    CHECK_MSG(near3(glm::normalize(centre - framing.position), camera.front, 1e-4f), "it backs off along the way it already looks");
+
+    CameraComponent framed = camera;
+    framed.position = framing.position;
+    framed.farPlane = framing.farPlane;
+    const glm::mat4 clip = framed.getProjectionMatrix() * framed.getViewMatrix();
+    for (int corner = 0; corner < 8; ++corner) {
+        const glm::vec3 point((corner & 1) ? hi.x : lo.x, (corner & 2) ? hi.y : lo.y, (corner & 4) ? hi.z : lo.z);
+        const glm::vec4 c = clip * glm::vec4(point, 1.0f);
+        CHECK_MSG(c.w > 0.0f && std::fabs(c.x) <= c.w && std::fabs(c.y) <= c.w && c.z >= 0.0f && c.z <= c.w, "every corner is inside the frustum");
+    }
+
+    const EditorCamera::Framing kept = EditorCamera::FrameBoundsFor(camera, glm::vec3(-1.0f, -1.0f, -11.0f), glm::vec3(1.0f, 1.0f, -9.0f));
+    CHECK_MSG(kept.farPlane == camera.farPlane, "a box that fits inside the far plane leaves it alone: it never shrinks");
+
+    const EditorCamera::Framing far = EditorCamera::FrameBoundsFor(camera, glm::vec3(-100.0f, -100.0f, -1100.0f), glm::vec3(100.0f, 100.0f, -900.0f));
+    CHECK_MSG(far.farPlane > camera.farPlane, "a wide scene is not clipped by the 100 metres the editor camera starts with");
+    CameraComponent farFramed = camera;
+    farFramed.position = far.position;
+    farFramed.farPlane = far.farPlane;
+    for (int corner = 0; corner < 8; ++corner) {
+        const glm::vec3 point((corner & 1) ? 100.0f : -100.0f, (corner & 2) ? 100.0f : -100.0f, (corner & 4) ? -900.0f : -1100.0f);
+        CHECK_MSG(-inView(farFramed, point).z < far.farPlane, "every corner is inside the grown far plane");
+    }
+}
+
+static void testFrameBoundsFitsTheOrthographicViewOnItsOwnAxes() {
+    CameraComponent camera = planeCamera(false, 10.0f, 2.0f, glm::vec2(0.0f));
+    const glm::vec3 lo(-20.0f, -5.0f, -1.0f);
+    const glm::vec3 hi(20.0f, 5.0f, 1.0f);
+    const EditorCamera::Framing framing = EditorCamera::FrameBoundsFor(camera, lo, hi);
+
+    // Forty wide at an aspect of 2 needs a height of 20; the box is only 10 tall. Both x 1.1.
+    CHECK_NEAR(framing.orthoHeight, 22.0f);
+    const float radius = glm::length(hi - lo) * 0.5f;
+    CHECK_NEAR(framing.position.x, 0.0f);
+    CHECK_NEAR(framing.position.y, 0.0f);
+    CHECK_MSG(framing.position.z > radius, "the eye stands clear of the whole box");
+    CHECK(framing.farPlane >= 3.0f * radius - 1e-3f);
+
+    camera.position = framing.position;
+    camera.orthoHeight = framing.orthoHeight;
+    camera.farPlane = framing.farPlane;
+    const glm::mat4 clip = camera.getProjectionMatrix() * camera.getViewMatrix();
+    for (int corner = 0; corner < 8; ++corner) {
+        const glm::vec3 point((corner & 1) ? hi.x : lo.x, (corner & 2) ? hi.y : lo.y, (corner & 4) ? hi.z : lo.z);
+        const glm::vec4 c = clip * glm::vec4(point, 1.0f);
+        CHECK(std::fabs(c.x) <= 1.0f && std::fabs(c.y) <= 1.0f && c.z >= 0.0f && c.z <= 1.0f);
+    }
+
+    CHECK_MSG(EditorCamera::FrameBoundsFor(camera, glm::vec3(-1.0e7f), glm::vec3(1.0e7f)).orthoHeight == 5000.0f, "held to the zoom's own ceiling");
+}
+
+static void testFrameBoundsLeavesTheCameraAloneForABoxItCannotUse() {
+    const CameraComponent camera = poseCamera(glm::vec3(1.0f, 2.0f, 3.0f), -90.0f, 0.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const auto& box : {std::pair<glm::vec3, glm::vec3>{glm::vec3(1.0f), glm::vec3(-1.0f)},
+                            std::pair<glm::vec3, glm::vec3>{glm::vec3(nan), glm::vec3(1.0f)}}) {
+        const EditorCamera::Framing framing = EditorCamera::FrameBoundsFor(camera, box.first, box.second);
+        CHECK(framing.position == camera.position && framing.orthoHeight == camera.orthoHeight && framing.farPlane == camera.farPlane);
+    }
+
+    EditorCamera editor;
+    editor.FrameBounds(glm::vec3(-500.0f, -1.0f, -500.0f), glm::vec3(500.0f, 1.0f, 500.0f));
+    CHECK_MSG(editor.Get().farPlane > 1000.0f, "and the camera applies a frame it can use");
+    CHECK_MSG(std::fabs(editor.OrbitDistance() - glm::length(editor.Pivot() - editor.Get().position)) < 1e-3f, "with its pivot ahead of it");
+}
+
+// ---- The XY grid -------------------------------------------------------------------------------------------------------
+
+static void testTheGridIsDrawnOnlyWhileEditingInAPlaneViewWhenAsked() {
+    const CameraComponent plane = planeCamera(false);
+    const CameraComponent perspective;
+    int on = 0;
+    for (int bits = 0; bits < 16; ++bits) {
+        const bool editing = (bits & 1) != 0;
+        const bool game = (bits & 2) != 0;
+        const bool toggle = (bits & 4) != 0;
+        const bool flat = (bits & 8) != 0;
+        const bool visible = Placement::GridVisible(editing, game, toggle, flat ? plane : perspective);
+        CHECK_MSG(visible == (editing && !game && toggle && flat), "exactly when all four hold");
+        on += visible ? 1 : 0;
+    }
+    CHECK_EQ(on, 1);
+}
+
+static void testAGridOfUnitStepsOverATenMetreViewIsTwentyTwoLines() {
+    WorldShapes shapes;
+    const int count = Placement::EmitXYGrid(shapes, planeCamera(false, 10.0f, 1.0f), glm::vec2(1.0f));
+    CHECK_EQ(count, 22);
+    CHECK_EQ(shapes.LineCount(), size_t{22});
+    CHECK_MSG(shapes.OverlayVertices().empty(), "the depth-tested list: a tile in front of it hides it, as it should");
+
+    size_t verticals = 0;
+    size_t horizontals = 0;
+    for (const Line& line : linesOf(shapes)) {
+        verticals += vertical(line) ? 1 : 0;
+        horizontals += horizontal(line) ? 1 : 0;
+    }
+    CHECK_EQ(verticals, size_t{11});
+    CHECK_EQ(horizontals, size_t{11});
+}
+
+static void testTheLinesLieOnTheLatticeOfThePerAxisStep() {
+    WorldShapes shapes;
+    const int count = Placement::EmitXYGrid(shapes, planeCamera(false, 10.0f, 1.0f), glm::vec2(2.0f, 0.5f));
+    size_t verticals = 0;
+    size_t horizontals = 0;
+    for (const Line& line : linesOf(shapes)) {
+        if (vertical(line)) {
+            ++verticals;
+            CHECK_MSG(std::fabs(line.a.x / 2.0f - std::round(line.a.x / 2.0f)) < 1e-4f, "x on the lattice of 2");
+        }
+        if (horizontal(line)) {
+            ++horizontals;
+            CHECK_MSG(std::fabs(line.a.y / 0.5f - std::round(line.a.y / 0.5f)) < 1e-4f, "y on the lattice of 0.5");
+        }
+    }
+    CHECK_EQ(verticals, size_t{5});
+    CHECK_EQ(horizontals, size_t{21});
+    CHECK_EQ(count, 26);
+}
+
+static void testTheLatticeIsTheWorldsNotTheViews() {
+    // The lattice is the world's, not the view's: panning must not drag the lines with the camera.
+    WorldShapes shapes;
+    Placement::EmitXYGrid(shapes, planeCamera(false, 10.0f, 1.0f, glm::vec2(0.5f, 0.0f)), glm::vec2(1.0f));
+    bool sawHalf = false;
+    size_t verticals = 0;
+    bool sawFive = false;
+    for (const Line& line : linesOf(shapes)) {
+        if (vertical(line)) {
+            ++verticals;
+            CHECK_MSG(std::fabs(line.a.x - std::round(line.a.x)) < 1e-4f, "whole numbers, though the camera is at 0.5");
+            sawHalf = sawHalf || std::fabs(line.a.x - 0.5f) < 1e-4f;
+            sawFive = sawFive || line.a.x == 5.0f;
+        }
+    }
+    CHECK(!sawHalf);
+    CHECK_MSG(verticals > 5 && sawFive, "the premise: there are lines, and the view (-4.5 to 5.5) reaches x = 5");
+}
+
+static void testTheGridIsThinnedUntilItFitsUnderTheCap() {
+    WorldShapes shapes;
+    // 200 metres across at a step of 1 is 201 lines an axis: doubled to 2 (101), then 4 (51).
+    const int count = Placement::EmitXYGrid(shapes, planeCamera(false, 200.0f, 1.0f), glm::vec2(1.0f));
+    std::set<float> columns;
+    for (const Line& line : linesOf(shapes)) {
+        if (vertical(line)) columns.insert(line.a.x);
+    }
+    CHECK_EQ(columns.size(), size_t{51});
+    for (const float x : columns) CHECK_MSG(std::fabs(std::fmod(std::fabs(x), 4.0f)) < 1e-4f, "multiples of the doubled step");
+    CHECK_EQ(count, 102);
+
+    // The extreme the cap is for: a view five kilometres across with a step of a millimetre.
+    WorldShapes wide;
+    const int many = Placement::EmitXYGrid(wide, planeCamera(false, 5000.0f, 16.0f / 9.0f), glm::vec2(0.001f));
+    CHECK_MSG(many > 0 && many <= 2 * Placement::kGridMaxLinesPerAxis, "at most the cap on each axis");
+    CHECK_EQ(wide.LineCount(), static_cast<size_t>(many));
+    CHECK_EQ(wide.DroppedVertices(), size_t{0});
+}
+
+static void testTheAxesAreColouredAndEveryTenthLineIsHeavier() {
+    WorldShapes shapes;
+    Placement::EmitXYGrid(shapes, planeCamera(false, 30.0f, 1.0f), glm::vec2(1.0f));
+    float alphaAtNine = -1.0f;
+    float alphaAtTen = -1.0f;
+    float alphaAtEleven = -1.0f;
+    bool sawYAxis = false;
+    bool sawXAxis = false;
+    for (const Line& line : linesOf(shapes)) {
+        if (vertical(line) && line.a.x == 0.0f) {
+            sawYAxis = true;
+            CHECK_MSG(line.colour.g > line.colour.r && line.colour.g > line.colour.b, "the line x = 0 is the Y axis, green");
+        } else if (horizontal(line) && line.a.y == 0.0f) {
+            sawXAxis = true;
+            CHECK_MSG(line.colour.r > line.colour.g && line.colour.r > line.colour.b, "the line y = 0 is the X axis, red");
+        } else {
+            CHECK_MSG(line.colour.r == line.colour.g && line.colour.g == line.colour.b, "everything else is grey");
+        }
+        if (vertical(line) && line.a.x == 9.0f) alphaAtNine = line.colour.a;
+        if (vertical(line) && line.a.x == 10.0f) alphaAtTen = line.colour.a;
+        if (vertical(line) && line.a.x == 11.0f) alphaAtEleven = line.colour.a;
+    }
+    CHECK(sawXAxis && sawYAxis);
+    CHECK_MSG(alphaAtTen > alphaAtNine && alphaAtTen > alphaAtEleven, "the tenth line stands out");
+    CHECK(alphaAtNine == alphaAtEleven);
+}
+
+static void testTheGridLiesAHairTowardTheCamera() {
+    WorldShapes front;
+    Placement::EmitXYGrid(front, planeCamera(false), glm::vec2(1.0f));
+    for (const auto& vertex : front.Vertices()) CHECK(vertex.position.z == Placement::kGridZOffset);
+
+    WorldShapes back;
+    Placement::EmitXYGrid(back, planeCamera(true), glm::vec2(1.0f));
+    CHECK(!back.Vertices().empty());
+    for (const auto& vertex : back.Vertices()) CHECK(vertex.position.z == -Placement::kGridZOffset);
+}
+
+static void testNothingIsEmittedForAViewThatIsNotAPlane() {
+    WorldShapes shapes;
+    CHECK_EQ(Placement::EmitXYGrid(shapes, CameraComponent{}, glm::vec2(1.0f)), 0);
+
+    CameraComponent tilted = planeCamera(false);
+    tilted.pitch = 5.0f;
+    tilted.updateCameraVectors();
+    CHECK_EQ(Placement::EmitXYGrid(shapes, tilted, glm::vec2(1.0f)), 0);
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CameraComponent broken = planeCamera(false);
+    broken.orthoHeight = nan;
+    CHECK_EQ(Placement::EmitXYGrid(shapes, broken, glm::vec2(1.0f)), 0);
+    broken = planeCamera(false);
+    broken.position.x = nan;
+    CHECK_EQ(Placement::EmitXYGrid(shapes, broken, glm::vec2(1.0f)), 0);
+    broken = planeCamera(false);
+    broken.orthoHeight = 0.0f;
+    CHECK_EQ(Placement::EmitXYGrid(shapes, broken, glm::vec2(1.0f)), 0);
+    CHECK(shapes.Empty());
+
+    CHECK_MSG(Placement::EmitXYGrid(shapes, planeCamera(false, 10.0f, 1.0f), glm::vec2(nan, -3.0f)) == 22, "a step that is no step is 1");
+}
+
+// ---- Where a drop lands ------------------------------------------------------------------------------------------------
+
+static void testARayMeetsAPlaneOnlyAheadOfItsOrigin() {
+    float t = -1.0f;
+    CHECK(Placement::RayPlane(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t));
+    CHECK_NEAR(t, 5.0f);
+    CHECK_MSG(!Placement::RayPlane(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t), "parallel");
+    CHECK_MSG(!Placement::RayPlane(glm::vec3(0.0f, -5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t),
+              "behind a perspective eye");
+    CHECK_MSG(!Placement::RayPlane(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), t),
+              "behind an orthographic one, whose rays are all parallel");
+    CHECK_MSG(Placement::RayPlane(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t) && t == 0.0f,
+              "an origin on the plane is at t = 0");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!Placement::RayPlane(glm::vec3(nan), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t));
+    CHECK(!Placement::RayPlane(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f), t));
+}
+
+static Ray rayFrom(const glm::vec3& origin, const glm::vec3& direction) { return Ray{origin, glm::normalize(direction)}; }
+
+static void testTheNearerSurfaceWinsThenTheGroundThenThePointAhead() {
+    CameraComponent camera;
+    camera.position = glm::vec3(0.0f, 5.0f, 0.0f);
+    const Ray down = rayFrom(camera.position, glm::vec3(0.0f, -1.0f, -1.0f));
+
+    Placement::DropSurface collider;
+    collider.hit = true;
+    collider.point = camera.position + down.direction * 3.0f;
+    collider.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+    Placement::DropSurface bounds;
+    bounds.hit = true;
+    bounds.point = camera.position + down.direction * 5.0f;
+
+    Placement::DropPoint chosen = Placement::ChooseDropPoint(camera, down, collider, bounds);
+    CHECK(chosen.source == Placement::DropSource::Collider);
+    CHECK(near3(chosen.point, collider.point, 1e-5f) && near3(chosen.normal, glm::vec3(0.0f, 0.0f, 1.0f), 1e-6f));
+
+    bounds.point = camera.position + down.direction * 2.0f;
+    chosen = Placement::ChooseDropPoint(camera, down, collider, bounds);
+    CHECK_MSG(chosen.source == Placement::DropSource::Bounds, "a plain mesh standing on a floor is hit before the floor");
+
+    bounds.point = collider.point;
+    chosen = Placement::ChooseDropPoint(camera, down, collider, bounds);
+    CHECK_MSG(chosen.source == Placement::DropSource::Collider, "a tie goes to the collider");
+
+    chosen = Placement::ChooseDropPoint(camera, down, Placement::DropSurface{}, Placement::DropSurface{});
+    CHECK(chosen.source == Placement::DropSource::Plane);
+    CHECK_MSG(near3(chosen.point, glm::vec3(0.0f, 0.0f, -5.0f), 1e-4f), "the ground y = 0 where the ray meets it");
+    CHECK(near3(chosen.normal, glm::vec3(0.0f, 1.0f, 0.0f), 1e-6f));
+
+    const Ray up = rayFrom(camera.position, glm::vec3(0.0f, 1.0f, 0.0f));
+    chosen = Placement::ChooseDropPoint(camera, up, Placement::DropSurface{}, Placement::DropSurface{});
+    CHECK_MSG(chosen.source == Placement::DropSource::Ahead && near3(chosen.point, glm::vec3(0.0f, 11.0f, 0.0f), 1e-4f), "looking at the sky: six ahead");
+    chosen = Placement::ChooseDropPoint(camera, up, Placement::DropSurface{}, Placement::DropSurface{}, 2.0f);
+    CHECK(near3(chosen.point, glm::vec3(0.0f, 7.0f, 0.0f), 1e-4f));
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    chosen = Placement::ChooseDropPoint(camera, Ray{glm::vec3(nan), glm::vec3(0.0f, -1.0f, 0.0f)}, Placement::DropSurface{}, Placement::DropSurface{});
+    CHECK_MSG(chosen.source == Placement::DropSource::Ahead && near3(chosen.point, camera.position + camera.front * 6.0f, 1e-4f),
+              "a ray that is not a ray lands in front of the camera");
+}
+
+static void testAPlaneViewDropsOnTheViewsOwnPlaneWhateverIsInTheWay() {
+    const CameraComponent front = planeCamera(false, 10.0f, 1.0f, glm::vec2(2.0f, 3.0f));
+    Placement::DropSurface collider;
+    collider.hit = true;
+    collider.point = glm::vec3(2.0f, 3.0f, 0.5f);
+    const Ray ray{glm::vec3(2.5f, 3.5f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)};
+
+    const Placement::DropPoint dropped = Placement::ChooseDropPoint(front, ray, collider, collider);
+    CHECK_MSG(dropped.source == Placement::DropSource::Plane, "a collider whose face is at z = 0.5 is not where a 2D author means");
+    CHECK(near3(dropped.point, glm::vec3(2.5f, 3.5f, 0.0f), 1e-5f));
+    CHECK(near3(dropped.normal, glm::vec3(0.0f, 0.0f, 1.0f), 1e-6f));
+
+    const CameraComponent back = planeCamera(true);
+    const Placement::DropPoint behind = Placement::ChooseDropPoint(back, Ray{glm::vec3(1.0f, 2.0f, -10.0f), glm::vec3(0.0f, 0.0f, 1.0f)}, {}, {});
+    CHECK(near3(behind.normal, glm::vec3(0.0f, 0.0f, -1.0f), 1e-6f));
+
+    // The camera has been flown to the far side of the plane, looking away from it: the plane is behind the eye, and the author still means it.
+    CameraComponent past = planeCamera(false);
+    past.position.z = -5.0f;
+    const Placement::DropPoint missed = Placement::ChooseDropPoint(past, Ray{glm::vec3(1.0f, 2.0f, -5.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, {}, {});
+    CHECK_MSG(missed.source == Placement::DropSource::Plane && near3(missed.point, glm::vec3(1.0f, 2.0f, 0.0f), 1e-5f),
+              "the ray's own x and y on the plane, whichever side of it the eye is");
+}
+
+static void testASnappedDropKeepsTheAxisTheSurfaceLiesOn() {
+    const glm::vec3 step(1.0f);
+    const glm::vec3 ground = Placement::SnapDrop(glm::vec3(1.4f, 0.02f, -2.6f), glm::vec3(0.0f, 1.0f, 0.0f), step);
+    CHECK_NEAR(ground.x, 1.0f);
+    CHECK_NEAR(ground.z, -3.0f);
+    CHECK_MSG(sameBits(ground.y, 0.02f), "the ground's own height is not rounded off it");
+
+    const glm::vec3 wall = Placement::SnapDrop(glm::vec3(0.98f, 2.4f, 3.6f), glm::vec3(-1.0f, 0.0f, 0.0f), step);
+    CHECK_MSG(sameBits(wall.x, 0.98f), "a wall keeps its own depth");
+    CHECK_NEAR(wall.y, 2.0f);
+    CHECK_NEAR(wall.z, 4.0f);
+
+    const glm::vec3 slope = Placement::SnapDrop(glm::vec3(1.4f, 0.6f, -2.6f), glm::normalize(glm::vec3(0.7f, 0.7f, 0.0f)), step);
+    CHECK_MSG(near3(slope, glm::vec3(1.0f, 1.0f, -3.0f), 1e-5f), "a surface along no axis rounds all three");
+
+    const glm::vec3 stepped = Placement::SnapDrop(glm::vec3(1.4f, 0.0f, 3.1f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 1.0f, 2.0f));
+    CHECK_NEAR(stepped.x, 1.5f);
+    CHECK_NEAR(stepped.z, 4.0f);
+    CHECK_MSG(sameBits(Placement::SnapDrop(glm::vec3(1.4f, 0.0f, 3.1f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f)).x, 1.4f), "no step, no rounding");
+}
+
+static void testTheEntryFaceOfABoxIsTheSlabTheRayEntersLast() {
+    const glm::vec3 lo(-1.0f);
+    const glm::vec3 hi(1.0f);
+    CHECK(near3(Placement::AabbEntryNormal(glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), lo, hi), glm::vec3(1.0f, 0.0f, 0.0f), 1e-6f));
+    CHECK(near3(Placement::AabbEntryNormal(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(0.0f, 0.0f, 1.0f), lo, hi), glm::vec3(0.0f, 0.0f, -1.0f), 1e-6f));
+    CHECK_MSG(near3(Placement::AabbEntryNormal(glm::vec3(1.5f, 5.0f, 0.0f), glm::vec3(-0.2f, -1.0f, 0.0f), lo, hi), glm::vec3(0.0f, 1.0f, 0.0f), 1e-6f),
+              "a steep ray lands on the top");
+    CHECK_MSG(near3(Placement::AabbEntryNormal(glm::vec3(2.0f, 5.0f, 0.0f), glm::vec3(-0.2f, -1.0f, 0.0f), lo, hi), glm::vec3(1.0f, 0.0f, 0.0f), 1e-6f),
+              "a shallower one lands on the side");
+    CHECK_MSG(near3(Placement::AabbEntryNormal(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), lo, hi), glm::vec3(0.0f, 1.0f, 0.0f), 1e-6f), "from inside: up");
+    CHECK_MSG(near3(Placement::AabbEntryNormal(glm::vec3(5.0f, 5.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), lo, hi), glm::vec3(0.0f, 1.0f, 0.0f), 1e-6f), "a miss: up");
+}
+
+// ---- What a drop does to the registry ------------------------------------------------------------------------------------
+
+static void testOnlyThreeKindsOfPayloadArePlaced() {
+    Placement::AssetKind kind = Placement::AssetKind::Mesh;
+    CHECK(Placement::AssetKindForPayload("SUPERSONIC_PREFAB", kind) && kind == Placement::AssetKind::Prefab);
+    CHECK(Placement::AssetKindForPayload("SUPERSONIC_MESH", kind) && kind == Placement::AssetKind::Mesh);
+    CHECK(Placement::AssetKindForPayload("SUPERSONIC_TEXTURE", kind) && kind == Placement::AssetKind::Texture);
+    CHECK(!Placement::AssetKindForPayload("SUPERSONIC_AUDIO", kind));
+    CHECK(!Placement::AssetKindForPayload("SUPERSONIC_MATERIAL", kind));
+    CHECK(!Placement::AssetKindForPayload("SUPERSONIC_SCENE", kind));
+    CHECK(!Placement::AssetKindForPayload("", kind));
+    CHECK(!Placement::AssetKindForPayload(nullptr, kind));
+}
+
+static void testADroppedMeshBecomesAnEntityThatImportsItsMaterial() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const Placement::PlaceResult placed = Placement::PlaceAsset(registry, Placement::AssetKind::Mesh, "assets/models/Crate.glb", glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(placed.ok && registry.valid(placed.entity));
+    if (!placed.ok) return;
+
+    CHECK(registry.get<TagComponent>(placed.entity).tag == "Crate");
+    CHECK(registry.get<TransformComponent>(placed.entity).position == glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(registry.get<TransformComponent>(placed.entity).scale == glm::vec3(1.0f));
+    const auto& mesh = registry.get<MeshComponent>(placed.entity);
+    CHECK(mesh.filePath == "assets/models/Crate.glb");
+    CHECK_MSG(mesh.primitiveType.empty(), "the primitive is cleared, or the cube keeps being drawn");
+    CHECK(mesh.importMaterialOnResolve);
+    CHECK(registry.all_of<MaterialComponent>(placed.entity) && registry.all_of<RenderableComponent>(placed.entity));
+    CHECK_MSG(!registry.all_of<HierarchyComponent>(placed.entity), "placed at the root of the scene");
+    CHECK_MSG(registry.all_of<IdComponent>(placed.entity), "a registry that numbers its entities numbers this one");
+
+    bool found = false;
+    for (const CollectedAssetRef& ref : AssetRefs::Collect(registry)) found = found || ref.path == "assets/models/Crate.glb";
+    CHECK_MSG(found, "AssetRefs enumerates the placed entity's file like any other, so X4's prefetch needs no new row");
+}
+
+static void testADroppedTextureBecomesAnUnlitTransparentQuad() {
+    entt::registry registry;
+    const Placement::PlaceResult placed = Placement::PlaceAsset(registry, Placement::AssetKind::Texture, "assets/textures/hero.png", glm::vec3(4.0f, 5.0f, 0.0f));
+    CHECK(placed.ok && registry.valid(placed.entity));
+    if (!placed.ok) return;
+
+    CHECK(registry.get<TagComponent>(placed.entity).tag == "hero");
+    CHECK(registry.get<TransformComponent>(placed.entity).position == glm::vec3(4.0f, 5.0f, 0.0f));
+    CHECK(registry.get<MeshComponent>(placed.entity).primitiveType == "Quad");
+    CHECK(registry.get<MeshComponent>(placed.entity).filePath.empty());
+    const auto& material = registry.get<MaterialComponent>(placed.entity);
+    CHECK(material.albedoTexturePath == "assets/textures/hero.png");
+    CHECK(material.unlit && material.transparent && material.clampToEdge);
+    CHECK(material.blend == MaterialComponent::BlendMode::Alpha);
+    CHECK(registry.all_of<RenderableComponent>(placed.entity));
+    CHECK_MSG(!registry.all_of<IdComponent>(placed.entity), "a registry that numbers nothing gets no id (the feature is opt-in)");
+
+    bool found = false;
+    for (const CollectedAssetRef& ref : AssetRefs::Collect(registry)) found = found || ref.path == "assets/textures/hero.png";
+    CHECK(found);
+}
+
+static void testADroppedPrefabIsPlacedAtThePointAndAMissingOneIsRefused() {
+    entt::registry authoring;
+    const entt::entity source = authoring.create();
+    authoring.emplace<TagComponent>(source, "Crate");
+    authoring.emplace<TransformComponent>(source).position = glm::vec3(9.0f, 9.0f, 9.0f);
+    SceneFile file("test_camera_placement.prefab");
+    CHECK(PrefabSerializer::SavePrefab(authoring, source, file.path).ok);
+    PrefabSerializer::ClearCache();
+
+    entt::registry registry;
+    const Placement::PlaceResult placed = Placement::PlaceAsset(registry, Placement::AssetKind::Prefab, file.path, glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(placed.ok && registry.valid(placed.entity));
+    if (placed.ok) {
+        CHECK(registry.get<TagComponent>(placed.entity).tag == "Crate");
+        CHECK_MSG(registry.get<TransformComponent>(placed.entity).position == glm::vec3(1.0f, 2.0f, 3.0f), "at the point, not where it was saved");
+    }
+
+    const size_t before = registry.view<TransformComponent>().size();
+    const Placement::PlaceResult missing = Placement::PlaceAsset(registry, Placement::AssetKind::Prefab, "no/such/file.prefab", glm::vec3(0.0f));
+    CHECK(!missing.ok && missing.entity == entt::null && !missing.message.empty());
+    CHECK_EQ(registry.view<TransformComponent>().size(), before);
+}
+
+static void testADropIsOneUndoStep() {
+    entt::registry registry;
+    const entt::entity other = registry.create();
+    registry.emplace<TagComponent>(other, "Other");
+    registry.emplace<TransformComponent>(other);
+
+    EditHistory history;
+    history.Reset(registry);
+    const size_t before = registry.view<TagComponent>().size();
+
+    const Placement::PlaceResult placed = Placement::PlaceAsset(registry, Placement::AssetKind::Mesh, "assets/models/Crate.glb", glm::vec3(1.0f));
+    CHECK(placed.ok);
+    CHECK_MSG(history.CommitIfChanged(registry), "the placement is a change");
+    CHECK_EQ(history.UndoDepth(), size_t{1});
+    CHECK_EQ(registry.view<TagComponent>().size(), before + 1);
+
+    CHECK(history.Undo(registry));
+    CHECK_EQ(registry.view<TagComponent>().size(), before);
+    CHECK(history.Redo(registry));
+    CHECK_EQ(registry.view<TagComponent>().size(), before + 1);
+}
+
+static entt::entity addBoxCollider(entt::registry& registry, const glm::vec3& position, const glm::vec3& size, bool trigger = false) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    auto& box = registry.emplace<BoxColliderComponent>(entity);
+    box.size = size;
+    box.isTrigger = trigger;
+    return entity;
+}
+
+static entt::entity addDrawn(entt::registry& registry, const glm::vec3& position, const glm::vec3& scale = glm::vec3(1.0f)) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = position;
+    transform.scale = scale;
+    registry.emplace<RenderableComponent>(entity);
+    return entity;
+}
+
+static void testWorldBoundsAreTheRenderBoundsElseTheColliders() {
+    entt::registry registry;
+    const entt::entity mesh = addDrawn(registry, glm::vec3(2.0f, 3.0f, 4.0f), glm::vec3(2.0f));
+    glm::vec3 lo, hi;
+    CHECK(Placement::WorldBounds(registry, mesh, lo, hi));
+    CHECK(near3(lo, glm::vec3(1.0f, 2.0f, 3.0f), 1e-5f) && near3(hi, glm::vec3(3.0f, 4.0f, 5.0f), 1e-5f));
+
+    const entt::entity volume = addBoxCollider(registry, glm::vec3(0.0f), glm::vec3(2.0f), true);
+    registry.get<BoxColliderComponent>(volume).center = glm::vec3(0.0f, 1.0f, 0.0f);
+    CHECK(Placement::WorldBounds(registry, volume, lo, hi));
+    CHECK_MSG(near3(lo, glm::vec3(-1.0f, 0.0f, -1.0f), 1e-5f) && near3(hi, glm::vec3(1.0f, 2.0f, 1.0f), 1e-5f), "a collider-only entity, at its centre offset");
+
+    const entt::entity both = addDrawn(registry, glm::vec3(0.0f));
+    registry.emplace<BoxColliderComponent>(both).size = glm::vec3(10.0f);
+    CHECK(Placement::WorldBounds(registry, both, lo, hi));
+    CHECK_MSG(near3(hi, glm::vec3(0.5f), 1e-5f), "what is drawn wins over the collider around it");
+
+    const entt::entity empty = registry.create();
+    registry.emplace<TransformComponent>(empty);
+    CHECK(!Placement::WorldBounds(registry, empty, lo, hi));
+    CHECK(!Placement::WorldBounds(registry, entt::null, lo, hi));
+}
+
+static void testTheSelectionCentreIsTheBoundsCentreElseTheOrigin() {
+    entt::registry registry;
+    glm::vec3 centre(0.0f);
+    const entt::entity mesh = addDrawn(registry, glm::vec3(2.0f, 3.0f, 4.0f), glm::vec3(2.0f));
+    CHECK(Placement::SelectionCentre(registry, mesh, centre) && near3(centre, glm::vec3(2.0f, 3.0f, 4.0f), 1e-5f));
+
+    const entt::entity empty = registry.create();
+    registry.emplace<TransformComponent>(empty).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    CHECK(Placement::SelectionCentre(registry, empty, centre) && near3(centre, glm::vec3(1.0f, 2.0f, 3.0f), 1e-6f));
+
+    const entt::entity lost = registry.create();
+    registry.emplace<TransformComponent>(lost).position = glm::vec3(std::numeric_limits<float>::quiet_NaN());
+    CHECK(!Placement::SelectionCentre(registry, lost, centre));
+    CHECK(!Placement::SelectionCentre(registry, registry.create(), centre));
+}
+
+static void testADropUnderTheCursorFindsTheColliderThenTheMeshThenTheGround() {
+    entt::registry registry;
+    const entt::entity floor = addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const entt::entity trigger = addBoxCollider(registry, glm::vec3(-4.0f, 1.0f, 0.0f), glm::vec3(2.0f), true);
+    const entt::entity mesh = addDrawn(registry, glm::vec3(4.0f, 1.0f, 0.0f));
+    TransformSystem::UpdateWorldTransforms(registry);
+    (void)trigger;
+
+    CameraComponent camera;
+    camera.position = glm::vec3(0.0f, 10.0f, 0.0f);
+
+    const Placement::DropPoint onFloor = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.3f, 10.0f, 0.2f), glm::vec3(0.0f, -1.0f, 0.0f)}, false, glm::vec3(1.0f));
+    CHECK(onFloor.source == Placement::DropSource::Collider);
+    CHECK(near3(onFloor.point, glm::vec3(0.3f, 0.0f, 0.2f), 1e-4f) && near3(onFloor.normal, glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f));
+
+    const Placement::DropPoint snapped = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.3f, 10.0f, 0.2f), glm::vec3(0.0f, -1.0f, 0.0f)}, true, glm::vec3(1.0f));
+    CHECK_MSG(near3(snapped.point, glm::vec3(0.0f, 0.0f, 0.0f), 1e-4f), "rounded on the floor's own plane");
+
+    const Placement::DropPoint overTrigger = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(-4.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, false, glm::vec3(1.0f));
+    CHECK_MSG(overTrigger.source == Placement::DropSource::Collider && std::fabs(overTrigger.point.y) < 1e-4f, "a trigger volume is not a surface: the floor under it is");
+
+    const Placement::DropPoint onMesh = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(4.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, false, glm::vec3(1.0f));
+    CHECK_MSG(onMesh.source == Placement::DropSource::Bounds, "a plain mesh over the floor is nearer than the floor");
+    CHECK(near3(onMesh.point, glm::vec3(4.0f, 1.5f, 0.0f), 1e-4f) && near3(onMesh.normal, glm::vec3(0.0f, 1.0f, 0.0f), 1e-6f));
+
+    const Placement::DropPoint ignored = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(4.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, false, glm::vec3(1.0f), mesh);
+    CHECK_MSG(ignored.source == Placement::DropSource::Collider, "an ignored entity is not hit, and not looked for behind");
+
+    const Placement::DropPoint ground = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, false, glm::vec3(1.0f), floor);
+    CHECK_MSG(ground.source == Placement::DropSource::Plane && std::fabs(ground.point.y) < 1e-6f, "with the floor ignored, the ground plane");
+
+    const Placement::DropPoint sky = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)}, false, glm::vec3(1.0f));
+    CHECK(sky.source == Placement::DropSource::Ahead);
+}
+
+static void testAPlaneViewNeverAsksTheWorldWhatIsUnderTheCursor() {
+    entt::registry registry;
+    addBoxCollider(registry, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(4.0f, 4.0f, 1.0f));
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = planeCamera(false);
+    const Placement::DropPoint dropped = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.5f, 0.5f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, false, glm::vec3(1.0f));
+    CHECK(dropped.source == Placement::DropSource::Plane);
+    CHECK_MSG(near3(dropped.point, glm::vec3(0.5f, 0.5f, 0.0f), 1e-5f), "z = 0, not the collider's face at z = 0.5");
+
+    const Placement::DropPoint snapped = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.6f, -2.4f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, true, glm::vec3(1.0f));
+    CHECK(near3(snapped.point, glm::vec3(1.0f, -2.0f, 0.0f), 1e-5f));
+}
+
+static void testDropToGroundRestsTheBottomOnTheFirstColliderBelow() {
+    entt::registry registry;
+    addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const entt::entity crate = addDrawn(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+    registry.emplace<BoxColliderComponent>(crate);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    CHECK_MSG(Placement::DropToGround(registry, crate), "its own collider does not stop it");
+    CHECK_NEAR(registry.get<TransformComponent>(crate).position.y, 0.5f);
+    CHECK_MSG(registry.get<TransformComponent>(crate).position.x == 0.0f && registry.get<TransformComponent>(crate).position.z == 0.0f, "straight down");
+
+    CHECK_MSG(!Placement::DropToGround(registry, crate), "already resting: nothing to do");
+    CHECK_NEAR(registry.get<TransformComponent>(crate).position.y, 0.5f);
+
+    // A shelf under it.
+    addBoxCollider(registry, glm::vec3(0.0f, 1.5f, 0.0f), glm::vec3(4.0f, 1.0f, 4.0f));
+    registry.get<TransformComponent>(crate).position.y = 8.0f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(Placement::DropToGround(registry, crate));
+    CHECK_NEAR(registry.get<TransformComponent>(crate).position.y, 2.5f);
+}
+
+static void testDropToGroundFallsBackToTheGroundPlaneAndNeverLifts() {
+    entt::registry registry;
+    const entt::entity crate = addDrawn(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(Placement::DropToGround(registry, crate));
+    CHECK_MSG(std::fabs(registry.get<TransformComponent>(crate).position.y - 0.5f) < 1e-4f, "nothing below: it rests on y = 0");
+
+    registry.get<TransformComponent>(crate).position.y = -3.0f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK_MSG(!Placement::DropToGround(registry, crate), "below the ground is not 'down to the ground'");
+    CHECK_NEAR(registry.get<TransformComponent>(crate).position.y, -3.0f);
+
+    const entt::entity nothing = registry.create();
+    registry.emplace<TransformComponent>(nothing).position.y = 7.0f;
+    CHECK_MSG(!Placement::DropToGround(registry, nothing), "no bounds, no bottom");
+    CHECK(registry.get<TransformComponent>(nothing).position.y == 7.0f);
+}
+
+static void testDropToGroundMovesAChildThroughItsWorldMatrix() {
+    entt::registry registry;
+    addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const entt::entity parent = registry.create();
+    registry.emplace<TransformComponent>(parent).position = glm::vec3(0.0f, 10.0f, 0.0f);
+    const entt::entity child = addDrawn(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+    TransformSystem::SetParent(registry, child, parent);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    CHECK(Placement::DropToGround(registry, child));
+    CHECK_MSG(registry.get<TransformComponent>(parent).position == glm::vec3(0.0f, 10.0f, 0.0f), "the parent is where it was");
+    CHECK_MSG(std::fabs(registry.get<TransformComponent>(child).position.y - (0.5f - 10.0f)) < 1e-3f, "the child's local position is what puts its world bottom on the floor");
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(std::fabs(TransformSystem::GetWorldMatrix(registry, child)[3].y - 0.5f) < 1e-3f);
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -514,6 +1769,74 @@ static void runTests() {
     testTheZoomCannotReachZeroOrRunAway();
 
     testTheProjectionSaysWhichKindItIsInItsFourthDiagonal();
+
+    // S23: placement, snapping, pivots, navigation.
+    testSnapValueRoundsToTheLatticeHalvesAwayFromZero();
+    testSnapValuePassesThroughWhatItCannotRound();
+    testSnapMovedAxesRoundsOnlyWhatTheDragMoved();
+    testNothingMovedIsReturnedBitForBit();
+    testSnapInALocalFrameRoundsTheNumbersTheInspectorShows();
+    testASingularFrameReturnsTheMoveUnchanged();
+    testCtrlInvertsTheToolbarsSnap();
+    testTheStepsHandedToImGuizmo();
+    testThePivotIsTheOriginOrTheCentreOfTheBounds();
+    testThePivotFallsBackToTheOriginWhenItHasNoCentre();
+    testTheOriginPivotWritesBackWhatImGuizmoGaveExactly();
+    testARotationAboutThePivotKeepsThePivotWhereItIs();
+    testATranslationOfTheGizmoIsATranslationOfTheEntity();
+    testAScaleAboutThePivotKeepsThePivot();
+    testAGizmoWithNoInverseMovesNothing();
+    testAPlaneViewIsOrthographicAndSquareToZ();
+    testThePlaneViewHidesTheZAxisOfTheGizmo();
+    testEachAxisViewLooksAlongItsAxis();
+    testAnAxisViewIsRecognisedAndNothingElseIs();
+    testTwoDimensionsSquaresTheViewToFront();
+    testTwoDimensionsKeepsAnAxisViewTheAuthorChose();
+    testGoingBackRestoresWhereTheEyeWasLookingAsWellAsWhereItWas();
+    testAnAxisViewKeepsTheDistanceAndLooksAtThePivot();
+    testOrbitKeepsTheDistanceAndTheScreenPositionOfThePivot();
+    testOrbitHoldsThePivotEvenWhereThePitchStops();
+    testAZeroOrbitIsTheIdentity();
+    testOrbitTurnsTheViewTheWayTheLookDoes();
+    testOrbitByUsesThePixelsTheWayTheLookDoes();
+    testTheDollyDepthIsAlongTheViewAxisAndBounded();
+    testTheDollyMovesTheSameProportionOfTheDepthPerNotch();
+    testAPixelIsWorthMoreTheFartherAwayItIs();
+    testTheWheelWithTheRightButtonSetsTheFlySpeed();
+    testTheTwoDimensionalKeysPanOnlyWhileTheRightButtonIsHeld();
+    testAMiddleDragPansByWhatAPixelIsWorthAtTheirDepth();
+    testTheWheelDolliesTowardThePivotOrZoomsFlat();
+    testFramingDistanceFitsTheNarrowerOfTheTwoFields();
+    testFrameBoundsFitsThePerspectiveViewAndGrowsTheFarPlane();
+    testFrameBoundsFitsTheOrthographicViewOnItsOwnAxes();
+    testFrameBoundsLeavesTheCameraAloneForABoxItCannotUse();
+    testTheGridIsDrawnOnlyWhileEditingInAPlaneViewWhenAsked();
+    testAGridOfUnitStepsOverATenMetreViewIsTwentyTwoLines();
+    testTheLinesLieOnTheLatticeOfThePerAxisStep();
+    testTheLatticeIsTheWorldsNotTheViews();
+    testTheGridIsThinnedUntilItFitsUnderTheCap();
+    testTheAxesAreColouredAndEveryTenthLineIsHeavier();
+    testTheGridLiesAHairTowardTheCamera();
+    testNothingIsEmittedForAViewThatIsNotAPlane();
+    testARayMeetsAPlaneOnlyAheadOfItsOrigin();
+    testTheNearerSurfaceWinsThenTheGroundThenThePointAhead();
+    testAPlaneViewDropsOnTheViewsOwnPlaneWhateverIsInTheWay();
+    testASnappedDropKeepsTheAxisTheSurfaceLiesOn();
+    testTheEntryFaceOfABoxIsTheSlabTheRayEntersLast();
+    testOnlyThreeKindsOfPayloadArePlaced();
+    testADroppedMeshBecomesAnEntityThatImportsItsMaterial();
+    testADroppedTextureBecomesAnUnlitTransparentQuad();
+    testADroppedPrefabIsPlacedAtThePointAndAMissingOneIsRefused();
+    testADropIsOneUndoStep();
+    testWorldBoundsAreTheRenderBoundsElseTheColliders();
+    testTheSelectionCentreIsTheBoundsCentreElseTheOrigin();
+    testADropUnderTheCursorFindsTheColliderThenTheMeshThenTheGround();
+    testAPlaneViewNeverAsksTheWorldWhatIsUnderTheCursor();
+    testDropToGroundRestsTheBottomOnTheFirstColliderBelow();
+    testDropToGroundFallsBackToTheGroundPlaneAndNeverLifts();
+    testDropToGroundMovesAChildThroughItsWorldMatrix();
 }
 
-TEST_MAIN("test_camera", 38)
+// The floor is the measured count: 724 checks (S23), GCC 13.3, Release, Linux. None of the cases branches on the configuration, a compiler or a
+// window, so the number is the same in Debug and under Clang (re-measured at the S23 closing gates, below).
+TEST_MAIN("test_camera", 724)

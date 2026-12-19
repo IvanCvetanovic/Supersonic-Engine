@@ -67,6 +67,91 @@ public:
     // Frames a point, used by "focus on selection".
     void FocusOn(const glm::vec3& target, float distance = 5.0f);
 
+    // ---- S23: navigation -------------------------------------------------------------------------------------------------
+    //
+    // The pure parts are static and tested in tests/test_camera.cpp; the members below call them with the camera's own state.
+    // `Update` is where the mouse and keys reach them, and a real pointer is the one thing nothing here runs on the cloud box.
+
+    // The six views down an axis. Front looks along -Z (the 2D view: the camera stands on +Z and X is to the right), Back along +Z,
+    // Left along +X (the camera stands on -X), Right along -X, Top down -Y and Bottom up +Y.
+    enum class AxisView { Front, Back, Left, Right, Top, Bottom };
+
+    struct Angles {
+        float yaw;
+        float pitch;
+    };
+
+    // The yaw and pitch (degrees) of a view. Top and Bottom are 89.99 degrees, not 90: CameraComponent::updateCameraVectors builds the
+    // right vector from front x worldUp, which is zero when front IS up, and it is not changed here.
+    static Angles AxisAngles(AxisView view);
+
+    // Whether a pose is (within 0.01 degree) one of the six, and which.
+    static bool IsAxisView(float yawDegrees, float pitchDegrees);
+    static bool IsAxisView(float yawDegrees, float pitchDegrees, AxisView& outWhich);
+
+    struct Pose {
+        glm::vec3 position;
+        float yaw;
+        float pitch;
+    };
+
+    // The camera after turning by (deltaYaw, deltaPitch) degrees about `pivot`, as the eye of a camera that keeps looking at it: the
+    // pitch is held to +/-89.99 (so a Top or Bottom view, which are 89.99, can be orbited from without a jump), and the eye's offset from the pivot is carried through the rotation the camera ACTUALLY
+    // made, so the pivot stays at the same place in view space (the same spot on the screen) even where the pitch stops. The signs are
+    // the look's: a positive yaw turns the view to the right, a positive pitch up. A zero delta returns the pose it was given.
+    static Pose Orbit(const glm::vec3& position, float yaw, float pitch, const glm::vec3& pivot, float deltaYaw, float deltaPitch);
+
+    // How far ahead of the eye the pivot is along the view axis, in [0.05, 5000]; a pivot behind the eye or not a number is the floor
+    // or 10 respectively (a dolly never stalls at zero and never runs away).
+    static float DollyDepth(const glm::vec3& eye, const glm::vec3& front, const glm::vec3& pivot);
+
+    // How far to move along the view axis for `scroll` wheel notches at `depth` ahead: positive (forward) for a positive scroll. The
+    // depth shrinks by 0.88 per notch like the orthographic zoom, so the same notch is the same proportion of what you are looking at,
+    // and ends in [0.05, 5000].
+    static float DollyOffset(float depth, float scroll);
+
+    // World units one pixel is worth at `depth` ahead of a perspective eye: 2 tan(fov / 2) depth / viewportHeight. What a middle-button
+    // pan multiplies by so the point under the pointer stays under it. (The orthographic equivalent is orthoHeight / viewportHeight.)
+    static float WorldPerPixel(float fovDegrees, float depth, float viewportHeight);
+
+    // The fly speed after wheel notches with the right button down: 1.2 per notch, clamped to [0.25, 200].
+    static float FlySpeedAfterScroll(float current, float scroll);
+
+    // Whether W, A, S, D pan the 2D view: only while the right button is down AND the drag latch is on, as the fly keys need it. They
+    // used to pan with no button, so W panned the view up and set the gizmo to Translate in the same frame.
+    static bool OrthoKeyPan(bool rightHeld, bool looking);
+
+    // The distance at which a sphere of `radius` fits the (smaller of the) vertical and horizontal field of view.
+    static float FramingDistance(float radius, float fovDegrees, float aspect);
+
+    struct Framing {
+        glm::vec3 position;
+        float orthoHeight;
+        float farPlane;
+    };
+
+    // The pose that fits a world box in the view, looking the way the camera already looks. Perspective: the eye backs off along the
+    // view axis to FramingDistance of the box's bounding sphere (x 1.1), and the far plane grows to hold the box (it never shrinks).
+    // Orthographic: the height is the box's extent along the view's own up and right axes (the wider of the two, at the aspect) x 1.1,
+    // and the eye stands the same distance back with the far plane grown to match. An empty or non-finite box returns the camera as it is.
+    static Framing FrameBoundsFor(const CameraComponent& camera, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+
+    void SetAxisView(AxisView view);                // keeps the distance to the pivot; looks at the pivot
+    void OrbitBy(float dxPixels, float dyPixels);   // perspective only: a 2D view stays square
+    void PanBy(float dxPixels, float dyPixels);     // both projections, at the pivot's depth
+    void DollyBy(float scroll);                     // perspective: toward the pivot; orthographic: the zoom
+    void FrameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+
+    // The point a view turns about and a dolly runs toward: the selection's centre when the editor hands one in (every frame, from the
+    // selection), else the point `OrbitDistance()` ahead of the eye.
+    void SetPivotHint(const glm::vec3& pivot) { m_pivotHint = pivot; m_hasPivotHint = true; }
+    void ClearPivotHint() { m_hasPivotHint = false; }
+    glm::vec3 Pivot() const;
+    float OrbitDistance() const { return m_orbitDistance; }
+
+    float FlySpeed() const { return m_camera.movementSpeed; }
+    void SetFlySpeed(float speed);
+
 private:
     void updateOrthographic(struct GLFWwindow* native, float deltaTime,
                             bool viewportHovered, bool rightHeld);
@@ -96,6 +181,23 @@ private:
     // toggle is reversible.
     glm::vec3 m_perspectivePosition{0.6f, 2.6f, 9.5f};
     float m_perspectiveFov{50.0f};
+
+    // S23: where the eye was LOOKING when the view went flat, with the position above, so the way back returns to the same view and
+    // not to whatever square-on view the 2D one was.
+    float m_perspectiveYaw{-92.0f};
+    float m_perspectivePitch{-12.0f};
+
+    glm::vec3 m_pivotHint{0.0f};
+    bool m_hasPivotHint{false};
+
+    // The pivot when nothing is selected: this far ahead of the eye. Kept up to date by a dolly, a focus and a frame.
+    float m_orbitDistance{8.0f};
+
+    // The orbit's own latch (Alt + left button), separate from the right button's look so the two never read each other's last cursor.
+    bool m_orbiting{false};
+    bool m_panning{false};
+    double m_lastOrbitX{0.0};
+    double m_lastOrbitY{0.0};
 };
 
 } // namespace Supersonic
