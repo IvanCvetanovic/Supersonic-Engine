@@ -710,6 +710,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             }
             ImGui::EndDisabled();
             ImGui::Separator();
+            ImGui::BeginDisabled(!menuEditing || m_hierarchyPanel.GetSelectedEntity() == entt::null);
+            if (ImGui::MenuItem("Drop to Ground", "End")) dropSelectedToGround(registry);
+            ImGui::EndDisabled();
+            ImGui::Separator();
             ImGui::TextDisabled("%zu step(s) of history", m_history.UndoDepth());
             ImGui::EndMenu();
         }
@@ -1006,7 +1010,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         }
 
         // The camera's keys (card S23), edit mode only (the editor camera is not what Play looks through). The keypad's 1, 3 and 7 are the
-        // six views (Ctrl for the other side of each), 5 flips the projection and Home frames everything that is drawn. None of these is a
+        // six views (Ctrl for the other side of each), 5 flips the projection, Home frames everything that is drawn and End drops the selection to the ground. None of these is a
         // letter, so a field that is being typed in never sees them (WantTextInput stands this whole block down).
         if (editing) {
             const auto axisKey = [&](ImGuiKey key, EditorCamera::AxisView side, EditorCamera::AxisView opposite) {
@@ -1017,6 +1021,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             axisKey(ImGuiKey_Keypad7, EditorCamera::AxisView::Top, EditorCamera::AxisView::Bottom);
             if (ImGui::IsKeyPressed(ImGuiKey_Keypad5, false)) m_editorCamera.SetOrthographic(!m_editorCamera.IsOrthographic());
             if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
+            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_End, false)) dropSelectedToGround(registry);
         }
     }
 
@@ -1200,6 +1205,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // not over the image - which is what keeps a brush stroke from
         // landing on the cell under a tool button.
         const bool imageHovered = ImGui::IsItemHovered();
+
+        // The viewport takes what the content browser drags (card S23). Right after the image, which the target is attached to, and only while
+        // editing: Play is the simulation's registry, and Stop would revert a placement.
+        if (!m_playMode || m_playMode->IsEditing()) acceptViewportDrop(registry, viewportPos, viewportPanelSize);
 
         // After the image, so it draws over it rather than under.
         drawViewportOverlay(viewportPos, viewportPanelSize);
@@ -1817,6 +1826,66 @@ void EditorLayer::focusSelected(entt::registry& registry, entt::entity selected)
     }
     if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) return;
     m_editorCamera.FocusOn(target, distance);
+}
+
+void EditorLayer::acceptViewportDrop(entt::registry& registry, const ImVec2& viewportPos, const ImVec2& viewportSize) {
+    if (!ImGui::BeginDragDropTarget()) return;
+
+    // The three payload types the content browser makes that a viewport can place. AcceptBeforeDelivery makes the payload visible while the
+    // cursor is over the viewport (the preview), and it is delivered on release.
+    static constexpr const char* kTypes[] = {"SUPERSONIC_PREFAB", "SUPERSONIC_MESH", "SUPERSONIC_TEXTURE"};
+    for (const char* type : kTypes) {
+        const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
+            type, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+        if (payload == nullptr) continue;
+
+        // A path is a NUL-terminated string the browser copied at drag time; anything else is not ours to read.
+        const char* data = static_cast<const char*>(payload->Data);
+        if (data == nullptr || payload->DataSize < 2 || data[payload->DataSize - 1] != '\0') break;
+
+        const CameraComponent camera = pickingCamera(registry);
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const Ray ray = Raycast::ScreenPointToRay(glm::vec2(mouse.x - viewportPos.x, mouse.y - viewportPos.y),
+                                                  glm::vec2(viewportSize.x, viewportSize.y), camera);
+        const InspectorPanel::GizmoSettings& gizmo = m_inspectorPanel.GetGizmoSettings();
+        const bool snap = Placement::SnapActive(gizmo.snap, ImGui::GetIO().KeyCtrl);
+        const Placement::DropPoint drop = Placement::DropPointUnderRay(registry, camera, ray, snap, gizmo.snap.step);
+
+        if (payload->IsDelivery()) {
+            Placement::AssetKind kind = Placement::AssetKind::Prefab;
+            Placement::AssetKindForPayload(type, kind);
+            const std::string path(data);
+            const Placement::PlaceResult placed = Placement::PlaceAsset(registry, kind, path, drop.point);
+            if (placed.ok) {
+                m_hierarchyPanel.SetSelectedEntity(placed.entity);
+                // The whole drop, entity and any children, is one step: committed here, once, as the prefab double-click does.
+                if (m_history.CommitIfChanged(registry) && m_sceneManager) m_sceneManager->MarkDirty();
+                SetStatus(placed.message.empty() ? "Placed " + std::filesystem::path(path).filename().string() + "." : placed.message);
+            } else {
+                SetStatus(placed.message, true);
+            }
+        } else if (auto** shapeSlot = registry.ctx().find<WorldShapes*>(); shapeSlot != nullptr && *shapeSlot != nullptr) {
+            // Where it would land, as a cross in the overlay list (drawn over geometry): about 3 percent of the view across, whatever the zoom.
+            const float reach = camera.isOrthographic() ? camera.orthoHeight : std::max(glm::length(drop.point - camera.position), 1.0f);
+            (*shapeSlot)->AddCross(drop.point, 0.03f * reach, glm::vec4(1.0f, 0.85f, 0.2f, 1.0f), WorldShapePass::Overlay);
+        }
+        break;
+    }
+    ImGui::EndDragDropTarget();
+}
+
+void EditorLayer::dropSelectedToGround(entt::registry& registry) {
+    const entt::entity selected = m_hierarchyPanel.GetSelectedEntity();
+    if (selected == entt::null || !registry.valid(selected)) {
+        SetStatus("Select an entity first, then drop it to the ground.");
+        return;
+    }
+    if (Placement::DropToGround(registry, selected)) {
+        if (m_history.CommitIfChanged(registry) && m_sceneManager) m_sceneManager->MarkDirty();
+        SetStatus("Dropped to the ground.");
+    } else {
+        SetStatus("Nothing to drop: the entity is already resting, or has no size to rest on.");
+    }
 }
 
 void EditorLayer::frameAll(entt::registry& registry) {

@@ -228,6 +228,11 @@ private:
     void focusSelected(entt::registry& registry, entt::entity selected);
     // Home (card S23): the view that holds everything that is drawn and switched on, or a status line saying there is nothing to frame.
     void frameAll(entt::registry& registry);
+    // The viewport as a drop target for the content browser's prefabs, meshes and textures (card S23): the last item must be the viewport image. A
+    // drop lands on the ground under the cursor (Placement::DropPointUnderRay), selects what it made and is ONE undo step.
+    void acceptViewportDrop(entt::registry& registry, const ImVec2& viewportPos, const ImVec2& viewportSize);
+    // Edit > Drop to Ground (End): the selected entity straight down onto the first collider below it, else y = 0. One undo step.
+    void dropSelectedToGround(entt::registry& registry);
     // Copies the entity and everything under it (EntityListCodec::CloneSubtree) and returns the copy of the root, or entt::null.
     // `outCount` receives how many entities were copied.
     entt::entity duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount = nullptr);
