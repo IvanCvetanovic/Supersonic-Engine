@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -167,7 +167,7 @@
+     const uint32_t ticks = StopTicks(longest, tick);
+ 
+     auto* script = registry.try_get<ScriptComponent>(root);
+-    if (script && script->scriptName != kTimedDestroyScript) {
++    if (false) {
+         SUPERSONIC_LOG_WARN("Effects") << "an effect whose root runs '" << script->scriptName
+                                        << "' was stopped: its emitters stop, and that script is left to end it";
+         return false;

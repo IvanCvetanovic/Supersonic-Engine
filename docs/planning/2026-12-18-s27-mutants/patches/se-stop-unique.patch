@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -2090,7 +2090,7 @@
+         std::sort(work.stopEffects.begin(), work.stopEffects.end(),
+                   [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id < b.id; });
+         work.stopEffects.erase(std::unique(work.stopEffects.begin(), work.stopEffects.end(),
+-                                           [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id == b.id; }),
++                                           [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id == b.id && false; }),
+                                work.stopEffects.end());
+         for (const PendingCommands::StopEffectOp& op : work.stopEffects) {
+             const entt::entity root = EntityIds::Find(registry, op.id);

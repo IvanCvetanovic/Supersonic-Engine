@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -2088,7 +2088,7 @@
+     // pair in another order, leave the same end tick whichever ran first. An id that names nothing by now (the effect has ended) is skipped.
+     if (!work.stopEffects.empty()) {
+         std::sort(work.stopEffects.begin(), work.stopEffects.end(),
+-                  [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id < b.id; });
++                  [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id > b.id; });
+         work.stopEffects.erase(std::unique(work.stopEffects.begin(), work.stopEffects.end(),
+                                            [](const PendingCommands::StopEffectOp& a, const PendingCommands::StopEffectOp& b) { return a.id == b.id; }),
+                                work.stopEffects.end());

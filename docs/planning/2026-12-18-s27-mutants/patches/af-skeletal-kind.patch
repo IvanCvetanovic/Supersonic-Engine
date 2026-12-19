@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -91,7 +91,7 @@
+     if (events == nullptr || events->skeletal.empty()) return;
+ 
+     for (const AnimationEvent& event : events->skeletal) {
+-        if (event.kind != AnimationEvent::SkeletalKey) continue;
++        if (event.kind != AnimationEvent::SkeletalFinished) continue;
+         const Named named = Classify(event.name);
+         if (named.kind == Kind::None) continue;
+         if (!registry.valid(event.entity)) continue;

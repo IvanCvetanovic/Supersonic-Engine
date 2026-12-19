@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -92,7 +92,7 @@
+     emitter.maxParticles = ScaleCount(emitter.maxParticles, scale);
+     if (emitter.maxParticles > kMaxScaledCount) emitter.maxParticles = kMaxScaledCount;
+     emitter.emitRate *= scale;
+-    for (EmitterBurst& burst : emitter.bursts) burst.count = ScaleCount(burst.count, scale);
++    for (EmitterBurst& burst : emitter.bursts) burst.count = burst.count + 0u;
+ }
+ 
+ // Gives `root` a TimedDestroyScript with `lifetimeSeconds`, or sets the Lifetime of the one it has. False (with the reason logged) for a root that

@@ -1,0 +1,11 @@
+--- a/src/core/SoundCue.cpp
++++ b/src/core/SoundCue.cpp
+@@ -148,7 +148,7 @@
+     if (eligible == 0) return result;   // Empty
+ 
+     const double now = std::isfinite(request.now) ? request.now : 0.0;
+-    if (history.plays > 0 && cooldown > 0.0f && now - history.lastAt < static_cast<double>(cooldown)) {
++    if (cooldown > 0.0f && now - history.lastAt < static_cast<double>(cooldown)) {
+         result.outcome = SoundCueOutcome::Cooldown;
+         return result;
+     }

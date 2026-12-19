@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -102,7 +102,7 @@
+         // An effect from frame state: refused. It would make an entity on a frame, and the hash a function of how many frames were drawn.
+         PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+         ++queue.refusedEffects;
+-        if (!queue.warnedSkeletalEffect) {
++        if (true) {
+             queue.warnedSkeletalEffect = true;
+             SUPERSONIC_LOG_WARN("AnimationFeedback")
+                 << "the skeletal event '" << event.name << "' names an effect, which a model's clip cannot start: a clip runs on the frame's clock, and an entity made from it "

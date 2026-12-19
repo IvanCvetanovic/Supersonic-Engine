@@ -1,0 +1,3 @@
+# componentcodec src/core/ComponentCodec.cpp lines 0-0: 2 candidate statements; suites test_serialize,test_feedback
+componentcodec:655	KILLED	test_serialize	if (!audio->cue.empty()) out << ",\n" << indent << "  \"Cue\": \"" << Json::Escape(audio->cue) << "\ | a Cue key for each source that has one, and none for the one that does not: 0 | 26s
+componentcodec:1589	KILLED	test_serialize	audio.cue = a["Cue"].AsString(""); | Source2 keeps its cue: | 17s

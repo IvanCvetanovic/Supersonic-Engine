@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -112,7 +112,7 @@
+         const SoundCueHistory before = history;
+         SoundCueRequest resolve;
+         resolve.counter = request.frameCounter ? histories.frames : request.counter;
+-        resolve.key = request.key;
++        resolve.key = 0;
+         resolve.ordinal = ordinal;
+         resolve.now = histories.now;
+         const SoundCueResult chosen = cue->Resolve(history, resolve);

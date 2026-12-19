@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -133,7 +133,7 @@
+     if (!parameters || parameters->flags == 0) return root;
+ 
+     const float tick = tickSecondsOf(registry);
+-    if ((parameters->flags & kApplyColour) != 0 && finite4(parameters->colour)) {
++    if (finite4(parameters->colour)) {
+         for (const entt::entity entity : made) {
+             if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) tint(*emitter, parameters->colour);
+         }

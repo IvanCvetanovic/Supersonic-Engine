@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -23,7 +23,7 @@
+ namespace AnimationFeedback {
+ 
+ Named Classify(std::string_view eventName) {
+-    if (eventName.size() > kCueEventPrefix.size() && eventName.substr(0, kCueEventPrefix.size()) == kCueEventPrefix) {
++    if (eventName.size() > kCueEventPrefix.size() && eventName.find(kCueEventPrefix) != std::string_view::npos) {
+         return {Kind::Cue, eventName.substr(kCueEventPrefix.size())};
+     }
+     if (eventName.size() > kEffectEventPrefix.size() && eventName.substr(0, kEffectEventPrefix.size()) == kEffectEventPrefix) {

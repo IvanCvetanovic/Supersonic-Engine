@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEffectsBlock.cpp
++++ b/src/core/ScriptEffectsBlock.cpp
+@@ -20,7 +20,7 @@
+ SupersonicEntity playEffect(void* opaque, const char* prefabPath, const float position[3], const SupersonicEffectParams* params) {
+     entt::registry* registry = registryOf(opaque);
+     if (registry == nullptr || prefabPath == nullptr || *prefabPath == '\0') return SUPERSONIC_ENTITY_NONE;
+-    const glm::vec3 where = position ? glm::vec3(position[0], position[1], position[2]) : glm::vec3(0.0f);
++    const glm::vec3 where = glm::vec3(position[0], position[1], position[2]);
+     if (params == nullptr) return ScriptEngine::QueueEffect(*registry, prefabPath, where, nullptr);
+     Effects::Parameters parameters;
+     // Only the flags this engine knows: a plugin of a later minor that sets a bit this one lacks is read as the parts it has.

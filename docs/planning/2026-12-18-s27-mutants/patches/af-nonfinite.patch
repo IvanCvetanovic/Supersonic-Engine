@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -40,7 +40,7 @@
+ glm::vec3 positionOf(const entt::registry& registry, entt::entity entity) {
+     glm::vec3 position(0.0f);
+     if (!CameraFollowSystem::WorldPosition(registry, entity, position)) return glm::vec3(0.0f);
+-    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return glm::vec3(0.0f);
++    
+     return position;
+ }
+ 

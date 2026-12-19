@@ -1,0 +1,10 @@
+# soundcue src/core/SoundCue.cpp lines 0-0: 9 candidate statements; suites test_feedback
+soundcue:25	SURVIVED		if (std::isnan(number)) return false; |  | 3s
+soundcue:60	KILLED	test_feedback	return false; | text that is not JSON is called that: | 3s
+soundcue:161	SURVIVED		bag.reserve(static_cast<size_t>(eligible)); |  | 3s
+soundcue:176	SURVIVED		order.reserve(bag.size()); |  | 3s
+soundcue:223	SURVIVED		if (auto* found = registry.ctx().find<SoundCueLibrary>()) return *found; |  | 3s
+soundcue:235	KILLED	test_feedback	if (!slot.ok) SUPERSONIC_LOG_WARN("SoundCue") << "Cue '" << path << "' is not usable: " << error <<  | a cue that is refused is one line | 3s
+soundcue:247	KILLED	test_feedback	SUPERSONIC_LOG_WARN("SoundCue") << "No cue file at '" << path << "'." << std::endl; | a cue file that is not there is one line: 0 | 2s
+soundcue:249	KILLED	test_feedback	return nullptr; | a cue file that is not there is one line: 2 | 3s
+soundcue:263	SURVIVED		if (auto* found = registry.ctx().find<SoundCueHistories>()) return *found; |  | 2s

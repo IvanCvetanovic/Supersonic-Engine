@@ -1,0 +1,74 @@
+# effects src/core/Effects.cpp lines 0-0: 73 candidate statements; suites test_feedback,test_scripts
+effects:18	KILLED	test_feedback	if (!(tickSeconds > 0.0f) || !std::isfinite(tickSeconds)) return 1; | got 16777216, expected 1 | 2s
+effects:19	KILLED	test_feedback	if (!(seconds > 0.0f) || !std::isfinite(seconds)) return 1; | got 4294967236, expected 1 | 2s
+effects:22	NOT-A-MUTANT (does not build)	const double ticks = static_cast<double>(seconds) / static_cast<double>(tickSeconds) + 0.5;
+effects:23	KILLED	test_feedback	if (!(ticks < static_cast<double>(kMaxLifetimeTicks))) return kMaxLifetimeTicks; | got 4165422023, expected 16777216 | 2s
+effects:24	NOT-A-MUTANT (does not build)	const uint32_t whole = static_cast<uint32_t>(std::floor(ticks));
+effects:25	NOT-A-MUTANT (does not build)	return whole < 1u ? 1u : whole;
+effects:30	KILLED	test_feedback	if (count == 0) return 0; | got 1, expected 0 | 2s
+effects:32	NOT-A-MUTANT (does not build)	const double scaled = std::floor(static_cast<double>(count) * static_cast<double>(scale) + 0.5);
+effects:33	KILLED	test_feedback	if (!(scaled < static_cast<double>(kMaxScaledCount))) return kMaxScaledCount; | got 2097152, expected 1048576 | 2s
+effects:34	NOT-A-MUTANT (does not build)	return scaled < 1.0 ? 1u : static_cast<uint32_t>(scaled);
+effects:38	KILLED	test_feedback	if (!(tickSeconds > 0.0f) || !std::isfinite(tickSeconds)) return 1; | got 16777216, expected 1 | 2s
+effects:39	KILLED	test_feedback	if (!(particleLifetime > 0.0f) || !std::isfinite(particleLifetime)) return 1; | got 16777216, expected 1 | 2s
+effects:43	NOT-A-MUTANT (does not build)	const double ticks = std::ceil(static_cast<double>(particleLifetime) / static_cast<double>(tickSecon
+effects:44	KILLED	test_feedback	if (!(ticks < static_cast<double>(kMaxLifetimeTicks))) return kMaxLifetimeTicks; | got 0, expected 16777216 | 2s
+effects:45	NOT-A-MUTANT (does not build)	return ticks < 1.0 ? 1u : static_cast<uint32_t>(ticks);
+effects:53	NOT-A-MUTANT (does not build)	if (key == name) return &value;
+effects:55	NOT-A-MUTANT (does not build)	return nullptr;
+effects:64	SURVIVED		return true; |  | 2s
+effects:66	SURVIVED		if (script.state.size() >= kMaxStateEntries) return false; |  | 2s
+effects:67	KILLED	test_feedback,test_scripts	script.state.emplace_back(name, value); | and gone on the 150th tick after the stop | 2s
+effects:68	NOT-A-MUTANT (does not build)	return true;
+effects:72	NOT-A-MUTANT (does not build)	const auto* clock = registry.ctx().find<SimulationClock>();
+effects:73	NOT-A-MUTANT (does not build)	return clock ? clock->fixedDelta : 1.0f / 60.0f;
+effects:77	NOT-A-MUTANT (does not build)	return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
+effects:83	NOT-A-MUTANT (does not build)	return (seconds > 0.0f && std::isfinite(seconds)) ? seconds : tickSeconds;
+effects:87	KILLED	test_feedback,test_scripts	emitter.startColor = glm::vec4(colour.x, colour.y, colour.z, emitter.startColor.w * colour.w); | the root's emitter: the tint's rgb at both ends, each alpha halved (0.8 and 0.5) | 2s
+effects:88	KILLED	test_feedback,test_scripts	emitter.endColor = glm::vec4(colour.x, colour.y, colour.z, emitter.endColor.w * colour.w); | the root's emitter: the tint's rgb at both ends, each alpha halved (0.8 and 0.5) | 2s
+effects:92	KILLED	test_feedback,test_scripts	emitter.maxParticles = ScaleCount(emitter.maxParticles, scale); | and the count scale of the same record still applies | 3s
+effects:93	SURVIVED		if (emitter.maxParticles > kMaxScaledCount) emitter.maxParticles = kMaxScaledCount; |  | 2s
+effects:94	KILLED	test_feedback	emitter.emitRate *= scale; | the capacity and the rate of the root's emitter are halved | 2s
+effects:95	KILLED	test_feedback,test_scripts	for (EmitterBurst& burst : emitter.bursts) burst.count = ScaleCount(burst.count, scale); | and its bursts: 10 to 5, and 3 to 2 (a half rounds up) | 2s
+effects:104	NOT-A-MUTANT (does not build)	<< "'; it is left to end the effect itself";
+effects:105	KILLED	test_feedback	return false; | a root with another script keeps it and gains no Lifetime | 2s
+effects:110	SURVIVED		script->parameters.emplace_back(kLifetimeParameter, lifetimeSeconds); |  | 2s
+effects:112	KILLED	test_feedback,test_scripts	return true; | got 8, expected 15 | 2s
+effects:114	NOT-A-MUTANT (does not build)	auto& script = registry.emplace<ScriptComponent>(root);
+effects:115	KILLED	test_feedback	script.scriptName = kTimedDestroyScript; | a root with no script is given the lifetime script | 2s
+effects:116	SURVIVED		script.isEnabled = true; |  | 2s
+effects:117	KILLED	test_feedback	script.parameters.emplace_back(kLifetimeParameter, lifetimeSeconds); | with the Lifetime asked for | 2s
+effects:118	NOT-A-MUTANT (does not build)	return true;
+effects:125	NOT-A-MUTANT (does not build)	SerializationResult result;
+effects:126	NOT-A-MUTANT (does not build)	std::vector<entt::entity> made;
+effects:127	NOT-A-MUTANT (does not build)	const entt::entity root = PrefabSerializer::InstantiatePrefab(registry, prefabPath, &result, reserve
+effects:129	NOT-A-MUTANT (does not build)	if (message) *message = result.message;
+effects:130	SURVIVED		return entt::null; |  | 2s
+effects:132	NOT-A-MUTANT (does not build)	if (auto* transform = registry.try_get<TransformComponent>(root)) transform->position = position;
+effects:133	KILLED	test_feedback	if (!parameters || parameters->flags == 0) return root; | exit 139 | 3s
+effects:135	NOT-A-MUTANT (does not build)	const float tick = tickSecondsOf(registry);
+effects:138	NOT-A-MUTANT (does not build)	if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) tint(*emitter, parameters->c
+effects:143	NOT-A-MUTANT (does not build)	if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) scaleCounts(*emitter, parame
+effects:147	NOT-A-MUTANT (does not build)	giveLifetime(registry, root, usableSeconds(parameters->lifetime, tick));
+effects:149	NOT-A-MUTANT (does not build)	return root;
+effects:153	KILLED	test_feedback	if (root == entt::null || !registry.valid(root)) return false; | FAIL /tmp/w3-mut-s27/tests/test_feedback.cpp:1507 | 2s
+effects:156	NOT-A-MUTANT (does not build)	std::vector<entt::entity> subtree;
+effects:157	KILLED	test_feedback,test_scripts	TransformSystem::CollectSubtree(registry, root, subtree); | the emitters of the whole subtree stop emitting | 2s
+effects:158	NOT-A-MUTANT (does not build)	float longest = 0.0f;
+effects:161	KILLED	test_feedback,test_scripts	ParticleSystem::Stop(*emitter); | the emitters of the whole subtree stop emitting | 2s
+effects:162	KILLED	test_feedback,test_scripts	if (emitter->particleLifetime > longest && std::isfinite(emitter->particleLifetime)) longest = emitt | alive until its particles have had their 2.5 seconds | 2s
+effects:166	NOT-A-MUTANT (does not build)	const float tick = tickSecondsOf(registry);
+effects:167	NOT-A-MUTANT (does not build)	const uint32_t ticks = StopTicks(longest, tick);
+effects:169	NOT-A-MUTANT (does not build)	auto* script = registry.try_get<ScriptComponent>(root);
+effects:172	NOT-A-MUTANT (does not build)	<< "' was stopped: its emitters stop, and that script is left to end it";
+effects:173	KILLED	test_feedback	return false; | a root with another script is not ended by Stop | 2s
+effects:178	NOT-A-MUTANT (does not build)	script = &registry.emplace<ScriptComponent>(root);
+effects:179	KILLED	test_feedback	script->scriptName = kTimedDestroyScript; | a root with no script is given the lifetime script to end it | 2s
+effects:180	SURVIVED		script->isEnabled = true; |  | 2s
+effects:181	KILLED	test_feedback	script->parameters.emplace_back(kLifetimeParameter, 2.0f * static_cast<float>(kMaxLifetimeTicks) * t | alive on the 149th tick after the first stop | 2s
+effects:185	NOT-A-MUTANT (does not build)	const float* found = findNamed(script->state, kTicksRunState);
+effects:186	NOT-A-MUTANT (does not build)	return found ? *found : 0.0f;
+effects:188	NOT-A-MUTANT (does not build)	const float end = ran + static_cast<float>(ticks);
+effects:191	NOT-A-MUTANT (does not build)	const float* existing = findNamed(script->state, kEndAtState);
+effects:192	NOT-A-MUTANT (does not build)	if (existing && *existing >= 0.0f && *existing <= end) return true;
+effects:193	NOT-A-MUTANT (does not build)	return setState(*script, kEndAtState, end);

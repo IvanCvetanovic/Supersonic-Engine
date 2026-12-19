@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -39,7 +39,7 @@
+     if (!(particleLifetime > 0.0f) || !std::isfinite(particleLifetime)) return 1;
+     // The ceiling of the quotient, less a hair: a lifetime that is a whole number of ticks in the author's head (one second at 50 Hz) is a
+     // float quotient a millionth over it (1 / float(0.02) = 50.0000011), and that must not cost a tick of its own.
+-    constexpr double kHair = 1.0e-4;
++    constexpr double kHair = 0.0;
+     const double ticks = std::ceil(static_cast<double>(particleLifetime) / static_cast<double>(tickSeconds) - kHair);
+     if (!(ticks < static_cast<double>(kMaxLifetimeTicks))) return kMaxLifetimeTicks;
+     return ticks < 1.0 ? 1u : static_cast<uint32_t>(ticks);

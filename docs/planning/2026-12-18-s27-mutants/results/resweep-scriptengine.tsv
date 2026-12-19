@@ -1,0 +1,5 @@
+# scriptengine src/core/ScriptEngine.cpp lines 0-0: 4 candidate statements; suites test_feedback,test_scripts,test_scriptabi,test_simdriver
+scriptengine:1718	KILLED	test_feedback	if (!prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE; | exit 139 | 7s
+scriptengine:1725	KILLED	test_feedback	if (reserved == EntityIds::kNone) return SUPERSONIC_ENTITY_NONE; | and none is queued | 7s
+scriptengine:2067	KILLED	test_feedback	continue; | of three effects one could be made, and one is what is counted: 3 | 7s
+scriptengine:2097	SURVIVED		if (root == entt::null || !registry.valid(root)) continue; |  | 7s

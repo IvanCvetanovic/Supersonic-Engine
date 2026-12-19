@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1691,7 +1691,7 @@
+     const SupersonicScriptData& data = *ctx->data;
+     const SupersonicEntity self = ctx->entityId;
+     const float lifetime = data.param(data.opaque, self, Effects::kLifetimeParameter, Effects::kDefaultLifetimeSeconds);
+-    float end = static_cast<float>(Effects::LifetimeTicks(lifetime, ctx->deltaTime));
++    float end = static_cast<float>(Effects::LifetimeTicks(lifetime, 1.0f / 60.0f));
+     const float endAt = data.getState(data.opaque, self, Effects::kEndAtState, -1.0f);
+     if (endAt >= 0.0f && endAt < end) end = endAt;   // a NaN is neither
+     const float ran = data.getState(data.opaque, self, Effects::kTicksRunState, 0.0f) + 1.0f;

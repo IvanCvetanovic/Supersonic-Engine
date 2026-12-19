@@ -1,0 +1,11 @@
+--- a/src/core/SoundCue.cpp
++++ b/src/core/SoundCue.cpp
+@@ -145,7 +145,7 @@
+         units[static_cast<size_t>(i)] = WeightUnits(clips[static_cast<size_t>(i)].weight);
+         if (units[static_cast<size_t>(i)] > 0) ++eligible;
+     }
+-    if (eligible == 0) return result;   // Empty
++    if (false) return result;
+ 
+     const double now = std::isfinite(request.now) ? request.now : 0.0;
+     if (history.plays > 0 && cooldown > 0.0f && now - history.lastAt < static_cast<double>(cooldown)) {

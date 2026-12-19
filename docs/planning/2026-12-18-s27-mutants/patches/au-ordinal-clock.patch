@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -100,7 +100,7 @@
+         uint64_t ordinal = 0;
+         bool found = false;
+         for (Seen& entry : seen) {
+-            if (entry.cue == cue->id && entry.key == request.key && entry.frameCounter == request.frameCounter) {
++            if (entry.cue == cue->id && entry.key == request.key && true) {
+                 ordinal = entry.count++;
+                 found = true;
+                 break;

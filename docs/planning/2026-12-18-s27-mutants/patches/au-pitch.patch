@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -123,7 +123,7 @@
+ 
+         AudioPlayParams params;
+         params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);
+-        params.pitch = chosen.pitch;
++        params.pitch = 1.0f;
+         params.pan = spatial.pan;
+         params.group = AudioGroups::Sfx;
+         params.priority = 128;

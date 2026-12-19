@@ -20,6 +20,7 @@
 #include "core/RandomService.hpp"
 #include "core/SoundCue.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Log.hpp"
 #include "core/Effects.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/PrefabSerializer.hpp"
@@ -100,6 +101,13 @@ int goneOnTick(World& world, entt::entity entity, float step, int limit) {
         if (!world.registry.valid(entity)) return tick;
     }
     return 0;
+}
+
+// The warnings of one category in the log since it was last cleared.
+size_t warningsOf(const char* category) {
+    size_t n = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) n += entry.category == category && entry.level == Log::Level::Warning ? 1u : 0u;
+    return n;
 }
 
 // ---- the sound cue and its stream: tables made by tools/cue_ref.py -----------------------------------------------------
@@ -448,6 +456,13 @@ void testBelowAndLerpAreIntegerAndOnceRounded() {
     // A range whose top is not above its bottom is its bottom, whatever the draw says.
     CHECK_EQ(bitsOf(PresentationRandom::Lerp(0.75f, 0.75f, ~uint64_t{0})), bitsOf(0.75f));
     CHECK_EQ(bitsOf(PresentationRandom::Lerp(0.75f, 0.5f, 123)), bitsOf(0.75f));
+    // A reversed range is its bottom for a draw that would have moved it as well (123 is a unit of zero, which any reading gives the bottom for),
+    // and so is a top that is not a number.
+    for (const uint64_t bits : {~uint64_t{0}, uint64_t{1} << 63, (uint64_t{1} << 63) + 12345u}) {
+        CHECK_EQ(bitsOf(PresentationRandom::Lerp(0.75f, 0.5f, bits)), bitsOf(0.75f));
+        CHECK_EQ(bitsOf(PresentationRandom::Lerp(2.0f, -3.0f, bits)), bitsOf(2.0f));
+        CHECK_EQ(bitsOf(PresentationRandom::Lerp(1.0f, std::numeric_limits<float>::quiet_NaN(), bits)), bitsOf(1.0f));
+    }
     CHECK_EQ(bitsOf(PresentationRandom::Lerp(0.5f, 1.0f, 0)), bitsOf(0.5f));
     // The top of the draw is the top of the range at most, never over it. (It can BE the top: 0.5 + 0.5 * (1 - 2^-24) is half way between the
     // last float under 1 and 1, and a tie rounds to even.)
@@ -749,6 +764,7 @@ void testACueThatCannotBeUsedIsRefusedWithAReason() {
         {R"({"Clips": ["a.wav"], "Pitch": [1]})", "a Pitch of one"},
         {R"({"Clips": ["a.wav"], "Pitch": ["a", "b"]})", "a Pitch of words"},
         {R"({"Clips": ["a.wav"], "Cooldown": "soon"})", "a Cooldown that is not a number"},
+        {R"({"Clips": ["a.wav"], "Volume": NaN})", "a NaN literal, which JSON has no word for (so a number the cue reads is never one)"},
     };
     for (const auto& row : bad) {
         SoundCue cue;
@@ -757,6 +773,12 @@ void testACueThatCannotBeUsedIsRefusedWithAReason() {
         CHECK_MSG(!SoundCue::Parse(row.text, "bad.cue", cue, error), std::string("refused: ") + row.why);
         CHECK_MSG(!error.empty(), std::string("with a reason: ") + row.why);
         CHECK_MSG(cue.volumeMin == 0.123f && cue.clips.empty(), std::string("and the output left as it was: ") + row.why);
+    }
+    // Text that is not JSON says so, and is not read as the next thing it fails to be (an empty reason would be too little, a wrong one a lie).
+    for (const char* text : {"", "{", "{ not json", "Clips: a.wav"}) {
+        SoundCue unreadable;
+        std::string reason;
+        CHECK_MSG(!SoundCue::Parse(text, "bad.cue", unreadable, reason) && reason.rfind("not JSON", 0) == 0, std::string("text that is not JSON is called that: ") + reason);
     }
     // More clips than a cue may hold.
     std::string many = R"({"Clips": [)";
@@ -918,13 +940,17 @@ void testALoopingCueSourceKeepsItsVoiceAndAChangedCueStartsAnother() {
     source.cue = "empty.cue";
     AudioSystem::Update(registry, engine, 0.016f);
     CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.failedToLoad, "and so does a cue with nothing in it that can play");
+    CHECK_MSG(source.cueClip == "generated:b" && source.cueStarts == 2, "which asked the engine for nothing: the clip it last started is the one it still names");
 
-    // Taking the cue away hands the source back to its own file.
+    // Taking the cue away hands the source back to its own file, and nothing of the cue is kept (its multipliers are the neutral ones).
     source.failedToLoad = false;
+    source.cueVolume = 0.5f;
+    source.cuePitch = 0.5f;
     source.cue.clear();
     source.soundFile = "generated:a";
     AudioSystem::Update(registry, engine, 0.016f);
     CHECK_MSG(pathOfVoice(engine, source) == "generated:a" && source.cueResolved.empty() && source.cueClip.empty(), "without a cue it is the source it was, and forgets the cue");
+    CHECK_MSG(source.cueVolume == 1.0f && source.cuePitch == 1.0f, "and its multipliers are the neutral ones again");
     AudioSystem::Detach(registry);
 }
 
@@ -961,6 +987,118 @@ void testAOneShotCueSourcePlaysOnceAndAgainWhenToldTo() {
     AudioSystem::Update(registry, engine, 0.016f);
     CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && source.cueResolved == "b.cue", "another cue is another sound");
     AudioSystem::Detach(registry);
+}
+
+// A source's start is the cue's own draw for (the frame it starts on, the entity's key, how many starts of its own it has made).
+void testASourcesStartIsTheCuesDrawForTheFrameTheEntityAndItsOwnStartNumber() {
+    AudioEngine engine(headlessOptions());
+    for (const char* name : {"generated:a", "generated:b", "generated:c"}) CHECK(engine.AddClip(name, sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("three.cue", R"({"Mode": "Random", "Clips": ["generated:a", "generated:b", "generated:c"], "Volume": [0.3, 0.9], "Pitch": [0.8, 1.2]})");
+    const SoundCue* cue = library.Acquire("three.cue");
+    CHECK(cue != nullptr);
+    if (cue == nullptr) return;
+    const entt::entity entity = addCueSource(registry, "three.cue", false);
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+    const uint64_t key = RandomService::EntitySalt(registry, entity);
+    for (uint64_t start = 0; start < 24; ++start) {
+        source.isPlaying = false;
+        AudioSystem::Update(registry, engine, 0.016f);
+        source.isPlaying = true;
+        AudioSystem::Update(registry, engine, 0.016f);
+        const SoundCueHistories* histories = SoundCueHistories::Find(registry);
+        CHECK(histories != nullptr);
+        if (histories == nullptr) return;
+        SoundCueRequest request;
+        request.counter = histories->frames;
+        request.key = key;
+        request.ordinal = start;
+        request.now = histories->now;
+        SoundCueHistory fresh;
+        const SoundCueResult want = cue->Resolve(fresh, request);
+        CHECK_MSG(want.Plays() && source.cueStarts == start + 1 && pathOfVoice(engine, source) == cue->clips[static_cast<size_t>(want.clip)].path &&
+                      source.cueVolume == want.volume && source.cuePitch == want.pitch,
+                  "start " + std::to_string(start) + " is the cue's draw for its frame, its key and its start number (clip, volume and pitch)");
+    }
+}
+
+// A start the engine does not make is a start the cue does not remember, whatever it had remembered before: the memory goes back to what it was.
+void testARefusedStartLeavesTheCuesMemoryOfTheStartsThatSounded() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("once.cue", R"({"Clips": ["generated:a"]})");
+    const SoundCue* cue = library.Acquire("once.cue");
+    CHECK(cue != nullptr);
+    if (cue == nullptr) return;
+    const entt::entity entity = addCueSource(registry, "once.cue", false);
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(source.voice != AudioEngine::kInvalidVoice);
+    const SoundCueHistories* histories = SoundCueHistories::Find(registry);
+    CHECK(histories != nullptr);
+    if (histories == nullptr) return;
+    const auto playsOf = [&]() {
+        const auto found = histories->byCue.find(cue->id);
+        return found == histories->byCue.end() ? uint64_t{999} : static_cast<uint64_t>(found->second.plays);
+    };
+    CHECK_EQ(playsOf(), uint64_t{1});
+    engine.PumpHeadless(5000);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(engine.UnloadClip("generated:a"));   // the clip is gone: the next start is one the engine cannot make
+    source.isPlaying = false;
+    AudioSystem::Update(registry, engine, 0.016f);
+    source.isPlaying = true;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.failedToLoad, "(premise: the start was refused)");
+    CHECK_MSG(playsOf() == 1u, "and the cue remembers the one start that sounded, not none and not two: " + std::to_string(playsOf()));
+}
+
+// A one-shot cue source the voice cap has no room for is over, as a clip's source is: it does not ask again when the room appears.
+void testAOneShotCueSourceTheCapRefusedIsOverAndAsksNoMore() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(48000)) != nullptr);
+    engine.SetMaxVoices(1);
+    AudioPlayParams held;
+    held.loop = true;
+    held.priority = 255;
+    const AudioEngine::VoiceId holder = engine.Play("generated:a", held);
+    CHECK(holder != AudioEngine::kInvalidVoice);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("a.cue", R"({"Clips": ["generated:a"]})");
+    const entt::entity entity = addCueSource(registry, "a.cue", false);
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && !source.failedToLoad && source.finishedCue == "a.cue", "a full cap is not a failure, and the one-shot is over");
+    engine.Stop(holder);
+    for (int i = 0; i < 4; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.cueStarts == 0u, "and with room again it does not start");
+    AudioSystem::Detach(registry);
+}
+
+// A source that played a file through, and is then given a cue, is a new sound: it is not held back by the file it finished.
+void testAPlainSourceThatPlayedThroughSoundsWhenItIsGivenACue() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    CHECK(engine.AddClip("generated:b", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("b.cue", R"({"Clips": ["generated:b"]})");
+    const entt::entity entity = addCueSource(registry, "", false, "generated:a");
+    AudioSourceComponent& source = registry.get<AudioSourceComponent>(entity);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(source.voice != AudioEngine::kInvalidVoice);
+    engine.PumpHeadless(5000);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && source.finishedFile == "generated:a", "(premise: it played its file through and is over)");
+    source.cue = "b.cue";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(pathOfVoice(engine, source) == "generated:b" && source.cueStarts == 1u, "given a cue it sounds the cue's clip, the file it finished is not what holds it back");
 }
 
 void testTheCuesVariationIsSpreadOverSourcesAndOverRestartsAndIsTheSameEveryRun() {
@@ -1067,6 +1205,11 @@ void testACueSourceIsHeardAtTheCuesVolumeAndPitchTimesItsOwn() {
     CHECK_MSG(cuedSecond == plainSecond, "and after the source's own values are edited, the multipliers are still in");
     render(false, 0.5f, 1.0f, 1.0f, 0.5f, wrongFirst, wrongSecond);
     CHECK_MSG(cuedFirst != wrongFirst && cuedSecond != wrongSecond, "against the same source with no cue, which is heard differently");
+    // The edit is heard at all: the same cue source left as it started sounds another second window (a frame that never told the voice its
+    // parameters would leave the two the same, and the comparison with the plain source above would still hold).
+    std::vector<float> leftFirst, leftSecond;
+    render(true, 0.5f, 1.0f, 0.5f, 1.0f, leftFirst, leftSecond);
+    CHECK_MSG(leftFirst == cuedFirst && leftSecond != cuedSecond, "an edit made while it sounds reaches the voice");
     float peak = 0.0f;
     for (const float sample : cuedFirst) peak = std::max(peak, std::abs(sample));
     CHECK_MSG(peak > 0.0f, "(and it is heard at all)");
@@ -1130,8 +1273,11 @@ void testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared() 
 
     // An edit: the old sound stops (one voice interrupted) and the new cue is chosen from.
     std::ofstream(cuePath) << R"({"Clips": ["generated:b"]})" << std::flush;
+    const AudioEngine::VoiceId chosenBefore = source.voice;
+    CHECK(chosenBefore != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(chosenBefore));
     CHECK_EQ(AudioSystem::ReloadClip(registry, engine, cuePath), size_t{1});
     CHECK_MSG(source.voice == AudioEngine::kInvalidVoice, "an edited cue stops the sound it chose");
+    CHECK_MSG(!engine.IsVoicePlaying(chosenBefore), "and the voice is not left sounding with nobody to stop it");
     AudioSystem::Update(registry, engine, 0.016f);
     CHECK_MSG(pathOfVoice(engine, source) == "generated:b", "and the next start is from the edited file");
 
@@ -1186,7 +1332,7 @@ enum class RootScript { None, TimedDestroy, Other };
 
 // An effect prefab: a root with an emitter and a child with another (different alphas, rates, capacities and bursts, so a mix-up of the two shows), the root
 // carrying no script, the lifetime script with an authored two seconds, or another script.
-void writeSparkPrefab(const std::string& path, RootScript script, bool emitters = true) {
+void writeSparkPrefab(const std::string& path, RootScript script, bool emitters = true, bool authoredLifetime = true) {
     entt::registry source;
     const entt::entity root = source.create();
     source.emplace<TagComponent>(root, "Spark");
@@ -1215,7 +1361,7 @@ void writeSparkPrefab(const std::string& path, RootScript script, bool emitters 
         auto& component = source.emplace<ScriptComponent>(root);
         component.scriptName = script == RootScript::TimedDestroy ? Effects::kTimedDestroyScript : "RotatorScript";
         component.isEnabled = true;
-        if (script == RootScript::TimedDestroy) component.parameters.emplace_back(Effects::kLifetimeParameter, 10.0f);
+        if (script == RootScript::TimedDestroy && authoredLifetime) component.parameters.emplace_back(Effects::kLifetimeParameter, 10.0f);
     }
     CHECK(PrefabSerializer::SavePrefab(source, root, path).ok);
 }
@@ -1263,6 +1409,7 @@ void testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks() {
     CHECK_EQ(Effects::StopTicks(1.51f, step), 91u);      // the particle needs a tick of its own past the whole ones
     CHECK_EQ(Effects::StopTicks(1.0f, 0.02f), 50u);      // 1 / float(0.02) is 50.0000011: a whole number of ticks is read as it is
     CHECK_EQ(Effects::StopTicks(0.0001f, step), 1u);     // at least one
+    CHECK_EQ(Effects::StopTicks(1.0e-6f, step), 1u);     // a tick and a hair under: the ceiling of a quotient below the hair is 0, and the floor of one is applied
     for (const float bad : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
         CHECK_EQ(Effects::StopTicks(bad, step), 1u);
     }
@@ -1411,12 +1558,18 @@ void testALifetimeGivesTheRootTheLifetimeScriptAndEndsItOnTheNthTick() {
     CHECK_MSG(world.registry.get<ParticleEmitterComponent>(owned).maxParticles == 50, "and the count scale of the same record applied");
 
     // A lifetime that is not a number is one tick, as LifetimeTicks reads it: the effect never lingers by accident.
-    Effects::Parameters nonsense;
-    nonsense.flags = Effects::kApplyLifetime;
-    nonsense.lifetime = std::numeric_limits<float>::quiet_NaN();
-    const entt::entity quick = Effects::Play(world.registry, none.path, glm::vec3(0.0f), &nonsense);
-    CHECK(quick != entt::null);
-    if (quick != entt::null) CHECK_EQ(goneOnTick(world, quick, kStep, 10), 1);
+    // The number written into the script is a usable one as well: one tick's seconds, so that no NaN is left in a snapshot or a save made while the effect lives.
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 0.0f, -1.0f}) {
+        Effects::Parameters nonsense;
+        nonsense.flags = Effects::kApplyLifetime;
+        nonsense.lifetime = bad;
+        const entt::entity quick = Effects::Play(world.registry, none.path, glm::vec3(0.0f), &nonsense);
+        CHECK(quick != entt::null);
+        if (quick == entt::null) continue;
+        const auto& written = world.registry.get<ScriptComponent>(quick);
+        CHECK_MSG(written.parameters.size() == 1 && written.parameters[0].second == kStep, "an unusable lifetime is written as one tick's seconds");
+        CHECK_EQ(goneOnTick(world, quick, kStep, 10), 1);
+    }
 }
 
 void testStopEndsAnEffectAfterItsLongestParticleLifetimeAndStopsItsEmitters() {
@@ -1680,11 +1833,13 @@ void testAnEventWithNoPrefixAndAnEmptyListDoNothingAtAll() {
     // of every tick is the hash of a world that never called it.
     SpriteWorld with("footstep", glm::vec3(1.0f, 2.0f, 3.0f));
     SpriteWorld without("footstep", glm::vec3(1.0f, 2.0f, 3.0f));
+    Log::Clear();
     for (int i = 0; i < 6; ++i) {
         with.tick(true);
         without.tick(false);
         CHECK_MSG(StateHash::Compute(with.registry) == StateHash::Compute(without.registry), "a plain event name: the hash is that of a world that never ran the pass, tick " + std::to_string(i + 1));
     }
+    CHECK_MSG(warningsOf("AnimationFeedback") == 0u, "and a name that asks for nothing is not refused, so nothing is said of it in the log");
     CHECK_MSG(with.registry.ctx().find<AnimationEvents>() != nullptr, "(premise: the flipbook's event list exists)");
     CHECK_MSG(PresentationCueQueue::Find(with.registry) == nullptr, "no queue was made");
     CHECK_MSG(with.registry.ctx().find<ScriptEngine::PendingCommands>() == nullptr, "no command was queued");
@@ -1829,7 +1984,18 @@ void testASkeletalCueIsAFrameRequestAndASkeletalEffectIsRefusedOnce() {
     skeletal("fx:assets/prefabs/Dust.prefab");
     skeletal("footstep");
     skeletal("", AnimationEvent::SkeletalFinished);
+    skeletal("cue:assets/audio/never.cue", AnimationEvent::SkeletalFinished);   // a Finished entry names nothing, whatever it carries
     skeletal("fx:assets/prefabs/Dust.prefab");
+    // An event whose entity has since been destroyed is dropped before it is counted or queued.
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    for (const char* name : {"cue:assets/audio/gone.cue", "fx:assets/prefabs/Gone.prefab"}) {
+        AnimationEvent event;
+        event.entity = gone;
+        event.kind = AnimationEvent::SkeletalKey;
+        event.name = name;
+        events.skeletal.push_back(event);
+    }
     AnimationFeedback::DispatchSkeletal(registry);
     PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
     CHECK_MSG(queue != nullptr && queue->requests.size() == 1u, "one cue request from the clip's events");
@@ -1974,6 +2140,431 @@ void testAQueuedCueIsHeardFromWhereItFiredAndACooldownKeepsTheSecondQuiet() {
     CHECK_MSG(PresentationCueQueue::Find(registry)->played.size() == 1u, "and one after the second is heard");
 }
 
+
+// Three sounds of one cue, one key and one clock in one drain are that cue's sounds number 0, 1 and 2 of the moment: each ordinal is its own draw. (Two in a drain cannot tell
+// "the n-th" from "the second": the third is the one that does.)
+void testThreeSoundsOfOneCueAndKeyInOneDrainAreOrdinalsZeroOneAndTwo() {
+    AudioEngine engine(headlessOptions());
+    const char* names[] = {"generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"};
+    for (const char* name : names) CHECK(engine.AddClip(name, sawClip(4800)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("six.cue", R"({"Clips": ["generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"], "Volume": [0.2, 0.9], "Pitch": [0.8, 1.2]})");
+    const SoundCue* cue = library.Acquire("six.cue");
+    CHECK(cue != nullptr);
+    if (cue == nullptr) return;
+
+    // Three on the tick's clock and one on the frame's, in the order tick, tick, frame, tick: the tick's are its sounds 0, 1 and 2, the frame's is the frame clock's own sound 0
+    // (the two clocks do not share a count: they are different counters of a different draw).
+    PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+    queue.requests.push_back({"six.cue", glm::vec3(0.0f), 4, 11, false});
+    queue.requests.push_back({"six.cue", glm::vec3(0.0f), 4, 11, false});
+    queue.requests.push_back({"six.cue", glm::vec3(0.0f), 0, 11, true});
+    queue.requests.push_back({"six.cue", glm::vec3(0.0f), 4, 11, false});
+    AudioSystem::Update(registry, engine, 0.0f);
+    CHECK_MSG(queue.played.size() == 4u, "four requests, four sounds");
+    const SoundCueHistories* histories = SoundCueHistories::Find(registry);
+    CHECK(histories != nullptr);
+    if (queue.played.size() != 4u || histories == nullptr) return;
+    const uint64_t counters[4] = {4, 4, histories->frames, 4};
+    const uint64_t ordinals[4] = {0, 1, 0, 2};
+    for (size_t i = 0; i < 4; ++i) {
+        SoundCueRequest request;
+        request.counter = counters[i];
+        request.key = 11;
+        request.ordinal = ordinals[i];
+        SoundCueHistory fresh;
+        const SoundCueResult want = cue->Resolve(fresh, request);
+        const auto& played = queue.played[i];
+        CHECK_MSG(want.Plays() && played.clip == cue->clips[static_cast<size_t>(want.clip)].path && played.volume == want.volume && played.pitch == want.pitch && played.counter == counters[i],
+                  "sound " + std::to_string(i) + " is the cue's draw for ordinal " + std::to_string(ordinals[i]) + " on its own clock (clip, volume, pitch and counter)");
+    }
+    CHECK_MSG(queue.played[0].volume != queue.played[1].volume && queue.played[1].volume != queue.played[3].volume && queue.played[0].volume != queue.played[3].volume,
+              "and no two of the tick's three have the same volume: each ordinal is a draw of its own");
+}
+
+// A sound the engine does not start (here a clip that is not there) is a sound nobody heard: the cue's memory is as it was, so its cooldown has not begun, its play count has not moved
+// and a shuffle is not a clip further on. The same cue with a clip that plays is the control: its memory does move.
+void testASoundTheEngineRefusesLeavesTheCuesMemoryAsItWas() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(4800)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    library.Insert("gone.cue", R"({"Clips": ["tests/audio/there_is_no_such_clip.wav"], "Cooldown": 1.0})");
+    library.Insert("here.cue", R"({"Clips": ["generated:a"], "Cooldown": 1.0})");
+    const SoundCue* gone = library.Acquire("gone.cue");
+    const SoundCue* here = library.Acquire("here.cue");
+    CHECK(gone != nullptr && here != nullptr);
+    if (gone == nullptr || here == nullptr) return;
+
+    PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+    queue.requests.push_back({"gone.cue", glm::vec3(0.0f), 1, 1, false});
+    queue.requests.push_back({"gone.cue", glm::vec3(0.0f), 1, 2, false});
+    AudioSystem::Update(registry, engine, 0.5f);
+    CHECK_MSG(queue.requests.empty() && queue.played.empty(), "a clip the engine cannot play sounds nothing");
+    SoundCueHistories& histories = SoundCueHistories::For(registry);
+    const SoundCueHistory& refused = histories.byCue[gone->id];
+    CHECK_MSG(refused.plays == 0u && refused.last == -1 && refused.lastAt == 0.0, "and the cue did not count it, remember its clip or begin its cooldown");
+
+    queue.requests.push_back({"here.cue", glm::vec3(0.0f), 1, 1, false});
+    AudioSystem::Update(registry, engine, 0.5f);
+    const SoundCueHistory& heard = histories.byCue[here->id];
+    CHECK_MSG(queue.played.size() == 1u && heard.plays == 1u && heard.last == 0, "a clip that plays is counted (the control: the memory does move)");
+}
+
+// The effects block hands the engine only the flags it knows: a plugin of a later minor that sets a bit this engine lacks has the parts this one has applied, and the queued
+// spawn holds nothing else.
+void testTheEffectsBlockQueuesOnlyTheFlagsThisEngineKnows() {
+    TempFile file("test_feedback_flags.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry, nullptr, nullptr);
+    const SupersonicScriptEffects& effects = blocks.effects;
+
+    SupersonicEffectParams params{};
+    params.flags = 0x80000000u | 0x40u | SUPERSONIC_EFFECT_COLOUR;
+    params.colour[0] = 0.25f; params.colour[1] = 0.5f; params.colour[2] = 0.75f; params.colour[3] = 0.5f;
+    params.countScale = 2.0f;
+    params.lifetime = 3.0f;
+    const float where[3] = {1.0f, 2.0f, 3.0f};
+    CHECK(effects.playEffect(effects.opaque, file.path.c_str(), where, &params) != SUPERSONIC_ENTITY_NONE);
+    const ScriptEngine::PendingCommands* queue = world.registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue != nullptr && queue->spawns.size() == 1u, "one spawn is queued");
+    if (queue == nullptr || queue->spawns.size() != 1u) return;
+    const auto& spawn = queue->spawns[0];
+    CHECK_MSG(spawn.hasParameters && spawn.parameters.flags == Effects::kApplyColour, "with the colour flag and the bits it does not know dropped");
+    CHECK_MSG(spawn.position == glm::vec3(1.0f, 2.0f, 3.0f) && spawn.parameters.colour == glm::vec4(0.25f, 0.5f, 0.75f, 0.5f), "at the position and with the colour that were handed");
+}
+
+
+// A part whose flag is not set is not applied, whatever the rest of the record holds: the record is read by flag, so a field a caller did not mean is the prefab's own.
+void testAPartWhoseFlagIsNotSetIsNotApplied() {
+    TempFile file("test_feedback_flags_unset.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    struct Case { uint32_t flags; bool colour, count, lifetime; const char* what; };
+    const Case cases[] = {
+        {Effects::kApplyColour, true, false, false, "only the colour's flag: the counts and the lifetime are the prefab's"},
+        {Effects::kApplyCountScale, false, true, false, "only the count's flag: the colours and the lifetime are the prefab's"},
+        {Effects::kApplyLifetime, false, false, true, "only the lifetime's flag: the colours and the counts are the prefab's"},
+    };
+    for (const Case& c : cases) {
+        Effects::Parameters parameters;
+        parameters.flags = c.flags;
+        parameters.colour = glm::vec4(0.25f, 0.5f, 0.75f, 0.5f);
+        parameters.countScale = 0.5f;
+        parameters.lifetime = 3.0f;
+        const entt::entity root = Effects::Play(world.registry, file.path, glm::vec3(0.0f), &parameters);
+        CHECK_MSG(root != entt::null, std::string("made: ") + c.what);
+        if (root == entt::null) continue;
+        const auto& emitter = world.registry.get<ParticleEmitterComponent>(root);
+        const bool tinted = emitter.startColor.x == 0.25f;
+        const bool scaled = emitter.maxParticles == 50;
+        const bool timed = world.registry.all_of<ScriptComponent>(root);
+        CHECK_MSG(tinted == c.colour && scaled == c.count && timed == c.lifetime, c.what);
+    }
+}
+
+// The script a lifetime is made of is a function of its context, and a context a host built wrongly is nothing: no data block, no world block or no destroy call, and it returns.
+void testTheLifetimeScriptDoesNothingWithAContextThatLacksWhatItNeeds() {
+    registerBuiltIns();
+    const auto* entry = ScriptRegistry::Get().Find(Effects::kTimedDestroyScript);
+    CHECK(entry != nullptr && entry->update != nullptr);
+    if (entry == nullptr || entry->update == nullptr) return;
+    World world;
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry, nullptr, nullptr);
+
+    SupersonicScriptContext empty{};
+    entry->update(&empty);   // nothing at all
+    SupersonicScriptContext noWorld{};
+    noWorld.data = &blocks.data;
+    entry->update(&noWorld);   // a data block and no world block
+    SupersonicScriptWorld noDestroy = blocks.world;
+    noDestroy.destroyEntity = nullptr;
+    SupersonicScriptContext noCall{};
+    noCall.data = &blocks.data;
+    noCall.world = &noDestroy;
+    entry->update(&noCall);   // a world block with no destroyEntity
+    CHECK_MSG(world.registry.valid(world.anchor), "all three came back and nothing was destroyed");
+}
+
+// A tick cannot queue more stops than it could have played effects: the 257th is refused, and a refused call is 0.
+void testTheStopQueueHoldsExactlyTheSpawnCap() {
+    TempFile file("test_feedback_stopcap.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry, nullptr, nullptr);
+    const SupersonicScriptEffects& effects = blocks.effects;
+    const SupersonicEntity token = effects.playEffect(effects.opaque, file.path.c_str(), nullptr, nullptr);
+    ScriptEngine::ApplyPendingCommands(world.registry);
+    CHECK(ScriptEngine::EntityOf(world.registry, token) != entt::null);
+    int accepted = 0;
+    for (int i = 0; i < 300; ++i) accepted += effects.stopEffect(effects.opaque, token);
+    CHECK_MSG(accepted == 256, "256 stops are queued in a tick and the rest are refused: " + std::to_string(accepted));
+    const ScriptEngine::PendingCommands* queue = world.registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue != nullptr && queue->stopEffects.size() == 256u, "and the queue holds exactly the cap");
+}
+
+// A queue that exists and is empty is a frame with nothing asked of the cues: the audio system makes no library and no history for it, as for a registry that never had one.
+void testAnEmptyCueQueueMakesNoLibraryAndNoHistory() {
+    AudioEngine engine(headlessOptions());
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    PresentationCueQueue::For(registry);
+    for (int i = 0; i < 3; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(SoundCueLibrary::Find(registry) == nullptr && SoundCueHistories::Find(registry) == nullptr, "nothing was made for an empty queue");
+}
+
+// A sound a queued cue starts is in the Sfx group, as a source's default is: pausing that group freezes it and pausing another does not.
+void testAQueuedCueSoundsInTheSfxGroup() {
+    AudioEngine engine(headlessOptions());
+    CHECK(engine.AddClip("generated:a", sawClip(48000)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary::For(registry).Insert("sfx.cue", R"({"Clips": ["generated:a"]})");
+    PresentationCueQueue::For(registry).requests.push_back({"sfx.cue", glm::vec3(0.0f), 1, 1, false});
+    AudioSystem::Update(registry, engine, 0.0f);
+    const PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    CHECK(queue != nullptr && queue->played.size() == 1u);
+    if (queue == nullptr || queue->played.size() != 1u) return;
+    const AudioEngine::VoiceId voice = queue->played[0].voice;
+
+    engine.PumpHeadless(4800);
+    const double started = engine.VoicePositionSeconds(voice);
+    CHECK_MSG(started > 0.09, "it plays: " + std::to_string(started));
+    engine.SetGroupPaused(AudioGroups::Music, true, 0.0f);
+    engine.PumpHeadless(4800);
+    const double afterMusic = engine.VoicePositionSeconds(voice);
+    CHECK_MSG(afterMusic > started + 0.09, "pausing the Music group does not touch it");
+    engine.SetGroupPaused(AudioGroups::Sfx, true, 0.0f);
+    engine.PumpHeadless(4800);
+    engine.PumpHeadless(4800);
+    CHECK_MSG(engine.VoicePositionSeconds(voice) < afterMusic + 0.02, "pausing the Sfx group freezes it");
+}
+
+// The refusal of an effect named by a skeletal event is logged ONCE however many keys name one, and a position that is not a number is the origin: a request never carries a NaN.
+void testTheSkeletalRefusalIsLoggedOnceAndANonFinitePositionIsTheOrigin() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(std::numeric_limits<float>::quiet_NaN(), 2.0f, 3.0f);
+    EntityIds::Assign(registry, entity);
+    auto& events = registry.ctx().emplace<AnimationEvents>();
+    const auto add = [&](std::vector<AnimationEvent>& list, const char* name, uint8_t kind) {
+        AnimationEvent event;
+        event.entity = entity;
+        event.kind = kind;
+        event.name = name;
+        list.push_back(event);
+    };
+    add(events.skeletal, "cue:assets/audio/step.cue", AnimationEvent::SkeletalKey);
+    for (int i = 0; i < 4; ++i) add(events.skeletal, "fx:assets/prefabs/Dust.prefab", AnimationEvent::SkeletalKey);
+    Log::Clear();
+    AnimationFeedback::DispatchSkeletal(registry);
+    size_t refusals = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) refusals += entry.category == "AnimationFeedback" && entry.level == Log::Level::Warning ? 1u : 0u;
+    PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    CHECK_MSG(queue != nullptr && queue->refusedEffects == 4u, "four effects were refused");
+    CHECK_MSG(refusals == 1u, "and the log says so once: " + std::to_string(refusals));
+    CHECK_MSG(queue != nullptr && queue->requests.size() == 1u && queue->requests[0].position == glm::vec3(0.0f), "the cue of an entity whose position is NaN is heard from the origin");
+
+    // A sprite cue is the same: its position is finite whatever the transform said. An entry of the Finished kind names nothing, whatever text it carries.
+    add(events.sprite, "cue:assets/audio/other.cue", AnimationEvent::SpriteFrame);
+    add(events.sprite, "cue:assets/audio/not_a_key.cue", AnimationEvent::SpriteFinished);
+    add(events.sprite, "fx:assets/prefabs/NotAKey.prefab", AnimationEvent::SpriteFinished);
+    AnimationFeedback::DispatchSprite(registry, 7);
+    CHECK_MSG(queue != nullptr && queue->requests.size() == 2u && queue->requests[1].cue == "assets/audio/other.cue" && queue->requests[1].position == glm::vec3(0.0f),
+              "the sprite cue of that entity is heard from the origin too, and the two Finished entries made nothing");
+    CHECK_MSG(registry.ctx().find<ScriptEngine::PendingCommands>() == nullptr, "no effect was queued by a Finished entry");
+}
+
+
+// Two stops of one effect in one tick are applied once (each effect once, in id order): the second would be refused by the first's end all the same, and the proof that it is not
+// even tried is the log of a root whose own script ends it, which says so once.
+void testTwoQueuedStopsOfOneEffectAreAppliedOnce() {
+    TempFile file("test_feedback_stoponce.prefab");
+    writeSparkPrefab(file.path, RootScript::Other);
+    World world;
+    ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(world.registry, nullptr, nullptr);
+    const SupersonicScriptEffects& effects = blocks.effects;
+    const SupersonicEntity token = effects.playEffect(effects.opaque, file.path.c_str(), nullptr, nullptr);
+    ScriptEngine::ApplyPendingCommands(world.registry);
+    CHECK(ScriptEngine::EntityOf(world.registry, token) != entt::null);
+    for (int i = 0; i < 3; ++i) CHECK_EQ(effects.stopEffect(effects.opaque, token), 1);
+    Log::Clear();
+    ScriptEngine::ApplyPendingCommands(world.registry);
+    size_t warnings = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) warnings += entry.category == "Effects" && entry.level == Log::Level::Warning ? 1u : 0u;
+    CHECK_MSG(warnings == 1u, "three stops of one effect are one stop: " + std::to_string(warnings));
+}
+
+// How many entries of a script's state carry `name`.
+size_t entriesNamed(const ScriptComponent& script, const char* name) {
+    size_t n = 0;
+    for (const auto& entry : script.state) n += entry.first == name ? 1u : 0u;
+    return n;
+}
+
+void testASpriteEffectThatIsRefusedIsSaidOncePerPassAndAnEventWhoseEntityIsGoneIsDropped() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    EntityIds::Assign(registry, entity);
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    // The spawn cap is used up: every effect this pass asks for is refused.
+    for (int i = 0; i < 256; ++i) CHECK(ScriptEngine::QueueEffect(registry, "tests/no/such/effect.prefab", glm::vec3(0.0f), nullptr) != SUPERSONIC_ENTITY_NONE);
+    auto& events = registry.ctx().emplace<AnimationEvents>();
+    const auto sprite = [&](entt::entity target, const char* name) {
+        AnimationEvent event;
+        event.entity = target;
+        event.kind = AnimationEvent::SpriteFrame;
+        event.name = name;
+        events.sprite.push_back(event);
+    };
+    sprite(entity, "fx:one.prefab");
+    sprite(entity, "fx:two.prefab");
+    sprite(entity, "fx:three.prefab");
+    sprite(gone, "fx:four.prefab");
+    sprite(gone, "cue:gone.cue");
+    Log::Clear();
+    AnimationFeedback::DispatchSprite(registry, 7);
+    CHECK_MSG(warningsOf("AnimationFeedback") == 1u, "three refused effects in one pass are one line: " + std::to_string(warningsOf("AnimationFeedback")));
+    const PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    CHECK_MSG(queue == nullptr || queue->requests.empty(), "and an event whose entity is gone queued no cue");
+    AnimationFeedback::DispatchSprite(registry, 8);
+    CHECK_MSG(warningsOf("AnimationFeedback") == 2u, "the next pass says it again, once");
+}
+
+void testTheQueueNamesNoEffectItCannotMakeAndAFailedEffectIsNotCounted() {
+    const glm::vec3 at(0.0f);
+    {
+        entt::registry registry;
+        CHECK_MSG(ScriptEngine::QueueEffect(registry, "", at, nullptr) == SUPERSONIC_ENTITY_NONE, "an empty path names no effect");
+        const auto* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
+        CHECK_MSG(queue == nullptr || queue->spawns.empty(), "and queues nothing");
+        CHECK_MSG(ScriptEngine::QueueEffect(registry, nullptr, at, nullptr) == SUPERSONIC_ENTITY_NONE, "nor does no path at all");
+    }
+    {
+        entt::registry spent;
+        EntityIds::Attach(spent);
+        const entt::entity last = spent.create();
+        CHECK_MSG(EntityIds::AssignExact(spent, last, EntityIds::kMax), "(premise: the last id is taken, so none is left)");
+        CHECK_MSG(ScriptEngine::QueueEffect(spent, "tests/no/such/effect.prefab", at, nullptr) == SUPERSONIC_ENTITY_NONE, "with no id left an effect cannot be named");
+        const auto* queue = spent.ctx().find<ScriptEngine::PendingCommands>();
+        CHECK_MSG(queue == nullptr || queue->spawns.empty(), "and none is queued");
+    }
+    {
+        TempFile file("test_feedback_counted.prefab");
+        writeSparkPrefab(file.path, RootScript::None);
+        entt::registry registry;
+        Effects::Parameters nothing;
+        CHECK(ScriptEngine::QueueEffect(registry, "tests/no/such/effect.prefab", at, &nothing) != SUPERSONIC_ENTITY_NONE);
+        CHECK(ScriptEngine::QueueEffect(registry, file.path.c_str(), at, &nothing) != SUPERSONIC_ENTITY_NONE);
+        CHECK(ScriptEngine::QueueEffect(registry, "tests/no/other/effect.prefab", at, &nothing) != SUPERSONIC_ENTITY_NONE);
+        size_t spawned = 99, destroyed = 99;
+        ScriptEngine::ApplyPendingCommands(registry, &spawned, &destroyed);
+        CHECK_MSG(spawned == 1u && destroyed == 0u, "of three effects one could be made, and one is what is counted: " + std::to_string(spawned));
+    }
+}
+
+void testAMissingOrRefusedCueIsSaidOnceInTheLogAndNotAgain() {
+    entt::registry registry;
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    Log::Clear();
+    CHECK(library.Acquire("tests/no/such/file.cue") == nullptr);
+    CHECK_MSG(warningsOf("SoundCue") == 1u, "a cue file that is not there is one line: " + std::to_string(warningsOf("SoundCue")));
+    CHECK(library.Acquire("tests/no/such/file.cue") == nullptr);
+    CHECK_MSG(warningsOf("SoundCue") == 1u, "and is not said again by a source that asks every frame");
+    CHECK(library.Insert("refused.cue", "[]") == nullptr);
+    CHECK_MSG(warningsOf("SoundCue") == 2u, "a cue that is refused is one line");
+    CHECK(library.Insert("fine.cue", R"({"Clips": ["a.wav"]})") != nullptr);
+    CHECK_MSG(warningsOf("SoundCue") == 2u, "and one that is fine says nothing");
+}
+
+void testAStopThatEndsItSoonerRewritesTheEndAndNeverAddsASecondEntry() {
+    TempFile file("test_feedback_stop_sooner.prefab");
+    writeSparkPrefab(file.path, RootScript::None);
+    World world;
+    const entt::entity root = Effects::Play(world.registry, file.path, glm::vec3(0.0f));
+    CHECK(root != entt::null);
+    if (root == entt::null) return;
+    const Spark spark = findSpark(world.registry);
+    if (spark.root == entt::null || spark.child == entt::null) return;
+    CHECK(Effects::Stop(world.registry, root));
+    const auto& script = world.registry.get<ScriptComponent>(root);
+    CHECK_EQ(entriesNamed(script, Effects::kEndAtState), size_t{1});
+    // Its particles turn out shorter lived than they were (an edit, a swap): a second stop ends it sooner, in the entry the first one made.
+    world.registry.get<ParticleEmitterComponent>(spark.root).particleLifetime = 0.5f;
+    world.registry.get<ParticleEmitterComponent>(spark.child).particleLifetime = 0.5f;
+    for (int i = 0; i < 15; ++i) world.tick();
+    CHECK(Effects::Stop(world.registry, root));
+    CHECK_MSG(entriesNamed(world.registry.get<ScriptComponent>(root), Effects::kEndAtState) == 1u, "one end, rewritten, not a second one beside it");
+    CHECK_EQ(goneOnTick(world, root, kStep, 400), 30);
+}
+
+void testAStopWithNoRoomInTheScriptsStateWritesNothingAndSaysSo() {
+    TempFile file("test_feedback_stop_full.prefab");
+    writeSparkPrefab(file.path, RootScript::TimedDestroy);
+    World world;
+    const entt::entity root = Effects::Play(world.registry, file.path, glm::vec3(0.0f));
+    CHECK(root != entt::null);
+    if (root == entt::null) return;
+    auto& script = world.registry.get<ScriptComponent>(root);
+    for (int i = 0; i < 32; ++i) script.state.emplace_back("other" + std::to_string(i), 0.0f);
+    CHECK_MSG(!Effects::Stop(world.registry, root), "no room for the end the stop would write is a stop that did not end the effect");
+    CHECK_MSG(world.registry.get<ScriptComponent>(root).state.size() == 32u, "and the script's state is as the engine's own cap leaves it");
+    CHECK_MSG(entriesNamed(world.registry.get<ScriptComponent>(root), Effects::kEndAtState) == 0u, "with no end written");
+    // The same stop on a script with room for one more succeeds.
+    World roomy;
+    const entt::entity second = Effects::Play(roomy.registry, file.path, glm::vec3(0.0f));
+    CHECK(second != entt::null);
+    if (second == entt::null) return;
+    auto& other = roomy.registry.get<ScriptComponent>(second);
+    for (int i = 0; i < 31; ++i) other.state.emplace_back("other" + std::to_string(i), 0.0f);
+    CHECK_MSG(Effects::Stop(roomy.registry, second) && roomy.registry.get<ScriptComponent>(second).state.size() == 32u, "a thirty-second entry is the last one the cap allows");
+}
+
+void testALifetimeIsWrittenForARootWhoseScriptHasNoneAndNothingIsMadeForAMissingPrefab() {
+    TempFile file("test_feedback_noparam.prefab");
+    writeSparkPrefab(file.path, RootScript::TimedDestroy, true, false);
+    World world;
+    Effects::Parameters life;
+    life.flags = Effects::kApplyLifetime;
+    life.lifetime = 0.25f;
+    const entt::entity root = Effects::Play(world.registry, file.path, glm::vec3(0.0f), &life);
+    CHECK(root != entt::null);
+    if (root == entt::null) return;
+    const auto& script = world.registry.get<ScriptComponent>(root);
+    CHECK_MSG(script.parameters.size() == 1u && script.parameters[0].first == Effects::kLifetimeParameter && script.parameters[0].second == 0.25f,
+              "a lifetime script authored with no Lifetime is given the one asked for");
+    CHECK_EQ(goneOnTick(world, root, kStep, 100), 15);
+
+    // A prefab that is not there, with every parameter asked for: nothing is made, and nothing is written to the entity it did not make.
+    World missing;
+    const size_t entitiesBefore = missing.entityCount();
+    Effects::Parameters everything;
+    everything.flags = Effects::kApplyColour | Effects::kApplyCountScale | Effects::kApplyLifetime;
+    everything.colour = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    everything.countScale = 2.0f;
+    everything.lifetime = 1.0f;
+    std::string message;
+    CHECK(Effects::Play(missing.registry, "tests/no/such/effect.prefab", glm::vec3(0.0f), &everything, EntityIds::kNone, &message) == entt::null);
+    size_t scripts = 0;
+    for (const auto entity : missing.registry.view<ScriptComponent>()) {
+        (void)entity;
+        ++scripts;
+    }
+    CHECK_MSG(scripts == 0u && missing.entityCount() == entitiesBefore, "a prefab that is not there leaves no script and no entity behind it");
+}
+
 } // namespace
 
 void runTests() {
@@ -1996,6 +2587,10 @@ void runTests() {
     testACueSourcePlaysTheClipItsCueChoosesAndNotItsOwnFile();
     testALoopingCueSourceKeepsItsVoiceAndAChangedCueStartsAnother();
     testAOneShotCueSourcePlaysOnceAndAgainWhenToldTo();
+    testASourcesStartIsTheCuesDrawForTheFrameTheEntityAndItsOwnStartNumber();
+    testARefusedStartLeavesTheCuesMemoryOfTheStartsThatSounded();
+    testAPlainSourceThatPlayedThroughSoundsWhenItIsGivenACue();
+    testAOneShotCueSourceTheCapRefusedIsOverAndAsksNoMore();
     testTheCuesVariationIsSpreadOverSourcesAndOverRestartsAndIsTheSameEveryRun();
     testACooldownKeepsASecondSourceQuietUntilItsSecondsPass();
     testACueSourceIsHeardAtTheCuesVolumeAndPitchTimesItsOwn();
@@ -2021,6 +2616,22 @@ void runTests() {
     testTheAudioSystemPlaysAQueuedCueFromWhereItFiredAndTouchesNoHashOrLedger();
     testAQueuedCueFromAClipUsesTheAudioSystemsFrameCountAndTwoInOneTickDiffer();
     testAQueuedCueIsHeardFromWhereItFiredAndACooldownKeepsTheSecondQuiet();
+    testThreeSoundsOfOneCueAndKeyInOneDrainAreOrdinalsZeroOneAndTwo();
+    testASoundTheEngineRefusesLeavesTheCuesMemoryAsItWas();
+    testTheEffectsBlockQueuesOnlyTheFlagsThisEngineKnows();
+    testAPartWhoseFlagIsNotSetIsNotApplied();
+    testTheLifetimeScriptDoesNothingWithAContextThatLacksWhatItNeeds();
+    testTheStopQueueHoldsExactlyTheSpawnCap();
+    testAnEmptyCueQueueMakesNoLibraryAndNoHistory();
+    testAQueuedCueSoundsInTheSfxGroup();
+    testTheSkeletalRefusalIsLoggedOnceAndANonFinitePositionIsTheOrigin();
+    testTwoQueuedStopsOfOneEffectAreAppliedOnce();
+    testASpriteEffectThatIsRefusedIsSaidOncePerPassAndAnEventWhoseEntityIsGoneIsDropped();
+    testTheQueueNamesNoEffectItCannotMakeAndAFailedEffectIsNotCounted();
+    testAMissingOrRefusedCueIsSaidOnceInTheLogAndNotAgain();
+    testAStopThatEndsItSoonerRewritesTheEndAndNeverAddsASecondEntry();
+    testAStopWithNoRoomInTheScriptsStateWritesNothingAndSaysSo();
+    testALifetimeIsWrittenForARootWhoseScriptHasNoneAndNothingIsMadeForAMissingPrefab();
     testLifetimeTicksRoundsToTheNearestTickAndHasAFloorOfOne();
     testLifetimeTicksReadsNonsenseAsOneTickAndCapsTheLongest();
     testTheScriptIsRegisteredWithTheOtherBuiltIns();
@@ -2032,4 +2643,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 20086)
+TEST_MAIN("test_feedback", 20541)

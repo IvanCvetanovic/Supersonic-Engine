@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -29,7 +29,7 @@
+     if (!(scale > 0.0f) || !std::isfinite(scale)) return count;   // nonsense is no scale (a NaN is not above zero either)
+     if (count == 0) return 0;
+     // In double, as LifetimeTicks is: the product of a count and a float is exact enough that "the nearest whole number" is the same everywhere.
+-    const double scaled = std::floor(static_cast<double>(count) * static_cast<double>(scale) + 0.5);
++    const double scaled = std::floor(static_cast<double>(count) * static_cast<double>(scale));
+     if (!(scaled < static_cast<double>(kMaxScaledCount))) return kMaxScaledCount;
+     return scaled < 1.0 ? 1u : static_cast<uint32_t>(scaled);
+ }

@@ -1,0 +1,8 @@
+# effects src/core/Effects.cpp lines 0-0: 7 candidate statements; suites test_feedback,test_scripts
+effects:64	KILLED	test_feedback	return true; | one end, rewritten, not a second one beside it | 2s
+effects:66	KILLED	test_feedback	if (script.state.size() >= kMaxStateEntries) return false; | no room for the end the stop would write is a stop that did not end the effect | 3s
+effects:93	SURVIVED		if (emitter.maxParticles > kMaxScaledCount) emitter.maxParticles = kMaxScaledCount; |  | 3s
+effects:110	KILLED	test_feedback	script->parameters.emplace_back(kLifetimeParameter, lifetimeSeconds); | a lifetime script authored with no Lifetime is given the one asked for | 3s
+effects:116	SURVIVED		script.isEnabled = true; |  | 3s
+effects:130	KILLED	test_feedback	return entt::null; | a prefab that is not there leaves no script and no entity behind it | 3s
+effects:180	SURVIVED		script->isEnabled = true; |  | 2s

@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -129,7 +129,7 @@
+         if (message) *message = result.message;
+         return entt::null;
+     }
+-    if (auto* transform = registry.try_get<TransformComponent>(root)) transform->position = position;
++    if (auto* transform = registry.try_get<TransformComponent>(root)) transform->position = transform->position + 0.0f * position;
+     if (!parameters || parameters->flags == 0) return root;
+ 
+     const float tick = tickSecondsOf(registry);

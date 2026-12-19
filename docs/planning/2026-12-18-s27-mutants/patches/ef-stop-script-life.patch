@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -178,7 +178,7 @@
+         script = &registry.emplace<ScriptComponent>(root);
+         script->scriptName = kTimedDestroyScript;
+         script->isEnabled = true;
+-        script->parameters.emplace_back(kLifetimeParameter, 2.0f * static_cast<float>(kMaxLifetimeTicks) * tick);
++        script->parameters.emplace_back(kLifetimeParameter, 1.0f * tick);
+     }
+ 
+     const float ran = [&] {

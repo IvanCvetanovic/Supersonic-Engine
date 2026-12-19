@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -125,7 +125,7 @@
+         params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);
+         params.pitch = chosen.pitch;
+         params.pan = spatial.pan;
+-        params.group = AudioGroups::Sfx;
++        params.group = AudioGroups::Music;
+         params.priority = 128;
+         const std::string& clip = cue->clips[static_cast<size_t>(chosen.clip)].path;
+         const AudioEngine::VoiceId voice = audio.Play(clip, params);

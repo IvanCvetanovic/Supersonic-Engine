@@ -1,0 +1,10 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -71,7 +71,6 @@
+         if (event.kind != AnimationEvent::SpriteFrame) continue;
+         const Named named = Classify(event.name);
+         if (named.kind == Kind::None) continue;
+-        if (!registry.valid(event.entity)) continue;
+         if (named.kind == Kind::Cue) {
+             pushCue(registry, event.entity, named.path, tick, false);
+             continue;

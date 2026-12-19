@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEffectsBlock.cpp
++++ b/src/core/ScriptEffectsBlock.cpp
+@@ -25,7 +25,7 @@
+     Effects::Parameters parameters;
+     // Only the flags this engine knows: a plugin of a later minor that sets a bit this one lacks is read as the parts it has.
+     parameters.flags = params->flags & (Effects::kApplyColour | Effects::kApplyCountScale | Effects::kApplyLifetime);
+-    parameters.colour = glm::vec4(params->colour[0], params->colour[1], params->colour[2], params->colour[3]);
++    parameters.colour = glm::vec4(params->colour[0], params->colour[1], params->colour[2], 1.0f);
+     parameters.countScale = params->countScale;
+     parameters.lifetime = params->lifetime;
+     return ScriptEngine::QueueEffect(*registry, prefabPath, where, &parameters);

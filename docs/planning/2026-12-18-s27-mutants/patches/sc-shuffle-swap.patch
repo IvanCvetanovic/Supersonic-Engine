@@ -1,0 +1,11 @@
+--- a/src/core/SoundCue.cpp
++++ b/src/core/SoundCue.cpp
+@@ -185,7 +185,7 @@
+             // two this swaps, so what the previous round ended on is the same whether or not it was itself swapped, and nothing is stored.
+             if (round > 0) {
+                 const auto before = orderOf(round - 1);
+-                if (order[0].second == before[static_cast<size_t>(k - 1)].second) std::swap(order[0], order[1]);
++                
+             }
+             pick = order[static_cast<size_t>(slot)].second;
+         }

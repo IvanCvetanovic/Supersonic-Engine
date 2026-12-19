@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -130,7 +130,7 @@
+         const std::string& clip = cue->clips[static_cast<size_t>(chosen.clip)].path;
+         const AudioEngine::VoiceId voice = audio.Play(clip, params);
+         if (voice == AudioEngine::kInvalidVoice) {
+-            history = before;
++            (void)before;
+             continue;
+         }
+         PresentationCuePlayed played;

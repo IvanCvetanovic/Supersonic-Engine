@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -68,7 +68,7 @@
+     bool warnedRefusal = false;
+     for (const AnimationEvent& event : events->sprite) {
+         // Only an authored key names anything: a Finished entry has no name, and the lists hold nothing else.
+-        if (event.kind != AnimationEvent::SpriteFrame) continue;
++        if (false) continue;
+         const Named named = Classify(event.name);
+         if (named.kind == Kind::None) continue;
+         if (!registry.valid(event.entity)) continue;

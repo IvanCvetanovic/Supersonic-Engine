@@ -1,0 +1,10 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -113,7 +113,6 @@
+     }
+     auto& script = registry.emplace<ScriptComponent>(root);
+     script.scriptName = kTimedDestroyScript;
+-    script.isEnabled = true;
+     script.parameters.emplace_back(kLifetimeParameter, lifetimeSeconds);
+     return true;
+ }

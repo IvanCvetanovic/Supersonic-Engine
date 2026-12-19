@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -54,7 +54,7 @@
+     request.cue.assign(path);
+     request.position = positionOf(registry, entity);
+     request.counter = tick;
+-    request.key = RandomService::EntitySalt(registry, entity);
++    request.key = 0;
+     request.frameCounter = frameCounter;
+     queue.requests.push_back(std::move(request));
+ }

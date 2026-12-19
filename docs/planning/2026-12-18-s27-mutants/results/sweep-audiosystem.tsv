@@ -1,0 +1,111 @@
+# audiosystem src/core/AudioSystem.cpp lines 0-0: 110 candidate statements; suites test_feedback,test_audio
+audiosystem:77	NOT-A-MUTANT (does not build)	PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+audiosystem:78	KILLED	test_feedback,test_audio	if (!queue) return; | exit 139 | 11s
+audiosystem:79	KILLED	test_feedback	queue->played.clear(); | the request is spent by the update that follows it, and one sound starts | 5s
+audiosystem:80	KILLED	test_feedback	if (queue->requests.empty()) return; | nothing was made for an empty queue | 5s
+audiosystem:82	NOT-A-MUTANT (does not build)	std::vector<PresentationCueRequest> requests;
+audiosystem:83	KILLED	test_feedback	requests.swap(queue->requests); | the request is spent by the update that follows it, and one sound starts | 4s
+audiosystem:85	NOT-A-MUTANT (does not build)	SoundCueLibrary& library = SoundCueLibrary::For(registry);
+audiosystem:86	NOT-A-MUTANT (does not build)	SoundCueHistories& histories = SoundCueHistories::For(registry);
+audiosystem:89	NOT-A-MUTANT (does not build)	uint64_t cue;
+audiosystem:90	NOT-A-MUTANT (does not build)	uint64_t key;
+audiosystem:91	NOT-A-MUTANT (does not build)	bool frameCounter;
+audiosystem:92	NOT-A-MUTANT (does not build)	uint64_t count;
+audiosystem:94	NOT-A-MUTANT (does not build)	std::vector<Seen> seen;
+audiosystem:97	NOT-A-MUTANT (does not build)	const SoundCue* cue = library.Acquire(request.cue);
+audiosystem:98	KILLED	test_feedback	if (!cue) continue; | exit 139 | 4s
+audiosystem:100	NOT-A-MUTANT (does not build)	uint64_t ordinal = 0;
+audiosystem:101	NOT-A-MUTANT (does not build)	bool found = false;
+audiosystem:104	KILLED	test_feedback	ordinal = entry.count++; | sound 1 is the cue's draw for ordinal 1 on its own clock (clip, volume, pitch and counter) | 5s
+audiosystem:105	SURVIVED		found = true; |  | 4s
+audiosystem:106	SURVIVED		break; |  | 5s
+audiosystem:109	NOT-A-MUTANT (does not build)	if (!found) seen.push_back({cue->id, request.key, request.frameCounter, 1});
+audiosystem:111	NOT-A-MUTANT (does not build)	SoundCueHistory& history = histories.byCue[cue->id];
+audiosystem:112	NOT-A-MUTANT (does not build)	const SoundCueHistory before = history;
+audiosystem:113	NOT-A-MUTANT (does not build)	SoundCueRequest resolve;
+audiosystem:114	KILLED	test_feedback	resolve.counter = request.frameCounter ? histories.frames : request.counter; | tick 1 sounds the clip the cue's draw for that tick says: generated:b | 4s
+audiosystem:115	KILLED	test_feedback	resolve.key = request.key; | tick 1 sounds the clip the cue's draw for that tick says: generated:c | 4s
+audiosystem:116	NOT-A-MUTANT (does not build)	resolve.ordinal = ordinal;
+audiosystem:117	KILLED	test_feedback	resolve.now = histories.now; | and one after the second is heard | 4s
+audiosystem:118	NOT-A-MUTANT (does not build)	const SoundCueResult chosen = cue->Resolve(history, resolve);
+audiosystem:119	KILLED	test_feedback	if (!chosen.Plays()) continue; | exit 134 | 4s
+audiosystem:121	NOT-A-MUTANT (does not build)	const AudioSpatialResult spatial = positionalSpatial(listener, request.position);
+audiosystem:122	KILLED	test_feedback	if (!(spatial.gain > 0.0f)) continue; | the near one and the one ten units away start a voice, the one past the range does not | 4s
+audiosystem:124	NOT-A-MUTANT (does not build)	AudioPlayParams params;
+audiosystem:125	KILLED	test_feedback	params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f); | at the cue's volume and pitch | 4s
+audiosystem:126	KILLED	test_feedback	params.pitch = chosen.pitch; | sound 0 is the cue's draw for ordinal 0 on its own clock (clip, volume, pitch and counter) | 4s
+audiosystem:127	KILLED	test_feedback	params.pan = spatial.pan; | and a sound to the listener's right is panned right | 4s
+audiosystem:128	SURVIVED		params.group = AudioGroups::Sfx; |  | 4s
+audiosystem:129	SURVIVED		params.priority = 128; |  | 4s
+audiosystem:130	NOT-A-MUTANT (does not build)	const std::string& clip = cue->clips[static_cast<size_t>(chosen.clip)].path;
+audiosystem:131	NOT-A-MUTANT (does not build)	const AudioEngine::VoiceId voice = audio.Play(clip, params);
+audiosystem:133	NOT-A-MUTANT (does not build)	history = before;
+audiosystem:134	KILLED	test_feedback	continue; | a clip the engine cannot play sounds nothing | 4s
+audiosystem:136	NOT-A-MUTANT (does not build)	PresentationCuePlayed played;
+audiosystem:137	KILLED	test_feedback	played.clip = clip; | tick 1 sounds the clip the cue's draw for that tick says: | 4s
+audiosystem:138	KILLED	test_feedback	played.voice = voice; | on a live voice | 4s
+audiosystem:139	KILLED	test_feedback	played.volume = params.volume; | at the cue's volume and pitch | 5s
+audiosystem:140	KILLED	test_feedback	played.pitch = params.pitch; | sound 0 is the cue's draw for ordinal 0 on its own clock (clip, volume, pitch and counter) | 5s
+audiosystem:141	KILLED	test_feedback	played.pan = params.pan; | and a sound to the listener's right is panned right | 5s
+audiosystem:142	KILLED	test_feedback	played.counter = resolve.counter; | tick 1 sounds the clip the cue's draw for that tick says: generated:b | 4s
+audiosystem:143	KILLED	test_feedback	queue->played.push_back(std::move(played)); | the request is spent by the update that follows it, and one sound starts | 5s
+audiosystem:287	KILLED	test_feedback	if (SoundCueLibrary* library = SoundCueLibrary::Find(registry)) library->Forget(path); | and it sounds the cue that has appeared | 4s
+audiosystem:310	KILLED	test_feedback	if (!source.cue.empty() && (source.cue == path || source.cueClip == path)) source.failedToLoad = fal | the watcher's reload of the cue's path lets it try again | 5s
+audiosystem:313	SURVIVED		audio.Stop(source.voice); |  | 4s
+audiosystem:314	KILLED	test_feedback	source.voice = AudioEngine::kInvalidVoice; | an edited cue stops the sound it chose | 5s
+audiosystem:315	KILLED	test_feedback	++interrupted; | got 0, expected 1 | 4s
+audiosystem:317	SURVIVED		source.cueResolved.clear(); |  | 5s
+audiosystem:454	KILLED	test_feedback	if (std::isfinite(deltaTime) && deltaTime > 0.0f) histories->now += static_cast<double>(deltaTime); | 1.1 seconds on, it sounds | 4s
+audiosystem:455	KILLED	test_feedback	++histories->frames; | and its counter is the audio system's frame count (7), not the one the request carried | 4s
+audiosystem:476	KILLED	test_feedback	source.finishedCue.clear(); | turned off, it forgets that it played | 4s
+audiosystem:483	NOT-A-MUTANT (does not build)	const bool usesCue = !source.cue.empty();
+audiosystem:486	KILLED	test_feedback	source.cueResolved.clear(); | without a cue it is the source it was, and forgets the cue | 4s
+audiosystem:487	KILLED	test_feedback	source.cueClip.clear(); | without a cue it is the source it was, and forgets the cue | 4s
+audiosystem:488	SURVIVED		source.cueVolume = 1.0f; |  | 4s
+audiosystem:489	SURVIVED		source.cuePitch = 1.0f; |  | 4s
+audiosystem:491	SURVIVED		source.finishedFile.clear(); |  | 4s
+audiosystem:507	KILLED	test_feedback	source.finishedCue = source.cueResolved; | and when it has played through the source is over | 4s
+audiosystem:509	NOT-A-MUTANT (does not build)	source.finishedFile = read.empty() ? source.soundFile : read;
+audiosystem:515	KILLED	test_feedback	if (source.loop || source.finishedCue != source.cue) source.finishedCue.clear(); | another cue is another sound | 4s
+audiosystem:544	NOT-A-MUTANT (does not build)	: std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);
+audiosystem:546	NOT-A-MUTANT (does not build)	const float volume = volumeFor(source.cueVolume);
+audiosystem:558	NOT-A-MUTANT (does not build)	const std::string* playFile = &source.soundFile;
+audiosystem:559	NOT-A-MUTANT (does not build)	float startVolume = volume;
+audiosystem:560	NOT-A-MUTANT (does not build)	float startPitch = source.pitch;
+audiosystem:561	NOT-A-MUTANT (does not build)	SoundCueHistory* cueHistory = nullptr;
+audiosystem:562	NOT-A-MUTANT (does not build)	SoundCueHistory cueHistoryBefore;
+audiosystem:563	NOT-A-MUTANT (does not build)	const SoundCue* cue = nullptr;
+audiosystem:564	NOT-A-MUTANT (does not build)	SoundCueResult chosen;
+audiosystem:566	KILLED	test_feedback	cue = SoundCueLibrary::For(registry).Acquire(source.cue); | a source with a cue starts a voice | 5s
+audiosystem:569	KILLED	test_feedback	source.failedToLoad = true; | a cue that is not there stops the old sound and fails the source | 4s
+audiosystem:570	KILLED	test_feedback	continue; | exit 139 | 4s
+audiosystem:572	NOT-A-MUTANT (does not build)	SoundCueHistories& histories = SoundCueHistories::For(registry);
+audiosystem:573	KILLED	test_feedback	cueHistory = &histories.byCue[cue->id]; | exit 139 | 4s
+audiosystem:574	SURVIVED		cueHistoryBefore = *cueHistory; |  | 4s
+audiosystem:575	NOT-A-MUTANT (does not build)	SoundCueRequest request;
+audiosystem:576	SURVIVED		request.counter = histories.frames; |  | 4s
+audiosystem:577	KILLED	test_feedback	request.key = RandomService::EntitySalt(registry, entity); | forty-eight sources of one cue, on one frame, do not all sound alike: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | 4s
+audiosystem:578	SURVIVED		request.ordinal = source.cueStarts; |  | 4s
+audiosystem:579	KILLED	test_feedback	request.now = histories.now; | 1.1 seconds on, it sounds | 4s
+audiosystem:580	KILLED	test_feedback	chosen = cue->Resolve(*cueHistory, request); | a source with a cue starts a voice | 4s
+audiosystem:583	KILLED	test_feedback	source.failedToLoad = true; | and so does a cue with nothing in it that can play | 4s
+audiosystem:584	SURVIVED		continue; |  | 4s
+audiosystem:589	NOT-A-MUTANT (does not build)	if (source.loop) source.retryAfter = kRefusedRetrySeconds;
+audiosystem:590	KILLED	test_feedback	else source.finishedCue = source.cue; | the other is over, and did not count as a sound | 4s
+audiosystem:591	KILLED	test_feedback	continue; | exit 139 | 4s
+audiosystem:593	KILLED	test_feedback	playFile = &cue->clips[static_cast<size_t>(chosen.clip)].path; | a source with a cue starts a voice | 4s
+audiosystem:594	KILLED	test_feedback	startVolume = volumeFor(chosen.volume); | the first frames: the cue's 0.5 and 1.5 are in the voice's first volume and pitch | 4s
+audiosystem:595	KILLED	test_feedback	startPitch = source.pitch * chosen.pitch; | the first frames: the cue's 0.5 and 1.5 are in the voice's first volume and pitch | 4s
+audiosystem:600	NOT-A-MUTANT (does not build)	params.volume = startVolume;
+audiosystem:601	NOT-A-MUTANT (does not build)	params.pitch = startPitch;
+audiosystem:607	KILLED	test_feedback,test_audio	source.voice = audio.Play(*playFile, params, &status); | a source with a cue starts a voice | 4s
+audiosystem:610	SURVIVED		if (cueHistory) *cueHistory = cueHistoryBefore; |  | 4s
+audiosystem:616	SURVIVED		else if (usesCue) source.finishedCue = source.cue; |  | 4s
+audiosystem:624	KILLED	test_feedback	if (usesCue) source.cueClip = *playFile; | and the reload of that clip's path lets it try again | 4s
+audiosystem:630	KILLED	test_feedback	source.cueClip = *playFile; | and it remembers which, and how many sounds | 4s
+audiosystem:631	KILLED	test_feedback	source.cueResolved = source.cue; | and it remembers which, and how many sounds | 4s
+audiosystem:632	KILLED	test_feedback	source.cueVolume = chosen.volume; | and after the source's own values are edited, the multipliers are still in | 4s
+audiosystem:633	KILLED	test_feedback	source.cuePitch = chosen.pitch; | and after the source's own values are edited, the multipliers are still in | 4s
+audiosystem:634	KILLED	test_feedback	++source.cueStarts; | and it remembers which, and how many sounds | 4s
+audiosystem:644	SURVIVED		audio.SetVoiceParameters(source.voice, volume, usesCue ? source.pitch * source.cuePitch : source.pit |  | 4s
+audiosystem:651	NOT-A-MUTANT (does not build)	drainCueRequests(registry, audio, listener);

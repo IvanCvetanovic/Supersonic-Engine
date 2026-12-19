@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1727,7 +1727,6 @@
+     ScriptEngine::PendingCommands::Spawn spawn;
+     spawn.prefabPath = prefabPath;
+     spawn.position = position;
+-    spawn.reservedId = reserved;
+     if (parameters) {
+         spawn.hasParameters = true;
+         spawn.parameters = *parameters;

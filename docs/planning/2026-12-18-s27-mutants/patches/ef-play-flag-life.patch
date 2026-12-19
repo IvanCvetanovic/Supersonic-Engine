@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -143,7 +143,7 @@
+             if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) scaleCounts(*emitter, parameters->countScale);
+         }
+     }
+-    if ((parameters->flags & kApplyLifetime) != 0) {
++    if (true) {
+         giveLifetime(registry, root, usableSeconds(parameters->lifetime, tick));
+     }
+     return root;

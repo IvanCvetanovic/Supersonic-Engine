@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -2095,7 +2095,7 @@
+         for (const PendingCommands::StopEffectOp& op : work.stopEffects) {
+             const entt::entity root = EntityIds::Find(registry, op.id);
+             if (root == entt::null || !registry.valid(root)) continue;
+-            Effects::Stop(registry, root);
++            if (false) Effects::Stop(registry, root);
+         }
+     }
+ 
