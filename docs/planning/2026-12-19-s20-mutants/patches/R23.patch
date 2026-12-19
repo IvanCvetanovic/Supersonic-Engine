@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..f2172bc 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -82,7 +82,7 @@ std::string shortName(const std::string& name) {
+     while (i < head.size()) {
+         const size_t length = Json::detail::Utf8LengthAt(head, i);
+         const unsigned char c = static_cast<unsigned char>(head[i]);
+-        if (length == 0 || c < 0x20 || c == 0x7F) {
++        if (length == 0) {
+             out += "\\x";
+             out += hex[c >> 4];
+             out += hex[c & 0xF];

@@ -1,8 +1,8 @@
 diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
-index 5647f6d..3bdede6 100644
+index cef4043..bc76cb0 100644
 --- a/src/core/PlayerSettings.cpp
 +++ b/src/core/PlayerSettings.cpp
-@@ -422,7 +422,7 @@ bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vecto
+@@ -497,7 +497,7 @@ bool PlayerSettings::write(bool pretty, std::string& text, std::string* error, s
      const bool uiOk = uiScale && validUiScale(*uiScale);
      if (windowSize && !windowOk) leave("Video.WindowSize", "not a usable window size");
      if (fullscreenSize && !modeOk) leave("Video.FullscreenSize", "not a usable mode");

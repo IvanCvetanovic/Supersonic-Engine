@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..7270f85 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -463,7 +463,7 @@ bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vecto
+     std::string made;
+     std::vector<std::string> left;
+     if (!write(true, made, error, left)) return false;
+-    if (made.size() > kMaxBytes) {
++    if (false) {
+         // The reader refuses a document over kMaxBytes whole, so a file that big would be moved aside by every Load and the player's choices with it. Without the layout's whitespace it may fit.
+         const std::size_t pretty = made.size();
+         left.clear();

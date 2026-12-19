@@ -8,7 +8,7 @@ M06	KILLED	test_userdata(1)	a file's own stale temps are never swept
 M07	KILLED	test_userdata(1)	ReadWhole never notices that the file changed under the read	
 M08	KILLED	test_userdata(1)	when all sixteen .bad-N are taken the NEWEST is replaced instead of the oldest	
 M09	KILLED	test_userdata(1),test_savegame(1)	a missing primary falls through to the .bak: a first run reads a stale backup	
-M10	SURVIVED		an unreadable (permission) primary is moved aside as if it were damaged	
+M10	KILLED	test_userdata(1)	an unreadable (permission) primary is moved aside as if it were damaged	
 M11	KILLED	test_userdata(1)	a file name under the user folder may begin with a dot, '..' included	
 M12	KILLED	test_userdata(1)	a Windows device name (con, nul, com1) is accepted as a file name	
 M13	KILLED	test_userdata(1)	a relative user-data override is used (relative to wherever the process started)	
@@ -22,6 +22,50 @@ M20	KILLED	test_savegame(1)	a fullscreen mode the monitor lacks asks for nothing
 M21	KILLED	test_savegame(1)	ApplyToManifest leaves fitWindowToMonitor on, which overrides the player's window size	
 M22	KILLED	test_savegame(1)	Save backs up a primary that does not read as settings, so damage replaces the last good file	
 M23	KILLED	test_savegame(1)	ImportPlayerControls reports success while a replay refused the controls	
-M24	KILLED	test_savegame(1)	a game's own (unknown) keys are dropped on read, so a save loses them	
+M24	KILLED	test_savegame(1)	a game's own (unknown) keys are dropped on read, so a save loses them	re-run on e1c4247: the first run ended in a segmentation fault (a test took front() of an empty list); it now fails with its message
 M25	KILLED	test_savegame(1)	Serialize writes a refresh rate that Parse refuses, so what was written reads back with a warning	
 M26	KILLED	test_serialize(1)	AtomicFile no longer syncs its temporary before the rename	
+R01	KILLED	test_userdata(1)	a file another process holds for a moment (EACCES, a virus scanner) is not retried: ReadWhole answers Unreadable at the first try	
+R02	KILLED	test_userdata(1)	every open error is retried, a permanent one included, and costs the waits	
+R03	KILLED	test_userdata(1)	a file moved aside keeps its old modification time, so the oldest-first replacement of the sixteen copies counts its age, not its move	
+R04	KILLED	test_userdata(1)	a huge file moved aside is kept whole, not as its head	
+R05	KILLED	test_userdata(1)	a temp stamped in the FUTURE (a clock that was set back) is never swept	
+R06	KILLED	test_userdata(1)	AtomicFile never sweeps a file's stale temporaries	
+R07	KILLED	test_json(1)	a surrogate pair is not combined: it is U+FFFD and the low half is read again	
+R08	KILLED	test_json(1)	a non-hex digit in a \u escape reads as 0 (strtoul's habit), so \u12G4 is U+0120	
+R09	KILLED	test_json(1)	a UTF-8 surrogate half (CESU-8) is taken as a valid character	
+R10	KILLED	test_json(1)	an overlong three-byte form is taken as valid	
+R11	KILLED	test_json(1)	an overlong four-byte form is taken as valid	re-run on e1c4247: SURVIVED on 3011cb0; three cases for the overlong four-byte forms were added
+R12	KILLED	test_json(1)	a code point past U+10FFFF (F4 90 ..) is taken as valid	
+R13	KILLED	test_json(1)	a lead byte followed by a byte that is not a continuation is taken as a character	
+R14	KILLED	test_json(1)	FloatText does not check the reader's strtod-then-cast route: 0x15ae43fd is written as a number that reads back as the float below it	
+R15	KILLED	test_json(1)	printf's locale decimal point is not put back to '.' (only a comma locale shows it)	needs a comma locale: run with LOCPATH=/tmp/ss_loc
+R16	KILLED	test_savegame(1)	a document with no usable member ({}, or all its members damaged) is accepted and replaces a good backup	re-run on e1c4247: the first mutation did not build (an unused variable under -Werror); written `&& false`
+R17	KILLED	test_savegame(1)	Serialize does not retry without the layout's whitespace: a document that fits compact is refused	
+R18	KILLED	test_savegame(1)	Serialize writes a document the reader refuses whole	
+R19	KILLED	test_savegame(1)	a merged volume set has no limit (a file can merge 16 groups at a time for ever)	
+R20	KILLED	test_savegame(1)	Serialize writes more volumes than Parse takes, so a save is cut by the reader and alphabetically	
+R21	KILLED	test_savegame(1)	the game's own keys have no limit (a file of 40,000 keys reads in minutes)	
+R22	KILLED	test_savegame(1)	a name that is not UTF-8 is a usable name (it is written into a file that then does not read as text)	
+R23	KILLED	test_savegame(1)	a warning quotes a name's control bytes raw	
+R24	KILLED	test_userdata(1)	a game called Con gets a folder that Windows cannot make	
+R25	KILLED	test_userdata(1)	"con .txt" and "nul  " are not seen as devices	
+R26	KILLED	test_userdata(1)	COM0 and LPT0 are not seen as devices	
+R27	KILLED	test_userdata(1)	"Settings.JSON.BAK" is not seen as a name the file layer makes (on a case-folding file system it is)	
+R28	KILLED	test_userdata(1)	AtomicFile sweeps after every write, not once per file per run	
+R29	KILLED	test_userdata(1)	the sweep takes any file that looks like a temp, another file's included	
+D01	KILLED	test_savegame(1),test_replay(1)	a replayed tick reads the live bindings: a recording is no longer the same under two players' controls	
+D02	KILLED	test_savegame(1),test_replay(1)	a replayed tick keeps the live window's view instead of the recorded one: a recording no longer replays under another window	
+D03	KILLED	test_savegame(1)	the player's UI scale is never handed to UIScaleSettings	
+R15-nolocale	SURVIVED		the same change as R15, run with no comma locale on the machine: the verdict a default tree gets	the same change without a comma locale: survives, and that is the point: the default run ENDS Skipped for those legs
+W01	KILLED	test_savegame(1),test_json(1)	Utf8LengthAt: an ASCII byte is no longer a one-byte character	
+W02	KILLED	test_json(1)	Utf8LengthAt: C0 and C1 lead a two-byte character (an overlong NUL)	
+W03	KILLED	test_json(1)	Utf8LengthAt: the continuation bytes add nothing to the code point, so the range checks judge the lead alone	
+W04	KILLED	test_json(1)	CleanUtf8: the valid prefix before the first bad byte is dropped	
+W05	SURVIVED		CleanUtf8: valid text is rebuilt instead of returned (the same bytes, one allocation more: equivalent)	equivalent: CleanUtf8's second loop copies a valid character as it is, so the early return only saves an allocation
+W06	KILLED	test_json(1)	readHex4: an escape cut short by the end of the document is not named as such	re-run on 2c06139: SURVIVED on e1c4247; three checks for the reader's reasons were added
+W07	KILLED	test_json(1)	the \u branch: a lone low half is written as three bytes of CESU-8	
+W08	KILLED	test_json(1)	the \u branch: a high half with no low half after it swallows the escape that follows it	
+W09	KILLED	test_json(1)	FloatText: the fall-back stops at three digits, short of the eight the two floats need	
+W10	KILLED	test_json(1)	PrintfNumberText: the rising precision never stops, so every number has the full digits	re-run on 2c06139: the first mutation did not build (an unused variable under -Werror)
+W11	KILLED	test_userdata(1)	isDeviceName: "con.txt" is no longer the device it is on Windows	re-run on 2c06139: the first mutation did not build (an unused variable under -Werror)

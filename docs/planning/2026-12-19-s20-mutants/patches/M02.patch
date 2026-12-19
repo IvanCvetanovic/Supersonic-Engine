@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..4b6fd5d 100644
+index a8e14af..9f0110f 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -209,7 +209,7 @@ fs::path writeTemp(const fs::path& target, const std::string& bytes, bool sync,
+@@ -220,7 +220,7 @@ fs::path writeTemp(const fs::path& target, const std::string& bytes, bool sync,
      }
      std::string syncError;
      if (ok) {

@@ -1,0 +1,12 @@
+diff --git a/src/core/Json.hpp b/src/core/Json.hpp
+index 2a8c4dc..1fc35ab 100644
+--- a/src/core/Json.hpp
++++ b/src/core/Json.hpp
+@@ -427,7 +427,6 @@ private:
+     // Exactly four hex digits at the cursor, or a failure that says which. (strtoul stopped at the first character that was not a digit and read "\\u12G4" as 0x12, and
+     // "\\u-001" as a number it made up.)
+     bool readHex4(unsigned& code) {
+-        if (m_pos + 4 > m_text.size()) return fail("truncated \\u escape");
+         unsigned value = 0;
+         for (int i = 0; i < 4; ++i) {
+             const char c = m_text[m_pos + static_cast<size_t>(i)];

@@ -1,8 +1,8 @@
 diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
-index 5647f6d..08e7edd 100644
+index cef4043..c5921d0 100644
 --- a/src/core/PlayerSettings.cpp
 +++ b/src/core/PlayerSettings.cpp
-@@ -509,7 +509,8 @@ bool PlayerSettings::Save(const std::filesystem::path& path, std::string& error,
+@@ -583,7 +583,8 @@ bool PlayerSettings::Save(const std::filesystem::path& path, std::string& error,
      options.backupIf = [](const std::string& existing) {
          PlayerSettings probe;
          LoadReport report;

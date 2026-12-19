@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..c20af02 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -525,7 +525,7 @@ bool PlayerSettings::write(bool pretty, std::string& text, std::string* error, s
+     for (const auto& entry : volumes) {
+         if (!validName(entry.first)) leave("Audio.Volumes." + shortName(entry.first), "not a usable group name");
+         else if (!validGain(entry.second)) leave("Audio.Volumes." + shortName(entry.first), "not a number from 0 to 1");
+-        else if (gains.size() >= kMaxVolumes) leave("Audio.Volumes." + shortName(entry.first), "more than " + std::to_string(kMaxVolumes) + " groups");
++        else if (false) leave("Audio.Volumes." + shortName(entry.first), "more than " + std::to_string(kMaxVolumes) + " groups");
+         else gains.emplace_back(entry.first, entry.second);
+     }
+     if (!gains.empty() || !m_keptAudio.empty()) {

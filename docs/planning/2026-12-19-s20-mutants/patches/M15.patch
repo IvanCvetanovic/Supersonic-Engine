@@ -1,8 +1,8 @@
 diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
-index 6ba2780..9ef8232 100644
+index 6985ab5..f3b3c56 100644
 --- a/src/core/JsonWriter.hpp
 +++ b/src/core/JsonWriter.hpp
-@@ -88,7 +88,7 @@ std::string ShortestText(Float value, int maxDigits) {
+@@ -152,7 +152,7 @@ std::string ShortestText(Float value, int maxDigits) {
  
  template <typename Float>
  std::string NumberTextOf(Float value, int maxDigits) {

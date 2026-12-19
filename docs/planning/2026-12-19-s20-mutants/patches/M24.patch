@@ -1,13 +1,13 @@
 diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
-index 5647f6d..abcd438 100644
+index cef4043..ebf56c0 100644
 --- a/src/core/PlayerSettings.cpp
 +++ b/src/core/PlayerSettings.cpp
-@@ -357,7 +357,7 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
- 
-     // Everything else is a game's own.
-     for (const std::string& key : root.OrderedKeys()) {
--        if (IsReservedName(key)) continue;
-+        if (true) continue;
-         if (!validName(key)) {
-             warnings.add(shortName(key), "a key must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes; left out");
+@@ -408,7 +408,7 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
              continue;
+         }
+         anyMember = true;
+-        keepOrNote(next.m_extras, key, root[key], overflowed);
++        (void)overflowed;
+     }
+     if (overflowed) warnings.add("(top level)", keptLimitWords());
+     if (!anyMember) {

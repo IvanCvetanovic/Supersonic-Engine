@@ -1,0 +1,13 @@
+diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
+index ca47464..2833180 100644
+--- a/src/platform/ExecutablePath.cpp
++++ b/src/platform/ExecutablePath.cpp
+@@ -293,7 +293,7 @@ bool isDeviceName(std::string part) {
+     // The name before the first dot, in lower case: Windows reserves "con.txt" as it reserves "con". And the spaces after the base are ignored there as the dot's tail is
+     // ("con .txt" and "nul  " are the devices), which Go's own list of reserved names strips for the same reason.
+     const std::size_t dot = part.find('.');
+-    if (dot != std::string::npos) part.resize(dot);
++    if (dot != std::string::npos && false) part.resize(dot);
+     while (!part.empty() && part.back() == ' ') part.pop_back();
+     for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+     if (part == "con" || part == "prn" || part == "aux" || part == "nul") return true;

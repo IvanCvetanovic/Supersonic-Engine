@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..462703f 100644
+index a8e14af..55b4ee1 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -304,7 +304,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+@@ -299,7 +299,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
  #if !defined(_WIN32)
      // The replaced file's permission bits, so a save does not quietly reset a file somebody made group-readable.
      struct stat existing {};

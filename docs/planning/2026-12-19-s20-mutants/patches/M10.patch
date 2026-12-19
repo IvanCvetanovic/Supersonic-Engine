@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..61957ee 100644
+index a8e14af..14de8a2 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -518,7 +518,7 @@ RecoverResult ReadRecovering(const fs::path& path,
+@@ -531,7 +531,7 @@ RecoverResult ReadRecovering(const fs::path& path,
  
      // What is moved aside is what is wrong with the FILE; an unreadable or unstable one is the machine's, and moving it would only
      // hide it from a read that may work in a moment.

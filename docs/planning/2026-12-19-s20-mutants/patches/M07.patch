@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..59b4237 100644
+index a8e14af..5bb7afe 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -440,7 +440,7 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
+@@ -449,7 +449,7 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
          ec.clear();
          const std::uintmax_t sizeAfter = fs::file_size(path, ec);
          const auto timeAfter = ec ? timeBefore : fs::last_write_time(path, ec);

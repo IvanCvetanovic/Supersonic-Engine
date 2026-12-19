@@ -1,15 +1,25 @@
-# S20 mutation pass (steps 1 to 3), 19 December 2026
+# S20 mutation pass (steps 1 to 3), 19 December 2026, and its second round after the review
 
-Twenty-six mutants of the code S20 added, each ONE textual change, built and run against the seven suites that carry S20's claims. The point of the pass is the one the repository keeps making: a check that
-cannot fail is not a check. **26 of 26 are killed; one (M10) survived the suites as they stood, and a new leg of `test_userdata` was written for it** (below). The patches are in
-[patches/](patches/), the runner is [run_mutants.py](run_mutants.py), and the verdict of each is in [results.tsv](results.tsv).
+Seventy mutants of the code S20 added and the review pass changed, each ONE textual change, built and run against the seven suites that carry S20's claims (and `test_replay` for the two that
+touch the replay path). The point of the pass is the one the repository keeps making: a check that cannot fail is not a check. The patches are in [patches/](patches/), the runner is
+[run_mutants.py](run_mutants.py) (`--check` counts the occurrences of every `old` string and builds nothing), and the verdict of each is in [results.tsv](results.tsv).
+
+| Round | Commit | Mutants | What it found |
+|---|---|---|---|
+| First (the S20 closing) | `9f8cd49` | M01 to M26 | one survivor, M10 (below), and a contaminated first run (below). 26 of 26 killed after the new leg. [results-first-pass.tsv](results-first-pass.tsv) is that run as it was written, M10 `SURVIVED` in it |
+| Second (after the review's fixes) | `3011cb0`, then `e1c4247` and `2c06139` for the tests the pass asked for | M01 to M26 again, R01 to R29 (the review's fixes), D01 to D03 (the determinism cases), W01 to W11 (the statement sweep), R15-nolocale | **68 killed, 2 survived, both explained**; and two real survivors, one of each kind, found and closed (R11, W06), one crash that stood for a failure (M24), and three mutations that did not build and were written again (R16, W10, W11). [results-superseded.tsv](results-superseded.tsv) holds those six rows as they first came out |
+
+**Totals now: 70 mutants, every one built, 68 killed by a suite, 2 survived: W05 is equivalent, and R15-nolocale is the control that shows what the default run does not hold (a comma locale is needed).**
+M10 is killed on the final tree by `test_userdata` (the leg it asked for); the old README below says so and keeps the history of how it was found.
 
 ## How to run it again
 
 ```bash
-git worktree add --detach /tmp/w4-mut-s20 <the commit under test>
+git worktree add --detach /tmp/w4-mut-s20 <the commit under test>      # the second round: 3011cb0
 cd /tmp/w4-mut-s20 && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
-ninja -C build -j2 test_userdata test_savegame test_json test_serialize test_launchoptions test_assetdatabase test_prefabtree     # the baseline: each must pass
+ninja -C build -j2 test_userdata test_savegame test_json test_serialize test_launchoptions test_assetdatabase test_prefabtree test_replay GameScripts     # the baseline: each must pass
+cp build/GameScripts.so build/tests/GameScripts.so     # test_savegame's CameraFollowDemo case needs the plugin beside it, or it ends Skipped
+python3 /path/to/run_mutants.py --worktree /tmp/w4-mut-s20 --check     # every mutation must apply exactly once
 python3 /path/to/docs/planning/2026-12-19-s20-mutants/run_mutants.py --worktree /tmp/w4-mut-s20 --build build --out results.tsv --patches patches [--only M01,M05]
 git worktree remove --force /tmp/w4-mut-s20
 ```
@@ -17,7 +27,7 @@ git worktree remove --force /tmp/w4-mut-s20
 Each `old` string of a mutation must occur exactly once or the runner stops (a mutation that no longer applies must never read as a survivor). After a mutant the tree is restored with `git checkout` AND `git clean`,
 because of what the first run found (below). `ctest` is not used: the runner needs only the seven suites, no display and no device. The suites run from the repository root, as `ctest` runs them.
 
-## The mutants
+## The first round: M01 to M26
 
 | Id | The change | What it breaks | Killed by |
 |---|---|---|---|
@@ -48,7 +58,77 @@ because of what the first run found (below). `ctest` is not used: the runner nee
 | M25 | `Serialize` writes a refresh rate that `Parse` refuses | what was written reads back with a warning | `test_savegame` (what is written reads back without a warning) |
 | M26 | `AtomicFile` no longer syncs its temp | the editor's files lose the sync S20 added | `test_serialize` (the count of syncs) |
 
-## What the pass found
+
+## The second round: R, D and W
+
+Run on the commit the review pass left (`3011cb0`) with the suites as they stood, then three mutants again on the commits that added the checks they asked for. R15 runs under `LOCPATH=/tmp/ss_loc`
+(a `de_DE.UTF-8` made by `localedef -i de_DE -f UTF-8`); everything else runs with none, as a default tree is.
+
+| Id | The change | Killed by |
+|---|---|---|
+| R01 | `transientErrno` without `EACCES` | `test_userdata` |
+| R02 | every open error retried | `test_userdata` |
+| R03 | `MoveAside` without its time stamp | `test_userdata` |
+| R04 | a huge refused file kept whole, not as its head | `test_userdata` |
+| R05 | `farFromNow` one direction only | `test_userdata` (a temp dated ahead) |
+| R06 | `AtomicFile` never sweeps | `test_userdata` |
+| R07 | a surrogate pair not combined | `test_json` |
+| R08 | a non-hex digit in `\u` read as 0 | `test_json` |
+| R09 to R13 | `Utf8LengthAt` without its surrogate, overlong-3, overlong-4, past-U+10FFFF and continuation clauses | `test_json`; **R11 survived on `3011cb0`**, three cases were added, and it is killed on `e1c4247` (the failing run: `/home/user/w4-evidence/S20/review/fail-first-overlong4-mutant-R11.log`, four checks) |
+| R14 | `FloatText` without its check of the reader's route | `test_json` |
+| R15 | `PrintfDigits` leaves printf's decimal comma | `test_json`, **only under a comma locale** (R15-nolocale is the same edit without one: it survives, and `test_json` and `test_savegame` end Skipped saying why) |
+| R16 | a document with no usable member accepted | `test_savegame` (the first form did not build: `anyMember` became unused under `-Werror`) |
+| R17 | `Serialize` without the compact retry | `test_savegame` |
+| R18 | `Serialize` without the size check | `test_savegame` |
+| R19 | the merged volume set without its limit | `test_savegame` |
+| R20 | `Serialize` without the volume limit | `test_savegame` |
+| R21 | the kept keys without their limit | `test_savegame` |
+| R22 | a name that is not UTF-8 accepted | `test_savegame` |
+| R23 | a warning quotes control bytes raw | `test_savegame` |
+| R24 | a game called Con gets a folder | `test_userdata` |
+| R25 | `"con .txt"` and `"nul  "` not devices | `test_userdata` |
+| R26 | `COM0` and `LPT0` not devices | `test_userdata` |
+| R27 | `.BAK` in capitals not a name the layer makes | `test_userdata` |
+| R28 | `AtomicFile` sweeps after every write | `test_userdata` |
+| R29 | the sweep takes another file's temp | `test_userdata` |
+| D01 | `Input::TickWasPressed` reads the live bindings during a replay | `test_savegame` (the recorded press is replayed whatever the controls are) and `test_replay` |
+| D02 | a replayed tick keeps the live window's view | `test_savegame` (CameraFollowDemo) and `test_replay` |
+| D03 | the player's UI scale never reaches `UIScaleSettings` | `test_savegame` |
+
+D01 to D03 are the proof that the determinism cases of the review can fail: each is a change to the ENGINE (`Input.cpp`, `ViewportInfo.hpp`, `PlayerSettings.cpp`), not to what S20 added, and a case that none of them
+could break would be one that pins nothing.
+
+**M24 was killed by a crash.** After the review's fix the root loop of unknown keys goes through `keepOrNote`, so M24 was written again for it; `testTheKeysAGameKeepsAreCapped` then took `front()` of an empty list and the suite ended in
+`SIGSEGV` (exit -11), which the runner counted as killed. A crash is a kill and a bad one: it says nothing about WHAT failed. The line is guarded (`!Extras().empty() &&`) and the mutant now ends with 23 failures and exit 1
+(`/home/user/w4-evidence/S20/review/fail-first-M24-clean-failure.log`).
+
+## The statement sweep, W01 to W11
+
+The card asks for one statement deleted at a time from each pure function whose bits a hash, a recording or a replay depends on. **S20 adds none** (nothing it writes reaches `StateHash`, a snapshot, a recording or a replay: that is
+what the two-folder cases of `test_savegame` hold, and D01 to D03 show they could fail). The review added or changed pure functions that decide what a player's file says, and the sweep is run over those anyway:
+
+| Function | Statements and clauses deleted | Result |
+|---|---|---|
+| `Utf8LengthAt` | the ASCII return (W01); the lead range's lower bound (W02); the continuation's contribution to the code point (W03); the four clauses of the validity test (R09 to R12); the continuation check (R13) | all killed; `i + length > text.size()` is not swept: it is redundant for a `std::string`, whose terminating NUL is not a continuation byte, so the loop stops there either way |
+| `CleanUtf8` | the valid prefix (W04); the early return (W05) | W04 killed; **W05 is equivalent**: the second loop copies a valid character as it is, so the early return only saves an allocation |
+| `readHex4` and the `\u` branch | the length check (W06); the non-hex refusal (R08); the pair combination (R07); the lone low half (W07); the resume after a high half with no low half (W08) | all killed; **W06 survived on `e1c4247`**: the document was still refused, with the other reason, and nothing asked for the words. Three checks of the reason were added (the failing run: `fail-first-truncated-escape-mutant-W06.log`, two checks) and it is killed on `2c06139` |
+| `FloatText` and `PrintfNumberText` | the reader's-route check (R14); the fall-back's digit limit (W09); the rising precision's `break` (W10); the point put back (R15) | all killed (W10 needed a second form: the first left a variable unused under `-Werror`) |
+| `farFromNow`, the guard (`isDeviceName`, `endsLikeAFileLayerArtifact`, `UserDataDirectory`) | one direction (R05); the trailing-space strip (R25); `COM0` (R26); the case fold (R27); the dot split (W11); the device refusal for a folder (R24) | all killed |
+| `shortName`, `validName`, `keep`, the merged volume cap | R23, R22, R21, R19 | all killed |
+
+## What the second round found, in the order it found it
+
+1. **R11 and W06 were real survivors, and both were gaps in what the tests OFFERED, not in the code.** The writer's check was right and no case offered an overlong four-byte form; the reader's message was right and no case asked for it.
+   The cases were written against the mutants, which is the only order that shows they can fail.
+2. **A crash is not a failure (M24).** A kill by `SIGSEGV` hides which assertion would have caught it; the suites now say what failed.
+3. **A mutation that does not build proves nothing (R16, W10, W11).** `-Werror` turned an unused variable into a build failure, which the runner reports as `BUILD-FAIL` and which counts for nothing; each was written again so
+   that it builds (`&& false`), and ran.
+4. **R15 is the honest limit of a default run.** The comma legs of `test_json` and `test_savegame` need a locale that this box lacks until `localedef` makes one, so R15 dies under `LOCPATH` and lives without it.
+   That is why the two suites now END Skipped, with a line each, where they used to say `CHECK_MSG(true, ...)`: a machine without the locale does not read as one that passed.
+5. **The runner broke on a mutant's output** (R09, the UTF-8 mutant, makes the suite print bytes that are not UTF-8): `subprocess` is now told `errors="replace"`, and the run resumed from R09. The runner does not read
+   the output of a mutant for anything but its exit status.
+
+## What the first round found
 
 **M10 survived.** `test_userdata` had a leg that read an unreadable file through `ReadWhole` and a table of what `ReadRecovering` does with a damaged one, and none that asked what `ReadRecovering` does with a
 file it simply may not read. The code is right (only a file that is wrong is moved aside: an unreadable one is the machine's, and moving it would hide it from a read that works a moment later); no check said so.
@@ -62,13 +142,6 @@ mutant the leg fails twice (`movedTo` is `settings.json.bad-1` and the primary i
 that gave it away was one suite killing mutants that could not touch it (a JSON writer's depth by the user-data suite). Three repairs, each kept: the runner now runs `git clean` between mutants; the check uses a
 name of its own for each run and removes what it made; and M13 to M26 were run again from a clean tree (the table above is the second run's for those). M02 and M12 did not build the first time (`-Werror`
 caught the parameter and the function the mutation left unused); they are now written `&& false` and were re-run.
-
-## The statement sweep: not applicable, and why
-
-The card asks for one statement deleted at a time from each pure function whose bits a hash, a recording or a replay depends on. **S20 adds none**: nothing it writes reaches `StateHash`, a snapshot, a recording or
-a replay, which is the claim `test_savegame`'s two-folder cases hold (the same run under different settings has the same hash and tick, a recording made under one replays under the other, and a layer that DOES
-read a setting into the simulation changes the hash: that last case is the control that shows the harness would see it). The functions whose bits matter here are the writer's number text and the settings'
-read and write, and those are what M14 to M25 mutate, a behaviour at a time, against a check for each.
 
 ## What the pass does not show
 

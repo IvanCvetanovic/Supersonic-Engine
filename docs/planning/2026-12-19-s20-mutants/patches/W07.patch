@@ -1,0 +1,13 @@
+diff --git a/src/core/Json.hpp b/src/core/Json.hpp
+index 2a8c4dc..bfdd2e9 100644
+--- a/src/core/Json.hpp
++++ b/src/core/Json.hpp
+@@ -398,8 +398,6 @@ private:
+                             m_pos = resume;
+                             code = 0xFFFD;
+                         }
+-                    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+-                        code = 0xFFFD;
+                     }
+                     if (code < 0x80) {
+                         out += static_cast<char>(code);

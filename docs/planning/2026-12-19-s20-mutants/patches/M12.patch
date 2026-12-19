@@ -1,8 +1,8 @@
 diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
-index 2e615db..061e8a9 100644
+index ca47464..2754720 100644
 --- a/src/platform/ExecutablePath.cpp
 +++ b/src/platform/ExecutablePath.cpp
-@@ -351,7 +351,7 @@ bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
+@@ -362,7 +362,7 @@ bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
              const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' || c == '-' || c == '_';
              if (!keep) return refuse("a part of the name has a character outside letters, digits, space, '.', '-' and '_': '" + part + "'");
          }

@@ -1,8 +1,8 @@
 diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
-index 6ba2780..7cb711a 100644
+index 6985ab5..0b44fb8 100644
 --- a/src/core/JsonWriter.hpp
 +++ b/src/core/JsonWriter.hpp
-@@ -235,7 +235,7 @@ private:
+@@ -322,7 +322,7 @@ private:
              }
          }
          // The parser's count: a value inside k open containers is at depth k + 1, and past 64 it refuses.

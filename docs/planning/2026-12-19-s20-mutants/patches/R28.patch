@@ -1,0 +1,13 @@
+diff --git a/src/core/AtomicFile.cpp b/src/core/AtomicFile.cpp
+index ecb8a5c..877cc3e 100644
+--- a/src/core/AtomicFile.cpp
++++ b/src/core/AtomicFile.cpp
+@@ -22,7 +22,7 @@ void sweepOnce(const std::string& target) {
+     static std::set<std::string> done;
+     {
+         std::lock_guard<std::mutex> lock(mutex);
+-        if (!done.insert(target).second) return;
++        done.insert(target);
+     }
+     UserFile::SweepStaleTemps(target, kStaleTempSeconds);
+ }

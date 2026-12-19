@@ -1,0 +1,12 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6985ab5..6b5d441 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -96,7 +96,6 @@ std::string PrintfNumberText(Float value, int maxDigits) {
+ // form, no surrogate half and nothing past U+10FFFF.
+ inline size_t Utf8LengthAt(const std::string& text, size_t i) {
+     const unsigned char lead = static_cast<unsigned char>(text[i]);
+-    if (lead < 0x80) return 1;
+     size_t length = 0;
+     unsigned code = 0;
+     if (lead >= 0xC2 && lead <= 0xDF) { length = 2; code = lead & 0x1Fu; }

@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..8317c0c 100644
+index a8e14af..1ce4f35 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -336,7 +336,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+@@ -331,7 +331,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
          result.error = describe("could not replace", target, error);
          return result;
      }

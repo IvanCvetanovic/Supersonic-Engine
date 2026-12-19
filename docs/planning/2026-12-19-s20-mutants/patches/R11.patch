@@ -1,0 +1,13 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6985ab5..3f5692e 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -108,7 +108,7 @@ inline size_t Utf8LengthAt(const std::string& text, size_t i) {
+         if ((next & 0xC0u) != 0x80u) return 0;
+         code = (code << 6) | (next & 0x3Fu);
+     }
+-    if ((length == 3 && code < 0x800) || (length == 4 && code < 0x10000) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return 0;
++    if ((length == 3 && code < 0x800) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return 0;
+     return length;
+ }
+ 

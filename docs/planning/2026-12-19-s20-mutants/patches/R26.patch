@@ -1,0 +1,13 @@
+diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
+index ca47464..c91d725 100644
+--- a/src/platform/ExecutablePath.cpp
++++ b/src/platform/ExecutablePath.cpp
+@@ -298,7 +298,7 @@ bool isDeviceName(std::string part) {
+     for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+     if (part == "con" || part == "prn" || part == "aux" || part == "nul") return true;
+     // COM0 and LPT0 are reserved too (Microsoft's naming page lists 0 to 9 since the superscript digits joined it).
+-    return part.size() == 4 && (part.compare(0, 3, "com") == 0 || part.compare(0, 3, "lpt") == 0) && part[3] >= '0' && part[3] <= '9';
++    return part.size() == 4 && (part.compare(0, 3, "com") == 0 || part.compare(0, 3, "lpt") == 0) && part[3] >= '1' && part[3] <= '9';
+ }
+ 
+ // What UserFile makes beside a file: ".bak", ".bad-<digits>" and ".tmp-<letters or digits>", at the END of a part, whatever the case: the file systems Windows uses and macOS's

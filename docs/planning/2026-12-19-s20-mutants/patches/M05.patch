@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..ddb2f08 100644
+index a8e14af..00db6f0 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -315,7 +315,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+@@ -310,7 +310,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
          once.attempts = 1;
          const ReadResult old = ReadWhole(target, once);
          if (old.ok()) {

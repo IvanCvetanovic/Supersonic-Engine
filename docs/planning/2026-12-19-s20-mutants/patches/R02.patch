@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..6f7d623 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -399,7 +399,7 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
+             }
+             result.status = ReadStatus::Unreadable;
+             result.error = describe("could not open", path, reason(code));
+-            if (transientErrno(code)) {
++            if (true) {
+                 // Held for the moment: a scanner, an indexer, a sync client. Wait and ask again; after the last attempt it is what the system said, Unreadable.
+                 result.error += last ? "" : " (will try again)";
+                 retry();

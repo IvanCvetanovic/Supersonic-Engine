@@ -1,8 +1,8 @@
 diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
-index 5647f6d..641d7d0 100644
+index cef4043..8ad5a7d 100644
 --- a/src/core/PlayerSettings.cpp
 +++ b/src/core/PlayerSettings.cpp
-@@ -174,7 +174,7 @@ bool readPair(const Json::Value& section, const char* widthKey, const char* heig
+@@ -209,7 +209,7 @@ bool readPair(const Json::Value& section, const char* widthKey, const char* heig
          return false;
      }
      PlayerSettings::Size size;

@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..48b72df 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -505,7 +505,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
+     // A rename keeps the modification time of the CONTENTS, and "the oldest is replaced" must mean the one moved aside first: a file written a year ago that was moved aside a
+     // second ago is the newest evidence there is. Stamped now (best effort: where it cannot be, the order falls back to the contents', as it was).
+     ec.clear();
+-    fs::last_write_time(chosen, fs::file_time_type::clock::now(), ec);
++    (void)ec;
+     return chosen;
+ }
+ 

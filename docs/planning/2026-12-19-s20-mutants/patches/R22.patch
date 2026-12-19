@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..249cb5b 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -42,7 +42,7 @@ bool plainByte(char c) { return static_cast<unsigned char>(c) >= 0x20 && static_
+ // A name is a key in the player's file and a group name for the engine: printable, and UTF-8 where it is not ASCII (a byte that begins no character is not text, and the
+ // writer would write it as U+FFFD and so write a different key than the one stored).
+ bool validName(const std::string& name) {
+-    return !name.empty() && name.size() <= PlayerSettings::kMaxNameBytes && std::all_of(name.begin(), name.end(), plainByte) && Json::IsValidUtf8(name);
++    return !name.empty() && name.size() <= PlayerSettings::kMaxNameBytes && std::all_of(name.begin(), name.end(), plainByte);
+ }
+ 
+ bool validLanguage(const std::string& text) {

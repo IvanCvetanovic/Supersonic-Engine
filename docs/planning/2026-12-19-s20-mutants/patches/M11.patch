@@ -1,8 +1,8 @@
 diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
-index 2e615db..16abbb5 100644
+index ca47464..7798f4d 100644
 --- a/src/platform/ExecutablePath.cpp
 +++ b/src/platform/ExecutablePath.cpp
-@@ -343,7 +343,7 @@ bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
+@@ -354,7 +354,7 @@ bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
          ++parts;
          if (parts > 8) return refuse("the name is too deep: more than 8 parts");
          if (part.empty()) return refuse("a part of the name is empty (a leading, a doubled or a trailing '/')");

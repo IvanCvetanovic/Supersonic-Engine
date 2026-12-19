@@ -1,8 +1,8 @@
 diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
-index 1c3e398..6e6e096 100644
+index a8e14af..e02a3a8 100644
 --- a/src/platform/UserFile.cpp
 +++ b/src/platform/UserFile.cpp
-@@ -473,7 +473,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
+@@ -482,7 +482,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
      }
      if (chosen.empty()) {
          // All taken: the oldest is replaced, so the newest evidence is what is kept.
@@ -11,7 +11,7 @@ index 1c3e398..6e6e096 100644
          for (int n = 1; n <= kBadCopies; ++n) {
              ec.clear();
              const auto modified = fs::last_write_time(candidate(n), ec);
-@@ -481,7 +481,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
+@@ -490,7 +490,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
                  chosen = candidate(n);
                  break;
              }

@@ -1,0 +1,27 @@
+id	verdict	caught by (suite and exit status)	what it breaks	note
+M01	KILLED	test_userdata(1)	the temp is no longer made by exclusive create: a name that exists is overwritten, so two writers share a temp	
+M02	KILLED	test_userdata(1)	the temp is flushed but never fsynced	
+M03	KILLED	test_userdata(1)	the folder is never synced after the rename	
+M04	KILLED	test_userdata(1)	the replaced file's permission bits are no longer copied to the new one	
+M05	KILLED	test_userdata(1),test_savegame(1)	the caller's backupIf is ignored: any non-empty file replaces a good .bak	
+M06	KILLED	test_userdata(1)	a file's own stale temps are never swept	
+M07	KILLED	test_userdata(1)	ReadWhole never notices that the file changed under the read	
+M08	KILLED	test_userdata(1)	when all sixteen .bad-N are taken the NEWEST is replaced instead of the oldest	
+M09	KILLED	test_userdata(1),test_savegame(1)	a missing primary falls through to the .bak: a first run reads a stale backup	
+M10	SURVIVED		an unreadable (permission) primary is moved aside as if it were damaged	
+M11	KILLED	test_userdata(1)	a file name under the user folder may begin with a dot, '..' included	
+M12	KILLED	test_userdata(1)	a Windows device name (con, nul, com1) is accepted as a file name	
+M13	KILLED	test_userdata(1)	a relative user-data override is used (relative to wherever the process started)	
+M14	KILLED	test_json(1)	the writer allows one level more than the parser reads: a document it writes does not read	
+M15	KILLED	test_json(1)	a non-finite number is written as 0, not null	
+M16	KILLED	test_json(1)	a key written twice in one object is accepted	
+M17	KILLED	test_launchoptions(1)	--user-data is not made absolute where it is typed	
+M18	KILLED	test_savegame(1)	a window or mode size pair is not held to IsUsableWindowSize	
+M19	KILLED	test_savegame(1)	a newer file's Version is lost, so a save writes it back as this build's	
+M20	KILLED	test_savegame(1)	a fullscreen mode the monitor lacks asks for nothing (the SetFullscreen(true) fall-back is gone) but the report says it did	
+M21	KILLED	test_savegame(1)	ApplyToManifest leaves fitWindowToMonitor on, which overrides the player's window size	
+M22	KILLED	test_savegame(1)	Save backs up a primary that does not read as settings, so damage replaces the last good file	
+M23	KILLED	test_savegame(1)	ImportPlayerControls reports success while a replay refused the controls	
+M24	KILLED	test_savegame(1)	a game's own (unknown) keys are dropped on read, so a save loses them	
+M25	KILLED	test_savegame(1)	Serialize writes a refresh rate that Parse refuses, so what was written reads back with a warning	
+M26	KILLED	test_serialize(1)	AtomicFile no longer syncs its temporary before the rename	

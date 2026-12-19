@@ -1,0 +1,13 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6985ab5..c09cf21 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -87,7 +87,7 @@ std::string PrintfNumberText(Float value, int maxDigits) {
+         result = PrintfDigits(static_cast<double>(value), digits);
+         const Float back = sizeof(Float) == sizeof(float) ? static_cast<Float>(std::strtof(NumberTextForStrtod(result, std::localeconv()->decimal_point).c_str(), nullptr))
+                                                           : static_cast<Float>(ReaderValue(result));
+-        if (back == value) break;
++        if (back == value && false) break;
+     }
+     return result;
+ }

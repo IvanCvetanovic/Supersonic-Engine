@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..5316ba8 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -411,7 +411,7 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
+         keepOrNote(next.m_extras, key, root[key], overflowed);
+     }
+     if (overflowed) warnings.add("(top level)", keptLimitWords());
+-    if (!anyMember) {
++    if (!anyMember && false) {
+         // {} is JSON and says nothing, and a file that says nothing is not the player's settings: this engine writes a Version into every one, so a file with no member was not written by it,
+         // and one read as settings would stand as "the last file that read" and replace a good .bak at the next save.
+         report.error = "the document has no member (an empty object is not a settings file: this engine writes at least a Version)";

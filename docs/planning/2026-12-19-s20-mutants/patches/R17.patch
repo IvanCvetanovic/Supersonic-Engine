@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..80dbda0 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -467,7 +467,7 @@ bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vecto
+         // The reader refuses a document over kMaxBytes whole, so a file that big would be moved aside by every Load and the player's choices with it. Without the layout's whitespace it may fit.
+         const std::size_t pretty = made.size();
+         left.clear();
+-        if (!write(false, made, error, left)) return false;
++        (void)left;
+         if (made.size() > kMaxBytes) {
+             if (error != nullptr) {
+                 *error = "the settings are " + std::to_string(made.size()) + " bytes even without a layout (" + std::to_string(pretty) + " with one), over the " + std::to_string(kMaxBytes) +

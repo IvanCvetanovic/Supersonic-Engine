@@ -1,8 +1,8 @@
 diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
-index 2e615db..7657b36 100644
+index ca47464..fa8e412 100644
 --- a/src/platform/ExecutablePath.cpp
 +++ b/src/platform/ExecutablePath.cpp
-@@ -196,7 +196,7 @@ std::filesystem::path UserDataDirectory(const std::string& application) {
+@@ -202,7 +202,7 @@ std::filesystem::path UserDataDirectory(const std::string& application) {
      // refused, and the platform's folder is never the fallback: a test that asked for a scratch folder must not write to the player's own.
      std::filesystem::path base = UserDataRoot();
      const bool overridden = !base.empty();

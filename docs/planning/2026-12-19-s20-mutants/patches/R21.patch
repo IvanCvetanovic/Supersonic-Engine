@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..9bc6680 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -104,7 +104,7 @@ bool keep(std::vector<std::pair<std::string, Json::Value>>& list, const std::str
+             return true;
+         }
+     }
+-    if (list.size() >= PlayerSettings::kMaxKeptKeys) return false;
++    if (false) return false;
+     list.emplace_back(key, value);
+     return true;
+ }

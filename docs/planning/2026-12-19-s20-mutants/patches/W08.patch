@@ -1,0 +1,13 @@
+diff --git a/src/core/Json.hpp b/src/core/Json.hpp
+index 2a8c4dc..7d91344 100644
+--- a/src/core/Json.hpp
++++ b/src/core/Json.hpp
+@@ -395,7 +395,7 @@ private:
+                         if (low >= 0xDC00 && low <= 0xDFFF) {
+                             code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                         } else {
+-                            m_pos = resume;
++                            (void)resume;
+                             code = 0xFFFD;
+                         }
+                     } else if (code >= 0xDC00 && code <= 0xDFFF) {
