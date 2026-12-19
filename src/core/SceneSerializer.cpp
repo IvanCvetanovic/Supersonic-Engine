@@ -417,6 +417,10 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         // and a script driving std::sin off it moved to a different place.
         SimulationClock clock;
         clock.fixedDelta = 1.0f / clamped;
+        // ...EXCEPT the run's own tick (card S19). `tick` is the scene's and starts again, as above; `runTick` counts the ticks of the RUN, which a
+        // recording is indexed by (the recorded tick, the checkpoint cadence, the end of a replay), and a load - of any kind: a file, a New scene, an
+        // undo, a redo, Stop - does not start a run over. Carried from the clock this one replaces, 0 where there was none; in no hash and in no file.
+        if (const SimulationClock* previous = registry.ctx().find<const SimulationClock>()) clock.runTick = previous->runTick;
         registry.ctx().insert_or_assign<SimulationClock>(std::move(clock));
 
         // THE GAME'S PACING DIAL goes back to real time with it (core/TimeControl.hpp): a scale of 0.1, a

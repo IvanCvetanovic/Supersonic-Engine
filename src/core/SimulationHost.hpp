@@ -96,7 +96,8 @@ public:
     // StateHash::Compute over the registry now: the value a final checkpoint of a replay would hold after the last frame's last phase.
     uint64_t Hash() const;
 
-    // The simulation clock's tick (`SimulationClock::tick`), which a scene load restarts: per scene, not per run.
+    // The RUN's tick (`SimulationClock::runTick`): the ticks the host has run, which a scene load does not restart (`SimulationClock::tick`, the scene's, does).
+    // Since S19 this is the number a replay's end, the result line's `ticks=` and a recording's index are measured in; equal to the scene's for a run that never loads.
     uint64_t Tick() const;
 
     // The recording session's end: writes the recording (false when it could not be saved: logged, as in the app) or says on `out` whether the replay reproduced,

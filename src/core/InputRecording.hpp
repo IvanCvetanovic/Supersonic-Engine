@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Input.hpp"
+#include "core/SceneLoadInfo.hpp"
 
 #include <entt/entity/fwd.hpp>
 
@@ -62,6 +63,18 @@ struct ReplayCheckpoint {
     uint64_t hash{0};
 };
 
+// A scene load the recorded run applied (card S19), as the file's `load <tick> <replace|switch|new> [<path>]` header line says it.
+// `tick` is the run tick (SimulationClock::runTick) at which the load was applied: the number of ticks that had run, which is the
+// convention of a checkpoint, so the first tick of the new scene is the recorded tick with this index. A load is the scene
+// manager's: a script's loadScene, a layer's request, the editor's Open or New. A snapshot restore (undo, Stop) is not one.
+struct ReplaySceneLoad {
+    uint64_t tick{0};
+    LoadMode mode{LoadMode::Replace};
+    bool isNew{false};     // a New scene (an empty one: the path is empty)
+    std::string path;      // what was opened; empty for a New scene
+    bool operator==(const ReplaySceneLoad&) const = default;
+};
+
 struct InputRecording {
     // What was being played. Named so a replay can load it, and compared so a
     // file cannot be pointed at the wrong scene in silence.
@@ -118,6 +131,12 @@ struct InputRecording {
     // a way the hash cannot see still replays wrongly and says nothing until
     // the difference reaches a transform.
     std::vector<ReplayCheckpoint> checkpoints;
+
+    // The scene loads the run applied, in the order they were applied (ticks non-decreasing). Empty for a run that never loaded
+    // after its first tick, and then the file is the version 2 (or 3, for another reason) file it always was, byte for byte: a
+    // `load` line is a key of the version 3 grammar and the writer emits version 3 only when this is not empty. A replay compares
+    // each load that happens against the next of these, and diverges AT the load's tick when they disagree (RecordingSession).
+    std::vector<ReplaySceneLoad> sceneLoads;
 
     // Carried rather than thrown, exactly as LaunchOptions carries a parse
     // failure: the caller prints it and a test asserts on it.

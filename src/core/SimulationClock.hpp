@@ -28,6 +28,16 @@ struct SimulationClock {
     // names, what a state hash is taken at.
     uint64_t tick{0};
 
+    // How many fixed steps have run since the RUN began (card S19): `tick`'s companion that a scene load does NOT start over. `tick`
+    // is the scene's (a load installs a fresh clock, pinned by test_determinism: a script's elapsed time must not depend on what
+    // the process ran before), and so a recording that crossed a load indexed its input and took its checkpoints against a number that
+    // had started again. The recording session reads this one: the index of the recorded tick, the checkpoint cadence and the
+    // end-of-replay rule. Incremented in the tick's `clock` step beside `tick` (and so counted for a held tick too), carried across a
+    // load by the loader (every kind: a Stop and an undo too, so the index of a run never goes backwards), in NO hash and in no file.
+    // In a run that never loads after its first tick it equals `tick` at every moment, which is what keeps every recording and every
+    // pinned checkpoint of a one-scene run as it was.
+    uint64_t runTick{0};
+
     // The step length every tick advances by. Constant for the run.
     //
     // AUTHORED, and no longer the physics step. Those were one number because

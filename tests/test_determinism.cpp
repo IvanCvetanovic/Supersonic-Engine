@@ -1454,6 +1454,54 @@ static void testLoadingASceneStartsItsClockAtZero() {
     CHECK_NEAR(after.fixedDelta, 1.0f / 20.0f);
 }
 
+static void testTheRunTickIsNotRestartedByALoadAndEveryKindOfLoadCarriesIt() {
+    // S19, step 2. `tick` is the scene's and starts again at every load (the case above, pinned: a script's elapsed time must not
+    // depend on what the process ran before). `runTick` is the RUN's: the recording indexes its input, takes its checkpoints and ends a
+    // replay by it, and a number that started again at a load would index the first scene's ticks a second time. So the loader that
+    // installs the fresh clock carries it over, whatever kind of load it is, and nothing hashes it.
+    entt::registry registry;
+    buildScene(registry);
+
+    auto& before = registry.ctx().emplace<SimulationClock>();
+    before.tick = 500000;
+    before.runTick = 700123;
+    before.heldTicks = 3;
+    before.fixedDelta = 1.0f / 20.0f;
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(SceneSerializer::DeserializeFromString(registry, text).ok, "the scene loads");
+    const auto& after = registry.ctx().get<SimulationClock>();
+    CHECK_EQ(after.tick, uint64_t{0});
+    CHECK_MSG(after.runTick == 700123, "a load starts the scene's tick over and keeps the run's (" + std::to_string(after.runTick) + ")");
+    CHECK_MSG(after.heldTicks == 0, "the held ticks are the scene's, as they were");
+    CHECK_NEAR(after.fixedDelta, 1.0f / 20.0f);
+
+    // Every route that installs a clock: a snapshot (undo, redo and Stop restore one) and a scene with nothing in it.
+    registry.ctx().get<SimulationClock>().runTick = 800000;
+    CHECK(SceneSerializer::DeserializeFromString(registry, SceneSerializer::SerializeSnapshot(registry)).ok);
+    CHECK_MSG(registry.ctx().get<SimulationClock>().runTick == 800000, "a snapshot restore keeps it too: a run's tick index never goes backwards");
+    registry.ctx().get<SimulationClock>().runTick = 900000;
+    CHECK(SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}").ok);
+    CHECK_MSG(registry.ctx().get<SimulationClock>().runTick == 900000, "and so does an empty scene (a New scene)");
+
+    // A registry that had no clock yet starts the run at zero, and a load that FAILS changes nothing.
+    entt::registry bare;
+    CHECK(SceneSerializer::DeserializeFromString(bare, text).ok);
+    CHECK_MSG(bare.ctx().get<SimulationClock>().runTick == 0, "a registry with no clock before the load starts its run at zero");
+    registry.ctx().get<SimulationClock>().runTick = 1234;
+    CHECK(!SceneSerializer::DeserializeFromString(registry, "this is not json {").ok);
+    CHECK_MSG(registry.ctx().get<SimulationClock>().runTick == 1234, "a load that failed left the clock alone");
+
+    // In no hash: two worlds that differ only in the run's tick are the same state.
+    entt::registry a;
+    entt::registry b;
+    buildScene(a);
+    buildScene(b);
+    a.ctx().emplace<SimulationClock>().runTick = 5;
+    b.ctx().emplace<SimulationClock>().runTick = 77777;
+    CHECK_MSG(StateHash::Compute(a) == StateHash::Compute(b), "the run tick is in no hash: it counts what the process did, as the scene's tick is not hashed either");
+}
+
 static void testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes() {
     // Every scene written before the tick could be authored has no Simulation
     // block, and the rate assignment used to sit inside the check for one - so
@@ -3623,6 +3671,7 @@ static void runTests() {
     testTheHoldTheEventsAndTheStreamsFoldInTheOrderTheHeaderStates();
     testThePhysicsFreeRandomSoakMatchesThePinnedConstants();
     testLoadingASceneStartsItsClockAtZero();
+    testTheRunTickIsNotRestartedByALoadAndEveryKindOfLoadCarriesIt();
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();
     testAnEntityWithNoPlaceInTheWorldIsStillState();
     testWhereAScriptIsCountsAsState();
@@ -3642,4 +3691,5 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 548)
+// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562. Nothing in this suite depends on the machine.
+TEST_MAIN("test_determinism", 562)

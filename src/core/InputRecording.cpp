@@ -36,7 +36,8 @@ constexpr const char* kMagic = "SUPERSONICREPLAY";
 // older readers. What needs 3 today: a click key that is an id, a `seed` line (the run
 // seed a game claimed, RandomService::ClaimRunSeed), a `pads` segment (S12: which pad slots
 // were connected, written only by a run in which one was, so a recording made with no pad is
-// the file it always was) and a `uiv` segment (a toggle's or a slider's value on a tick, S14: only a recording that holds one is version 3). Every later key a version 3 grammar gains
+// the file it always was), a `uiv` segment (a toggle's or a slider's value on a tick, S14: only a recording that holds one is version 3) and a `load` line (S19: a scene load the run applied,
+// at the run tick it was applied at; a recording that never loaded after it started has none and is the version 2 file it always was). Every later key a version 3 grammar gains
 // joins this list, and the number is the newest the reader knows. Anything newer than that is
 // refused. A `seed` line in a version 1 or 2 file is refused too, with its line number: the
 // file claims a grammar that has no such line, and reading it would let a hand-edited file
@@ -56,6 +57,8 @@ bool isIndexKey(uint64_t key) {
 int versionNeededBy(const InputRecording& recording) {
     int needed = kBaseVersion;
     if (recording.hasSeed) needed = std::max(needed, 3);
+    // A `load` line is a version 3 key: a recording that crossed a scene load (S19). One that never did is the file it always was.
+    if (!recording.sceneLoads.empty()) needed = std::max(needed, 3);
     for (const Input::TickInput& tick : recording.ticks) {
         for (const uint64_t key : tick.clicked) {
             if (!isIndexKey(key)) needed = std::max(needed, 3);
@@ -321,6 +324,15 @@ std::string InputRecording::Write(const InputRecording& recording) {
     // format error waiting to happen. Nothing stops a game binding "Move Left".
     for (const std::string& name : actionNames) out << "action " << name << '\n';
     for (const std::string& name : axisNames) out << "axis " << name << '\n';
+
+    // The scene loads the run made, in the order it made them, each at the RUN tick it was applied at (the number of ticks that had run,
+    // which is the index of the next recorded tick). `new` is a New scene and names no path; the path of the others is the rest of the line,
+    // as `scene`'s is. Present only when the run loaded after it started, and then the file is version 3 (versionNeededBy).
+    for (const ReplaySceneLoad& load : recording.sceneLoads) {
+        out << "load " << load.tick << ' ' << (load.isNew ? "new" : load.mode == LoadMode::Switch ? "switch" : "replace");
+        if (!load.isNew) out << ' ' << load.path;
+        out << '\n';
+    }
 
     for (const ReplayCheckpoint& point : recording.checkpoints) {
         out << "checkpoint " << point.tick << ' ' << hex(point.hash, 16) << '\n';
@@ -979,6 +991,37 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             if (!name.empty() && name.front() == ' ') name.erase(0, 1);
             if (name.empty()) return fail(lineNumber, "an axis needs a name");
             axisNames.push_back(name);
+        } else if (keyword == "load") {
+            // A scene load the run applied (S19): `load <tick> <replace|switch|new> [<path>]`, the tick the RUN's, the path the rest of the line,
+            // and only in a file whose magic line says it knows the key (gated on the version the FILE declared, as `seed` is). The ticks do not
+            // go backwards, and a load may share a tick with another (a script asking twice in one frame is two applied loads).
+            if (fileVersion < 3) {
+                return fail(lineNumber, "a 'load' line belongs to version 3 and this file says version " + std::to_string(fileVersion));
+            }
+            std::string tickToken;
+            std::string modeToken;
+            uint64_t tick = 0;
+            if (!(line >> tickToken >> modeToken) || !parseIndex(tickToken, tick)) {
+                return fail(lineNumber, "a load is a tick, a mode (replace, switch or new) and a path");
+            }
+            std::string path;
+            std::getline(line, path);
+            if (!path.empty() && path.front() == ' ') path.erase(0, 1);
+            ReplaySceneLoad load{tick, LoadMode::Replace, false, path};
+            if (modeToken == "new") {
+                if (!path.empty()) return fail(lineNumber, "a new scene names no path");
+                load.isNew = true;
+            } else if (modeToken == "replace" || modeToken == "switch") {
+                if (path.empty()) return fail(lineNumber, "a load needs the path of the scene it opened");
+                if (modeToken == "switch") load.mode = LoadMode::Switch;
+            } else {
+                return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)");
+            }
+            if (!recording.sceneLoads.empty() && tick < recording.sceneLoads.back().tick) {
+                return fail(lineNumber, "a load at tick " + std::to_string(tick) + " follows one at tick " +
+                                            std::to_string(recording.sceneLoads.back().tick) + ": the loads are in order");
+            }
+            recording.sceneLoads.push_back(std::move(load));
         } else if (keyword == "checkpoint") {
             std::string tickToken;
             std::string hashToken;
@@ -1027,6 +1070,13 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         if (declaredTicks == 0 ? point.tick != 0 : point.tick > declaredTicks) {
             return fail(lineNumber, "a checkpoint names tick " + std::to_string(point.tick) +
                                         ", which the run never reached");
+        }
+    }
+    // A load applied after the last tick ran is at the declared count (the checkpoint's own convention); one past it is a run that was
+    // never made.
+    for (const ReplaySceneLoad& load : recording.sceneLoads) {
+        if (load.tick > declaredTicks) {
+            return fail(lineNumber, "a load names tick " + std::to_string(load.tick) + ", which the run never reached");
         }
     }
 

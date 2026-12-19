@@ -49,6 +49,10 @@ public:
     //
     // Returns false when a replay has run out of recorded ticks, which is what stops the loop rather than letting it carry on
     // feeding the run nothing and calling the result a reproduction.
+    //
+    // `tick` is the RUN tick (SimulationClock::runTick), not the scene's: a scene load starts the scene's clock over and not the run,
+    // and a recording is indexed by the run (the recorded tick, the checkpoint cadence, the end of a replay). Equal to the scene's tick
+    // for a run that never loaded after it started, which is why no recording of one changed (card S19).
     bool Step(entt::registry& registry, uint64_t tick);
 
     // Write the recording out, or say whether the replay reproduced, on `out`. False when a recording did not save (it is
@@ -65,6 +69,13 @@ public:
     // the rule (S19's scene lines, S26's input source) edit it once and not a second copy in a caller.
     bool ReplayExhausted(uint64_t tick) const;
 
+    // A scene load was just applied, successfully (SimulationDriver::ApplyPendingSceneLoad, after SceneManager::ApplyPending published
+    // the SceneLoadInfo this reads, and after the loader carried the clock's runTick over). Recording: it is appended to the file's
+    // `load` lines at the run tick. Replaying: it is compared with the next load the file lists, and the replay DIVERGES, at the
+    // load's tick, when there is none left, when it came on another tick or in another mode; a different PATH is a warning only (the
+    // scene's name is a label, the state hash is the proof). A plain run does nothing.
+    void NoteSceneLoaded(const entt::registry& registry);
+
     bool Recording() const { return m_recording != nullptr; }
     bool Replaying() const { return m_replay != nullptr; }
     // How many ticks the file being replayed holds; 0 when nothing is being replayed.
@@ -79,6 +90,10 @@ public:
     uint64_t DivergedAtTick() const { return m_replayDivergedAtTick; }
     uint64_t ExpectedHash() const { return m_replayExpectedHash; }
     uint64_t ActualHash() const { return m_replayActualHash; }
+    // WHY it diverged when the reason is not a pair of hashes (S19): a scene load the run made that the recording does not list, or listed
+    // and the run never made, or in another mode or on another tick. Empty for a hash divergence (ExpectedHash and ActualHash are the
+    // reason there), and for a replay that did not diverge. Finish prints "Replay diverged at tick T: <why>" for it.
+    const std::string& DivergedWhy() const { return m_replayDivergedWhy; }
 
     // Whether a --replay run with --frames STOPPED ADVANCING, with recorded ticks left: the game was paused (or its time scale
     // set to 0) from per-frame code and nothing resumed it (TickPacer::ReplayIsStalled decides, SimulationDriver::Simulate asks). Noted
@@ -103,6 +118,13 @@ private:
     uint64_t m_replayDivergedAtTick{0};
     uint64_t m_replayExpectedHash{0};
     uint64_t m_replayActualHash{0};
+    std::string m_replayDivergedWhy;
+
+    // The first `load` line of the file being replayed that no applied load has matched yet (S19).
+    size_t m_nextSceneLoad{0};
+
+    // Keeps the FIRST divergence, as the checkpoint compare does, with its reason in words.
+    void divergeOnSceneLoad(uint64_t tick, const std::string& why);
 
     // A --frames replay that a per-frame pause stopped, and the tick it stopped at (Stalled).
     bool m_replayStalled{false};
