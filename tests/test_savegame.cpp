@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -255,8 +256,8 @@ static void testAnEmptyDocumentStatesNothingAndWritesOnlyItsVersion() {
 
     PlayerSettings read;
     LoadReport report;
-    CHECK(read.Parse("{}", report));
-    CHECK_MSG(report.ok && report.warnings.empty() && report.error.empty(), "{} is a valid document that says nothing");
+    CHECK(read.Parse("{\"Version\": 1}", report));
+    CHECK_MSG(report.ok && report.warnings.empty() && report.error.empty(), "{\"Version\": 1} is a valid document that says nothing ({} is refused: testADocumentWithNoMemberAtAllIsNotASettingsFile)");
     CHECK_MSG(sameSettings(read, PlayerSettings{}), "and changes nothing");
     CHECK(read.FileVersion() == 1);
 
@@ -303,7 +304,8 @@ static void testWhatIsWrittenReadsBackWithoutAWarning() {
     skipped.clear();
     CHECK(many.Serialize(text, &error, &skipped));
     CHECK_MSG(skipped.size() == 1 && contains(skipped[0], "G16"), "the one past sixteen");
-    CHECK(back.Parse(text, report) && report.warnings.empty());
+    PlayerSettings manyBack;   // a fresh one: `back` above holds two groups already, and the limit is of the merged set (testTheVolumesNeverPassTheGroupLimit)
+    CHECK(manyBack.Parse(text, report) && report.warnings.empty() && manyBack.volumes.size() == 16);
     // And a file that holds more than sixteen is read for its first sixteen and says so once.
     std::string manyText = "{\"Audio\": {\"Volumes\": {";
     for (int i = 0; i < 20; ++i) manyText += std::string(i ? "," : "") + "\"V" + std::to_string(i) + "\": 0.5";
@@ -1355,6 +1357,182 @@ static void testAGameThatReadsASettingIntoTheSimulationIsSeenByTheHarness() {
     drop(b);
 }
 
+
+// ============================================ what the review of S20 found: the limits ==========================================
+
+namespace {
+
+// An object of `count` members, "k00000": 1 and on, as the text of a document: the smallest thing that is large without being deep.
+std::string manyMembers(int count) {
+    std::string text = "{";
+    char key[16];
+    for (int i = 0; i < count; ++i) {
+        std::snprintf(key, sizeof key, "k%05d", i);
+        if (i > 0) text += ',';
+        text += std::string("\"") + key + "\":1";
+    }
+    return text + "}";
+}
+
+} // namespace
+
+static void testADocumentWithNoMemberAtAllIsNotASettingsFile() {
+    // {} says nothing, and a file that says nothing is not the player's settings: it was read as them, merged nothing and then stood as the last file that read, so the next Save made it
+    // the .bak and the good backup it replaced was gone. A document this engine wrote always has a Version, so {"Version": 1} is the empty file that IS one.
+    PlayerSettings settings = fullSettings();
+    const std::string before = serialized(settings);
+    LoadReport report;
+    CHECK_MSG(!settings.Parse("{}", report) && !report.ok && !report.error.empty(), "{} is refused: " + report.error);
+    CHECK_MSG(!settings.Parse("\xEF\xBB\xBF{ }", report) && !report.ok, "with a byte order mark and a space in it too");
+    CHECK_MSG(!settings.Parse("{\"\": 1}", report) && !report.ok, "an object whose only member has no usable name has no member");
+    CHECK_MSG(!settings.Parse("{\"a\\u0001b\": 1}", report) && !report.ok, "nor does one whose only name holds a control byte");
+    CHECK_MSG(serialized(settings) == before, "and a refused document leaves the settings as they were");
+    PlayerSettings blank;
+    CHECK_MSG(blank.Parse("{\"Version\": 1}", report) && report.ok, "the empty file the engine writes is read");
+    CHECK_MSG(blank.Parse("{\"Video\": 5}", report) && report.ok && warns(report, "Video"), "a member that is wrong is a field dropped, not a file refused");
+
+    // Through the file: a primary of {} is moved aside, the backup is read, and a save over it keeps that backup.
+    const fs::path folder = scratch("emptydoc");
+    const fs::path path = folder / "settings.json";
+    PlayerSettings good = fullSettings();
+    std::string error;
+    CHECK_MSG(good.Save(path, error), error);
+    PlayerSettings later = good;
+    later.language = "de";
+    CHECK_MSG(later.Save(path, error), error);   // the file is `later`, the .bak is `good`
+    spit(path, "{}");
+    PlayerSettings loaded;
+    LoadReport loadReport;
+    CHECK_MSG(loaded.Load(path, loadReport) && loadReport.source == LoadReport::Source::Backup && sameSettings(loaded, good), "the backup is read: " + loadReport.note);
+    CHECK_MSG(slurp(folder / "settings.json.bad-1") == "{}", "and the {} is kept beside it, moved aside");
+    spit(path, "{}");
+    CHECK_MSG(later.Save(path, error), error);
+    CHECK_MSG(slurp(path.string() + ".bak") == serialized(good), "a save over a {} does not replace the good backup with it");
+    drop(folder);
+}
+
+static void testTheSettingsWrittenAreNeverMoreThanTheReaderTakes() {
+    // The reader refuses a document over kMaxBytes whole. A writer that can make one saved a file that Load then moved aside, every time, with the player's choices in it.
+    // Pretty is the default layout; one that does not fit is tried without whitespace, and one that does not fit then either is not written.
+    PlayerSettings fits;
+    CHECK(fits.SetExtra("Big", parsed(manyMembers(80000))));
+    std::string text;
+    std::string error;
+    CHECK_MSG(fits.Serialize(text, &error), error);
+    CHECK_MSG(text.size() <= PlayerSettings::kMaxBytes, "written under the limit: " + std::to_string(text.size()) + " bytes");
+    PlayerSettings back;
+    LoadReport report;
+    CHECK_MSG(back.Parse(text, report) && report.warnings.empty(), "and it reads back: " + report.error);
+    CHECK_MSG(back.Extra("Big") != nullptr && back.Extra("Big")->AsObject().size() == 80000, "with every member");
+
+    PlayerSettings tooBig;
+    CHECK(tooBig.SetExtra("Big", parsed(manyMembers(200000))));
+    std::string refusedText = "untouched";
+    CHECK_MSG(!tooBig.Serialize(refusedText, &error) && contains(error, "bytes"), "a document that cannot fit is not made: " + error);
+    CHECK_MSG(refusedText == "untouched", "the caller's text is left as it was");
+
+    const fs::path folder = scratch("toobig");
+    const fs::path path = folder / "settings.json";
+    PlayerSettings good = fullSettings();
+    CHECK_MSG(good.Save(path, error), error);
+    const std::string kept = slurp(path);
+    CHECK_MSG(!tooBig.Save(path, error) && !error.empty(), "Save says so: " + error);
+    CHECK_MSG(slurp(path) == kept && !fs::exists(path.string() + ".bak"), "and the file that was there is the file that is there");
+    drop(folder);
+}
+
+static void testTheKeysAGameKeepsAreCapped() {
+    // Every unknown key is kept and written back, and the list was searched from its start for each one: 40,000 keys took three seconds and 80,000 fifteen, in a file the size limit allows.
+    // The list is held to kMaxKeptKeys, which bounds the search; what was left out is said once.
+    const std::size_t cap = PlayerSettings::kMaxKeptKeys;
+    CHECK(cap >= 256);
+    PlayerSettings settings;
+    LoadReport report;
+    CHECK_MSG(settings.Parse(manyMembers(5000), report) && report.ok, report.error);
+    CHECK_MSG(settings.Extras().size() == cap, "a game's own keys stop at the limit: " + std::to_string(settings.Extras().size()));
+    char lastKept[16];
+    std::snprintf(lastKept, sizeof lastKept, "k%05d", static_cast<int>(cap) - 1);
+    CHECK_MSG(settings.Extras().front().first == "k00000" && settings.Extras().back().first == lastKept, "the first ones are the ones kept, in file order");
+    CHECK_MSG(warns(report, "(top level)") && report.warnings.size() == 1, "one warning says so, not one for each");
+    // A key already there is replaced in place at the limit; a new one is refused with its reason.
+    std::string why;
+    CHECK_MSG(settings.SetExtra("k00001", Json::Value(7.0), &why) && settings.Extras().size() == cap, "an existing key is replaced");
+    CHECK_MSG(!settings.SetExtra("brand-new", Json::Value(1.0), &why) && contains(why, std::to_string(cap)), "a new one is refused: " + why);
+    CHECK_MSG(settings.RemoveExtra("k00000") && settings.SetExtra("brand-new", Json::Value(1.0)), "a removal makes room");
+
+    // The same for the keys of a section this build does not know.
+    std::string video = "{\"Video\": {\"Fullscreen\": true";
+    for (int i = 0; i < 3000; ++i) video += ", \"x" + std::to_string(i) + "\": " + std::to_string(i);
+    video += "}}";
+    PlayerSettings sectioned;
+    LoadReport sectionReport;
+    CHECK_MSG(sectioned.Parse(video, sectionReport) && sectioned.fullscreen == true, sectionReport.error);
+    CHECK_MSG(warns(sectionReport, "Video"), "a section's unknown keys are capped and say so");
+    std::string written = serialized(sectioned);
+    Json::Value root = parsed(written);
+    CHECK_MSG(root["Video"].AsObject().size() == cap + 1, "and what is written is the kept ones and Fullscreen: " + std::to_string(root["Video"].AsObject().size()));
+}
+
+static void testTheVolumesNeverPassTheGroupLimit() {
+    // 16 is AudioGroups::kSlots. The reader took 16 from the document and merged them into what was there, so a file could leave 22 and Serialize then dropped the last six by name, without
+    // a word from the read. A new name beyond the limit is left out and said; a name that is already there is updated at any count.
+    PlayerSettings settings;
+    for (int i = 0; i < 16; ++i) {
+        char name[8];
+        std::snprintf(name, sizeof name, "g%02d", i);
+        settings.volumes[name] = 0.5f;
+    }
+    LoadReport report;
+    CHECK_MSG(settings.Parse(R"({"Audio": {"Volumes": {"extra1": 0.1, "g03": 0.9, "extra2": 0.2, "g15": 0.25, "extra3": 0.3}}})", report) && report.ok, report.error);
+    CHECK_MSG(settings.volumes.size() == PlayerSettings::kMaxVolumes, "still " + std::to_string(settings.volumes.size()) + " groups");
+    CHECK_MSG(settings.volumes.count("extra1") == 0 && settings.volumes.count("extra2") == 0 && settings.volumes.count("extra3") == 0, "none of the new names");
+    CHECK_MSG(settings.volumes["g03"] == 0.9f && settings.volumes["g15"] == 0.25f, "the names that were there are updated, whatever their place in the file");
+    CHECK_MSG(warns(report, "Audio.Volumes"), "and the read says it left some out");
+    std::string text;
+    std::vector<std::string> skipped;
+    CHECK_MSG(settings.Serialize(text, nullptr, &skipped) && skipped.empty(), "what is held is all written");
+    PlayerSettings back;
+    LoadReport backReport;
+    CHECK_MSG(back.Parse(text, backReport) && backReport.warnings.empty() && back.volumes == settings.volumes, "and reads back with no warning");
+
+    // From nothing, a document of 20 keeps the first 16 of the file, as it always did.
+    std::string twenty = "{\"Audio\": {\"Volumes\": {";
+    for (int i = 0; i < 20; ++i) twenty += std::string(i > 0 ? "," : "") + "\"v" + std::string(i < 10 ? "0" : "") + std::to_string(i) + "\": 0.5";
+    twenty += "}}}";
+    PlayerSettings fresh;
+    LoadReport freshReport;
+    CHECK(fresh.Parse(twenty, freshReport));
+    CHECK_MSG(fresh.volumes.size() == 16 && fresh.volumes.count("v15") == 1 && fresh.volumes.count("v16") == 0 && warns(freshReport, "Audio.Volumes"), "the first sixteen of the file");
+}
+
+static void testANameIsUtf8AndAWarningNamesItWithoutRawBytes() {
+    // A name is a key in the player's file and a group name for the engine: bytes that are not UTF-8 are not a name. A warning is a line in a log: it carries no control byte, whatever the name did.
+    const std::string document = std::string("{\"Audio\": {\"Volumes\": {\"Bad\xFF") + "Name\": 0.5, \"Ctl\\u0001\\u007fName\": 0.5, \"Muzika\xD0\xBC\": 0.4, \"Fine\": 0.3}},"
+                                 " \"Top\xC3\": 1, \"Ok\xC3\xA9\": 2, \"Tab\\tKey\": 3}";
+    PlayerSettings settings;
+    LoadReport report;
+    CHECK_MSG(settings.Parse(document, report) && report.ok, report.error);
+    CHECK_MSG(settings.volumes.size() == 2 && settings.volumes.count("Fine") == 1 && settings.volumes.count("Muzika\xD0\xBC") == 1, "the valid names are kept, UTF-8 ones too");
+    CHECK_MSG(settings.Extra("Ok\xC3\xA9") != nullptr && settings.Extra("Top\xC3") == nullptr && settings.Extra("Tab\tKey") == nullptr, "a game's key is held to the same rule");
+    CHECK_MSG(warns(report, "Audio.Volumes.Bad\\xFFName") && warns(report, "Audio.Volumes.Ctl\\x01\\x7FName"), "each says which name, in printable bytes");
+    CHECK_MSG(warns(report, "Top\\xC3") && warns(report, "Tab\\x09Key"), "and so does a key of the game's");
+    for (const std::string& line : report.warnings) {
+        const bool printable = std::all_of(line.begin(), line.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) != 0x7F; });
+        CHECK_MSG(printable, "no control byte in a warning: " + line);
+    }
+
+    // Written: a name that is not UTF-8 is left out and named, and the same for SetExtra.
+    PlayerSettings written;
+    written.volumes["Bad\xFF"] = 0.5f;
+    written.volumes["Fine"] = 0.5f;
+    std::string text;
+    std::vector<std::string> skipped;
+    CHECK(written.Serialize(text, nullptr, &skipped));
+    CHECK_MSG(skipped.size() == 1 && contains(skipped[0], "Bad\\xFF") && !contains(text, "Bad"), "left out and named: " + (skipped.empty() ? std::string("none") : skipped[0]));
+    std::string why;
+    CHECK_MSG(!written.SetExtra("Bad\xFF", Json::Value(1.0), &why) && !why.empty(), "an extra under such a name is refused: " + why);
+}
+
 static void runTests() {
     testAnEmptyDocumentStatesNothingAndWritesOnlyItsVersion();
     testWhatIsWrittenReadsBackWithoutAWarning();
@@ -1372,6 +1550,11 @@ static void runTests() {
     testTheControlsAreThePlayersDifferenceFromTheAuthoredMap();
     testASettingsFileDoesNotChangeWhatARunComputes();
     testAGameThatReadsASettingIntoTheSimulationIsSeenByTheHarness();
+    testADocumentWithNoMemberAtAllIsNotASettingsFile();
+    testTheSettingsWrittenAreNeverMoreThanTheReaderTakes();
+    testTheKeysAGameKeepsAreCapped();
+    testTheVolumesNeverPassTheGroupLimit();
+    testANameIsUtf8AndAWarningNamesItWithoutRawBytes();
 }
 
 // The floor is the count measured on Linux (GCC 13.3, Release): 1012, every case running in every configuration (there is no POSIX-only leg here; the fault injection

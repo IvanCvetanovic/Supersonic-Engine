@@ -39,8 +39,10 @@ bool validRenderScale(const RenderScaleRequest& request) {
 
 bool plainByte(char c) { return static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) != 0x7F; }
 
+// A name is a key in the player's file and a group name for the engine: printable, and UTF-8 where it is not ASCII (a byte that begins no character is not text, and the
+// writer would write it as U+FFFD and so write a different key than the one stored).
 bool validName(const std::string& name) {
-    return !name.empty() && name.size() <= PlayerSettings::kMaxNameBytes && std::all_of(name.begin(), name.end(), plainByte);
+    return !name.empty() && name.size() <= PlayerSettings::kMaxNameBytes && std::all_of(name.begin(), name.end(), plainByte) && Json::IsValidUtf8(name);
 }
 
 bool validLanguage(const std::string& text) {
@@ -69,22 +71,47 @@ bool parseModeWord(const std::string& text, RenderScaleMode& out) {
     return false;
 }
 
-// "name" cut to the longest it may be in a warning, so a hostile key cannot make a long line.
+// "name" as a line of a log may carry it: cut to the longest it may be, and a control byte or a byte that is not part of a UTF-8 character written as \xNN, so a hostile key
+// can make neither a long line nor a line with an escape sequence in it.
 std::string shortName(const std::string& name) {
-    return name.size() <= PlayerSettings::kMaxNameBytes ? name : name.substr(0, PlayerSettings::kMaxNameBytes) + "...";
+    const bool cut = name.size() > PlayerSettings::kMaxNameBytes;
+    const std::string head = cut ? name.substr(0, PlayerSettings::kMaxNameBytes) : name;
+    static const char* const hex = "0123456789ABCDEF";
+    std::string out;
+    size_t i = 0;
+    while (i < head.size()) {
+        const size_t length = Json::detail::Utf8LengthAt(head, i);
+        const unsigned char c = static_cast<unsigned char>(head[i]);
+        if (length == 0 || c < 0x20 || c == 0x7F) {
+            out += "\\x";
+            out += hex[c >> 4];
+            out += hex[c & 0xF];
+            ++i;
+        } else {
+            out.append(head, i, length);
+            i += length;
+        }
+    }
+    return cut ? out + "..." : out;
 }
 
-void keep(std::vector<std::pair<std::string, Json::Value>>& list, const std::string& key, const Json::Value& value) {
+// Puts `value` under `key` in a list of members in file order: in place when the key is there, at the end when it is not and the list has room. False when it is a new key and the list
+// holds kMaxKeptKeys already. (The search is from the start, so what is bounded here is what bounds the cost of reading a file with a hundred thousand keys.)
+bool keep(std::vector<std::pair<std::string, Json::Value>>& list, const std::string& key, const Json::Value& value) {
     for (auto& entry : list) {
         if (entry.first == key) {
             entry.second = value;
-            return;
+            return true;
         }
     }
+    if (list.size() >= PlayerSettings::kMaxKeptKeys) return false;
     list.emplace_back(key, value);
+    return true;
 }
 
 std::string hz(std::uint32_t rate) { return std::to_string(rate) + " Hz"; }
+
+std::string keptLimitWords() { return "more than " + std::to_string(PlayerSettings::kMaxKeptKeys) + " keys this build does not know; the rest were left out"; }
 
 std::string limitWords() { return "0 (no limit) or a whole number from " + std::to_string(kMinFrameLimit) + " to " + std::to_string(kMaxFrameLimit); }
 
@@ -129,10 +156,13 @@ bool PlayerSettings::SetExtra(const std::string& name, Json::Value value, std::s
         return false;
     }
     if (!validName(name)) {
-        if (why != nullptr) *why = "a key must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes";
+        if (why != nullptr) *why = "a key must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes of ASCII or UTF-8";
         return false;
     }
-    keep(m_extras, name, value);
+    if (!keep(m_extras, name, value)) {
+        if (why != nullptr) *why = "there are already " + std::to_string(kMaxKeptKeys) + " keys of the game's own; remove one first";
+        return false;
+    }
     return true;
 }
 
@@ -158,6 +188,11 @@ struct Warnings {
     std::vector<std::string>& list;
     void add(const std::string& path, const std::string& why) { list.push_back(path + ": " + why); }
 };
+
+// `keep` for a list the reader fills: a key that does not fit sets `overflowed`, and the caller says so once.
+void keepOrNote(std::vector<std::pair<std::string, Json::Value>>& list, const std::string& key, const Json::Value& value, bool& overflowed) {
+    if (!keep(list, key, value)) overflowed = true;
+}
 
 // A JSON number that is a whole number in [low, high].
 bool wholeIn(const Json::Value& value, double low, double high, std::uint32_t& out) {
@@ -275,9 +310,11 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
                 }
                 if (good) {
                     next.renderScale = request;
+                    bool overflowed = false;
                     for (const std::string& key : scale.OrderedKeys()) {
-                        if (key != "Mode" && key != "Fraction") keep(next.m_keptRenderScale, key, scale[key]);
+                        if (key != "Mode" && key != "Fraction") keepOrNote(next.m_keptRenderScale, key, scale[key], overflowed);
                     }
+                    if (overflowed) warnings.add("Video.RenderScale", keptLimitWords());
                 }
             }
             if (video.Has("UiScale")) {
@@ -290,9 +327,11 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
             }
             static const char* const known[] = {"Fullscreen", "WindowWidth", "WindowHeight", "FullscreenWidth", "FullscreenHeight", "FullscreenRefresh",
                                                 "Present", "FrameLimit", "RenderScale", "UiScale"};
+            bool overflowed = false;
             for (const std::string& key : video.OrderedKeys()) {
-                if (std::find(std::begin(known), std::end(known), key) == std::end(known)) keep(next.m_keptVideo, key, video[key]);
+                if (std::find(std::begin(known), std::end(known), key) == std::end(known)) keepOrNote(next.m_keptVideo, key, video[key], overflowed);
             }
+            if (overflowed) warnings.add("Video", keptLimitWords());
         }
     }
 
@@ -307,28 +346,29 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
                 if (!volumes.IsObject()) {
                     warnings.add("Audio.Volumes", "must be an object of group name to gain");
                 } else {
-                    std::size_t taken = 0;
                     bool overflowed = false;
                     for (const std::string& name : volumes.OrderedKeys()) {
                         const std::string path = "Audio.Volumes." + shortName(name);
                         const Json::Value& gain = volumes[name];
                         if (!validName(name)) {
-                            warnings.add(path, "a group name must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes");
+                            warnings.add(path, "a group name must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes of ASCII or UTF-8");
                         } else if (!gain.IsNumber() || !std::isfinite(gain.AsNumber()) || gain.AsNumber() < 0.0 || gain.AsNumber() > 1.0) {
                             warnings.add(path, "must be a number from 0 to 1");
-                        } else if (taken >= kMaxVolumes) {
+                        } else if (next.volumes.size() >= kMaxVolumes && next.volumes.find(name) == next.volumes.end()) {
+                            // The limit is of the merged set: a name already held is updated at any count, and a new one past it is left out (it used to be 16 from the document on top of what was there).
                             overflowed = true;
                         } else {
                             next.volumes[name] = gain.AsFloat();
-                            ++taken;
                         }
                     }
-                    if (overflowed) warnings.add("Audio.Volumes", "more than " + std::to_string(kMaxVolumes) + " groups; the rest were left out");
+                    if (overflowed) warnings.add("Audio.Volumes", "more than " + std::to_string(kMaxVolumes) + " groups; the new ones past the limit were left out");
                 }
             }
+            bool overflowed = false;
             for (const std::string& key : audio.OrderedKeys()) {
-                if (key != "Volumes") keep(next.m_keptAudio, key, audio[key]);
+                if (key != "Volumes") keepOrNote(next.m_keptAudio, key, audio[key], overflowed);
             }
+            if (overflowed) warnings.add("Audio", keptLimitWords());
         }
     }
 
@@ -356,13 +396,27 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
     }
 
     // Everything else is a game's own.
+    bool anyMember = false;
+    bool overflowed = false;
     for (const std::string& key : root.OrderedKeys()) {
-        if (IsReservedName(key)) continue;
-        if (!validName(key)) {
-            warnings.add(shortName(key), "a key must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes; left out");
+        if (IsReservedName(key)) {
+            anyMember = true;
             continue;
         }
-        keep(next.m_extras, key, root[key]);
+        if (!validName(key)) {
+            warnings.add(shortName(key), "a key must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes of ASCII or UTF-8; left out");
+            continue;
+        }
+        anyMember = true;
+        keepOrNote(next.m_extras, key, root[key], overflowed);
+    }
+    if (overflowed) warnings.add("(top level)", keptLimitWords());
+    if (!anyMember) {
+        // {} is JSON and says nothing, and a file that says nothing is not the player's settings: this engine writes a Version into every one, so a file with no member was not written by it,
+        // and one read as settings would stand as "the last file that read" and replace a good .bak at the next save.
+        report.error = "the document has no member (an empty object is not a settings file: this engine writes at least a Version)";
+        report.warnings.clear();
+        return false;
     }
 
     *this = std::move(next);
@@ -406,10 +460,31 @@ bool PlayerSettings::Load(const std::filesystem::path& path, LoadReport& report)
 // ---- Writing ---------------------------------------------------------------------------------------------------------------------
 
 bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vector<std::string>* skipped) const {
+    std::string made;
     std::vector<std::string> left;
+    if (!write(true, made, error, left)) return false;
+    if (made.size() > kMaxBytes) {
+        // The reader refuses a document over kMaxBytes whole, so a file that big would be moved aside by every Load and the player's choices with it. Without the layout's whitespace it may fit.
+        const std::size_t pretty = made.size();
+        left.clear();
+        if (!write(false, made, error, left)) return false;
+        if (made.size() > kMaxBytes) {
+            if (error != nullptr) {
+                *error = "the settings are " + std::to_string(made.size()) + " bytes even without a layout (" + std::to_string(pretty) + " with one), over the " + std::to_string(kMaxBytes) +
+                         " bytes the reader takes; the game's own keys are most of it";
+            }
+            return false;
+        }
+    }
+    text = std::move(made);
+    if (skipped != nullptr) *skipped = std::move(left);
+    return true;
+}
+
+bool PlayerSettings::write(bool pretty, std::string& text, std::string* error, std::vector<std::string>& left) const {
     const auto leave = [&](const std::string& path, const std::string& why) { left.push_back(path + ": " + why + "; not written"); };
 
-    Json::Writer writer(true);
+    Json::Writer writer(pretty);
     writer.BeginObject();
     writer.Key("Version").Int(std::max(m_version, kVersion));
 
@@ -449,8 +524,8 @@ bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vecto
     std::vector<std::pair<std::string, float>> gains;
     for (const auto& entry : volumes) {
         if (!validName(entry.first)) leave("Audio.Volumes." + shortName(entry.first), "not a usable group name");
-        else if (!validGain(entry.second)) leave("Audio.Volumes." + entry.first, "not a number from 0 to 1");
-        else if (gains.size() >= kMaxVolumes) leave("Audio.Volumes." + entry.first, "more than " + std::to_string(kMaxVolumes) + " groups");
+        else if (!validGain(entry.second)) leave("Audio.Volumes." + shortName(entry.first), "not a number from 0 to 1");
+        else if (gains.size() >= kMaxVolumes) leave("Audio.Volumes." + shortName(entry.first), "more than " + std::to_string(kMaxVolumes) + " groups");
         else gains.emplace_back(entry.first, entry.second);
     }
     if (!gains.empty() || !m_keptAudio.empty()) {
@@ -494,7 +569,6 @@ bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vecto
     }
     text = writer.Take();
     if (text.empty() || text.back() != '\n') text.push_back('\n');
-    if (skipped != nullptr) *skipped = std::move(left);
     return true;
 }
 

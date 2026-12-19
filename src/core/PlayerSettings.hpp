@@ -24,8 +24,8 @@
 //
 // THE FILE is JSON, written only through UserFile::WriteAtomic (a kill leaves the old file or the new, never half), and READ
 // TOLERANTLY PER FIELD: a wrong type, a number that is not finite, an absurd size or an unknown name drops THAT field with a
-// warning that names its path, and the rest is kept. Only a document that is not an object (or not JSON, or over 1 MiB) is
-// refused whole, moved aside as <name>.bad-N, and the backup read instead.
+// warning that names its path, and the rest is kept. Only a document that is not an object (or not JSON, or over 1 MiB, or an
+// object with no member) is refused whole, moved aside as <name>.bad-N, and the backup read instead.
 //
 //     {
 //       "Version": 1,
@@ -111,6 +111,7 @@ struct PlayerSettings {
     static constexpr std::size_t kMaxVolumes = 16;                  // AudioGroups::kSlots
     static constexpr std::size_t kMaxNameBytes = 64;                // a volume group's name, and a game's extra key
     static constexpr std::size_t kMaxLanguageBytes = 32;
+    static constexpr std::size_t kMaxKeptKeys = 1024;               // a game's own top-level keys, and the unknown keys of each section: more are left out, and said
 
     struct Size {
         std::uint32_t width{0};
@@ -138,8 +139,9 @@ struct PlayerSettings {
     std::optional<InputMap> controls;
 
     // ---- A game's own keys, in file order, any JSON. ----
-    // A name must be 1 to kMaxNameBytes bytes and not one of the engine's (Version, Video, Audio, Language, Controls). False,
-    // with `why`, and nothing stored otherwise. A name already there is replaced in place.
+    // A name must be 1 to kMaxNameBytes printable bytes, ASCII or UTF-8, and not one of the engine's (Version, Video, Audio,
+    // Language, Controls). False, with `why`, and nothing stored otherwise, and the same when there are kMaxKeptKeys already and
+    // the name is not one of them. A name already there is replaced in place.
     bool SetExtra(const std::string& name, Json::Value value, std::string* why = nullptr);
     const Json::Value* Extra(const std::string& name) const;
     bool RemoveExtra(const std::string& name);
@@ -151,8 +153,12 @@ struct PlayerSettings {
 
     // ---- Reading ----
     // Merges the document in `text` into this: a field the document lacks or has wrong keeps what is here, a volume merges by
-    // name, an extra by key. False, with report.error and THIS UNTOUCHED, when the text is not an object, not JSON or over
-    // kMaxBytes. The warnings go to report.warnings; report.ok is set.
+    // name, an extra by key. False, with report.error and THIS UNTOUCHED, when the text is not an object, not JSON, over
+    // kMaxBytes or an object with no member at all ({}: this engine writes a Version into every file, so a document that says nothing
+    // was not written by it, and read as settings it would stand as the last good file). The warnings go to report.warnings;
+    // report.ok is set. The limits: at most kMaxVolumes names in `volumes` (a name already there is updated at any count, a new one
+    // past the limit is left out and said), and at most kMaxKeptKeys keys of a game's own at the top level and unknown keys in each
+    // of Video, Video.RenderScale and Audio (the first ones in file order are kept; one warning says the rest were not).
     bool Parse(const std::string& text, LoadReport& report);
 
     // The file at `path`, merged by Parse. A missing file is source None and not an error (report.ok false, nothing changed);
@@ -164,8 +170,9 @@ struct PlayerSettings {
     // The document, pretty-printed, in a fixed order. WHAT IS WRITTEN READS BACK WITHOUT A WARNING: a field that is stated and would be
     // refused by Parse (a frame limit of 7, a gain of 2, a NaN scale, a language with a space) is left out and named in `skipped`
     // ("Video.FrameLimit: not 0 (no limit) or ...; not written"), so one bad value from a game's options screen costs that value and
-    // not the player's file. False, with `error`, only when something cannot be written so that it reads (an extra nested past the
-    // parser's depth).
+    // not the player's file. False, with `error`, only when something cannot be written so that it reads: an extra nested past the
+    // parser's depth, or a document over kMaxBytes even written without a layout (the layout is dropped first, and then the text is the
+    // same document on one line). `text` and `skipped` are left as they were when it is false.
     bool Serialize(std::string& text, std::string* error = nullptr, std::vector<std::string>* skipped = nullptr) const;
 
     // Serialize through UserFile::WriteAtomic with a .bak of the file it replaces, kept only when that file reads as a settings
@@ -198,6 +205,9 @@ struct PlayerSettings {
     ApplyReport ApplyToManifest(GameManifest& manifest) const;
 
 private:
+    // Serialize's body, in the layout asked for: `left` gets what was not written.
+    bool write(bool pretty, std::string& text, std::string* error, std::vector<std::string>& left) const;
+
     int m_version{kVersion};
     std::vector<std::pair<std::string, Json::Value>> m_extras;
     // The keys of the engine's own sections this build does not know, kept so that they are written back.

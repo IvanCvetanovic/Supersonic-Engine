@@ -92,34 +92,42 @@ std::string PrintfNumberText(Float value, int maxDigits) {
     return result;
 }
 
-// `text` with every byte that is not part of a valid UTF-8 character replaced by U+FFFD (EF BF BD), one for each. Valid is the shortest
+// The length of the valid UTF-8 character that begins at text[i] (1 for ASCII, 2 to 4 otherwise), or 0 when none does. Valid is the shortest
 // form, no surrogate half and nothing past U+10FFFF.
-inline std::string CleanUtf8(const std::string& text) {
-    bool ascii = true;
-    for (const char c : text) {
-        if (static_cast<unsigned char>(c) >= 0x80) { ascii = false; break; }
+inline size_t Utf8LengthAt(const std::string& text, size_t i) {
+    const unsigned char lead = static_cast<unsigned char>(text[i]);
+    if (lead < 0x80) return 1;
+    size_t length = 0;
+    unsigned code = 0;
+    if (lead >= 0xC2 && lead <= 0xDF) { length = 2; code = lead & 0x1Fu; }
+    else if (lead >= 0xE0 && lead <= 0xEF) { length = 3; code = lead & 0x0Fu; }
+    else if (lead >= 0xF0 && lead <= 0xF4) { length = 4; code = lead & 0x07u; }
+    if (length == 0 || i + length > text.size()) return 0;
+    for (size_t k = 1; k < length; ++k) {
+        const unsigned char next = static_cast<unsigned char>(text[i + k]);
+        if ((next & 0xC0u) != 0x80u) return 0;
+        code = (code << 6) | (next & 0x3Fu);
     }
-    if (ascii) return text;
+    if ((length == 3 && code < 0x800) || (length == 4 && code < 0x10000) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return 0;
+    return length;
+}
 
+// `text` with every byte that is not part of a valid UTF-8 character replaced by U+FFFD (EF BF BD), one for each.
+inline std::string CleanUtf8(const std::string& text) {
     std::string out;
-    out.reserve(text.size() + 8);
     size_t i = 0;
     while (i < text.size()) {
-        const unsigned char lead = static_cast<unsigned char>(text[i]);
-        size_t length = 0;
-        unsigned code = 0;
-        if (lead < 0x80) { out += text[i++]; continue; }
-        if (lead >= 0xC2 && lead <= 0xDF) { length = 2; code = lead & 0x1Fu; }
-        else if (lead >= 0xE0 && lead <= 0xEF) { length = 3; code = lead & 0x0Fu; }
-        else if (lead >= 0xF0 && lead <= 0xF4) { length = 4; code = lead & 0x07u; }
-        bool valid = length != 0 && i + length <= text.size();
-        for (size_t k = 1; valid && k < length; ++k) {
-            const unsigned char next = static_cast<unsigned char>(text[i + k]);
-            if ((next & 0xC0u) != 0x80u) valid = false;
-            code = (code << 6) | (next & 0x3Fu);
-        }
-        if (valid && ((length == 3 && code < 0x800) || (length == 4 && code < 0x10000) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))) valid = false;
-        if (valid) {
+        const size_t length = Utf8LengthAt(text, i);
+        if (length == 0) break;
+        i += length;
+    }
+    if (i == text.size()) return text;
+
+    out.reserve(text.size() + 8);
+    out.append(text, 0, i);
+    while (i < text.size()) {
+        const size_t length = Utf8LengthAt(text, i);
+        if (length != 0) {
             out.append(text, i, length);
             i += length;
         } else {
@@ -152,6 +160,17 @@ std::string NumberTextOf(Float value, int maxDigits) {
 }
 
 } // namespace detail
+
+// Whether `text` is valid UTF-8 (what the writer writes a string as, untouched).
+inline bool IsValidUtf8(const std::string& text) {
+    size_t i = 0;
+    while (i < text.size()) {
+        const size_t length = detail::Utf8LengthAt(text, i);
+        if (length == 0) return false;
+        i += length;
+    }
+    return true;
+}
 
 // The text Number() writes for `value`; public for a caller that builds a line by hand and wants the same digits.
 inline std::string NumberText(double value) { return detail::NumberTextOf<double>(value, 17); }
