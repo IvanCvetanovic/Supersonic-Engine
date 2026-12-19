@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 674255b..eafa30c 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -71,7 +71,7 @@ bool Validate(const Json::Array& array, std::string& error, const EntityCheck& e
+         ++objectCount;
+     }
+     // Before any is created, and for every caller (a scene file, a snapshot, a save slot): the registry's entity number is twenty bits wide (kMaxSceneEntities).
+-    if (objectCount > kMaxSceneEntities) {
++    if (false && objectCount > kMaxSceneEntities) {
+         error = "the Entities array holds " + std::to_string(objectCount) + " entities, more than the " + std::to_string(kMaxSceneEntities) + " a scene may hold";
+         return false;
+     }

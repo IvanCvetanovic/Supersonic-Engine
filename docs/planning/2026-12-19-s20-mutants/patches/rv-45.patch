@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1c80bea..09db32e 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1029,7 +1029,7 @@ ListResult List(const fs::path& folder, std::uint64_t maxVisited) {
+                 listed.error = "the slots in " + about(folder) + " could not be listed to the end: " + ec.message();
+                 break;
+             }
+-            if (++visited > maxVisited) {
++            if (++visited > maxVisited && false) {
+                 tooMany = true;
+                 break;
+             }

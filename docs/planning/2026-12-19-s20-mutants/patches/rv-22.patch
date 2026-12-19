@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..8df9dfa 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -643,7 +643,6 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+                 step("rotate-" + std::to_string(g) + "-" + std::to_string(g + 1));
+                 std::string error;
+                 if (!renameReplace(from, GenerationPath(result.path, g + 1), error)) {
+-                    putTheShiftsBack();
+                     rotationWarning = "the older generations of " + about(result.path) + " could not be moved up (" + error + "); the new save was written without a backup";
+                     return false;
+                 }

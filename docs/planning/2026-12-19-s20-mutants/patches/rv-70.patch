@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1c80bea..b87f32f 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -146,7 +146,7 @@ char lastNonSpace(const std::string& text) {
+ bool looksWhole(const std::string& text) {
+     if (text.empty() || lastNonSpace(text) != '}') return false;
+     const std::string head = text.substr(0, static_cast<std::size_t>(std::min<std::uint64_t>(text.size(), kHeadBytes)));
+-    if (head.find("\"Version\"") == std::string::npos || head.find("\"Slot\"") == std::string::npos) return false;
++    if (head.find("\"Slot\"") == std::string::npos) return false;
+     // Whole in structure, and not past what Read parses: a slot Read refuses for its value count is not worth a generation.
+     const Scan scan = scanStructure(text);
+     return scan.ok && scan.values <= kMaxValues;

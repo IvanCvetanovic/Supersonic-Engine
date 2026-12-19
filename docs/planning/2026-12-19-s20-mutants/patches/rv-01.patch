@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..775bcda 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -712,7 +712,6 @@ WriteResult Write(const fs::path& folder, const std::string& slot, entt::registr
+         // frame's alpha, must be the file the same state gives inside a tick. The registry is left as the frame drew it.
+         std::string snapshotText;
+         {
+-            InterpolationSystem::WorldPoseScope world(registry);
+             snapshotText = SceneSerializer::SerializeSnapshot(registry);
+         }
+         const Composed composed = Compose(snapshotText, info, clean);

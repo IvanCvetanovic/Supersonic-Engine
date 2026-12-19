@@ -9,9 +9,10 @@ touch the replay path). The point of the pass is the one the repository keeps ma
 | First (the S20 closing) | `9f8cd49` | M01 to M26 | one survivor, M10 (below), and a contaminated first run (below). 26 of 26 killed after the new leg. [results-first-pass.tsv](results-first-pass.tsv) is that run as it was written, M10 `SURVIVED` in it |
 | Second (after the review's fixes) | `3011cb0`, then `e1c4247` and `2c06139` for the tests the pass asked for | M01 to M26 again, R01 to R29 (the review's fixes), D01 to D03 (the determinism cases), W01 to W11 (the statement sweep), R15-nolocale | **68 killed, 2 survived, both explained**; and two real survivors, one of each kind, found and closed (R11, W06), one crash that stood for a failure (M24), and three mutations that did not build and were written again (R16, W10, W11). [results-superseded.tsv](results-superseded.tsv) holds those six rows as they first came out |
 | Round 2 (S20 steps 4 to 6, lane D) | `3b035c2` for the first run; `ab20592` and `f464112` carry the cases it asked for | r2-01 to r2-71 | **18 survived the first pass and 4 did not build; each survivor was a gap in what the tests offered and not in the code, closed by cases written against the mutant. 71 of 71 killed.** [results-r2.tsv](results-r2.tsv) |
+| Review pass of round 2 (S20 steps 4 to 6) | `efd0f65` for the first run; `0acc70e`, `6476e1f` and `dc54d0b` carry the cases it asked for | rv-01 to rv-72 | **11 survived the first pass and 1 did not build; ten were gaps in what the tests offered and are closed by cases written against the mutant, one (rv-30) was a mutation that did not build and was written again, and one (rv-15) is equivalent for every suite.** 71 of 72 killed. [results-rv.tsv](results-rv.tsv) |
 
 **Totals now: 70 mutants, every one built, 68 killed by a suite, 2 survived: W05 is equivalent, and R15-nolocale is the control that shows what the default run does not hold (a comma locale is needed).**
-**Round 2 (steps 4 to 6, `SaveGame`, below) adds r2-01 to r2-71, every one killed on `f464112`: 141 mutants in all, 139 killed and the same 2 that survive for the reasons above.**
+**Round 2 (steps 4 to 6, `SaveGame`, below) adds r2-01 to r2-71, every one killed on `f464112`: 141 mutants in all, 139 killed and the same 2 that survive for the reasons above. The review pass of round 2 adds rv-01 to rv-72 (the last section below): four of round 2's (r2-01, r2-03, r2-23, r2-24) lost their anchors to the rewrite of the rotation and are superseded by rv-65, rv-20, rv-66 and rv-30, so the runner knows 213 mutants, 209 of them current (the 70 of the first two rounds, r2-01 to r2-71 less those four, and rv-01 to rv-72): 206 of those killed, and 3 survive for the reasons given (W05 and rv-15 are equivalent, R15-nolocale needs a locale).**
 M10 is killed on the final tree by `test_userdata` (the leg it asked for); the old README below says so and keeps the history of how it was found.
 
 ## How to run it again
@@ -194,3 +195,61 @@ slot an editor touched on Windows from ever being kept as a backup); and the lab
 where they are looked at. `r2-32` (a restore that does not put the physics settings back) also crashes `test_serialize` with `SIGSEGV` (the status in the table is -11), as well as failing `test_savegame` for its own reason: a crash is
 not a failure, and the case that names it is `test_savegame`'s. Not mutated: `Delete`'s loop beyond its order (r2-23), the candidate ordering and the cap of `List` beyond r2-21 and r2-22 (the 4,146-file case holds them by
 a count), `generationsOnDisk`, `skipValue`'s unquoted-value branch, and `tests/settings_host.cpp`. No mutant was found equivalent.
+
+## The review pass of round 2: rv-01 to rv-72 (19 December 2026)
+
+Seventy-two mutants of what the review pass of steps 4 to 6 added or changed, each ONE textual change, run by `--round rv` against `test_savegame` alone for `SaveGame.cpp` (the only suite that uses it) with the plugin beside
+it and `LOCPATH` at a `de_DE.UTF-8` made by `localedef`, and against more suites where the change is in the engine's own files: `test_serialize` and `test_scenemanager` for `EntityListCodec`, `SceneSerializer`,
+`AssetVersion` and `CameraRigCodec` (rv-09 to rv-11, rv-58 to rv-64), `test_simdriver` for `SimulationDriver` (rv-57 to rv-59). The patches are `patches/rv-NN.patch`, the runner's `--check` reads all 213 mutants of the
+file (round 2's four that lost their anchors are listed as superseded and not counted as stale: r2-01 by rv-65, r2-03 by rv-20, r2-23 by rv-66, r2-24 by rv-30), and [results-rv.tsv](results-rv.tsv) has the verdict of the first run and
+the final one of each.
+
+| Mutants | What they change | Finding they hold |
+|---|---|---|
+| rv-01 to rv-05 | `Write` without the pose bracket; the bracket's four parts (the transform, the camera, the interpolation state; and inside a tick) | 1: a slot is the simulation's pose, not the picture |
+| rv-06 to rv-11 | `Entities` of numbers, the entity limit at, below and past the boundary in the reader, the codec and a Switch | 9, 10, and the dangling `Parent` |
+| rv-12 to rv-15 | `Json::Value::Take`, the moved snapshot, the queued restore's move | 4, 11 (the memory) |
+| rv-16 to rv-25, rv-65 | the rotation: the undo, the first-free copy, the gap, the prune to the spare name, the order of the moves and of the undo | 3 |
+| rv-26 to rv-31 | recovery: a file over a limit is not damaged, the copy and not a move, the steps, the put-back, no replacement without the evidence | 13, 14, 15 |
+| rv-32 to rv-39 | what `Write` refuses: the value count (at the limit and past it), the byte cap's warning, a symlink, a newer build's slot, the head read | 5, 12, 17, TooNew |
+| rv-40 to rv-44 | `List`: the byte-order mark, the smallest names kept, the cap's boundary, `truncated`, the order of the answer | 16, 20 |
+| rv-45 | `List`'s allowance of directory entries | 20 |
+| rv-46 to rv-56 | `PlausibleScenePath` one statement at a time, and `Restore`'s use of it | 19 |
+| rv-57 to rv-62 | what a load or a restore resets: the contact tracker, the dial's requests, the event queue, the audio ledger, the sprite events, the collision exceptions | 13 (the measurement) |
+| rv-63, rv-64 | a Version 2 snapshot is not given the ground plane; a camera's stored entity reference | 7 |
+| rv-66, rv-67 | `Delete`'s order and its highest generation name | 3 (the spare name) |
+| rv-68 to rv-72 | `looksWhole` one statement at a time | 3 (what a rotation keeps) |
+
+**What the first pass found: 11 survivors and one mutation that did not build.**
+
+1. **rv-30 did not build** (`-Werror`: the guard of the put-back was a variable that became set and never used): written again as `false && replaceIt`. Killed.
+2. **rv-02, a `Write` inside a tick swaps the previous tick's end pose over what the tick had done, survived.** The case held a write between ticks (the three alphas) and a write at the first moment of a tick, where the
+   transforms are the world's already: nothing moved after `BeginTick`. A case now moves the body and the camera after it and writes: the file holds the moved pose and the registry still has it (the bracket does nothing
+   inside a tick, which the header says). Killed.
+3. **rv-07, the reader refuses one entity too early, survived.** The codec's boundary and the loader's were held (rv-10, rv-11), the reader's own was held past the limit only (a million and a hundred thousand). The case
+   now reads exactly a million and one: the first reads, the second is `TooLarge` with its number. Killed.
+4. **rv-18 and rv-22 survived, and they are each other's cover.** A rotation rename that fails undoes what it moved (rv-22) AND the code after the write undoes it again when the save lands with no copy (rv-18): either
+   mutant alone leaves the other undo to do it. rv-22 differs in WHEN: the undo in the rename's own branch happens before the commit, so a writer killed at the commit step leaves the generations where they were; the
+   case now reads the folder at the `commit` step (the spare name is empty and the oldest is at its own). rv-18 needs a save that lands with no copy and with the rotation DONE: a folder is made at the first generation's name
+   at the `rotated` step, which a file cannot replace, so the copy fails, the save lands, and the oldest generation must be at its own name and not dropped by the prune as the spare. Both killed.
+5. **rv-31, a damaged file whose evidence could not be kept is replaced all the same, survived.** The evidence is a copy next to the file, which fails when nothing can be made in the folder: a POSIX leg (root drops to
+   `nobody`, as the read-only folder case does) reads a half file in a folder of mode 0555 and requires the older generation, no put-back warning, `recovered` false and the file as it was. Killed.
+6. **rv-49, a DEL in a scene path, survived.** The table had the NUL and the newline, not the other end of the rule; it has `0x7f`, `0x1f`, a space and a UTF-8 letter now. Killed.
+7. **rv-67, `Delete` leaves the highest generation name, survived.** The case deleted slots of two and three generations; a slot that once kept the most and a save killed in a rotation leave `.bak5` and `.bak8`, which
+   a delete must take with the slot. Killed.
+8. **rv-45, `List` never stops looking, was unreachable** (a million files) and is not any more: `List` takes the allowance of directory entries as a second argument (`kMaxVisitedEntries` by default, the number the
+   file held privately) and a case lowers it to twelve, eleven and five over twelve slots, with two files that are no slots using it up. The case could not fail first against the old signature (it does not compile).
+   Killed.
+9. **rv-71 and rv-72 (the sweep of `looksWhole`) survived.** A file whose brackets do not match but whose head and last byte look like a slot, and one that says Version and Slot only past the first 16 KiB, were each
+   looked for by the code and tried by no case. Three rows of the worth-keeping table hold them now. Killed. rv-68 to rv-70 (the last byte, the Slot, the Version) were killed the first time.
+
+**One survivor stays, and it is equivalent for every suite: rv-15** (`ParseEnvelope` copies the snapshot out of the parsed tree instead of taking it). Both give a slot that reads the same. What differs is the peak of memory
+(the review's probe, one 31 MB slot: 1,143,124 KB with the copy and 610,708 KB with the move, GCC 13.3 Release on Linux), which a suite cannot hold without a memory limit it would then have to share with every other
+configuration and compiler; `Take`'s own cases (rv-12, rv-13) and the queued restore's (rv-14) hold the parts of it a suite can see. It is not a gap in a test that could be written; it is a number, and the number is in UPGRADING.md.
+
+**How the cases were shown to fail.** These cases pin behaviour that was already right, so none could fail first against the code: each fails under its mutant, which is the evidence. The first run was against `efd0f65`; the
+mutants that survived it were run again on the commits that added the cases (`0acc70e`, `6476e1f`, `dc54d0b`), and every case only ADDS checks, so the mutants killed the first time stay killed (a full re-run of all 72 was not done).
+
+**What it does not show.** It ran on Linux as root, so the Windows branches of the rotation, the copy and the folder-in-the-way cases were not mutated; rv-31's leg and the `66,000` List case are POSIX-only by their own `#if`.
+Statement deletion was done for the pure functions the review pass changed (`PlausibleScenePath`, `looksWhole`, the byte-order mark of the head scan); `CleanSlotName`, `scanStructure` and `skipValue` were swept in
+the earlier rounds and not again. No ASan tree was built (this lane's rule), so a memory error in one of the fixes would be found only by the sanitizer leg of the integration.

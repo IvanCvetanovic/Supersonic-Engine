@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..f64ab40 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -592,7 +592,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+             const UserFile::RangeResult head = UserFile::ReadRange(result.path, 0, kHeadBytes);
+             if (head.ok() && head.fileSize > 0) {
+                 const HeadScan existing = scanHead(head.text);
+-                if (existing.versionKnown && existing.version > static_cast<double>(kVersion)) {
++                if (existing.versionKnown && existing.version >= static_cast<double>(kVersion)) {
+                     result.error = "the slot " + about(result.path) + " was written by a newer build (format version " + std::to_string(versionForSentence(existing.version)) + "; this build reads and writes up to " +
+                                    std::to_string(kVersion) + ") and was not overwritten; this save was not made. Save to another slot, or Delete this one first";
+                     return result;

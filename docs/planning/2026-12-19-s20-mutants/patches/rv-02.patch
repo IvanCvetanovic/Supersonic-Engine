@@ -1,0 +1,12 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index be7f30d..0299c70 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -310,7 +310,6 @@ struct InterpolationSystem::WorldPoseScope::State {
+ 
+ InterpolationSystem::WorldPoseScope::WorldPoseScope(entt::registry& registry) : m_registry(registry) {
+     // Inside a tick the live transforms are the simulation's (see the header); nothing to take and nothing to give back.
+-    if (EventQueue::InTick(registry)) return;
+     m_state = std::make_unique<State>();
+ 
+     for (const entt::entity entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {

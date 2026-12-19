@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..59e5905 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1187,7 +1187,7 @@ DeleteResult Delete(const fs::path& folder, const std::string& slot) {
+ bool PlausibleScenePath(const std::string& scene) {
+     if (scene.empty() || scene.size() > kMaxSceneBytes) return false;
+     for (const char c : scene) {
+-        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return false;
++        if (false && (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)) return false;
+     }
+     if (scene[0] == '/' || scene[0] == '\\') return false;
+     if (scene.size() >= 2 && scene[1] == ':' && std::isalpha(static_cast<unsigned char>(scene[0])) != 0) return false;

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..a7c45b7 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -815,7 +815,7 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
+             for (std::size_t i = 0; i < entities.size(); ++i) {
+                 if (!entities[i].IsObject()) return damaged("element " + std::to_string(i) + " of its Snapshot's Entities array is not an object");
+             }
+-            if (entities.size() > EntityListCodec::kMaxSceneEntities) {
++            if (false && entities.size() > EntityListCodec::kMaxSceneEntities) {
+                 result.status = ReadStatus::TooLarge;
+                 result.error = label + " holds " + std::to_string(entities.size()) + " entities, over the limit of " + std::to_string(EntityListCodec::kMaxSceneEntities) +
+                                " entities for a scene; it was refused before anything was created";

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..0a5c837 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -590,7 +590,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+         // the head of the file; a newer SNAPSHOT version under the same envelope version is only seen by Read (whoever bumps AssetVersion::kScene bumps the envelope's version too).
+         {
+             const UserFile::RangeResult head = UserFile::ReadRange(result.path, 0, kHeadBytes);
+-            if (head.ok() && head.fileSize > 0) {
++            if (false && head.ok() && head.fileSize > 0) {
+                 const HeadScan existing = scanHead(head.text);
+                 if (existing.versionKnown && existing.version > static_cast<double>(kVersion)) {
+                     result.error = "the slot " + about(result.path) + " was written by a newer build (format version " + std::to_string(versionForSentence(existing.version)) + "; this build reads and writes up to " +

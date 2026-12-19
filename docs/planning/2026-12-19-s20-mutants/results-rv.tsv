@@ -1,0 +1,73 @@
+id	first run	final	caught by	what it breaks
+rv-01	KILLED	KILLED	test_savegame(1)	Write serialises the frame's drawn pose, not the simulation's
+rv-02	SURVIVED	KILLED	test_savegame(1)	inside a tick the pose scope still swaps the live transforms for the previous tick's
+rv-03	KILLED	KILLED	test_savegame(1)	the pose scope leaves the world's pose in the transforms: the frame's picture is not given back
+rv-04	KILLED	KILLED	test_savegame(1)	the pose scope does not give an interpolated camera's drawn view back
+rv-05	KILLED	KILLED	test_savegame(1)	the pose scope does not give back the interpolation state (what was drawn)
+rv-06	KILLED	KILLED	test_savegame(1)	an Entities array of numbers reads Ok and restores an empty world over the player's
+rv-07	SURVIVED	KILLED	test_savegame(1)	the entity limit refuses one entity too early (boundary)
+rv-08	KILLED	KILLED	test_savegame(1)	Read does not refuse a slot of more entities than the registry numbers
+rv-09	KILLED	KILLED	test_savegame(1)	the scene codec asks the registry for more entities than it has (the heap corruption of the blocker)
+rv-10	KILLED	KILLED	test_savegame(1)	the codec's entity limit refuses one entity too early (boundary)
+rv-11	KILLED	KILLED	test_savegame(1)	a Switch load keeps the persistent entities and adds a world that together is more than the registry numbers
+rv-12	KILLED	KILLED	test_savegame(1)	Json::Value::Take leaves the member in the object
+rv-13	KILLED	KILLED	test_savegame(1)	a moved-from snapshot is still an empty OBJECT, so the envelope's `snapshot` reads as present
+rv-14	KILLED	KILLED	test_savegame(1)	Restore copies the snapshot into the request, as it did (the peak memory the finding measured)
+rv-15	SURVIVED	SURVIVED		ParseEnvelope copies the snapshot out of the parsed tree: EQUIVALENT for every suite (only the peak memory differs, which the probe of the review measured, not a suite)
+rv-16	KILLED	KILLED	test_savegame(1)	a save whose commit fails leaves the generations shifted
+rv-17	KILLED	KILLED	test_savegame(1)	a failed save of a slot with no older generation leaves the copy of the primary it made
+rv-18	SURVIVED	KILLED	test_savegame(1)	a save that landed with no backup leaves a gap at the first name, and the prune drops the oldest
+rv-19	KILLED	KILLED	test_savegame(1)	the rotation moves over a gap a killed save left
+rv-20	KILLED	KILLED	test_savegame(1)	the prune leaves the spare generation on disk
+rv-21	KILLED	KILLED	test_savegame(1)	the oldest generation is not moved up: it is written over by the one before it
+rv-22	SURVIVED	KILLED	test_savegame(1)	a rotation rename that fails halfway leaves the moves already made
+rv-23	KILLED	KILLED	test_savegame(1)	a move is not remembered, so nothing is put back
+rv-24	KILLED	KILLED	test_savegame(1)	the undo does not rename anything back
+rv-25	KILLED	KILLED	test_savegame(1)	the shifts are undone oldest first and write over each other
+rv-26	KILLED	KILLED	test_savegame(1)	a file over a limit is treated as damaged: moved aside and replaced, a smaller maxBytes loses a whole slot
+rv-27	KILLED	KILLED	test_savegame(1)	recovery moves the damaged file aside before the older one is in place: a kill between leaves a slot with no file
+rv-28	KILLED	KILLED	test_savegame(1)	the step after the replacement is not announced (the kill test would not stop there)
+rv-29	KILLED	KILLED	test_savegame(1)	the step after the evidence is kept is not announced
+rv-30	BUILD-FAIL	KILLED	test_savegame(1)	a recovery reads the older generation and never puts it back as the primary
+rv-31	SURVIVED	KILLED	test_savegame(1)	a damaged file that could not be kept as evidence is replaced all the same
+rv-32	KILLED	KILLED	test_savegame(1)	Write writes a slot Read calls TooLarge for its value count
+rv-33	KILLED	KILLED	test_savegame(1)	Write refuses a slot of exactly the limit (boundary)
+rv-34	KILLED	KILLED	test_savegame(1)	a primary Read would refuse for its value count is rotated in as a generation
+rv-35	KILLED	KILLED	test_savegame(1)	a Write past the default byte cap, allowed by maxBytes, does not warn that Read needs it raised
+rv-36	KILLED	KILLED	test_savegame(1)	a slot that is a symlink is written through
+rv-37	KILLED	KILLED	test_savegame(1)	Write rotates a newer build's slot out of its window
+rv-38	KILLED	KILLED	test_savegame(1)	Write refuses a slot of this build's own version
+rv-39	KILLED	KILLED	test_savegame(1)	the head of the existing primary is never read before a Write
+rv-40	KILLED	KILLED	test_savegame(1)	List does not skip a byte-order mark that Read skips
+rv-41	KILLED	KILLED	test_savegame(1)	past the cap List keeps the LARGEST names
+rv-42	KILLED	KILLED	test_savegame(1)	List keeps one name more than the cap
+rv-43	KILLED	KILLED	test_savegame(1)	a folder past the cap is not reported as truncated
+rv-44	KILLED	KILLED	test_savegame(1)	List answers in the heap's order, not in name order
+rv-45	SURVIVED	KILLED	test_savegame(1)	List never stops looking in a folder of millions of entries (was NOT REACHABLE by a suite until `List` took the allowance as a second argument, which a case lowers to five)
+rv-46	KILLED	KILLED	test_savegame(1)	a scene path of any length is plausible
+rv-47	KILLED	KILLED	test_savegame(1)	an empty scene path is plausible
+rv-48	KILLED	KILLED	test_savegame(1)	a control character may be in the path
+rv-49	SURVIVED	KILLED	test_savegame(1)	a DEL may be in the path
+rv-50	KILLED	KILLED	test_savegame(1)	an absolute path is plausible
+rv-51	KILLED	KILLED	test_savegame(1)	a path with a leading backslash is plausible
+rv-52	KILLED	KILLED	test_savegame(1)	a drive-letter path is plausible
+rv-53	KILLED	KILLED	test_savegame(1)	a path with a .. part is plausible
+rv-54	KILLED	KILLED	test_savegame(1)	a .. between backslashes is not seen
+rv-55	KILLED	KILLED	test_savegame(1)	Restore makes whatever the slot names the open scene
+rv-56	KILLED	KILLED	test_savegame(1)	Restore does not say the scene was not adopted
+rv-57	KILLED	KILLED	test_simdriver(1)	the contact tracker keeps what was touching across a scene load or a restore
+rv-58	KILLED	KILLED	test_savegame(1),test_scenemanager(1)	a scene load or restore keeps the time dial's scale, pause and holds
+rv-59	KILLED	KILLED	test_savegame(1),test_scenemanager(1)	a load keeps the events emitted and not yet delivered
+rv-60	KILLED	KILLED	test_savegame(1),test_scenemanager(1)	a load keeps the audio ledger
+rv-61	KILLED	KILLED	test_savegame(1)	a load keeps the frame's sprite animation events
+rv-62	KILLED	KILLED	test_savegame(1),test_scenemanager(1)	a load keeps the collision exceptions
+rv-63	KILLED	KILLED	test_savegame(1),test_serialize(1)	a Version 2 snapshot is given the ground plane a Version 1 one is
+rv-64	KILLED	KILLED	test_savegame(1),test_serialize(1),test_scenemanager(1)	a camera's stored entity reference is not read back from a snapshot
+rv-65	KILLED	KILLED	test_savegame(1)	the rotation shifts the NEWEST generation first, so each shift writes over the one it should have moved next (r2-01's, on the new loop)
+rv-66	KILLED	KILLED	test_savegame(1)	Delete removes the slot first and the older generations after it: an interrupted delete leaves orphans (r2-23's, on the new loop)
+rv-67	SURVIVED	KILLED	test_savegame(1)	Delete leaves the spare generation a killed save may have left, so a deleted slot's name still lists a `.bak<N>` orphan
+rv-68	KILLED	KILLED	test_savegame(1)	a file that does not end where a slot ends looks whole and is rotated in
+rv-69	KILLED	KILLED	test_savegame(1)	a file with no Slot at its head looks whole
+rv-70	KILLED	KILLED	test_savegame(1)	a file with no Version at its head looks whole
+rv-71	SURVIVED	KILLED	test_savegame(1)	a file whose structure is not whole looks whole
+rv-72	SURVIVED	KILLED	test_savegame(1)	Version and Slot are looked for in the whole file and not in its head

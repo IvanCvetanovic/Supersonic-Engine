@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..fe4dcbf 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1037,7 +1037,7 @@ ListResult List(const fs::path& folder) {
+             std::string name = utf8(it->path().filename());
+             if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".sav") != 0) continue;
+             if (UserFile::IsTempName(name)) continue;
+-            if (kept.size() < kMaxListEntries) {
++            if (kept.size() <= kMaxListEntries) {
+                 kept.push(std::move(name));
+             } else {
+                 tooMany = true;

@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index be7f30d..4479c75 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -339,7 +339,7 @@ InterpolationSystem::WorldPoseScope::~WorldPoseScope() {
+     for (State::Body& saved : m_state->bodies) {
+         if (!m_registry.valid(saved.entity)) continue;
+         if (auto* transform = m_registry.try_get<TransformComponent>(saved.entity)) *transform = saved.transform;
+-        if (auto* interp = m_registry.try_get<InterpolatedTransformComponent>(saved.entity)) *interp = saved.interp;
++        ;
+         if (saved.hasWorld) {
+             if (auto* world = m_registry.try_get<WorldTransformComponent>(saved.entity)) *world = saved.world;
+         }

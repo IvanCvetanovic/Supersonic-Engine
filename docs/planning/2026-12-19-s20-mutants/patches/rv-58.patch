@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 158ff22..3ccc2f4 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -461,7 +461,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+         // would be a surprise nobody authored. A game whose "game speed" is a setting applies it again after a
+         // load. Only a dial that exists is reset - a load does not make one - and its unscaledSeconds, the
+         // process's, stay.
+-        if (auto* dial = registry.ctx().find<TimeControl>()) dial->ResetRequests();
++        ;
+ 
+         // THE RANDOM STREAMS start again, like the clock: every stream is dropped and is created afresh from
+         // the root seed on its next draw, and the root seed and the claim stay (a level change is not a new

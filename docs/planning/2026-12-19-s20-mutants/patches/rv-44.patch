@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..f041d7f 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1050,7 +1050,6 @@ ListResult List(const fs::path& folder) {
+         std::vector<std::string> names;
+         names.reserve(kept.size());
+         for (; !kept.empty(); kept.pop()) names.push_back(kept.top());
+-        std::sort(names.begin(), names.end());
+         if (tooMany) listed.truncated = true;
+ 
+         for (const std::string& file : names) {

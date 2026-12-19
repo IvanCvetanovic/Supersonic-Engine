@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..aff13ae 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -667,7 +667,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+             return result;
+         }
+         // A save that landed with no backup of the old slot (the copy could not be made) would otherwise leave a gap at the first name and let the prune drop the oldest: put them back.
+-        if (!written.backedUp) putTheShiftsBack();
++        (void)0;
+         addWarning(result.warning, written.warning);
+         addWarning(result.warning, rotationWarning);
+         result.rotated = written.backedUp;

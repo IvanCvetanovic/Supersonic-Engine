@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..460735a 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1264,7 +1264,7 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
+             return result;
+         }
+         std::string why;
+-        if (!Queue(**published, std::move(result.read.envelope), result.label, &why)) {
++        if (!Queue(**published, result.read.envelope, result.label, &why)) {
+             result.error = why;
+             return result;
+         }

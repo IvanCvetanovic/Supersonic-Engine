@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 158ff22..4d119a3 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -642,7 +642,7 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
+     // it: an undo, a Stop and a load all come through here, and an event naming an entity of the old
+     // scene would otherwise reach a script that has never heard of it. The first tick after this is
+     // told once, by a SCENE_LOADED derived from the scene generation bumped below (EventQueue.hpp).
+-    EventQueue::Clear(registry);
++    ;
+ 
+     // Created up front, so a Parent reference resolves even when the parent appears later in the array, and linked
+     // by EntityListCodec (the one reader of Parent and JointConnectedBody). What the scene adds is the id: every id

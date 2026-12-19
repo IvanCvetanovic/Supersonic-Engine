@@ -1,0 +1,13 @@
+diff --git a/src/core/AssetVersion.hpp b/src/core/AssetVersion.hpp
+index e7ca109..624dedd 100644
+--- a/src/core/AssetVersion.hpp
++++ b/src/core/AssetVersion.hpp
+@@ -115,7 +115,7 @@ inline void Migrate(Json::Value& root, int fromVersion) {
+     //
+     // Only when the key is absent. A hand-edited file that predates the version
+     // bump but already says what it wants is taken at its word.
+-    if (fromVersion < 2 && !root.Has("Physics")) {
++    if (fromVersion < 3 && !root.Has("Physics")) {
+         Json::Object physics;
+         physics.insert_or_assign("GroundPlane", Json::Value(true));
+         physics.insert_or_assign("GroundPlaneY", Json::Value(0.0));

@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..c82bf95 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1241,7 +1241,6 @@ bool Queue(SceneManager& manager, Envelope&& envelope, const std::string& label,
+     }
+     // A moved-from Json::Value keeps its type (an empty object), so the empty tree is written out and not left to the move.
+     Json::Value snapshot = std::move(envelope.snapshot);
+-    envelope.snapshot = Json::Value{};
+     return queueSnapshot(manager, std::move(snapshot), envelope, label, why);
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..552e7fb 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1269,7 +1269,7 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
+             return result;
+         }
+         result.queued = true;
+-        if (!result.read.envelope.slot.scene.empty() && !PlausibleScenePath(result.read.envelope.slot.scene)) {
++        if (false) {
+             result.read.warnings.push_back(result.label + " names a scene (" + capText(result.read.envelope.slot.scene, 60) + ") that is not a relative path inside the game, so the scene was not adopted as the open one");
+         }
+     } catch (const std::exception& e) {

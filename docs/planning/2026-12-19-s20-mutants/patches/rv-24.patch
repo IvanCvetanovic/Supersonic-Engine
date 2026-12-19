@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..01e966a 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -618,7 +618,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+             for (auto it = shifted.rbegin(); it != shifted.rend(); ++it) {
+                 std::string ignored;
+                 // g+1 back to g, lowest first: the copy of the primary that took the first generation's name is replaced by the generation that was there.
+-                renameReplace(GenerationPath(result.path, *it + 1), GenerationPath(result.path, *it), ignored);
++                (void)ignored;
+             }
+             shifted.clear();
+         };
