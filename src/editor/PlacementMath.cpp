@@ -39,6 +39,15 @@ bool isInvertible(const glm::mat4& m) { return isFiniteMat4(m) && isInvertible(g
 
 bool usableStep(float step) { return std::isfinite(step) && step > 0.0f; }
 
+float maxAbs(const glm::vec3& v) { return std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z))); }
+
+// How far apart two positions must be before a drag has moved an axis: eight spacings of the floats around the largest coordinate involved, but
+// never under a hundred-thousandth of a metre. What a matrix round trip leaves on an axis nobody touched is a few spacings of the coordinates it
+// went through, so the threshold grows with them: a fixed fraction of the LOCAL value (1e-5 of it) made a 8 cm pointer move at x = 10000 "no
+// move", and the object was left off the lattice, while the same move at x = 0 snapped.
+constexpr float kMovedFloor = 1e-5f;
+constexpr float kMovedSpacings = 8.0f;
+
 // A line count on a lattice of `step` between `lo` and `hi` (both included). Doubles, so a view of 1e30 does not overflow an integer.
 double latticeCount(double lo, double hi, double step) {
     const double count = std::floor(hi / step) - std::ceil(lo / step) + 1.0;
@@ -51,8 +60,12 @@ double latticeCount(double lo, double hi, double step) {
 
 float SnapValue(float value, float step) {
     if (!std::isfinite(value) || !usableStep(step)) return value;
+    // A step so small that value / step is not a float, or a product that is not one, is a lattice a float cannot hold: the value stays.
+    const float quotient = value / step;
+    if (!std::isfinite(quotient)) return value;
     // std::round is halves away from zero; the product is the lattice point.
-    return std::round(value / step) * step;
+    const float snapped = std::round(quotient) * step;
+    return std::isfinite(snapped) ? snapped : value;
 }
 
 glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const glm::vec3& step, const glm::mat4& frame) {
@@ -65,11 +78,17 @@ glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const g
     const glm::vec3 from = identity ? before : glm::vec3(toLocal * glm::vec4(before, 1.0f));
     const glm::vec3 to = identity ? after : glm::vec3(toLocal * glm::vec4(after, 1.0f));
 
+    // The noise floor is measured in WORLD coordinates (the frame's own translation is one of them: the inverse carries it), and handed to each
+    // local axis through the length of that axis's row of the inverse, so a parent that is scaled gets its own units.
+    const float magnitude = std::max(maxAbs(before), std::max(maxAbs(after), identity ? 0.0f : maxAbs(glm::vec3(frame[3]))));
+    const float worldThreshold = std::max(kMovedFloor, kMovedSpacings * std::numeric_limits<float>::epsilon() * magnitude);
+    const glm::mat3 toLocalLinear(toLocal);
+
     glm::vec3 snapped = to;
     bool moved = false;
     for (int axis = 0; axis < 3; ++axis) {
-        const float scale = std::max(1.0f, std::max(std::fabs(from[axis]), std::fabs(to[axis])));
-        if (std::fabs(to[axis] - from[axis]) > 1e-5f * scale) {
+        const float rowScale = identity ? 1.0f : glm::length(glm::vec3(toLocalLinear[0][axis], toLocalLinear[1][axis], toLocalLinear[2][axis]));
+        if (std::fabs(to[axis] - from[axis]) > worldThreshold * rowScale) {
             moved = true;
             snapped[axis] = SnapValue(to[axis], step[axis]);
         }

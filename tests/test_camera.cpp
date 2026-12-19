@@ -1777,6 +1777,58 @@ static void testDropToGroundMovesAChildThroughItsWorldMatrix() {
     CHECK(std::fabs(TransformSystem::GetWorldMatrix(registry, child)[3].y - 0.5f) < 1e-3f);
 }
 
+// ====================================================================================================================
+// S23, the review pass: each case below was written against the code as the review found it and run red first
+// (/home/user/w4-evidence/S23/review/, the commit message of the fix quotes the failing run).
+// ====================================================================================================================
+
+static void testSnapValueNeverTurnsAFiniteValueIntoAnInfinity() {
+    // value / step overflows a float: the lattice cannot be built, so the value is what it was.
+    CHECK(sameBits(Placement::SnapValue(3.0e38f, 0.5f), 3.0e38f));
+    CHECK(sameBits(Placement::SnapValue(1.0e20f, 1.0e-30f), 1.0e20f));
+    // A denormal step is a lattice of nothing a float can say.
+    CHECK(sameBits(Placement::SnapValue(1.0f, 1.0e-40f), 1.0f));
+    // The product can overflow where the quotient does not.
+    CHECK(std::isfinite(Placement::SnapValue(std::numeric_limits<float>::max(), 1.0e30f)));
+    CHECK(std::isfinite(Placement::SnapValue(-std::numeric_limits<float>::max(), 1.0e30f)));
+    // And nothing that was rounded before is rounded differently now.
+    CHECK_NEAR(Placement::SnapValue(7.3f, 0.5f), 7.5f);
+    CHECK_NEAR(Placement::SnapValue(-0.5f, 1.0f), -1.0f);
+}
+
+static void testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt() {
+    // The noise floor of a position is the spacing of the floats around it, so it grows with the coordinate. A fixed fraction of the
+    // coordinate (1e-5 of it, a tenth of a metre at x = 10000) made a pointer move of 8 cm "no move", and the object was left off the lattice.
+    const glm::vec3 step(0.25f);
+    const glm::vec3 far = Placement::SnapMovedAxes(glm::vec3(10000.0f, 3.1f, 0.0f), glm::vec3(10000.08f, 3.1f, 0.0f), step, glm::mat4(1.0f));
+    CHECK_MSG(sameBits(far.x, 10000.0f), "a drag of 8 cm at x = 10000 is a move, and lands on the lattice");
+    CHECK_MSG(sameBits(far.y, 3.1f), "the axis it did not touch is exactly as it was");
+
+    const glm::vec3 farther = Placement::SnapMovedAxes(glm::vec3(100000.0f, 0.0f, 0.0f), glm::vec3(100000.203125f, 0.0f, 0.0f), glm::vec3(0.5f), glm::mat4(1.0f));
+    CHECK_MSG(sameBits(farther.x, 100000.0f), "and at x = 100000, where one float step is 7.8 mm and a fixed fraction of the coordinate is a metre");
+
+    // A difference of two floats' spacing at that size is still the rounding of a matrix round trip, not a drag.
+    const float spacing = 0.0009765625f; // 2^-10: the float spacing around 10000
+    const glm::vec3 noisy(10000.0f + 2.0f * spacing, 3.1f, 0.0f);
+    CHECK_MSG(sameBits3(Placement::SnapMovedAxes(glm::vec3(10000.0f, 3.1f, 0.0f), noisy, step, glm::mat4(1.0f)), noisy), "two ulps are not a move");
+
+    // In a frame that is turned and far from the origin an axis the drag did not touch stays put: its difference is the noise of the
+    // inverse, which is measured against the coordinates of the frame and not against the small local number.
+    const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(100.0f, 50.0f, -80.0f)) * glm::rotate(glm::mat4(1.0f), glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 toLocal = glm::inverse(frame);
+    int snappedByMistake = 0;
+    for (int i = 0; i < 200; ++i) {
+        const float y = 0.123f + 0.0137f * static_cast<float>(i);
+        const float z = -2.2f + 0.011f * static_cast<float>(i);
+        const glm::vec3 before = glm::vec3(frame * glm::vec4(0.37f, y, z, 1.0f));
+        const glm::vec3 after = glm::vec3(frame * glm::vec4(1.4f, y, z, 1.0f));
+        const glm::vec3 local = glm::vec3(toLocal * glm::vec4(Placement::SnapMovedAxes(before, after, glm::vec3(1.0f), frame), 1.0f));
+        if (std::fabs(local.x - 1.0f) > 1e-3f) ++snappedByMistake;
+        if (std::fabs(local.y - y) > 1e-3f || std::fabs(local.z - z) > 1e-3f) ++snappedByMistake;
+    }
+    CHECK_MSG(snappedByMistake == 0, "an x drag in a far, turned frame rounds x and leaves y and z where they were, to the rounding of the world coordinates");
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -1867,6 +1919,10 @@ static void runTests() {
     testDropToGroundRestsTheBottomOnTheFirstColliderBelow();
     testDropToGroundFallsBackToTheGroundPlaneAndNeverLifts();
     testDropToGroundMovesAChildThroughItsWorldMatrix();
+
+    // S23, the review pass.
+    testSnapValueNeverTurnsAFiniteValueIntoAnInfinity();
+    testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).

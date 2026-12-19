@@ -28,7 +28,7 @@ namespace Placement {
 
 // `value` rounded to the nearest multiple of `step`, halves away from zero (0.5 -> 1, -0.5 -> -1). A step that is not positive and
 // finite, or a value that is not finite, comes back as it was: a lattice that cannot be built is no lattice, and snapping to nothing
-// must never turn a position into NaN.
+// must never turn a position into NaN or an infinity (that includes a step so small that value / step overflows a float).
 float SnapValue(float value, float step);
 
 // Absolute snapping of a gizmo move. ImGuizmo's own translate snap is relative to where the drag began (an object at 0.37 with a step
@@ -36,9 +36,12 @@ float SnapValue(float value, float step);
 //
 // `before` and `after` are the entity's world position before and after the gizmo's move; `frame` is the matrix whose axes the
 // lattice lies along: the identity for World, the parent's world matrix for Local (so the numbers the inspector shows are the rounded
-// ones). Only the axes the move changed (by more than 1e-5, relative to the larger of the two values and 1) are rounded; an axis the
-// drag did not touch keeps exactly the value it had, so grabbing one handle never moves the object on the others. A move that changed
-// nothing returns `after` bit for bit (pressing a handle does not jump the object), and so does a frame that has no inverse.
+// ones). Only the axes the move changed are rounded: an axis moved by more than 1e-5 of a metre AND by more than eight spacings of the
+// floats around the largest world coordinate involved (so the dead zone does not grow with the numbers, as a fraction of the value did).
+// An axis the drag did not touch keeps the value it had, so grabbing one handle never moves the object on the others: bit for bit for the
+// identity frame, and to the rounding of the world coordinates for any other (the position goes through the frame's inverse and back, so
+// an axis of a turned parent is the number it was to a few spacings of the coordinates, and no more). A move that changed nothing returns
+// `after` bit for bit (pressing a handle does not jump the object), and so does a frame that has no inverse.
 glm::vec3 SnapMovedAxes(const glm::vec3& before, const glm::vec3& after, const glm::vec3& step, const glm::mat4& frame);
 
 // What the toolbar holds. Off by default, so an editor that never asked for rounding does not start doing it. Not persisted.
