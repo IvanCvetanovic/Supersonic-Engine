@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -269,5 +269,5 @@
+             entry.pendingStat = seen;
+             if (entry.unsettled < UINT32_MAX) ++entry.unsettled;
+-            if (entry.unsettled == kQuickLooks + 1) {
++            if (entry.unsettled > kQuickLooks) {
+                 SUPERSONIC_LOG_WARN("AssetWatcher") << path << " has not held still for " << kQuickLooks << " looks (" << (held ? "it is empty, or not a file" : "something is still writing it")
+                                                     << "): looking at it less often until it does; it is reloaded when it settles.";

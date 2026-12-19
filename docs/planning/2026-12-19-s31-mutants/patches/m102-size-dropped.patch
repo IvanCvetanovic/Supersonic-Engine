@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -29,5 +29,5 @@
+     std::error_code sizeError;
+     const auto size = fs::file_size(path, sizeError);
+-    out.size = sizeError ? 0 : static_cast<uint64_t>(size);
++    (void)size; (void)sizeError; out.size = 0;
+     return true;
+ }

@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -301,5 +301,5 @@
+ 
+ bool looksLikeAPath(const Member& member) {
+-    if (member.structName == "UIStateSkin") return true;
++
+     std::string lower = member.name;
+     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });

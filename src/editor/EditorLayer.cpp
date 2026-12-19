@@ -107,6 +107,23 @@ void EditorLayer::SetScriptHostInfo(bool pluginLoaded, const std::string& status
     m_scriptReloadCount = reloadCount;
 }
 
+bool EditorLayer::HasUnsavedEdits(entt::registry& registry) {
+    if (m_sceneManager && m_sceneManager->IsDirty()) return true;
+    // The conditions under which handleUndoRedo does not look: a gizmo drag, an active widget or a held button is an edit being made, and the scene is changing every frame.
+    // Not committed from here either (one undo step a frame is what that rule exists to avoid); the scene has an unsaved edit and that is the answer. Without an ImGui
+    // context there is no pointer and no item, so nothing is in flight. (`ImGuizmo::IsUsing()` is true only while a drag holds the button, so it adds nothing to the
+    // button's condition that a suite could tell apart; it stays as the statement of what the check is for.)
+    if (ImGui::GetCurrentContext() &&
+        (ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+        return true;
+    }
+    if (m_history.CommitIfChanged(registry)) {
+        if (m_sceneManager) m_sceneManager->MarkDirty();
+        return true;
+    }
+    return false;
+}
+
 void EditorLayer::ApplyPendingResize() {
     if (!m_offscreenPass) return;
     if (m_desiredViewportWidth == 0 || m_desiredViewportHeight == 0) return;

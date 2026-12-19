@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -47,5 +47,5 @@
+ 
+     // Whether a failed read of `path` into `slot` would leave it lighting the scene with the cubes it holds: it was invalidated, holds a map, and is built from this file.
+-    bool KeepsOnFailedRead(size_t slot, const std::string& path) const { return m_stale[slot] && m_hasMap[slot] && m_paths[slot] == path; }
++    bool KeepsOnFailedRead(size_t slot, const std::string& path) const { return (static_cast<void>(path), m_stale[slot] && m_hasMap[slot]); }
+ 
+     // The slot was given back: nothing is asked of it, and the renderer loads the constant black cube behind it.

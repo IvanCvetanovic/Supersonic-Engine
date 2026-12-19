@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -261,5 +261,4 @@
+         if (entry.present && seen == entry.confirmed) {
+             entry.pending = false;   // it went back to what it was: nothing to reload
+-            entry.unsettled = 0;
+             entry.nextDue = nextRegular(entry.origin, now);
+             continue;

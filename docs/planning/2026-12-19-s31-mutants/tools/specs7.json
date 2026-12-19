@@ -1,0 +1,378 @@
+[
+ {
+  "id": "r01-playing-writes-the-status-line",
+  "file": "src/core/AssetReload.cpp",
+  "old": "said.log = openPath + \" changed on disk while it is playing; the playing scene is left alone. Stop, then open it again.\";\n            said.warn = true;",
+  "new": "said.log = openPath + \" changed on disk while it is playing; the playing scene is left alone. Stop, then open it again.\";\n            said.statusLine = said.log;\n            said.warn = true;",
+  "what": "a playing scene's answer writes the status line again: the viewport loses a row at the moment somebody saves the file, and a scene that reads the view hashes differently",
+  "mode": "cpp"
+ },
+ {
+  "id": "r02-edited-answer-without-a-status-line",
+  "file": "src/core/AssetReload.cpp",
+  "old": "            said.statusIsError = true;\n",
+  "new": "",
+  "what": "the kept-because-edited answer is no longer drawn in the warning colour",
+  "mode": "cpp"
+ },
+ {
+  "id": "r03-reload-answer-silent-in-the-log",
+  "file": "src/core/AssetReload.cpp",
+  "old": "said.log = openPath + \" changed on disk and has no unsaved edits here; opening it again.\";",
+  "new": "",
+  "what": "a scene opened again says nothing in the log",
+  "mode": "cpp"
+ },
+ {
+  "id": "r10-keeps-without-the-stale-flag",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "m_stale[slot] && m_hasMap[slot] && m_paths[slot] == path",
+  "new": "m_hasMap[slot] && m_paths[slot] == path",
+  "what": "a slot that was never invalidated keeps a map its read failed to replace",
+  "mode": "hdr"
+ },
+ {
+  "id": "r11-keeps-without-a-map",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "m_stale[slot] && m_hasMap[slot] && m_paths[slot] == path",
+  "new": "m_stale[slot] && m_paths[slot] == path",
+  "what": "a slot that held no map is given one by a failed read",
+  "mode": "hdr"
+ },
+ {
+  "id": "r12-keeps-for-another-path",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "m_stale[slot] && m_hasMap[slot] && m_paths[slot] == path",
+  "new": "(static_cast<void>(path), m_stale[slot] && m_hasMap[slot])",
+  "what": "a failed read of ANOTHER file leaves the slot lit by the first file's cubes",
+  "mode": "hdr"
+ },
+ {
+  "id": "r13-record-never-keeps",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "m_hasMap[slot] = hasMap || keepsWhatItHad;",
+  "new": "m_hasMap[slot] = hasMap || (keepsWhatItHad && false);",
+  "what": "the defect: a failed re-read turns the mask bit off and drops the scene to the analytic grey",
+  "mode": "hdr"
+ },
+ {
+  "id": "r14-record-keeps-the-failed-path-unrecorded",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_paths[slot] = path;\n        m_intensities[slot] = intensity;\n        m_hasMap[slot] = hasMap || keepsWhatItHad;",
+  "new": "        m_intensities[slot] = intensity;\n        m_hasMap[slot] = hasMap || keepsWhatItHad;",
+  "what": "the failed file is not recorded: the slot is wanted again on every frame (a reload loop)",
+  "mode": "hdr"
+ },
+ {
+  "id": "r20-quick-looks-one-short",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "if (looks <= kQuickLooks) return options.settleInterval;",
+  "new": "if (looks < kQuickLooks) return options.settleInterval;",
+  "what": "the cadence falls back one look early",
+  "mode": "cpp"
+ },
+ {
+  "id": "r21-held-and-moving-swapped",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "const double wait = held ? Backoff(options, looks - kQuickLooks) : options.interval;",
+  "new": "const double wait = held ? options.interval : Backoff(options, looks - kQuickLooks);",
+  "what": "a file that is moving backs off and one that is stuck is looked at once an interval",
+  "mode": "cpp"
+ },
+ {
+  "id": "r22-unsettled-floor-lost",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "return std::max(wait, options.settleInterval);",
+  "new": "return wait;",
+  "what": "an interval shorter than the settle interval is looked at more often than a settle interval",
+  "mode": "cpp"
+ },
+ {
+  "id": "r23-backoff-exponent-from-the-first-look",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "Backoff(options, looks - kQuickLooks)",
+  "new": "Backoff(options, looks)",
+  "what": "the held back-off starts eight doublings in",
+  "mode": "cpp"
+ },
+ {
+  "id": "r25-counter-kept-after-a-new-change",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "            entry.pendingStat = seen;\n            entry.unsettled = 0;   // the count of a change starts here, and nothing reads it between two (a settle, a revert and an Acknowledge need not clear it)",
+  "new": "            entry.pendingStat = seen;",
+  "what": "a new change starts where the last one left the count (the only reset left: the three deleted ones were redundant with it)",
+  "mode": "cpp"
+ },
+ {
+  "id": "r28-warning-every-look",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "if (entry.unsettled == kQuickLooks + 1) {",
+  "new": "if (entry.unsettled > kQuickLooks) {",
+  "what": "the log says it at every look past the eighth",
+  "mode": "cpp"
+ },
+ {
+  "id": "r29-folder-key-ignores-the-extension",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "return directory + '\\n' + extension;",
+  "new": "static_cast<void>(extension);\n    return directory;",
+  "what": "a second extension for a folder is ignored without a word (the defect)",
+  "mode": "cpp"
+ },
+ {
+  "id": "r30-unsaved-never-commits",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "    if (m_history.CommitIfChanged(registry)) {",
+  "new": "    if (false && m_history.CommitIfChanged(registry)) {",
+  "what": "an edit the flag has not heard of is not found",
+  "mode": "cpp"
+ },
+ {
+  "id": "r31-unsaved-commits-in-flight",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "    if (ImGui::GetCurrentContext() &&\n        (ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {",
+  "new": "    if (false) {",
+  "what": "a drag in flight is serialised and committed as one undo step",
+  "mode": "cpp"
+ },
+ {
+  "id": "r32-unsaved-ignores-the-flag",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "    if (m_sceneManager && m_sceneManager->IsDirty()) return true;\n",
+  "new": "",
+  "what": "an edit the flag already knows is looked for again (and, when the history has it, missed)",
+  "mode": "cpp"
+ },
+ {
+  "id": "r33-unsaved-does-not-flag",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "        if (m_sceneManager) m_sceneManager->MarkDirty();\n",
+  "new": "",
+  "what": "the edit is found and the scene is not flagged: the title bar and the quit prompt do not know",
+  "mode": "cpp"
+ },
+ {
+  "id": "r34-unsaved-in-flight-needs-no-context",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "    if (ImGui::GetCurrentContext() &&\n        (ImGuizmo::IsUsing()",
+  "new": "    if (true &&\n        (ImGuizmo::IsUsing()",
+  "what": "ImGui is asked without a context (a headless call crashes)",
+  "mode": "cpp"
+ },
+ {
+  "id": "r35-unsaved-mouse-not-read",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "|| ImGui::IsMouseDown(ImGuiMouseButton_Left))) {",
+  "new": ")) {",
+  "what": "the held mouse button is not an edit in flight",
+  "mode": "cpp"
+ },
+ {
+  "id": "r36-unsaved-widget-not-read",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() ||",
+  "new": "ImGuizmo::IsUsing() ||",
+  "what": "an active widget is not an edit in flight",
+  "mode": "cpp"
+ },
+ {
+  "id": "r37-unsaved-gizmo-not-read",
+  "file": "src/editor/EditorLayer.cpp",
+  "old": "ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() ||",
+  "new": "ImGui::IsAnyItemActive() ||",
+  "what": "a gizmo drag is not an edit in flight",
+  "mode": "cpp"
+ },
+ {
+  "id": "r40-digit-separator-never",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    return i > 0 && i + 1 < text.size() && std::isxdigit(static_cast<unsigned char>(text[i - 1])) && std::isxdigit(static_cast<unsigned char>(text[i + 1]));",
+  "new": "    static_cast<void>(text);\n    static_cast<void>(i);\n    return false;",
+  "what": "1'000'000'000 opens a character literal that swallows the header",
+  "mode": "cpp"
+ },
+ {
+  "id": "r41-raw-string-not-read",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    if (i == 0 || text[i] != '\"' || text[i - 1] != 'R') return i;",
+  "new": "    return i;",
+  "what": "a raw string is read as an ordinary one: a `//` or a `\"` in it is a comment or a string",
+  "mode": "cpp"
+ },
+ {
+  "id": "r42-define-continuation-lost",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "                    if (before == 0 || text[before - 1] != '\\\\') break;",
+  "new": "                    break;",
+  "what": "the lines of a multi-line #define are read as code",
+  "mode": "cpp"
+ },
+ {
+  "id": "r43-aliases-forgotten-between-headers",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "        for (const Member& member : membersOf(header, aliases)) {",
+  "new": "        std::set<std::string> fresh;\n        for (const Member& member : membersOf(header, fresh)) {",
+  "what": "an alias made in one header is not known in the next",
+  "mode": "cpp"
+ },
+ {
+  "id": "r44-only-the-first-declarator",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    for (const std::string& piece : splitTopLevel(statement.substr(at))) {",
+  "new": "    for (const std::string& piece : std::vector<std::string>{splitTopLevel(statement.substr(at)).front()}) {",
+  "what": "`std::string a, b;` names only a",
+  "mode": "cpp"
+ },
+ {
+  "id": "r45-containers-not-opened",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    if (angle != std::string::npos && containers.count(name) && type.back() == '>') {",
+  "new": "    if (false) {",
+  "what": "an optional, an array, a vector of strings are not strings",
+  "mode": "cpp"
+ },
+ {
+  "id": "r46-char-arrays-not-read",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "if (stringLike || parts[2].matched) declaration.names.push_back(parts[1].str());",
+  "new": "if (stringLike) declaration.names.push_back(parts[1].str());",
+  "what": "`char path[260]` is no member",
+  "mode": "cpp"
+ },
+ {
+  "id": "r47-char-pointers-not-read",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    if (type == \"char *\" || type == \"char*\") return true;\n",
+  "new": "",
+  "what": "`const char* path` is no member",
+  "mode": "cpp"
+ },
+ {
+  "id": "r48-anonymous-scope-not-inherited",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "else if (!isEnum && std::regex_search(named, anonymousHead) && !scopes.empty()) scope = scopes.back();",
+  "new": "",
+  "what": "an anonymous union or struct is not its struct",
+  "mode": "cpp"
+ },
+ {
+  "id": "r49-attributes-on-a-struct-not-read",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "            const std::string named = std::regex_replace(std::regex_replace(statement, attributes, \" \"), alignas_, \" \");",
+  "new": "            const std::string named = statement;",
+  "what": "`struct alignas(16) C` and `struct [[nodiscard]] C` are no struct",
+  "mode": "cpp"
+ },
+ {
+  "id": "r52-using-alias-ignored",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    static const std::regex usingAlias(R\"(^\\s*using\\s+(\\w+)\\s*=\\s*(.+)$)\");",
+  "new": "    static const std::regex usingAlias(R\"(^\\s*usingg\\s+(\\w+)\\s*=\\s*(.+)$)\");",
+  "what": "`using P = std::string;` makes no alias",
+  "mode": "cpp"
+ },
+ {
+  "id": "r53-typedef-ignored",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    static const std::regex typedefAlias(R\"(^\\s*typedef\\s+(.+?)\\s+(\\w+)\\s*$)\");",
+  "new": "    static const std::regex typedefAlias(R\"(^\\s*typedeff\\s+(.+?)\\s+(\\w+)\\s*$)\");",
+  "what": "`typedef std::string P;` makes no alias",
+  "mode": "cpp"
+ },
+ {
+  "id": "r54-fs-path-not-read",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "name == \"filesystem::path\" || name == \"fs::path\"",
+  "new": "name == \"filesystem::path\"",
+  "what": "`fs::path` is no path",
+  "mode": "cpp"
+ },
+ {
+  "id": "r60-a-component-header-left-off-the-list",
+  "file": "tests/test_assetwatcher.cpp",
+  "old": "\"src/core/Light2D.hpp\", ",
+  "new": "",
+  "what": "a header that defines a component and is not scanned (the guard must fail)",
+  "mode": "cpp"
+ },
+ {
+  "id": "w01-meta-literal-true",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": ".meta = !m_manifest.isGame",
+  "new": ".meta = true",
+  "what": "a packaged game watches a .meta per picture",
+  "mode": "text"
+ },
+ {
+  "id": "w02-bulk-literal-true",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": ".bulk = m_manifest.assetWatchOverlays",
+  "new": ".bulk = true",
+  "what": "the overlay is watched whatever the game asks",
+  "mode": "text"
+ },
+ {
+  "id": "w03-bulk-and-meta-swapped",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": ".bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame",
+  "new": ".bulk = !m_manifest.isGame, .meta = m_manifest.assetWatchOverlays",
+  "what": "the policy's two answers swapped",
+  "mode": "text"
+ },
+ {
+  "id": "w04-saved-hook-in-games-too",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "if (!m_manifest.isGame) m_sceneManager.SetSavedHook(",
+  "new": "m_sceneManager.SetSavedHook(",
+  "what": "a game acknowledges saves of a scene it never watches",
+  "mode": "text"
+ },
+ {
+  "id": "w05-drag-drop-request-dropped",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();",
+  "new": "",
+  "what": "a path dropped on a component is watched up to eight frames late",
+  "mode": "text"
+ },
+ {
+  "id": "w06-scene-load-request-dropped",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "            m_sweptSceneGeneration = sceneNow;\n            m_assetSweepPacer.Request();",
+  "new": "            m_sweptSceneGeneration = sceneNow;",
+  "what": "the paths of a scene just loaded are watched up to eight frames late",
+  "mode": "text"
+ },
+ {
+  "id": "w07-prefab-folder-extension-wrong",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "WatchDirectory(\"assets/prefabs\", \".prefab\")",
+  "new": "WatchDirectory(\"assets/prefabs\", \".prefabs\")",
+  "what": "the prefab folder lists nothing",
+  "mode": "text"
+ },
+ {
+  "id": "w08-status-line-unconditional",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "if (m_editorLayer && !said.statusLine.empty()) m_editorLayer->SetStatus",
+  "new": "if (m_editorLayer) m_editorLayer->SetStatus",
+  "what": "an announcement with no words blanks the status line",
+  "mode": "text"
+ },
+ {
+  "id": "w09-unsaved-question-dropped",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "if (change == OpenSceneChange::Reload && m_editorLayer && m_editorLayer->HasUnsavedEdits(m_registry)) change = OpenSceneChange::KeptBecauseEdited;",
+  "new": "",
+  "what": "a scene edited in the last eight frames is read over from disk",
+  "mode": "text"
+ },
+ {
+  "id": "w10-scene-watched-in-games-too",
+  "file": "src/core/SupersonicApp.cpp",
+  "old": "            if (!m_manifest.isGame) {\n                const std::string& open = m_sceneManager.CurrentPath();",
+  "new": "            {\n                const std::string& open = m_sceneManager.CurrentPath();",
+  "what": "a packaged game watches a scene file it never saves",
+  "mode": "text"
+ }
+]

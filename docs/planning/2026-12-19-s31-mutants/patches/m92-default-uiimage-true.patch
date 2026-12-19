@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -31,5 +31,5 @@
+     virtual bool InvalidateMesh(const std::string& key) { (void)key; return false; }
+     // The UIImageStore, keyed by the file's path.
+-    virtual bool InvalidateUIImage(const std::string& path) { (void)path; return false; }
++    virtual bool InvalidateUIImage(const std::string& path) { (void)path; return true; }
+     // The renderer's environment probes: a slot holding this HDRI is read again by the next frame.
+     virtual bool InvalidateEnvironment(const std::string& path) { (void)path; return false; }

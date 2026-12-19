@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -27,5 +27,5 @@
+     virtual void NotifyEditor(const std::string& path) { (void)path; }
+     // The TextureRegistry, keyed by the file's path.
+-    virtual bool InvalidateTexture(const std::string& path) { (void)path; return false; }
++    virtual bool InvalidateTexture(const std::string& path) { (void)path; return true; }
+     // The MeshRegistry, keyed as it keys a file: "file:" + path.
+     virtual bool InvalidateMesh(const std::string& key) { (void)key; return false; }

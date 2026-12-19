@@ -1,0 +1,8 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -31,5 +31,4 @@
+     outcome.reloaded |= targets.ReloadAudio(path);
+     outcome.reloaded |= targets.InvalidateHull(path);
+-    targets.ClearPrefabCache();
+     return outcome;
+ }

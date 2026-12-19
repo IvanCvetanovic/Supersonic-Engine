@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -90,5 +90,4 @@
+     // Rounding can land the product on `now` or just under it (a quotient of 2.9999999999999996 where the exact one is 3), and a look due at `now` would be made again by
+     // the next poll of the same frame: one stat too many in an interval, which is the number the cost model counts.
+-    if (next <= now) next += interval;
+     return next;
+ }

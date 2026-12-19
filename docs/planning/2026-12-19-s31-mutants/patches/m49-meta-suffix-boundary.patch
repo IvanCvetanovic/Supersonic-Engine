@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -10,5 +10,5 @@
+ bool IsMetaPath(const std::string& path) {
+     static const std::string suffix = ".meta";
+-    return path.size() > suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
++    return path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -33,5 +33,5 @@
+     // The slot was built from `path` at `intensity`; `hasMap` is whether a file was read (a constant colour, or a file that would not load, has none).
+     void Record(size_t slot, const std::string& path, float intensity, bool hasMap) {
+-        m_paths[slot] = path;
++        (void)path;
+         m_intensities[slot] = intensity;
+         m_hasMap[slot] = hasMap;

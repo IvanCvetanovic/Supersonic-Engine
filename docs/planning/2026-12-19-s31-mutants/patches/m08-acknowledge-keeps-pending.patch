@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -159,5 +159,4 @@
+     it->second.confirmed = now;
+     it->second.present = true;
+-    it->second.pending = false;
+     it->second.failures = 0;
+ }

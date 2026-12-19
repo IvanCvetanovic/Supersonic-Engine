@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -37,5 +37,5 @@
+     virtual bool ReloadMaterial(const std::string& path) { (void)path; return false; }
+     // The animation library: the rigs and clips of a model file.
+-    virtual bool ReloadAnimation(const std::string& path) { (void)path; return false; }
++    virtual bool ReloadAnimation(const std::string& path) { (void)path; return true; }
+     // The audio engine: a voice reading the clip is stopped and the clip is read again.
+     virtual bool ReloadAudio(const std::string& path) { (void)path; return false; }

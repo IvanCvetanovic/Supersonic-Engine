@@ -1,0 +1,8 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -119,5 +119,4 @@
+     }
+     if (m_history.CommitIfChanged(registry)) {
+-        if (m_sceneManager) m_sceneManager->MarkDirty();
+         return true;
+     }

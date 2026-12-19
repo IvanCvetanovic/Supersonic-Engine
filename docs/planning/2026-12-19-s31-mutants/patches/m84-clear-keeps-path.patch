@@ -1,0 +1,8 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -41,5 +41,4 @@
+     // The slot was given back: nothing is asked of it, and the renderer loads the constant black cube behind it.
+     void Clear(size_t slot) {
+-        m_paths[slot].clear();
+         m_intensities[slot] = 1.0f;
+         m_hasMap[slot] = false;

@@ -1,0 +1,9 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2094,5 +2094,5 @@
+             // And, in the editor, the file of the open scene (S31): an edit made to it in another program. Moved with the scene: the one it was
+             // watching is forgotten when another is opened or the scene is saved under another name.
+-            if (!m_manifest.isGame) {
++            {
+                 const std::string& open = m_sceneManager.CurrentPath();
+                 if (open != m_watchedScenePath) {

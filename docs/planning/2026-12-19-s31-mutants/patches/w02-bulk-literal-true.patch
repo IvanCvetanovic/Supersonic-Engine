@@ -1,0 +1,9 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2090,5 +2090,5 @@
+             // packaged game's players do not re-import a texture while it runs, and each sidecar is one more look every interval.
+             AssetRefs::WatchAll(m_registry, m_assetWatcher,
+-                                AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});
++                                AssetRefs::WatchPolicy{.bulk = true, .meta = !m_manifest.isGame});
+ 
+             // And, in the editor, the file of the open scene (S31): an edit made to it in another program. Moved with the scene: the one it was

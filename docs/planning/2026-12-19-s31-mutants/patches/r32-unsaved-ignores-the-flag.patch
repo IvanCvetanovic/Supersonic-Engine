@@ -1,0 +1,8 @@
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -109,5 +109,4 @@
+ 
+ bool EditorLayer::HasUnsavedEdits(entt::registry& registry) {
+-    if (m_sceneManager && m_sceneManager->IsDirty()) return true;
+     // The conditions under which handleUndoRedo does not look: a gizmo drag, an active widget or a held button is an edit being made, and the scene is changing every frame.
+     // Not committed from here either (one undo step a frame is what that rule exists to avoid); the scene has an unsaved edit and that is the answer. Without an ImGui

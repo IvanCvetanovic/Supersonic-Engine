@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -344,5 +344,5 @@
+     static const std::regex declarator(R"(^(\w+)\s*(\[[^\]]*\])?\s*(?:=.*)?$)");
+     static const std::regex specifier(R"(^(?:inline|mutable|const|volatile)\b\s*)");
+-    static const std::regex notAMember(R"(\b(?:static|typedef|using|friend|extern|return|template|operator|virtual)\b)");
++    static const std::regex notAMember(R"(\b(?:typedef|using|friend|extern|return|template|operator|virtual)\b)");
+     statement = collapsed(std::regex_replace(std::regex_replace(statement, attributes, " "), alignas_, " "));
+     if (std::regex_search(statement, notAMember)) return std::nullopt;

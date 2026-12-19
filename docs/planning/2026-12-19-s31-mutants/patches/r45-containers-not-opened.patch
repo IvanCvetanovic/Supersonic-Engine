@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -323,5 +323,5 @@
+     if (aliases.count(name)) return true;
+     static const std::set<std::string> containers = {"optional", "vector", "array", "set", "unordered_set", "list", "deque", "map", "unordered_map", "pair"};
+-    if (angle != std::string::npos && containers.count(name) && type.back() == '>') {
++    if (false) {
+         for (const std::string& argument : splitTopLevel(type.substr(angle + 1, type.size() - angle - 2))) {
+             if (isStringLike(argument, aliases)) return true;

@@ -1,0 +1,9 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -631,5 +631,5 @@
+         // reset as for any other load: they describe the scene that was open.
+         if (change == OpenSceneChange::Reload) m_sceneManager.RequestLoad(open);
+-        if (m_editorLayer && !said.statusLine.empty()) m_editorLayer->SetStatus(said.statusLine, said.statusIsError);
++        if (m_editorLayer) m_editorLayer->SetStatus(said.statusLine, said.statusIsError);
+     });
+     // The editor's own saves of the open scene are not somebody else's edits (SceneManager tells whoever asks, once the write succeeded).

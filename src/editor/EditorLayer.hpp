@@ -117,6 +117,14 @@ public:
     // material library are.
     void SetSceneManager(SceneManager* manager) { m_sceneManager = manager; }
 
+    // Whether the open scene holds changes that are not on disk, for the one caller that has to decide NOW: the asset watcher saying the scene's own file changed under
+    // the editor (S31 review). SceneManager::IsDirty is not that answer: the flag is the undo check's, which runs once every kFramesBetweenUndoChecks frames and not at
+    // all while an edit is in flight, so an edit made a moment ago, or being made this frame, is in no flag yet, and reading the file over it would drop it. True when
+    // the flag is set; true, without touching the history, while an edit is in flight (a gizmo drag, a field being edited, the left button down: committing mid-drag
+    // is a step a frame); and true when the history sees a change now, which it records and flags as the next check would have. Serialises the scene, so ask only when
+    // the answer decides something. Needs no ImGui context (without one nothing is in flight).
+    bool HasUnsavedEdits(entt::registry& registry);
+
     VulkanOffscreen& GetOffscreen() { return *m_offscreenPass; }
     SceneHierarchyPanel& GetHierarchyPanel() { return m_hierarchyPanel; }
     InspectorPanel& GetInspectorPanel() { return m_inspectorPanel; }

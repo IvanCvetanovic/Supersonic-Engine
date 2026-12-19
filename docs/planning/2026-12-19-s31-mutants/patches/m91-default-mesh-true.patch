@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -29,5 +29,5 @@
+     virtual bool InvalidateTexture(const std::string& path) { (void)path; return false; }
+     // The MeshRegistry, keyed as it keys a file: "file:" + path.
+-    virtual bool InvalidateMesh(const std::string& key) { (void)key; return false; }
++    virtual bool InvalidateMesh(const std::string& key) { (void)key; return true; }
+     // The UIImageStore, keyed by the file's path.
+     virtual bool InvalidateUIImage(const std::string& path) { (void)path; return false; }

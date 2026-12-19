@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -189,5 +189,5 @@
+         }
+         entry.failures = 0;
+-        const bool moved = !entry.present || seen != entry.last;
++        const bool moved = !entry.present;
+         entry.last = seen;
+         entry.present = true;

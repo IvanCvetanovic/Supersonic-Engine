@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -283,5 +283,4 @@
+         entry.present = true;
+         entry.pending = false;
+-        entry.unsettled = 0;
+         entry.nextDue = nextRegular(entry.origin, now);
+         changed.push_back(path);

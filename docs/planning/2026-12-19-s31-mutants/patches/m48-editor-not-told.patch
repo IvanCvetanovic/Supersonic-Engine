@@ -1,0 +1,8 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -22,5 +22,4 @@
+     }
+ 
+-    targets.NotifyEditor(path);
+     outcome.reloaded |= targets.InvalidateTexture(path);
+     outcome.reloaded |= targets.InvalidateMesh("file:" + path);

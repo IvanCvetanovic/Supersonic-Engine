@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -209,5 +209,4 @@
+ 
+     for (auto& [path, entry] : m_watched) {
+-        if (now < entry.nextDue) continue;
+ 
+         ++m_lastPollStats;

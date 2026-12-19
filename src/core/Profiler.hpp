@@ -37,6 +37,11 @@ enum class ProfileZone : std::size_t {
     ResourceSync,
     PoseEvaluation,
 
+    // The asset watcher's poll, once a frame, and the registry sweep that names its paths, once every eighth frame and when asked (S31). Its own zone because the
+    // cost of watching files is the one a game turns the watcher off for (Magic Portals measured 0.57 to 0.91 ms a frame for 30 to 47 paths before the poll was
+    // paced), and a number that nobody can read is a number nobody can hold the cadence to. The median is the poll's alone, the sweep is the worst.
+    AssetWatch,
+
     // The four halves of DrawFrame, which partition it exactly.
     //
     // One zone for the whole of it said 6.08 ms and answered nothing, because
@@ -87,7 +92,7 @@ public:
         static constexpr const char* kNames[kZoneCount] = {
             "Physics", "Audio", "Scripts", "Animation", "Particles",
             "Sprites", "Transform", "Editor UI", "ImGui Render", "Resource Sync",
-            "Pose Evaluation",
+            "Pose Evaluation", "Asset Watch",
             "Frame Wait", "Frame Prepare", "Shadow Record", "Scene Record",
             "Game Layers", "Undo Commit", "Queue Drain",
         };

@@ -2,8 +2,7 @@
 
 #include <iostream>
 
-#include "core/Components.hpp"
-#include "core/EnvironmentSettings.hpp"
+#include "core/AssetRefs.hpp"
 #include "core/Log.hpp"
 #include "core/MaterialLibrary.hpp"
 
@@ -31,75 +30,15 @@ RepointResult RepointAssets(entt::registry& registry, MaterialLibrary* materials
         // and skipped here rather than there.
         if (move.from.empty() || move.to.empty() || move.from == move.to) continue;
 
-        for (auto entity : registry.view<MeshComponent>()) {
-            if (repoint(registry.get<MeshComponent>(entity).filePath, move)) {
-                ++result.componentFields;
-            }
-        }
-
-        for (auto entity : registry.view<MaterialComponent>()) {
-            auto& material = registry.get<MaterialComponent>(entity);
-            // All five, including materialPath: a .material is an asset with an
-            // identity of its own, so renaming one has to follow just as a
-            // texture does. And the overlay and the gloss map, which a scene
-            // saves with a Guid like the other three maps.
-            if (repoint(material.albedoTexturePath, move)) ++result.componentFields;
-            if (repoint(material.normalTexturePath, move)) ++result.componentFields;
-            if (repoint(material.ormTexturePath, move)) ++result.componentFields;
-            if (repoint(material.overlayTexturePath, move)) ++result.componentFields;
-            if (repoint(material.glossTexturePath, move)) ++result.componentFields;
-            if (repoint(material.materialPath, move)) ++result.componentFields;
-        }
-
-        for (auto entity : registry.view<ConvexHullColliderComponent>()) {
-            if (repoint(registry.get<ConvexHullColliderComponent>(entity).sourcePath, move)) {
-                ++result.componentFields;
-            }
-        }
-
-        for (auto entity : registry.view<AudioSourceComponent>()) {
-            if (repoint(registry.get<AudioSourceComponent>(entity).soundFile, move)) {
-                ++result.componentFields;
-            }
-            // The cue file (S27) follows a rename too. The clips a cue names are inside the cue file, which is text the
-            // repointer does not read: a rename of one of those is the cue's author's to make.
-            if (repoint(registry.get<AudioSourceComponent>(entity).cue, move)) {
-                ++result.componentFields;
-            }
-        }
-
-        // A HUD image's picture (S13). `texture` is a runtime handle and is not a path: only the path moves.
-        for (auto entity : registry.view<UIImageComponent>()) {
-            if (repoint(registry.get<UIImageComponent>(entity).path, move)) {
-                ++result.componentFields;
-            }
-        }
-
-        // The pictures of a button's skin, a toggle and a slider (S14): every one an asset path, so every one follows a rename.
-        for (auto entity : registry.view<UIButtonComponent>()) {
-            UIStateSkin& skin = registry.get<UIButtonComponent>(entity).skin;
-            for (std::string* path : {&skin.normal, &skin.hover, &skin.pressed, &skin.disabled, &skin.focused}) {
-                if (repoint(*path, move)) ++result.componentFields;
-            }
-        }
-        for (auto entity : registry.view<UIToggleComponent>()) {
-            auto& toggle = registry.get<UIToggleComponent>(entity);
-            if (repoint(toggle.onImage, move)) ++result.componentFields;
-            if (repoint(toggle.offImage, move)) ++result.componentFields;
-        }
-        for (auto entity : registry.view<UISliderComponent>()) {
-            auto& slider = registry.get<UISliderComponent>(entity);
-            if (repoint(slider.trackImage, move)) ++result.componentFields;
-            if (repoint(slider.fillImage, move)) ++result.componentFields;
-            if (repoint(slider.handleImage, move)) ++result.componentFields;
-        }
-
-        // Not a component, so it is missed by any sweep over the registry's
-        // views - and it is the one asset path whose staleness is visible over
-        // the entire scene rather than on one object.
-        if (auto* environment = registry.ctx().find<EnvironmentSettings>()) {
-            if (repoint(environment->hdriPath, move)) ++result.environmentFields;
-        }
+        // Every path field of the scene, through the one table (AssetRefs): the same list the asset watcher's sweep reads, so a field that is
+        // watched is a field that follows a rename, and the other way round. It used to be a list of its own (with no reflection probe's HDRI in
+        // it), written out component by component. The scene's HDRI, which is not a component, is one of its rows, counted apart; the clips a
+        // cue names are inside the cue file, which is text this does not read: a rename of one of those is the cue's author's to make.
+        AssetRefs::ForEachMutable(registry, [&](AssetRefEdit& edit) {
+            if (!repoint(edit.path, move)) return;
+            if (edit.row.context) ++result.environmentFields;
+            else ++result.componentFields;
+        });
 
         // The second population of the same strings. MaterialSystem::Sync copies
         // these onto every component that names the asset every frame, so

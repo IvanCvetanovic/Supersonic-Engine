@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -222,5 +222,4 @@
+             continue;
+         }
+-        entry.failures = 0;
+ 
+         if (!entry.pending) {

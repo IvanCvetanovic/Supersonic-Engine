@@ -1,0 +1,10 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -506,5 +506,6 @@
+ 
+     for (const HeaderText& header : headers) {
+-        for (const Member& member : membersOf(header, aliases)) {
++        std::set<std::string> fresh;
++        for (const Member& member : membersOf(header, fresh)) {
+             declared.insert({member.structName, member.name});
+             if (looksLikeAPath(member) && !listed.count({member.structName, member.name})) {

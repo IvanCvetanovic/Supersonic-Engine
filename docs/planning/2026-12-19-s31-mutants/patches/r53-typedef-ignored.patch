@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -404,5 +404,5 @@
+     static const std::regex alignas_(R"(\balignas\s*\([^)]*\))");
+     static const std::regex usingAlias(R"(^\s*using\s+(\w+)\s*=\s*(.+)$)");
+-    static const std::regex typedefAlias(R"(^\s*typedef\s+(.+?)\s+(\w+)\s*$)");
++    static const std::regex typedefAlias(R"(^\s*typedeff\s+(.+?)\s+(\w+)\s*$)");
+ 
+     const std::string text = stripComments(header.text);

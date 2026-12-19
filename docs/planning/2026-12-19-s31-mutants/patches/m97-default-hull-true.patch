@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -41,5 +41,5 @@
+     virtual bool ReloadAudio(const std::string& path) { (void)path; return false; }
+     // The convex hull cache: the shape built from a model file.
+-    virtual bool InvalidateHull(const std::string& path) { (void)path; return false; }
++    virtual bool InvalidateHull(const std::string& path) { (void)path; return true; }
+     // The prefab serializer's parse cache, whole.
+     virtual void ClearPrefabCache() {}

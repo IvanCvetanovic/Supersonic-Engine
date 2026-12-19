@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -439,5 +439,5 @@
+             }
+             std::smatch head;
+-            const std::string named = std::regex_replace(std::regex_replace(statement, attributes, " "), alignas_, " ");
++            const std::string named = statement;
+             const bool isEnum = std::regex_search(named, enumHead);
+             std::string scope;

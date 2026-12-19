@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -259,5 +259,5 @@
+                     size_t before = i;
+                     if (before > 0 && text[before - 1] == '\r') --before;
+-                    if (before == 0 || text[before - 1] != '\\') break;
++                    break;
+                 }
+                 ++i;

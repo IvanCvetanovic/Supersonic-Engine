@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -28,5 +28,5 @@
+     // a scene with no HDRI is lit by) as it always did.
+     bool Wants(size_t slot, const std::string& path, float intensity) const {
+-        return m_stale[slot] || path != m_paths[slot] || intensity != m_intensities[slot];
++        return path != m_paths[slot] || intensity != m_intensities[slot];
+     }
+ 

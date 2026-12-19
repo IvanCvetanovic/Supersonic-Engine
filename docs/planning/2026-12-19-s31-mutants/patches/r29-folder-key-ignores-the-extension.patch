@@ -1,0 +1,10 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -135,5 +135,6 @@
+ std::string AssetWatcher::directoryKey(const std::string& directory, const std::string& extension) {
+     // A newline cannot be in a folder's name or an extension, so the pair cannot be spelled two ways.
+-    return directory + '\n' + extension;
++    static_cast<void>(extension);
++    return directory;
+ }
+ 

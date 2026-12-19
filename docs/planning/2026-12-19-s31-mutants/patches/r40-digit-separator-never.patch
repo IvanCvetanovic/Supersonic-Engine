@@ -1,0 +1,11 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -225,5 +225,7 @@
+ // A `'` between two digits is a digit separator (`1'000'000`), not the start of a character literal.
+ bool isDigitSeparator(const std::string& text, size_t i) {
+-    return i > 0 && i + 1 < text.size() && std::isxdigit(static_cast<unsigned char>(text[i - 1])) && std::isxdigit(static_cast<unsigned char>(text[i + 1]));
++    static_cast<void>(text);
++    static_cast<void>(i);
++    return false;
+ }
+ 

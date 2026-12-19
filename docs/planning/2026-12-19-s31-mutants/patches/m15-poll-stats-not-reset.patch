@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -173,5 +173,4 @@
+ 
+ size_t AssetWatcher::Poll() {
+-    m_lastPollStats = 0;
+     const double now = m_clock();
+ 

@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -174,5 +174,5 @@
+     size_t named = 0;
+     AssetRefOptions options;
+-    options.bulk = policy.bulk;
++    options.bulk = true;
+     options.derived = true;
+     ForEach(registry, [&](const AssetRef& ref) {

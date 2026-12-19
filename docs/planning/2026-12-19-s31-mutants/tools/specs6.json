@@ -1,0 +1,130 @@
+[
+ {
+  "id": "m60-pacer-period-nine",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "++m_since >= m_every",
+  "new": "++m_since > m_every",
+  "what": "the sweep runs every ninth frame",
+  "mode": "hdr"
+ },
+ {
+  "id": "m61-pacer-request-ignored",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "    void Request() { m_requested = true; }",
+  "new": "    void Request() {}",
+  "what": "a scene load does not ask for a sweep",
+  "mode": "hdr"
+ },
+ {
+  "id": "m62-pacer-count-not-reset",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "            m_requested = false;\n            m_since = 0;",
+  "new": "            m_requested = false;",
+  "what": "after the first sweep every frame is a sweep",
+  "mode": "hdr"
+ },
+ {
+  "id": "m63-pacer-first-not-due",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "    bool m_first{true};",
+  "new": "    bool m_first{false};",
+  "what": "the first frame does not sweep",
+  "mode": "hdr"
+ },
+ {
+  "id": "m64-pacer-zero-period",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "m_every(every == 0 ? 1 : every)",
+  "new": "m_every(every)",
+  "what": "a period of 0 is not read as 1 (argued equivalent: ++since >= 0 is always true)",
+  "mode": "hdr"
+ },
+ {
+  "id": "m70-slots-ignore-stale",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "return m_stale[slot] || path != m_paths[slot] || intensity != m_intensities[slot];",
+  "new": "return path != m_paths[slot] || intensity != m_intensities[slot];",
+  "what": "an invalidated slot is not built again",
+  "mode": "hdr"
+ },
+ {
+  "id": "m71-slots-ignore-intensity",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "return m_stale[slot] || path != m_paths[slot] || intensity != m_intensities[slot];",
+  "new": "(void)intensity; return m_stale[slot] || path != m_paths[slot];",
+  "what": "an intensity change does not rebuild",
+  "mode": "hdr"
+ },
+ {
+  "id": "m72-record-keeps-stale",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_hasMap[slot] = hasMap;\n        m_stale[slot] = false;",
+  "new": "        m_hasMap[slot] = hasMap;",
+  "what": "a rebuilt slot stays stale for ever (a reload every frame)",
+  "mode": "hdr"
+ },
+ {
+  "id": "m73-invalidate-empty-path",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        if (path.empty()) return 0;\n",
+  "new": "",
+  "what": "an empty path invalidates every empty slot",
+  "mode": "hdr"
+ },
+ {
+  "id": "m74-invalidate-every-slot",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "            if (m_paths[slot] != path) continue;\n",
+  "new": "",
+  "what": "every slot is invalidated by any path",
+  "mode": "hdr"
+ },
+ {
+  "id": "m75-invalidate-drops-the-map",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "            m_stale[slot] = true;\n            ++held;",
+  "new": "            m_stale[slot] = true;\n            m_hasMap[slot] = false;\n            ++held;",
+  "what": "the old cubes stop lighting while the new ones are made",
+  "mode": "hdr"
+ },
+ {
+  "id": "m76-invalidate-count-lost",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "            ++held;\n",
+  "new": "",
+  "what": "Invalidate answers 0",
+  "mode": "hdr"
+ },
+ {
+  "id": "m77-clear-keeps-stale",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_hasMap[slot] = false;\n        m_stale[slot] = false;\n    }\n\n    // Whether giving",
+  "new": "        m_hasMap[slot] = false;\n    }\n\n    // Whether giving",
+  "what": "a slot given back stays stale",
+  "mode": "hdr"
+ },
+ {
+  "id": "m78-needs-clearing-map-only",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "return m_hasMap[slot] || !m_paths[slot].empty();",
+  "new": "return m_hasMap[slot];",
+  "what": "a slot whose file failed to load is not given back",
+  "mode": "hdr"
+ },
+ {
+  "id": "m79-mask-collapsed",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "if (m_hasMap[slot]) mask |= (1u << slot);",
+  "new": "if (m_hasMap[slot]) mask |= 1u;",
+  "what": "the mask cannot tell which slot has a map",
+  "mode": "hdr"
+ },
+ {
+  "id": "m80-clear-intensity",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_intensities[slot] = 1.0f;",
+  "new": "        m_intensities[slot] = 0.0f;",
+  "what": "a cleared slot remembers an intensity no scene asks for",
+  "mode": "hdr"
+ }
+]

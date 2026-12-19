@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -251,5 +251,4 @@
+             entry.pending = true;
+             entry.pendingStat = seen;
+-            entry.unsettled = 0;   // the count of a change starts here, and nothing reads it between two (a settle, a revert and an Acknowledge need not clear it)
+             entry.nextDue = now + m_options.settleInterval;
+             continue;

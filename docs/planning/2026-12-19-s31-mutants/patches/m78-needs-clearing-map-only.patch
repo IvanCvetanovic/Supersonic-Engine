@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -48,5 +48,5 @@
+ 
+     // Whether giving the slot back has anything to undo.
+-    bool NeedsClearing(size_t slot) const { return m_hasMap[slot] || !m_paths[slot].empty(); }
++    bool NeedsClearing(size_t slot) const { return m_hasMap[slot]; }
+ 
+     // A file changed on disk: every slot built from it wants building again, whatever the scene asks for next. The old cubes go on lighting until the new

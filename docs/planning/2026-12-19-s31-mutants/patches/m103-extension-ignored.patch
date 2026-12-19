@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -41,5 +41,5 @@
+     for (auto it = fs::directory_iterator(directory, ec); it != fs::directory_iterator() && !ec; it.increment(ec)) {
+         std::error_code entryError;
+-        if (it->is_regular_file(entryError) && it->path().extension() == extension) found.push_back(it->path().generic_string());
++        if (it->is_regular_file(entryError) && ((void)extension, true)) found.push_back(it->path().generic_string());
+     }
+     std::sort(found.begin(), found.end());

@@ -1,0 +1,9 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -528,5 +528,5 @@
+     // when its time or size moves (core/AssetWatcher.hpp). A prefab found this way fires nothing: nothing has cached it.
+     {
+-        const size_t watched = m_assetWatcher.WatchDirectory("assets/prefabs", ".prefab");
++        const size_t watched = m_assetWatcher.WatchDirectory("assets/prefabs", ".prefabs");
+         if (watched > 0) {
+             SUPERSONIC_LOG_INFO("AssetWatcher") << "Watching " << watched << " prefab(s) for changes.";

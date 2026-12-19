@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -71,5 +71,5 @@
+ 
+ bool wants(const AssetRefRow& row, const AssetRefOptions& options) {
+-    if (row.derived && !options.derived) return false;
++
+     if (row.tier == AssetTier::Bulk && !options.bulk) return false;
+     return true;

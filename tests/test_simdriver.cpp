@@ -63,6 +63,8 @@
 #include "trace/TraceLayer.hpp"
 
 #include "core/Application.hpp"
+#include "core/AssetRefs.hpp"
+#include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -8578,41 +8580,145 @@ void testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTh
 }
 
 void testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk() {
-    // S14: an edited PNG of a skin, a toggle's two pictures or a slider's three reloads in the HUD like a mesh's texture does, because the app asks the asset watcher to watch it
-    // (SupersonicApp::Run, beside the HUD image loop). A statement of the six that went missing broke nothing a suite could see: the picture is still drawn, it just never
-    // reloads. The repoint itself (AssetRepointer) is held by test_assetdatabase; this holds that the watch is asked for, once each, in the HUD's order.
+    // S14: an edited PNG of a skin, a toggle's two pictures or a slider's three reloads in the HUD like a mesh's texture does, because the app asks the asset watcher to watch it. A
+    // statement of the six that went missing broke nothing a suite could see: the picture is still drawn, it just never reloads. The repoint itself (AssetRepointer) is held by
+    // test_assetdatabase.
+    //
+    // S31 moved the asking out of Run, where it was one statement a picture, into the table every path of a scene is listed in (AssetRefs): the frame's sweep is ONE call of
+    // AssetRefs::WatchAll, and what this holds is that the call is in Run, once, and that the table asks for each of the twelve pictures (the HUD image, the skin's five, the
+    // toggle's two, the slider's three and the hull's source), once each, through the real function. test_assetwatcher holds the whole table.
     const std::string source = readFile("src/core/SupersonicApp.cpp");
     CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
     if (source.empty()) return;
     const std::string run = withoutComments(textOfRun(source));
     CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
 
-    const char* const statements[] = {
-        "if (!image.path.empty()) m_assetWatcher.Watch(image.path);",
-        "for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {",
-        "for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {",
-        "if (!path->empty()) m_assetWatcher.Watch(*path);",
-        "for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {",
-        "if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);",
-        "if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);",
-        "for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {",
-        "if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);",
-        "if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);",
-        "if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);",
-        "if (!hull.sourcePath.empty()) m_assetWatcher.Watch(hull.sourcePath);",
+    const std::string call = squeezed("AssetRefs::WatchAll(m_registry, m_assetWatcher,");
+    const size_t at = run.find(call);
+    CHECK_MSG(at != std::string::npos, "Run sweeps the registry into the asset watcher through the table");
+    CHECK_MSG(at == std::string::npos || run.find(call, at + 1) == std::string::npos, "and once");
+
+    struct Picture {
+        const char* component;
+        const char* field;
+        void (*assign)(entt::registry&, entt::entity, const std::string&);
     };
-    size_t previous = 0;
-    for (const char* statement : statements) {
-        const std::string needle = squeezed(statement);
-        const size_t at = run.find(needle, previous);
-        CHECK_MSG(at != std::string::npos, std::string("Run asks for it, after the one before it in the HUD's order: ") + statement);
-        CHECK_MSG(at == std::string::npos || run.find(needle, at + 1) == std::string::npos, std::string("and only once: ") + statement);
-        if (at != std::string::npos) previous = at;
+    const Picture pictures[] = {
+        {"UIImageComponent", "path", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIImageComponent>(e).path = p; }},
+        {"UIButtonComponent", "skin.normal", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.normal = p; }},
+        {"UIButtonComponent", "skin.hover", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.hover = p; }},
+        {"UIButtonComponent", "skin.pressed", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.pressed = p; }},
+        {"UIButtonComponent", "skin.disabled", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.disabled = p; }},
+        {"UIButtonComponent", "skin.focused", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.focused = p; }},
+        {"UIToggleComponent", "onImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIToggleComponent>(e).onImage = p; }},
+        {"UIToggleComponent", "offImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIToggleComponent>(e).offImage = p; }},
+        {"UISliderComponent", "trackImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UISliderComponent>(e).trackImage = p; }},
+        {"UISliderComponent", "fillImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UISliderComponent>(e).fillImage = p; }},
+        {"UISliderComponent", "handleImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UISliderComponent>(e).handleImage = p; }},
+        {"ConvexHullColliderComponent", "sourcePath", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<ConvexHullColliderComponent>(e).sourcePath = p; }},
+    };
+    for (const Picture& picture : pictures) {
+        const std::string name = std::string(picture.component) + "::" + picture.field;
+        bool listed = false;
+        for (const AssetRefRow& row : AssetRefs::Table()) listed = listed || (std::string(row.component) == picture.component && std::string(row.field) == picture.field);
+        CHECK_MSG(listed, name + " is a row of the table");
+
+        entt::registry registry;
+        picture.assign(registry, registry.create(), "assets/ui/watched.png");
+        AssetWatcher watcher;
+        AssetRefs::WatchAll(registry, watcher, AssetRefs::WatchPolicy{});
+        CHECK_MSG(watcher.WatchedCount() == 1 && watcher.WatchedPaths()[0] == "assets/ui/watched.png", name + " is watched, once, when the sweep runs");
     }
 }
 
+// S31's review pass: the editor's half of the asset watching, which only the real app runs. test_assetwatcher holds what each piece DECIDES (the table, the overlay
+// policy, the seam, the open scene's rule); nothing a suite can construct holds that the app asks for it: `.bulk` and `.meta` of the policy are the manifest's own
+// answers (a swap, or a literal `true`, makes a packaged game watch a `.meta` per picture or an overlay of hundreds of lightmaps, and changes nothing a suite sees), the
+// scene file is watched and its saves acknowledged in the editor only, the sweep is asked for on a drag-drop's end and a scene load and nowhere else, the prefab folder
+// is watched, and the open scene's answer goes through the editor's own question, the pure announcement, and the status line only when the announcement has words. Spelling,
+// never meaning; each statement once, in the order the callback runs them.
+void testTheEditorsAssetWatchingIsWiredTheWayTheCardSays() {
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+    const size_t begin = source.find("SupersonicApp::SupersonicApp(");
+    const size_t end = source.find("\nvoid SupersonicApp::PushLayer(", begin == std::string::npos ? 0 : begin);
+    CHECK_MSG(begin != std::string::npos && end != std::string::npos, "the constructor is found");
+    if (run.empty() || begin == std::string::npos || end == std::string::npos) return;
+    const std::string ctor = withoutComments(source.substr(begin, end - begin));
+
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+    const auto once = [&](const std::string& text, const std::string& statement) { return countOf(text, squeezed(statement)) == 1; };
+
+    // The sweep: the policy is the manifest's two answers, the table is read through the one call, and the sweep is asked for in two places beside its first frame and its
+    // cadence (a scene load, which every load bumps, and a drag-drop's end).
+    const std::string watchAll =
+        "AssetRefs::WatchAll(m_registry, m_assetWatcher, AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});";
+    CHECK_MSG(once(run, watchAll), "the sweep's policy is the manifest's: the overlay when the game asks, the .meta sidecars in the editor only");
+    CHECK_MSG(once(run, "if (m_manifest.assetWatching && m_assetSweepPacer.Due()) { SUPERSONIC_PROFILE(AssetWatch);"),
+              "the sweep runs when the game watches assets and the pacer says it is due, inside the AssetWatch zone");
+    CHECK_MSG(once(run, "if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();"), "a drag-drop's end asks for a sweep");
+    CHECK_MSG(once(run, "if (sceneNow != m_sweptSceneGeneration) { m_sweptSceneGeneration = sceneNow; m_assetSweepPacer.Request(); }"), "a scene load (a new SceneGeneration) asks for a sweep");
+    CHECK_MSG(countOf(run, "m_assetSweepPacer.Request(") == 2 && countOf(run, "m_assetSweepPacer.Due(") == 1, "and those are the only two requests, and the pacer is asked once");
+    CHECK_MSG(once(run, "if (m_manifest.assetWatching) { SUPERSONIC_PROFILE(AssetWatch); m_assetWatcher.Poll(); }"), "the poll is one call a frame, inside the AssetWatch zone, for a game that watches");
+    CHECK_MSG(once(run, "if (!m_manifest.isGame) { const std::string& open = m_sceneManager.CurrentPath(); if (open != m_watchedScenePath) { if (!m_watchedScenePath.empty()) "
+                        "m_assetWatcher.Forget(m_watchedScenePath); m_watchedScenePath = open; } if (!open.empty()) m_assetWatcher.Watch(open); }"),
+              "the open scene's file is watched in the editor only, the previous one forgotten when another is opened");
+    {
+        const size_t due = run.find(squeezed("m_assetSweepPacer.Due()"));
+        const size_t sweep = run.find(squeezed(watchAll));
+        const size_t scene = run.find(squeezed("const std::string& open = m_sceneManager.CurrentPath();"));
+        const size_t sync = run.find(squeezed("RenderSystem::SyncResources(m_registry,"));
+        CHECK_MSG(due != std::string::npos && sweep != std::string::npos && scene != std::string::npos && sync != std::string::npos && due < sweep && sweep < scene && scene < sync,
+                  "the sweep and the scene's watch are inside the due block and before the resources are synced");
+    }
+
+    // The constructor: the prefab folder, the callback and what it asks in order, the acknowledged saves and the import panel's hook.
+    CHECK_MSG(once(ctor, "m_assetWatcher.WatchDirectory(\"assets/prefabs\", \".prefab\");"), "the prefab folder is watched, for the extension its files have");
+    CHECK_MSG(once(ctor, "if (!m_manifest.isGame) m_sceneManager.SetSavedHook([this](const std::string& path) { m_assetWatcher.Acknowledge(path); });"),
+              "the editor's own scene saves are acknowledged, in the editor only");
+    CHECK_MSG(once(ctor, "if (m_editorLayer) m_editorLayer->SetAssetReloadHook(AssetReload::AfterTheEnginesOwnMetaWrite(m_assetWatcher, reloadAsset));"),
+              "the Texture Import panel's own .meta write is acknowledged through the seam's function");
+    static const Phase callback[] = {
+        {"m_assetWatcher.SetCallback([this, reloadAsset](const std::string& path) { reloadAsset(path); if (m_manifest.isGame) return;", "the callback reloads the path, then a game stops"},
+        {"OpenSceneChange change = DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing());", "the pure rule decides from the flag and the play state"},
+        {"if (change == OpenSceneChange::Reload && m_editorLayer && m_editorLayer->HasUnsavedEdits(m_registry)) change = OpenSceneChange::KeptBecauseEdited;",
+         "a reload is asked of the editor first: an edit the flag has not heard of keeps the scene"},
+        {"if (change == OpenSceneChange::Ignore) return;", "another file is none of its business"},
+        {"const OpenSceneAnnouncement said = AnnounceOpenSceneChange(change, open);", "the words are the pure function's"},
+        {"if (change == OpenSceneChange::Reload) m_sceneManager.RequestLoad(open);", "the load is queued, not made here"},
+        {"if (m_editorLayer && !said.statusLine.empty()) m_editorLayer->SetStatus(said.statusLine, said.statusIsError);",
+         "the status line is written only when the announcement has words (a playing scene's has none: the line moves the viewport)"},
+    };
+    std::string found;
+    CHECK_MSG(phasesInOrder(ctor, 0, std::vector<Phase>(std::begin(callback), std::end(callback)), found), "the open scene's callback asks in its order\n" + found);
+    CHECK_MSG(countOf(ctor, "SetStatus(") == 1 && countOf(ctor, "HasUnsavedEdits(") == 1 && countOf(ctor, "DecideOpenSceneChange(") == 1 && countOf(ctor, "RequestLoad(") == 1,
+              "the status line, the editor's question, the rule and the load are each asked in this one place");
+
+    // The controls: each statement is found by its spelling, so a changed one is not found. A policy with a literal, a second request for a sweep, and a status line written
+    // unconditionally must each read as a failed hold, or the holds above could not fail.
+    std::string literalMeta = run;
+    const size_t metaAt = literalMeta.find(".meta = !m_manifest.isGame");
+    if (metaAt != std::string::npos) literalMeta.replace(metaAt, std::string(".meta = !m_manifest.isGame").size(), ".meta = true");
+    CHECK_MSG(metaAt != std::string::npos && !once(literalMeta, watchAll), "control: a `.meta = true` is not the policy");
+    CHECK_MSG(countOf(run + run, squeezed("m_assetSweepPacer.Request(")) == 4 && !once(run + run, "if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();"),
+              "control: a statement present twice is not `once`");
+    std::string unconditional = ctor;
+    const size_t statusAt = unconditional.find("if (m_editorLayer && !said.statusLine.empty()) ");
+    if (statusAt != std::string::npos) unconditional.erase(statusAt, std::string("if (m_editorLayer && !said.statusLine.empty()) ").size());
+    std::string controlFound;
+    CHECK_MSG(statusAt != std::string::npos && !phasesInOrder(unconditional, 0, std::vector<Phase>(std::begin(callback), std::end(callback)), controlFound),
+              "control: a status line written without the announcement's say is not the callback");
+}
+
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 278;   // 277 + the clock step's statement order (S19, step 2)
+    constexpr int kSourceTextChecks = 297;   // 277 + the clock step's statement order (S19, step 2) + 19 for S31's wiring held to its spelling (the review pass; measured on the merged tree)
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -8737,6 +8843,7 @@ static void runTests() {
     testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
     testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass();
     testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk();
+    testTheEditorsAssetWatchingIsWiredTheWayTheCardSays();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
@@ -8763,4 +8870,8 @@ static void runTests() {
 // source-text window): eighteen more, so 2005 with no plugin beside the binary and 2019 where there is one, and the floor is the first.
 // And the S19 review pass's one case (a Switch that re-roots a kept entity under an interpolated platform leaves the same world at any frame step: seven frame steps, two kinds of kept entity, the hash of every
 // tick compared, 41 checks and none of them needing the plugin): 2046 with no plugin beside the binary and 2060 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
-TEST_MAIN("test_simdriver", 2046)
+// And the review pass of S31 (the editor's asset-watching wiring held to its spelling: the policy's two answers, the sweep's two requests, the prefab folder, the editor-only scene watch
+// and saved hook, the open scene's callback in its order; nineteen checks): 2001 with no plugin beside the binary and 2015 where there is one (measured both ways, by copying the binary
+// to a folder of its own), and the floor is the first.
+// (Wave 4 integration: S19's floor 2046 plus the 19 checks of S31's review pass that need no plugin, measured on the merged tree: 2067 with no plugin beside the binary, 2081 where there is one.)
+TEST_MAIN("test_simdriver", 2067)

@@ -1,4 +1,6 @@
 #include "renderer/VulkanRenderer.hpp"
+
+#include <chrono>
 #include "core/Activation.hpp"
 #include "core/UIFonts.hpp"
 #include "core/Profiler.hpp"
@@ -968,6 +970,28 @@ void VulkanRenderer::updateEnvironmentDescriptors() {
     }
 }
 
+bool VulkanRenderer::InvalidateEnvironment(const std::string& path) {
+    return m_environmentSlots.Invalidate(path) > 0;
+}
+
+bool VulkanRenderer::loadEnvironmentSlot(size_t slot, const std::string& path, float intensity) {
+    // A slot built again because its file changed is the one a person is waiting on, and the convolution is seconds of work done inside a frame: the
+    // time is logged, so a stall in a frame is one grep from its cause (S31).
+    // The slot's own file, invalidated and asked for again (a stale slot asked for ANOTHER file is an ordinary load of that one).
+    const bool again = m_environmentSlots.Stale(slot) && m_environmentSlots.Path(slot) == path;
+    // What a failed read leaves: the cubes it had, still lighting the scene (EnvironmentSlots::Record keeps the map), or nothing where it held none.
+    const bool keeps = m_environmentSlots.KeepsOnFailedRead(slot, path);
+    const auto begin = std::chrono::steady_clock::now();
+    const bool hasMap = m_environments[slot]->Load(path, intensity);
+    if (again) {
+        const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Environment slot " << slot << ": " << path << " changed on disk and was read again in "
+                                              << milliseconds << " ms"
+                                              << (hasMap ? "." : (keeps ? ", and would not read: the slot keeps the cubes it had." : ", and would not read: the slot holds no map."));
+    }
+    return hasMap;
+}
+
 void VulkanRenderer::syncProbes(entt::registry& registry) {
     // Slot 0 is the scene-wide environment and is never a probe.
     uint32_t nextSlot = 1;
@@ -997,13 +1021,9 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
         const uint32_t slot = nextSlot++;
         probe.resolvedSlot = static_cast<int32_t>(slot);
 
-        if (probe.hdriPath != m_environmentPaths[slot] ||
-            probe.intensity != m_environmentIntensities[slot]) {
-            m_environmentPaths[slot] = probe.hdriPath;
-            m_environmentIntensities[slot] = probe.intensity;
-            m_environmentHasMap[slot] =
-                m_environments[slot]->Load(m_environmentPaths[slot],
-                                           m_environmentIntensities[slot]);
+        if (m_environmentSlots.Wants(slot, probe.hdriPath, probe.intensity)) {
+            const bool hasMap = loadEnvironmentSlot(slot, probe.hdriPath, probe.intensity);
+            m_environmentSlots.Record(slot, probe.hdriPath, probe.intensity, hasMap);
             updateEnvironmentDescriptors();
         }
     }
@@ -1011,11 +1031,9 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
     // Any slot no probe claimed this frame goes back to being nothing, or a
     // deleted probe would go on lighting whatever it used to.
     for (uint32_t slot = nextSlot; slot < VulkanPipeline::kMaxEnvironmentProbes; ++slot) {
-        if (!m_environmentHasMap[slot] && m_environmentPaths[slot].empty()) continue;
-        m_environmentPaths[slot].clear();
-        m_environmentIntensities[slot] = 1.0f;
+        if (!m_environmentSlots.NeedsClearing(slot)) continue;
+        m_environmentSlots.Clear(slot);
         m_environments[slot]->LoadConstant(glm::vec3(0.0f));
-        m_environmentHasMap[slot] = false;
         updateEnvironmentDescriptors();
     }
 
@@ -1033,7 +1051,7 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
     size_t placedCount = 0;
     for (auto probeEntity : probes) {
         const auto& probe = registry.get<ReflectionProbeComponent>(probeEntity);
-        if (probe.resolvedSlot < 0 || !m_environmentHasMap[probe.resolvedSlot]) continue;
+        if (probe.resolvedSlot < 0 || !m_environmentSlots.HasMap(static_cast<size_t>(probe.resolvedSlot))) continue;
         if (placedCount >= placed.size()) break;   // every slot is claimed by now
         placed[placedCount++] = PlacedProbe{probeWorldPosition(registry, probeEntity),
                                             glm::abs(probe.halfExtent), probe.resolvedSlot};
@@ -1699,20 +1717,16 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         // Slot 0 is the scene-wide environment and reads EnvironmentSettings
         // exactly as it always did. The probe slots above it are filled from
         // the scene's ReflectionProbeComponents.
-        if (settings.hdriPath != m_environmentPaths[0] ||
-            settings.intensity != m_environmentIntensities[0]) {
-            m_environmentPaths[0] = settings.hdriPath;
-            m_environmentIntensities[0] = settings.intensity;
-
-            if (m_environmentPaths[0].empty()) {
+        if (m_environmentSlots.Wants(0, settings.hdriPath, settings.intensity)) {
+            bool hasMap = false;
+            if (settings.hdriPath.empty()) {
                 // Back to the analytic hemisphere. The black cube stays bound;
                 // the mask below is what turns it off.
                 m_environments[0]->LoadConstant(glm::vec3(0.0f));
-                m_environmentHasMap[0] = false;
             } else {
-                m_environmentHasMap[0] =
-                    m_environments[0]->Load(m_environmentPaths[0], m_environmentIntensities[0]);
+                hasMap = loadEnvironmentSlot(0, settings.hdriPath, settings.intensity);
             }
+            m_environmentSlots.Record(0, settings.hdriPath, settings.intensity, hasMap);
             // The descriptors name the OLD images otherwise: loading replaces
             // both cube images, and a descriptor written last frame points at
             // memory that has just been freed.
@@ -1732,13 +1746,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     //
     // x still means what it always meant - slot 0 holds a real map - because
     // sky.frag reads it and the sky is the scene-wide environment, not a probe.
-    uint32_t probeMask = 0;
-    for (size_t slot = 0; slot < m_environmentHasMap.size(); ++slot) {
-        if (m_environmentHasMap[slot]) probeMask |= (1u << slot);
-    }
+    const uint32_t probeMask = m_environmentSlots.Mask();
 
     ubo.environmentParams = glm::vec4(
-        m_environmentHasMap[0] ? 1.0f : 0.0f,
+        m_environmentSlots.HasMap(0) ? 1.0f : 0.0f,
         static_cast<float>(EnvironmentProbe::kPrefilteredLevels),
         static_cast<float>(probeMask), 0.0f);
 

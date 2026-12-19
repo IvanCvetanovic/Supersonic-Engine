@@ -146,6 +146,12 @@ struct GameManifest {
     // read from or written to game.manifest's text.
     bool assetWatching{true};
 
+    // Whether the sweep also watches the screen overlay's own files (S31; the `Bulk` tier of core/AssetRefs.hpp). A 2D game's overlay names
+    // hundreds of them - Magic Portals ships 730 lightmaps - and every watched path is a look every interval for as long as it is watched, so
+    // the engine leaves them out and a game that edits its overlay art while it runs asks for them. False, the default, is the engine as it
+    // was. Only read while `assetWatching` is on. Set by a game's main; not read from or written to game.manifest's text.
+    bool assetWatchOverlays{false};
+
     // The most samples per pixel the scene target may use: 0, the default, is the engine as it was (the device's best, at most
     // 4); 1, 2 and 4 cap it there (ResolveSceneSamples). Multisampling smooths the edges of geometry, which a sprite game of
     // axis-aligned quads and alpha-tested edges has almost none of, while a 4x target of RGBA16F colour and depth is 55 MB at

@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -39,5 +39,5 @@
+     virtual bool ReloadAnimation(const std::string& path) { (void)path; return false; }
+     // The audio engine: a voice reading the clip is stopped and the clip is read again.
+-    virtual bool ReloadAudio(const std::string& path) { (void)path; return false; }
++    virtual bool ReloadAudio(const std::string& path) { (void)path; return true; }
+     // The convex hull cache: the shape built from a model file.
+     virtual bool InvalidateHull(const std::string& path) { (void)path; return false; }

@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -15,5 +15,5 @@
+ // The golden ratio's fractional part: the n-th multiple, taken mod 1, falls in the gap between its neighbours that is widest, so any run
+ // of consecutive n is spread over the unit interval as evenly as numbers can be, whatever the length of the run and without knowing it.
+-constexpr double kGoldenFraction = 0.6180339887498949;
++constexpr double kGoldenFraction = 0.5;
+ 
+ double steadySeconds() {

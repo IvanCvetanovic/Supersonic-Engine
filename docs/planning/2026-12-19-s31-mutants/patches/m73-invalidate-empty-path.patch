@@ -1,0 +1,8 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -53,5 +53,4 @@
+     // ones are ready (a failed read keeps them, as a failed read always did), so the mask does not change here. Answers how many slots held the file.
+     size_t Invalidate(const std::string& path) {
+-        if (path.empty()) return 0;
+         size_t held = 0;
+         for (size_t slot = 0; slot < N; ++slot) {

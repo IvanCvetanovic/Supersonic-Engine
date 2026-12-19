@@ -2,6 +2,8 @@
 #include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
+#include "core/AssetRefs.hpp"
+#include "core/AssetReload.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -524,97 +526,120 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // the editor's ground grid into a shipped game.
     m_renderer->SetEditorOverlaysVisible(!m_manifest.isGame);
 
-    // Prefabs, watched once at startup.
-    //
-    // Meshes and textures are watched from the components that name them, once
-    // per frame; a prefab is named by nobody - it is dragged in from the
-    // content browser - so there is no component to sweep. Scanned here
-    // instead. A prefab created DURING the session is not picked up, which is
-    // a smaller gap than the one it closes and is not worth a directory scan
-    // every frame to fix.
+    // Prefabs. Meshes and textures are watched from the components that name them (the sweep); a prefab is named by nobody - it is dragged in from the
+    // content browser - so there is no component to sweep, and the folder is watched instead (S31): every prefab in it now, and every one made or
+    // copied in while the editor runs, which the scan at startup this replaces could not see. The folder is one look every interval and is listed only
+    // when its time or size moves (core/AssetWatcher.hpp). A prefab found this way fires nothing: nothing has cached it.
     {
-        std::error_code prefabScanError;
-        const auto prefabRoot = std::filesystem::path("assets") / "prefabs";
-        if (std::filesystem::is_directory(prefabRoot, prefabScanError)) {
-            size_t watched = 0;
-            // Stepped with the error_code overload. The range-for increments
-            // through the throwing one, and this runs at start-up: a prefab
-            // folder with one entry the process may not stat took the engine
-            // down before its first frame.
-            for (auto it = std::filesystem::directory_iterator(prefabRoot, prefabScanError);
-                 it != std::filesystem::directory_iterator() && !prefabScanError;
-                 it.increment(prefabScanError)) {
-                const auto& entry = *it;
-                if (entry.is_regular_file(prefabScanError) && entry.path().extension() == ".prefab") {
-                    m_assetWatcher.Watch(entry.path().generic_string());
-                    ++watched;
-                }
-            }
-            if (watched > 0) {
-                SUPERSONIC_LOG_INFO("AssetWatcher")
-                    << "Watching " << watched << " prefab(s) for changes.";
-            }
+        const size_t watched = m_assetWatcher.WatchDirectory("assets/prefabs", ".prefab");
+        if (watched > 0) {
+            SUPERSONIC_LOG_INFO("AssetWatcher") << "Watching " << watched << " prefab(s) for changes.";
         }
     }
 
     // Art hot reload. The plugin has been watched since hot reload shipped;
     // textures and meshes could not be, because nothing could un-cache them.
     // One function for both ways a file changes: the watcher saw it change on disk, or the editor's Texture Import panel rewrote the .meta
-    // beside a texture (S15; the .meta is not watched, and the texture's own bytes did not change). Either way the caches forget the path
-    // and the next draw reads the file, and its .meta, again.
-    auto reloadAsset = [this](const std::string& path) {
-        // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
-        if (m_editorLayer) m_editorLayer->NotifyAssetChanged(path);
-        bool reloaded = false;
-        if (m_renderer) {
-            reloaded |= m_renderer->GetTextureRegistry().Invalidate(path);
-            reloaded |= m_renderer->GetMeshRegistry().Invalidate("file:" + path);
-            // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
-            reloaded |= m_renderer->GetUIImageStore().Invalidate(path);
-        }
+    // beside a texture (S15; the .meta is not watched in a game, and the texture's own bytes did not change). Either way the caches forget the
+    // path and the next draw reads the file, and its .meta, again.
+    //
+    // WHICH owners hear about a path, and in what order, is core/AssetReload.cpp's (S31), tested with fakes; what each owner does with it is
+    // here, over the real ones. A local class of the constructor: it sees the same private members the constructor does.
+    class ReloadTargets final : public AssetReload::Targets {
+    public:
+        explicit ReloadTargets(SupersonicApp& app) : m_app(app) {}
 
+        // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
+        void NotifyEditor(const std::string& path) override {
+            if (m_app.m_editorLayer) m_app.m_editorLayer->NotifyAssetChanged(path);
+        }
+        bool InvalidateTexture(const std::string& path) override {
+            return m_app.m_renderer && m_app.m_renderer->GetTextureRegistry().Invalidate(path);
+        }
+        bool InvalidateMesh(const std::string& key) override {
+            return m_app.m_renderer && m_app.m_renderer->GetMeshRegistry().Invalidate(key);
+        }
+        // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
+        bool InvalidateUIImage(const std::string& path) override {
+            return m_app.m_renderer && m_app.m_renderer->GetUIImageStore().Invalidate(path);
+        }
+        // The scene's HDRI and the probes' (S31): a slot built from the file is built again by the next frame that draws. The convolution is seconds
+        // of work and is timed in the log by the renderer.
+        bool InvalidateEnvironment(const std::string& path) override {
+            return m_app.m_renderer && m_app.m_renderer->InvalidateEnvironment(path);
+        }
         // Materials re-read in place, keeping their id. MaterialSystem::Sync
         // copies the asset onto every component that names it EVERY frame, so
         // re-reading the asset is the whole reload - there is nothing else to
         // notify, and an entity picks the change up on the next frame whether
         // or not it was visible when the file changed.
-        if (m_materialLibrary) reloaded |= m_materialLibrary->Reload(path);
-
+        bool ReloadMaterial(const std::string& path) override {
+            return m_app.m_materialLibrary && m_app.m_materialLibrary->Reload(path);
+        }
         // Rigs and clips live in the same .gltf/.glb as the mesh, which is
         // already watched - so this path was already arriving here every time
         // an animator re-exported, and being used to invalidate the GPU mesh
         // and nothing else. The skeleton and the clips parsed the first time
         // the file was seen were kept for the life of the session.
-        if (m_animationLibrary) reloaded |= m_animationLibrary->Reload(path);
-
+        bool ReloadAnimation(const std::string& path) override {
+            return m_app.m_animationLibrary && m_app.m_animationLibrary->Reload(path);
+        }
         // Audio is the one that cannot simply drop a cache entry: a voice reads
         // the clip's samples from an audio thread, so the clip has to stop
         // being played before it stops existing.
-        if (m_audioEngine) {
-            reloaded |= AudioSystem::ReloadClip(m_registry, *m_audioEngine, path) > 0;
+        bool ReloadAudio(const std::string& path) override {
+            return m_app.m_audioEngine && AudioSystem::ReloadClip(m_app.m_registry, *m_app.m_audioEngine, path) > 0;
         }
-
         // And the COLLISION shape built from that model. Re-uploading the mesh
         // moves what you see and leaves what you hit where it was, which is the
         // worst way for this to be half-done: the object looks edited and
         // behaves as though it is not, and nothing says which of the two is
         // lying.
-        reloaded |= ConvexHullCache::For(m_registry).Invalidate(path) > 0;
-
+        bool InvalidateHull(const std::string& path) override {
+            return ConvexHullCache::For(m_app.m_registry).Invalidate(path) > 0;
+        }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
         // enough to do unconditionally: the cache is small and a path that is
         // not a prefab simply is not in it.
-        PrefabSerializer::ClearCache();
-        if (reloaded) {
+        void ClearPrefabCache() override { PrefabSerializer::ClearCache(); }
+
+    private:
+        SupersonicApp& m_app;
+    };
+    auto reloadAsset = [this](const std::string& path) {
+        ReloadTargets targets(*this);
+        if (AssetReload::Dispatch(path, targets).reloaded) {
             // RenderSystem re-resolves every renderable each frame, so dropping
             // the cache entry is the whole reload - the next SyncResources
             // re-reads the file and hands back a fresh id.
             SUPERSONIC_LOG_INFO("AssetWatcher") << path << " changed on disk; reloading.";
         }
     };
-    m_assetWatcher.SetCallback(reloadAsset);
-    if (m_editorLayer) m_editorLayer->SetAssetReloadHook(reloadAsset);
+    // What the watcher calls: the same reload, and in the editor what the open scene's own file changing means. A game watches no scene file.
+    m_assetWatcher.SetCallback([this, reloadAsset](const std::string& path) {
+        reloadAsset(path);
+        if (m_manifest.isGame) return;
+        const std::string& open = m_sceneManager.CurrentPath();
+        OpenSceneChange change = DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing());
+        // The dirty flag lags the edits (the undo check runs every eighth frame and not while a drag is in flight), so a clean answer is asked of the editor before the file is
+        // read over the scene. Only here, where the answer decides something: the question serialises the scene.
+        if (change == OpenSceneChange::Reload && m_editorLayer && m_editorLayer->HasUnsavedEdits(m_registry)) change = OpenSceneChange::KeptBecauseEdited;
+        if (change == OpenSceneChange::Ignore) return;
+        // The words, and whether the editor's status line may carry them, are AnnounceOpenSceneChange's: a playing scene's answer is the log's alone, because
+        // the line moves the viewport and this is a wall-clock event (see its comment).
+        const OpenSceneAnnouncement said = AnnounceOpenSceneChange(change, open);
+        if (said.warn) SUPERSONIC_LOG_WARN("AssetWatcher") << said.log;
+        else SUPERSONIC_LOG_INFO("AssetWatcher") << said.log;
+        // The load is queued and runs where every load runs (SimulationDriver::ApplyPendingSceneLoad), with the selection and the undo stack
+        // reset as for any other load: they describe the scene that was open.
+        if (change == OpenSceneChange::Reload) m_sceneManager.RequestLoad(open);
+        if (m_editorLayer && !said.statusLine.empty()) m_editorLayer->SetStatus(said.statusLine, said.statusIsError);
+    });
+    // The editor's own saves of the open scene are not somebody else's edits (SceneManager tells whoever asks, once the write succeeded).
+    if (!m_manifest.isGame) m_sceneManager.SetSavedHook([this](const std::string& path) { m_assetWatcher.Acknowledge(path); });
+    // The Texture Import panel rewrites a picture's .meta, which the editor watches: its own write is acknowledged after the reload it asks for.
+    if (m_editorLayer) m_editorLayer->SetAssetReloadHook(AssetReload::AfterTheEnginesOwnMetaWrite(m_assetWatcher, reloadAsset));
 
     // The contact tracker and the scene manager, published through the registry
     // context for the layers and the script ABI (SimulationDriver::PublishContext,
@@ -1602,9 +1627,12 @@ void SupersonicApp::Run() {
         // Swap in a rebuilt script plugin. Cheap: one stat unless it changed.
         m_hotReload->Poll();
 
-        // Same cadence and same reasoning as the plugin poll above: a stat per
-        // watched path, and only a changed write time costs anything.
-        if (m_manifest.assetWatching) m_assetWatcher.Poll();
+        // The plugin poll above is one stat. This one is a clock read and a scan of the table until a path's turn comes: each path is looked at once
+        // an interval (a quarter of a second), not once a frame, and a file that changed is reported one settle delay after it was seen (S31).
+        if (m_manifest.assetWatching) {
+            SUPERSONIC_PROFILE(AssetWatch);
+            m_assetWatcher.Poll();
+        }
         if (m_options.maxFrames > 0 && frame == 2) {
             SUPERSONIC_LOG_INFO("SelfCheck") << "Watching "
                 << m_assetWatcher.WatchedCount() << " asset path(s) for changes.";
@@ -2038,81 +2066,44 @@ void SupersonicApp::Run() {
         // Register whatever the scene currently names, so a path that arrives
         // by drag-and-drop or by loading a scene starts being watched without
         // anyone remembering to say so. Watch() returns immediately for a path
-        // it already knows, so this is a hash lookup per asset per frame.
-        if (m_manifest.assetWatching) {
-            for (auto [entity, mesh] : m_registry.view<MeshComponent>().each()) {
-                if (!mesh.filePath.empty()) m_assetWatcher.Watch(mesh.filePath);
-            }
-            for (auto [entity, material] : m_registry.view<MaterialComponent>().each()) {
-                if (!material.albedoTexturePath.empty()) m_assetWatcher.Watch(material.albedoTexturePath);
-                if (!material.normalTexturePath.empty()) m_assetWatcher.Watch(material.normalTexturePath);
-                // Every texture a material names, or editing that one and saving it
-                // does nothing at all: the watcher never fires, so Invalidate never
-                // runs, so the registry's generation never moves, so the resource
-                // signature never changes and SyncResources never re-acquires it.
-                // The whole chain is silent from the first missing line.
-                if (!material.ormTexturePath.empty()) m_assetWatcher.Watch(material.ormTexturePath);
+        // it already knows, so this is a hash lookup per asset per sweep.
+        //
+        // Not every frame (S31): on the first, every eighth after it, when a scene was loaded and when a drag-drop ended. The sweep is a hash lookup per
+        // path, and a scene that has not changed names the same paths as it did a frame ago. A path that arrives between two sweeps is watched up to
+        // eight frames late, which is sooner than a person can save a file they have only just named.
+        const bool dragDropActive = ImGui::GetDragDropPayload() != nullptr;
+        if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();
+        m_dragDropWasActive = dragDropActive;
+        // A scene load (the file, Play's Stop, an undo: every one bumps SceneGeneration) names new paths all at once.
+        const auto* sceneGeneration = m_registry.ctx().find<const SceneGeneration>();
+        const uint64_t sceneNow = sceneGeneration ? sceneGeneration->value : 0;
+        if (sceneNow != m_sweptSceneGeneration) {
+            m_sweptSceneGeneration = sceneNow;
+            m_assetSweepPacer.Request();
+        }
+        if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {
+            SUPERSONIC_PROFILE(AssetWatch);
+            // One table of every path a scene can hold (core/AssetRefs.hpp), which the rename repointer reads too. The list that was here, written out
+            // component by component, had no gloss map, no reflection probe and no scene HDRI, and said in a comment why it had no overlay: a 2D game
+            // names hundreds (Magic Portals ships 730 lightmaps), `Watch` never forgets a path and each watched path is a look every interval, which
+            // is why the overlay is a tier of its own and stays out until a game asks for it. The table has the cue's clips as well, the way the
+            // sweep did, and the material's `materialPath` beside the three paths MaterialSystem::Sync copies out of it (editing a .material changes
+            // nothing without it, and editing one to name ANOTHER texture would leave the old one watched and the new one not).
+            //
+            // The overlay is a game's to ask for (`assetWatchOverlays`), and the pictures' `.meta` sidecars are watched in the editor only: a
+            // packaged game's players do not re-import a texture while it runs, and each sidecar is one more look every interval.
+            AssetRefs::WatchAll(m_registry, m_assetWatcher,
+                                AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});
 
-                // NOT the overlay, and the exception is deliberate. An overlay is
-                // one sprite's own baked light, so a 2D game names hundreds of them
-                // in a session - Magic Portals ships 730 lightmaps, at most 21 in a
-                // level - and Watch never forgets a path. Every watched path is a
-                // stat on every frame, and one pass of stats over those 730 files
-                // (a script's, not this watcher's) took 4.6 to 6.6 ms: a third of a
-                // 60 Hz frame. So an edited overlay file is read again only when
-                // something invalidates its path, as a game unloading a level does,
-                // until the watcher has the platform backend its own header says
-                // is due in the hundreds.
-
-                // And the shared asset itself. The three paths above are the
-                // RESOLVED ones Sync copied out of it, so without this line editing
-                // a .material in a text editor changes nothing until a restart -
-                // and worse, editing it to name a DIFFERENT texture leaves the old
-                // texture watched and the new one not.
-                if (!material.materialPath.empty()) m_assetWatcher.Watch(material.materialPath);
-            }
-
-            // And the sounds. Iterating on a footstep meant restarting the editor
-            // for exactly the same reason a material did.
-            for (auto [entity, source] : m_registry.view<AudioSourceComponent>().each()) {
-                if (!source.soundFile.empty()) m_assetWatcher.Watch(source.soundFile);
-                // A sound cue (S27): the cue file, and the clips it names, which the source plays instead of its own `soundFile`.
-                if (!source.cue.empty()) {
-                    m_assetWatcher.Watch(source.cue);
-                    if (const SoundCue* cue = SoundCueLibrary::For(m_registry).Acquire(source.cue)) {
-                        for (const SoundCueClip& clip : cue->clips) {
-                            if (!clip.path.empty()) m_assetWatcher.Watch(clip.path);
-                        }
-                    }
+            // And, in the editor, the file of the open scene (S31): an edit made to it in another program. Moved with the scene: the one it was
+            // watching is forgotten when another is opened or the scene is saved under another name.
+            if (!m_manifest.isGame) {
+                const std::string& open = m_sceneManager.CurrentPath();
+                if (open != m_watchedScenePath) {
+                    if (!m_watchedScenePath.empty()) m_assetWatcher.Forget(m_watchedScenePath);
+                    m_watchedScenePath = open;
                 }
-            }
-
-            // A HUD image by path (S13), so an edited PNG reloads in the HUD like a texture on a mesh.
-            for (auto [entity, image] : m_registry.view<UIImageComponent>().each()) {
-                if (!image.path.empty()) m_assetWatcher.Watch(image.path);
-            }
-
-            // And the pictures of a button's skin, a toggle and a slider (S14), watched for the same reason.
-            for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {
-                for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {
-                    if (!path->empty()) m_assetWatcher.Watch(*path);
-                }
-            }
-            for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {
-                if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);
-                if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);
-            }
-            for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {
-                if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);
-                if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);
-                if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);
-            }
-
-            // A hull collider that names its own source. When it names none it is
-            // built from the entity's own mesh, which the loop above already
-            // watches - so only this case was outside everything.
-            for (auto [entity, hull] : m_registry.view<ConvexHullColliderComponent>().each()) {
-                if (!hull.sourcePath.empty()) m_assetWatcher.Watch(hull.sourcePath);
+                if (!open.empty()) m_assetWatcher.Watch(open);
             }
         }
 

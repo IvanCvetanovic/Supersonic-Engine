@@ -361,11 +361,55 @@ Both registries cache failures so a missing or broken asset is not reopened
 every frame, and both fall back to something visible (unit cube, checkerboard)
 rather than dropping the draw.
 
-`AssetWatcher` stats every path a scene names, once per frame, and invalidates
-whatever cached it. Deliberately a poll: a few dozen paths is one stat each, and
-this engine already pays that without anyone noticing. A real
-`FindFirstChangeNotification`/inotify layer is worth writing when the count
-reaches the hundreds.
+`AssetWatcher` stats every path a scene names and invalidates whatever cached it.
+Deliberately a poll, and since S31 a poll with a cost model: each path is looked at
+ONCE PER INTERVAL (0.25 s) at a place in the interval of its own (path n starts at
+`frac(n * 0.618...)` of it, so 1,000 paths are 61 to 64 stats a frame at 64 frames
+a second and not 1,000, and a hitch does not put them all on one frame again: the
+next look is the next point of the path's own lattice after now), a poll scans the table (an O(N) walk of one clock comparison a path: 5 microseconds at 1,000 paths, 95 at 10,000) and stats only the paths whose time has come, a path that
+cannot be stat'ed (a texture KEY that is not a file) is looked at after twice as
+long each time up to four seconds, a change that does not settle after eight looks is looked at at the interval (still moving) or by that back-off (held, or empty), and a changed file is reported when two looks a
+tenth of a second apart saw the same write time and size (a file still being
+written, or of no bytes, is not). The clock and the stat are injected
+(`SetClock`, `SetStatFunction`), so the cost is asserted by `test_assetwatcher` on
+a fake disk, not estimated. A real `FindFirstChangeNotification`/inotify layer is
+worth writing when the watched count reaches the thousands even at this price, and
+is not done.
+
+What it is TOLD to watch is `AssetRefs` (`core/AssetRefs.hpp`): one table of every
+asset path a scene holds (component fields, the scene's HDRI, a cue's clips as a
+derived row), each with its kind and, for a texture, the colour space the renderer
+acquires it in, read by the frame's sweep (every eighth frame, on a scene load and
+when an ImGui drag-drop ends: `AssetSweepPacer`), by the rename repointer, and is the table X4's
+prefetch is meant to read (`AssetRefs::Collect`; nothing does yet). It holds the paths
+the scene's components and settings hold and NOT what a file holds that is itself an
+asset (the textures and buffers inside a glTF, the paths in `game.manifest`). `AssetRefs::FindDrift` is the lint that fails a suite when a
+path-looking string member is added to a header that defines a scene's data and is not a row (a text
+scan: its header lists what it does not see). The screen overlay
+is a tier of its own, off unless `GameManifest::assetWatchOverlays`; the editor
+also watches each picture's `.meta`, the `assets/prefabs` folder
+(`WatchDirectory`: a prefab made while the editor runs) and the file of the open
+scene (`DecideOpenSceneChange`: reloaded when clean and editing, kept with a status
+line when it has unsaved edits or is playing; the editor's own saves are
+acknowledged through `SceneManager::SetSavedHook`).
+
+Which owner is told about a changed path, and in what order, is
+`AssetReload::Dispatch` over a `Targets` interface (editor panel, texture
+registry, mesh registry, HUD image store, environment slots, material library,
+animation library, audio engine, hull cache, then the prefab cache), implemented
+over the real owners by `SupersonicApp` and over fakes by a test. A `.meta` path is
+told only to the texture and the HUD image store of the picture beside it.
+
+An edited HDRI is the one reload that is a visible stall by nature: the renderer's
+environment slots (`EnvironmentSlots`, header only, no Vulkan) remember the path and
+intensity each was built from, `VulkanRenderer::InvalidateEnvironment` marks the
+slots built from the file, and the next frame that draws convolves it again
+(seconds of CPU on the frame thread, logged with its milliseconds) while the old
+cubes go on lighting the scene.
+
+None of this is in the tick: the watcher, the sweep and every reload run outside
+`SimulationDriver::Simulate` and none is read by the state hash (what can move a
+hash is a reload's EFFECT, an edited mesh changing a hull, never the machinery).
 
 Three rules hold across every cache it drives.
 
@@ -707,10 +751,11 @@ white neutral: a game's own call from before the gloss map - Magic Portals'
 `--visit-levels` asks for each lightmapped sprite's set by four ids - still
 compiles and still gets the set the renderer draws that sprite with.
 The path is per entity and not on `MaterialAsset`: an overlay is one surface's
-own bake. It is repointed with the other maps, but deliberately **not watched**
-for hot reload: a 2D game names hundreds (Magic Portals ships 730), `Watch` never
+own bake. It is repointed with the other maps, but **not watched** for hot reload
+unless a game sets `GameManifest::assetWatchOverlays` (S31; it is the `Bulk` tier of
+`AssetRefs`): a 2D game names hundreds (Magic Portals ships 730), `Watch` never
 forgets a path, and a stat per path per frame over 730 files measured 4.6 to 6.6
-ms.
+ms (a stat per path per quarter second is a sixteenth of that).
 
 **The 2D sprite record.** An unlit material with `sprite2D.enabled` is drawn by
 `shader.frag`'s `shadeSprite2D`:

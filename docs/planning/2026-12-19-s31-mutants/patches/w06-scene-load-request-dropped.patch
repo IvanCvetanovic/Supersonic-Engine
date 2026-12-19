@@ -1,0 +1,8 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2076,5 +2076,4 @@
+         if (sceneNow != m_sweptSceneGeneration) {
+             m_sweptSceneGeneration = sceneNow;
+-            m_assetSweepPacer.Request();
+         }
+         if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {

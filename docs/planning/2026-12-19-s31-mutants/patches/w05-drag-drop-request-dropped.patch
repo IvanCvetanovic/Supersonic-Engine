@@ -1,0 +1,9 @@
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2069,5 +2069,5 @@
+         // eight frames late, which is sooner than a person can save a file they have only just named.
+         const bool dragDropActive = ImGui::GetDragDropPayload() != nullptr;
+-        if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();
++        
+         m_dragDropWasActive = dragDropActive;
+         // A scene load (the file, Play's Stop, an undo: every one bumps SceneGeneration) names new paths all at once.

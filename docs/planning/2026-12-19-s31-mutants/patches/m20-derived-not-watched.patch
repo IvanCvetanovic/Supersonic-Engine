@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -175,5 +175,5 @@
+     AssetRefOptions options;
+     options.bulk = policy.bulk;
+-    options.derived = true;
++    options.derived = false;
+     ForEach(registry, [&](const AssetRef& ref) {
+         watcher.Watch(ref.path);

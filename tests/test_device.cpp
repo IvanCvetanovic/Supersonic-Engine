@@ -12,10 +12,13 @@
 
 #include "TestHarness.hpp"
 #include "DeviceFixture.hpp"
+#include "FrameHarness.hpp"
 #include "GpuHarness.hpp"
 
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/EnvironmentSettings.hpp"
+#include "core/Log.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/NineSliceSystem.hpp"
@@ -31,6 +34,8 @@
 #include "renderer/VulkanPipeline.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
+
+#include <stb_image_write.h>
 
 #include <array>
 #include <chrono>
@@ -939,6 +944,183 @@ static void testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(DeviceFixture& f) {
     CHECK_MSG(!nothing.IsOpen(), "a scope over no functions does nothing, and so has nothing to close");
 }
 
+
+namespace {
+
+// A flat Radiance file: every texel the one RGBE value, written uncompressed (the reader takes both forms; the first texel's bytes must not look like
+// the run-length marker, which no value here does).
+void writeFlatRadiance(const fs::path& path, const unsigned char rgbe[4]) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 8\n";
+    for (int texel = 0; texel < 8 * 4; ++texel) file.write(reinterpret_cast<const char*>(rgbe), 4);
+}
+
+void writeSolidPng(const fs::path& path, int width, int height, uint8_t red) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4, 0);
+    for (size_t i = 0; i < pixels.size(); i += 4) { pixels[i] = red; pixels[i + 3] = 255; }
+    stbi_write_png(path.generic_string().c_str(), width, height, 4, pixels.data(), width * 4);
+}
+
+void writeTextFile(const fs::path& path, const char* text) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+}
+
+} // namespace
+
+static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFixture& f) {
+    // S31. The asset watcher's callback tells each registry a file changed; what each does with that is what makes an edit visible, and no case ran them on a
+    // real file. Each leg: a file read, the same path edited and asked for again (the cached answer: an edit alone changes nothing, which is the bug
+    // hot reload exists for), the path invalidated as the watcher's callback does, and asked for once more (the edited file).
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_reload";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+
+    // --- A texture, by its size: the registry's width and height are what the file said when it was read.
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        const std::string path = (folder / "edited.png").generic_string();
+        writeSolidPng(path, 2, 2, 200);
+        const uint32_t first = textures.Acquire(path, true, textures.GetCheckerTexture());
+        uint32_t width = 0, height = 0;
+        CHECK_MSG(textures.PixelSize(first, width, height) && width == 2 && height == 2, "a PNG is read at the size the file has");
+
+        writeSolidPng(path, 5, 3, 50);   // edited in another program
+        const uint32_t cached = textures.Acquire(path, true, textures.GetCheckerTexture());
+        CHECK_MSG(cached == first && textures.PixelSize(cached, width, height) && width == 2 && height == 2, "asked for again, the edit changes nothing: the path is cached");
+
+        CHECK_MSG(textures.Invalidate(path), "the watcher's call reaches the entry the path was read under (the colour-space prefix is the registry's own)");
+        const uint32_t second = textures.Acquire(path, true, textures.GetCheckerTexture());
+        CHECK_MSG(textures.PixelSize(second, width, height) && width == 5 && height == 3, "and the next ask reads the edited file");
+        CHECK_MSG(!textures.Invalidate((folder / "never_loaded.png").generic_string()), "a path nobody loaded is no registry's to reload");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+
+    // --- A mesh, by its index count.
+    {
+        MeshRegistry meshes(*f.device, f.pool);
+        const std::string path = (folder / "edited.obj").generic_string();
+        writeTextFile(path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+        const uint32_t first = meshes.Acquire("", path);
+        const GpuMesh* mesh = meshes.Get(first);
+        CHECK_MSG(mesh != nullptr && mesh->indexCount == 3, "a one-triangle OBJ is read as three indices");
+
+        writeTextFile(path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nf 1 2 3\nf 2 4 3\n");
+        const uint32_t cached = meshes.Acquire("", path);
+        CHECK_MSG(cached == first && meshes.Get(cached) != nullptr && meshes.Get(cached)->indexCount == 3, "asked for again, the edit changes nothing");
+
+        CHECK_MSG(meshes.Invalidate("file:" + path), "the watcher's call names the mesh's key (\"file:\" and the path), which is how the registry keys a file");
+        const uint32_t second = meshes.Acquire("", path);
+        CHECK_MSG(meshes.Get(second) != nullptr && meshes.Get(second)->indexCount == 6, "and the next ask reads the edited file");
+        CHECK_MSG(!meshes.Invalidate(path), "the bare path is not the key: the call the watcher makes is not that one");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+
+    // --- An HDRI, through the real renderer: the scene's sky IS the environment, so the middle of the picture is its colour.
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const std::string path = (folder / "edited.hdr").generic_string();
+        const unsigned char red[4] = {200, 20, 20, 130};
+        const unsigned char blue[4] = {20, 20, 200, 130};
+        writeFlatRadiance(path, red);
+        harness.Registry().ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{path, 1.0f});
+
+        CameraComponent camera;
+        camera.aspect = 1.0f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        camera.position = glm::vec3(0.0f, 0.0f, 10.0f);
+        camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+        camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+
+        const auto middle = [&](double& r, double& b) {
+            const Supersonic::test::ImageF picture = harness.SceneHdr();
+            r = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
+            b = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
+        };
+        // The compact scene set (a GPU that allows few storage buffers, or SUPERSONIC_TEST_COMPACT_SCENE=1) has no sky and no lit surface, so there is no picture of the environment to read: the
+        // slot is still built and invalidated there (the renderer's answers and its log line are held either way), and what is not held is the colour. The first run of the validation step's
+        // compact leg found it out: the middle of the picture was black, r and b equal.
+        const bool seesTheSky = !f.device->UsesCompactSceneSet();
+        double r = 0.0, b = 0.0;
+        harness.Render(camera, 2);
+        middle(r, b);
+        if (seesTheSky) CHECK_MSG(r > 2.0 * b && r > 0.1, "a scene whose HDRI is red is lit, and its sky drawn, red (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
+
+        writeFlatRadiance(path, blue);   // edited in another program
+        harness.Render(camera, 2);
+        middle(r, b);
+        if (seesTheSky) CHECK_MSG(r > 2.0 * b, "an edit alone changes nothing: the slot was built from this path and the scene still names it (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
+
+        Log::Clear();
+        CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "the renderer says a slot held the file");
+        CHECK_MSG(!harness.Renderer().InvalidateEnvironment((folder / "never_loaded.hdr").generic_string()), "and says no for a file no slot was built from");
+        harness.Render(camera, 2);
+        middle(r, b);
+        if (seesTheSky) CHECK_MSG(b > 2.0 * r && b > 0.1, "and the next frame reads the edited file: the same sky, blue (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
+        bool timed = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "VulkanRenderer" && entry.message.find(path + " changed on disk and was read again in ") != std::string::npos) timed = true;
+        }
+        CHECK_MSG(timed, "and the reload says how long it took, because it is seconds of work done inside a frame");
+
+        const unsigned char green[4] = {20, 200, 20, 130};
+        Log::Clear();
+        writeFlatRadiance(path, green);
+        harness.Render(camera, 2);
+        bool again = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.message.find("read again") != std::string::npos) again = true;
+        }
+        CHECK_MSG(!again, "and a further edit with no invalidation is not read: nothing re-reads a file by itself, the watcher's call is the one trigger");
+
+        // A file edited into one that will not read (a tool that truncated it and had not yet written the rest, or a format the loader refuses): the slot keeps the cubes it
+        // had and the scene is still lit by them. The review of S31 found it dropped to the analytic hemisphere while the log line, the comments and UPGRADING said otherwise.
+        const auto channelsOfMiddle = [&](double& red, double& green, double& blue) {
+            const Supersonic::test::ImageF picture = harness.SceneHdr();
+            red = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
+            green = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 1);
+            blue = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
+        };
+        writeTextFile(path, "this is not a radiance file");
+        Log::Clear();
+        CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "the renderer says a slot held the garbled file too");
+        harness.Render(camera, 2);
+        bool kept = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "VulkanRenderer" && entry.message.find(path + " changed on disk and was read again in ") != std::string::npos &&
+                entry.message.find("the slot keeps the cubes it had") != std::string::npos) kept = true;
+        }
+        CHECK_MSG(kept, "a file that will not read says so, and that the slot keeps its cubes");
+        double gr = 0.0, gg = 0.0, gb = 0.0;
+        channelsOfMiddle(gr, gg, gb);
+        if (seesTheSky) CHECK_MSG(gb > 2.0 * gr && gb > 0.1, "and the scene is still lit, and its sky still drawn, by the last cubes that read: blue, not the analytic grey (r " + std::to_string(gr) + ", b " + std::to_string(gb) + ")");
+
+        Log::Clear();
+        harness.Render(camera, 2);
+        again = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.message.find("read again") != std::string::npos) again = true;
+        }
+        CHECK_MSG(!again, "the failed file is tried once: the frames after it do not read it again");
+
+        writeFlatRadiance(path, green);   // saved again, whole this time
+        CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "the next save is announced as the first was");
+        harness.Render(camera, 2);
+        channelsOfMiddle(gr, gg, gb);
+        if (seesTheSky) CHECK_MSG(gg > 2.0 * gr && gg > 2.0 * gb && gg > 0.1, "and read: the sky is green (r " + std::to_string(gr) + ", g " + std::to_string(gg) + ", b " + std::to_string(gb) + ")");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(folder, ec);
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -963,6 +1145,7 @@ int main() {
     testAnUploadWithAnOffsetWritesThereAndRefusesPastTheEnd(*fixture);
     testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(*fixture);
     testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
+    testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -974,6 +1157,8 @@ int main() {
     // The floor is the count UNDER the validation layers: one check (that a build with no layers, asked for nothing, requests no debug
     // extension) exists only without them, so the suite makes 141 checks in a tree with none and 140 in the validation tree. S15's review pass
     // set 141 from the first and `tools/check.sh validation` failed it as "skipped work" at 140; a floor that one of the two legs cannot reach
-    // is not a floor.
-    return ::test::summary("test_device", 140);
+    // is not a floor. The same holds for the compact scene set: its legs make no colour check where no sky is drawn (the HDRI case's, S31), so the floor is the
+    // count of the validation tree on the compact set. Measured at the review pass of S31 (GCC 13.3, Release, lavapipe): 164 with no layers, 159 with no layers
+    // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which is the floor.
+    return ::test::summary("test_device", 158);
 }

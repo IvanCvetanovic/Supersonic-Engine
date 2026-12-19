@@ -1,0 +1,45 @@
+diff --git a/src/core/Profiler.hpp b/src/core/Profiler.hpp
+index f32bbfd..38d19fc 100644
+--- a/src/core/Profiler.hpp
++++ b/src/core/Profiler.hpp
+@@ -36,6 +36,7 @@ enum class ProfileZone : std::size_t {
+     ImGuiRender,
+     ResourceSync,
+     PoseEvaluation,
++    AssetWatch,
+ 
+     // The four halves of DrawFrame, which partition it exactly.
+     //
+@@ -87,7 +88,7 @@ public:
+         static constexpr const char* kNames[kZoneCount] = {
+             "Physics", "Audio", "Scripts", "Animation", "Particles",
+             "Sprites", "Transform", "Editor UI", "ImGui Render", "Resource Sync",
+-            "Pose Evaluation",
++            "Pose Evaluation", "Asset Watch",
+             "Frame Wait", "Frame Prepare", "Shadow Record", "Scene Record",
+             "Game Layers", "Undo Commit", "Queue Drain",
+         };
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 38c46d8..58f5413 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1600,7 +1600,10 @@ void SupersonicApp::Run() {
+ 
+         // Same cadence and same reasoning as the plugin poll above: a stat per
+         // watched path, and only a changed write time costs anything.
+-        if (m_manifest.assetWatching) m_assetWatcher.Poll();
++        if (m_manifest.assetWatching) {
++            SUPERSONIC_PROFILE(AssetWatch);
++            m_assetWatcher.Poll();
++        }
+         if (m_options.maxFrames > 0 && frame == 2) {
+             SUPERSONIC_LOG_INFO("SelfCheck") << "Watching "
+                 << m_assetWatcher.WatchedCount() << " asset path(s) for changes.";
+@@ -2036,6 +2039,7 @@ void SupersonicApp::Run() {
+         // anyone remembering to say so. Watch() returns immediately for a path
+         // it already knows, so this is a hash lookup per asset per frame.
+         if (m_manifest.assetWatching) {
++            SUPERSONIC_PROFILE(AssetWatch);
+             for (auto [entity, mesh] : m_registry.view<MeshComponent>().each()) {
+                 if (!mesh.filePath.empty()) m_assetWatcher.Watch(mesh.filePath);
+             }

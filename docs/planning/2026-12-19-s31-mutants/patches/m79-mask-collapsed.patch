@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -72,5 +72,5 @@
+         uint32_t mask = 0;
+         for (size_t slot = 0; slot < N; ++slot) {
+-            if (m_hasMap[slot]) mask |= (1u << slot);
++            if (m_hasMap[slot]) mask |= 1u;
+         }
+         return mask;

@@ -2295,14 +2295,25 @@ static void testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange() {
     CHECK(InputMap::Parse(kSampleMap, map, error));
     CHECK(InputMap::Save(map, path, error));
 
+    // The watcher reports a change one settle delay after it saw it (S31): it runs on a clock this case moves, a frame at a time, and `pollFor` is how many files fired.
+    double now = 100.0;
     AssetWatcher watcher;
+    watcher.SetClock([&now] { return now; });
+    const auto pollFor = [&](double seconds) {
+        size_t fired = 0;
+        for (const double end = now + seconds; now < end - 1e-9;) {
+            now += 1.0 / 64.0;
+            fired += watcher.Poll();
+        }
+        return fired;
+    };
     InputMapPanel panel;
     watcher.SetCallback([&panel](const std::string& changed) { panel.OnFileChanged(changed); });
     panel.SetAssetWatcher(&watcher);
     CHECK(watcher.WatchedCount() == 0);
     CHECK_MSG(panel.Open(path, error), error);
     CHECK_MSG(watcher.WatchedCount() == 1 && watcher.WatchedPaths()[0] == path, "opening the file watches it");
-    CHECK_MSG(watcher.Poll() == 0, "and the first poll finds nothing to say");
+    CHECK_MSG(pollFor(1.0) == 0, "and the first polls find nothing to say");
 
     // Somebody else writes the file (its time moved well past the one recorded: file systems keep it coarsely): the clean copy follows.
     InputMap theirs = map;
@@ -2310,14 +2321,14 @@ static void testThePanelWatchesItsFileAndDoesNotReadItsOwnSaveBackAsAChange() {
     CHECK(InputMap::Save(theirs, path, error));
     std::error_code ec;
     fs::last_write_time(path, fs::last_write_time(path, ec) + std::chrono::seconds(30), ec);
-    CHECK_MSG(watcher.Poll() == 1 && panel.Working() == theirs && !panel.ChangedOnDisk(), "a write by somebody else reaches the panel through the poll");
-    CHECK(watcher.Poll() == 0);
+    CHECK_MSG(pollFor(1.0) == 1 && panel.Working() == theirs && !panel.ChangedOnDisk(), "a write by somebody else reaches the panel through the poll");
+    CHECK(pollFor(1.0) == 0);
 
     // The panel's own save is acknowledged: the time the file has now is the one the watcher holds, though it is not the one it had.
     panel.Working().actions.push_back({"Mine", {}});
     panel.MarkDirty();
     CHECK_MSG(panel.Save(error), error);
-    CHECK_MSG(watcher.Poll() == 0, "the panel's own Save is not a change somebody made");
+    CHECK_MSG(pollFor(2.0) == 0, "the panel's own Save is not a change somebody made");
     CHECK(!panel.Dirty() && !panel.ChangedOnDisk());
 
     // A reload takes the file over the copy, and takes a listen that was armed over the replaced map with it.

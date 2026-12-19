@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.hpp
++++ b/src/core/AssetWatcher.hpp
+@@ -183,5 +183,5 @@
+     // Call once a frame; true when this frame sweeps.
+     bool Due() {
+-        if (m_first || m_requested || ++m_since >= m_every) {
++        if (m_first || m_requested || ++m_since > m_every) {
+             m_first = false;
+             m_requested = false;

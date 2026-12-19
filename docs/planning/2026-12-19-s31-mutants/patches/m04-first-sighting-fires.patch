@@ -1,0 +1,14 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -231,7 +231,8 @@
+                 continue;
+             }
+-            entry.pending = true;
+-            entry.pendingStat = seen;
+-            entry.nextDue = now + m_options.settleInterval;
++            entry.confirmed = seen;
++            entry.present = true;
++            entry.nextDue = nextRegular(entry.origin, now);
++            changed.push_back(path);
+             continue;
+         }

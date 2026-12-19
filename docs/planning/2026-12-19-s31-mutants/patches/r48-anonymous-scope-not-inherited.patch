@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -443,5 +443,5 @@
+             std::string scope;
+             if (!isEnum && std::regex_search(named, head, structHead)) scope = head[1].str();
+-            else if (!isEnum && std::regex_search(named, anonymousHead) && !scopes.empty()) scope = scopes.back();
++            
+             scopes.push_back(scope);
+             statement.clear();

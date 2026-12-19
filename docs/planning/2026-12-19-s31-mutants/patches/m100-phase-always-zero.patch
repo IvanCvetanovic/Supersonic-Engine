@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -65,5 +65,5 @@
+ double AssetWatcher::PhaseOfNthWatch(uint64_t n) {
+     double whole = 0.0;
+-    return std::modf(static_cast<double>(n) * kGoldenFraction, &whole);
++    (void)n; (void)whole; return 0.0;
+ }
+ 

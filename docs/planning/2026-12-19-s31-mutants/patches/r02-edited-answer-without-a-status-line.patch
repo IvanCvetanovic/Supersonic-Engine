@@ -1,0 +1,8 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -67,5 +67,4 @@
+             said.warn = true;
+             said.statusLine = openPath + " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.";
+-            said.statusIsError = true;
+             break;
+         case OpenSceneChange::KeptBecausePlaying:

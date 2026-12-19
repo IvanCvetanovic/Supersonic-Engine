@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -87,5 +87,5 @@
+     // the first failure of the count). Neither is ever looked at more often than a settle interval: the floor of both is the caller's.
+     const double wait = held ? Backoff(options, looks - kQuickLooks) : options.interval;
+-    return std::max(wait, options.settleInterval);
++    return wait;
+ }
+ 
