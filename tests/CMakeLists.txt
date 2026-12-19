@@ -180,7 +180,9 @@ set_tests_properties(test_userdata PROPERTIES SKIP_RETURN_CODE 77)
 # authored map, and the claim that a settings file changes nothing a run computes (a run of MainScene under two user-data folders hashes the same and one's
 # recording replays under the other, with the control that a layer reading a setting into a transform does not). It runs MainScene, so from the repository root.
 add_engine_test(test_savegame)
-set_tests_properties(test_savegame PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# SKIP_RETURN_CODE 77: the file's decimal point is shown under a locale whose decimal point is a comma only where the machine has one, and the camera demo of the window-shape case
+# needs GameScripts beside the test binary; a machine with neither says NOT CHECKED (tests/TestHarness.hpp notChecked) and the suite ends Skipped, never a pass.
+set_tests_properties(test_savegame PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77)
 add_engine_test(test_mixer)
 # The Android sound's policy, pure and header-only: when a stream is closed, opened anew and retried
 # (core/AudioStreamKeeper.hpp), and when the app has earned its sound back (platform/AudioWake.hpp).

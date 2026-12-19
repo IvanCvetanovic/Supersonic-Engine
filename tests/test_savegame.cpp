@@ -36,7 +36,9 @@
 #include "core/JsonWriter.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/PlayerSettings.hpp"
+#include "core/InputRecording.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/ScriptPluginPath.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
@@ -47,6 +49,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <clocale>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -56,6 +59,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1173,12 +1177,24 @@ static void testTheControlsAreThePlayersDifferenceFromTheAuthoredMap() {
 
 namespace {
 
-LaunchOptions headlessOptions(int frames) {
+constexpr const char* kMainScene = "assets/scenes/MainScene.scene";
+
+// What a run is of, beside the folder and the files: the scene, the frame step, and the size of the window the game was told it has (0 x 0: the host's default).
+struct Shape {
+    std::string scene{kMainScene};
+    float step{1.0f / 60.0f};
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+};
+
+LaunchOptions headlessOptions(int frames, const Shape& shape = Shape{}) {
     LaunchOptions options;
     options.headless = true;
-    options.scenePath = "assets/scenes/MainScene.scene";
+    options.scenePath = shape.scene;
     options.maxFrames = frames;
-    options.fixedDelta = 1.0f / 60.0f;
+    options.fixedDelta = shape.step;
+    options.windowWidth = shape.width;
+    options.windowHeight = shape.height;
     return options;
 }
 
@@ -1244,10 +1260,10 @@ struct Run {
 
 // One run of MainScene for `frames` frames under the user-data folder `folder`, with the layer made by `make`, recording to or replaying from a file.
 template <typename Layer>
-Run runUnder(const fs::path& folder, int frames, const std::string& record, const std::string& replay) {
+Run runUnder(const fs::path& folder, int frames, const std::string& record, const std::string& replay, const Shape& shape = Shape{}) {
     restProcess();
     SetUserDataRoot(folder);
-    LaunchOptions options = headlessOptions(frames);
+    LaunchOptions options = headlessOptions(frames, shape);
     options.recordPath = record;
     options.replayPath = replay;
     Run run;
@@ -1317,7 +1333,7 @@ static void testASettingsFileDoesNotChangeWhatARunComputes() {
     const Run rn = runUnder<OptionsLayer>(none, 60, "", "");
     CHECK_MSG(ra.loadedOk && rb.loadedOk && !rn.loadedOk && ra.loadedWarnings == 0, "the layers read their files (and the third folder has none)");
     CHECK_MSG(ra.uiScale == 2.0f && rb.uiScale == 0.5f && rn.uiScale == 1.0f, "and applied them (the third folder has no file, so the scale is the default 1): the settings were live, not vacuous");
-    CHECK_MSG(ra.controlsApplied && rb.controlsApplied && !rn.controlsApplied, "controls included");
+    CHECK_MSG(ra.controlsApplied && rb.controlsApplied && !rn.controlsApplied, "the controls were applied too (MainScene reads no input, so that they do not matter here is shown by testARecordedPressIsReplayedWhateverTheControlsAre)");
     CHECK_MSG(ra.tick == 60 && rb.tick == 60 && rn.tick == 60, "sixty ticks each");
     CHECK_MSG(ra.hash == rb.hash && ra.hash == rn.hash, "two settings files and none: the same hash after the same run");
 
@@ -1533,6 +1549,216 @@ static void testANameIsUtf8AndAWarningNamesItWithoutRawBytes() {
     CHECK_MSG(!written.SetExtra("Bad\xFF", Json::Value(1.0), &why) && !why.empty(), "an extra under such a name is refused: " + why);
 }
 
+// ============================================ what the review of S20 found: what a replay holds against a setting ================
+
+namespace {
+
+// A layer that reads an action inside a tick, as a game's does: it moves an entity one unit for every tick that was handed a press of "Jump".
+struct JumpLayer final : OptionsLayer {
+    entt::entity mover{entt::null};
+    const char* Name() const override { return "JumpProbe"; }
+    void OnAttach(entt::registry& registry) override {
+        OptionsLayer::OnAttach(registry);
+        mover = registry.create();
+        registry.emplace<TransformComponent>(mover);
+        EntityIds::Assign(registry, mover);
+    }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (Input::TickWasPressed("Jump")) registry.get<TransformComponent>(mover).position.x += 1.0f;
+    }
+};
+
+// A layer that reads the UI scale inside a tick, which is what the script ABI's widgets.uiScale lets a script do: a setting that reaches the simulation through the engine's own door.
+struct UiScaleReaderLayer final : OptionsLayer {
+    entt::entity mover{entt::null};
+    const char* Name() const override { return "UiScaleProbe"; }
+    void OnAttach(entt::registry& registry) override {
+        OptionsLayer::OnAttach(registry);
+        mover = registry.create();
+        registry.emplace<TransformComponent>(mover);
+        EntityIds::Assign(registry, mover);
+    }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
+        registry.get<TransformComponent>(mover).position.x += scale != nullptr ? scale->userScale : 0.0f;
+    }
+};
+
+// A recording of `ticks` ticks of MainScene in which "Jump" was pressed on the ticks named, written to `path`; with `finalHash` it carries the checkpoint a run ends on.
+void writeJumpRecording(const fs::path& path, int ticks, const std::vector<int>& pressedOn, bool withFinalHash = false, std::uint64_t finalHash = 0) {
+    InputRecording recording;
+    recording.scenePath = kMainScene;
+    recording.fixedDelta = 1.0f / 60.0f;
+    recording.ticks.resize(static_cast<std::size_t>(ticks));
+    for (const int tick : pressedOn) recording.ticks[static_cast<std::size_t>(tick)].pressed.push_back("Jump");
+    if (withFinalHash) recording.checkpoints.push_back(ReplayCheckpoint{static_cast<std::uint64_t>(ticks), finalHash});
+    std::string error;
+    CHECK_MSG(InputRecording::Save(recording, path.string(), error), error);
+}
+
+} // namespace
+
+static void testARecordedPressIsReplayedWhateverTheControlsAre() {
+    // "Controls included" used to rest on a run in which nothing read an input: MainScene reads none, so the player's bindings were applied and could not have mattered. Here something does:
+    // a recording names the action each tick was handed, by name and already resolved, so a replay does not consult the bindings, and the same recording gives the same hash under
+    // two players' controls and under none. The controls are shown live (applied), and the input is shown to drive the world (another recording gives another hash).
+    const fs::path a = scratch("jump_a");
+    const fs::path b = scratch("jump_b");
+    const fs::path none = scratch("jump_none");
+    PlayerSettings sa;
+    sa.controls = jumpOn("Q");
+    PlayerSettings sb;
+    sb.controls = jumpOn("W");
+    writeSettings(a, sa);
+    writeSettings(b, sb);
+
+    const fs::path many = a / "many.replay";
+    const fs::path few = a / "few.replay";
+    const fs::path nothing = a / "nothing.replay";
+    writeJumpRecording(many, 60, {9, 19, 29, 39});
+    writeJumpRecording(few, 60, {5});
+    writeJumpRecording(nothing, 60, {});
+
+    const Run ra = runUnder<JumpLayer>(a, 60, "", many.string());
+    const Run rb = runUnder<JumpLayer>(b, 60, "", many.string());
+    const Run rn = runUnder<JumpLayer>(none, 60, "", many.string());
+    CHECK_MSG(ra.finished && rb.finished && rn.finished && ra.tick == 60 && rb.tick == 60 && rn.tick == 60, "the same sixty recorded ticks under three folders");
+    CHECK_MSG(ra.controlsApplied && rb.controlsApplied && !rn.controlsApplied, "the controls of two players were live while the recording ran, and the third folder has none");
+    CHECK_MSG(ra.hash == rb.hash && ra.hash == rn.hash, "one recording, two players' bindings and none: one hash");
+
+    const Run rFew = runUnder<JumpLayer>(a, 60, "", few.string());
+    const Run rNothing = runUnder<JumpLayer>(a, 60, "", nothing.string());
+    CHECK_MSG(ra.hash != rFew.hash && ra.hash != rNothing.hash && rFew.hash != rNothing.hash, "and the input is what moved the world: the instrument sees a press");
+
+    // A checkpoint in the recording is held under another player's controls, and a wrong one is not.
+    const fs::path checked = a / "checked.replay";
+    writeJumpRecording(checked, 60, {9, 19, 29, 39}, true, ra.hash);
+    const Run held = runUnder<JumpLayer>(b, 60, "", checked.string());
+    CHECK_MSG(held.finished && !held.diverged && held.hash == ra.hash, "its final checkpoint reproduces under the other controls");
+    const fs::path wrong = a / "wrong.replay";
+    writeJumpRecording(wrong, 60, {9, 19, 29, 39}, true, ra.hash ^ 1ull);
+    const Run broken = runUnder<JumpLayer>(b, 60, "", wrong.string());
+    CHECK_MSG(broken.diverged, "and one that is wrong fails: the checkpoint is live");
+
+    drop(a);
+    drop(b);
+    drop(none);
+}
+
+static void testASettingThatReachesTheSimulationByTheEnginesOwnDoorIsSeen() {
+    // widgets.uiScale (ScriptEngine's scriptWidgetsUiScale) hands a script UIScaleSettings::userScale, which is the player's UI scale. A script that moves something by it makes the
+    // settings file part of the run, so "a replay gives the same result whatever the file says" holds for a game that does not do that and not for one that does.
+    const fs::path a = scratch("ui_a");
+    const fs::path b = scratch("ui_b");
+    PlayerSettings sa;
+    sa.uiScale = 2.0f;
+    PlayerSettings sb;
+    sb.uiScale = 0.5f;
+    writeSettings(a, sa);
+    writeSettings(b, sb);
+    const fs::path file = a / "run.replay";
+    const Run ra = runUnder<UiScaleReaderLayer>(a, 60, file.string(), "");
+    const Run rb = runUnder<UiScaleReaderLayer>(b, 60, "", "");
+    CHECK_MSG(ra.uiScale == 2.0f && rb.uiScale == 0.5f, "the scales were applied");
+    CHECK_MSG(ra.hash != rb.hash, "a run that reads the scale in a tick hashes differently under two scales");
+    const Run replayed = runUnder<UiScaleReaderLayer>(b, 60, "", file.string());
+    CHECK_MSG(replayed.diverged, "and a recording made under one does not replay under the other");
+    drop(a);
+    drop(b);
+}
+
+static void testTheWindowAGameIsToldItHasReachesAWorldThatReadsTheViewAndTheRecordingCarriesIt() {
+    // Video.WindowWidth and WindowHeight become the window, and the window is the view a camera rig is fitted to: CameraFollowDemo's hash is a function of its shape (16:9 and 10:3 give
+    // different cameras). A LIVE run is therefore not the same under two window settings. A replay is, because the recording stores the view of every tick it was made under and the
+    // replay is handed that one, not the window's.
+    if (!fs::exists(ScriptPluginPath())) {
+        ::test::notChecked("the script plugin is not beside this test binary, so CameraFollowDemo (whose camera is a plugin script's) was not run");
+        return;
+    }
+    const fs::path folder = scratch("view");
+    Shape wide;
+    wide.scene = "assets/scenes/CameraFollowDemo.scene";
+    wide.width = 1000;
+    wide.height = 300;
+    Shape small = wide;
+    small.width = 320;
+    small.height = 180;
+    const fs::path file = folder / "run.replay";
+    const Run recorded = runUnder<OptionsLayer>(folder, 60, file.string(), "", small);
+    const Run live = runUnder<OptionsLayer>(folder, 60, "", "", wide);
+    CHECK_MSG(recorded.finished && recorded.tick == 60 && live.tick == 60, "sixty ticks of the camera demo at each shape");
+    CHECK_MSG(recorded.hash != live.hash, "a live run at another window shape is another run: the settings reach this world");
+    const Run replayed = runUnder<OptionsLayer>(folder, 60, "", file.string(), wide);
+    CHECK_MSG(replayed.finished && !replayed.diverged && replayed.hash == recorded.hash, "while the recording replays under the other window and reproduces the run it was made in");
+    drop(folder);
+}
+
+static void testAReplayAtAnotherFrameCadenceIsOnlyAsGoodAsTheWorldIsAtThat() {
+    // The settings a player can change that reach HOW MANY TICKS A FRAME RUNS are the frame limit and the present mode (a windowed run that is not fixed-step). That is the cadence of
+    // H1 (ARCHITECTURE.md 8f): a parented collider reads the world matrix the previous frame left, so the same tick hashes differently at one tick a frame and at two. The headless host
+    // cannot change a player's frame rate, and the frame step is the nearest thing it can change: a recording of the parented world made at 1/60 does not replay at 0.04, and
+    // MainScene, whose only parented thing is not read by a tick, does. That is the qualification the claim "a replay gives the same result under any settings file" carries.
+    const fs::path folder = scratch("cadence");
+    Shape parented;
+    parented.scene = "tests/smoke/driver_parented.scene";
+    Shape parentedSlow = parented;
+    parentedSlow.step = 0.04f;
+    const fs::path file = folder / "parented.replay";
+    const Run recorded = runUnder<OptionsLayer>(folder, 60, file.string(), "", parented);
+    const Run sameCadence = runUnder<OptionsLayer>(folder, 60, "", file.string(), parented);
+    CHECK_MSG(recorded.finished && sameCadence.finished && !sameCadence.diverged && sameCadence.hash == recorded.hash, "the parented world replays at the cadence it was recorded at");
+    const Run otherCadence = runUnder<OptionsLayer>(folder, 60, "", file.string(), parentedSlow);
+    CHECK_MSG(otherCadence.diverged, "and at another frame cadence it does not (H1): the claim has to say so");
+
+    Shape main;
+    Shape mainSlow;
+    mainSlow.step = 0.04f;
+    const fs::path mainFile = folder / "main.replay";
+    const Run mainRecorded = runUnder<OptionsLayer>(folder, 60, mainFile.string(), "", main);
+    const Run mainOther = runUnder<OptionsLayer>(folder, 60, "", mainFile.string(), mainSlow);
+    CHECK_MSG(mainRecorded.finished && mainOther.finished && !mainOther.diverged && mainOther.hash == mainRecorded.hash, "while MainScene reproduces at either: the control that the case can say reproduces");
+    drop(folder);
+}
+
+static void testTheFileIsWrittenAndReadWithAPointUnderALocaleWithAComma() {
+    // A game that sets LC_NUMERIC to the player's own locale for a number it prints must not turn the player's file into one whose 0.75 is 0,75 or reads back as 0. The writer and the reader
+    // each hold this in tests/test_json.cpp; this is the same through the settings, which is what a player's volume slider is.
+    const char* candidates[] = {"de_DE.UTF-8", "de_DE", "German_Germany.1252", "German", "fr_FR.UTF-8"};
+    const char* current = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string saved = current != nullptr ? current : "C";
+    bool changed = false;
+    for (const char* name : candidates) {
+        if (std::setlocale(LC_NUMERIC, name) != nullptr && std::string(std::localeconv()->decimal_point) != ".") {
+            changed = true;
+            break;
+        }
+    }
+    if (!changed) {
+        std::setlocale(LC_NUMERIC, saved.c_str());
+        ::test::notChecked("the settings file under a locale whose decimal point is a comma (none installed: localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8 and LOCPATH=<dir> make one)");
+        return;
+    }
+    const PlayerSettings full = fullSettings();
+    const std::string text = serialized(full);
+    const bool noCommaInANumber = !std::regex_search(text, std::regex("[0-9],[0-9]"));
+    CHECK_MSG(contains(text, "\"Fraction\": 0.75") && contains(text, "\"UiScale\": 1.25") && contains(text, "\"Music\": 0.5") && noCommaInANumber, "every number is written with a point: " + text);
+    PlayerSettings back;
+    LoadReport report;
+    CHECK_MSG(back.Parse(text, report) && report.warnings.empty() && sameSettings(back, full), "and reads back as the settings it was made from, under the same locale");
+    const fs::path folder = scratch("comma");
+    const fs::path path = folder / "settings.json";
+    std::string error;
+    CHECK_MSG(full.Save(path, error), error);
+    PlayerSettings loaded;
+    LoadReport loadReport;
+    CHECK_MSG(loaded.Load(path, loadReport) && sameSettings(loaded, full), "through the file too: " + loadReport.note);
+    std::setlocale(LC_NUMERIC, saved.c_str());
+    PlayerSettings inC;
+    LoadReport cReport;
+    CHECK_MSG(inC.Load(path, cReport) && sameSettings(inC, full), "and a file written under the comma locale reads back under the C one");
+    drop(folder);
+}
+
 static void runTests() {
     testAnEmptyDocumentStatesNothingAndWritesOnlyItsVersion();
     testWhatIsWrittenReadsBackWithoutAWarning();
@@ -1555,8 +1781,15 @@ static void runTests() {
     testTheKeysAGameKeepsAreCapped();
     testTheVolumesNeverPassTheGroupLimit();
     testANameIsUtf8AndAWarningNamesItWithoutRawBytes();
+    testARecordedPressIsReplayedWhateverTheControlsAre();
+    testASettingThatReachesTheSimulationByTheEnginesOwnDoorIsSeen();
+    testTheWindowAGameIsToldItHasReachesAWorldThatReadsTheViewAndTheRecordingCarriesIt();
+    testAReplayAtAnotherFrameCadenceIsOnlyAsGoodAsTheWorldIsAtThat();
+    testTheFileIsWrittenAndReadWithAPointUnderALocaleWithAComma();
 }
 
-// The floor is the count measured on Linux (GCC 13.3, Release): 1012, every case running in every configuration (there is no POSIX-only leg here; the fault injection
-// that needs one is test_userdata's). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
-TEST_MAIN("test_savegame", 1012)
+// 1131 is the count measured on Linux (GCC 13.3, Release, run as root) in the configuration that runs the fewest checks: no GameScripts beside the test binary (the camera demo's window
+// case says NOT CHECKED) and no locale whose decimal point is a comma (its case says so too), where the suite ends Skipped. With the plugin beside it, which the build puts there, it is
+// 1136; with a de_DE.UTF-8 made by localedef (LOCPATH) as well, 1145. Nothing else varies by configuration (there is no POSIX-only leg here; the fault injection that needs one is
+// test_userdata's). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
+TEST_MAIN("test_savegame", 1131)
