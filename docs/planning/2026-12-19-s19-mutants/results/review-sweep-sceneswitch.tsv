@@ -1,0 +1,14 @@
+# SceneSwitch.cpp src/core/SceneSwitch.cpp lines 0-0: 13 candidate statements; suites test_scenemanager,test_simdriver,test_replay
+SceneSwitch.cpp:91	NOT-A-MUTANT (does not build)	std::unordered_set<entt::entity> seen;
+SceneSwitch.cpp:93	KILLED	test_scenemanager,test_simdriver	InterpolationSystem::PutWorldPoseBack(registry, current); | an interpolated platform under a plain kept entity: the kept entity stands at the simulation's world | 6s
+SceneSwitch.cpp:94	NOT-A-MUTANT (does not build)	const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
+SceneSwitch.cpp:95	KILLED	test_scenemanager,test_simdriver	if (hierarchy == nullptr) break; | exit 139 | 5s
+SceneSwitch.cpp:96	KILLED	test_scenemanager,test_simdriver	current = hierarchy->parent; | an interpolated platform under a plain kept entity: the kept entity stands at the simulation's world | 7s
+SceneSwitch.cpp:135	NOT-A-MUTANT (does not build)	putTheWorldsPoseBackAlongTheChain(registry, entity);
+SceneSwitch.cpp:139	KILLED	test_scenemanager,test_simdriver	InterpolationSystem::AdoptPose(registry, entity); | a plain platform under an interpolated kept entity: and the next tick begins from that placement, no | 7s
+SceneSwitch.cpp:147	NOT-A-MUTANT (does not build)	const glm::mat4 kept = local->getModelMatrix();
+SceneSwitch.cpp:148	NOT-A-MUTANT (does not build)	float difference = 0.0f;
+SceneSwitch.cpp:149	NOT-A-MUTANT (does not build)	float magnitude = 1.0f;
+SceneSwitch.cpp:152	NOT-A-MUTANT (does not build)	difference = std::max(difference, std::fabs(kept[column][row] - world[column][row]));
+SceneSwitch.cpp:153	KILLED	test_scenemanager	magnitude = std::max(magnitude, std::fabs(world[column][row])); | the child that lost its shear is named in one warning: 1 naming it, 4 saying what (one for each of t | 7s
+SceneSwitch.cpp:158	NOT-A-MUTANT (does not build)	<< " which differs from the placement it had by " << difference << " in a rotation or scale term." <

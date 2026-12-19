@@ -16,6 +16,8 @@ MUTANTS_MODULE=mutants_s19 MUTANTS_SUITE_LIMIT=120 python3 run_mutants.py <scrat
 
 ## At a glance
 
+(The mutation run of the REVIEW pass of S19, which came after this one, is the last section below: "The review pass (19 December 2026)".)
+
 | Pass | Tests | Killed | Survived | Build error | File |
 |---|---|---|---|---|---|
 | Mutants, first run | the suites as step 5 left them | 98 | 12 | 11 | `results/mutants-first.tsv` |
@@ -190,3 +192,98 @@ Ids read `<area>-<what>`: `gs` the globals store, `sh` the state hash, `ss` the 
 | `ls-mode` | the sample always asks for a Replace | KILLED | KILLED | test_scripts: mode 1 switched: the player stayed, the first floor went, the second level's came |
 | `ls-at` | the sample asks one tick late | KILLED | KILLED | test_scripts: the request is made on the script's tick 45 and applied at the end of that frame: 46 |
 | `ls-guard` | the sample dereferences a null globals block | KILLED | KILLED | test_scripts: exit 139 |
+
+## The review pass (19 December 2026)
+
+The same tools, run again over what the review pass of S19 added (nine findings, `c9eb664..HEAD`): the re-root at the simulation's pose and `InterpolationSystem::{PutWorldPoseBack, AdoptPose}`, `SceneManager::ForgetLastLoad` and its two calls in `PlayMode`, the replay file's `pathTheFileCanCarry` and the refusal of a blank path, the shear warning, the reworded id policy, and the seven cases that hold what the card said S5, S6, S7, S16, S18, S27 and the audio engine do across a Switch. The scratch worktree was `/tmp/w4-mut-s19` again (a detached checkout of the commit named below, its own Ninja Release tree with `SUPERSONIC_WERROR=ON`, and the suites the mutants can reach built there; removed afterwards).
+
+| Pass | Tests | Killed | Survived | File |
+|---|---|---|---|---|
+| Mutants, first run (45) | at `525a928`, the review's fixes and the seven interaction cases | 36 | 9 | `results/review-mutants-first.tsv` |
+| **Mutants, the whole list again (46)** | **at `a1cae06`, after the cases the first run asked for** (`test_scenemanager` 528, `test_replay` 2647) | **44** | **2, argued equivalent** | `results/review-mutants-final.tsv` |
+| Mutants, the two survivors again | at `8c6b24e` (`test_scenemanager` 531) | 1 (`ad-drawn-stays`) | 1 (`sh-translation-column`, argued) | `results/review-mutants-rerun.tsv` |
+| Statement deletion over the lines the pass added (35 candidates in `SceneSwitch.cpp` 13, `InterpolationSystem.cpp` 13, `InputRecording.cpp` 5, `PlayMode.cpp` 2, `SceneManager.hpp` 2) | at `a1cae06` | 16 | 3 (16 more are not a mutant: they do not build) | `results/review-sweep-*.tsv` |
+| Statement deletion, the 3 survivors again | at `8c6b24e` | 1 (`InterpolationSystem.cpp:291`) | 2 (the two guards, argued) | `results/review-resweep-interpolationsystem.tsv` |
+
+```bash
+cd docs/planning/2026-12-19-s19-mutants/tools
+MUTANTS_MODULE=mutants_s19r MUTANTS_SUITE_LIMIT=120 python3 run_mutants.py <scratch worktree> <out dir> all > ../results/review-mutants-final.tsv
+SWEEP_BASE=c9eb664 python3 sweep.py <scratch worktree> <out dir> src/core/SceneSwitch.cpp 0 0 test_scenemanager,test_simdriver,test_replay SceneSwitch.cpp   # likewise the other four files
+```
+
+Two changes to the harness came with the pass, both found by its first run: **an exit status of 77 is a Skipped suite and no kill** (`test_simdriver` has no plugin beside it in a scratch tree, so every one of its rows read as killed; its other checks ran and passed), in `run_mutants.py` and `sweep.py` both; and a mutant's row says WHICH checks failed (`at test_scenemanager@1121`, the line numbers of the failing `CHECK`s), so that the case that caught it can be read off, which the table below does.
+
+**The new cases failed first as the mutants that asked for them.** Nine mutants survived the first run. Seven are killed by cases of `a1cae06` written for them: in `test_scenemanager` a re-root that adopts the rotation and the scale, a ring of parents under a kept entity, a mild shear, a turn about x under a parent stretched in x and y, and a placement a hundred thousand times as large with no shear in it; in `test_replay` a load path of tabs. One more (`ad-drawn-stays`) is killed by the case of `8c6b24e`, and one (`sh-translation-column`) is argued equivalent below. The failing run of each case is the first run's SURVIVED row against the final run's KILLED row; the code's own fixes (findings 1, 2, 3, 6 and 8) failed first in their own commits (the logs are quoted in those messages and kept in `/home/user/w4-evidence/S19/review/`, not in git).
+
+What each of those asked for, because three of the nine were not what the mutant's name says:
+
+- `rr-chain-no-seen` and its stronger twin `rr-chain-unbounded` (new, not in the first run): the walk's bound is `seen.size() < kMaxChain`, so without the set there is no bound at all and a ring of parents is walked for ever (the mutant hangs and is killed at the harness's 120 seconds); the first run had no ring under a re-rooted entity and the mutant lived. The case builds a ring of two with a kept entity under one of them.
+- `ad-no-previous-rotation`, `ad-no-previous-scale`: only the position of a re-rooted entity's interpolation was held; the platform of the old case had no rotation and no scale. The new case hangs a hand-made component under a platform that turns and is twice the size, and requires the frame with no tick before the next draw to draw the adopted pose with no slide in any of the three (`0.3 against 0.6` and `1.5 against 2`, the failing values of the two mutants).
+- `sh-tolerance-1e-1`, `sh-one-column`, `sh-no-magnitude`: the first case's shear is 2.9 in a term, which a tolerance of a tenth sees as well as one of a thousandth, and a comparison of the first column of the 3x3 sees too (the first column of a parent stretched in x only is changed by a turn about z). Three rows more: a shear of 1.4 percent of the matrix (1.05 on x, a turn of 0.3), a turn about x under a parent stretched 3 in x and y (the first column is exact; the shear is in the other two), and a world 100,000 times as large that is no shear at all (float error grows with the terms, so the tolerance is relative to them: one part in a thousand of 1 would warn about rounding).
+- `ir-blank-spaces-only`: a path of tabs only (`"\t \t"`) was the sixth path the writer's case needed.
+
+### The mutants
+
+Every row is one edit of one place in the source (`tools/mutants_s19r.py`, patches in `patches/`); "first run" is at `525a928`, "final run" at `a1cae06`.
+
+| Mutant | What it breaks | First run | Final run | Caught by (first failing check) |
+|---|---|---|---|---|
+| `rr-no-putback` | the re-root reads the frame's drawn pose again (the reviewer's bug: a hash that depends on the frame alpha) | KILLED | KILLED | test_scenemanager, test_simdriver: an interpolated platform under a plain kept entity: the kept entity stands at the simulation's world placement |
+| `rr-chain-first-only` | only the entity itself is given its simulation pose back, not the platform it hangs from | KILLED | KILLED | test_scenemanager, test_simdriver: an interpolated platform under a plain kept entity: the kept entity stands at the simulation's world placement |
+| `rr-chain-no-seen` | the chain walk does not record the entities it has met (and its bound counts those: a Parent ring is walked for ever) | SURVIVED | KILLED | test_scenemanager: a hang (killed at the 120-second limit) |
+| `rr-chain-unbounded` | the chain walk has neither the bound nor the seen-set (a ring of parents is walked for ever: a hang) | not in the first run (added after it) | KILLED | test_scenemanager: a hang (killed at the 120-second limit) |
+| `rr-no-adopt` | a kept entity with a hand-made interpolated component is sent back to its old local coordinates by the next tick | KILLED | KILLED | test_scenemanager, test_simdriver: a plain platform under an interpolated kept entity: and the next tick begins from that placement, not from the |
+| `ad-no-previous-position` | the adopted pose slides from the old position in a frame with no tick before the draw | KILLED | KILLED | test_scenemanager: a plain platform under an interpolated kept entity: and a frame that runs no tick before the next draw draws i |
+| `ad-no-previous-rotation` | the adopted pose slides from the old rotation | SURVIVED | KILLED | test_scenemanager: and the adopted rotation: 0.300000 against 0.600000 |
+| `ad-no-previous-scale` | the adopted pose slides from the old scale | SURVIVED | KILLED | test_scenemanager: and the adopted scale: 1.500000 against 2.000000 |
+| `ad-no-current-position` | the adopted pose is not the simulation's current one for the position | KILLED | KILLED | test_scenemanager, test_simdriver: a plain platform under an interpolated kept entity: and the next tick begins from that placement, not from the |
+| `ad-drawn-stays` | the adopted component is still marked as drawn over (the engine-made component's write detection) | SURVIVED | SURVIVED, then KILLED by the case written for it (the rerun at `8c6b24e`) | test_scenemanager: the adopted pose is the simulation's and not a picture of it |
+| `pb-no-interp-guard` | a plain entity in the chain is dereferenced as an interpolated one (crash) | KILLED | KILLED | test_scenemanager, test_simdriver: exit 139 |
+| `fl-play-missing` | Play does not forget the last load (Play 2 starts with Play 1's failure) | KILLED | KILLED | test_scenemanager: and a run starts from no failed load, whatever edit mode left |
+| `fl-stop-missing` | Stop does not forget the last load | KILLED | KILLED | test_scenemanager: and the run that ended takes its answer with it |
+| `fl-resume` | a Resume (the same run, paused) forgets a load that failed in it | KILLED | KILLED | test_scenemanager: a Resume is the same run: the answer stays |
+| `fl-keeps-flag` | ForgetLastLoad forgets the sentence and not the answer | KILLED | KILLED | test_scenemanager: and a run starts from no failed load, whatever edit mode left |
+| `fl-keeps-message` | ForgetLastLoad forgets the answer and not the sentence | KILLED | KILLED | test_scenemanager: and a run starts from no failed load, whatever edit mode left |
+| `ir-cr-kept` | a CR in a load path is written as it is (a file the reader refuses) | KILLED | KILLED | test_replay: a line break in a path is written as a question mark: 'a?b.scene', 'carriage' |
+| `ir-lf-kept` | an LF in a load path is written as it is | KILLED | KILLED | test_replay: a file Write made from paths with a line break or nothing visible in them reads back: awkward:6: 'b.scene' is |
+| `ir-blank-written` | a blank or empty path is written as it is (a line the reader now refuses) | KILLED | KILLED | test_replay: a file Write made from paths with a line break or nothing visible in them reads back: awkward:7: a load needs |
+| `ir-blank-empty` | a blank path is written as nothing | KILLED | KILLED | test_replay: a file Write made from paths with a line break or nothing visible in them reads back: awkward:7: a load needs |
+| `ir-blank-spaces-only` | a path of tabs only is written as it is | SURVIVED | KILLED | test_replay: a file Write made from paths with a line break or nothing visible in them reads back: awkward:10: a load needs |
+| `ir-parse-accepts-blank` | a load of a path of spaces is accepted (`load 5 switch   `) | KILLED | KILLED | test_replay: refused: a replace needs a path |
+| `ir-parse-blank-spaces-only` | a load of a path of tabs is accepted | KILLED | KILLED | test_replay: refused: a replace whose path is nothing but blanks |
+| `sh-no-warn` | the shear is never reported | KILLED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 0 naming it, 0 saying what (one for each of the three s |
+| `sh-always-warn` | every re-root is reported | KILLED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 1 naming it, 7 saying what (one for each of the three s |
+| `sh-tolerance-huge` | the tolerance is so wide that the reviewer's shear (2.9) is inside it | KILLED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 0 naming it, 0 saying what (one for each of the three s |
+| `sh-tolerance-zero` | the tolerance is nothing: float error of the decomposition is reported | KILLED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 1 naming it, 5 saying what (one for each of the three s |
+| `sh-tolerance-1e-1` | the tolerance is a tenth of the placement's largest term | SURVIVED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 1 naming it, 2 saying what (one for each of the three s |
+| `sh-translation-column` | the translation column is compared too (exact either way, so a difference there would be the re-root's own error) | SURVIVED | SURVIVED, argued equivalent (below) | nothing |
+| `sh-one-column` | only the first column of the 3x3 is compared (a turn about x under a parent stretched in x and y leaves it exact and shears the other two) | SURVIVED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 1 naming it, 2 saying what (one for each of the three s |
+| `sh-no-magnitude` | the tolerance is relative to 1 and not to the placement's largest term | SURVIVED | KILLED | test_scenemanager: the child that lost its shear is named in one warning: 1 naming it, 4 saying what (one for each of the three s |
+| `sh-info-line-lost` | the Info line of a re-root is dropped when the shear check was added | KILLED | KILLED | test_scenemanager: one line says which entity was made a root: 0 |
+| `id-counter-back` | a Switch puts the counter back to the file's, as a Replace does | KILLED | KILLED | test_scenemanager: its stable id is the one it had, and finds it |
+| `id-kept-id-honoured` | a file entity that asks for the id a kept entity holds is given it (two entities with one id) | KILLED | KILLED | test_scenemanager: the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entit |
+| `ix-dial-not-reset` | S7: a hit-stop, a hold, a pause and a slow scale of the scene that was left reach the one that opens (any load) | KILLED | KILLED | test_scenemanager, test_timecontrol: no request of the scene that was left reaches the one that opened: no hit-stop, hold, pause or slow motion (a |
+| `ix-dial-keeps-hitstop` | S7: only the hit-stop survives the load | KILLED | KILLED | test_scenemanager, test_timecontrol: no request of the scene that was left reaches the one that opened: no hit-stop, hold, pause or slow motion (a |
+| `ix-ledger-not-reset` | Audio: the ledger of a script's sounds goes on into the next scene | KILLED | KILLED | test_scenemanager, test_audiotransport: the ledger is the simulation's shadow of what a script started and starts again with the world, as it does in |
+| `ix-kept-voice-forgotten` | Audio: a kept source forgets its voice (and the next Update starts another) | KILLED | KILLED | test_scenemanager: the kept source keeps its voice: the hook stops the voices of the sources that are destroyed, and only those |
+| `ix-script-state-cleared` | S27: a kept script loses its state (an effect starts its life again) | KILLED | KILLED | test_scenemanager: its thirtieth run ends it: ten before the Switch and twenty after, not thirty after |
+| `ix-rig-target-cleared` | S16: a kept camera rig loses its target | KILLED | KILLED | test_scenemanager: and the reference itself is left as it was: a dangling one resolves to nothing, as it does today |
+| `ix-socket-owner-cleared` | S18: a kept socket loses the entity it follows | KILLED | KILLED | test_scenemanager: the sword's owner still resolves after the Switch (the reference is the stable id, and the survivor holds it): |
+| `ix-kept-groups-cleared` | S6: a kept entity loses its groups | KILLED | KILLED | test_scenemanager: a kept entity keeps its groups |
+| `ix-lookup-order-desc` | S6: several-entity answers come back in descending canonical order | KILLED | KILLED | test_scenemanager, test_lookup: the kept one first: the order is ascending by stable id, the survivor holds the smaller, and the incoming one |
+| `ix-lookup-findbyname-last` | S6: FindByName answers the entity with the GREATEST key | KILLED | KILLED | test_scenemanager, test_lookup: and FindByName, which keeps the least key in one pass, answers that same kept entity |
+| `ix-descendants-dropped` | S5: only the child of a kept root stays, not the grandchildren | KILLED | KILLED | test_scenemanager: a kept entity keeps what hangs from it, tagged or not, to any depth |
+| `ix-prefab-root-only` | S5: the tag keeps only the entities that carry it, not what hangs from them | KILLED | KILLED | test_scenemanager: a kept entity keeps what hangs from it, tagged or not, to any depth |
+
+### The mutants that stay alive, and why
+
+| Mutant or statement | Why no test can tell it from the original |
+|---|---|
+| `sh-translation-column` (the shear check also compares the translation column of the two matrices) | the model matrix of the new transform has the position as its translation column and `SetWorldMatrix` writes the world's translation as the position, bit for bit (`placed[3] == shearedWorld[3]` is a check of the shear case), so the four extra terms are exactly zero and the maximum does not move. A position so large that float error shows in it would move it; the check leaves the column out on purpose, because a translation is not a shear |
+| `InterpolationSystem.cpp:276` and `:284` (`if (entity == entt::null \|\| !registry.valid(entity)) return;` in `PutWorldPoseBack` and `AdoptPose`) | the next statements are `registry.try_get<...>(entity)`, which in EnTT 3.13.2 is `cpool && cpool->contains(entt) ? ... : nullptr` and `contains` is false for the null entity and for a handle whose version is stale, so the line after returns at once with the same effect; the guard is `Snap`'s convention (its neighbour) and keeps the function from depending on how a registry answers a handle that is gone |
+
+`ad-drawn-stays` was on this list at the first writing and is off it: through the Switch the statement is one the call before it makes (`PutWorldPoseBack` of the same entity clears the flag first; probed with an engine-made component on a parented kept body, after a draw, the Switch, a write beside it and the next `BeginTick`: the pose, the world cache and the hash are identical bit for bit with and without it), but `AdoptPose` is a public function with a postcondition of its own (the pose it writes is the simulation's and no picture), and a direct case holds that now.
+
+### What the sweep did not read
+
+Statements that span lines are not candidates of `sweep.py`, so the shear warning's `SUPERSONIC_LOG_WARN` and its condition, the call in `Stop` and the other statements of `ForgetLastLoad`'s callers are read by the hand-written mutants above (`sh-no-warn`, `sh-always-warn`, `fl-stop-missing`, `fl-play-missing`). The sixteen candidates that are not a mutant do not build under `-Werror` (a deleted declaration leaves its uses undeclared, or leaves a variable unused).

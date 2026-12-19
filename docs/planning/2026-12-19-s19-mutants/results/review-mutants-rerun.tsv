@@ -1,0 +1,2 @@
+ad-drawn-stays	KILLED	test_scenemanager	the adopted component is still marked as drawn over (the engine-made component's write detection) | test_scenemanager: the adopted pose is the simulation's and not a picture of it | at test_scenemanager@1168 | 6s
+sh-translation-column	SURVIVED		the translation column is compared too (exact either way, so a difference there would be the re-root's own error) |  | at  | 4s

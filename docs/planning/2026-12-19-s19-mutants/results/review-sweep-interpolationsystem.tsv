@@ -1,0 +1,14 @@
+# InterpolationSystem.cpp src/core/InterpolationSystem.cpp lines 0-0: 13 candidate statements; suites test_scenemanager,test_simdriver,test_replay
+InterpolationSystem.cpp:276	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return; |  | 7s
+InterpolationSystem.cpp:277	NOT-A-MUTANT (does not build)	auto* interp = registry.try_get<InterpolatedTransformComponent>(entity);
+InterpolationSystem.cpp:278	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+InterpolationSystem.cpp:279	KILLED	test_scenemanager,test_simdriver	if (interp == nullptr || transform == nullptr) return; | exit 139 | 8s
+InterpolationSystem.cpp:280	KILLED	test_scenemanager,test_simdriver	putTheWorldsPoseBack(registry, entity, *interp, *transform); | an interpolated platform under a plain kept entity: the kept entity stands at the simulation's world | 8s
+InterpolationSystem.cpp:284	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return; |  | 7s
+InterpolationSystem.cpp:285	NOT-A-MUTANT (does not build)	auto* interp = registry.try_get<InterpolatedTransformComponent>(entity);
+InterpolationSystem.cpp:286	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+InterpolationSystem.cpp:287	KILLED	test_scenemanager,test_simdriver	if (interp == nullptr || transform == nullptr) return; | exit 139 | 7s
+InterpolationSystem.cpp:288	KILLED	test_scenemanager,test_simdriver	interp->currentPosition = interp->previousPosition = transform->position; | a plain platform under an interpolated kept entity: and the next tick begins from that placement, no | 7s
+InterpolationSystem.cpp:289	KILLED	test_scenemanager	interp->currentRotation = interp->previousRotation = transform->rotation; | and the adopted rotation: 0.000000 against 0.600000 | 7s
+InterpolationSystem.cpp:290	KILLED	test_scenemanager	interp->currentScale = interp->previousScale = transform->scale; | and the adopted scale: 1.000000 against 2.000000 | 7s
+InterpolationSystem.cpp:291	SURVIVED		interp->drawn = false; |  | 7s
