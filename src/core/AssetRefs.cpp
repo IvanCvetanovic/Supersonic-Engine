@@ -322,7 +322,6 @@ std::vector<std::string> splitTopLevel(const std::string& text) {
 bool isStringLike(std::string type, const std::set<std::string>& aliases) {
     static const std::regex constWord(R"(\bconst\b)");
     type = collapsed(std::regex_replace(type, constWord, " "));
-    while (!type.empty() && type.back() == ' ') type.pop_back();
     if (type == "char *" || type == "char*") return true;
     const size_t angle = type.find('<');
     std::string name = collapsed(type.substr(0, angle));

@@ -1469,11 +1469,12 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
         "    std::string ghostMacroFile;\n"
         "    std::string heroAfterMacroPath;\n"
         "};\n"
-        // Raw strings with an encoding prefix hide what is inside them, and a name that ends in R then a string is not one (a macro that is a string, then a string: legal).
+        // Raw strings with an encoding prefix hide what is inside them (each holds a quote, so that read as an ordinary string it would end early and let a member show),
+        // and a name that ends in R then a string is not one (a macro that is a string, then a string: legal).
         "struct RawForms {\n"
-        "    std::string a = u8R\"(; std::string ghostInU8Path; )\";\n"
-        "    std::string b = LR\"x(; std::string ghostInLPath; )x\";\n"
-        "    std::string c = uR\"(; std::string ghostInLowerUPath; )\", d = UR\"(; std::string ghostInUpperUPath; )\";\n"
+        "    std::string a = u8R\"(\" ; std::string ghostInU8Path; )\";\n"
+        "    std::string b = LR\"x(\" ; std::string ghostInLPath; )x\";\n"
+        "    std::string c = uR\"(\" ; std::string ghostInLowerUPath; )\", d = UR\"(\" ; std::string ghostInUpperUPath; )\";\n"
         "    std::string heroAfterPrefixedRawsPath;\n"
         "    const char* e = kFOR\"x\";\n"
         "    const char* f = FOUR\"x\";\n"
