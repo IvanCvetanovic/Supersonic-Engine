@@ -650,8 +650,8 @@ static void testASwitchKeepsWhatCarriesTheTagAndDestroysTheRest() {
     const EntityIds::Id idA = EntityIds::Of(registry, levelA);
     const EntityIds::Id idB = EntityIds::Of(registry, levelB);
     CHECK_MSG(idA != EntityIds::kNone && idB != EntityIds::kNone && idA > oldBId && idB > idA,
-              "an id is never reissued: the file carried none, so its entities were minted past every id this registry has handed out (" + std::to_string(idA) + ", " + std::to_string(idB) + ")");
-    CHECK_MSG(EntityIds::Find(registry, oldBId) == entt::null, "and the id of a destroyed entity names nothing");
+              "the counter is not put back: a file that carried no ids has its entities minted past every id this registry has handed out (" + std::to_string(idA) + ", " + std::to_string(idB) + ")");
+    CHECK_MSG(EntityIds::Find(registry, oldBId) == entt::null, "and the id of a destroyed entity names nothing until something is given it (a file that carries it explicitly does: the renumbering case below)");
 
     // THE ORDER THEY WERE DESTROYED IN is the registry's own view order (newest first), which is what the free list, and so the slot of the next entity made, is a function of.
     // The file's entities are made in file order, and the first takes the slot that was freed LAST, which is the one of the oldest entity that went.
@@ -878,6 +878,10 @@ static void testAnIncomingIdThatAKeptEntityHoldsIsRenumberedAndTheReferencesToIt
     CHECK_MSG(pId != EntityIds::kNone && pId != 1, "the file's entity that asked for the id a kept entity holds is given another: " + std::to_string(pId));
     CHECK_MSG(pId >= 4, "the next from the counter, which is past everything that was handed out and the file's own last id (3): " + std::to_string(pId));
     CHECK_MSG(EntityIds::Of(registry, q) == 2 && EntityIds::Of(registry, r) == 3, "an id nobody holds is the file's, as in any load");
+    // THE REVIEW PASS (finding 4): the wording said "an id is never reissued" and this case already showed otherwise. What holds is stated here: Old held 2 and was
+    // destroyed by this Switch, and the file's Q has 2, so Q has it; a number that was kept for Old names Q now. Only an id a SURVIVOR holds (1) was withheld.
+    CHECK_MSG(registry.valid(old) == false && EntityIds::Find(registry, 2) == q,
+              "the id of an entity this Switch destroyed is not withheld: the file's own entity that carries it has it (a Switch does not reserve what it destroyed)");
 
     CHECK_MSG(registry.get<CameraFollowComponent>(q).target.Resolve(registry) == p, "the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entity");
     CHECK_MSG(registry.get<BoneAttachComponent>(q).skinned.Resolve(registry) == p, "so does a socket's skinned entity");

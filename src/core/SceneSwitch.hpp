@@ -23,8 +23,12 @@ namespace Supersonic {
 //   RewriteReferences, WarnAboutCopies, CutKept   the loaded world is made consistent with the survivors.
 //
 // THE RULES, because a Switch is where two scenes share one registry:
-//   - A SURVIVOR is untouched: the same handle, the same stable id, every component as it was. Its id is never reissued (the id counter is
-//     not put back, as a Replace puts it back to the file's) and neither is the id of anything destroyed here: the counter only goes up.
+//   - A SURVIVOR is untouched: the same handle, the same stable id, every component as it was. Its id is never given to another entity
+//     (a file entity that asks for it is renumbered), and the id counter is not put back as a Replace puts it back to the file's: it only
+//     goes up, to the larger of the file's and the current one. That is NOT "no id is ever reissued": the id of an entity destroyed here
+//     is withheld from nobody, so a file that carries it explicitly gives it to one of its own entities (a number a save or a script kept
+//     for the destroyed one then names the new one); only an id a survivor holds, or one a survivor's own reference still names, is
+//     withheld. Ids the file does not carry are minted from the counter, past everything handed out so far.
 //   - THE PARENT CHAIN IS THE ONLY HIERARCHY LINK (HierarchyComponent has a parent and no child list), so "everything that hangs from a kept
 //     entity" is every entity with a kept ancestor. A kept entity whose parent is not kept is re-rooted at its world placement
 //     (TransformSystem::CurrentWorldMatrix before the destroy, SetWorldMatrix after the link is cut), with one log line naming it.
