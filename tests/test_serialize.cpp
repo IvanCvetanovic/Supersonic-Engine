@@ -20,6 +20,8 @@
 #include "core/NineSliceSystem.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityListCodec.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
 
@@ -564,6 +566,9 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
 
+    // Kept when the game switches scene (card S19, step 3): the same kind of authored tag, written as "PersistOnLoad": true and only when set.
+    registry.emplace<PersistOnLoadComponent>(entity);
+
     // Interpolated (card S17, step 4): the opt-in and its one authored number. The runtime fields are set too, to show they are not carried.
     auto& interpolated = registry.emplace<InterpolatedTransformComponent>(entity);
     interpolated.teleportDistance = 7.5f;
@@ -877,6 +882,7 @@ static void testPrefabRoundTripsEveryField() {
         if (transform) CHECK_NEAR(transform->scale.x, 2.0f);
 
         CHECK_MSG(registry.all_of<InactiveComponent>(clone), "an instance of a prefab saved from a switched-off entity starts switched off");
+        CHECK_MSG(registry.all_of<PersistOnLoadComponent>(clone), "an instance of a prefab saved from a kept entity is kept (S19)");
 
         const auto* interpolated = registry.try_get<InterpolatedTransformComponent>(clone);
         CHECK_MSG(interpolated != nullptr, "an interpolated entity's prefab instance is interpolated");
@@ -5118,6 +5124,75 @@ static void testTheFieldsAnEmitterHadBeforeX6RoundTripToo() {
     CHECK_EQ(seen, 1);
 }
 
+// S19, step 3: the tag that says "this entity stays when the game switches scene".
+static void testThePersistOnLoadTagIsWrittenOnlyWhenSetAndReadBackByEverythingThatCopiesAnEntity() {
+    const auto parse = [](const std::string& text) {
+        Json::Value node;
+        std::string error;
+        CHECK_MSG(Json::Parse(text, node, error), error);
+        return node;
+    };
+    const auto occurrences = [](const std::string& text, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) ++count;
+        return count;
+    };
+
+    entt::registry registry;
+    const entt::entity keeper = addNamed(registry, "Keeper");
+    const entt::entity plain = addNamed(registry, "Plain");
+    const std::string untagged = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(untagged.find("PersistOnLoad") == std::string::npos, "a scene whose entities are all kept by nothing writes no key: every scene written before the tag is the bytes it was");
+
+    registry.emplace<PersistOnLoadComponent>(keeper);
+    const std::string tagged = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(occurrences(tagged, "\"PersistOnLoad\": true") == 1 && occurrences(tagged, "PersistOnLoad") == 1, "the key is written once, for the one entity that carries the tag:\n" + tagged);
+    registry.remove<PersistOnLoadComponent>(keeper);
+    CHECK_MSG(SceneSerializer::SerializeToString(registry) == untagged, "and taking the tag off gives the old bytes back, exactly");
+
+    // A scene, a snapshot, a prefab and a duplicate all carry it.
+    registry.emplace<PersistOnLoadComponent>(keeper);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, tagged).ok);
+    CHECK_MSG(findNamed(loaded, "Keeper") != entt::null && loaded.all_of<PersistOnLoadComponent>(findNamed(loaded, "Keeper")), "a load gives the tag back");
+    CHECK_MSG(findNamed(loaded, "Plain") != entt::null && !loaded.all_of<PersistOnLoadComponent>(findNamed(loaded, "Plain")), "and only to the entity that had it");
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry).find("\"PersistOnLoad\": true") != std::string::npos, "an undo step and a Play snapshot carry it (the snapshot writer is the scene's)");
+
+    const std::string path = "test_persist_on_load_tmp.prefab";
+    CHECK(PrefabSerializer::SavePrefab(registry, keeper, path).ok);
+    CHECK(PrefabSerializer::SavePrefab(registry, plain, path + ".plain").ok);
+    std::ifstream plainFile(path + ".plain");
+    std::stringstream plainText;
+    plainText << plainFile.rdbuf();
+    CHECK_MSG(plainText.str().find("PersistOnLoad") == std::string::npos, "a prefab saved from an entity without the tag has no key: every prefab on disk is the bytes it was");
+    PrefabSerializer::ClearCache();
+    const entt::entity spawned = PrefabSerializer::InstantiatePrefab(registry, path);
+    CHECK_MSG(spawned != entt::null && registry.all_of<PersistOnLoadComponent>(spawned), "an instance spawned from a prefab of a kept entity is kept too");
+    PrefabSerializer::ClearCache();
+    std::remove(path.c_str());
+    std::remove((path + ".plain").c_str());
+
+    const std::vector<entt::entity> copies = EntityListCodec::CloneSubtree(registry, keeper);
+    CHECK_MSG(copies.size() == 1 && registry.all_of<PersistOnLoadComponent>(copies.front()), "the editor's duplicate of a kept entity is kept");
+
+    // The codec's layering contract: an absent key leaves the entity alone, a value that is not a boolean is no answer, true twice makes one component, false takes it off.
+    entt::registry layered;
+    const entt::entity entity = addNamed(layered, "Crate");
+    ComponentCodec::Read(layered, entity, parse(R"({ "Tag": "Renamed" })"));
+    CHECK_MSG(!layered.all_of<PersistOnLoadComponent>(entity), "an absent key leaves an entity that is not kept as it was");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": true })"));
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": true })"));
+    CHECK_MSG(layered.all_of<PersistOnLoadComponent>(entity), "true keeps it (twice without asserting)");
+    ComponentCodec::Read(layered, entity, parse(R"({ "Tag": "Again" })"));
+    CHECK_MSG(layered.all_of<PersistOnLoadComponent>(entity), "an absent key leaves a kept entity kept");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": 3 })"));
+    CHECK_MSG(layered.all_of<PersistOnLoadComponent>(entity), "a value that is not a boolean is no answer");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": false })"));
+    CHECK_MSG(!layered.all_of<PersistOnLoadComponent>(entity), "false takes it off");
+    ComponentCodec::Read(layered, entity, parse(R"({ "PersistOnLoad": false })"));
+    CHECK_MSG(!layered.all_of<PersistOnLoadComponent>(entity), "and again, without asserting");
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -5219,7 +5294,10 @@ static void runTests() {
     testABurstsCountAndCyclesNeverWrapAroundTheWrongWay();
     testEveryShapeAndEveryDirectionIsTheWordTheFileCarries();
     testTheFieldsAnEmitterHadBeforeX6RoundTripToo();
+    // S19.
+    testThePersistOnLoadTagIsWrittenOnlyWhenSetAndReadBackByEverythingThatCopiesAnEntity();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_serialize", 1446)
+// (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473.)
+TEST_MAIN("test_serialize", 1473)

@@ -21,6 +21,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SceneSwitch.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -541,8 +542,13 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
 }
 
 // One reader, shared by the on-disk load and the Play-mode restore.
+//
+// `mode` is LoadMode::Switch only for a load a scene manager was asked to make as one (card S19, core/SceneSwitch.hpp): the entities that carry
+// PersistOnLoadComponent, and what hangs from them, stay, and the rest of the registry is destroyed one entity at a time instead of cleared. Every other caller
+// - a snapshot restore (undo, redo, Play, Stop), a New scene, a plain load - is a Replace, which is the function as it was and ignores the tag. A Switch of a
+// registry in which nothing carries the tag is a Replace too.
 SerializationResult applyScene(entt::registry& registry, const Json::Value& root,
-                               const std::string& source) {
+                               const std::string& source, LoadMode mode = LoadMode::Replace) {
     const Json::Array& entities = root["Entities"].AsArray();
 
     std::string error;
@@ -567,15 +573,27 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // was read before it.
     AssetDatabase::Instance().ResetStats();
 
-    if (mint) {
-        EntityIds::Attach(registry);
+    if (mint) EntityIds::Attach(registry);
+
+    // WHO STAYS (a Switch only), decided before anything is changed and after the ids are attached (the plan reads them). An empty plan, no entity carrying the
+    // tag, is a Replace: everything below then runs as it always did, the id counter going back to the file's included.
+    SceneSwitch::Plan plan;
+    if (mode == LoadMode::Switch) plan = SceneSwitch::MakePlan(registry);
+    const bool switching = !plan.kept.empty();
+
+    if (mint && !switching) {
         // BEFORE the clear, as well as relying on the eraser that fires for every entity the
         // clear destroys: the counter has to be the file's and not the previous scene's, and
-        // that does not depend on a hook.
+        // that does not depend on a hook. (A Switch leaves the counter where it is: it only goes up, so no id a survivor holds or a
+        // destroyed entity held is ever issued again.)
         EntityIds::ResetForLoad(registry);
     }
 
-    registry.clear();
+    if (switching) {
+        SceneSwitch::MakeRoom(registry, plan);
+    } else {
+        registry.clear();
+    }
 
     // What was emitted about the world that has just gone is not delivered into the one that replaces
     // it: an undo, a Stop and a load all come through here, and an event naming an entity of the old
@@ -586,12 +604,21 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // Created up front, so a Parent reference resolves even when the parent appears later in the array, and linked
     // by EntityListCodec (the one reader of Parent and JointConnectedBody). What the scene adds is the id: every id
     // the file carries is placed before any is minted, so an entity without one can never take an id that a later
-    // entity in the file asks for. Validated already: in range and unique, and the lookup was emptied above, so
-    // this cannot be refused.
+    // entity in the file asks for. Validated already: in range and unique, and the lookup was emptied above (a
+    // Switch's survivors still hold theirs, which is what the reservation below is for), so this cannot be refused.
+    //
+    // A SWITCH: a file id that a survivor holds (or still names) is not placed. The entity waits, with no id, for the pass below that gives the ones that came
+    // without, which is a fresh one from the counter, and the file's id is remembered so that the references to it can follow.
+    std::vector<std::pair<entt::entity, EntityIds::Id>> renumbering;   // in file order
     const std::vector<entt::entity> created = EntityListCodec::ReadArray(
         registry, entities, [&](entt::entity entity, const Json::Value& node) {
             if (mint && node.Has("Id")) {
-                EntityIds::AssignExact(registry, entity, asId(node["Id"].AsNumber(0.0)));
+                const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+                if (switching && plan.reserved.count(fileId) != 0) {
+                    renumbering.emplace_back(entity, fileId);
+                } else {
+                    EntityIds::AssignExact(registry, entity, fileId);
+                }
             }
         });
 
@@ -599,11 +626,26 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
         // The counter is what the file says it was, or one past its highest id if the file
         // is behind itself (AssignExact has already moved it past each id it placed). Then
         // the entities that came without an id get theirs, in file order, so one file always
-        // gives one set of ids whatever the registry did before it.
+        // gives one set of ids whatever the registry did before it. (A Switch's counter is
+        // the larger of the file's and the one it already had: RaiseNext never lowers it.)
         EntityIds::RaiseNext(registry, declaredNext);
         for (const entt::entity entity : created) {
             if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
         }
+    }
+
+    if (switching) {
+        // The references of the file's entities that named a number a survivor holds meant the file's own entity of that number, which has another now.
+        std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+        for (const auto& [entity, fileId] : renumbering) renumbered.emplace(fileId, EntityIds::Of(registry, entity));
+        SceneSwitch::RewriteReferences(registry, created, renumbered);
+        if (!renumbered.empty()) {
+            SUPERSONIC_LOG_INFO("SceneSwitch") << renumbered.size() << (renumbered.size() == 1 ? " entity of the scene was" : " entities of the scene were")
+                                               << " renumbered, because an id they ask for is held (or still named) by an entity that is kept; the references to "
+                                               << (renumbered.size() == 1 ? "it follow" : "them follow") << "." << std::endl;
+        }
+        SceneSwitch::WarnAboutCopies(registry, plan, created);
+        SceneSwitch::CutKept(registry, plan);
     }
 
     // Everything the scene asked for that no asset answers to, in one line
@@ -683,7 +725,7 @@ SerializationResult SceneSerializer::Serialize(entt::registry& registry, const s
     return { true, "Saved " + std::to_string(count) + " entities to " + filepath + "." };
 }
 
-SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const std::string& filepath) {
+SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const std::string& filepath, LoadMode mode) {
     std::ifstream file(filepath);
     if (!file.is_open()) {
         return { false, "No scene file at " + filepath + "." };
@@ -714,7 +756,7 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
     }
     AssetVersion::Migrate(root, version);
 
-    const SerializationResult result = applyScene(registry, root, filepath);
+    const SerializationResult result = applyScene(registry, root, filepath, mode);
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;

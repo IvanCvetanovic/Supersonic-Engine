@@ -5,6 +5,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
@@ -83,6 +84,7 @@ constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
 constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
 constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
 constexpr uint64_t kInactiveDomain = 0x494e414354495645ull;   // "INACTIVE"
+constexpr uint64_t kPersistDomain = 0x5045525349535421ull;    // "PERSIST!": an entity a scene switch keeps (PersistOnLoadComponent, S19)
 constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
 constexpr uint64_t kExceptionsDomain = 0x49474e4f5245ull;     // "IGNORE"
 constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a body's gravity scale and speed limits, when any is set (S2)
@@ -248,6 +250,7 @@ uint64_t Compute(const entt::registry& registry) {
     // Read ONCE for the whole walk, so a world that switches nothing off pays one branch here and not a lookup per
     // entity (core/Activation.hpp).
     const bool anyInactive = Activation::Any(registry);
+    const bool anyPersist = PersistOnLoad::Any(registry);
 
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
@@ -506,6 +509,15 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mix(hash, &kInactiveDomain, sizeof(kInactiveDomain));
             const unsigned char off = 1u;
             hash = mix(hash, &off, 1);
+        }
+
+        // WHETHER A SCENE SWITCH KEEPS THE ENTITY (PersistOnLoadComponent, core/PersistOnLoad.hpp, card S19), after the flag above and folded the same way: only
+        // when the tag is there, so no world that never used it hashes differently. Authored, and state all the same: a script's loadSceneMode and a layer's
+        // RequestLoad read it through what survives, so two runs that disagree on which entity is kept have not agreed, and the world each leaves is different.
+        if (anyPersist && registry.all_of<PersistOnLoadComponent>(entity)) {
+            hash = mix(hash, &kPersistDomain, sizeof(kPersistDomain));
+            const unsigned char kept = 1u;
+            hash = mix(hash, &kept, 1);
         }
 
         // Addition, so the order entities are visited in cannot change the

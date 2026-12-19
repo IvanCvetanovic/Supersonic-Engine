@@ -58,7 +58,10 @@ public:
     SerializationResult SaveAs(entt::registry& registry, const std::string& path);
 
     // Queues a load. Nothing happens to the registry until ApplyPending runs.
-    void RequestLoad(const std::string& path);
+    //
+    // `mode` is what the load does to the entities already there (core/SceneLoadInfo.hpp): Replace, the default and every load there ever
+    // was, clears them; Switch keeps the entities that carry PersistOnLoadComponent (and what hangs from them) and destroys the rest.
+    void RequestLoad(const std::string& path, LoadMode mode = LoadMode::Replace);
     void RequestNew();
 
     bool HasPending() const { return m_pendingLoad || m_pendingNew; }
@@ -77,7 +80,7 @@ public:
     const std::string& LastLoadMessage() const { return m_lastLoadMessage; }
 
 private:
-    void publishLoad(entt::registry& registry, const std::string& from, const std::string& to, bool isNew,
+    void publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
                      const SerializationResult& result);
 
     std::string m_currentPath{kDefaultScene};
@@ -86,6 +89,7 @@ private:
     bool m_pendingLoad{false};
     bool m_pendingNew{false};
     std::string m_pendingPath;
+    LoadMode m_pendingMode{LoadMode::Replace};
 
     bool m_lastLoadFailed{false};
     std::string m_lastLoadMessage;

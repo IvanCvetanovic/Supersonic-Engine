@@ -11,7 +11,13 @@
 // build, while panels are iterating views over that registry.
 
 #include "TestHarness.hpp"
+#include "core/CameraFollow.hpp"
+#include "core/ComponentCodec.hpp"
+#include "core/ComponentFields.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
+#include "core/Log.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
@@ -19,10 +25,14 @@
 #include "core/SceneLoadInfo.hpp"
 #include "core/SceneManager.hpp"
 #include "core/Components.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/TransformSystem.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -510,6 +520,486 @@ static void testEachLoadReplacesTheInfoAndASnapshotRestoreLeavesItStale() {
               "and leaves the info of the load before it, whose generation is no longer the registry's");
 }
 
+// ---- S19, step 3: a Switch keeps what carries PersistOnLoad ------------------------------------------------------------------------------
+
+namespace {
+
+// A game's own component that points at another entity, by stable id: the third place a Switch has to find a reference (beside the camera rig's target and a socket's skinned entity).
+struct Turret {
+    EntityRef target;
+    int shots{0};
+};
+
+void registerTurret() {
+    ComponentFields::Clear();
+    ComponentCodec::ClearRegisteredComponents();
+    const bool ok = RegisterDescribedComponent<Turret>("Turret", ComponentFields::Field("target", &Turret::target),
+                                                       ComponentFields::Field("shots", &Turret::shots));
+    CHECK_MSG(ok, "the described component registers");
+}
+
+void unregisterTurret() {
+    ComponentFields::Clear();
+    ComponentCodec::ClearRegisteredComponents();
+}
+
+entt::entity makeIded(entt::registry& registry, const char* name) {
+    const entt::entity entity = makeTagged(registry, name);
+    EntityIds::Assign(registry, entity);
+    return entity;
+}
+
+entt::entity findByTag(entt::registry& registry, const std::string& name) {
+    for (const entt::entity entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == name) return entity;
+    }
+    return entt::null;
+}
+
+size_t countByTag(entt::registry& registry, const std::string& name) {
+    size_t count = 0;
+    for (const entt::entity entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == name) ++count;
+    }
+    return count;
+}
+
+// Queues one load, as the frame's script or layer does, and applies it, as the frame's end does.
+SerializationResult loadThrough(SceneManager& scenes, entt::registry& registry, const std::string& path, LoadMode mode) {
+    scenes.RequestLoad(path, mode);
+    SerializationResult result{};
+    CHECK_MSG(scenes.ApplyPending(registry, result), "a queued load is applied");
+    return result;
+}
+
+// A scene file of the named entities, from a scratch registry. `withIds` puts that registry in use, so the file carries the ids 1, 2, 3 ... in the order given; without,
+// it is the file of a registry that never had ids (and a load of it into one that is in use mints them).
+void writeLevel(const std::string& path, const std::vector<const char*>& names, bool withIds) {
+    entt::registry source;
+    if (withIds) EntityIds::Attach(source);
+    for (const char* name : names) {
+        if (withIds) makeIded(source, name); else makeTagged(source, name);
+    }
+    CHECK(SceneSerializer::Serialize(source, path).ok);
+}
+
+bool sameMatrix(const glm::mat4& a, const glm::mat4& b, float tolerance) {
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            if (std::fabs(a[column][row] - b[column][row]) > tolerance) return false;
+        }
+    }
+    return true;
+}
+
+int loggedLines(Log::Level level, const std::string& needle) {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == level && entry.category == "SceneSwitch" && entry.message.find(needle) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testASwitchKeepsWhatCarriesTheTagAndDestroysTheRest() {
+    const std::string level = "test_sm_switch_level_tmp.scene";
+    writeLevel(level, {"LevelA", "LevelB"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity player = makeIded(registry, "Player");
+    const entt::entity oldA = makeIded(registry, "OldA");
+    const entt::entity oldB = makeIded(registry, "OldB");
+    registry.emplace<PersistOnLoadComponent>(player);
+    registry.emplace<InactiveComponent>(player);
+    const EntityIds::Id playerId = EntityIds::Of(registry, player);
+    const EntityIds::Id oldBId = EntityIds::Of(registry, oldB);
+    const auto oldAIndex = entt::to_entity(oldA);
+    const auto oldBIndex = entt::to_entity(oldB);
+    const uint64_t generationBefore = generationOf(registry);
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+
+    CHECK_MSG(countEntities(registry) == 3, "the kept entity and the file's two stay, the rest are gone: " + std::to_string(countEntities(registry)));
+    CHECK_MSG(registry.valid(player) && registry.get<TagComponent>(player).tag == "Player", "the entity that carries the tag is the same entity (the same handle, not a copy)");
+    if (!registry.valid(player) || findByTag(registry, "LevelA") == entt::null || findByTag(registry, "LevelB") == entt::null) return;
+    CHECK_MSG(findByTag(registry, "OldA") == entt::null && findByTag(registry, "OldB") == entt::null, "an entity of the scene that was left without the tag is destroyed");
+    CHECK_MSG(findByTag(registry, "LevelA") != entt::null && findByTag(registry, "LevelB") != entt::null, "and the file's entities are loaded beside the kept one");
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(player), "the kept entity still carries the tag (it stays through the next Switch too)");
+    CHECK_MSG(registry.all_of<InactiveComponent>(player), "and the rest of what it was: a kept entity that is switched off stays switched off");
+    CHECK_MSG(EntityIds::Of(registry, player) == playerId && EntityIds::Find(registry, playerId) == player, "its stable id is the one it had, and finds it");
+
+    const entt::entity levelA = findByTag(registry, "LevelA");
+    const entt::entity levelB = findByTag(registry, "LevelB");
+    CHECK_MSG(!registry.all_of<PersistOnLoadComponent>(levelA), "the file's entities do not carry the tag");
+    const EntityIds::Id idA = EntityIds::Of(registry, levelA);
+    const EntityIds::Id idB = EntityIds::Of(registry, levelB);
+    CHECK_MSG(idA != EntityIds::kNone && idB != EntityIds::kNone && idA > oldBId && idB > idA,
+              "an id is never reissued: the file carried none, so its entities were minted past every id this registry has handed out (" + std::to_string(idA) + ", " + std::to_string(idB) + ")");
+    CHECK_MSG(EntityIds::Find(registry, oldBId) == entt::null, "and the id of a destroyed entity names nothing");
+
+    // THE ORDER THEY WERE DESTROYED IN is the registry's own view order (newest first), which is what the free list, and so the slot of the next entity made, is a function of.
+    // The file's entities are made in file order, and the first takes the slot that was freed LAST, which is the one of the oldest entity that went.
+    CHECK_MSG(entt::to_entity(levelA) == oldAIndex && entt::to_entity(levelB) == oldBIndex,
+              "the slots come back in creation order of what they held: the destroy order is the registry's own, so a replay (which repeats the history) reproduces them");
+
+    const SceneLoadInfo* info = infoOf(registry);
+    CHECK_MSG(info != nullptr && info->mode == LoadMode::Switch && !info->isNew && info->to == level, "the load says it was a Switch");
+    CHECK_MSG(generationOf(registry) == generationBefore + 1, "and the scene generation moved once, like any load");
+    CHECK_MSG(scenes.CurrentPath() == level && !scenes.LastLoadFailed(), "the scene that is open is the file's");
+
+    // The mode is not sticky: the next plain request is a Replace, which ignores the tag.
+    const std::string next = "test_sm_switch_next_tmp.scene";
+    writeLevel(next, {"Next"}, false);
+    const SerializationResult replaced = loadThrough(scenes, registry, next, LoadMode::Replace);
+    std::remove(next.c_str());
+    CHECK_MSG(replaced.ok, replaced.message);
+    CHECK_MSG(countEntities(registry) == 1 && findByTag(registry, "Player") == entt::null && findByTag(registry, "Next") != entt::null,
+              "a Replace ignores the tag: the kept entity of the Switch before it goes with everything else");
+    const SceneLoadInfo* after = infoOf(registry);
+    CHECK_MSG(after != nullptr && after->mode == LoadMode::Replace, "and says it was a Replace");
+}
+
+static void testTheDefaultLoadIsAReplaceAndIgnoresTheTag() {
+    const std::string level = "test_sm_switch_default_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity player = makeIded(registry, "Player");
+    registry.emplace<PersistOnLoadComponent>(player);
+
+    SceneManager scenes;
+    scenes.RequestLoad(level);   // no mode: every call that existed before the tag is a Replace
+    SerializationResult result{};
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(countEntities(registry) == 1 && findByTag(registry, "Player") == entt::null, "a load that does not ask for a Switch clears everything, a tagged entity included");
+    const SceneLoadInfo* info = infoOf(registry);
+    CHECK_MSG(info != nullptr && info->mode == LoadMode::Replace, "and is published as a Replace");
+
+    // A New scene, a snapshot restore (undo, redo, Stop, Play) and a Switch that was asked for and then overtaken by a New scene all clear it too.
+    const entt::entity again = makeIded(registry, "Player");
+    registry.emplace<PersistOnLoadComponent>(again);
+    scenes.RequestLoad(level, LoadMode::Switch);
+    scenes.RequestNew();
+    CHECK(scenes.ApplyPending(registry, result));
+    CHECK_MSG(countEntities(registry) == 0, "a New scene clears everything, and a Switch request it overtook is gone");
+    const SceneLoadInfo* fresh = infoOf(registry);
+    CHECK_MSG(fresh != nullptr && fresh->isNew && fresh->mode == LoadMode::Replace, "it is a Replace");
+
+    const entt::entity third = makeIded(registry, "Player");
+    registry.emplace<PersistOnLoadComponent>(third);
+    makeIded(registry, "Other");
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    makeIded(registry, "Extra");
+    CHECK_MSG(SceneSerializer::DeserializeFromString(registry, snapshot).ok, "a snapshot is restored");
+    CHECK_MSG(countEntities(registry) == 2, "a snapshot restore (undo, redo, Stop, Play) gives back the world it holds, whatever carries the tag");
+    const entt::entity restored = findByTag(registry, "Player");
+    CHECK_MSG(restored != entt::null && registry.all_of<PersistOnLoadComponent>(restored), "and the tag is in the snapshot like any other authored data");
+}
+
+static void testTheDescendantsOfAKeptEntityAreKeptAndAKeptEntityWhoseParentGoesKeepsItsPlace() {
+    const std::string level = "test_sm_switch_tree_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity parent = makeIded(registry, "Parent");
+    registry.get<TransformComponent>(parent).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    registry.get<TransformComponent>(parent).rotation = glm::vec3(0.0f, 0.5f, 0.0f);
+    registry.get<TransformComponent>(parent).scale = glm::vec3(2.0f);
+    const entt::entity bystander = makeIded(registry, "Bystander");
+    registry.emplace<HierarchyComponent>(bystander, parent);
+    const entt::entity carried = makeIded(registry, "Carried");
+    registry.get<TransformComponent>(carried).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    registry.emplace<HierarchyComponent>(carried, parent);
+    registry.emplace<PersistOnLoadComponent>(carried);
+    const entt::entity rider = makeIded(registry, "Rider");
+    registry.get<TransformComponent>(rider).position = glm::vec3(0.5f, 0.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(rider, carried);
+    const entt::entity gear = makeIded(registry, "Gear");
+    registry.get<TransformComponent>(gear).position = glm::vec3(0.0f, 0.25f, 0.0f);
+    registry.emplace<HierarchyComponent>(gear, rider);
+    const glm::mat4 carriedBefore = TransformSystem::CurrentWorldMatrix(registry, carried);
+    const glm::mat4 gearBefore = TransformSystem::CurrentWorldMatrix(registry, gear);
+    const glm::vec3 riderLocalBefore = registry.get<TransformComponent>(rider).position;
+
+    Log::Clear();
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+
+    CHECK_MSG(registry.valid(carried) && registry.valid(rider) && registry.valid(gear), "a kept entity keeps what hangs from it, tagged or not, to any depth");
+    if (!registry.valid(carried) || !registry.valid(rider) || !registry.valid(gear)) return;
+    CHECK_MSG(!registry.valid(parent) && !registry.valid(bystander), "and its parent, which does not carry the tag, goes with the rest, and so does that parent's other child");
+    CHECK_MSG(registry.get<HierarchyComponent>(rider).parent == carried && registry.get<HierarchyComponent>(gear).parent == rider, "the links inside the kept tree are as they were");
+    CHECK_MSG(registry.get<TransformComponent>(rider).position == riderLocalBefore, "a descendant's local placement is not touched, bit for bit");
+    const HierarchyComponent* hierarchy = registry.try_get<HierarchyComponent>(carried);
+    CHECK_MSG(hierarchy == nullptr || hierarchy->parent == entt::null, "the kept entity whose parent went is a root: no handle of a destroyed entity is left in the world");
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, carried), carriedBefore, 1e-4f), "and it stands where it stood in the world (its local placement was rewritten from its world one)");
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, gear), gearBefore, 1e-4f), "so does what hangs from it");
+    CHECK_MSG(loggedLines(Log::Level::Info, "Carried") == 1, "one line says which entity was made a root: " + std::to_string(loggedLines(Log::Level::Info, "Carried")));
+}
+
+static void testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot() {
+    const std::string level = "test_sm_switch_joint_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity pendulum = makeIded(registry, "Pendulum");
+    const entt::entity gone = makeIded(registry, "Gone");
+    const entt::entity pair = makeIded(registry, "PairA");
+    const entt::entity partner = makeIded(registry, "PairB");
+    registry.emplace<PersistOnLoadComponent>(pendulum);
+    registry.emplace<PersistOnLoadComponent>(pair);
+    registry.emplace<PersistOnLoadComponent>(partner);
+    registry.emplace<JointComponent>(pendulum).connectedBody = gone;
+    registry.emplace<JointComponent>(pair).connectedBody = partner;
+
+    Log::Clear();
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    if (!registry.valid(pendulum) || !registry.valid(pair) || !registry.valid(partner)) { CHECK_MSG(false, "the kept entities are alive"); return; }
+    CHECK_MSG(registry.get<JointComponent>(pendulum).connectedBody == entt::null, "a kept joint whose other end was destroyed hangs from the world anchor, and holds no handle of a dead entity");
+    CHECK_MSG(registry.get<JointComponent>(pair).connectedBody == partner, "a kept joint whose other end is kept too is left alone");
+    CHECK_MSG(loggedLines(Log::Level::Info, "Pendulum") == 1 && loggedLines(Log::Level::Info, "PairA") == 0, "one line names the joint that was released, and none the joint that was not");
+}
+
+static void testAnIncomingIdThatAKeptEntityHoldsIsRenumberedAndTheReferencesToItFollow() {
+    registerTurret();
+    const std::string level = "test_sm_switch_ids_tmp.scene";
+    {
+        // P holds id 1, which the kept entity of the world below holds too. Q (2) points at P through all three kinds of reference, R (3) at an id that is in neither scene.
+        entt::registry source;
+        EntityIds::Attach(source);
+        const entt::entity p = makeIded(source, "P");
+        const entt::entity q = makeIded(source, "Q");
+        const entt::entity r = makeIded(source, "R");
+        const EntityIds::Id pId = EntityIds::Of(source, p);
+        source.emplace<CameraFollowComponent>(q).target = EntityRef{pId};
+        source.emplace<BoneAttachComponent>(q).skinned = EntityRef{pId};
+        source.emplace<Turret>(q).target = EntityRef{pId};
+        source.emplace<Turret>(r).target = EntityRef{9};
+        CHECK(SceneSerializer::Serialize(source, level).ok);
+    }
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity keeper = makeIded(registry, "Keeper");     // id 1
+    const entt::entity old = makeIded(registry, "Old");           // id 2: destroyed, so the file's Q may have it
+    registry.emplace<PersistOnLoadComponent>(keeper);
+    (void)old;
+    CHECK_MSG(EntityIds::Of(registry, keeper) == 1, "the world is built as the test says");
+
+    Log::Clear();
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    unregisterTurret();   // the described component is read above; its handles below are plain EnTT
+
+    const entt::entity p = findByTag(registry, "P");
+    const entt::entity q = findByTag(registry, "Q");
+    const entt::entity r = findByTag(registry, "R");
+    CHECK_MSG(p != entt::null && q != entt::null && r != entt::null, "the file's three entities are loaded");
+    if (p == entt::null || q == entt::null || r == entt::null) return;
+
+    if (!registry.valid(keeper)) { CHECK_MSG(false, "the kept entity is alive"); return; }
+    CHECK_MSG(EntityIds::Of(registry, keeper) == 1 && EntityIds::Find(registry, 1) == keeper, "the kept entity keeps its id and the id still finds it");
+    const EntityIds::Id pId = EntityIds::Of(registry, p);
+    CHECK_MSG(pId != EntityIds::kNone && pId != 1, "the file's entity that asked for the id a kept entity holds is given another: " + std::to_string(pId));
+    CHECK_MSG(pId >= 4, "the next from the counter, which is past everything that was handed out and the file's own last id (3): " + std::to_string(pId));
+    CHECK_MSG(EntityIds::Of(registry, q) == 2 && EntityIds::Of(registry, r) == 3, "an id nobody holds is the file's, as in any load");
+
+    CHECK_MSG(registry.get<CameraFollowComponent>(q).target.Resolve(registry) == p, "the camera rig's target of an incoming entity follows the number P was given, and does not find the kept entity");
+    CHECK_MSG(registry.get<BoneAttachComponent>(q).skinned.Resolve(registry) == p, "so does a socket's skinned entity");
+    CHECK_MSG(registry.get<Turret>(q).target.Resolve(registry) == p, "and a game's own described component");
+    CHECK_MSG(registry.get<Turret>(r).target.id == 9, "a reference to an id that no entity of the file held is left as the file wrote it");
+    CHECK_MSG(loggedLines(Log::Level::Info, "renumbered") == 1, "one line says an incoming id was renumbered: " + std::to_string(loggedLines(Log::Level::Info, "renumbered")));
+}
+
+static void testAKeptEntitysDanglingReferenceIsNotCapturedByAnIncomingEntity() {
+    const std::string level = "test_sm_switch_dangling_tmp.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        makeIded(source, "First");      // id 1
+        makeIded(source, "Second");     // id 2: the number the kept camera still names
+        CHECK(SceneSerializer::Serialize(source, level).ok);
+    }
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity camera = makeIded(registry, "Camera");         // id 1
+    const entt::entity enemy = makeIded(registry, "Enemy");           // id 2, destroyed by the switch
+    registry.emplace<PersistOnLoadComponent>(camera);
+    registry.emplace<CameraFollowComponent>(camera).target = EntityRef{EntityIds::Of(registry, enemy)};
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+
+    const entt::entity second = findByTag(registry, "Second");
+    CHECK_MSG(second != entt::null, "the file's entity is loaded");
+    if (!registry.valid(camera)) { CHECK_MSG(false, "the kept camera is alive"); return; }
+    CHECK_MSG(registry.get<CameraFollowComponent>(camera).target.Resolve(registry) == entt::null,
+              "the kept camera's target was destroyed and the file has another entity under that number: the camera must not follow it");
+    CHECK_MSG(second != entt::null && EntityIds::Of(registry, second) != 2, "so the file's entity was given another id (the number a kept entity still names is not handed out)");
+    CHECK_MSG(registry.get<CameraFollowComponent>(camera).target.id == 2, "and the reference itself is left as it was: a dangling one resolves to nothing, as it does today");
+}
+
+static void testAKeptInterpolatedEntityIsCutAtTheLoad() {
+    const std::string level = "test_sm_switch_cut_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity kept = makeIded(registry, "Kept");
+    registry.emplace<PersistOnLoadComponent>(kept);
+    registry.emplace<InterpolatedTransformComponent>(kept);
+    const entt::entity camera = makeIded(registry, "KeptCamera");
+    registry.emplace<PersistOnLoadComponent>(camera);
+    registry.emplace<InterpolatedCameraComponent>(camera);
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    if (!registry.valid(kept) || !registry.valid(camera)) { CHECK_MSG(false, "the kept entities are alive"); return; }
+    CHECK_MSG(registry.get<InterpolatedTransformComponent>(kept).snapPending, "a kept interpolated entity is asked to cut at the next tick's end: no frame slides it from the old scene to the new");
+    CHECK_MSG(registry.get<InterpolatedCameraComponent>(camera).snapPending, "and so is a kept interpolated camera");
+}
+
+static void testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce() {
+    const std::string level = "test_sm_switch_events_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity kept = makeIded(registry, "Kept");
+    registry.emplace<PersistOnLoadComponent>(kept);
+
+    EventQueue::BeginTick(registry, false);
+    EventQueue::Event event;
+    event.kind = EventQueue::kUser;
+    event.source = EntityIds::Of(registry, kept);
+    CHECK_MSG(EventQueue::Emit(registry, event), "an event is emitted in the last tick of the scene that is left");
+    EventQueue::EndTick(registry);
+    CHECK_MSG(EventQueue::Pending(registry).size() == 1, "and waits for the next tick");
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(EventQueue::Pending(registry).empty(), "a Switch clears what was emitted about the world that has gone, as a Replace does");
+
+    EventQueue::BeginTick(registry, false);
+    CHECK_MSG(EventQueue::Current(registry).size() == 1 && EventQueue::Current(registry)[0].kind == EventQueue::kSceneLoaded,
+              "the first tick after it is told once that the scene was replaced (derived from the generation, so a kept script that listens sees it)");
+    EventQueue::EndTick(registry);
+    EventQueue::BeginTick(registry, false);
+    CHECK_MSG(EventQueue::Current(registry).empty(), "and not again");
+    EventQueue::EndTick(registry);
+}
+
+static void testASwitchThatFailsDestroysNothing() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity kept = makeIded(registry, "Kept");
+    const entt::entity other = makeIded(registry, "Other");
+    registry.emplace<PersistOnLoadComponent>(kept);
+    const std::string before = SceneSerializer::SerializeSnapshot(registry);
+    const uint64_t generationBefore = generationOf(registry);
+
+    SceneManager scenes;
+    SerializationResult result = loadThrough(scenes, registry, "test_sm_switch_missing_tmp.scene", LoadMode::Switch);
+    CHECK_MSG(!result.ok && scenes.LastLoadFailed(), "a Switch to a scene that is not there fails");
+    CHECK_MSG(registry.valid(kept) && registry.valid(other) && SceneSerializer::SerializeSnapshot(registry) == before,
+              "and the world is exactly what it was: nothing destroyed, nothing made");
+
+    // A file that parses and is not a usable scene (one id twice) is refused by the structural check, which runs before the first entity is destroyed.
+    const std::string broken = "test_sm_switch_broken_tmp.scene";
+    {
+        std::ofstream out(broken);
+        out << "{\"Entities\": [{\"Id\": 1, \"Tag\": \"A\"}, {\"Id\": 1, \"Tag\": \"B\"}]}";
+    }
+    result = loadThrough(scenes, registry, broken, LoadMode::Switch);
+    std::remove(broken.c_str());
+    CHECK_MSG(!result.ok && scenes.LastLoadFailed(), "a scene that repeats an id fails");
+    CHECK_MSG(registry.valid(kept) && registry.valid(other) && SceneSerializer::SerializeSnapshot(registry) == before,
+              "and the world is untouched: a Switch validates the file before it destroys anything");
+    CHECK_MSG(generationOf(registry) == generationBefore && infoOf(registry) == nullptr, "no generation was bumped and no info was published");
+    CHECK_MSG(scenes.CurrentPath() == SceneManager::kDefaultScene, "and the open scene is still the one that was open");
+}
+
+static void testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo() {
+    const std::string level = "test_sm_switch_twice_tmp.scene";
+    writeLevel(level, {"Player", "LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity player = makeIded(registry, "Player");
+    registry.emplace<PersistOnLoadComponent>(player);
+
+    Log::Clear();
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(countByTag(registry, "Player") == 2, "the engine does not de-duplicate: a scene that authors its own copy of a kept entity gets two, and the game destroys one");
+    CHECK_MSG(loggedLines(Log::Level::Warning, "Player") == 1, "one warning names it: " + std::to_string(loggedLines(Log::Level::Warning, "Player")));
+
+    // A load with nothing in common warns of nothing.
+    const std::string plain = "test_sm_switch_plain_tmp.scene";
+    writeLevel(plain, {"Elsewhere"}, false);
+    Log::Clear();
+    CHECK(loadThrough(scenes, registry, plain, LoadMode::Switch).ok);
+    std::remove(plain.c_str());
+    CHECK_MSG(loggedLines(Log::Level::Warning, "") == 0, "a Switch whose file shares no name with a kept entity logs no warning");
+}
+
+static void testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity() {
+    const std::string level = "test_sm_switch_twin_tmp.scene";
+    writeLevel(level, {"LevelA", "LevelB", "LevelC"}, false);
+
+    auto run = [&](std::vector<uint32_t>& slots, std::vector<EntityIds::Id>& ids, uint64_t& hash) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity player = makeIded(registry, "Player");
+        registry.emplace<PersistOnLoadComponent>(player);
+        for (int i = 0; i < 6; ++i) makeIded(registry, "Filler");
+        registry.destroy(findByTag(registry, "Filler"));   // a history with a hole in it
+        SceneManager scenes;
+        CHECK(loadThrough(scenes, registry, level, LoadMode::Switch).ok);
+        const entt::entity next = makeIded(registry, "NextMade");
+        for (const entt::entity entity : registry.view<TagComponent>()) {
+            slots.push_back(entt::to_integral(entity));
+            ids.push_back(EntityIds::Of(registry, entity));
+        }
+        slots.push_back(entt::to_integral(next));
+        hash = StateHash::Compute(registry);
+    };
+    std::vector<uint32_t> slotsA, slotsB;
+    std::vector<EntityIds::Id> idsA, idsB;
+    uint64_t hashA = 0, hashB = 0;
+    run(slotsA, idsA, hashA);
+    run(slotsB, idsB, hashB);
+    std::remove(level.c_str());
+    CHECK_MSG(slotsA == slotsB && idsA == idsB, "the same history gives the same handles and the same ids, so a replay of it makes the same world");
+    CHECK_MSG(hashA == hashB, "and the same hash");
+}
+
 static void runTests() {
     testStartsOnTheDefaultAndCleanly();
     testRequestLoadDoesNotTouchTheRegistryUntilApplied();
@@ -526,8 +1016,21 @@ static void runTests() {
     testAFailedLoadPublishesNothingAndSaysSoUntilTheNextOneWorks();
     testANewSceneIsALoadOfItsOwn();
     testEachLoadReplacesTheInfoAndASnapshotRestoreLeavesItStale();
+    testASwitchKeepsWhatCarriesTheTagAndDestroysTheRest();
+    testTheDefaultLoadIsAReplaceAndIgnoresTheTag();
+    testTheDescendantsOfAKeptEntityAreKeptAndAKeptEntityWhoseParentGoesKeepsItsPlace();
+    testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot();
+    testAnIncomingIdThatAKeptEntityHoldsIsRenumberedAndTheReferencesToItFollow();
+    testAKeptEntitysDanglingReferenceIsNotCapturedByAnIncomingEntity();
+    testAKeptInterpolatedEntityIsCutAtTheLoad();
+    testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce();
+    testASwitchThatFailsDestroysNothing();
+    testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo();
+    testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity();
 }
 
 // 72 before S19 step 1; its four cases (a load publishes what it was, a failed load publishes nothing, a New scene is a load of its own, each load replaces the
-// info) make 119. Nothing in this suite is conditional on the machine, so the floor is the count.
-TEST_MAIN("test_scenemanager", 119)
+// info) make 119; step 3's eleven (a Switch keeps what carries the tag and destroys the rest, the default load is a Replace, the tree, the joint, the renumbered id,
+// the dangling reference, the cut, the events, a failed Switch, an authored copy, the same history twice) make 228. Nothing in this suite is conditional on the
+// machine, so the floor is the count.
+TEST_MAIN("test_scenemanager", 228)

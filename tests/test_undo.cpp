@@ -14,6 +14,7 @@
 #include "core/Easing.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
@@ -540,6 +541,41 @@ static void testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop() {
     CHECK(play.Stop(registry).ok);
     CHECK_MSG(registry.all_of<InactiveComponent>(EntityIds::Find(registry, 1)),
               "Stop restores the flag the scene had at Play");
+}
+
+static void testAnEntitysPersistOnLoadTagIsAStepAndSurvivesUndoRedoAndPlayStop() {
+    // PersistOnLoadComponent is authored data (card S19), so it is in the codec and in the history, like the Active flag: an undo that
+    // lost it would turn a level switch's kept entity into one that is destroyed. And Stop gives the snapshot's world back, so a tag a
+    // game wrote during Play does not leak out of it (and a kept entity of the play world is not in the edit world).
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto hero = addEntity(registry, "Hero");
+    EntityIds::Assign(registry, hero);
+
+    EditHistory history;
+    history.Reset(registry);
+    registry.emplace<PersistOnLoadComponent>(hero);
+    CHECK_MSG(history.CommitIfChanged(registry), "keeping an entity across scene switches is a step");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(!registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "undo takes the tag off");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "redo puts it back");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "Play keeps what the scene had (the snapshot carries the tag)");
+    registry.remove<PersistOnLoadComponent>(EntityIds::Find(registry, 1));
+    const auto spawned = addEntity(registry, "SpawnedInPlay");
+    EntityIds::Assign(registry, spawned);
+    registry.emplace<PersistOnLoadComponent>(spawned);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(EntityIds::Find(registry, 1)), "Stop restores the tag the scene had at Play");
+    size_t kept = 0;
+    for (const auto entity : registry.view<PersistOnLoadComponent>()) {
+        (void)entity;
+        ++kept;
+    }
+    CHECK_MSG(kept == 1, "and the entity the play world made, with its tag, is not in the edit world: " + std::to_string(kept));
 }
 
 static void testEmitterSettingsSurviveAnUndo() {
@@ -1501,6 +1537,7 @@ static void runTests() {
     testUndoRestoresADeletedEntityWithItsId();
     testAnEntitysGroupsAreAStepAndSurviveUndoRedoAndPlayStop();
     testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop();
+    testAnEntitysPersistOnLoadTagIsAStepAndSurvivesUndoRedoAndPlayStop();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
     testEveryNewEmitterFieldAndTheBurstListAreUndoable();
@@ -1534,4 +1571,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-TEST_MAIN("test_undo", 553)
+// (S19 step 3: the tag's case adds ten checks, 553 to 563; nothing here depends on the machine)
+TEST_MAIN("test_undo", 563)

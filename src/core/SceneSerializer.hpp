@@ -4,6 +4,8 @@
 
 #include <entt/entt.hpp>
 
+#include "core/SceneLoadInfo.hpp"
+
 namespace Supersonic {
 
 // Both operations report what happened so the editor can surface it. The old
@@ -17,7 +19,7 @@ struct SerializationResult {
 class SceneSerializer {
 public:
     static SerializationResult Serialize(entt::registry& registry, const std::string& filepath);
-    static SerializationResult Deserialize(entt::registry& registry, const std::string& filepath);
+    static SerializationResult Deserialize(entt::registry& registry, const std::string& filepath, LoadMode mode = LoadMode::Replace);
 
     // In-memory variants, used by Play/Stop to snapshot and restore the scene
     // without touching the disk. Same format, so a snapshot is just a scene

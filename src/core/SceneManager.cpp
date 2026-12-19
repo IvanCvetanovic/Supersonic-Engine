@@ -16,12 +16,12 @@ uint64_t generationNow(const entt::registry& registry) {
 
 // Step 1 of S19: what the load that just applied was, left where a layer told of the replacement can read it. The caller has already
 // bumped SceneGeneration (the loader does), so the generation here is the one this load produced.
-void SceneManager::publishLoad(entt::registry& registry, const std::string& from, const std::string& to, bool isNew,
+void SceneManager::publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
                                const SerializationResult& result) {
     SceneLoadInfo info;
     info.from = from;
     info.to = to;
-    info.mode = LoadMode::Replace;
+    info.mode = mode;
     info.isNew = isNew;
     info.generation = generationNow(registry);
     info.message = result.message;
@@ -45,16 +45,18 @@ SerializationResult SceneManager::SaveAs(entt::registry& registry, const std::st
     return result;
 }
 
-void SceneManager::RequestLoad(const std::string& path) {
+void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {
     m_pendingLoad = true;
     m_pendingNew = false;
     m_pendingPath = path;
+    m_pendingMode = mode;
 }
 
 void SceneManager::RequestNew() {
     m_pendingNew = true;
     m_pendingLoad = false;
     m_pendingPath.clear();
+    m_pendingMode = LoadMode::Replace;
 }
 
 bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& outResult) {
@@ -74,7 +76,7 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         outResult = { true, "New scene." };
         m_lastLoadFailed = false;
         m_lastLoadMessage = outResult.message;
-        publishLoad(registry, left, m_currentPath, true, outResult);
+        publishLoad(registry, left, m_currentPath, LoadMode::Replace, true, outResult);
         return true;
     }
 
@@ -82,9 +84,11 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
 
     m_pendingLoad = false;
     const std::string path = m_pendingPath;
+    const LoadMode mode = m_pendingMode;
     m_pendingPath.clear();
+    m_pendingMode = LoadMode::Replace;
 
-    outResult = SceneSerializer::Deserialize(registry, path);
+    outResult = SceneSerializer::Deserialize(registry, path, mode);
 
     // Only adopt the path on success. Deserialize is deliberately
     // non-destructive - it parses before it touches the registry - so a failed
@@ -96,7 +100,7 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         const std::string left = m_currentPath;
         m_currentPath = path;
         m_dirty = false;
-        publishLoad(registry, left, m_currentPath, false, outResult);
+        publishLoad(registry, left, m_currentPath, mode, false, outResult);
     }
     return true;
 }

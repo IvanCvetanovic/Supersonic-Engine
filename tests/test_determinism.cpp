@@ -30,6 +30,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/TimeTravelDebugger.hpp"
@@ -3575,6 +3576,48 @@ static void testTheOptInBodyFieldsAreInTheHashOnlyWhenSet() {
     CHECK_MSG(StateHash::Compute(registry) != two, "a hover on the second body moves the hash of the pair");
 }
 
+// S19, step 3: whether an entity is kept across a scene switch is state (a script's loadSceneMode reads it, and what the world holds afterwards depends on it), folded only while some entity has it.
+static void testThePersistOnLoadTagIsInTheHashOnlyWhileItIsThere() {
+    const auto build = [](entt::registry& registry) {
+        const entt::entity a = registry.create();
+        registry.emplace<TransformComponent>(a).position = glm::vec3(1.0f, 2.0f, 3.0f);
+        const entt::entity b = registry.create();
+        registry.emplace<TransformComponent>(b).position = glm::vec3(4.0f, 5.0f, 6.0f);
+        return std::pair<entt::entity, entt::entity>(a, b);
+    };
+    entt::registry first;
+    const auto [firstA, firstB] = build(first);
+    entt::registry second;
+    build(second);
+    const uint64_t plain = StateHash::Compute(first);
+    CHECK_MSG(plain == StateHash::Compute(second), "two worlds built alike hash alike (the control)");
+    CHECK_MSG(!PersistOnLoad::Any(first), "no entity is kept: nothing is folded, and the hash is the one of a build that never heard of the tag");
+
+    first.emplace<PersistOnLoadComponent>(firstB);
+    CHECK_MSG(PersistOnLoad::Any(first), "one entity is kept");
+    const uint64_t kept = StateHash::Compute(first);
+    CHECK_MSG(kept != plain, "one entity kept moves the hash: the next switch destroys other things");
+    // A pin, because "moves the hash" cannot see the framing: this world of two entities with the second kept hashes to this number on every machine. It holds the domain word and the one byte
+    // (a fold that kept the byte and lost the word would still move the hash and would not be this one). Recorded by this card (S19 step 3) from the build that added the tag, GCC 13.3; the Clang 18 tree agreed when it was run at the end of the item.
+    std::printf("    the two-entity world with the second kept: %016llx\n", static_cast<unsigned long long>(kept));
+    CHECK_MSG(kept == 0x2c3582c9481b1a72ull, "the two-entity world with the second kept is the number this build recorded");
+
+    entt::registry other;
+    const auto [otherA, otherB] = build(other);
+    (void)otherB;
+    other.emplace<PersistOnLoadComponent>(otherA);
+    CHECK_MSG(StateHash::Compute(other) != kept, "the tag on the first entity is another world than the tag on the second");
+    entt::registry third;
+    const auto [thirdA, thirdB] = build(third);
+    (void)thirdA;
+    third.emplace<PersistOnLoadComponent>(thirdB);
+    CHECK_MSG(StateHash::Compute(third) == kept, "two runs that kept the same entity agree");
+
+    first.remove<PersistOnLoadComponent>(firstB);
+    CHECK_MSG(StateHash::Compute(first) == plain, "and un-kept it is the hash it was: nothing of the tag remains");
+    (void)firstA;
+}
+
 static void testInterpolationRuleIsPinnedBeforeActivation() {
     entt::registry registry;
     const entt::entity entity = registry.create();
@@ -3688,8 +3731,10 @@ static void runTests() {
     testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
     testIgnoredPairsAreInTheHashOnlyWhenPresent();
     testTheOptInBodyFieldsAreInTheHashOnlyWhenSet();
+    testThePersistOnLoadTagIsInTheHashOnlyWhileItIsThere();
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562. Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 562)
+// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570.
+// Nothing in this suite depends on the machine.
+TEST_MAIN("test_determinism", 570)

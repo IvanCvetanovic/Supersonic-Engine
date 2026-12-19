@@ -4,6 +4,7 @@
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
 #include "core/Activation.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/SimulationClock.hpp"
@@ -670,6 +671,22 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (active && !Activation::IsActive(registry, entity)) {
             ImGui::SameLine();
             ImGui::TextDisabled("(off: a parent is switched off)");
+        }
+    }
+
+    // Kept across scene switches (core/PersistOnLoad.hpp, card S19): the entity, and everything under it, stays when the game loads the next scene as a
+    // Switch. A load that is not one (Open, a New scene, Undo, Stop) clears everything whatever this says. An edit like any other: it goes on the undo stack.
+    {
+        bool persist = registry.all_of<PersistOnLoadComponent>(entity);
+        if (ImGui::Checkbox("Persist on load", &persist)) {
+            if (persist) {
+                registry.emplace_or_replace<PersistOnLoadComponent>(entity);
+            } else {
+                registry.remove<PersistOnLoadComponent>(entity);
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Kept, with everything under it, when the game switches scene (loadSceneMode with mode 1).\nOpening a scene, Undo and Stop clear it as everything else.");
         }
     }
 
