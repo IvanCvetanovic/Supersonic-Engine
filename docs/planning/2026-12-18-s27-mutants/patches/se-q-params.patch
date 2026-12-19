@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1729,7 +1729,6 @@
+     spawn.position = position;
+     spawn.reservedId = reserved;
+     if (parameters) {
+-        spawn.hasParameters = true;
+         spawn.parameters = *parameters;
+     }
+     queue.spawns.push_back(std::move(spawn));

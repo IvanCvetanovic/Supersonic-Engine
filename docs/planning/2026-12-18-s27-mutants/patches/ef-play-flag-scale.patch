@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -138,7 +138,7 @@
+             if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) tint(*emitter, parameters->colour);
+         }
+     }
+-    if ((parameters->flags & kApplyCountScale) != 0 && parameters->countScale > 0.0f && std::isfinite(parameters->countScale)) {
++    if (parameters->countScale > 0.0f && std::isfinite(parameters->countScale)) {
+         for (const entt::entity entity : made) {
+             if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) scaleCounts(*emitter, parameters->countScale);
+         }

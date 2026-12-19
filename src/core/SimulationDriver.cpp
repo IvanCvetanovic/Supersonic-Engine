@@ -1,5 +1,6 @@
 #include "core/SimulationDriver.hpp"
 
+#include "core/AnimationFeedback.hpp"
 #include "core/Application.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
@@ -222,11 +223,16 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         // The sprite events (S18) are collected FIRST, from the flipbooks' state as the last tick left it (the state
         // the hash holds), because what Update will do to it is what they describe; Update itself is not touched. A held
         // tick advances nothing, so it has no events: the list is emptied, not left to read as the last tick's.
+        //
+        // The glue from those events to a sound or an effect (S27, core/AnimationFeedback.hpp) is the block's last statement: an event named
+        // `fx:<prefab>` queues a spawn that the `commands` step of THIS tick applies, and one named `cue:<path>` queues a request for the audio
+        // system. It reads the list this very tick filled, so a held tick (which runs none of the block) dispatches nothing.
         if (tickPlan.runSprites) {
             SpriteEvents::Collect(m_p.registry, gameTick);
             SUPERSONIC_PROFILE(Sprites);
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
             TweenSystem::Update(m_p.registry, gameTick);
+            AnimationFeedback::DispatchSprite(m_p.registry, clock.tick);
         } else {
             SpriteEvents::Clear(m_p.registry);
         }

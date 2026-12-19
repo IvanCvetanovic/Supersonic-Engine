@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -46,7 +46,7 @@
+ 
+ void pushCue(entt::registry& registry, entt::entity entity, std::string_view path, uint64_t tick, bool frameCounter) {
+     PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+-    if (queue.requests.size() >= kMaxPresentationCues) {
++    if (queue.requests.size() > kMaxPresentationCues) {
+         ++queue.dropped;
+         return;
+     }

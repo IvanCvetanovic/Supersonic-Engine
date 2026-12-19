@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1744,7 +1744,7 @@
+     if (id == EntityIds::kNone) return 0;
+ 
+     ScriptEngine::PendingCommands& queue = commandsFor(registry);
+-    if (queue.stopEffects.size() >= kMaxSpawnsPerFrame) return 0;
++    if (queue.stopEffects.size() > kMaxSpawnsPerFrame) return 0;
+     ScriptEngine::PendingCommands::StopEffectOp op;
+     op.id = id;
+     queue.stopEffects.push_back(op);

@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -15,7 +15,7 @@
+ 
+ uint32_t LifetimeTicks(float seconds, float tickSeconds) {
+     // `!(x > 0)` also reads a NaN as "not positive", so no comparison below meets one.
+-    if (!(tickSeconds > 0.0f) || !std::isfinite(tickSeconds)) return 1;
++    if (!(tickSeconds > 0.0f)) return 1;
+     if (!(seconds > 0.0f) || !std::isfinite(seconds)) return 1;
+     // In double: the quotient of two floats is exact enough that "the nearest tick" does not depend on the platform's float
+     // evaluation, and a seconds or a step the size of a denormal cannot overflow it into a value that cannot be cast.

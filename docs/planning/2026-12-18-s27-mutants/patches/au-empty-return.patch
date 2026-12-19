@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -77,7 +77,7 @@
+     PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+     if (!queue) return;
+     queue->played.clear();
+-    if (queue->requests.empty()) return;
++    
+ 
+     std::vector<PresentationCueRequest> requests;
+     requests.swap(queue->requests);

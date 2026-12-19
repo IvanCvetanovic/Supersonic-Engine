@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -122,7 +122,7 @@
+         if (!(spatial.gain > 0.0f)) continue;
+ 
+         AudioPlayParams params;
+-        params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);
++        params.volume = std::clamp(spatial.gain, 0.0f, 1.0f);
+         params.pitch = chosen.pitch;
+         params.pan = spatial.pan;
+         params.group = AudioGroups::Sfx;

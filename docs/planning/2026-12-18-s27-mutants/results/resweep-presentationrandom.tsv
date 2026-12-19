@@ -1,0 +1,2 @@
+# presentationrandom src/core/PresentationRandom.cpp lines 0-0: 1 candidate statements; suites test_feedback
+presentationrandom:23	KILLED	test_feedback	if (!(hi > lo)) return lo; | got 1056964608, expected 1061158912 | 18s

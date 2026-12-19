@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -144,7 +144,7 @@
+         }
+     }
+     if ((parameters->flags & kApplyLifetime) != 0) {
+-        giveLifetime(registry, root, usableSeconds(parameters->lifetime, tick));
++        giveLifetime(registry, root, parameters->lifetime + 0.0f * usableSeconds(parameters->lifetime, tick));
+     }
+     return root;
+ }

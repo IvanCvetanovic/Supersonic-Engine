@@ -1,0 +1,15 @@
+# effectsblock src/core/ScriptEffectsBlock.cpp lines 0-0: 14 candidate statements; suites test_feedback,test_scriptabi,test_scripts
+effectsblock:21	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+effectsblock:22	KILLED	test_feedback,test_scriptabi	if (registry == nullptr || prefabPath == nullptr || *prefabPath == '\0') return SUPERSONIC_ENTITY_NO | exit 139 | 1s
+effectsblock:23	NOT-A-MUTANT (does not build)	const glm::vec3 where = position ? glm::vec3(position[0], position[1], position[2]) : glm::vec3(0.0f
+effectsblock:24	KILLED	test_feedback,test_scripts	if (params == nullptr) return ScriptEngine::QueueEffect(*registry, prefabPath, where, nullptr); | exit 139 | 1s
+effectsblock:25	NOT-A-MUTANT (does not build)	Effects::Parameters parameters;
+effectsblock:27	KILLED	test_feedback,test_scriptabi,test_scripts	parameters.flags = params->flags & (Effects::kApplyColour | Effects::kApplyCountScale | Effects::kAp | with the colour and the count asked for | 1s
+effectsblock:28	KILLED	test_feedback,test_scripts	parameters.colour = glm::vec4(params->colour[0], params->colour[1], params->colour[2], params->colou | with the colour and the count asked for | 1s
+effectsblock:29	KILLED	test_feedback,test_scriptabi,test_scripts	parameters.countScale = params->countScale; | with the colour and the count asked for | 1s
+effectsblock:30	KILLED	test_feedback,test_scripts	parameters.lifetime = params->lifetime; | got 60, expected 15 | 1s
+effectsblock:31	NOT-A-MUTANT (does not build)	return ScriptEngine::QueueEffect(*registry, prefabPath, where, &parameters);
+effectsblock:35	NOT-A-MUTANT (does not build)	entt::registry* registry = registryOf(opaque);
+effectsblock:36	KILLED	test_feedback	if (registry == nullptr) return 0; | exit 139 | 1s
+effectsblock:37	NOT-A-MUTANT (does not build)	return ScriptEngine::QueueEffectStop(*registry, effect);
+effectsblock:43	NOT-A-MUTANT (does not build)	return SupersonicScriptEffects{&registry, &playEffect, &stopEffect};

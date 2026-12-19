@@ -57,6 +57,8 @@ add_engine_test(test_sprite)
 # WORKING_DIRECTORY: it reads src/core/Easing.cpp to prove the curves call nothing from the C runtime but sqrt and fmod.
 add_engine_test(test_tween)
 set_tests_properties(test_tween PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Feedback and juice (S27): the effect lifetime, the presentation random stream, the sound cue, the effect API and the glue from animation events.
+add_engine_test(test_feedback)
 add_engine_test(test_tilemap)
 # Tile collision, one-way platforms and moving platforms (S35): the shape table and the seam rule, a body on, across and against a grid of cells held to the
 # same colliders made of boxes, hulls and slopes, the queries and the shape cast over the cells, one-way contacts, and a platform that carries what stands on it.
@@ -191,6 +193,8 @@ add_engine_test(test_audiotransport)
 set_tests_properties(test_audiotransport PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_scripts)
 set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
+# WORKING_DIRECTORY (S27): the sample EffectDemoScript plays assets/prefabs/SparkBurst.prefab, a path the script names and the test cannot change, so it resolves against the repository root.
+set_tests_properties(test_scripts PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (S2): test_scripts loads GameScripts, in place, and runs its PlatformerCharacter script over a floor and a character. No other suite loaded
 # the sample plugin (test_hotreload loads stubs). Without GameScripts in the tree (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a game's subproject) the definition is absent and the case ends the suite
 # Skipped, never as a pass.

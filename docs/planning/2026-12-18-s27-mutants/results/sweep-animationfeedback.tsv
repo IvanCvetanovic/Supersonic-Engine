@@ -1,0 +1,46 @@
+# animationfeedback src/core/AnimationFeedback.cpp lines 0-0: 45 candidate statements; suites test_feedback,test_simdriver
+animationfeedback:15	SURVIVED		if (auto* found = registry.ctx().find<PresentationCueQueue>()) return *found; |  | 4s
+animationfeedback:16	NOT-A-MUTANT (does not build)	return registry.ctx().emplace<PresentationCueQueue>();
+animationfeedback:20	NOT-A-MUTANT (does not build)	return registry.ctx().find<PresentationCueQueue>();
+animationfeedback:27	KILLED	test_feedback	return {Kind::Cue, eventName.substr(kCueEventPrefix.size())}; | cue: names a cue, and the path is what follows | 2s
+animationfeedback:30	KILLED	test_feedback,test_simdriver	return {Kind::Effect, eventName.substr(kEffectEventPrefix.size())}; | fx: names a prefab, and the path is what follows | 2s
+animationfeedback:32	NOT-A-MUTANT (does not build)	return {};
+animationfeedback:41	NOT-A-MUTANT (does not build)	glm::vec3 position(0.0f);
+animationfeedback:42	NOT-A-MUTANT (does not build)	if (!CameraFollowSystem::WorldPosition(registry, entity, position)) return glm::vec3(0.0f);
+animationfeedback:43	KILLED	test_feedback	if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return g | the cue of an entity whose position is NaN is heard from the origin | 2s
+animationfeedback:44	NOT-A-MUTANT (does not build)	return position;
+animationfeedback:48	NOT-A-MUTANT (does not build)	PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+animationfeedback:50	KILLED	test_feedback	++queue.dropped; | 256 are held and the rest are counted | 2s
+animationfeedback:51	KILLED	test_feedback	return; | 256 are held and the rest are counted | 2s
+animationfeedback:53	NOT-A-MUTANT (does not build)	PresentationCueRequest request;
+animationfeedback:54	NOT-A-MUTANT (does not build)	request.cue.assign(path);
+animationfeedback:55	KILLED	test_feedback	request.position = positionOf(registry, entity); | and the entity's world position | 3s
+animationfeedback:56	NOT-A-MUTANT (does not build)	request.counter = tick;
+animationfeedback:57	KILLED	test_feedback	request.key = RandomService::EntitySalt(registry, entity); | the entity's salt as the key (its stable id) | 3s
+animationfeedback:58	NOT-A-MUTANT (does not build)	request.frameCounter = frameCounter;
+animationfeedback:59	KILLED	test_feedback	queue.requests.push_back(std::move(request)); | one request | 2s
+animationfeedback:65	NOT-A-MUTANT (does not build)	const AnimationEvents* events = FindAnimationEvents(registry);
+animationfeedback:66	KILLED	test_feedback,test_simdriver	if (events == nullptr || events->sprite.empty()) return; | exit 139 | 1s
+animationfeedback:68	NOT-A-MUTANT (does not build)	bool warnedRefusal = false;
+animationfeedback:71	KILLED	test_feedback	if (event.kind != AnimationEvent::SpriteFrame) continue; | the sprite cue of that entity is heard from the origin too, and the two Finished entries made nothin | 2s
+animationfeedback:72	NOT-A-MUTANT (does not build)	const Named named = Classify(event.name);
+animationfeedback:73	SURVIVED		if (named.kind == Kind::None) continue; |  | 3s
+animationfeedback:74	KILLED	test_feedback	if (!registry.valid(event.entity)) continue; | an entity that is gone, and a Finished entry, queue nothing | 3s
+animationfeedback:76	NOT-A-MUTANT (does not build)	pushCue(registry, event.entity, named.path, tick, false);
+animationfeedback:77	KILLED	test_feedback	continue; | a cue queues no spawn and reserves no id | 2s
+animationfeedback:79	NOT-A-MUTANT (does not build)	const std::string path(named.path);
+animationfeedback:80	NOT-A-MUTANT (does not build)	const SupersonicEntity token = ScriptEngine::QueueEffect(registry, path.c_str(), positionOf(registry
+animationfeedback:82	SURVIVED		warnedRefusal = true; |  | 2s
+animationfeedback:84	NOT-A-MUTANT (does not build)	<< "' was refused (the 256 spawns a tick are used, or the ids have run out)";
+animationfeedback:90	NOT-A-MUTANT (does not build)	const AnimationEvents* events = FindAnimationEvents(registry);
+animationfeedback:91	KILLED	test_feedback	if (events == nullptr || events->skeletal.empty()) return; | exit 139 | 2s
+animationfeedback:94	SURVIVED		if (event.kind != AnimationEvent::SkeletalKey) continue; |  | 2s
+animationfeedback:95	NOT-A-MUTANT (does not build)	const Named named = Classify(event.name);
+animationfeedback:96	KILLED	test_feedback	if (named.kind == Kind::None) continue; | the three effects are refused and counted, and the log line is the first and only | 2s
+animationfeedback:97	SURVIVED		if (!registry.valid(event.entity)) continue; |  | 3s
+animationfeedback:99	KILLED	test_feedback	pushCue(registry, event.entity, named.path, 0, true); | one cue request from the clip's events | 2s
+animationfeedback:100	KILLED	test_feedback	continue; | the three effects are refused and counted, and the log line is the first and only | 2s
+animationfeedback:103	NOT-A-MUTANT (does not build)	PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+animationfeedback:104	KILLED	test_feedback	++queue.refusedEffects; | the three effects are refused and counted, and the log line is the first and only | 2s
+animationfeedback:106	KILLED	test_feedback	queue.warnedSkeletalEffect = true; | the three effects are refused and counted, and the log line is the first and only | 2s
+animationfeedback:109	NOT-A-MUTANT (does not build)	"would make the state hash a function of the frame rate. Play the effect from a layer's OnUpdate, or

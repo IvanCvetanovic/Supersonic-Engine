@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -76,7 +76,7 @@
+ void drainCueRequests(entt::registry& registry, AudioEngine& audio, const AudioListenerPose& listener) {
+     PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+     if (!queue) return;
+-    queue->played.clear();
++    
+     if (queue->requests.empty()) return;
+ 
+     std::vector<PresentationCueRequest> requests;

@@ -1,0 +1,11 @@
+--- a/src/core/PresentationRandom.cpp
++++ b/src/core/PresentationRandom.cpp
+@@ -6,7 +6,7 @@
+ 
+ uint64_t Key(uint64_t cueId, uint64_t counter, uint64_t callerKey, uint64_t ordinal) {
+     uint64_t key = RandomService::Hash(cueId, counter);
+-    key = RandomService::Hash(key, callerKey);
++    key = RandomService::Hash(key, callerKey & 0u);
+     return RandomService::Hash(key, ordinal);
+ }
+ 

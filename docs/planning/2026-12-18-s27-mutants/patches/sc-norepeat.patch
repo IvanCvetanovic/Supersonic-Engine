@@ -1,0 +1,11 @@
+--- a/src/core/SoundCue.cpp
++++ b/src/core/SoundCue.cpp
+@@ -192,7 +192,7 @@
+     } else {
+         // Random and NoRepeat: the weighted draw, NoRepeat over everything but the clip just played (when another can).
+         if (mode == SoundCueMode::NoRepeat && eligible >= 2 && history.last >= 0 && history.last < count) {
+-            units[static_cast<size_t>(history.last)] = 0;
++            (void)units;
+         }
+         uint64_t total = 0;
+         for (const uint32_t u : units) total += u;

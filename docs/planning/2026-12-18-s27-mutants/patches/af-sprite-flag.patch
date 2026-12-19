@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -73,7 +73,7 @@
+         if (named.kind == Kind::None) continue;
+         if (!registry.valid(event.entity)) continue;
+         if (named.kind == Kind::Cue) {
+-            pushCue(registry, event.entity, named.path, tick, false);
++            pushCue(registry, event.entity, named.path, tick, true);
+             continue;
+         }
+         const std::string path(named.path);

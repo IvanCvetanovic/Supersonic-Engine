@@ -9,6 +9,7 @@
 #include <entt/entt.hpp>
 
 #include "core/EntityIds.hpp"
+#include "core/Effects.hpp"
 #include "core/ScriptPluginApi.h"
 
 namespace Supersonic {
@@ -46,6 +47,7 @@ public:
         SupersonicScriptAnimationEx animationEx;   // 14.12
         SupersonicScriptEmitter emitter;   // 14.13
         SupersonicScriptCamera camera;   // 14.14
+        SupersonicScriptEffects effects;   // 14.15
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
@@ -102,6 +104,13 @@ public:
     // token of THIS scene, 0 for 0, for a token of a scene that has been replaced and for one this
     // engine could not have made. A token of a destroyed entity still has its id.
     static SupersonicEntity TokenFromId(const entt::registry& registry, EntityIds::Id id);
+
+    // The effects block's two calls (14.15), as the engine's own functions so the block's file is only the ABI's shape: queue an effect's spawn
+    // (parameters null for the prefab as authored) and get the token its root will have, SUPERSONIC_ENTITY_NONE for an empty path, the shared cap of
+    // 256 spawns a tick (the queue is applied in every tick's `commands` step) and ids that have run out; queue a stop for the effect a token names, 1 when queued and 0 for a token that names nothing
+    // in this scene.
+    static SupersonicEntity QueueEffect(entt::registry& registry, const char* prefabPath, const glm::vec3& position, const Effects::Parameters* parameters);
+    static int QueueEffectStop(entt::registry& registry, SupersonicEntity token);
     static EntityIds::Id IdFromToken(const entt::registry& registry, SupersonicEntity token);
 
     // Deferred entity commands.
@@ -119,6 +128,16 @@ public:
             // be told what it is calling the thing before it exists (EntityIds::Reserve).
             // kNone when the registry is not in use. If the spawn fails the id stays burned.
             EntityIds::Id reservedId{EntityIds::kNone};
+            // An effect (14.15, playEffect): the spawn is made by Effects::Play with these parameters. `hasParameters` false is a plain
+            // spawn, which is what spawnPrefab and spawnPrefabEx always queued.
+            bool hasParameters{false};
+            Effects::Parameters parameters{};
+        };
+
+        // A stopEffect, queued (14.15): the effect's root by its stable id, resolved when the op is applied (so an effect played in the same
+        // tick is found), in id order, each once.
+        struct StopEffectOp {
+            EntityIds::Id id{EntityIds::kNone};
         };
 
         // A setPosition, queued. Applied in a canonical order (see ApplyPendingCommands), so
@@ -156,13 +175,14 @@ public:
         std::vector<PositionOp> positionOps;
         std::vector<GroupOp> groupOps;
         std::vector<ActivationOp> activations;
+        std::vector<StopEffectOp> stopEffects;
 
-        // positionOps and groupOps are listed here and in Clear: a tick whose only change is a
-        // setPosition or an addToGroup must not return at the early exit as though nothing had been asked.
+        // positionOps, groupOps and stopEffects are listed here and in Clear: a tick whose only change is a
+        // setPosition, an addToGroup or a stopEffect must not return at the early exit as though nothing had been asked.
         bool Empty() const {
-            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty();
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty() && stopEffects.empty();
         }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); }
+        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); stopEffects.clear(); }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.

@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -91,7 +91,7 @@
+ void scaleCounts(ParticleEmitterComponent& emitter, float scale) {
+     emitter.maxParticles = ScaleCount(emitter.maxParticles, scale);
+     if (emitter.maxParticles > kMaxScaledCount) emitter.maxParticles = kMaxScaledCount;
+-    emitter.emitRate *= scale;
++    emitter.emitRate += 0.0f;
+     for (EmitterBurst& burst : emitter.bursts) burst.count = ScaleCount(burst.count, scale);
+ }
+ 

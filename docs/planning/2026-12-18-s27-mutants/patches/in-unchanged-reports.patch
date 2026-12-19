@@ -1,0 +1,15 @@
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -486,10 +486,8 @@
+     const bool entered = ImGui::InputText(label, text.data(), text.capacity() + 1, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+                                           &resizeLayerName, &text);
+     if (entered || ImGui::IsItemDeactivatedAfterEdit()) {
+-        if (path != text) {
+-            path = text;
+-            changed = true;
+-        }
++        path = text;
++        changed = true;
+     }
+     return changed;
+ }

@@ -667,6 +667,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (audio->rolloffFactor != 1.0f) out << ",\n" << indent << "  \"RolloffFactor\": " << audio->rolloffFactor;
         if (audio->group != "Sfx") out << ",\n" << indent << "  \"Group\": \"" << Json::Escape(audio->group) << "\"";
         if (audio->priority != 128) out << ",\n" << indent << "  \"Priority\": " << static_cast<int>(audio->priority);
+        // S27: a sound cue (core/SoundCue.hpp), written only when set, so a source without one is the text it always was. The
+        // cue's own state (the clip it chose, the multipliers, the count) is runtime and is never written.
+        if (!audio->cue.empty()) out << ",\n" << indent << "  \"Cue\": \"" << Json::Escape(audio->cue) << "\"";
         out << "\n" << indent << "},\n";
     }
 
@@ -1599,6 +1602,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         audio.rolloffFactor = a["RolloffFactor"].AsFloat(1.0f);
         audio.group = a["Group"].AsString("Sfx");
         audio.priority = static_cast<uint8_t>(std::clamp(asI32(a["Priority"].AsNumber(128.0)), 0, 255));
+        // S27. A scene written before the key existed has none and reads as it always did.
+        audio.cue = a["Cue"].AsString("");
     }
 
     if (node.Has("UIText")) {

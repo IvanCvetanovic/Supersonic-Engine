@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -105,7 +105,7 @@
+             return false;
+         }
+         if (float* found = findNamed(script->parameters, kLifetimeParameter)) {
+-            *found = lifetimeSeconds;
++            *found = *found + 0.0f * lifetimeSeconds;
+         } else {
+             script->parameters.emplace_back(kLifetimeParameter, lifetimeSeconds);
+         }

@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -154,7 +154,7 @@
+ 
+     // Every emitter of the subtree stops emitting, and the longest particle lifetime among them is how long the effect has left.
+     std::vector<entt::entity> subtree;
+-    TransformSystem::CollectSubtree(registry, root, subtree);
++    subtree.push_back(root);
+     float longest = 0.0f;
+     for (const entt::entity entity : subtree) {
+         if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) {

@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -111,7 +111,7 @@
+         SoundCueHistory& history = histories.byCue[cue->id];
+         const SoundCueHistory before = history;
+         SoundCueRequest resolve;
+-        resolve.counter = request.frameCounter ? histories.frames : request.counter;
++        resolve.counter = histories.frames;
+         resolve.key = request.key;
+         resolve.ordinal = ordinal;
+         resolve.now = histories.now;

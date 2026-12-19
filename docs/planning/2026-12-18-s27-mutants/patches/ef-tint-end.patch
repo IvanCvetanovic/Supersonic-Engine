@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -85,7 +85,7 @@
+ 
+ void tint(ParticleEmitterComponent& emitter, const glm::vec4& colour) {
+     emitter.startColor = glm::vec4(colour.x, colour.y, colour.z, emitter.startColor.w * colour.w);
+-    emitter.endColor = glm::vec4(colour.x, colour.y, colour.z, emitter.endColor.w * colour.w);
++    emitter.endColor = glm::vec4(emitter.endColor);
+ }
+ 
+ void scaleCounts(ParticleEmitterComponent& emitter, float scale) {

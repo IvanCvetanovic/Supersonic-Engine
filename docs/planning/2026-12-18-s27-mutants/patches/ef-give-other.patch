@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -99,7 +99,7 @@
+ // has another script: that script ends it, or nothing does, and it is not this function's to replace.
+ bool giveLifetime(entt::registry& registry, entt::entity root, float lifetimeSeconds) {
+     if (auto* script = registry.try_get<ScriptComponent>(root)) {
+-        if (script->scriptName != kTimedDestroyScript) {
++        if (false) {
+             SUPERSONIC_LOG_WARN("Effects") << "a lifetime was asked for an effect whose root runs '" << script->scriptName
+                                            << "'; it is left to end the effect itself";
+             return false;

@@ -1,0 +1,2 @@
+# effects src/core/Effects.cpp lines 0-0: 1 candidate statements; suites test_feedback,test_scripts
+effects:75	NOT-A-MUTANT (does not build)	return clock && clock->fixedDelta > 0.0f ? clock->fixedDelta : kDefaultGameTick;

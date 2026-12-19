@@ -1,10 +1,13 @@
 #include "core/Activation.hpp"
+#include "core/AnimationFeedback.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
+#include "core/RandomService.hpp"
+#include "core/SoundCue.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
@@ -56,6 +59,94 @@ AudioSpatialResult positionalSpatial(const AudioListenerPose& listener, const gl
     static const AudioSourceComponent defaults;
     return AudioSystem::ComputeSpatial(listener, position, defaults.spatialBlend, defaults.rolloff, defaults.rolloffFactor,
                                        defaults.referenceDistance, defaults.maxDistance);
+}
+
+// THE CUE REQUESTS OF THE ANIMATION GLUE (core/AnimationFeedback.hpp), once per frame: each request names a cue, a place and the counter and key its
+// variation is drawn for; the cue chooses a clip, a volume and a pitch (SoundCue::Resolve, the pure function a cue source calls), and the sound is
+// started from where the event fired, as a one-shot with the source defaults' distance model. A sprite request carries the TICK it fired on as its
+// counter, a skeletal one is given this update's frame count (the histories' own); the key is the entity's, and the ordinal says which of the
+// sounds of that cue and key and COUNTER this is (a tick's, or the frame's), so two footsteps of one tick differ and one tick's footstep is the same
+// whether the frame ran one tick or five.
+//
+// PRESENTATION: nothing here enters AudioLedger or reaches a hash. A sound from sprite-clock state is a reaction to hashed state, heard and
+// read by nothing a tick can branch on; the request queue is filled whether or not there is an engine, so the simulation does not know. A
+// request whose cue is missing or has nothing that can play, or whose sound the cue refuses for its Cooldown, is dropped; a sound the engine
+// does not start (no device, no clip, a full voice cap) puts the cue's memory back, as a cue source's does, so a sound nobody heard is not
+// one the cue remembers. A sound from past the source defaults' maximum distance starts no voice, and the cue counts it all the same: the
+// variation does not depend on where the listener stands.
+void drainCueRequests(entt::registry& registry, AudioEngine& audio, const AudioListenerPose& listener) {
+    PresentationCueQueue* queue = PresentationCueQueue::Find(registry);
+    if (!queue) return;
+    queue->played.clear();
+    if (queue->requests.empty()) return;
+
+    std::vector<PresentationCueRequest> requests;
+    requests.swap(queue->requests);
+
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    SoundCueHistories& histories = SoundCueHistories::For(registry);
+    // How many sounds of (cue, key, counter) this drain has already asked for: the n-th gets ordinal n. A sprite request's counter is the TICK it fired on, so two
+    // ticks that one frame batched are each their own tick's sound 0 (a variant that depended on how many ticks a frame ran would differ at another frame rate and after a
+    // hitch); every skeletal request of a drain shares the drain's one frame count, so for those `counter` is not read.
+    struct Seen {
+        uint64_t cue;
+        uint64_t key;
+        bool frameCounter;
+        uint64_t counter;
+        uint64_t count;
+    };
+    std::vector<Seen> seen;
+
+    for (const PresentationCueRequest& request : requests) {
+        const SoundCue* cue = library.Acquire(request.cue);
+        if (!cue) continue;
+
+        uint64_t ordinal = 0;
+        bool found = false;
+        for (Seen& entry : seen) {
+            if (entry.cue == cue->id && entry.key == request.key && entry.frameCounter == request.frameCounter &&
+                (request.frameCounter || entry.counter == request.counter)) {
+                ordinal = entry.count++;
+                found = true;
+                break;
+            }
+        }
+        if (!found) seen.push_back({cue->id, request.key, request.frameCounter, request.counter, 1});
+
+        SoundCueHistory& history = histories.byCue[cue->id];
+        const SoundCueHistory before = history;
+        SoundCueRequest resolve;
+        resolve.counter = request.frameCounter ? histories.frames : request.counter;
+        resolve.key = request.key;
+        resolve.ordinal = ordinal;
+        resolve.now = histories.now;
+        const SoundCueResult chosen = cue->Resolve(history, resolve);
+        if (!chosen.Plays()) continue;
+
+        const AudioSpatialResult spatial = positionalSpatial(listener, request.position);
+        if (!(spatial.gain > 0.0f)) continue;
+
+        AudioPlayParams params;
+        params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);
+        params.pitch = chosen.pitch;
+        params.pan = spatial.pan;
+        params.group = AudioGroups::Sfx;
+        params.priority = 128;
+        const std::string& clip = cue->clips[static_cast<size_t>(chosen.clip)].path;
+        const AudioEngine::VoiceId voice = audio.Play(clip, params);
+        if (voice == AudioEngine::kInvalidVoice) {
+            history = before;
+            continue;
+        }
+        PresentationCuePlayed played;
+        played.clip = clip;
+        played.voice = voice;
+        played.volume = params.volume;
+        played.pitch = params.pitch;
+        played.pan = params.pan;
+        played.counter = resolve.counter;
+        queue->played.push_back(std::move(played));
+    }
 }
 
 // THE ENGINE'S HALF OF THE AUDIO LEDGER (core/AudioLedger.hpp), once per frame: what the simulation asked of audio since the last
@@ -196,6 +287,10 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
     // ledger voice can have asked for it first): the next ask looks at the file that changed. A length it was told (a clip a game made) stays.
     AudioClipInfo::ForgetDecoded(path);
 
+    // A cue file is read once and kept (S27): an edited one is read again, and the sources that chose their sound from the old
+    // one stop it and choose from the new when they next start (a source that had played its one sound through stays played).
+    if (SoundCueLibrary* library = SoundCueLibrary::Find(registry)) library->Forget(path);
+
     size_t interrupted = 0;
     for (auto entity : registry.view<AudioSourceComponent>()) {
         auto& source = registry.get<AudioSourceComponent>(entity);
@@ -214,6 +309,18 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
         // to try again. Somebody fixing that file is precisely the event this
         // is reacting to, and without this the retry never happens.
         if (source.soundFile == path) source.failedToLoad = false;
+
+        // The same for a source with a cue: the cue's own file, or the clip it chose from. A cue named by the path is not the one
+        // the source chose its sound from any more, and a voice of the old one is stopped.
+        if (!source.cue.empty() && (source.cue == path || source.cueClip == path)) source.failedToLoad = false;
+        if (!source.cue.empty() && source.cue == path) {
+            if (source.voice != AudioEngine::kInvalidVoice) {
+                audio.Stop(source.voice);
+                source.voice = AudioEngine::kInvalidVoice;
+                ++interrupted;
+            }
+            source.cueResolved.clear();
+        }
     }
 
     return interrupted;
@@ -346,6 +453,13 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
     // while the frame was being made (AudioEngine::PumpHeadlessFor carries the fraction of a frame).
     if (audio.AutoPumps()) audio.PumpHeadlessFor(static_cast<double>(deltaTime));
 
+    // The cues' clock and frame count (S27: presentation seconds and frames, what Cooldown and the variation's counter read), only
+    // for a registry whose cues have begun to sound: a registry with no cue source never makes the histories.
+    if (SoundCueHistories* histories = SoundCueHistories::Find(registry)) {
+        if (std::isfinite(deltaTime) && deltaTime > 0.0f) histories->now += static_cast<double>(deltaTime);
+        ++histories->frames;
+    }
+
     // Where the sources are heard from: the primary AudioListener, else the primary camera (FindListener).
     const AudioListenerPose listener = FindListener(registry);
 
@@ -364,8 +478,22 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
             }
             // Switched off (or told not to play) and on again, a source that had played through plays again.
             source.finishedFile.clear();
+            source.finishedCue.clear();
             source.retryAfter = 0.0f;
             continue;
+        }
+
+        // A source with a cue (S27) sounds the clip its cue chooses, each time it starts, and `soundFile` is not read; one with
+        // none is exactly the source it was. Every line below that differs for a cue is under this flag.
+        const bool usesCue = !source.cue.empty();
+        if (!usesCue) {
+            // Nothing of a cue is kept by a source that has none: pointed at a cue again, it chooses afresh.
+            source.cueResolved.clear();
+            source.cueClip.clear();
+            source.cueVolume = 1.0f;
+            source.cuePitch = 1.0f;
+        } else {
+            source.finishedFile.clear();
         }
 
         // A refused looping source counts its wait down on the frame's delta, whatever else this frame does with it.
@@ -378,12 +506,20 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
             // The file the voice READ, if the engine still knows (it forgets a voice the cap took, and a reaped one), so a
             // soundFile changed on the very frame the voice ended is not mistaken for the file that played.
             const std::string& read = audio.PathOf(source.voice);
-            source.finishedFile = read.empty() ? source.soundFile : read;
+            if (usesCue) {
+                // The cue the voice's clip was chosen from, so a cue changed on the very frame the voice ended is not mistaken
+                // for the one that sounded.
+                source.finishedCue = source.cueResolved;
+            } else {
+                source.finishedFile = read.empty() ? source.soundFile : read;
+            }
             audio.Stop(source.voice);
             source.voice = AudioEngine::kInvalidVoice;
         }
         if (source.loop || source.finishedFile != source.soundFile) source.finishedFile.clear();
+        if (source.loop || source.finishedCue != source.cue) source.finishedCue.clear();
         if (!source.loop && !source.finishedFile.empty()) continue;   // played through, and the file is still the one it played
+        if (!source.loop && !source.finishedCue.empty()) continue;    // the same, for the cue
 
         // Start, or replace a voice that is reading the wrong file.
         //
@@ -394,15 +530,25 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         //
         // Asked of the ENGINE, which records what each voice is reading, rather than of the component, which only records
         // what it asks for.
+        //
+        // A cue source reads the clip its cue chose (`cueClip`) and the cue it chose it from, so a source pointed at another cue
+        // starts a sound of that one, and a looping one whose voice the engine no longer knows starts again.
         const bool needsVoice = source.voice == AudioEngine::kInvalidVoice ||
-                                audio.PathOf(source.voice) != source.soundFile;
+                                (usesCue ? (source.cueResolved != source.cue || audio.PathOf(source.voice) != source.cueClip)
+                                         : audio.PathOf(source.voice) != source.soundFile);
 
         // From where the source IS in the world, not from its local position (a source under a moved parent is heard there) and
         // not from where the last transform pass left it (a source moved this frame is heard there this frame).
         const glm::vec3 sourcePosition = glm::vec3(currentWorldMatrix(registry, entity)[3]);
         const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
                                                           source.referenceDistance, source.maxDistance);
-        const float volume = std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);
+        // The cue's multipliers are the ones its sound was given when it started (1 for a source with no cue, and nothing is
+        // multiplied then: the expression is the one it always was).
+        const auto volumeFor = [&](float cueVolume) {
+            return usesCue ? std::clamp(source.volume * cueVolume * spatial.gain, 0.0f, 1.0f)
+                           : std::clamp(source.volume * spatial.gain, 0.0f, 1.0f);
+        };
+        const float volume = volumeFor(source.cueVolume);
         const float pan = spatial.pan;
 
         if (needsVoice) {
@@ -413,31 +559,84 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
             // A looping source the cap refused is waiting out its quarter second.
             if (source.failedToLoad || source.retryAfter > 0.0f) continue;
 
+            // What to play, how loud and how high: the source's file as it is, or what the cue says this time.
+            const std::string* playFile = &source.soundFile;
+            float startVolume = volume;
+            float startPitch = source.pitch;
+            SoundCueHistory* cueHistory = nullptr;
+            SoundCueHistory cueHistoryBefore;
+            const SoundCue* cue = nullptr;
+            SoundCueResult chosen;
+            if (usesCue) {
+                cue = SoundCueLibrary::For(registry).Acquire(source.cue);
+                if (!cue) {
+                    // Missing, or not a cue (the library said why, once): remembered so it is not read every frame, as a clip is.
+                    source.failedToLoad = true;
+                    continue;
+                }
+                SoundCueHistories& histories = SoundCueHistories::For(registry);
+                cueHistory = &histories.byCue[cue->id];
+                cueHistoryBefore = *cueHistory;
+                SoundCueRequest request;
+                request.counter = histories.frames;
+                request.key = RandomService::EntitySalt(registry, entity);
+                request.ordinal = source.cueStarts;
+                request.now = histories.now;
+                chosen = cue->Resolve(*cueHistory, request);
+                if (chosen.outcome == SoundCueOutcome::Empty) {
+                    // Nothing in it can play: a cue edited into having a clip is read again when it is forgotten (ReloadClip).
+                    source.failedToLoad = true;
+                    continue;
+                }
+                if (chosen.outcome == SoundCueOutcome::Cooldown) {
+                    // The cue sounded a moment ago. A loop asks again soon, as for a full cap; a one-shot is over, as one the cap
+                    // took the place of is.
+                    if (source.loop) source.retryAfter = kRefusedRetrySeconds;
+                    else source.finishedCue = source.cue;
+                    continue;
+                }
+                playFile = &cue->clips[static_cast<size_t>(chosen.clip)].path;
+                startVolume = volumeFor(chosen.volume);
+                startPitch = source.pitch * chosen.pitch;
+            }
+
             AudioPlayParams params;
             params.loop = source.loop;
-            params.volume = volume;
-            params.pitch = source.pitch;
+            params.volume = startVolume;
+            params.pitch = startPitch;
             params.pan = pan;
             const uint8_t group = audio.GroupByName(source.group);
             params.group = group == AudioGroups::Invalid ? AudioGroups::Sfx : group;
             params.priority = source.priority;
             AudioPlayStatus status = AudioPlayStatus::Started;
-            source.voice = audio.Play(source.soundFile, params, &status);
+            source.voice = audio.Play(*playFile, params, &status);
             if (source.voice == AudioEngine::kInvalidVoice) {
+                // A sound nobody heard is not one the cue remembers (its Cooldown, its shuffle position): the history goes back.
+                if (cueHistory) *cueHistory = cueHistoryBefore;
                 switch (status) {
                 case AudioPlayStatus::Refused:
                     // The cap is full, which is true for a moment and says nothing about the file. A loop tries again soon;
                     // a one-shot that could not be made room for is over, as one the cap took the place of is.
                     if (source.loop) source.retryAfter = kRefusedRetrySeconds;
+                    else if (usesCue) source.finishedCue = source.cue;
                     else source.finishedFile = source.soundFile;
                     break;
                 default:
                     // No device, or a file that is missing or will not decode: remember it so it is not retried every
-                    // single frame (ReloadClip and the inspector's Retry clear it).
+                    // single frame (ReloadClip and the inspector's Retry clear it). A cue source keeps WHICH clip it was, so that
+                    // ReloadClip of that file is what lets it try again.
                     source.failedToLoad = true;
+                    if (usesCue) source.cueClip = *playFile;
                     break;
                 }
                 continue;
+            }
+            if (usesCue) {
+                source.cueClip = *playFile;
+                source.cueResolved = source.cue;
+                source.cueVolume = chosen.volume;
+                source.cuePitch = chosen.pitch;
+                ++source.cueStarts;
             }
             // The voice has this frame's volume and pan from its first frame; there is nothing more to set.
             continue;
@@ -447,11 +646,14 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         // voice is told every frame, and the engine passes it on only when one of the three has changed.
         const uint8_t group = audio.GroupByName(source.group);
         audio.SetVoiceMode(source.voice, source.loop, group == AudioGroups::Invalid ? AudioGroups::Sfx : group, source.priority);
-        audio.SetVoiceParameters(source.voice, volume, source.pitch, pan);
+        audio.SetVoiceParameters(source.voice, volume, usesCue ? source.pitch * source.cuePitch : source.pitch, pan);
     }
 
     // What the simulation asked of audio through the ledger, as engine calls (a no-op for a registry with no ledger).
     driveLedger(registry, audio, listener);
+
+    // What the animation events asked for (S27): cues played from where they fired (a no-op for a registry with no queue).
+    drainCueRequests(registry, audio, listener);
 
     // AFTER the component pass, and this is the engine's only per-frame audio
     // housekeeping, so it is the only place a fire-and-forget voice can be

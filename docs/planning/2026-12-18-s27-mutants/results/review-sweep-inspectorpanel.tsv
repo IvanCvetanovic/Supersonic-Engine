@@ -1,0 +1,5 @@
+# inspectorpanel src/editor/InspectorPanel.cpp lines 0-0: 4 candidate statements; suites test_feedback
+inspectorpanel:484	NOT-A-MUTANT (does not build)	std::string text = path;
+inspectorpanel:490	KILLED	test_feedback	path = text; | Enter applies what was typed (it was typed at the end of the text the click ended in) | 18s
+inspectorpanel:494	NOT-A-MUTANT (does not build)	return changed;
+inspectorpanel:499	NOT-A-MUTANT (does not build)	bool changed = drawPathBox(label, path);

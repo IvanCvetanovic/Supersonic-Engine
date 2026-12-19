@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -22,7 +22,7 @@
+     const double ticks = static_cast<double>(seconds) / static_cast<double>(tickSeconds) + 0.5;
+     if (!(ticks < static_cast<double>(kMaxLifetimeTicks))) return kMaxLifetimeTicks;
+     const uint32_t whole = static_cast<uint32_t>(std::floor(ticks));
+-    return whole < 1u ? 1u : whole;
++    return whole;
+ }
+ 
+ uint32_t ScaleCount(uint32_t count, float scale) {

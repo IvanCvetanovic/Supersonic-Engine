@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -21,7 +21,7 @@
+     // evaluation, and a seconds or a step the size of a denormal cannot overflow it into a value that cannot be cast.
+     const double ticks = static_cast<double>(seconds) / static_cast<double>(tickSeconds) + 0.5;
+     if (!(ticks < static_cast<double>(kMaxLifetimeTicks))) return kMaxLifetimeTicks;
+-    const uint32_t whole = static_cast<uint32_t>(std::floor(ticks));
++    const uint32_t whole = static_cast<uint32_t>(std::ceil(ticks));
+     return whole < 1u ? 1u : whole;
+ }
+ 

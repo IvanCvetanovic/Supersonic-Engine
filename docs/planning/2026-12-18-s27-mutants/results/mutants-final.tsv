@@ -1,0 +1,105 @@
+ef-lifetime-no-half	KILLED	test_feedback	a lifetime is floored to a tick and not rounded to the nearest | test_feedback: got 14, expected 15 | 15s
+ef-lifetime-min	KILLED	test_feedback	a lifetime shorter than half a tick is no ticks at all | test_feedback: lifetime 0.001000 s at a step of 0.016667 is 1 ticks, not 0 | 2s
+ef-lifetime-cap	KILLED	test_feedback	the longest lifetime is one tick short of 2^24 | test_feedback: got 16777215, expected 16777216 | 2s
+ef-scale-infinite	KILLED	test_feedback	an infinite count scale is the largest count and not no scale | test_feedback: got 1048576, expected 7 | 2s
+ef-scale-floor-one	KILLED	test_feedback	a count scaled to under half is nothing | test_feedback: got 0, expected 1 | 2s
+ef-stop-hair	KILLED	test_feedback	one second at 50 Hz costs a tick of its own (51) | test_feedback: got 51, expected 50 | 2s
+ef-tint-alpha	KILLED	test_feedback	the start alpha is not multiplied by the tint's | test_feedback: the root's emitter: the tint's rgb at both ends, each alpha halved (0.8 and 0.5) | 3s
+ef-play-position	KILLED	test_feedback	the root stays where the prefab put it | test_feedback: the root is where it was asked | 2s
+ef-play-flag-colour	KILLED	test_feedback	a colour is applied whether or not the flag asked for it | test_feedback: the colours are not touched by a count | 2s
+ef-play-nan-colour	KILLED	test_feedback	a colour that is not a number is written into the emitters | test_feedback: a NaN tint changes no colour | 2s
+ef-give-other	KILLED	test_feedback	another script on the root is given a Lifetime parameter and nothing is said | test_feedback: a root with another script keeps it and gains no Lifetime | 3s
+ef-stop-emitter	KILLED	test_feedback	a stopped effect keeps emitting | test_feedback: the emitters of the whole subtree stop emitting | 2s
+ef-stop-subtree	KILLED	test_feedback	only the root's own emitter is stopped | test_feedback: the emitters of the whole subtree stop emitting | 2s
+ef-stop-lengthen	KILLED	test_feedback	a second stop moves the end | test_feedback: gone on the 150th: the second stop did not move it | 2s
+ef-stop-ran	KILLED	test_feedback	the end is counted from the effect's first run and not from the stop | test_feedback: alive until its particles have had their 2.5 seconds | 2s
+se-td-ge	KILLED	test_feedback,test_scripts	the entity ends a tick late | test_feedback: got 16, expected 15 | 6s
+se-td-endat	KILLED	test_feedback,test_scripts	a stop can lengthen an effect | test_feedback: and gone on the 150th tick after the stop | 6s
+se-td-store	KILLED	test_feedback,test_scripts	the run count is not kept | test_feedback: got 0, expected 15 | 6s
+se-td-step	KILLED	test_feedback	the lifetime is read in ticks of 1/60 whatever the fixed step is | test_feedback: Lifetime 0.500000 at step 0.033333: gone at the end of tick 15 | 6s
+se-td-default	KILLED	test_feedback	an effect with no Lifetime lives one tick and not a second | test_feedback: the shorter effect ending leaves the others | 6s
+se-q-cap	KILLED	test_feedback	a tick can queue one effect past the cap of 256 | test_feedback: 256 spawns a frame in all, spawnPrefab's and playEffect's together: 57 | 7s
+se-q-params	KILLED	test_feedback,test_scriptabi,test_scripts	an effect asked for with parameters is spawned plain | test_feedback: with the colour and the count asked for | 6s
+se-q-position	KILLED	test_feedback,test_scriptabi,test_scripts	an effect is made at the origin | test_feedback: at the position asked for | 6s
+se-q-reserve	KILLED	test_feedback,test_scriptabi	the effect is made with an id of its own and the token names nothing | test_feedback: the root is made when the commands are applied, and the token names it | 6s
+eb-flags	KILLED	test_feedback	a flag of a later minor is read as a part this engine has | test_feedback: with the colour flag and the bits it does not know dropped | 5s
+af-prefix-anywhere	KILLED	test_feedback	a name that has `cue:` anywhere is a cue | test_feedback: ' cue:a' names nothing | 2s
+af-sprite-counter	KILLED	test_feedback	a sprite cue's counter is not the tick | test_feedback: the cue's path, the tick as the counter | 2s
+af-sprite-flag	KILLED	test_feedback	a sprite cue is marked as a frame request | test_feedback: the cue's path, the tick as the counter | 2s
+af-skeletal-flag	KILLED	test_feedback	a skeletal cue is not marked as a frame request, and its counter is 0 | test_feedback: marked as a frame-clock request, with the path and the position | 2s
+af-skeletal-spawn	KILLED	test_feedback	a skeletal effect is made, from frame state | test_feedback: no spawn is queued and no id reserved | 2s
+af-cap	KILLED	test_feedback	the queue holds one past its bound | test_feedback: 256 are held and the rest are counted | 2s
+af-key	KILLED	test_feedback	every entity's footstep is the same draw | test_feedback: the entity's salt as the key (its stable id) | 2s
+au-ordinal	KILLED	test_feedback	two sounds of one cue and key in a frame draw alike | test_feedback: sound 3 is the cue's draw for ordinal 2 on its own clock (clip, volume, pitch and counter) | 3s
+au-key	KILLED	test_feedback	the entity's key is not in the draw | test_feedback: tick 1 sounds the clip the cue's draw for that tick says: generated:c | 4s
+au-restore	KILLED	test_feedback	a sound the engine did not start is remembered by the cue | test_feedback: and the cue did not count it, remember its clip or begin its cooldown | 4s
+au-gain-zero	KILLED	test_feedback	a sound from past the range starts a voice at no volume | test_feedback: the near one and the one ten units away start a voice, the one past the range does not | 3s
+au-drain-spent	KILLED	test_feedback	a request is played again every frame | test_feedback: the request is spent by the update that follows it, and one sound starts | 3s
+sc-cooldown-eq	KILLED	test_feedback	a cue is quiet for the whole cooldown and one instant more | test_feedback: exactly the cooldown later plays | 4s
+sc-norepeat	KILLED	test_feedback	NoRepeat repeats | test_feedback: play 2 is clip 0, not 1 | 3s
+sc-shuffle-swap	KILLED	test_feedback	a shuffle round begins with the clip the last one ended on | test_feedback: tests/cues/shuffle4.cue: play 8 is 0 | 3s
+sc-last	KILLED	test_feedback	the cue forgets what it played | test_feedback: play 2 is clip 0, not 1 | 3s
+sc-volume-draw	KILLED	test_feedback	volume and pitch are one draw | test_feedback: counter 0 volume bits | 2s
+pr-ordinal	KILLED	test_feedback	the ordinal is not in the key | test_feedback: key of (0, 0, 0, 1) | 3s
+pr-caller	KILLED	test_feedback	the caller is not in the key | test_feedback: key of (0, 0, 1, 0) | 1s
+pr-below	KILLED	test_feedback	a pick is out of range | test_feedback: got 19, expected 9 | 1s
+ef-lifetime-ceil	KILLED	test_feedback	a lifetime rounds up a tick when it is not a whole number of ticks | test_feedback: got 16, expected 15 | 2s
+ef-lifetime-step-nan	SURVIVED		an infinite step is a lifetime of no ticks and not one |  | 2s
+ef-scale-no-half	KILLED	test_feedback	a count is floored and not rounded to the nearest | test_feedback: got 1, expected 2 | 2s
+ef-scale-cap	KILLED	test_feedback	the largest scaled count is one short of the cap | test_feedback: got 1048575, expected 1048576 | 2s
+ef-stop-floor	KILLED	test_feedback	a stopped effect ends before its last particle has gone | test_feedback: got 89, expected 90 | 2s
+ef-stop-min	KILLED	test_feedback	an effect with no emitters ends in no ticks | test_feedback: got 0, expected 1 | 2s
+ef-tint-end	KILLED	test_feedback	the end colour is not tinted | test_feedback: the root's emitter: the tint's rgb at both ends, each alpha halved (0.8 and 0.5) | 2s
+ef-scale-rate	KILLED	test_feedback	the rate is not scaled | test_feedback: the capacity and the rate of the root's emitter are halved | 3s
+ef-scale-bursts	KILLED	test_feedback	the bursts are not scaled | test_feedback: and its bursts: 10 to 5, and 3 to 2 (a half rounds up) | 2s
+ef-scale-capacity	KILLED	test_feedback	the capacity is not scaled | test_feedback: and the count scale of the same record still applies | 2s
+ef-play-flag-scale	KILLED	test_feedback	a count scale is applied whether or not the flag asked for it | test_feedback: only the colour's flag: the counts and the lifetime are the prefab's | 2s
+ef-play-flag-life	KILLED	test_feedback	a lifetime is given whether or not the flag asked for it | test_feedback: only the colour's flag: the counts and the lifetime are the prefab's | 2s
+ef-play-usable	KILLED	test_feedback	a lifetime that is not a number is written into the parameter | test_feedback: an unusable lifetime is written as one tick's seconds | 2s
+ef-usable-fallback	KILLED	test_feedback	the same: the fallback of an unusable lifetime is gone | test_feedback: an unusable lifetime is written as one tick's seconds | 2s
+ef-give-replace	KILLED	test_feedback	a root that has the lifetime script keeps its authored lifetime | test_feedback: an authored Lifetime of ten seconds is replaced by the quarter second | 2s
+ef-give-enabled	SURVIVED		the script given to a script-less root is not enabled |  | 2s
+ef-stop-longest	KILLED	test_feedback	the end waits for no particle | test_feedback: alive until its particles have had their 2.5 seconds | 2s
+ef-stop-script-life	KILLED	test_feedback	the script given to a script-less root ends it after a tick whatever the stop says | test_feedback: FAIL /tmp/w3-mut-s27/tests/test_feedback.cpp:1612 | 2s
+ef-stop-other	KILLED	test_feedback	a root with another script is written an end it will never read, and the stop says it ended it | test_feedback: a root with another script is not ended by Stop | 2s
+ef-stop-invalid	KILLED	test_feedback	a stale root is read | test_feedback: [AudioEngine] headless (no device). | 2s
+se-td-endat-negative	KILLED	test_feedback,test_scripts	an unset end (-1) ends the entity at once | test_feedback: got 1, expected 15 | 5s
+se-td-guard	KILLED	test_feedback	a context with no data block is dereferenced | test_feedback: exit 139 | 5s
+se-stop-cap	KILLED	test_feedback	a tick can queue one stop past the cap | test_feedback: 256 stops are queued in a tick and the rest are refused: 257 | 5s
+se-stop-sort	SURVIVED		the stops are applied in descending id order (EQUIVALENT if Stop is idempotent in the order of distinct effects) |  | 5s
+se-stop-unique	KILLED	test_feedback	two stops of one effect are both applied (EQUIVALENT: a second stop never lengthens the first) | test_feedback: three stops of one effect are one stop: 3 | 6s
+se-stop-after-spawns	KILLED	test_feedback,test_scriptabi,test_scripts	the queued stops do nothing | test_feedback: a stopped effect has the lifetime script that ends it | 6s
+eb-colour	KILLED	test_feedback,test_scripts	the tint's alpha is lost | test_feedback: with the colour and the count asked for | 6s
+eb-null-position	KILLED	test_feedback	a null position is dereferenced | test_feedback: exit 139 | 1s
+eb-null-opaque	KILLED	test_feedback,test_scriptabi	a null opaque is dereferenced | test_feedback: exit 139 | 1s
+af-prefix-empty	KILLED	test_feedback	`cue:` alone is a cue with no path | test_feedback: 'cue:' names nothing | 2s
+af-prefix-fx-empty	KILLED	test_feedback	`fx:` alone is an effect with no path | test_feedback: 'fx:' names nothing | 2s
+af-prefix-swapped	KILLED	test_feedback	a cue is an effect | test_feedback: cue: names a cue, and the path is what follows | 2s
+af-sprite-finished	KILLED	test_feedback	a Finished entry is read as a name (EQUIVALENT: it has none) | test_feedback: the sprite cue of that entity is heard from the origin too, and the two Finished entries made nothing | 2s
+af-sprite-valid	KILLED	test_feedback	an event on an entity that is gone is read | test_feedback: an entity that is gone, and a Finished entry, queue nothing | 2s
+af-sprite-position	KILLED	test_feedback,test_simdriver	an effect is made at the origin | test_feedback: at the entity's WORLD position (its parent's x added) | 2s
+af-skeletal-kind	KILLED	test_feedback	a skeletal key is ignored | test_feedback: marked as a frame-clock request, with the path and the position | 2s
+af-skeletal-refuse	KILLED	test_feedback	a refused effect is not counted | test_feedback: the three effects are refused and counted, and the log line is the first and only | 2s
+af-warn-once	KILLED	test_feedback	the refusal is logged on every key | test_feedback: and the log says so once: 4 | 2s
+af-dropped	KILLED	test_feedback	a refused request is not counted | test_feedback: 256 are held and the rest are counted | 2s
+af-nonfinite	KILLED	test_feedback	a position that is not a number is queued | test_feedback: the cue of an entity whose position is NaN is heard from the origin | 2s
+au-frame-counter	KILLED	test_feedback	a frame request is drawn for the counter it carries (0) | test_feedback: and its counter is the audio system's frame count (7), not the one the request carried | 3s
+au-tick-counter	KILLED	test_feedback	a tick request is drawn for the frame count | test_feedback: tick 1 sounds the clip the cue's draw for that tick says: generated:b | 3s
+au-ordinal-clock	KILLED	test_feedback	a tick request and a frame request share their ordinals | test_feedback: sound 2 is the cue's draw for ordinal 0 on its own clock (clip, volume, pitch and counter) | 3s
+au-now	KILLED	test_feedback	a cooldown never ends | test_feedback: and one after the second is heard | 3s
+au-volume	KILLED	test_feedback	distance does not make a sound quieter | test_feedback: the near one is at the cue's volume, the one ten units away quieter | 3s
+au-cue-volume	KILLED	test_feedback	the cue's volume is lost | test_feedback: at the cue's volume and pitch | 3s
+au-pan	KILLED	test_feedback	a sound from the right is heard in the middle | test_feedback: and a sound to the listener's right is panned right | 3s
+au-pitch	KILLED	test_feedback	the cue's pitch is lost | test_feedback: sound 0 is the cue's draw for ordinal 0 on its own clock (clip, volume, pitch and counter) | 3s
+au-group	KILLED	test_feedback	the sound is in another group | test_feedback: pausing the Music group does not touch it | 3s
+au-played-clear	KILLED	test_feedback	what the last drain started is kept | test_feedback: the request is spent by the update that follows it, and one sound starts | 3s
+au-empty-return	KILLED	test_feedback	EQUIVALENT: an empty queue is a loop of nothing (but the histories are made) | test_feedback: nothing was made for an empty queue | 3s
+au-update-call	KILLED	test_feedback	the audio system never drains the queue | test_feedback: the request is spent by the update that follows it, and one sound starts | 3s
+au-cue-missing	KILLED	test_feedback	a missing cue is dereferenced | test_feedback: exit 139 | 3s
+sc-cooldown-first	KILLED	test_feedback	a cue that has never sounded is in its cooldown at time 0 | test_feedback: the first sound plays at time 0 | 3s
+sc-now-nan	KILLED	test_feedback	a time that is not a number is kept as the cue's last sound | test_feedback: and is remembered at time 0 | 3s
+sc-empty	KILLED	test_feedback	a cue with no clip that can play is asked for one | test_feedback: exit 136 | 3s
+sc-plays	KILLED	test_feedback	the cue forgets how many it has played | test_feedback: got 0, expected 16 | 3s
+sc-last-at	KILLED	test_feedback	the cue forgets when it played | test_feedback: and starts the next cooldown from there | 2s
+sc-clip-draw	KILLED	test_feedback	the clip and the volume are one draw | test_feedback: counter 0 picks clip 0, not 1 | 3s
+pr-lerp-order	SURVIVED		EQUIVALENT: hi == lo is lo + 0 * unit |  | 3s

@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1695,7 +1695,7 @@
+     const float endAt = data.getState(data.opaque, self, Effects::kEndAtState, -1.0f);
+     if (endAt >= 0.0f && endAt < end) end = endAt;   // a NaN is neither
+     const float ran = data.getState(data.opaque, self, Effects::kTicksRunState, 0.0f) + 1.0f;
+-    data.setState(data.opaque, self, Effects::kTicksRunState, ran);
++    (void)ran;
+     if (ran >= end) ctx->world->destroyEntity(ctx->world->opaque, self);
+ }
+ 

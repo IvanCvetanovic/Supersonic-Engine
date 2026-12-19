@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -648,7 +648,7 @@
+     driveLedger(registry, audio, listener);
+ 
+     // What the animation events asked for (S27): cues played from where they fired (a no-op for a registry with no queue).
+-    drainCueRequests(registry, audio, listener);
++    if (false) drainCueRequests(registry, audio, listener);
+ 
+     // AFTER the component pass, and this is the engine's only per-frame audio
+     // housekeeping, so it is the only place a fire-and-forget voice can be

@@ -1,0 +1,2 @@
+# assetrepointer src/core/AssetRepointer.cpp lines 0-0: 1 candidate statements; suites test_feedback
+assetrepointer:67	KILLED	test_feedback	++result.componentFields; | got 1, expected 2 | 3s

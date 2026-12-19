@@ -1,0 +1,11 @@
+--- a/src/core/SoundCue.cpp
++++ b/src/core/SoundCue.cpp
+@@ -212,7 +212,7 @@
+     result.volume = PresentationRandom::Lerp(volumeMin, volumeMax, PresentationRandom::Draw(key, PresentationRandom::kDrawVolume));
+     result.pitch = PresentationRandom::Lerp(pitchMin, pitchMax, PresentationRandom::Draw(key, PresentationRandom::kDrawPitch));
+     ++history.plays;
+-    history.last = pick;
++    
+     history.lastAt = now;
+     return result;
+ }

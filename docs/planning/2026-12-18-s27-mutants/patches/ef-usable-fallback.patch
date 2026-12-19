@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -80,7 +80,7 @@
+ // A lifetime that can be written into a parameter: the number itself when it is a usable one, one tick otherwise (LifetimeTicks reads both the same,
+ // and a NaN is not left in a scene snapshot or a save made while the effect is alive).
+ float usableSeconds(float seconds, float tickSeconds) {
+-    return (seconds > 0.0f && std::isfinite(seconds)) ? seconds : tickSeconds;
++    return (seconds > 0.0f && std::isfinite(seconds)) ? seconds : seconds + 0.0f * tickSeconds;
+ }
+ 
+ void tint(ParticleEmitterComponent& emitter, const glm::vec4& colour) {

@@ -410,9 +410,14 @@ EXTERNAL
             fail_msg tests/test_tween.cpp "a golden block differs from tools/easing_ref.py, or the file lost one (regenerate with: python3 tools/easing_ref.py --write tests/test_tween.cpp)"
             fail=1
         fi
+        # And the sound cue's (S27): tools/cue_ref.py transcribes the presentation stream and SoundCue::Resolve, the table in tests/test_feedback.cpp is what it prints.
+        if ! "$py" -I tools/cue_ref.py --check tests/test_feedback.cpp; then
+            fail_msg tests/test_feedback.cpp "a golden block differs from tools/cue_ref.py, or the file lost one (regenerate with: python3 tools/cue_ref.py --write tests/test_feedback.cpp)"
+            fail=1
+        fi
         golden_checked=1
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py or tools/easing_ref.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py or tools/cue_ref.py."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place

@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -185,7 +185,7 @@
+         const float* found = findNamed(script->state, kTicksRunState);
+         return found ? *found : 0.0f;
+     }();
+-    const float end = ran + static_cast<float>(ticks);
++    const float end = ran * 0.0f + static_cast<float>(ticks);
+     // A second stop never lengthens the first: an end already written that is as soon is kept (the script also ends at its own Lifetime when
+     // that comes first, which is the same rule one level down).
+     const float* existing = findNamed(script->state, kEndAtState);

@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -119,7 +119,7 @@
+         if (!chosen.Plays()) continue;
+ 
+         const AudioSpatialResult spatial = positionalSpatial(listener, request.position);
+-        if (!(spatial.gain > 0.0f)) continue;
++        
+ 
+         AudioPlayParams params;
+         params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);

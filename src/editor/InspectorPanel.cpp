@@ -19,6 +19,7 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/Easing.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SoundCue.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenComponent.hpp"
 #include "core/MaterialSystem.hpp"
@@ -477,21 +478,27 @@ bool drawAnchorCombo(const char* label, UIAnchor& anchor) {
     return false;
 }
 
-// One image path of a skin, a toggle or a slider (S14): a text box and a drop target for a texture from the content browser. Applied when Enter is pressed or the box
-// is left, never at every key, for the reason the HUD Image's path is (every prefix of a path would be asked of the store as a file, and a failure is kept for the
-// session). Returns true when the path changed.
-bool drawImagePathField(const char* label, std::string& path) {
-    char buffer[512] = {};
-    const size_t length = std::min(path.size(), sizeof(buffer) - 1);
-    std::memcpy(buffer, path.data(), length);
+// A text box on a path (S14, and S27's Cue): applied when Enter is pressed or the box is left, never at every key, for the reason the HUD Image's path is (every
+// prefix of a path would be asked of the store or the cue library as a file, logged as missing, kept for the session and stat'ed by the asset watcher every frame, and
+// each key would be an undo step). Escape gives the edit up. Returns true when the path changed. The box edits a copy that grows with the text (resizeLayerName), so a
+// path of any length is shown whole and is not cut when it is edited.
+bool drawPathBox(const char* label, std::string& path) {
+    std::string text = path;
     bool changed = false;
-    const bool entered = ImGui::InputText(label, buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool entered = ImGui::InputText(label, text.data(), text.capacity() + 1, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+                                          &resizeLayerName, &text);
     if (entered || ImGui::IsItemDeactivatedAfterEdit()) {
-        if (path != buffer) {
-            path = buffer;
+        if (path != text) {
+            path = text;
             changed = true;
         }
     }
+    return changed;
+}
+
+// One image path of a skin, a toggle or a slider (S14): a path box and a drop target for a texture from the content browser. Returns true when the path changed.
+bool drawImagePathField(const char* label, std::string& path) {
+    bool changed = drawPathBox(label, path);
     std::string dropped;
     if (acceptAssetDrop("SUPERSONIC_TEXTURE", dropped)) {
         path = dropped;
@@ -1591,6 +1598,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             int priority = audio.priority;
             if (ImGui::SliderInt("Priority", &priority, 0, 255)) audio.priority = static_cast<uint8_t>(priority);
             ImGui::TextDisabled("Decided when a sound starts: with 64 already playing, a new one replaces a lower priority one or is left out.");
+            // S27. A sound cue: a .cue file naming several clips and how they vary. With one set the source starts the clip the
+            // cue chooses each time, at the cue's volume and pitch, and the Clip below is not played.
+            // Applied on Enter or when the box is left, not at every key (the box's own comment: drawPathBox): in Play every prefix of the path typed would be a cue the audio
+            // system asks the library for, a "No cue file" line, a slot kept for the session and a path the asset watcher stats every frame.
+            if (drawPathBox("Cue", audio.cue)) {
+                audio.failedToLoad = false;
+            }
+            ImGui::TextDisabled("A .cue file (assets/audio/step.cue): a different clip, volume and pitch each time a sound starts. Empty plays the Clip.");
             if (audio.soundFile.empty()) {
                 ImGui::TextDisabled("Clip: <none>   (drop a .wav here)");
             } else {
@@ -1601,8 +1616,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 audio.soundFile = droppedClip;
             }
             if (audio.failedToLoad) {
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), "Clip failed to load.");
-                if (ImGui::Button("Retry Load")) { audio.failedToLoad = false; }
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), audio.cue.empty() ? "Clip failed to load." : "Cue failed to load, or has nothing it can play.");
+                if (ImGui::Button("Retry Load")) {
+                    audio.failedToLoad = false;
+                    // A cue that could not be read is remembered as such; this is the one that makes it be read again.
+                    if (!audio.cue.empty()) {
+                        if (SoundCueLibrary* library = SoundCueLibrary::Find(registry)) library->Forget(audio.cue);
+                    }
+                }
             }
         }
     }

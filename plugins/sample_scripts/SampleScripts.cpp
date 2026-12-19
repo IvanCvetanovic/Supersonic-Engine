@@ -28,6 +28,8 @@
  *    presentation state with nothing to read back, so a script can not let the frame rate into simulation state; EmitterDemoScript below is the sample.
  *  - The 2D camera rig is reached through ctx->camera (14.14): shake, setTarget, setZoom and cut, the token 0 being the primary camera. CameraDemoScript below is the sample, over
  *    assets/scenes/CameraFollowDemo.scene.
+ *  - Effects are played and stopped through ctx->effects (14.15): playEffect makes a prefab at a place with a colour, a count and a lifetime asked for, queued to the end of the tick
+ *    that asked (the token it returns names nothing until then), and stopEffect ends one gracefully. EffectDemoScript below is the sample, over assets/prefabs/SparkBurst.prefab.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  *  - Sound is played through ctx->audio (14.9): play and playAt return a HANDLE the engine's ledger mints, and isPlaying and wasFinished answer from the tick clock and the
  *    clip's length, never from the sound card, so a script may branch on them and still replay. See AudioDemoScript below, and never time a branch to what you hear.
@@ -45,6 +47,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <type_traits>
 #include <unordered_map>
 
@@ -859,6 +862,67 @@ void cameraDemoScript(SupersonicScriptContext* ctx) {
     }
 }
 
+// A piece of feedback played from a script (S27, ABI 14.15): ctx->effects plays an effect (a prefab with an emitter and, usually, the built-in TimedDestroyScript that ends it)
+// at a place, with a colour, a count and a lifetime asked for on the way in, and stops one gracefully.
+//
+// What it shows, and what a game copies:
+//  - playEffect is QUEUED, like spawnPrefabEx: the effect is made at the END OF THE TICK that asked, so it does not exist yet when the call returns, and the token it hands back
+//    names nothing until then. The entities of an effect are in the state hash, which is why its lifetime is counted in TICKS (TimedDestroyScript) and never in the frame's time.
+//  - The parameter record is filled by flag: only what a flag names is applied (SUPERSONIC_EFFECT_COLOUR, _COUNT_SCALE, _LIFETIME), so a field the script does not mean is left out
+//    and the prefab's own value stands. A null record is the prefab as authored.
+//  - stopEffect ends an effect gracefully: its emitters stop emitting and the entity is destroyed when its longest particle would have finished, on a tick. The token a script wants to
+//    stop is found here by NAME, because a token is 64 bits and a script's state is a float: the demo does not keep tokens.
+//
+// Plays assets/prefabs/SparkBurst.prefab at the script's own position on its first tick and every `interval` ticks after, with its colour, count and lifetime changed by the
+// parameters below, and at `stopAt` stops every SparkBurst it finds (up to eight).
+//
+// Parameters: interval 30 (ticks between plays), scale 1 (the count scale; 1 leaves the prefab's counts alone), life 0 (seconds: 0 leaves the prefab's own lifetime), red -1 (a tint:
+// below 0 leaves the colours alone), green 1, blue 1, alpha 1, stopAt 0 (ticks from the first; 0 never stops anything).
+// State: `ticks` (ticks it has run) and `played` (effects it has asked for).
+void effectDemoScript(SupersonicScriptContext* ctx) {
+    if (!ctx->effects || !ctx->data) return;
+    const SupersonicScriptEffects* effects = ctx->effects;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    const float interval = data->param(data->opaque, self, "interval", 30.0f);
+    const float scale = data->param(data->opaque, self, "scale", 1.0f);
+    const float life = data->param(data->opaque, self, "life", 0.0f);
+    const float red = data->param(data->opaque, self, "red", -1.0f);
+    const float stopAt = data->param(data->opaque, self, "stopAt", 0.0f);
+
+    if (ticks == 0.0f || (interval >= 1.0f && std::fmod(ticks, std::floor(interval)) == 0.0f)) {
+        SupersonicEffectParams params;
+        std::memset(&params, 0, sizeof params);
+        if (red >= 0.0f) {
+            params.flags |= SUPERSONIC_EFFECT_COLOUR;
+            params.colour[0] = red;
+            params.colour[1] = data->param(data->opaque, self, "green", 1.0f);
+            params.colour[2] = data->param(data->opaque, self, "blue", 1.0f);
+            params.colour[3] = data->param(data->opaque, self, "alpha", 1.0f);
+        }
+        if (scale != 1.0f) {
+            params.flags |= SUPERSONIC_EFFECT_COUNT_SCALE;
+            params.countScale = scale;
+        }
+        if (life > 0.0f) {
+            params.flags |= SUPERSONIC_EFFECT_LIFETIME;
+            params.lifetime = life;
+        }
+        const float where[3] = {ctx->position[0], ctx->position[1], ctx->position[2]};
+        if (effects->playEffect(effects->opaque, "assets/prefabs/SparkBurst.prefab", where, params.flags != 0u ? &params : nullptr) != SUPERSONIC_ENTITY_NONE) {
+            data->setState(data->opaque, self, "played", data->getState(data->opaque, self, "played", 0.0f) + 1.0f);
+        }
+    }
+    if (stopAt > 0.0f && ticks == std::floor(stopAt) && ctx->lookup) {
+        SupersonicEntity found[8];
+        const int count = ctx->lookup->findAllByName(ctx->lookup->opaque, "SparkBurst", found, 8);
+        for (int i = 0; i < count && i < 8; ++i) effects->stopEffect(effects->opaque, found[i]);
+    }
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+}
+
 // An emitter run from a script (X6, ABI 14.13): ctx->emitter starts, pauses, stops and clears the emitter the script's own entity carries, and asks for a burst of
 // particles. Assign it to an entity that has a Particle Emitter (give that emitter "Play On Awake" off, or the engine has already started it).
 //
@@ -936,6 +1000,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "AnimationDemoScript", &animationDemoScript);
     host->registerScript(host->opaque, "EmitterDemoScript", &emitterDemoScript);
     host->registerScript(host->opaque, "CameraDemoScript", &cameraDemoScript);
+    host->registerScript(host->opaque, "EffectDemoScript", &effectDemoScript);
 }
 
 } // extern "C"

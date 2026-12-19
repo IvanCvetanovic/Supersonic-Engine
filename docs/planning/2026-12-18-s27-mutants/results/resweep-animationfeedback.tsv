@@ -1,0 +1,6 @@
+# animationfeedback src/core/AnimationFeedback.cpp lines 0-0: 5 candidate statements; suites test_feedback,test_simdriver
+animationfeedback:15	SURVIVED		if (auto* found = registry.ctx().find<PresentationCueQueue>()) return *found; |  | 3s
+animationfeedback:73	KILLED	test_feedback	if (named.kind == Kind::None) continue; | and a name that asks for nothing is not refused, so nothing is said of it in the log | 2s
+animationfeedback:82	KILLED	test_feedback	warnedRefusal = true; | three refused effects in one pass are one line: 3 | 2s
+animationfeedback:94	KILLED	test_feedback	if (event.kind != AnimationEvent::SkeletalKey) continue; | one cue request from the clip's events | 2s
+animationfeedback:97	KILLED	test_feedback	if (!registry.valid(event.entity)) continue; | one cue request from the clip's events | 2s

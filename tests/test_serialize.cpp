@@ -4358,6 +4358,77 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
     }
 }
 
+// S27: the Cue key. Written only when set, so a source with none is the text it always was; read back whole, through a scene, a prefab and
+// a duplicate; and what a cue source remembers while it plays (the clip it chose, the multipliers, the count) is not written.
+static void testAudioSourceCueRoundTripsAndIsWrittenOnlyWhenSet() {
+    entt::registry source;
+    for (int i = 0; i < 3; ++i) {
+        const auto entity = source.create();
+        source.emplace<TagComponent>(entity, "Source" + std::to_string(i));
+        source.emplace<TransformComponent>(entity);
+        auto& audio = source.emplace<AudioSourceComponent>(entity);
+        if (i == 1) audio.cue = "assets/audio/step.cue";
+        if (i == 2) audio.cue = R"(odd "name" \ cue.cue)";
+    }
+    const std::string text = SceneSerializer::SerializeToString(source);
+    size_t cues = 0;
+    for (size_t at = text.find("\"Cue\""); at != std::string::npos; at = text.find("\"Cue\"", at + 1)) ++cues;
+    CHECK_MSG(cues == 2, "a Cue key for each source that has one, and none for the one that does not: " + std::to_string(cues));
+    CHECK_MSG(text.find("\"Cue\": \"assets/audio/step.cue\"") != std::string::npos, "written as a plain path");
+
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    int seen = 0;
+    for (const auto entity : loaded.view<TagComponent>()) {
+        const std::string& tag = loaded.get<TagComponent>(entity).tag;
+        const auto* audio = loaded.try_get<AudioSourceComponent>(entity);
+        CHECK_MSG(audio != nullptr, tag + " lost its AudioSource");
+        if (!audio) continue;
+        ++seen;
+        const std::string expected = tag == "Source1" ? "assets/audio/step.cue" : tag == "Source2" ? R"(odd "name" \ cue.cue)" : "";
+        CHECK_MSG(audio->cue == expected, tag + " keeps its cue: " + audio->cue);
+    }
+    CHECK_EQ(seen, 3);
+
+    // A source with the key's runtime state set and no cue is the same text as one with none of it.
+    entt::registry a, b;
+    for (entt::registry* registry : {&a, &b}) {
+        const auto entity = registry->create();
+        registry->emplace<TagComponent>(entity, "S");
+        registry->emplace<TransformComponent>(entity);
+        registry->emplace<AudioSourceComponent>(entity);
+    }
+    for (const auto entity : b.view<AudioSourceComponent>()) {
+        auto& audio = b.get<AudioSourceComponent>(entity);
+        audio.cueClip = "x.wav";
+        audio.cueResolved = "x.cue";
+        audio.finishedCue = "x.cue";
+        audio.cueVolume = 0.5f;
+        audio.cuePitch = 1.5f;
+        audio.cueStarts = 9;
+    }
+    CHECK_MSG(SceneSerializer::SerializeToString(a) == SceneSerializer::SerializeToString(b), "what a cue source remembers is never written");
+    CHECK_MSG(SceneSerializer::SerializeToString(a).find("Cue") == std::string::npos, "and a source with no cue has no mention of one");
+
+    // A prefab carries it (the same codec through the prefab writer and the instantiate path).
+    entt::registry world;
+    const auto original = world.create();
+    world.emplace<TagComponent>(original, "Speaker");
+    world.emplace<TransformComponent>(original);
+    world.emplace<AudioSourceComponent>(original).cue = "assets/audio/step.cue";
+    const std::string prefab = "test_audio_cue_tmp.prefab";
+    CHECK(PrefabSerializer::SavePrefab(world, original, prefab).ok);
+    SerializationResult loadResult;
+    const auto clone = PrefabSerializer::InstantiatePrefab(world, prefab, &loadResult);
+    std::remove(prefab.c_str());
+    CHECK_MSG(loadResult.ok && clone != entt::null, loadResult.message);
+    if (clone != entt::null) {
+        const auto* audio = world.try_get<AudioSourceComponent>(clone);
+        CHECK_MSG(audio != nullptr && audio->cue == "assets/audio/step.cue", "a prefab instance keeps the cue");
+    }
+}
+
 static void testOldSceneWithoutNewKeysLoadsWithDefaults() {
     // A scene as it was written before S10: the audio blocks hold only the keys they always did.
     const std::string text = R"({"Version": 2, "Entities": [
@@ -5120,6 +5191,7 @@ static void runTests() {
 
     // S10: the audio source's and listener's new fields.
     testAudioSourceAndListenerNewFieldsRoundTrip();
+    testAudioSourceCueRoundTripsAndIsWrittenOnlyWhenSet();
     testOldSceneWithoutNewKeysLoadsWithDefaults();
     testAHandEditedAudioBlockLoadsClampedOrDefaulted();
     testRuntimeAudioStateIsNotSerialised();

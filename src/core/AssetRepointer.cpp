@@ -61,6 +61,11 @@ RepointResult RepointAssets(entt::registry& registry, MaterialLibrary* materials
             if (repoint(registry.get<AudioSourceComponent>(entity).soundFile, move)) {
                 ++result.componentFields;
             }
+            // The cue file (S27) follows a rename too. The clips a cue names are inside the cue file, which is text the
+            // repointer does not read: a rename of one of those is the cue's author's to make.
+            if (repoint(registry.get<AudioSourceComponent>(entity).cue, move)) {
+                ++result.componentFields;
+            }
         }
 
         // A HUD image's picture (S13). `texture` is a runtime handle and is not a path: only the path moves.

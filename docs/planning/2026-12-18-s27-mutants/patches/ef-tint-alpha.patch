@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -84,7 +84,7 @@
+ }
+ 
+ void tint(ParticleEmitterComponent& emitter, const glm::vec4& colour) {
+-    emitter.startColor = glm::vec4(colour.x, colour.y, colour.z, emitter.startColor.w * colour.w);
++    emitter.startColor = glm::vec4(colour.x, colour.y, colour.z, emitter.startColor.w);
+     emitter.endColor = glm::vec4(colour.x, colour.y, colour.z, emitter.endColor.w * colour.w);
+ }
+ 

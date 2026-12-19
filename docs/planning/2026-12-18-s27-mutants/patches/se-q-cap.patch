@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1718,7 +1718,7 @@
+     if (!prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE;
+ 
+     ScriptEngine::PendingCommands& queue = commandsFor(registry);
+-    if (queue.spawns.size() >= kMaxSpawnsPerFrame) return SUPERSONIC_ENTITY_NONE;
++    if (queue.spawns.size() > kMaxSpawnsPerFrame) return SUPERSONIC_ENTITY_NONE;
+ 
+     EntityIds::Attach(registry);
+     const EntityIds::Id reserved = EntityIds::Reserve(registry);

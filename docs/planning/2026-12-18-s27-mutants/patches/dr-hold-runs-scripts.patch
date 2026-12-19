@@ -1,0 +1,11 @@
+--- a/src/core/TimeControl.cpp
++++ b/src/core/TimeControl.cpp
+@@ -90,7 +90,7 @@
+         plan.held = true;
+         plan.runPhysics = false;
+         plan.runSprites = false;
+-        plan.runScripts = false;
++        plan.runScripts = true;
+         plan.updateContacts = false;
+         plan.runAnimation = false;
+         plan.runParticles = false;

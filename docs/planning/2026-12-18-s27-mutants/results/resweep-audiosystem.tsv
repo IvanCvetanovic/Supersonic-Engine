@@ -1,0 +1,17 @@
+# audiosystem src/core/AudioSystem.cpp lines 0-0: 16 candidate statements; suites test_feedback,test_audio
+audiosystem:105	SURVIVED		found = true; |  | 7s
+audiosystem:106	SURVIVED		break; |  | 4s
+audiosystem:128	SURVIVED		params.group = AudioGroups::Sfx; |  | 4s
+audiosystem:129	SURVIVED		params.priority = 128; |  | 4s
+audiosystem:313	KILLED	test_feedback	audio.Stop(source.voice); | and the voice is not left sounding with nobody to stop it | 5s
+audiosystem:317	SURVIVED		source.cueResolved.clear(); |  | 5s
+audiosystem:488	KILLED	test_feedback	source.cueVolume = 1.0f; | and its multipliers are the neutral ones again | 4s
+audiosystem:489	KILLED	test_feedback	source.cuePitch = 1.0f; | and its multipliers are the neutral ones again | 4s
+audiosystem:491	KILLED	test_feedback	source.finishedFile.clear(); | given a cue it sounds the cue's clip, the file it finished is not what holds it back | 4s
+audiosystem:574	KILLED	test_feedback	cueHistoryBefore = *cueHistory; | and the cue remembers the one start that sounded, not none and not two: 0 | 4s
+audiosystem:576	KILLED	test_feedback	request.counter = histories.frames; | start 1 is the cue's draw for its frame, its key and its start number (clip, volume and pitch) | 4s
+audiosystem:578	KILLED	test_feedback	request.ordinal = source.cueStarts; | start 1 is the cue's draw for its frame, its key and its start number (clip, volume and pitch) | 4s
+audiosystem:584	KILLED	test_feedback	continue; | which asked the engine for nothing: the clip it last started is the one it still names | 4s
+audiosystem:610	KILLED	test_feedback	if (cueHistory) *cueHistory = cueHistoryBefore; | and the cue remembers the one start that sounded, not none and not two: 2 | 4s
+audiosystem:616	KILLED	test_feedback	else if (usesCue) source.finishedCue = source.cue; | a full cap is not a failure, and the one-shot is over | 4s
+audiosystem:644	KILLED	test_feedback	audio.SetVoiceParameters(source.voice, volume, usesCue ? source.pitch * source.cuePitch : source.pit | an edit made while it sounds reaches the voice | 4s

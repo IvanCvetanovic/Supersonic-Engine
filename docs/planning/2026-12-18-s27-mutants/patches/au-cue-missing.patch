@@ -1,0 +1,10 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -95,7 +95,6 @@
+ 
+     for (const PresentationCueRequest& request : requests) {
+         const SoundCue* cue = library.Acquire(request.cue);
+-        if (!cue) continue;
+ 
+         uint64_t ordinal = 0;
+         bool found = false;

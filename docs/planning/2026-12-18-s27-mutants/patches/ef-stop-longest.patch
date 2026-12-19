@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -159,7 +159,7 @@
+     for (const entt::entity entity : subtree) {
+         if (auto* emitter = registry.try_get<ParticleEmitterComponent>(entity)) {
+             ParticleSystem::Stop(*emitter);
+-            if (emitter->particleLifetime > longest && std::isfinite(emitter->particleLifetime)) longest = emitter->particleLifetime;
++            if (emitter->particleLifetime < longest && std::isfinite(emitter->particleLifetime)) longest = emitter->particleLifetime;
+         }
+     }
+ 

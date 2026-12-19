@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -150,7 +150,7 @@
+ }
+ 
+ bool Stop(entt::registry& registry, entt::entity root) {
+-    if (root == entt::null || !registry.valid(root)) return false;
++    if (root == entt::null) return false;
+ 
+     // Every emitter of the subtree stops emitting, and the longest particle lifetime among them is how long the effect has left.
+     std::vector<entt::entity> subtree;

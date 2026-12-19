@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -101,7 +101,7 @@
+         }
+         // An effect from frame state: refused. It would make an entity on a frame, and the hash a function of how many frames were drawn.
+         PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+-        ++queue.refusedEffects;
++        (void)queue;
+         if (!queue.warnedSkeletalEffect) {
+             queue.warnedSkeletalEffect = true;
+             SUPERSONIC_LOG_WARN("AnimationFeedback")

@@ -1,0 +1,11 @@
+--- a/src/core/AnimationFeedback.cpp
++++ b/src/core/AnimationFeedback.cpp
+@@ -96,7 +96,7 @@
+         if (named.kind == Kind::None) continue;
+         if (!registry.valid(event.entity)) continue;
+         if (named.kind == Kind::Cue) {
+-            pushCue(registry, event.entity, named.path, 0, true);
++            pushCue(registry, event.entity, named.path, 0, false);
+             continue;
+         }
+         // An effect from frame state: refused. It would make an entity on a frame, and the hash a function of how many frames were drawn.

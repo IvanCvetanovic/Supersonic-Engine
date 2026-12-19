@@ -25,8 +25,10 @@
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SoundCue.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/JobSystem.hpp"
+#include "core/AnimationFeedback.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/CursorShape.hpp"
@@ -1892,6 +1894,8 @@ void SupersonicApp::Run() {
             // world, freeze when it is paused, hit-stopped or held, and are not run ahead of it. Audio does not
             // follow: it ignores its delta, and pitching or pausing sound is a separate piece of work.
             { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
+            // A clip's `cue:<path>` events become requests for the audio system's NEXT update (a clip's `fx:` events are refused: S27).
+            AnimationFeedback::DispatchSkeletal(m_registry);
             { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
 
             // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
@@ -2068,6 +2072,15 @@ void SupersonicApp::Run() {
             // for exactly the same reason a material did.
             for (auto [entity, source] : m_registry.view<AudioSourceComponent>().each()) {
                 if (!source.soundFile.empty()) m_assetWatcher.Watch(source.soundFile);
+                // A sound cue (S27): the cue file, and the clips it names, which the source plays instead of its own `soundFile`.
+                if (!source.cue.empty()) {
+                    m_assetWatcher.Watch(source.cue);
+                    if (const SoundCue* cue = SoundCueLibrary::For(m_registry).Acquire(source.cue)) {
+                        for (const SoundCueClip& clip : cue->clips) {
+                            if (!clip.path.empty()) m_assetWatcher.Watch(clip.path);
+                        }
+                    }
+                }
             }
 
             // A HUD image by path (S13), so an edited PNG reloads in the HUD like a texture on a mesh.

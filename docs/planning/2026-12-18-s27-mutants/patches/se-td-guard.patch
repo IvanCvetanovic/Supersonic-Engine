@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1687,7 +1687,6 @@
+ // destroy is the queued one every script has: applied at the end of the same tick, children with it, ENTITY_DESTROYED emitted.
+ // `TimedDestroyAt` (state, >= 0) ends it earlier than its lifetime says, and never later: the way an effect is told to finish.
+ extern "C" void builtinTimedDestroy(SupersonicScriptContext* ctx) {
+-    if (!ctx->data || !ctx->world || !ctx->world->destroyEntity) return;
+     const SupersonicScriptData& data = *ctx->data;
+     const SupersonicEntity self = ctx->entityId;
+     const float lifetime = data.param(data.opaque, self, Effects::kLifetimeParameter, Effects::kDefaultLifetimeSeconds);

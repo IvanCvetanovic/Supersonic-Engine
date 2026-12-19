@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -72,7 +72,7 @@
+ // scripts, the pacer and the recording are given), so that a lifetime counted here is counted in the unit the world ticks in. A world with no clock ticks at the default.
+ float tickSecondsOf(const entt::registry& registry) {
+     const auto* clock = registry.ctx().find<SimulationClock>();
+-    return clock && clock->fixedDelta > 0.0f ? clock->fixedDelta : kDefaultGameTick;
++    return clock && clock->fixedDelta >= 0.0f ? clock->fixedDelta : kDefaultGameTick;
+ }
+ 
+ bool finite4(const glm::vec4& v) {

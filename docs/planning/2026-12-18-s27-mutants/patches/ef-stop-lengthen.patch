@@ -1,0 +1,11 @@
+--- a/src/core/Effects.cpp
++++ b/src/core/Effects.cpp
+@@ -189,7 +189,7 @@
+     // A second stop never lengthens the first: an end already written that is as soon is kept (the script also ends at its own Lifetime when
+     // that comes first, which is the same rule one level down).
+     const float* existing = findNamed(script->state, kEndAtState);
+-    if (existing && *existing >= 0.0f && *existing <= end) return true;
++    if (existing && *existing >= 0.0f && *existing <= end && false) return true;
+     return setState(*script, kEndAtState, end);
+ }
+ 

@@ -1,0 +1,126 @@
+# soundcue src/core/SoundCue.cpp lines 0-0: 125 candidate statements; suites test_feedback
+soundcue:23	KILLED	test_feedback	if (!value.IsNumber()) return false; | refused: a Pitch of words | 2s
+soundcue:24	NOT-A-MUTANT (does not build)	const double number = value.AsNumber();
+soundcue:25	SURVIVED		if (std::isnan(number)) return false; |  | 2s
+soundcue:26	NOT-A-MUTANT (does not build)	out = static_cast<float>(std::clamp(number, static_cast<double>(lo), static_cast<double>(hi)));
+soundcue:27	NOT-A-MUTANT (does not build)	return true;
+soundcue:33	KILLED	test_feedback	if (!readNumber(value, lo, hi, outMin)) return false; | a single number is both ends | 3s
+soundcue:34	KILLED	test_feedback	outMax = outMin; | a single number is both ends | 3s
+soundcue:35	KILLED	test_feedback	return true; | a good cue parses: | 3s
+soundcue:37	KILLED	test_feedback	if (!value.IsArray() || value.AsArray().size() != 2) return false; | exit 139 | 3s
+soundcue:38	NOT-A-MUTANT (does not build)	float a = 0.0f, b = 0.0f;
+soundcue:39	KILLED	test_feedback	if (!readNumber(value.AsArray()[0], lo, hi, a) || !readNumber(value.AsArray()[1], lo, hi, b)) return | a reversed pair is turned round | 3s
+soundcue:40	KILLED	test_feedback	outMin = std::min(a, b); | a reversed pair is turned round | 2s
+soundcue:41	KILLED	test_feedback	outMax = std::max(a, b); | a reversed pair is turned round | 3s
+soundcue:42	NOT-A-MUTANT (does not build)	return true;
+soundcue:49	KILLED	test_feedback	if (!(weight > 0.0f)) return 0; | units of weight bits 3212836864 | 3s
+soundcue:50	NOT-A-MUTANT (does not build)	const double units = static_cast<double>(weight) * static_cast<double>(kWeightUnit) + 0.5;
+soundcue:51	KILLED	test_feedback	if (!(units < static_cast<double>(kMaxWeightUnits))) return kMaxWeightUnits; | units of weight bits 1167867904 | 3s
+soundcue:52	NOT-A-MUTANT (does not build)	return static_cast<uint32_t>(std::floor(units));
+soundcue:56	NOT-A-MUTANT (does not build)	Json::Value root;
+soundcue:57	NOT-A-MUTANT (does not build)	std::string why;
+soundcue:59	KILLED	test_feedback	error = "not JSON: " + why; | with a reason: no text | 2s
+soundcue:60	SURVIVED		return false; |  | 2s
+soundcue:63	KILLED	test_feedback	error = "a cue is a JSON object"; | with a reason: an array is not a cue | 2s
+soundcue:64	NOT-A-MUTANT (does not build)	return false;
+soundcue:67	NOT-A-MUTANT (does not build)	SoundCue cue;
+soundcue:68	NOT-A-MUTANT (does not build)	cue.id = RandomService::NameKey(path);
+soundcue:71	NOT-A-MUTANT (does not build)	const Json::Value& version = root["Version"];
+soundcue:73	KILLED	test_feedback	error = "unsupported Version (this engine reads " + std::to_string(kVersion) + ")"; | with a reason: a Version this engine does not read | 3s
+soundcue:74	KILLED	test_feedback	return false; | refused: a Version this engine does not read | 2s
+soundcue:79	NOT-A-MUTANT (does not build)	const Json::Value& mode = root["Mode"];
+soundcue:80	NOT-A-MUTANT (does not build)	const std::string word = mode.IsString() ? mode.AsString() : std::string();
+soundcue:81	NOT-A-MUTANT (does not build)	if (word == "Random") cue.mode = SoundCueMode::Random;
+soundcue:82	KILLED	test_feedback	else if (word == "Shuffle") cue.mode = SoundCueMode::Shuffle; | a cue on disk is read | 3s
+soundcue:83	KILLED	test_feedback	else if (word == "NoRepeat") cue.mode = SoundCueMode::NoRepeat; | a good cue parses: | 2s
+soundcue:85	KILLED	test_feedback	error = "unknown Mode (Random, Shuffle or NoRepeat)"; | with a reason: an unknown Mode | 3s
+soundcue:86	KILLED	test_feedback	return false; | refused: an unknown Mode | 2s
+soundcue:91	KILLED	test_feedback	error = "Clips must be a non-empty array: a cue with no clip plays nothing"; | with a reason: no Clips | 3s
+soundcue:92	KILLED	test_feedback	return false; | refused: no Clips | 3s
+soundcue:94	NOT-A-MUTANT (does not build)	const Json::Array& clips = root["Clips"].AsArray();
+soundcue:96	NOT-A-MUTANT (does not build)	error = "more than " + std::to_string(kMaxClips) + " clips";
+soundcue:97	KILLED	test_feedback	return false; | more than 256 clips is refused | 3s
+soundcue:100	NOT-A-MUTANT (does not build)	SoundCueClip clip;
+soundcue:102	KILLED	test_feedback	clip.path = entry.AsString(); | a good cue parses: | 3s
+soundcue:104	KILLED	test_feedback	clip.path = entry["Path"].IsString() ? entry["Path"].AsString() : std::string(); | a good cue parses: | 3s
+soundcue:107	KILLED	test_feedback	error = "a clip's Weight is a number"; | with a reason: a Weight that is not a number | 3s
+soundcue:108	KILLED	test_feedback	return false; | refused: a Weight that is not a number | 2s
+soundcue:110	KILLED	test_feedback	clip.weight = static_cast<float>(std::clamp(entry["Weight"].AsNumber(), -1.0e9, 1.0e9)); | an object clip with its weight | 3s
+soundcue:114	KILLED	test_feedback	error = "every clip needs a Path"; | with a reason: a clip with no Path | 3s
+soundcue:115	KILLED	test_feedback	return false; | refused: a clip with no Path | 3s
+soundcue:117	KILLED	test_feedback	cue.clips.push_back(std::move(clip)); | got 0, expected 3 | 3s
+soundcue:121	KILLED	test_feedback	error = "Volume is a number or [min, max]"; | with a reason: a Volume that is not a number or a pair | 3s
+soundcue:122	KILLED	test_feedback	return false; | refused: a Volume that is not a number or a pair | 2s
+soundcue:125	KILLED	test_feedback	error = "Pitch is a number or [min, max]"; | with a reason: a Pitch of one | 3s
+soundcue:126	KILLED	test_feedback	return false; | refused: a Pitch of one | 2s
+soundcue:129	KILLED	test_feedback	error = "Cooldown is a number of seconds"; | with a reason: a Cooldown that is not a number | 2s
+soundcue:130	KILLED	test_feedback	return false; | refused: a Cooldown that is not a number | 3s
+soundcue:133	NOT-A-MUTANT (does not build)	out = std::move(cue);
+soundcue:134	NOT-A-MUTANT (does not build)	return true;
+soundcue:138	NOT-A-MUTANT (does not build)	SoundCueResult result;
+soundcue:141	NOT-A-MUTANT (does not build)	const int count = static_cast<int>(clips.size());
+soundcue:142	NOT-A-MUTANT (does not build)	std::vector<uint32_t> units(static_cast<size_t>(count));
+soundcue:143	NOT-A-MUTANT (does not build)	int eligible = 0;
+soundcue:145	KILLED	test_feedback	units[static_cast<size_t>(i)] = WeightUnits(clips[static_cast<size_t>(i)].weight); | a cue with clips plays | 54s
+soundcue:146	NOT-A-MUTANT (does not build)	if (units[static_cast<size_t>(i)] > 0) ++eligible;
+soundcue:150	NOT-A-MUTANT (does not build)	const double now = std::isfinite(request.now) ? request.now : 0.0;
+soundcue:152	KILLED	test_feedback	result.outcome = SoundCueOutcome::Cooldown; | a quarter second later is held back | 2s
+soundcue:153	KILLED	test_feedback	return result; | a quarter second later is held back | 2s
+soundcue:156	NOT-A-MUTANT (does not build)	const uint64_t key = PresentationRandom::Key(id, request.counter, request.key, request.ordinal);
+soundcue:157	NOT-A-MUTANT (does not build)	int pick = -1;
+soundcue:160	NOT-A-MUTANT (does not build)	std::vector<int> bag;
+soundcue:161	SURVIVED		bag.reserve(static_cast<size_t>(eligible)); |  | 2s
+soundcue:163	KILLED	test_feedback	if (units[static_cast<size_t>(i)] > 0) bag.push_back(i); | exit 136 | 3s
+soundcue:165	NOT-A-MUTANT (does not build)	const uint64_t k = static_cast<uint64_t>(bag.size());
+soundcue:166	NOT-A-MUTANT (does not build)	const uint64_t base = RandomService::Hash(id, kShuffleDomain);
+soundcue:168	KILLED	test_feedback	pick = bag[0]; | got -1, expected 1 | 3s
+soundcue:171	KILLED	test_feedback	pick = bag[static_cast<size_t>(((base >> 32) + history.plays) & 1u)]; | tests/cues/shuffle2.cue: play 0 is 1 | 3s
+soundcue:174	NOT-A-MUTANT (does not build)	const uint64_t roundKey = RandomService::Hash(base, round);
+soundcue:175	NOT-A-MUTANT (does not build)	std::vector<std::pair<uint64_t, int>> order;
+soundcue:176	SURVIVED		order.reserve(bag.size()); |  | 3s
+soundcue:177	NOT-A-MUTANT (does not build)	for (const int index : bag) order.emplace_back(RandomService::Hash(roundKey, static_cast<uint64_t>(i
+soundcue:178	KILLED	test_feedback	std::sort(order.begin(), order.end()); | tests/cues/shuffle4.cue: play 0 is 2 | 2s
+soundcue:179	NOT-A-MUTANT (does not build)	return order;
+soundcue:181	NOT-A-MUTANT (does not build)	const uint64_t round = history.plays / k;
+soundcue:182	NOT-A-MUTANT (does not build)	const uint64_t slot = history.plays % k;
+soundcue:183	NOT-A-MUTANT (does not build)	auto order = orderOf(round);
+soundcue:187	NOT-A-MUTANT (does not build)	const auto before = orderOf(round - 1);
+soundcue:188	KILLED	test_feedback	if (order[0].second == before[static_cast<size_t>(k - 1)].second) std::swap(order[0], order[1]); | tests/cues/shuffle4.cue: play 8 is 0 | 2s
+soundcue:190	NOT-A-MUTANT (does not build)	pick = order[static_cast<size_t>(slot)].second;
+soundcue:195	KILLED	test_feedback	units[static_cast<size_t>(history.last)] = 0; | play 2 is clip 0, not 1 | 2s
+soundcue:197	NOT-A-MUTANT (does not build)	uint64_t total = 0;
+soundcue:198	KILLED	test_feedback	for (const uint32_t u : units) total += u; | counter 3 picks clip 4, not 0 | 3s
+soundcue:199	NOT-A-MUTANT (does not build)	const uint32_t target = PresentationRandom::Below(PresentationRandom::Draw(key, PresentationRandom::
+soundcue:200	NOT-A-MUTANT (does not build)	uint64_t cumulative = 0;
+soundcue:202	KILLED	test_feedback	cumulative += units[static_cast<size_t>(i)]; | counter 0 picks clip 0, not -1 | 20s
+soundcue:204	KILLED	test_feedback	pick = i; | counter 0 picks clip 0, not -1 | 20s
+soundcue:205	KILLED	test_feedback	break; | counter 0 picks clip 0, not 4 | 3s
+soundcue:210	KILLED	test_feedback	result.outcome = SoundCueOutcome::Play; | a cue with clips plays | 10s
+soundcue:211	KILLED	test_feedback	result.clip = pick; | counter 0 picks clip 0, not -1 | 50s
+soundcue:212	KILLED	test_feedback	result.volume = PresentationRandom::Lerp(volumeMin, volumeMax, PresentationRandom::Draw(key, Present | counter 0 volume bits | 2s
+soundcue:213	KILLED	test_feedback	result.pitch = PresentationRandom::Lerp(pitchMin, pitchMax, PresentationRandom::Draw(key, Presentati | counter 0 pitch bits | 3s
+soundcue:214	KILLED	test_feedback	++history.plays; | got 0, expected 16 | 5s
+soundcue:215	KILLED	test_feedback	history.last = pick; | play 2 is clip 0, not 1 | 3s
+soundcue:216	KILLED	test_feedback	history.lastAt = now; | and starts the next cooldown from there | 3s
+soundcue:217	NOT-A-MUTANT (does not build)	return result;
+soundcue:223	SURVIVED		if (auto* found = registry.ctx().find<SoundCueLibrary>()) return *found; |  | 3s
+soundcue:224	NOT-A-MUTANT (does not build)	return registry.ctx().emplace<SoundCueLibrary>();
+soundcue:228	NOT-A-MUTANT (does not build)	return registry.ctx().find<SoundCueLibrary>();
+soundcue:232	NOT-A-MUTANT (does not build)	Slot slot;
+soundcue:233	NOT-A-MUTANT (does not build)	std::string error;
+soundcue:234	NOT-A-MUTANT (does not build)	slot.ok = SoundCue::Parse(text, path, slot.cue, error);
+soundcue:235	SURVIVED		if (!slot.ok) SUPERSONIC_LOG_WARN("SoundCue") << "Cue '" << path << "' is not usable: " << error <<  |  | 2s
+soundcue:236	NOT-A-MUTANT (does not build)	Slot& stored = m_slots[path] = std::move(slot);
+soundcue:237	NOT-A-MUTANT (does not build)	return stored.ok ? &stored.cue : nullptr;
+soundcue:241	NOT-A-MUTANT (does not build)	const auto found = m_slots.find(path);
+soundcue:242	NOT-A-MUTANT (does not build)	if (found != m_slots.end()) return found->second.ok ? &found->second.cue : nullptr;
+soundcue:244	NOT-A-MUTANT (does not build)	std::ifstream file(path, std::ios::binary);
+soundcue:247	SURVIVED		SUPERSONIC_LOG_WARN("SoundCue") << "No cue file at '" << path << "'." << std::endl; |  | 3s
+soundcue:248	KILLED	test_feedback	m_slots[path] = Slot{}; | got 2, expected 3 | 3s
+soundcue:249	SURVIVED		return nullptr; |  | 3s
+soundcue:251	NOT-A-MUTANT (does not build)	std::ostringstream text;
+soundcue:252	KILLED	test_feedback	text << file.rdbuf(); | a cue on disk is read | 3s
+soundcue:253	NOT-A-MUTANT (does not build)	return Insert(path, text.str());
+soundcue:263	SURVIVED		if (auto* found = registry.ctx().find<SoundCueHistories>()) return *found; |  | 3s
+soundcue:264	NOT-A-MUTANT (does not build)	return registry.ctx().emplace<SoundCueHistories>();
+soundcue:268	NOT-A-MUTANT (does not build)	return registry.ctx().find<SoundCueHistories>();
