@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,12 @@ namespace Supersonic {
 // performs it at a point in the frame where nothing is mid-iteration.
 class SceneManager {
 public:
+    SceneManager() = default;
+    // Drops the batches of every scene still being prepared (their cache entries are forgotten, a worker still decoding completes into an entry nobody holds): X4, step 5.
+    ~SceneManager();
+    SceneManager(const SceneManager&) = delete;
+    SceneManager& operator=(const SceneManager&) = delete;
+
     static constexpr const char* kDefaultScene = "assets/scenes/MainScene.scene";
 
     const std::string& CurrentPath() const { return m_currentPath; }
@@ -92,6 +100,45 @@ public:
     bool LastOperationFailed() const { return m_lastOperationFailed; }
     const std::string& LastOperationMessage() const { return m_lastOperationMessage; }
 
+    // Uploads a few of the assets the prefetch cache has decoded (core/AssetPrefetch.hpp, card X4 step 4): calls the installers the app registered for each kind
+    // (AssetPrefetch::SetInstaller: the registries' own Acquire and LoadClip, which take the entry) for Ready entries only, models then textures then clips, each in the order they
+    // were requested, and stops after `maxUploads` have been taken. Returns how many. A game calls it a few at a time from a loading screen or the app calls it once a frame; with the
+    // cache off, with no installer, or with nothing Ready it does nothing and returns 0. It is the main thread's, outside a tick, and is in no hash and no recording: what it
+    // changes is which frame a GPU upload happens in, never the world. The per-upload wait for the device stays; this bounds how many a frame does.
+    size_t PrewarmStep(size_t maxUploads);
+
+    // READING A LEVEL BEFORE IT IS ASKED FOR (card X4, step 5; the decode cache is core/AssetPrefetch.hpp). C++ only: there is no script call for any of this.
+    //
+    // Prepare(path) parses the scene file into a STAGING registry with the real loader (so it is refused for the reasons a load is, with the loader's own sentence), lists every
+    // picture, glTF model and clip the scene names (AssetRefs::Collect, the Bulk tier and the derived cue clips included), asks the decode cache to read them on workers, and keeps the batch under
+    // `path`. It costs one parse on the calling thread and touches nothing else: not the open scene, not LastLoadFailed (a Prepare that fails returns its reason and prepares nothing), not a
+    // hash, a recording or a tick. A scene prepared twice is prepared once (the second call says so and does nothing). With the cache off (the library's default, and every --hidden, --replay and
+    // --headless run) the scene is still parsed, so a Prepare is a dry run of the load, and its batch holds nothing to wait for.
+    //
+    // THE SWAP DOES NOT DEPEND ON THE WORKERS. RequestLoad (or RequestAdditive) of a scene whose batch has finished swaps at the next apply point, as ever; one whose batch has NOT finished
+    // makes ApplyPending wait for it, on the thread that applies loads, and never defers the swap to a later frame: the tick a load is applied at is a function of the request alone, so
+    // a recording made with decoders that took a second and one made with none hold the same line (`load <tick> ...`) and the same hashes. A load of a scene that was never prepared
+    // is the load it always was. What a prepared batch makes faster is the asset reads after the swap, never the swap's tick.
+    SerializationResult Prepare(const std::string& path);
+
+    // Whether Prepare(path) has been made and every decode it asked for is over, well or badly (a failed decode is over: the registry that wants the asset reads it for itself and says why).
+    // The answer moves with a worker's speed, so it is refused INSIDE A TICK (core/TickScope.hpp): there it logs once, says false, and Progress says `available = false`. Read it from
+    // the code that draws a loading screen, which runs outside the tick. A scene that was never prepared, or was swapped to, is not prepared.
+    bool IsPrepared(const std::string& path) const;
+
+    struct PrepareProgress {
+        bool available{false};   // false inside a tick (and then nothing else is meant)
+        bool known{false};       // a batch exists for the path
+        size_t total{0};         // decodes asked for
+        size_t done{0};          // of them, no longer pending
+        size_t failed{0};        // of those, failed (read again by the registry that wants them)
+    };
+    PrepareProgress Progress(const std::string& path) const;
+
+    // Forgets the batch of `path` and releases the decodes only it asked for (a decode still running completes into an entry nobody holds). Not an error for a scene that is not prepared.
+    // A batch is also forgotten when its scene is swapped to, and at destruction; the decodes of a batch that was never used age out two loads later (AssetPrefetch::EndOfLoad).
+    void Unprepare(const std::string& path);
+
     // Performs a queued load or new-scene, and reports what happened. Returns
     // false when there was nothing to do, so a caller can skip the rest.
     //
@@ -131,6 +178,20 @@ private:
         std::string path;
     };
     std::vector<PendingOperation> m_pendingOperations;
+
+    // One batch of decodes per prepared scene (X4, step 5): which cache entries the scene's assets are, in the order they were asked for.
+    struct PreparedEntry {
+        int kind{0};   // PrefetchKind, kept as an int so that this header does not name the cache's
+        std::string key;
+    };
+    struct PreparedBatch {
+        std::vector<PreparedEntry> entries;
+    };
+    std::map<std::string, PreparedBatch> m_prepared;
+    mutable bool m_saidProgressIsUnavailable{false};
+    void waitForBatch(const std::string& path) const;
+    void forgetBatch(const std::string& path);
+    void forgetBatchKeepingDecodes(const std::string& path);
 
     bool m_lastLoadFailed{false};
     std::string m_lastLoadMessage;

@@ -1,8 +1,16 @@
 #include "core/SceneManager.hpp"
 
+#include "core/AssetDatabase.hpp"
+#include "core/AssetPrefetch.hpp"
+#include "core/AssetRefs.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Log.hpp"
+#include "core/RenderSettings.hpp"
+#include "core/TickScope.hpp"
 
 #include <algorithm>
+#include <set>
+#include <utility>
 
 namespace Supersonic {
 
@@ -73,6 +81,129 @@ void SceneManager::RequestUnload(SceneId id) {
     m_pendingOperations.push_back(PendingOperation{true, id, std::string{}});
 }
 
+size_t SceneManager::PrewarmStep(size_t maxUploads) {
+    return AssetPrefetch::Get().InstallReady(maxUploads);
+}
+
+SceneManager::~SceneManager() {
+    // A scene still being prepared when the manager goes (the app's shutdown, a test's end): its decodes are forgotten, and a worker still inside a decoder finishes into an entry nobody
+    // holds. Collected first, because forgetBatch edits the map.
+    std::vector<std::string> paths;
+    for (const auto& [path, batch] : m_prepared) paths.push_back(path);
+    for (const std::string& path : paths) forgetBatch(path);
+}
+
+SerializationResult SceneManager::Prepare(const std::string& path) {
+    if (m_prepared.count(path) != 0) return { true, "'" + path + "' is already prepared." };
+
+    // The real loader, into a registry of its own and under a quiet load context (core/AssetDatabase.hpp): the asset database's counts and its warnings about identities that do not
+    // resolve belong to the load that is real, and this one is a rehearsal of it. Anything else the loader says (a clamped solver setting) it says again when the scene is loaded.
+    entt::registry staging;
+    SerializationResult parsed;
+    {
+        AssetDatabase::ScopedLoadContext rehearsal(true);
+        parsed = SceneSerializer::Deserialize(staging, path);
+    }
+    if (!parsed.ok) return parsed;   // prepares nothing, and LastLoadFailed is the primary scene's loads' answer, not this one's
+
+    // Whether a colour picture is read as sRGB is a setting of the scene (RenderSettings::SceneEncoding), which is the other half of the registry's key.
+    const RenderSettings* settings = staging.ctx().find<RenderSettings>();
+    const bool decodeColour = settings == nullptr || settings->decodesColourTextures();
+
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    PreparedBatch batch;
+    std::set<std::pair<int, std::string>> seen;
+    const auto note = [&](PrefetchKind kind, const std::string& key, bool asked) {
+        if (asked && seen.insert({static_cast<int>(kind), key}).second) batch.entries.push_back({static_cast<int>(kind), key});
+    };
+    for (const CollectedAssetRef& ref : AssetRefs::Collect(staging, {.bulk = true, .derived = true})) {
+        if (ref.row == nullptr || ref.path.empty()) continue;
+        switch (ref.row->kind) {
+            case AssetKind::Mesh:
+                note(PrefetchKind::Mesh, AssetPrefetch::MeshKey(ref.path), cache.RequestMesh(ref.path));
+                break;
+            case AssetKind::Texture: {
+                const bool srgb = ref.row->space != TextureSpace::Data && decodeColour;
+                note(PrefetchKind::Texture, AssetPrefetch::TextureKey(ref.path, srgb), cache.RequestTexture(ref.path, srgb));
+                break;
+            }
+            case AssetKind::Audio:
+                note(PrefetchKind::Clip, AssetPrefetch::ClipKey(ref.path), cache.RequestClip(ref.path));
+                break;
+            default:
+                break;   // hulls, UI pictures, materials, cues and environments are not decoded ahead (core/AssetPrefetch.hpp)
+        }
+    }
+    const size_t asked = batch.entries.size();
+    m_prepared[path] = std::move(batch);
+    return { true, "Preparing " + path + ": " + std::to_string(asked) + " decode(s) asked for." };
+}
+
+void SceneManager::waitForBatch(const std::string& path) const {
+    const auto found = m_prepared.find(path);
+    if (found == m_prepared.end()) return;
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    for (const PreparedEntry& entry : found->second.entries) cache.WaitFor(static_cast<PrefetchKind>(entry.kind), entry.key);
+}
+
+void SceneManager::forgetBatch(const std::string& path) {
+    const auto found = m_prepared.find(path);
+    if (found == m_prepared.end()) return;
+    PreparedBatch batch = std::move(found->second);
+    m_prepared.erase(found);
+    // What no other batch asked for as well. (The cache keeps one entry per key however many scenes name it.)
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    for (const PreparedEntry& entry : batch.entries) {
+        bool shared = false;
+        for (const auto& [otherPath, other] : m_prepared) {
+            for (const PreparedEntry& candidate : other.entries) shared = shared || (candidate.kind == entry.kind && candidate.key == entry.key);
+        }
+        if (!shared) cache.Forget(static_cast<PrefetchKind>(entry.kind), entry.key);
+    }
+}
+
+void SceneManager::forgetBatchKeepingDecodes(const std::string& path) {
+    const auto found = m_prepared.find(path);
+    if (found == m_prepared.end()) return;
+    // The decodes outlive the batch: they are the registries' to take after the swap, so they are stamped as wanted by THIS load (AssetPrefetch::Keep) before the manager lets go of the list.
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    for (const PreparedEntry& entry : found->second.entries) cache.Keep(static_cast<PrefetchKind>(entry.kind), entry.key);
+    m_prepared.erase(found);
+}
+
+void SceneManager::Unprepare(const std::string& path) {
+    forgetBatch(path);
+}
+
+bool SceneManager::IsPrepared(const std::string& path) const {
+    const PrepareProgress progress = Progress(path);
+    return progress.available && progress.known && progress.done == progress.total;
+}
+
+SceneManager::PrepareProgress SceneManager::Progress(const std::string& path) const {
+    PrepareProgress progress;
+    if (TickScope::Active()) {
+        if (!m_saidProgressIsUnavailable) {
+            m_saidProgressIsUnavailable = true;
+            SUPERSONIC_LOG_WARN("SceneManager") << "Progress and IsPrepared were asked inside a tick and answer 'unavailable': what they say moves with the speed of a worker, and the simulation "
+                                                   "must not. Ask from the code that draws the loading screen, outside the tick. (Said once.)" << std::endl;
+        }
+        return progress;
+    }
+    progress.available = true;
+    const auto found = m_prepared.find(path);
+    if (found == m_prepared.end()) return progress;
+    progress.known = true;
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    progress.total = found->second.entries.size();
+    for (const PreparedEntry& entry : found->second.entries) {
+        const PrefetchState state = cache.StateOf(static_cast<PrefetchKind>(entry.kind), entry.key);
+        if (state != PrefetchState::Pending) ++progress.done;
+        if (state == PrefetchState::Failed) ++progress.failed;
+    }
+    return progress;
+}
+
 bool SceneManager::ApplyPendingOperation(entt::registry& registry, SceneOperationResult& outResult) {
     if (m_pendingOperations.empty()) return false;
 
@@ -89,7 +220,9 @@ bool SceneManager::ApplyPendingOperation(entt::registry& registry, SceneOperatio
         outResult.result = SceneMembership::Unload(registry, operation.id);
     } else {
         outResult.kind = SceneOperation::Kind::Additive;
+        waitForBatch(operation.path);   // a scene prepared and not finished is waited for here, never deferred (Prepare)
         outResult.result = SceneSerializer::DeserializeAdditive(registry, operation.path, operation.id);
+        if (outResult.result.ok) forgetBatchKeepingDecodes(operation.path);
     }
     m_lastOperationFailed = !outResult.result.ok;
     m_lastOperationMessage = outResult.result.message;
@@ -114,6 +247,7 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         m_lastLoadFailed = false;
         m_lastLoadMessage = outResult.message;
         publishLoad(registry, left, m_currentPath, LoadMode::Replace, true, outResult);
+        AssetPrefetch::Get().EndOfLoad();   // what the level before this one left unclaimed in the decode cache goes now (core/AssetPrefetch.hpp)
         return true;
     }
 
@@ -125,6 +259,7 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
     m_pendingPath.clear();
     m_pendingMode = LoadMode::Replace;
 
+    waitForBatch(path);   // a scene prepared and not finished is waited for here, never deferred: the swap's tick is the request's (Prepare)
     outResult = SceneSerializer::Deserialize(registry, path, mode);
 
     // Only adopt the path on success. Deserialize is deliberately
@@ -138,6 +273,8 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         m_currentPath = path;
         m_dirty = false;
         publishLoad(registry, left, m_currentPath, mode, false, outResult);
+        forgetBatchKeepingDecodes(path);   // the batch is spent; its decodes are the registries' to take after the swap, and age out two loads on
+        AssetPrefetch::Get().EndOfLoad();
     }
     return true;
 }

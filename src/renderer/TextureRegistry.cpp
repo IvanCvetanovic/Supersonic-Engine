@@ -15,6 +15,8 @@
 // core/StbImageImplementation.cpp, where its warnings are not the engine's.
 #include <stb_image.h>
 
+#include "core/AssetPrefetch.hpp"
+
 namespace Supersonic {
 
 namespace {
@@ -282,14 +284,25 @@ uint32_t TextureRegistry::Acquire(const std::string& path, bool srgb, uint32_t f
     int width = 0;
     int height = 0;
     int channels = 0;
+    // A decode a worker made ahead of the request (core/AssetPrefetch.hpp, X4): taken, waited for if it is still running, and never installed when it
+    // failed - a failed or absent one falls through to the decode below, which logs and caches the caller's fallback exactly as it always did. The pixels
+    // are ours once taken, so FixAlphaBorder may rewrite them in place as it does the stb_image buffer.
+    DecodedImage prefetched;
+    const bool prefetchHit = AssetPrefetch::Get().TakeImage(key, prefetched);
     // Forced to 4 channels so the upload path only ever deals with RGBA8.
     //
     // Owned by a unique_ptr from the moment it exists: everything below can throw
     // (the upload, the .meta read), and a manual stbi_image_free at the end of the
     // function was skipped by every one of those, leaking the whole decoded image.
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(
-        stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
+        prefetchHit ? nullptr : stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
     stbi_uc* pixels = decoded.get();
+    if (prefetchHit) {
+        pixels = prefetched.rgba.data();
+        width = prefetched.width;
+        height = prefetched.height;
+        channels = prefetched.channels;
+    }
 
     if (!pixels || width <= 0 || height <= 0) {
         SUPERSONIC_LOG_ERROR("TextureRegistry") << "Could not load '" << path << "': "
@@ -462,6 +475,9 @@ bool TextureRegistry::Invalidate(const std::string& path) {
     // caller asked for that path to be re-read, not for one interpretation.
     bool dropped = false;
     std::vector<uint32_t> deadIds;
+
+    // A decode a worker made of the old bytes is stale the moment the file changed: the next Acquire reads the new ones.
+    AssetPrefetch::Get().ForgetPath(path);
 
     for (const bool srgb : { true, false }) {
         const std::string key = (srgb ? "srgb:" : "data:") + path;

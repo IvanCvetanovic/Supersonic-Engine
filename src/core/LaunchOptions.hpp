@@ -329,6 +329,11 @@ struct LaunchOptions {
     // constructs a SupersonicApp has built a window. A pure function, so that a suite holds the sentence and the position of the call.
     static std::string AppRefusal(const LaunchOptions& options);
 
+    // Whether the run switches the decode cache on (core/AssetPrefetch.hpp, X4): a run a person watches does, and a --hidden capture, a --replay and a --headless run do not, so that nothing
+    // they measure or reproduce depends on a worker's timing. (Nothing a prefetch does is in a hash or a recording either way; this keeps the runs that are compared byte for byte
+    // as close to the base commit's as they can be.) A SimulationHost never constructs a SupersonicApp and so never asks.
+    bool wantsPrefetch() const { return !hidden && !headless && replayPath.empty(); }
+
     static LaunchOptions Parse(int argc, const char* const* argv);
     static const char* Usage();
 };

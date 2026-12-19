@@ -6,6 +6,7 @@
 
 #include "TestHarness.hpp"
 #include "core/Activation.hpp"
+#include "core/AssetPrefetch.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -13,9 +14,11 @@
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
 #include "core/InterpolationSystem.hpp"
+#include "core/JobSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RenderSettings.hpp"
 #include "core/SceneLoadInfo.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneMembership.hpp"
@@ -23,9 +26,16 @@
 #include "core/SimulationClock.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/StateHash.hpp"
+#include "core/TickScope.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 #include <functional>
 #include <set>
 #include <string>
@@ -663,6 +673,422 @@ static void testTheHashSeesAnAdditiveSceneAndAWorldThatNeverUsedOneHashesAsItAlw
 }
 
 
+// ---- X4, step 5: Prepare, and the swap that does not depend on the workers ----------------------------------------------------------------------------
+
+namespace {
+
+// A door a fake decoder waits at until a test opens it (bounded, so a test that forgets to open it fails and does not hang).
+class Door {
+public:
+    void open() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_open = true;
+        }
+        m_changed.notify_all();
+    }
+    void enter() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_entered = true;
+        }
+        m_changed.notify_all();
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_changed.wait_for(lock, std::chrono::seconds(20), [this] { return m_open; });
+    }
+    bool waitEntered() {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, std::chrono::seconds(20), [this] { return m_entered; });
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    bool m_open{false};
+    bool m_entered{false};
+};
+
+struct DecodeLog {
+    std::mutex mutex;
+    std::vector<std::string> keys;
+    void note(const std::string& key) {
+        std::lock_guard<std::mutex> lock(mutex);
+        keys.push_back(key);
+    }
+    bool has(const std::string& key) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::find(keys.begin(), keys.end(), key) != keys.end();
+    }
+    size_t size() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return keys.size();
+    }
+};
+
+// The decoders every case uses: every kind succeeds, notes what it was asked, and the picture decoder waits at `door` when there is one.
+void useFakeDecoders(DecodeLog& log, Door* door = nullptr) {
+    PrefetchDecoders decoders;
+    decoders.image = [&log, door](const std::string& path, DecodedImage& out) {
+        log.note("image " + path);
+        if (door) door->enter();
+        out.width = 1; out.height = 1; out.channels = 4; out.rgba.assign(4, 255);
+        return true;
+    };
+    decoders.mesh = [&log](const std::string& path, GltfLoader::Scene& out) { log.note("mesh " + path); out.ok = true; return true; };
+    decoders.clip = [&log](const std::string& path, AudioClip& out, std::string&) {
+        log.note("clip " + path);
+        out.channels = 1; out.sampleRate = 8000; out.bitsPerSample = 16; out.pcm.assign(8, 1);
+        return true;
+    };
+    AssetPrefetch::Get().SetDecoders(decoders);
+}
+
+void freshCache() {
+    AssetPrefetch::Get().ResetForTest();
+    AssetPrefetch::Get().SetEnabled(true);
+}
+
+// A level that names a model, two pictures (one colour, one data), a clip and an OBJ model that is not decoded ahead.
+void writeLevel(const std::string& path, const std::string& tag, const std::string& picture, bool displayEncoded = false) {
+    entt::registry source;
+    EntityIds::Attach(source);
+    const entt::entity wall = make(source, (tag + "_wall").c_str());
+    source.emplace<MeshComponent>(wall).filePath = "x4/" + tag + "/wall.glb";
+    MaterialComponent& material = source.emplace<MaterialComponent>(wall);
+    material.albedoTexturePath = picture;
+    material.normalTexturePath = "x4/" + tag + "/wall_n.png";
+    const entt::entity speaker = make(source, (tag + "_speaker").c_str());
+    source.emplace<AudioSourceComponent>(speaker).soundFile = "x4/" + tag + "/hum.wav";
+    const entt::entity rock = make(source, (tag + "_rock").c_str());
+    source.emplace<MeshComponent>(rock).filePath = "x4/" + tag + "/rock.obj";
+    if (displayEncoded) {
+        RenderSettings settings;
+        settings.encoding = RenderSettings::SceneEncoding::DisplayEncoded;
+        source.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+    }
+    CHECK_MSG(SceneSerializer::Serialize(source, path).ok, "the level " + path + " is written");
+}
+
+void writeSmallLevel(const std::string& path, const std::string& tag) {
+    entt::registry source;
+    EntityIds::Attach(source);
+    make(source, tag.c_str());
+    CHECK(SceneSerializer::Serialize(source, path).ok);
+}
+
+} // namespace
+
+static void testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_prepare_b_tmp.scene";
+    writeLevel(level, "b", "x4/b/wall.png");
+    entt::registry registry;
+    primaryWorld(registry);
+    const uint64_t before = StateHash::Compute(registry);
+    SceneManager scenes;
+    const std::string openPath = scenes.CurrentPath();
+    const SerializationResult prepared = scenes.Prepare(level);
+    CHECK_MSG(prepared.ok && prepared.message.find("4 decode(s)") != std::string::npos, "prepared, four decodes asked for: " + prepared.message);
+    CHECK_MSG(log.has("mesh x4/b/wall.glb") && log.has("image x4/b/wall.png") && log.has("image x4/b/wall_n.png") && log.has("clip x4/b/hum.wav"), "the model, both pictures and the clip");
+    CHECK_MSG(!log.has("mesh x4/b/rock.obj") && log.size() == 4, "an OBJ is not decoded ahead");
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/b/wall.png") == PrefetchState::Ready, "the colour map under the key a colour read is made under");
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "data:x4/b/wall_n.png") == PrefetchState::Ready, "the normal map as data");
+    CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, "file:x4/b/wall.glb") == PrefetchState::Ready && cache.StateOf(PrefetchKind::Clip, "x4/b/hum.wav") == PrefetchState::Ready, "the model and the clip");
+    const SceneManager::PrepareProgress progress = scenes.Progress(level);
+    CHECK_MSG(progress.available && progress.known && progress.total == 4 && progress.done == 4 && progress.failed == 0 && scenes.IsPrepared(level), "no inline decode is pending: prepared");
+    CHECK_MSG(!scenes.Progress("never_prepared.scene").known && !scenes.IsPrepared("never_prepared.scene"), "a scene nobody prepared is unknown and not prepared");
+    CHECK_MSG(StateHash::Compute(registry) == before && scenes.CurrentPath() == openPath && !scenes.HasPending() && !scenes.LastLoadFailed(), "and nothing of the open scene, the manager or the world moved");
+
+    // A scene whose rendering is display-encoded reads its colour maps as data.
+    const std::string flat = "test_sceneload_prepare_flat_tmp.scene";
+    writeLevel(flat, "c", "x4/c/wall.png", true);
+    CHECK(scenes.Prepare(flat).ok);
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "data:x4/c/wall.png") == PrefetchState::Ready && cache.StateOf(PrefetchKind::Texture, "srgb:x4/c/wall.png") == PrefetchState::None,
+              "a display-encoded scene's colour map is requested as data, which is the key its registry will ask under");
+    std::remove(level.c_str());
+    std::remove(flat.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testPreparingTheSameSceneTwiceIsOneBatch() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_twice_tmp.scene";
+    writeLevel(level, "d", "x4/d/wall.png");
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    const size_t asked = log.size();
+    const SerializationResult again = scenes.Prepare(level);
+    CHECK_MSG(again.ok && again.message.find("already prepared") != std::string::npos, "the second call says so: " + again.message);
+    CHECK_MSG(log.size() == asked && AssetPrefetch::Get().GetCounts().requested == asked, "and asks for nothing");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testAPrepareThatFailsPreparesNothingAndLeavesTheLastLoadsAnswerAlone() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    SerializationResult applied;
+    scenes.RequestLoad("test_sceneload_no_such_level.scene");
+    CHECK(scenes.ApplyPending(registry, applied) && !applied.ok && scenes.LastLoadFailed());
+    const std::string failedMessage = scenes.LastLoadMessage();
+    const SerializationResult refused = scenes.Prepare("test_sceneload_no_such_prepared_level.scene");
+    CHECK_MSG(!refused.ok && refused.message.find("No scene file at") != std::string::npos, "a file that is not there is refused with the loader's sentence: " + refused.message);
+    CHECK_MSG(log.size() == 0 && !scenes.Progress("test_sceneload_no_such_prepared_level.scene").known, "nothing was prepared and nothing decoded");
+    CHECK_MSG(scenes.LastLoadFailed() && scenes.LastLoadMessage() == failedMessage, "and the answer of the last primary load, a failure here, is as it was");
+    // And the other way: after a load that succeeded, a Prepare that fails does not turn its answer into a failure.
+    const std::string good = "test_sceneload_prepare_ok_tmp.scene";
+    writeSmallLevel(good, "ok");
+    scenes.RequestLoad(good);
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok && !scenes.LastLoadFailed());
+    const std::string text = "test_sceneload_prepare_garbage_tmp.scene";
+    {
+        std::FILE* file = std::fopen(text.c_str(), "w");
+        if (file != nullptr) { std::fputs("this is not a scene", file); std::fclose(file); }
+    }
+    CHECK_MSG(!scenes.Prepare(text).ok && !scenes.LastLoadFailed() && !scenes.HasPending(), "a file that does not parse is refused and the manager's primary answer stays a success");
+    std::remove(good.c_str());
+    std::remove(text.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testALoadOfAPreparedSceneSwapsAtOnceAndOfAnUnfinishedOneWaitsAndNeverDefers() {
+    JobSystem::Initialize(2);
+    freshCache();
+    DecodeLog log;
+    Door door;
+    useFakeDecoders(log, &door);
+    const std::string level = "test_sceneload_wait_tmp.scene";
+    writeLevel(level, "e", "x4/e/wall.png");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    CHECK(door.waitEntered());
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    SceneManager::PrepareProgress progress = scenes.Progress(level);
+    CHECK_MSG(progress.known && progress.total == 4 && progress.done < progress.total && !scenes.IsPrepared(level), "a picture decoder is still inside its decode: the scene is not prepared");
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/e/wall.png") == PrefetchState::Pending || cache.StateOf(PrefetchKind::Texture, "data:x4/e/wall_n.png") == PrefetchState::Pending,
+              "and one of the two pictures is Pending");
+
+    // The load is asked for while the decodes are unfinished. The door opens a little later; ApplyPending waits for the batch, and the load is APPLIED IN THIS CALL.
+    scenes.RequestLoad(level);
+    std::thread opener([&door] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        door.open();
+    });
+    SerializationResult applied;
+    const bool ran = scenes.ApplyPending(registry, applied);
+    opener.join();
+    CHECK_MSG(ran && applied.ok && scenes.CurrentPath() == level, "the load was applied by the call that was asked to apply it, not deferred to a later one");
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/e/wall.png") != PrefetchState::Pending && cache.StateOf(PrefetchKind::Texture, "data:x4/e/wall_n.png") != PrefetchState::Pending,
+              "by then the batch was over: the swap waited for it");
+    CHECK_MSG(countAll(registry) == 3 && nameOf(registry, registry.view<TagComponent>().front()).rfind("e_", 0) == 0, "and the world is the scene's");
+    CHECK_MSG(!scenes.Progress(level).known, "the batch is spent by the swap");
+    CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, "file:x4/e/wall.glb") == PrefetchState::Ready, "while its decodes stay in the cache for the registries to take");
+
+    // A scene that is prepared and finished swaps at once.
+    const std::string second = "test_sceneload_wait_second_tmp.scene";
+    writeLevel(second, "f", "x4/f/wall.png");
+    CHECK(scenes.Prepare(second).ok);
+    JobSystem::Wait();
+    CHECK(scenes.IsPrepared(second));
+    scenes.RequestLoad(second);
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok && scenes.CurrentPath() == second);
+    JobSystem::Shutdown();
+    std::remove(level.c_str());
+    std::remove(second.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testAPrepareThenADifferentLoadKeepsTheBatchAndALateWorkerCompletesIntoTheCache() {
+    JobSystem::Initialize(2);
+    freshCache();
+    DecodeLog log;
+    Door door;
+    useFakeDecoders(log, &door);
+    const std::string wanted = "test_sceneload_later_b_tmp.scene";
+    const std::string other = "test_sceneload_later_a_tmp.scene";
+    writeLevel(wanted, "g", "x4/g/wall.png");
+    writeSmallLevel(other, "other");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare(wanted).ok);
+    CHECK(door.waitEntered());
+    AssetPrefetch& cache = AssetPrefetch::Get();
+
+    // A different scene is loaded while the decodes of the prepared one are still running: nothing waits for them, and the batch stays.
+    scenes.RequestLoad(other);
+    SerializationResult applied;
+    CHECK_MSG(scenes.ApplyPending(registry, applied) && applied.ok && scenes.CurrentPath() == other, "the other scene loads at once, with the door still shut");
+    CHECK_MSG(scenes.Progress(wanted).known && !scenes.IsPrepared(wanted), "the batch of the scene that was not loaded is still there, unfinished");
+    CHECK_MSG(cache.GetCounts().pending > 0, "and its decodes are still running");
+
+    // The worker finishes AFTER the swap and completes into the cache.
+    door.open();
+    JobSystem::Wait();
+    CHECK_MSG(scenes.IsPrepared(wanted) && cache.GetCounts().pending == 0 && cache.GetCounts().ready == 4, "all four are Ready now");
+    scenes.RequestLoad(wanted);
+    CHECK_MSG(scenes.ApplyPending(registry, applied) && applied.ok && scenes.CurrentPath() == wanted && !scenes.Progress(wanted).known, "and loading the scene that was prepared uses the batch up");
+    CHECK_MSG(cache.GetCounts().ready == 4, "its decodes are still there, for the registries to take after the swap, although another load came between the request and this one (AssetPrefetch::Keep)");
+    // Nothing takes them: the next load releases them (AssetPrefetch::EndOfLoad).
+    scenes.RequestLoad(other);
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok);
+    CHECK_MSG(cache.GetCounts().ready == 0, "and the load after that releases them");
+    JobSystem::Shutdown();
+    std::remove(wanted.c_str());
+    std::remove(other.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testUnprepareAndTheManagersEndReleaseWhatOnlyTheBatchAskedFor() {
+    JobSystem::Initialize(2);
+    freshCache();
+    DecodeLog log;
+    Door door;
+    useFakeDecoders(log, &door);
+    const std::string first = "test_sceneload_unprep_a_tmp.scene";
+    const std::string second = "test_sceneload_unprep_b_tmp.scene";
+    writeLevel(first, "h", "x4/shared/wall.png");
+    writeLevel(second, "i", "x4/shared/wall.png");   // the same picture as the first
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    {
+        SceneManager scenes;
+        CHECK(scenes.Prepare(first).ok);
+        CHECK(door.waitEntered());
+        CHECK(scenes.Prepare(second).ok);
+        CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/shared/wall.png") != PrefetchState::None, "the shared picture has one entry");
+        scenes.Unprepare(first);
+        CHECK_MSG(!scenes.Progress(first).known && scenes.Progress(second).known, "the first batch is gone and the second stays");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/shared/wall.png") != PrefetchState::None, "the picture the second still wants is kept");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, "file:x4/h/wall.glb") == PrefetchState::None, "and what only the first asked for is released");
+        scenes.Unprepare("never_prepared.scene");   // not an error
+        // A decode is still inside the decoder when the manager goes out of scope.
+    }
+    CHECK_MSG(cache.GetCounts().pending == 0 && cache.GetCounts().ready == 0 && cache.StateOf(PrefetchKind::Texture, "srgb:x4/shared/wall.png") == PrefetchState::None,
+              "the manager's end forgets its batches, the unfinished decode included");
+    door.open();
+    JobSystem::Wait();   // the worker finishes into an entry nobody holds
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/shared/wall.png") == PrefetchState::None, "and what it made is nobody's");
+    JobSystem::Shutdown();
+    std::remove(first.c_str());
+    std::remove(second.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testAStopOrASnapshotRestoreDoesNotCancelAPreparedBatch() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_stop_tmp.scene";
+    writeLevel(level, "j", "x4/j/wall.png");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    // What Play and Stop do to the manager (ForgetLastLoad) and to the world (a snapshot restore, which goes through the serializer and not through the manager).
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    scenes.ForgetLastLoad();
+    CHECK(SceneSerializer::DeserializeFromString(registry, snapshot).ok);
+    CHECK_MSG(scenes.IsPrepared(level) && AssetPrefetch::Get().GetCounts().ready == 4, "the batch is where it was: a Stop does not cancel a Prepare");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testProgressIsRefusedInsideATickAndSaysSoOnce() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_tick_tmp.scene";
+    writeLevel(level, "k", "x4/k/wall.png");
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    Log::Clear();
+    CHECK_MSG(!TickScope::Active(), "no tick is running here");
+    {
+        const TickScope tick;
+        CHECK_MSG(TickScope::Active(), "inside one");
+        const SceneManager::PrepareProgress inside = scenes.Progress(level);
+        CHECK_MSG(!inside.available && !inside.known && inside.total == 0, "Progress is unavailable, and says nothing else");
+        CHECK_MSG(!scenes.IsPrepared(level), "and so is IsPrepared, though the scene is prepared");
+        {
+            const TickScope nested;   // a tick run by a tick: the inner one's end does not end the outer
+        }
+        CHECK_MSG(TickScope::Active() && !scenes.Progress(level).available, "a nested scope's end leaves the outer one");
+    }
+    int said = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) said += entry.category == "SceneManager" && entry.message.find("inside a tick") != std::string::npos ? 1 : 0;
+    CHECK_MSG(said == 1, "the refusal is logged once however many times it was asked");
+    CHECK_MSG(!TickScope::Active() && scenes.Progress(level).available && scenes.IsPrepared(level), "outside the tick the answers are back");
+    bool onAnotherThread = true;
+    std::thread other([&] {
+        const TickScope tick;
+        onAnotherThread = TickScope::Active();
+    });
+    other.join();
+    CHECK_MSG(onAnotherThread && !TickScope::Active(), "a tick on another thread is that thread's: this one is not inside it");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testAnAdditiveLoadOfAPreparedSceneWaitsForItsBatchToo() {
+    JobSystem::Initialize(2);
+    freshCache();
+    DecodeLog log;
+    Door door;
+    useFakeDecoders(log, &door);
+    const std::string level = "test_sceneload_additive_prep_tmp.scene";
+    writeLevel(level, "m", "x4/m/wall.png");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    CHECK(door.waitEntered());
+    scenes.RequestAdditive(level, 1);
+    std::thread opener([&door] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        door.open();
+    });
+    SceneOperationResult operation;
+    const bool ran = scenes.ApplyPendingOperation(registry, operation);
+    opener.join();
+    CHECK_MSG(ran && operation.result.ok && operation.id == 1 && countAll(registry) == 5, "the additive load is applied in the call that was asked, after waiting for the batch");
+    CHECK_MSG(!scenes.Progress(level).known && AssetPrefetch::Get().GetCounts().pending == 0, "the batch is spent and over");
+    JobSystem::Shutdown();
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testWithTheCacheOffAPrepareIsADryRunOfTheLoad() {
+    JobSystem::Shutdown();
+    AssetPrefetch::Get().ResetForTest();   // off
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_dry_tmp.scene";
+    writeLevel(level, "n", "x4/n/wall.png");
+    SceneManager scenes;
+    const SerializationResult dry = scenes.Prepare(level);
+    CHECK_MSG(dry.ok && dry.message.find("0 decode(s)") != std::string::npos && log.size() == 0, "the scene is read and checked and nothing is decoded: " + dry.message);
+    CHECK_MSG(scenes.IsPrepared(level) && scenes.Progress(level).total == 0, "a batch with nothing to wait for is prepared");
+    CHECK_MSG(!scenes.Prepare("test_sceneload_dry_missing.scene").ok, "and a file that is not there is refused all the same");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
 static void runTests() {
     testAnAdditiveLoadPutsTheFilesEntitiesBesideTheOpenSceneInFileOrder();
     testAnAdditiveLoadLeavesTheWorldsSettingsItsClockItsEventsAndItsGenerationAlone();
@@ -682,7 +1108,19 @@ static void runTests() {
     testTheGlobalsTheLoadInfoAndTheGenerationSurviveALoadAndAnUnloadAndAReplaceStillCountsAsOne();
     testTwoScenesLoadedInTheSameOrderHashTheSameEveryTimeAndAnotherOrderDiffers();
     testTheHashSeesAnAdditiveSceneAndAWorldThatNeverUsedOneHashesAsItAlwaysDid();
+
+    // X4, step 5.
+    testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse();
+    testPreparingTheSameSceneTwiceIsOneBatch();
+    testAPrepareThatFailsPreparesNothingAndLeavesTheLastLoadsAnswerAlone();
+    testALoadOfAPreparedSceneSwapsAtOnceAndOfAnUnfinishedOneWaitsAndNeverDefers();
+    testAPrepareThenADifferentLoadKeepsTheBatchAndALateWorkerCompletesIntoTheCache();
+    testUnprepareAndTheManagersEndReleaseWhatOnlyTheBatchAskedFor();
+    testAStopOrASnapshotRestoreDoesNotCancelAPreparedBatch();
+    testProgressIsRefusedInsideATickAndSaysSoOnce();
+    testAnAdditiveLoadOfAPreparedSceneWaitsForItsBatchToo();
+    testWithTheCacheOffAPrepareIsADryRunOfTheLoad();
 }
 
-// The floor is the count, 190 checks (GCC 13.3, Release): nothing here depends on a device, a plugin or the machine, so every configuration reaches it.
-TEST_MAIN("test_sceneload", 190)
+// The floor is the count, 274 checks (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make the rest): nothing here depends on a device, a plugin or the machine, so every configuration reaches it.
+TEST_MAIN("test_sceneload", 274)

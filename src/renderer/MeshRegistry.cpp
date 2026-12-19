@@ -1,6 +1,7 @@
 #include "renderer/MeshRegistry.hpp"
 
 #include <unordered_map>
+#include "core/AssetPrefetch.hpp"
 #include "core/Log.hpp"
 
 #include "core/ModelLoader.hpp"
@@ -221,7 +222,10 @@ uint32_t MeshRegistry::Acquire(const std::string& primitiveType, const std::stri
             // Merge every primitive in the file into one mesh. The importer has
             // already baked each node's transform into its vertices, so they
             // share a coordinate system.
-            const GltfLoader::Scene scene = GltfLoader::Load(filePath);
+            // A model a worker parsed ahead of the request is taken (waited for if it is still running, so the file is never read twice and its embedded
+            // images are never extracted by two threads); a failed or absent one is read here, and its error logged here, as it always was.
+            GltfLoader::Scene scene;
+            if (!AssetPrefetch::Get().TakeMesh(key, scene)) scene = GltfLoader::Load(filePath);
             if (scene.ok) {
                 // Only primitives that share ONE skin are merged.
                 //
@@ -314,6 +318,7 @@ const MeshMaterial* MeshRegistry::GetMaterial(uint32_t id) const {
 
 
 bool MeshRegistry::Invalidate(const std::string& key) {
+    AssetPrefetch::Get().Forget(PrefetchKind::Mesh, key);
     const auto it = m_lookup.find(key);
     if (it == m_lookup.end()) return false;
 

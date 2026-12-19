@@ -63,6 +63,7 @@
 #include "trace/TraceLayer.hpp"
 
 #include "core/Application.hpp"
+#include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
@@ -124,6 +125,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -140,6 +142,7 @@
 #include <new>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -7536,6 +7539,166 @@ void testARunThatOpensAndClosesASceneBesideItsOwnIsRecordedAndReplayedByTheRunsT
     restHeadlessProcess();
 }
 
+// X4, step 5: Prepare and the decode cache are not the simulation. A layer of this suite's own prepares a level, asks about it from inside a tick (refused: it is a number that depends on the machine's speed), and a
+// few ticks later asks for the load; the recording of the run is byte for byte the same whether the cache is off, on with no pool (the decodes are over when Prepare returns), on with two workers and
+// decoders that sleep (the load waits for them), or on with decoders that fail (the registries would decode for themselves). The same file is then replayed by a run with the cache on.
+class PrepareExtra final : public EngineLayer {
+public:
+    PrepareExtra(std::string path, uint64_t prepareAt, uint64_t loadAt, std::shared_ptr<int> answers)
+        : m_path(std::move(path)), m_prepareAt(prepareAt), m_loadAt(loadAt), m_answers(std::move(answers)) {}
+    const char* Name() const override { return "PrepareExtra"; }
+
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        const auto* manager = registry.ctx().find<SceneManager*>();
+        if (clock == nullptr || manager == nullptr || *manager == nullptr) return;
+        if (!m_prepared && clock->tick >= m_prepareAt) {
+            (void)(*manager)->Prepare(m_path);
+            m_prepared = true;
+        }
+        if (m_prepared) {
+            // Inside a tick these answer "unavailable" whatever the workers have done, so nothing in the world can depend on how far they got.
+            const SceneManager::PrepareProgress progress = (*manager)->Progress(m_path);
+            if (progress.available || (*manager)->IsPrepared(m_path)) ++*m_answers;
+        }
+        if (!m_asked && clock->tick >= m_loadAt) {
+            (*manager)->RequestLoad(m_path);
+            m_asked = true;
+        }
+    }
+
+private:
+    std::string m_path;
+    uint64_t m_prepareAt;
+    uint64_t m_loadAt;
+    std::shared_ptr<int> m_answers;
+    bool m_prepared{false};
+    bool m_asked{false};
+};
+
+// A level with a model, two pictures, a clip and a static floor and a ball: assets that do not exist on disk (the headless host has no registry to ask for them; the decode cache is handed fake decoders).
+const std::string& preparedLevel() {
+    static const std::string path = [] {
+        entt::registry source;
+        const auto floor = source.create();
+        source.emplace<TagComponent>(floor, "x4_level_floor");
+        source.emplace<TransformComponent>(floor, glm::vec3(0.0f, -1.0f, 0.0f));
+        source.emplace<BoxColliderComponent>(floor);
+        source.emplace<MeshComponent>(floor).filePath = "x4/proof/wall.glb";
+        MaterialComponent& material = source.emplace<MaterialComponent>(floor);
+        material.albedoTexturePath = "x4/proof/wall.png";
+        material.normalTexturePath = "x4/proof/wall_n.png";
+        const auto ball = source.create();
+        source.emplace<TagComponent>(ball, "x4_level_ball");
+        source.emplace<TransformComponent>(ball, glm::vec3(0.0f, 6.0f, 0.0f));
+        source.emplace<RigidBodyComponent>(ball);
+        source.emplace<SphereColliderComponent>(ball);
+        source.emplace<AudioSourceComponent>(ball).soundFile = "x4/proof/hum.wav";
+        fs::create_directories(scratchDirectory());
+        const fs::path file = scratchDirectory() / "x4_prepared_level.scene";
+        CHECK_MSG(SceneSerializer::Serialize(source, file.string()).ok, "the prepared level is written");
+        return file.string();
+    }();
+    return path;
+}
+
+// `answers` counts the times the layer was told a number by Progress or IsPrepared from inside a tick: the contract is that it is never told one.
+HeadlessAttach preparingLayer(uint64_t prepareAt, uint64_t loadAt, const std::shared_ptr<int>& answers) {
+    return [prepareAt, loadAt, answers](SimulationHost& host) { host.PushLayer(std::make_unique<PrepareExtra>(preparedLevel(), prepareAt, loadAt, answers)); };
+}
+
+void testPreparingALevelChangesNothingTheRunRecordsWhateverTheDecodersDo() {
+    restHeadlessProcess();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+
+    // The control: the same layer, asking for the load at tick 60 and never preparing (its prepare tick is out of the run).
+    const auto answers = std::make_shared<int>(0);
+    HeadlessOutcome controlRun;
+    const fs::path control = recordHeadless(kMainScene, 120, "headless_prepare_control", 1.0f / 60.0f, preparingLayer(1000000, 60, answers), &controlRun);
+    if (control.empty()) return;
+    const std::string controlText = readTextFile(control);
+    CHECK_MSG(controlText.find("\nload 60 replace " + preparedLevel() + "\n") != std::string::npos || controlText.find("\nload 60 ") != std::string::npos,
+              "the control run's recording holds the load at tick 60: " + controlText.substr(0, 300));
+    const std::string controlHash = headlessField(controlRun.out, "hash");
+    CHECK_MSG(headlessField(controlRun.out, "result") == "ok" && !controlHash.empty(), "and the control ended well: " + controlRun.out);
+
+    struct Mode {
+        const char* tag;
+        bool cacheOn;
+        unsigned workers;
+        bool sleeps;
+        bool fails;
+    };
+    const Mode modes[] = {
+        {"off", false, 0, false, false},
+        {"inline", true, 0, false, false},
+        {"pool-sleeping", true, 2, true, false},
+        {"pool-failing", true, 2, false, true},
+    };
+    for (const Mode& mode : modes) {
+        cache.ResetForTest();
+        if (mode.workers > 0) JobSystem::Initialize(mode.workers);
+        cache.SetEnabled(mode.cacheOn);
+        PrefetchDecoders decoders;
+        decoders.image = [&mode](const std::string&, DecodedImage& out) {
+            if (mode.sleeps) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            if (mode.fails) return false;
+            out.rgba.assign(16, 1);
+            out.width = 2;
+            out.height = 2;
+            out.channels = 4;
+            return true;
+        };
+        decoders.mesh = [&mode](const std::string&, GltfLoader::Scene& out) {
+            if (mode.sleeps) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            if (mode.fails) return false;
+            out.ok = true;
+            return true;
+        };
+        decoders.clip = [&mode](const std::string&, AudioClip&, std::string& error) {
+            if (mode.sleeps) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            if (mode.fails) { error = "x4 fake failure"; return false; }
+            return true;
+        };
+        cache.SetDecoders(decoders);
+
+        HeadlessOutcome run;
+        const std::string tag = std::string("headless_prepare_") + mode.tag;
+        const fs::path file = recordHeadless(kMainScene, 120, tag, 1.0f / 60.0f, preparingLayer(50, 60, answers), &run);
+        if (!file.empty()) {
+            CHECK_MSG(readTextFile(file) == controlText, std::string(mode.tag) + ": the recording is byte for byte the control's (the same load line, the same checkpoints)");
+            CHECK_MSG(headlessField(run.out, "hash") == controlHash && headlessField(run.out, "result") == "ok", std::string(mode.tag) + ": and the run ends on the control's hash: " + run.out);
+            const AssetPrefetch::Counts counts = cache.GetCounts();
+            if (mode.cacheOn && !mode.fails) CHECK_MSG(counts.requested == 4, std::string(mode.tag) + ": the cache did decode the four assets of the level (model, two pictures, clip): " + std::to_string(counts.requested));
+            if (!mode.cacheOn) CHECK_MSG(counts.requested == 0, std::string(mode.tag) + ": with the cache off nothing was decoded");
+            // The same recording, replayed by a run that prepares and has the cache in this mode, reproduces: the file does not know the cache exists.
+            const HeadlessOutcome replay = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, preparingLayer(50, 60, answers));
+            CHECK_MSG(replay.code == 0 && headlessField(replay.out, "hash") == controlHash, std::string(mode.tag) + ": and a replay of it reproduces on the same hash: " + replay.out + replay.err);
+        }
+        cache.SetEnabled(false);
+        if (mode.workers > 0) {
+            JobSystem::Wait();
+            JobSystem::Shutdown();
+        }
+        cache.ResetForTest();
+        restHeadlessProcess();
+    }
+
+    // The control's file, replayed by a run that prepares with the cache ON and workers: the file was made by a run that never prepared.
+    cache.ResetForTest();
+    JobSystem::Initialize(2);
+    cache.SetEnabled(true);
+    const HeadlessOutcome crossed = replayHeadless(kMainScene, control, 0, 1.0f / 60.0f, preparingLayer(50, 60, answers));
+    CHECK_MSG(crossed.code == 0 && headlessField(crossed.out, "hash") == controlHash, "a recording made by a run that never prepared is reproduced by one that prepares with the cache on: " + crossed.out + crossed.err);
+    cache.SetEnabled(false);
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+    cache.ResetForTest();
+    CHECK_MSG(*answers == 0, "and in none of the runs was the layer told a number from inside a tick (" + std::to_string(*answers) + " answers)");
+    restHeadlessProcess();
+}
+
 void testHeadlessRefusesWhatItCannotRun() {
     // EVERY FAILURE THE APP LOGS AND GOES ON FROM, which a run nobody watches must not: exit 2 ("could not run"), one line on stderr led by `[Headless]`, and NO result line (a
     // verifier that finds none knows the run never happened, whatever the code says).
@@ -8929,6 +9092,7 @@ static void runTests() {
     testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun();
     testARunThatLoadsASceneIsRecordedAndReplayedByTheRunsTick();
     testARunThatOpensAndClosesASceneBesideItsOwnIsRecordedAndReplayedByTheRunsTick();   // X4, step 1
+    testPreparingALevelChangesNothingTheRunRecordsWhateverTheDecodersDo();   // X4, step 5
     testHeadlessRefusesWhatItCannotRun();
     testHeadlessInputIsAwayAndTheWindowIsUnfocused();
     testTheCtxContractOfAHeadlessHost();
@@ -9000,4 +9164,7 @@ static void runTests() {
 // (Wave 4 integration: S19's floor 2046 plus the 19 checks of S31's review pass that need no plugin, measured on the merged tree: 2067 with no plugin beside the binary, 2081 where there is one.)
 // X4, step 1 (an additive load and an unload through the real driver: the recording, the replay at one and two ticks a frame, the corrupted checkpoints, four ways a replay makes another run; eighteen
 // checks): 2085 with no plugin beside the binary and 2099 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
-TEST_MAIN("test_simdriver", 2085)
+// X4, step 5 (a level prepared, asked about from inside a tick and loaded, through the real driver with the decode cache off, inline, on workers with sleeping decoders and with failing ones: the five
+// recordings byte for byte the control's, the replays and a cross-replay reproducing, no answer given to a layer inside a tick; fourteen checks, none needing the plugin): 2110 with no plugin
+// beside the binary and 2124 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 2110)

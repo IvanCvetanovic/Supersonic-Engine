@@ -18,6 +18,8 @@ struct Job {
     uint32_t groupIndex{0};
     uint32_t begin{0};
     uint32_t end{0};
+    // Called once after the group's items have run (or one of them threw), before the pool's counter comes down: a dispatch's handle counts its groups through it.
+    std::function<void()> finished;
 };
 
 struct Pool {
@@ -72,6 +74,8 @@ bool JobSystem::tryRunOneJob() {
     } catch (...) {
         SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw a non-std exception." << std::endl;
     }
+
+    if (job.finished) job.finished();
 
     p.pending.fetch_sub(1, std::memory_order_release);
     return true;
@@ -208,9 +212,9 @@ void JobSystem::Execute(const std::function<void()>& task) {
     p.wake.notify_one();
 }
 
-void JobSystem::Dispatch(uint32_t jobCount, uint32_t groupSize,
-                         const std::function<void(JobArgs)>& task) {
-    if (jobCount == 0 || !task) return;
+JobHandle JobSystem::Dispatch(uint32_t jobCount, uint32_t groupSize,
+                              const std::function<void(JobArgs)>& task) {
+    if (jobCount == 0 || !task) return JobHandle();
     if (groupSize == 0) groupSize = 1;
 
     // Inline when there is no pool, or when the whole dispatch is one group -
@@ -227,8 +231,15 @@ void JobSystem::Dispatch(uint32_t jobCount, uint32_t groupSize,
         for (uint32_t i = 0; i < jobCount; ++i) {
             task(JobArgs{i, 0});
         }
-        return;
+        return JobHandle();
     }
+
+    // The dispatch's own completion: the last group to finish stores `done`. The decrement is acq_rel so that every group's writes are visible to the thread that makes the last one, and its
+    // release store of `done` hands them all to whoever sees the handle done.
+    JobHandle handle;
+    handle.m_state = std::make_shared<JobHandle::State>();
+    auto remaining = std::make_shared<std::atomic<uint32_t>>(groupCount);
+    std::shared_ptr<JobHandle::State> state = handle.m_state;
 
     Pool& p = pool();
     p.pending.fetch_add(groupCount, std::memory_order_acquire);
@@ -241,10 +252,16 @@ void JobSystem::Dispatch(uint32_t jobCount, uint32_t groupSize,
             job.begin = group * groupSize;   // below jobCount by construction, so it fits
             job.end = static_cast<uint32_t>(
                 std::min<uint64_t>(static_cast<uint64_t>(job.begin) + groupSize, jobCount));
+            job.finished = [remaining, state] {
+                if (remaining->fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                    state->done.store(true, std::memory_order_release);
+                }
+            };
             p.queue.push_back(std::move(job));
         }
     }
     p.wake.notify_all();
+    return handle;
 }
 
 bool JobSystem::IsBusy() {

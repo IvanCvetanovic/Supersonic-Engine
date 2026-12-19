@@ -419,6 +419,74 @@ static void testAHandleOutlivesTheJobsTaskAndThePool() {
     CHECK_MSG(all && count.load() == 50, "fifty queued jobs have all run when Shutdown returns, and every handle is done");
 }
 
+static void testADispatchHandsBackItsOwnCompletion() {
+    // X4, step 3. Without a pool, or for a dispatch of one group, the work ran before Dispatch returned and the handle names nothing: it is done. With a pool and several groups it is a
+    // handle of the dispatch's own, done exactly when every group has run, and whatever the groups wrote is there to read after its Wait.
+    JobSystem::Shutdown();
+    std::vector<int> inline_(300, 0);
+    const JobHandle none = JobSystem::Dispatch(300u, 64u, [&](JobSystem::JobArgs args) { inline_[args.jobIndex] = 1; });
+    CHECK_MSG(none.IsDone() && !none.Failed() && std::accumulate(inline_.begin(), inline_.end(), 0) == 300, "no pool: the dispatch ran here and its handle is done");
+    CHECK_MSG(JobSystem::Dispatch(0u, 64u, [](JobSystem::JobArgs) {}).IsDone(), "an empty dispatch is a handle that is done");
+
+    JobSystem::Initialize(3);
+    std::vector<int> sums(5000, 0);
+    const JobHandle handle = JobSystem::Dispatch(5000u, 100u, [&](JobSystem::JobArgs args) { sums[args.jobIndex] = static_cast<int>(args.jobIndex) + 1; });
+    handle.Wait();
+    CHECK(handle.IsDone());
+    long long total = 0;
+    for (const int value : sums) total += value;
+    CHECK_MSG(total == 5000LL * 5001LL / 2, "every item of every group had run when Wait returned, and its write is visible here");
+    CHECK_MSG(JobSystem::Dispatch(10u, 100u, [](JobSystem::JobArgs) {}).IsDone(), "one group runs inline even with a pool: nothing to wait for");
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testADispatchesWaitDoesNotWaitForEveryOtherJob() {
+    // The reason Dispatch hands a handle back. One worker is held by a job that does not end until the test says so; a dispatch made now and waited on through its handle completes (the
+    // waiting thread runs its groups) while the pool still has that job: the pool-wide wait would not have returned.
+    JobSystem::Initialize(1);
+    std::atomic<bool> blockerStarted{false};
+    std::atomic<bool> release{false};
+    const JobHandle blocker = JobSystem::Submit([&] {
+        blockerStarted.store(true);
+        while (!release.load()) std::this_thread::yield();
+    });
+    while (!blockerStarted.load()) std::this_thread::yield();
+    std::atomic<int> ran{0};
+    const JobHandle handle = JobSystem::Dispatch(400u, 50u, [&](JobSystem::JobArgs) { ran.fetch_add(1); });
+    handle.Wait();
+    CHECK_EQ(ran.load(), 400);
+    CHECK_MSG(!blocker.IsDone() && JobSystem::IsBusy(), "the dispatch's wait returned while an unrelated job was still running");
+    release.store(true);
+    blocker.Wait();
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testAJobCanDispatchAndWaitForItsOwnDispatch() {
+    // What a glTF decoded on a worker does (MeshData::computeTangents): a job dispatches and waits. With the pool-wide wait that is a deadlock (the job waits for itself); with the
+    // dispatch's handle it is not, on a pool of one worker or of several, with the outer jobs outnumbering the workers.
+    for (const unsigned int workers : {1u, 3u}) {
+        JobSystem::Initialize(workers);
+        constexpr int kOuter = 12;
+        std::vector<int> done(kOuter, 0);
+        std::vector<JobHandle> outer;
+        for (int i = 0; i < kOuter; ++i) {
+            outer.push_back(JobSystem::Submit([&done, i] {
+                std::vector<int> cells(600, 0);
+                JobSystem::Dispatch(600u, 40u, [&cells](JobSystem::JobArgs args) { cells[args.jobIndex] = 2; }).Wait();
+                done[static_cast<size_t>(i)] = std::accumulate(cells.begin(), cells.end(), 0);
+            }));
+        }
+        for (const JobHandle& handle : outer) handle.Wait();
+        bool all = true;
+        for (const int value : done) all = all && value == 1200;
+        CHECK_MSG(all, "every outer job saw its own dispatch finished, on " + std::to_string(workers) + " worker(s)");
+        JobSystem::Wait();
+        JobSystem::Shutdown();
+    }
+}
+
 static void runTests() {
     testDispatchRunsInlineWithoutAPool();
     testEveryItemRunsExactlyOnce();
@@ -441,8 +509,13 @@ static void runTests() {
     testAJobCanSubmitAndWaitForAJobOfItsOwnWithoutStarvingThePool();
     testManyThreadsSubmitAndWaitAtOnce();
     testAHandleOutlivesTheJobsTaskAndThePool();
+
+    // X4, step 3: Dispatch's own handle.
+    testADispatchHandsBackItsOwnCompletion();
+    testADispatchesWaitDoesNotWaitForEveryOtherJob();
+    testAJobCanDispatchAndWaitForItsOwnDispatch();
 }
 
 // X4, step 2: nine cases of Submit and its handle (inline and on a worker, a wait that is one job's and not the pool's, an exception kept on the handle, a value, a job that waits for its own
 // job on a pool smaller than the jobs, four threads submitting at once, a handle that outlives Shutdown) make it 75 (GCC 13.3, Release; nothing here depends on the machine).
-TEST_MAIN("test_jobs", 75)
+TEST_MAIN("test_jobs", 84)

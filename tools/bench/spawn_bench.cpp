@@ -26,6 +26,12 @@
 //      Replace, which clears the registry in one call, against its Switch, which keeps the tagged unit and destroys the other 4,996
 //      entities one by one (the card S19's risk: a destroy that fires a hook now runs thousands of times). Twenty loads of a ten-entity
 //      file into a fresh world each, the world's own construction not timed. A number to read, with no gate.
+//   6. (X4) A LEVEL's DECODES: the main thread's milliseconds for the pictures and clips of a level (24 uncompressed 512 x 512 BMPs and four
+//      one-second WAVs, read by the engine's own decoders), taken at the swap the way the registries used to decode them (the decode cache
+//      with no pool: the calling thread decodes), against the level PREPARED on three workers (`SceneManager::Prepare`: the staging parse
+//      and the requests on the main thread, the decoding off it, then the swap and the takes). A GPU upload is not in either (it is a CPU
+//      copy on a software device, and `PrewarmStep` bounds a real one by count): the number shows how much of a level change's decode work
+//      leaves the main thread, and on which machine it was. A number to read, with no gate; nothing asserts a time anywhere.
 //
 // Release only: a Debug timing measures the checks, not the engine.
 
@@ -33,24 +39,31 @@
 #include "AllocationCounter.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AssetPrefetch.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/Effects.hpp"
 #include "core/EntityIds.hpp"
+#include "core/JobSystem.hpp"
 #include "core/Json.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PrefabSerializer.hpp"
+#include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace Supersonic;
@@ -97,6 +110,52 @@ void print(const char* what, const Measurement& m, int iterations) {
                     static_cast<double>(m.allocations) / iterations);
     }
     std::printf("\n");
+}
+
+// An uncompressed 24-bit BMP of noise, `size` pixels square (a multiple of four, so no row is padded): real bytes for the engine's own picture decoder to read.
+void writeNoiseBmp(const std::string& path, int size, uint32_t seed) {
+    const uint32_t pixelBytes = static_cast<uint32_t>(size) * static_cast<uint32_t>(size) * 3u;
+    std::vector<unsigned char> bytes(54u + pixelBytes, 0);
+    const auto put32 = [&bytes](size_t at, uint32_t value) { for (int b = 0; b < 4; ++b) bytes[at + static_cast<size_t>(b)] = static_cast<unsigned char>(value >> (8 * b)); };
+    bytes[0] = 'B';
+    bytes[1] = 'M';
+    put32(2, 54u + pixelBytes);
+    put32(10, 54u);
+    put32(14, 40u);
+    put32(18, static_cast<uint32_t>(size));
+    put32(22, static_cast<uint32_t>(size));
+    bytes[26] = 1;
+    bytes[28] = 24;
+    put32(34, pixelBytes);
+    uint32_t state = seed * 2654435761u + 1u;
+    for (uint32_t i = 0; i < pixelBytes; ++i) {
+        state = state * 1664525u + 1013904223u;
+        bytes[54u + i] = static_cast<unsigned char>(state >> 24);
+    }
+    std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// A one-second 16-bit mono WAV of a sawtooth at 44.1 kHz.
+void writeWav(const std::string& path, int pitch) {
+    constexpr uint32_t kRate = 44100;
+    const uint32_t dataBytes = kRate * 2u;
+    std::vector<unsigned char> bytes(44u + dataBytes, 0);
+    const auto put32 = [&bytes](size_t at, uint32_t value) { for (int b = 0; b < 4; ++b) bytes[at + static_cast<size_t>(b)] = static_cast<unsigned char>(value >> (8 * b)); };
+    const auto put16 = [&bytes](size_t at, uint32_t value) { for (int b = 0; b < 2; ++b) bytes[at + static_cast<size_t>(b)] = static_cast<unsigned char>(value >> (8 * b)); };
+    std::copy_n("RIFF", 4, bytes.begin());
+    put32(4, 36u + dataBytes);
+    std::copy_n("WAVEfmt ", 8, bytes.begin() + 8);
+    put32(16, 16u);
+    put16(20, 1u);
+    put16(22, 1u);
+    put32(24, kRate);
+    put32(28, kRate * 2u);
+    put16(32, 2u);
+    put16(34, 16u);
+    std::copy_n("data", 4, bytes.begin() + 36);
+    put32(40, dataBytes);
+    for (uint32_t i = 0; i < kRate; ++i) put16(44u + i * 2u, static_cast<uint32_t>((i * static_cast<uint32_t>(pitch)) % 20000u));
+    std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
 } // namespace
@@ -358,6 +417,106 @@ int main() {
         const double destroyedEach = (switched.ms - replaced.ms) * 1000.0 / kLoads / static_cast<double>(kUnits * 4 - 4);
         std::printf("  a Switch costs %.2f ms more than a Replace here: %.3f us for each of the %d entities it destroys\n",
                     (switched.ms - replaced.ms) / kLoads, destroyedEach, kUnits * 4 - 4);
+        std::remove(levelPath.c_str());
+    }
+    // ---- 6. (X4) a level's decodes, on the main thread against prepared on workers ----
+    {
+        constexpr int kPictures = 24;
+        constexpr int kClips = 4;
+        constexpr int kRounds = 5;
+        const std::string folder = "spawn_bench_level_assets";
+        const std::string levelPath = "spawn_bench_decodes.scene";
+        std::filesystem::create_directories(folder);
+        std::vector<std::string> pictures, clips;
+        for (int i = 0; i < kPictures; ++i) {
+            pictures.push_back(folder + "/picture" + std::to_string(i) + ".bmp");
+            writeNoiseBmp(pictures.back(), 512, static_cast<uint32_t>(i));
+        }
+        for (int i = 0; i < kClips; ++i) {
+            clips.push_back(folder + "/clip" + std::to_string(i) + ".wav");
+            writeWav(clips.back(), 3 + i);
+        }
+        {
+            entt::registry source;
+            EntityIds::Attach(source);
+            for (int i = 0; i < kPictures; ++i) {
+                const entt::entity entity = source.create();
+                source.emplace<TagComponent>(entity, "Picture");
+                source.emplace<TransformComponent>(entity);
+                source.emplace<MaterialComponent>(entity).albedoTexturePath = pictures[static_cast<size_t>(i)];
+                EntityIds::Assign(source, entity);
+            }
+            for (int i = 0; i < kClips; ++i) {
+                const entt::entity entity = source.create();
+                source.emplace<TagComponent>(entity, "Voice");
+                source.emplace<TransformComponent>(entity);
+                source.emplace<AudioSourceComponent>(entity).soundFile = clips[static_cast<size_t>(i)];
+                EntityIds::Assign(source, entity);
+            }
+            if (!SceneSerializer::Serialize(source, levelPath).ok) {
+                std::fprintf(stderr, "spawn_bench: the decode level was not written\n");
+                return 1;
+            }
+        }
+
+        AssetPrefetch& cache = AssetPrefetch::Get();
+        const auto takeAll = [&]() {
+            size_t taken = 0;
+            DecodedImage image;
+            AudioClip clip;
+            for (const std::string& picture : pictures) taken += cache.TakeImage(AssetPrefetch::TextureKey(picture, true), image) ? 1u : 0u;
+            for (const std::string& name : clips) taken += cache.TakeClip(AssetPrefetch::ClipKey(name), clip) ? 1u : 0u;
+            return taken;
+        };
+
+        double decodeAtSwap = 0.0;                     // today: the calling thread decodes each one when it is asked for (no pool: a request decodes inline)
+        double prepareMain = 0.0, readyWall = 0.0, swapMain = 0.0, takeMain = 0.0;
+        size_t firstTaken = 0, secondTaken = 0;
+        for (int round = 0; round < kRounds; ++round) {
+            JobSystem::Shutdown();
+            cache.ResetForTest();
+            cache.SetEnabled(true);
+            const auto asked = Clock::now();
+            for (const std::string& picture : pictures) cache.RequestTexture(picture, true);
+            for (const std::string& name : clips) cache.RequestClip(name);
+            firstTaken = takeAll();
+            decodeAtSwap += millisecondsSince(asked);
+
+            cache.ResetForTest();
+            JobSystem::Initialize(3);
+            cache.SetEnabled(true);
+            entt::registry world;
+            EntityIds::Attach(world);
+            SceneManager manager;
+            const auto start = Clock::now();
+            const SerializationResult prepared = manager.Prepare(levelPath);
+            prepareMain += millisecondsSince(start);
+            if (!prepared.ok) {
+                std::fprintf(stderr, "spawn_bench: %s\n", prepared.message.c_str());
+                return 1;
+            }
+            while (!manager.IsPrepared(levelPath)) std::this_thread::yield();
+            readyWall += millisecondsSince(start);
+            const auto swap = Clock::now();
+            manager.RequestLoad(levelPath);
+            SerializationResult applied;
+            manager.ApplyPending(world, applied);
+            swapMain += millisecondsSince(swap);
+            const auto take = Clock::now();
+            secondTaken = takeAll();
+            takeMain += millisecondsSince(take);
+            JobSystem::Wait();
+            JobSystem::Shutdown();
+            cache.ResetForTest();
+        }
+        std::printf("a level's decodes (X4): %d pictures (512 x 512, uncompressed) and %d one-second clips, %d rounds, milliseconds on the MAIN thread; GPU uploads are not in either\n", kPictures, kClips, kRounds);
+        std::printf("  decoded when asked for, on the main thread (what the registries did):   %8.2f ms   (%zu of %d taken)\n", decodeAtSwap / kRounds, firstTaken, kPictures + kClips);
+        std::printf("  prepared on 3 workers: Prepare (the staging parse and the requests):    %8.2f ms\n", prepareMain / kRounds);
+        std::printf("                         until every decode was ready (wall clock):       %8.2f ms   (off the main thread)\n", readyWall / kRounds);
+        std::printf("                         the swap, with the batch ready:                  %8.2f ms\n", swapMain / kRounds);
+        std::printf("                         the takes the registries make instead of decoding: %6.2f ms   (%zu of %d taken)\n", takeMain / kRounds, secondTaken, kPictures + kClips);
+        std::printf("  so the main thread pays %.2f ms (Prepare, swap and takes) where it paid %.2f ms\n", (prepareMain + swapMain + takeMain) / kRounds, decodeAtSwap / kRounds);
+        std::filesystem::remove_all(folder);
         std::remove(levelPath.c_str());
     }
     return 0;

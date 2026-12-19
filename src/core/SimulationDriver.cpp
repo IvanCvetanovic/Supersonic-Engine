@@ -1,4 +1,5 @@
 #include "core/SimulationDriver.hpp"
+#include "core/TickScope.hpp"
 
 #include "core/AnimationFeedback.hpp"
 #include "core/Application.hpp"
@@ -46,6 +47,10 @@ namespace Supersonic {
 // block. The one line that stayed behind is `m_perfTicks = m_pacer.Ticks();`, which Run reads straight after the call: the pacer
 // counts ticks only in EndTick and zeroes them only in BeginFrame, so the stall guard between the two places does not touch it.
 void SimulationDriver::Simulate(const FrameInput& in) {
+    // X4, step 5: for the length of this body a tick may be running on this thread (core/TickScope.hpp), so that SceneManager::Progress, whose answer moves with the speed of a worker, is
+    // refused from a layer or a script and read only by whatever draws the loading screen. Not one of the tick's twenty steps and not in the loop: it names nothing the table does.
+    const TickScope tickScope;
+
     // The game's pacing dial (core/TimeControl.hpp), in the registry's context. The editor's own Pause is the editor's; this one is
     // the game's, and a game's own pause menu works through it. Run holds the same reference for the code outside the block.
     TimeControl& timeControl = TimeControl::Get(m_p.registry);

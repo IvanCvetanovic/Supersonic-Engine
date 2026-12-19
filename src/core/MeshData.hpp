@@ -149,7 +149,7 @@ struct MeshData {
         // own accumulator and writes its own vertex, touching nothing shared.
         // A 512x512 terrain is a quarter of a million iterations of normalize
         // and cross.
-        JobSystem::Dispatch(static_cast<uint32_t>(vertices.size()), 2048u,
+        const JobHandle tangentJobs = JobSystem::Dispatch(static_cast<uint32_t>(vertices.size()), 2048u,
                             [this, &tan, &bitan](JobSystem::JobArgs args) {
             const size_t i = args.jobIndex;
             const glm::vec3 n = vertices[i].normal;
@@ -177,7 +177,11 @@ struct MeshData {
         // `vertices` while they are still writing it. Nothing caught this
         // locally: the tests never start a pool, and no mesh in the sample scene
         // exceeds one group, so both paths fell back to the inline loop.
-        JobSystem::Wait();
+        //
+        // THIS dispatch's fence and not the pool's (X4, step 3): a glTF decoded on a worker
+        // reaches this line, and the pool-wide wait never returns on a worker (it waits for the job that is waiting);
+        // on the main thread it would hold the frame until every prefetch decode in flight was over.
+        tangentJobs.Wait();
     }
 
     bool empty() const { return vertices.empty() || indices.empty(); }

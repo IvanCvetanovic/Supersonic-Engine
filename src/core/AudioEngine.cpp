@@ -1,3 +1,4 @@
+#include "core/AssetPrefetch.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioMixer.hpp"
@@ -1177,6 +1178,7 @@ std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string
 }
 
 bool AudioEngine::UnloadClip(const std::string& path) {
+    AssetPrefetch::Get().Forget(PrefetchKind::Clip, AssetPrefetch::ClipKey(path));   // a decode of the old bytes is stale once the file is reloaded
     const auto clip = m_clips.find(path);
     if (clip == m_clips.end()) return false;
     // The same, for a caller that unloads without stopping first (the contract says it must, and the fading voice is the
@@ -1223,8 +1225,10 @@ const AudioClip* AudioEngine::LoadClip(const std::string& path) {
 
     AudioClip clip;
     std::string error;
+    // A clip a worker decoded ahead of the request (core/AssetPrefetch.hpp, X4) is taken, and waited for if it is still running; a failed or absent one is
+    // decoded here and its error logged here, as it always was.
     // By extension: a WAV and an MP3 are both clips by the time they get here.
-    if (!AudioClip::Load(path, clip, error)) {
+    if (!AssetPrefetch::Get().TakeClip(AssetPrefetch::ClipKey(path), clip) && !AudioClip::Load(path, clip, error)) {
         SUPERSONIC_LOG_ERROR("AudioEngine") << error << std::endl;
         // Cache the failure so a missing file is not re-opened every frame.
         m_clips.emplace(path, AudioClip{});

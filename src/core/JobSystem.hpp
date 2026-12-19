@@ -111,8 +111,13 @@ public:
     // Falls back to running inline on the calling thread when the pool is not
     // running, so a caller never has to check first and headless tests need no
     // special case.
-    static void Dispatch(uint32_t jobCount, uint32_t groupSize,
-                         const std::function<void(JobArgs)>& task);
+    //
+    // Returns THIS dispatch's own completion (card X4, step 3): done when every group of it has finished, and a handle that is already done when the dispatch ran inline. A caller that
+    // needs its results waits on that, `JobSystem::Dispatch(...).Wait()`, and not on the global `Wait()` below, which waits for every job in the pool: from inside a job (a glTF decoded on a
+    // worker calls this to make its tangents) the global wait never returns, because it waits for the job that is waiting, and from the main thread it holds a frame until a prefetch decode that
+    // has nothing to do with it is over. The handle's `Failed()` is never true: a group that throws is logged by the worker and counted finished, as it always was.
+    static JobHandle Dispatch(uint32_t jobCount, uint32_t groupSize,
+                              const std::function<void(JobArgs)>& task);
 
     // True while any submitted work is outstanding.
     static bool IsBusy();
