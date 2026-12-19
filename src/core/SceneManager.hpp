@@ -79,6 +79,14 @@ public:
     bool LastLoadFailed() const { return m_lastLoadFailed; }
     const std::string& LastLoadMessage() const { return m_lastLoadMessage; }
 
+    // Forgets that answer: no load has failed, no message. The manager lives outside the registry, so the answer is in no hash, snapshot or replay, and a RUN must not start from
+    // the last one's (card S19, review pass): PlayMode::Play and Stop call it (the editor's Play 2 would otherwise read Play 1's failed load on its first tick, where a fresh
+    // start reads none), through the manager the registry publishes. The scene that is open, the dirty flag and a queued load are not touched.
+    void ForgetLastLoad() {
+        m_lastLoadFailed = false;
+        m_lastLoadMessage.clear();
+    }
+
 private:
     void publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
                      const SerializationResult& result);

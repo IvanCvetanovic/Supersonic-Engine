@@ -22,6 +22,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/SceneLoadInfo.hpp"
@@ -1036,6 +1037,41 @@ static void testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhatever
     std::remove(level.c_str());
 }
 
+static void testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds() {
+    // `lastLoadFailed` is read by a script from the manager, which lives outside the registry: in no hash, no snapshot and no replay. A recording only reproduces the loads the run made, so
+    // the answer a run starts with must not be the previous run's: in the editor a failed load in Play 1 left it true through Stop and into the first tick of Play 2, where a fresh start reads
+    // false, and a script that writes the answer into hashed state hashed the two plays differently. Entering Play and Stop forget it (a Resume does not: that is the same run).
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    makeTagged(registry, "Player");
+    SceneManager scenes;
+    registry.ctx().insert_or_assign<SceneManager*>(&scenes);
+    PlayMode play;
+
+    SerializationResult result = loadThrough(scenes, registry, "test_sm_forget_there_is_no_such_scene.scene", LoadMode::Replace);
+    CHECK_MSG(!result.ok && scenes.LastLoadFailed() && !scenes.LastLoadMessage().empty(), "the premise: a load that fails in edit mode is reported");
+    CHECK_MSG(play.Play(registry).ok, "Play starts");
+    CHECK_MSG(!scenes.LastLoadFailed() && scenes.LastLoadMessage().empty(), "and a run starts from no failed load, whatever edit mode left");
+
+    result = loadThrough(scenes, registry, "test_sm_forget_there_is_no_such_scene.scene", LoadMode::Switch);
+    CHECK_MSG(!result.ok && scenes.LastLoadFailed(), "a load that fails in Play 1 is reported to its scripts");
+    play.Pause();
+    CHECK_MSG(play.Play(registry).ok && scenes.LastLoadFailed(), "a Resume is the same run: the answer stays");
+    CHECK_MSG(play.Stop(registry).ok, "Stop restores the scene");
+    CHECK_MSG(!scenes.LastLoadFailed() && scenes.LastLoadMessage().empty(), "and the run that ended takes its answer with it");
+
+    CHECK_MSG(play.Play(registry).ok, "Play 2 starts");
+    CHECK_MSG(!scenes.LastLoadFailed(), "and its first tick reads what a fresh start reads: nothing failed");
+    CHECK_MSG(play.Stop(registry).ok, "Stop");
+
+    // A registry with no manager published (a game that drives PlayMode by itself) has nothing to forget and nothing to fail.
+    entt::registry bare;
+    EntityIds::Attach(bare);
+    makeTagged(bare, "Alone");
+    PlayMode bareMode;
+    CHECK_MSG(bareMode.Play(bare).ok && bareMode.Stop(bare).ok, "Play and Stop with no manager published still work");
+}
+
 static void testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce() {
     const std::string level = "test_sm_switch_events_tmp.scene";
     writeLevel(level, {"LevelA"}, false);
@@ -1396,6 +1432,7 @@ static void runTests() {
     testAKeptInterpolatedEntityIsCutAtTheLoad();
     testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhateverFrameTheLoadFellIn();
     testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce();
+    testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds();
     testASwitchThatFailsDestroysNothing();
     testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo();
     testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity();
