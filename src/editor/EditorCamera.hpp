@@ -155,6 +155,16 @@ public:
     // True while the right button's look (the fly camera's, or the 2D view's pan) holds the pointer.
     bool IsLooking() const { return m_looking; }
 
+    // The rule that starts the Alt + left-button orbit, with what it reads as arguments (the window is not needed to test it). It starts
+    // on the frame the left button GOES DOWN with Alt already held (`leftPressedThisFrame`, from PressEdge), over the viewport, with
+    // nothing else owning the pointer, in a perspective view. A test of "both are down" started it whenever Alt was touched during a
+    // drag that had begun without it (a gizmo drag turned the camera as well) and when a drag from a panel arrived over the viewport.
+    static bool OrbitStarts(bool altHeld, bool leftPressedThisFrame, bool viewportHovered, bool rightOwnsPointer, bool panning,
+                            bool middleHeld, bool orthographic);
+
+    // True on the frame `held` becomes true after being false; `wasHeld` is what the last call saw and is updated.
+    static bool PressEdge(bool& wasHeld, bool held);
+
     float FlySpeed() const { return m_camera.movementSpeed; }
     void SetFlySpeed(float speed);
 
@@ -205,6 +215,7 @@ private:
     // The orbit's own latch (Alt + left button), separate from the right button's look so the two never read each other's last cursor.
     bool m_orbiting{false};
     bool m_panning{false};
+    bool m_leftWasHeld{false};   // for the orbit's press edge; only read in edit mode, where Update runs every frame
     double m_lastOrbitX{0.0};
     double m_lastOrbitY{0.0};
 };

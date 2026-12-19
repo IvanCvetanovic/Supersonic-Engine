@@ -307,6 +307,17 @@ void EditorCamera::updateOrthographic(GLFWwindow* native, float deltaTime,
 #endif
 }
 
+bool EditorCamera::OrbitStarts(bool altHeld, bool leftPressedThisFrame, bool viewportHovered, bool rightOwnsPointer, bool panning,
+                               bool middleHeld, bool orthographic) {
+    return altHeld && leftPressedThisFrame && viewportHovered && !rightOwnsPointer && !panning && !middleHeld && !orthographic;
+}
+
+bool EditorCamera::PressEdge(bool& wasHeld, bool held) {
+    const bool pressed = held && !wasHeld;
+    wasHeld = held;
+    return pressed;
+}
+
 void EditorCamera::updateDrags(GLFWwindow* native, bool viewportHovered, bool rightHeld) {
 #if !SUPERSONIC_WINDOW_GLFW
     // Update() never calls this without GLFW; see there.
@@ -339,10 +350,12 @@ void EditorCamera::updateDrags(GLFWwindow* native, bool viewportHovered, bool ri
         m_panning = false;
     }
 
-    // The orbit: Alt + left button, perspective only (a 2D view stays square to its plane). It begins over the viewport and then follows
-    // the cursor until the left button is let go, whether Alt still is or not.
+    // The orbit: Alt + left button, perspective only (a 2D view stays square to its plane). It begins on the click, over the viewport, and
+    // then follows the cursor until the left button is let go, whether Alt still is or not. (OrbitStarts says why it is the click and not
+    // "both are down".)
+    const bool leftPressed = PressEdge(m_leftWasHeld, leftHeld);
     if (!m_orbiting) {
-        if (altHeld && leftHeld && viewportHovered && !rightOwnsPointer && !m_panning && !middleHeld && !m_camera.isOrthographic()) {
+        if (OrbitStarts(altHeld, leftPressed, viewportHovered, rightOwnsPointer, m_panning, middleHeld, m_camera.isOrthographic())) {
             m_orbiting = true;
             m_lastOrbitX = x;
             m_lastOrbitY = y;

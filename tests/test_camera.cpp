@@ -2091,6 +2091,40 @@ static void testDropToGroundThroughATurnedAndStretchedParent() {
     CHECK_MSG(!Placement::DropToGround(registry, child), "and it rests there");
 }
 
+static void testTheOrbitStartsOnTheClickAndNotOnAnAltPressedMidDrag() {
+    // Alt + left starts an orbit when the LEFT BUTTON GOES DOWN with Alt already held. A level test started it whenever both were down over the
+    // viewport, so a gizmo drag that was in progress turned the camera as well the moment Alt was touched, and a drag from a panel did it on arrival.
+    bool wasHeld = false;
+    auto frame = [&](bool alt, bool left, bool hovered) {
+        const bool pressed = EditorCamera::PressEdge(wasHeld, left);
+        return EditorCamera::OrbitStarts(alt, pressed, hovered, false, false, false, false);
+    };
+    CHECK_MSG(!frame(false, false, true), "nothing held");
+    CHECK_MSG(!frame(true, false, true), "Alt alone");
+    CHECK_MSG(frame(true, true, true), "the click with Alt held starts the orbit");
+    CHECK_MSG(!frame(true, true, true), "and the held button on the next frame is not a second start (the latch holds it, not this)");
+
+    wasHeld = false;
+    CHECK_MSG(!frame(false, true, true), "a drag begun without Alt (the gizmo's)");
+    CHECK_MSG(!frame(true, true, true), "Alt pressed mid-drag does not turn the camera under it");
+    CHECK_MSG(!frame(true, true, true), "nor on any later frame of the drag");
+    CHECK_MSG(!frame(false, false, true), "released");
+    CHECK_MSG(frame(true, true, true), "and the next click with Alt held starts one");
+
+    wasHeld = false;
+    CHECK_MSG(!frame(true, true, false), "a press that began off the viewport (a panel's drag)");
+    CHECK_MSG(!frame(true, true, true), "does not start an orbit by arriving over it");
+
+    // The rest of the rule is unchanged: nothing else owns the pointer, and a flat view does not turn.
+    CHECK(EditorCamera::OrbitStarts(true, true, true, false, false, false, false));
+    CHECK_MSG(!EditorCamera::OrbitStarts(false, true, true, false, false, false, false), "no Alt");
+    CHECK_MSG(!EditorCamera::OrbitStarts(true, true, false, false, false, false, false), "not over the viewport");
+    CHECK_MSG(!EditorCamera::OrbitStarts(true, true, true, true, false, false, false), "the right button's look owns the pointer");
+    CHECK_MSG(!EditorCamera::OrbitStarts(true, true, true, false, true, false, false), "a pan is under way");
+    CHECK_MSG(!EditorCamera::OrbitStarts(true, true, true, false, false, true, false), "the middle button is down");
+    CHECK_MSG(!EditorCamera::OrbitStarts(true, true, true, false, false, false, true), "an orthographic view stays square");
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2195,6 +2229,7 @@ static void runTests() {
     testTheEyeInsideASolidDropsOnTheSurfaceBeyondIt();
     testDropToGroundIgnoresItsOwnSubtreeAndCountsItsBounds();
     testDropToGroundThroughATurnedAndStretchedParent();
+    testTheOrbitStartsOnTheClickAndNotOnAnAltPressedMidDrag();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
