@@ -2125,6 +2125,57 @@ static void testTheOrbitStartsOnTheClickAndNotOnAnAltPressedMidDrag() {
     CHECK_MSG(!EditorCamera::OrbitStarts(true, true, true, false, false, false, true), "an orthographic view stays square");
 }
 
+static void testTheGizmoMasksTheAxisThatPointsIntoTheScreen() {
+    const CameraComponent front = planeCamera(false);   // looks along -Z
+    const glm::mat4 identity(1.0f);
+
+    // World mode (or no turn at all): the world's Z, as before.
+    glm::bvec3 mask = Placement::GizmoAxisMask(front, false, identity);
+    CHECK(!mask.x && !mask.y && mask.z);
+    mask = Placement::GizmoAxisMask(front, true, identity);
+    CHECK_MSG(!mask.x && !mask.y && mask.z, "Local mode of an entity that is not turned");
+
+    // Local mode of an entity turned 90 degrees about Y: ITS X axis is the one along the world's Z, and ImGuizmo's mask is indexed by the
+    // gizmo's own axes, so hiding "Z" would hide a handle that lies in the picture and leave the one that points into it.
+    const glm::mat4 yawed = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    mask = Placement::GizmoAxisMask(front, true, yawed);
+    CHECK_MSG(mask.x && !mask.y && !mask.z, "Local: the entity's X points into the screen");
+    mask = Placement::GizmoAxisMask(front, false, yawed);
+    CHECK_MSG(!mask.x && !mask.y && mask.z, "World: Z, whatever the entity is turned");
+
+    // Turned about Z (the 2D author's rotation): Z still points into the screen.
+    const glm::mat4 spun = glm::rotate(glm::mat4(1.0f), glm::radians(33.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    mask = Placement::GizmoAxisMask(front, true, spun);
+    CHECK(!mask.x && !mask.y && mask.z);
+
+    // Scaled and moved (the matrix handed to ImGuizmo has both): only the directions count.
+    glm::mat4 scaled = yawed;
+    scaled[0] *= 3.0f;
+    scaled[3] = glm::vec4(5.0f, -2.0f, 7.0f, 1.0f);
+    mask = Placement::GizmoAxisMask(front, true, scaled);
+    CHECK(mask.x && !mask.y && !mask.z);
+
+    // 45 degrees about X: nothing points into the screen, so nothing is hidden.
+    const glm::mat4 tipped = glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    mask = Placement::GizmoAxisMask(front, true, tipped);
+    CHECK_MSG(!mask.x && !mask.y && !mask.z, "no axis within half a degree of the view's");
+    mask = Placement::GizmoAxisMask(front, false, tipped);
+    CHECK_MSG(!mask.x && !mask.y && mask.z, "but the world's Z still is");
+
+    // A view that is not a plane view masks nothing, whatever the entity is.
+    CameraComponent perspective;
+    mask = Placement::GizmoAxisMask(perspective, true, yawed);
+    CHECK(!mask.x && !mask.y && !mask.z);
+    // A matrix with no direction (a zero column, or NaN) masks nothing and does not throw.
+    glm::mat4 broken = identity;
+    broken[2] = glm::vec4(0.0f);
+    mask = Placement::GizmoAxisMask(front, true, broken);
+    CHECK(!mask.z);
+    broken[0] = glm::vec4(std::numeric_limits<float>::quiet_NaN());
+    mask = Placement::GizmoAxisMask(front, true, broken);
+    CHECK(!mask.x && !mask.z);
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2230,6 +2281,7 @@ static void runTests() {
     testDropToGroundIgnoresItsOwnSubtreeAndCountsItsBounds();
     testDropToGroundThroughATurnedAndStretchedParent();
     testTheOrbitStartsOnTheClickAndNotOnAnAltPressedMidDrag();
+    testTheGizmoMasksTheAxisThatPointsIntoTheScreen();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).

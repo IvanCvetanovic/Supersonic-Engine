@@ -150,8 +150,23 @@ bool IsPlaneView2D(const CameraComponent& camera) {
     return std::fabs(camera.front.z) >= kPlaneViewCos;
 }
 
-glm::bvec3 GizmoAxisMask(const CameraComponent& camera) {
-    return glm::bvec3(false, false, IsPlaneView2D(camera));
+glm::bvec3 GizmoAxisMask(const CameraComponent& camera, bool localAxes, const glm::mat4& gizmo) {
+    glm::bvec3 mask(false);
+    if (!IsPlaneView2D(camera)) return mask;
+    for (int axis = 0; axis < 3; ++axis) {
+        glm::vec3 direction(0.0f);
+        direction[axis] = 1.0f;
+        if (localAxes) {
+            // The entity's own axis: the column, as a direction. A column that has none (zero, or not a number) is not along anything.
+            const glm::vec3 column(gizmo[axis]);
+            const float length = glm::length(column);
+            if (!std::isfinite(length) || length < 1e-12f) continue;
+            direction = column / length;
+        }
+        const float along = std::fabs(glm::dot(direction, camera.front));
+        if (along >= kPlaneViewCos) mask[axis] = true;
+    }
+    return mask;
 }
 
 // ---- The XY grid -------------------------------------------------------------------------------------------------------

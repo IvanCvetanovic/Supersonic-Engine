@@ -3239,13 +3239,15 @@ void InspectorPanel::RenderGizmo(
     }
     const glm::mat4 gizmoBefore = gizmo;
 
-    const glm::bvec3 mask = Placement::GizmoAxisMask(camera);
-    ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
-    ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));
-
     Placement::GizmoKind kind = Placement::GizmoKind::Translate;
     if ((static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::ROTATE)) != 0) kind = Placement::GizmoKind::Rotate;
     else if ((static_cast<int>(m_gizmoOperation) & static_cast<int>(ImGuizmo::SCALE)) != 0) kind = Placement::GizmoKind::Scale;
+
+    // ImGuizmo indexes the mask by the GIZMO's axes: the world's in World mode, the entity's in Local mode and in scale (always Local).
+    const bool gizmoAxesAreLocal = !settings.worldSpace || kind == Placement::GizmoKind::Scale;
+    const glm::bvec3 mask = Placement::GizmoAxisMask(camera, gizmoAxesAreLocal, gizmo);
+    ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
+    ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));
     const float relativeSnap = Placement::RelativeSnap(settings.snap, snapping, kind);
     const float snapValues[3] = {relativeSnap, relativeSnap, relativeSnap};
 

@@ -85,10 +85,15 @@ glm::mat4 ApplyGizmoDelta(const glm::mat4& entityWorld, const glm::mat4& gizmoBe
 // front is within 0.5 degree of +/-Z). A Top view is square to Y and is NOT this: its three axes all mean something.
 bool IsPlaneView2D(const CameraComponent& camera);
 
-// ImGuizmo's axis mask for a camera (true = the axis is hidden, SetAxisMask's argument). In a plane view the mask is Z for translate,
-// rotate and scale alike: translate shows its X and Y arrows and the XY plane square, rotate only the Z ring, scale only X and Y.
-// Anywhere else nothing is masked. The mask is global ImGuizmo state, so it is set on EVERY call, not only when it changes.
-glm::bvec3 GizmoAxisMask(const CameraComponent& camera);
+// ImGuizmo's axis mask for a camera (true = the axis is hidden, SetAxisMask's argument). In a plane view the axis that points INTO the
+// screen is masked: translate shows the two arrows and the plane square that lie in the view, rotate only the ring about the view axis,
+// scale only the two axes in it. ImGuizmo indexes the mask by the GIZMO's own axes, which are the world's in World mode and the
+// entity's in Local mode (and in scale, which is always Local), so `localAxes` and the gizmo's matrix say which is which: the axis
+// whose direction is within half a degree of the view's, nothing when none is (an entity turned 45 degrees about X in a Front view has no
+// axis to hide, and hiding the wrong one hides a handle that is on screen). With the default arguments (the world's axes) it is Z in
+// the plane view of a 2D scene, which is the case a 2D author is in. Anywhere else nothing is masked. The mask is global ImGuizmo
+// state, so it is set on EVERY call, not only when it changes.
+glm::bvec3 GizmoAxisMask(const CameraComponent& camera, bool localAxes = false, const glm::mat4& gizmo = glm::mat4(1.0f));
 
 // ---- The XY grid ---------------------------------------------------------------------------------------------------------
 
