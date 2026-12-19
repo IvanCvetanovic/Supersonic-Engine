@@ -1,0 +1,13 @@
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -483,8 +483,8 @@
+ bool drawPathBox(const char* label, std::string& path) {
+     std::string text = path;
+     bool changed = false;
+-    const bool entered = ImGui::InputText(label, text.data(), text.capacity() + 1, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+-                                          &resizeLayerName, &text);
++    const bool entered = ImGui::InputText(label, text.data(), text.capacity() + 1, ImGuiInputTextFlags_EnterReturnsTrue,
++                                          nullptr, nullptr);
+     if (entered || ImGui::IsItemDeactivatedAfterEdit()) {
+         if (path != text) {
+             path = text;

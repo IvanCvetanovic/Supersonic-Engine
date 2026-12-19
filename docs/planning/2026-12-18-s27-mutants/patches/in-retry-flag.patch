@@ -1,0 +1,10 @@
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -1616,7 +1616,6 @@
+             if (audio.failedToLoad) {
+                 ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), audio.cue.empty() ? "Clip failed to load." : "Cue failed to load, or has nothing it can play.");
+                 if (ImGui::Button("Retry Load")) {
+-                    audio.failedToLoad = false;
+                     // A cue that could not be read is remembered as such; this is the one that makes it be read again.
+                     if (!audio.cue.empty()) {
+                         if (SoundCueLibrary* library = SoundCueLibrary::Find(registry)) library->Forget(audio.cue);

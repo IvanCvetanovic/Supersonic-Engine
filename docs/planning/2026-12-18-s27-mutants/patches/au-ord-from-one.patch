@@ -1,0 +1,11 @@
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -106,7 +106,7 @@
+         for (Seen& entry : seen) {
+             if (entry.cue == cue->id && entry.key == request.key && entry.frameCounter == request.frameCounter &&
+                 (request.frameCounter || entry.counter == request.counter)) {
+-                ordinal = entry.count++;
++                ordinal = ++entry.count;
+                 found = true;
+                 break;
+             }

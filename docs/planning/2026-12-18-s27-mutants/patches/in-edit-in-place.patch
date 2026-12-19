@@ -1,0 +1,11 @@
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -481,7 +481,7 @@
+ // each key would be an undo step). Escape gives the edit up. Returns true when the path changed. The box edits a copy that grows with the text (resizeLayerName), so a
+ // path of any length is shown whole and is not cut when it is edited.
+ bool drawPathBox(const char* label, std::string& path) {
+-    std::string text = path;
++    std::string& text = path;
+     bool changed = false;
+     const bool entered = ImGui::InputText(label, text.data(), text.capacity() + 1, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+                                           &resizeLayerName, &text);

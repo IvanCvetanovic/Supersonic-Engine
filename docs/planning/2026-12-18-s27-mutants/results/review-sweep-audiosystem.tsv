@@ -1,0 +1,3 @@
+# audiosystem src/core/AudioSystem.cpp lines 0-0: 2 candidate statements; suites test_feedback,test_audio
+audiosystem:95	NOT-A-MUTANT (does not build)	uint64_t counter;
+audiosystem:114	NOT-A-MUTANT (does not build)	if (!found) seen.push_back({cue->id, request.key, request.frameCounter, request.counter, 1});

@@ -1,0 +1,10 @@
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -1601,7 +1601,6 @@
+             // Applied on Enter or when the box is left, not at every key (the box's own comment: drawPathBox): in Play every prefix of the path typed would be a cue the audio
+             // system asks the library for, a "No cue file" line, a slot kept for the session and a path the asset watcher stats every frame.
+             if (drawPathBox("Cue", audio.cue)) {
+-                audio.failedToLoad = false;
+             }
+             ImGui::TextDisabled("A .cue file (assets/audio/step.cue): a different clip, volume and pitch each time a sound starts. Empty plays the Clip.");
+             if (audio.soundFile.empty()) {

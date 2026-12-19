@@ -126,7 +126,7 @@ m('af-dropped', AF, '        ++queue.dropped;\n        return;', '        return
 m('af-nonfinite', AF, 'if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return glm::vec3(0.0f);', '', 'a position that is not a number is queued', GLUE)
 m('au-frame-counter', AU, 'resolve.counter = request.frameCounter ? histories.frames : request.counter;', 'resolve.counter = request.counter;', 'a frame request is drawn for the counter it carries (0)', FB)
 m('au-tick-counter', AU, 'resolve.counter = request.frameCounter ? histories.frames : request.counter;', 'resolve.counter = histories.frames;', 'a tick request is drawn for the frame count', FB)
-m('au-ordinal-clock', AU, 'entry.frameCounter == request.frameCounter) {', 'true) {', 'a tick request and a frame request share their ordinals', FB)
+m('au-ordinal-clock', AU, 'entry.frameCounter == request.frameCounter &&', 'true &&', 'a tick request and a frame request share their ordinals', FB)
 m('au-now', AU, 'resolve.now = histories.now;', 'resolve.now = 0.0;', 'a cooldown never ends', FB)
 m('au-volume', AU, 'params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);', 'params.volume = std::clamp(numberOrZero(chosen.volume), 0.0f, 1.0f);', 'distance does not make a sound quieter', FB)
 m('au-cue-volume', AU, 'params.volume = std::clamp(numberOrZero(chosen.volume) * spatial.gain, 0.0f, 1.0f);', 'params.volume = std::clamp(spatial.gain, 0.0f, 1.0f);', 'the cue\'s volume is lost', FB)
