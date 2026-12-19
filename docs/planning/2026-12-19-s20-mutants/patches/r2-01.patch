@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..48f6208 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -414,7 +414,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+             // A primary that does not look like a slot is not kept and nothing is shifted for it: a cut file must not push the oldest good generation out.
+             if (!looksWhole(existing)) return false;
+             // Oldest first, one rename each: after any of them every generation is where it was or one place older, and none is lost until the one past the end is written over.
+-            for (int g = generations - 2; g >= 1; --g) {
++            for (int g = 1; g <= generations - 2; ++g) {
+                 const fs::path from = GenerationPath(result.path, g);
+                 if (!present(from)) continue;
+                 step("rotate-" + std::to_string(g) + "-" + std::to_string(g + 1));

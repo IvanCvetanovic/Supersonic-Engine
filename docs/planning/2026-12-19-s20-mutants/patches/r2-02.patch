@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..15cf519 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -412,7 +412,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+         write.beforeCommit = [&] { step("commit"); };
+         write.backupIf = [&](const std::string& existing) {
+             // A primary that does not look like a slot is not kept and nothing is shifted for it: a cut file must not push the oldest good generation out.
+-            if (!looksWhole(existing)) return false;
++            if (!looksWhole(existing) && false) return false;
+             // Oldest first, one rename each: after any of them every generation is where it was or one place older, and none is lost until the one past the end is written over.
+             for (int g = generations - 2; g >= 1; --g) {
+                 const fs::path from = GenerationPath(result.path, g);

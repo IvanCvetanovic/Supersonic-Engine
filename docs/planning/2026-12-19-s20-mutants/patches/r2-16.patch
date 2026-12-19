@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 9a64949..db6977d 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -761,7 +761,7 @@ SerializationResult SceneSerializer::DeserializeSnapshot(entt::registry& registr
+     if (!root.IsObject() || !root["Entities"].IsArray()) {
+         return { false, source + " has no Entities array" };
+     }
+-    const SerializationResult result = applyScene(registry, root, source);
++    const SerializationResult result = applyScene(registry, root, source, LoadMode::Switch);
+     if (result.ok) applyPhysicsSettings(registry, root);
+     if (result.ok) applyEnvironmentSettings(registry, root);
+     if (result.ok && restoreGlobals) applyGlobals(registry, root);

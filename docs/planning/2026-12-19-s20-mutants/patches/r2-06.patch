@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..73282b6 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -38,7 +38,7 @@ std::string utf8(const fs::path& path) {
+ std::string kib(std::uint64_t bytes) { return std::to_string(bytes / 1024) + " KiB"; }
+ 
+ // [A-Za-z0-9 ._-], by the ASCII table and not by the locale's idea of a letter.
+-bool nameCharacter(unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' || c == '_' || c == '-'; }
++bool nameCharacter(unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' || c == '_' || c == '-' || c == '/'; }
+ 
+ // The text cut to at most `limit` bytes, never in the middle of a character, and as valid UTF-8 as the writer would make it.
+ std::string capText(const std::string& text, std::size_t limit, bool* cut = nullptr) {

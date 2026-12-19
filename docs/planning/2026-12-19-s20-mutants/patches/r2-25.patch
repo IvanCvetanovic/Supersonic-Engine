@@ -1,0 +1,14 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..add97b9 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -682,7 +682,8 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
+         fs::path movedTo;
+         if (fileIsAtFault) {
+             std::string moveError;
+-            movedTo = UserFile::MoveAside(primary, &moveError);
++            movedTo.clear();
++            (void)moveError;
+             if (!movedTo.empty() && primaryResult.status == ReadStatus::TooLarge) {
+                 // As UserFile::ReadRecovering does: the evidence of a file past the limit is its head, not sixteen copies of a hundred megabytes.
+                 std::error_code ec;

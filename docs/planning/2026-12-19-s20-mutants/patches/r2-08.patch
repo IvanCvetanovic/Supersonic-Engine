@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..8b799fa 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -394,7 +394,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+                                            std::to_string(std::clamp(generations, 1, kMaxGenerations)) + " is kept");
+             generations = std::clamp(generations, 1, kMaxGenerations);
+         }
+-        if (envelopeText.size() > options.maxBytes) {
++        if (envelopeText.size() >= options.maxBytes) {
+             result.error = "the slot " + about(result.path) + " would be " + std::to_string(envelopeText.size()) + " bytes, over the limit of " + std::to_string(options.maxBytes) +
+                            " bytes for a save slot; it was not written and the old one was left as it was";
+             return result;

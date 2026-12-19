@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..9ef8b2e 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -291,7 +291,7 @@ std::string LabelFor(const fs::path& folder, const std::string& slot) {
+     if (clean.empty()) return {};
+     fs::path leaf = folder.filename();
+     if (leaf.empty()) leaf = folder.parent_path().filename();
+-    return utf8(leaf) + "/" + clean + ".sav";
++    return utf8(folder) + "/" + clean + ".sav";
+ }
+ 
+ double RunSeconds(const entt::registry& registry) {

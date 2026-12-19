@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..91430de 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -143,7 +143,7 @@ char lastNonSpace(const std::string& text) {
+ bool looksWhole(const std::string& text) {
+     if (text.empty() || lastNonSpace(text) != '}') return false;
+     const std::string head = text.substr(0, static_cast<std::size_t>(std::min<std::uint64_t>(text.size(), kHeadBytes)));
+-    if (head.find("\"Version\"") == std::string::npos || head.find("\"Slot\"") == std::string::npos) return false;
++    if (head.find("\"Version\"") == std::string::npos) return false;
+     return scanStructure(text).ok;
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..864aa50 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -555,7 +555,7 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
+         double version = 0.0;
+         std::string why;
+         if (!readVersion(root, version, why)) return damaged(why);
+-        if (version > static_cast<double>(schema.version)) {
++        if (false) {
+             result.status = ReadStatus::TooNew;
+             result.error = AssetVersion::TooNewMessage(label, versionForSentence(version), schema.version);
+             return result;

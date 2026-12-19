@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneManager.hpp b/src/core/SceneManager.hpp
+index c0aebcc..74ef31f 100644
+--- a/src/core/SceneManager.hpp
++++ b/src/core/SceneManager.hpp
+@@ -79,7 +79,7 @@ public:
+     // replaces this one, as a later RequestLoad replaces an earlier one.
+     void RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene);
+ 
+-    bool HasPending() const { return m_pendingLoad || m_pendingNew || m_pendingRestore != nullptr; }
++    bool HasPending() const { return m_pendingLoad || m_pendingNew; }
+ 
+     // Performs a queued load or new-scene, and reports what happened. Returns
+     // false when there was nothing to do, so a caller can skip the rest.

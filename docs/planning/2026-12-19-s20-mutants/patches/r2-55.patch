@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..e78b7c8 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -109,7 +109,6 @@ Scan scanStructure(const std::string& text) {
+                 stack.pop_back();
+                 break;
+             case ':':
+-                ++scan.values;
+                 break;
+             case ',':
+                 if (!stack.empty() && stack.back() == '[') ++scan.values;

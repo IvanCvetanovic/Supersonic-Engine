@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..6f65596 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -173,7 +173,6 @@ void readSlotInfo(const Json::Value& slot, SlotInfo& info, std::vector<std::stri
+     };
+     text("Name", kMaxDisplayNameBytes, info.name);
+     text("Scene", kMaxSceneBytes, info.scene);
+-    text("EngineVersion", kMaxEngineVersionBytes, info.engineVersion);
+     number("PlayTime", info.playTime);
+     number("SavedAt", info.savedAt);
+ }

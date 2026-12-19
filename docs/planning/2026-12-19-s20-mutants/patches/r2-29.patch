@@ -1,0 +1,12 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 7dac99f..a81ebdb 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -326,7 +326,6 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+         }
+     }
+ 
+-    if (options.beforeCommit) options.beforeCommit();
+     if (!renameOver(temp, target, error)) {
+         removeQuietly(temp);
+         result.error = describe("could not replace", target, error);

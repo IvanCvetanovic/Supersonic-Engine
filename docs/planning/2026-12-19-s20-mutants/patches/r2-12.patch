@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneManager.cpp b/src/core/SceneManager.cpp
+index 66c5bfc..99321a8 100644
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -78,7 +78,7 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
+         // The same loader a snapshot restore uses, from a tree already parsed and migrated: it validates before it touches the registry, so a refusal destroys nothing, and it puts the
+         // physics, environment and rendering settings and the globals back (the slot's Globals, or none, which empties the store).
+         outResult = SceneSerializer::DeserializeSnapshot(registry, restore->snapshot, true, restore->label);
+-        m_lastLoadFailed = !outResult.ok;
++        m_lastLoadFailed = false;
+         m_lastLoadMessage = outResult.message;
+         if (outResult.ok) {
+             const std::string left = m_currentPath;

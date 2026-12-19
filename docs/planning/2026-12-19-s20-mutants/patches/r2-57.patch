@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..87fc1f3 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -93,7 +93,7 @@ Scan scanStructure(const std::string& text) {
+                 break;
+             case '{':
+             case '[':
+-                if (stack.size() >= kMaxDepth) {
++                if (stack.size() >= kMaxDepth && false) {
+                     scan.error = "it is nested deeper than " + std::to_string(kMaxDepth) + " levels";
+                     return scan;
+                 }

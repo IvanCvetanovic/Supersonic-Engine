@@ -1,0 +1,15 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..8c595a7 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -118,10 +118,6 @@ Scan scanStructure(const std::string& text) {
+                 break;
+         }
+     }
+-    if (inString) {
+-        scan.error = "a string is never closed";
+-        return scan;
+-    }
+     if (!stack.empty()) {
+         scan.error = std::to_string(stack.size()) + " bracket(s) are never closed (the file looks cut short)";
+         return scan;

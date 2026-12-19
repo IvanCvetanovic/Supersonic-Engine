@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneManager.cpp b/src/core/SceneManager.cpp
+index 66c5bfc..830f7e7 100644
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -56,7 +56,7 @@ void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {
+ }
+ 
+ void SceneManager::RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene) {
+-    m_pendingLoad = false;
++    ;
+     m_pendingNew = false;
+     m_pendingPath.clear();
+     m_pendingMode = LoadMode::Replace;

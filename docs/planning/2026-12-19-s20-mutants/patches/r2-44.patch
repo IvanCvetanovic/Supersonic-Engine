@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..f27c82e 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -250,8 +250,6 @@ std::string CleanSlotName(const std::string& requested, std::string* why) {
+     if (name.empty()) return refuse("a slot name needs at least one letter or digit, and '" + capText(requested, 40) + "' has none");
+     if (name.front() == '.') name.front() = '_';
+     if (name.size() > kMaxSlotNameBytes) {
+-        name.resize(kMaxSlotNameBytes);
+-        trim(name);
+         if (name.empty()) return refuse("a slot name needs at least one letter or digit");
+     }
+     std::string guard;

@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..16f8a70 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -318,7 +318,6 @@ Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const st
+ 
+         bool cut = false;
+         std::string name = capText(slot.name.empty() ? slotName : slot.name, kMaxDisplayNameBytes, &cut);
+-        if (cut) addWarning(composed.warning, "the slot's name was cut to " + std::to_string(kMaxDisplayNameBytes) + " bytes");
+         std::string scene = capText(slot.scene, kMaxSceneBytes, &cut);
+         if (cut) addWarning(composed.warning, "the scene's path was cut to " + std::to_string(kMaxSceneBytes) + " bytes");
+         const std::string abi = std::to_string(SUPERSONIC_SCRIPT_API_VERSION) + "." + std::to_string(SUPERSONIC_SCRIPT_API_MINOR);

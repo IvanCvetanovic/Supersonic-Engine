@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..71320f4 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -504,7 +504,7 @@ bool Migrate(Json::Value& root, int from, const Schema& schema, std::string* why
+     };
+     if (from < 1) return refuse("there is no slot version " + std::to_string(from) + " to migrate from");
+     if (from > schema.version) return refuse("version " + std::to_string(from) + " is newer than the " + std::to_string(schema.version) + " this build reads");
+-    for (int version = from; version < schema.version; ++version) {
++    for (int version = from + 1; version < schema.version; ++version) {
+         const Migration* hop = nullptr;
+         for (const Migration& candidate : schema.hops) {
+             if (candidate.from == version) {

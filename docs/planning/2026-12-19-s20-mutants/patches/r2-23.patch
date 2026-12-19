@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..8175ea8 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1011,7 +1011,7 @@ DeleteResult Delete(const fs::path& folder, const std::string& slot) {
+             return result;
+         }
+         // The oldest generation first and the slot itself last: a delete that stops half way leaves a slot that is still whole, listed and loadable, and never a `.bak` with no slot over it.
+-        for (int g = kMaxGenerations - 1; g >= 0; --g) {
++        for (int g = 0; g < kMaxGenerations; ++g) {
+             const fs::path path = GenerationPath(primary, g);
+             if (!present(path)) continue;
+             result.existed = true;

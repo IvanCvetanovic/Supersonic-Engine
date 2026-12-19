@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..a3722b4 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -165,7 +165,7 @@ void readSlotInfo(const Json::Value& slot, SlotInfo& info, std::vector<std::stri
+     const auto number = [&](const char* member, double& into) {
+         if (!slot.Has(member)) return;
+         const Json::Value& value = slot[member];
+-        if (!value.IsNumber() || !std::isfinite(value.AsNumber()) || value.AsNumber() < 0.0) {
++        if (!value.IsNumber() || !std::isfinite(value.AsNumber())) {
+             warnings.push_back(label + ": Slot." + member + " is not a finite number of at least 0 and is read as 0");
+             return;
+         }

@@ -8,8 +8,10 @@ touch the replay path). The point of the pass is the one the repository keeps ma
 |---|---|---|---|
 | First (the S20 closing) | `9f8cd49` | M01 to M26 | one survivor, M10 (below), and a contaminated first run (below). 26 of 26 killed after the new leg. [results-first-pass.tsv](results-first-pass.tsv) is that run as it was written, M10 `SURVIVED` in it |
 | Second (after the review's fixes) | `3011cb0`, then `e1c4247` and `2c06139` for the tests the pass asked for | M01 to M26 again, R01 to R29 (the review's fixes), D01 to D03 (the determinism cases), W01 to W11 (the statement sweep), R15-nolocale | **68 killed, 2 survived, both explained**; and two real survivors, one of each kind, found and closed (R11, W06), one crash that stood for a failure (M24), and three mutations that did not build and were written again (R16, W10, W11). [results-superseded.tsv](results-superseded.tsv) holds those six rows as they first came out |
+| Round 2 (S20 steps 4 to 6, lane D) | `3b035c2` for the first run; `ab20592` and `f464112` carry the cases it asked for | r2-01 to r2-71 | **18 survived the first pass and 4 did not build; each survivor was a gap in what the tests offered and not in the code, closed by cases written against the mutant. 71 of 71 killed.** [results-r2.tsv](results-r2.tsv) |
 
 **Totals now: 70 mutants, every one built, 68 killed by a suite, 2 survived: W05 is equivalent, and R15-nolocale is the control that shows what the default run does not hold (a comma locale is needed).**
+**Round 2 (steps 4 to 6, `SaveGame`, below) adds r2-01 to r2-71, every one killed on `f464112`: 141 mutants in all, 139 killed and the same 2 that survive for the reasons above.**
 M10 is killed on the final tree by `test_userdata` (the leg it asked for); the old README below says so and keeps the history of how it was found.
 
 ## How to run it again
@@ -148,3 +150,47 @@ caught the parameter and the function the mutation left unused); they are now wr
 It ran on Linux, as root, so a mutant of the Windows branches (`renameOver`'s retries, `_commit`, `_wfopen`) was neither built nor run: they are `#if _WIN32` code that no gate here compiles. Those are the handoff's
 V1 to V6, and a mutation pass of them is the first thing worth doing once an MSVC build exists. Nothing in `PlayerSettings::Apply` past the stand-in window, and the real `SetFullscreenMode` that a monitor's mode
 list drives, was mutated either: `tests/settings_host.cpp` is how the laptops look at that.
+
+
+## Round 2: r2-01 to r2-71, the save slots (19 December 2026)
+
+Seventy-one mutants of what steps 4 to 6 added: `SaveGame.cpp` (rotation and its guards, recovery, the name guard, the migration table, the envelope, the structural scan, the header scan `List` uses, the restore),
+`SceneManager.cpp` (the queued restore, its order against a load, `HasPending`), `SceneSerializer.cpp`, `RecordingSession.cpp` (the label on the `load` line) and `UserFile.cpp` (`ReadRange`, `beforeCommit`). The patches
+are `patches/r2-NN.patch`; the runner takes `--round r2`, and runs six suites for them (`test_savegame`, `test_userdata`, `test_scenemanager`, `test_serialize`, `test_replay`, `test_simdriver`) with a
+`de_DE.UTF-8` made by `localedef` in `LOCPATH` (so the comma legs run) and the plugin beside the binaries. A suite that ends Skipped (exit 77) is not a kill; any other status is.
+
+```bash
+git worktree add --detach /tmp/w4-mut-s20 <the commit under test>
+cd /tmp/w4-mut-s20 && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
+ninja -C build -j2 test_savegame test_userdata test_scenemanager test_serialize test_replay test_simdriver GameScripts   # the baseline: each must pass (test_savegame ends Skipped without LOCPATH)
+cp build/GameScripts.so build/tests/GameScripts.so
+python3 /path/to/run_mutants.py --worktree /tmp/w4-mut-s20 --check                     # every mutation must apply exactly once (141 mutants, 0 that do not)
+LOCPATH=<dir with de_DE.UTF-8> python3 /path/to/run_mutants.py --worktree /tmp/w4-mut-s20 --build build --round r2 --out results-r2.tsv --patches patches
+```
+
+**The first pass (r2-01 to r2-53): 4 did not build and 8 survived.**
+
+1. **Four mutations did not build** (r2-02, r2-17, r2-20, r2-40): `-Werror` turned an unused parameter, a misleading indentation, a set-but-unused variable and an unused function into build failures, which the runner reports as
+   `BUILD-FAIL` and which prove nothing. Each was written again so that it builds (`&& false`, braces, `|| true`) and ran. All four are killed.
+2. **r2-26, the engine stamps `SavedAt` from the wall clock when the game gave none, survived, and it is the one that mattered.** The claim "the engine reads no clock" was held by a case that went through `Compose`, which
+   is not where a clock would be read: `Write` is. The case now writes with no `SavedAt` and requires the file to say 0.
+3. **r2-27 (an empty store is written as a `Globals` block) and r2-39 (a `Globals` inside the snapshot of a hand-edited slot is read as the slot's)** were held only by whole-world cases whose stores were not empty, and
+   whose hand-edited slot went through `Queue`, which overwrites the member the mutant left behind. The cases now go to `Compose` and `ParseEnvelope` directly.
+4. **r2-33 (`Restore` never recovers a damaged primary)**: `Read` with `recover` was held, `Restore`'s own passing of the option was not. A restore of a damaged primary with older generations behind it, and one told
+   not to recover, are cases now.
+5. **r2-35 and r2-36 (a load and a restore requested in the two orders)**: the case had a restore then a New scene, and a restore after a New scene; not a restore and a load of a FILE in both orders, where each mutant leaves the
+   earlier request pending and the world changes twice.
+6. **r2-19 and r2-20 (`List`'s two scanners with strings that hold escaped quotes and brackets) and r2-51 (a cut name is not reported)**: a header whose Note member and slot name hold `\"`, `}` and `[`, and a
+   `Compose` whose warnings are each named and not only counted.
+
+**The statement sweep, continued (r2-40 to r2-71)**: one statement or clause at a time over `CleanSlotName`, `GenerationPath`, `Migrate`, `Compose`, `capText`, then (r2-54 to r2-71) `scanStructure`, `readSlotInfo`,
+`readVersion`, `looksWhole`, `lastNonSpace` and `LabelFor`. Of the first set (r2-40 to r2-53) one did not build (r2-40) and one survived (r2-51), both above, and the other twelve were killed at once; **ten of the second set survived** and each was a gap: the scan's sentences (a nesting past the limit, a wrong closing bracket, a
+string and brackets left open, which a later parser error would have hidden behind the same status); the count of values, which was held by "five million is refused" and not at the limit, so that dropping the count of
+containers, of members or of elements after the first could not be seen (the cases now hold a document one value over the limit refused, and one AT the limit passing the scan, for an array and for an object); a primary
+with trailing text, with no `Slot` at its head and with no `Version`, which must not be rotated (they would push a good generation out), and one saved with CR LF line endings, which must be (r2-71 would have stopped a
+slot an editor touched on Windows from ever being kept as a backup); and the label of a folder written with a trailing separator (r2-68).
+
+**What it does not show.** It ran on Linux, as root, so the Windows branches (`renameReplace`'s six retries over 420 ms, `_commit`, the `#if` legs of the file layer) were neither built nor mutated: hand-off V15 and V16 are
+where they are looked at. `r2-32` (a restore that does not put the physics settings back) also crashes `test_serialize` with `SIGSEGV` (the status in the table is -11), as well as failing `test_savegame` for its own reason: a crash is
+not a failure, and the case that names it is `test_savegame`'s. Not mutated: `Delete`'s loop beyond its order (r2-23), the candidate ordering and the cap of `List` beyond r2-21 and r2-22 (the 4,146-file case holds them by
+a count), `generationsOnDisk`, `skipValue`'s unquoted-value branch, and `tests/settings_host.cpp`. No mutant was found equivalent.

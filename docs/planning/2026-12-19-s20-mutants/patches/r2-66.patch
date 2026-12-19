@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..8120107 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -185,7 +185,7 @@ bool readVersion(const Json::Value& root, double& version, std::string& why) {
+         return false;
+     }
+     version = root["Version"].AsNumber();
+-    if (!std::isfinite(version) || version < 1.0 || version != std::floor(version)) {
++    if (!std::isfinite(version) || version < 1.0) {
+         why = "its Version is not a whole number from 1";
+         return false;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneManager.cpp b/src/core/SceneManager.cpp
+index 66c5bfc..6bf87f9 100644
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -83,8 +83,6 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
+         if (outResult.ok) {
+             const std::string left = m_currentPath;
+             if (!restore->scene.empty()) m_currentPath = restore->scene;
+-            // The world is a slot's and not what the open scene's file holds: unsaved against it.
+-            m_dirty = true;
+             publishLoad(registry, left, m_currentPath, LoadMode::Replace, false, outResult, &restore->label);
+         }
+         return true;

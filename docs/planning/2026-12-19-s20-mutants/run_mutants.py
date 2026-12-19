@@ -192,6 +192,178 @@ EXTRA = {
 MUTANTS.append(("R15-nolocale", [e for i, e, w in MUTANTS if i == "R15"][0], "the same change as R15, run with no comma locale on the machine: the verdict a default tree gets"))
 
 
+# ---- Round 2 (S20 steps 4 to 6: save slots, rotation, migration, restore, replay) -----------------------------------------------------------------------------------------------
+# Ids are `r2-NN` and the patches `patches/r2-NN.patch`. They run against R2_SUITES (below), which is the suites that carry round 2's claims, and `--round r2` selects them. The last
+# eleven (r2-40 to r2-50) are the statement sweep: one statement or clause deleted at a time from the pure functions a slot's bytes or a replay's line depend on.
+SG = "src/core/SaveGame.cpp"
+SM = "src/core/SceneManager.cpp"
+SMH = "src/core/SceneManager.hpp"
+SS = "src/core/SceneSerializer.cpp"
+RS = "src/core/RecordingSession.cpp"
+R2_SUITES = ["test_savegame", "test_userdata", "test_scenemanager", "test_serialize", "test_replay", "test_simdriver"]
+
+MUTANTS += [
+    ("r2-01", [(SG, "for (int g = generations - 2; g >= 1; --g) {", "for (int g = 1; g <= generations - 2; ++g) {")],
+     "rotation shifts the NEWEST generation first, so each shift writes over the one it should have moved next"),
+    ("r2-02", [(SG, "if (!looksWhole(existing)) return false;", "if (!looksWhole(existing) && false) return false;")],
+     "a damaged primary is rotated like a whole one and pushes the good generations out of the window"),
+    ("r2-03", [(SG, "for (int g = generations; g < kMaxGenerations; ++g) {", "for (int g = generations + 1; g < kMaxGenerations; ++g) {")],
+     "a slot that now keeps fewer generations leaves the first of the extra ones on disk"),
+    ("r2-04", [(SG, "if (result.status == ReadStatus::Ok || result.status == ReadStatus::Missing || result.status == ReadStatus::TooNew) return result;",
+                "if (result.status == ReadStatus::Ok || result.status == ReadStatus::TooNew) return result;")],
+     "a MISSING primary is answered from an older generation: a slot the player deleted comes back"),
+    ("r2-05", [(SG, "if (result.status == ReadStatus::Ok || result.status == ReadStatus::Missing || result.status == ReadStatus::TooNew) return result;",
+                "if (result.status == ReadStatus::Ok || result.status == ReadStatus::Missing) return result;")],
+     "a slot from a newer build is treated as damaged: moved aside and replaced by an older generation"),
+    ("r2-06", [(SG, "|| c == '_' || c == '-'; }", "|| c == '_' || c == '-' || c == '/'; }")],
+     "a slot name keeps a '/': it names a file in another folder"),
+    ("r2-07", [(SG, 'if (!IsSafeUserRelativePath("saves/" + name + ".sav", &guard)) {', 'if (false && !IsSafeUserRelativePath("saves/" + name + ".sav", &guard)) {')],
+     "a name Windows reserves (CON, NUL, COM1) is used as it is"),
+    ("r2-08", [(SG, "if (envelopeText.size() > options.maxBytes) {", "if (envelopeText.size() >= options.maxBytes) {")],
+     "a slot of exactly the cap is refused (off by one at the limit)"),
+    ("r2-09", [(SS, "if (result.ok && restoreGlobals) applyGlobals(registry, root);", "if (false && result.ok && restoreGlobals) applyGlobals(registry, root);")],
+     "the globals are not restored: the store keeps whatever the registry had"),
+    ("r2-10", [(SG, 'snapshot.Set("Globals", envelope.hasGlobals ? envelope.globals : Json::Value{});', 'snapshot.Set("Globals", Json::Value{});')],
+     "the envelope's Globals are never handed to the loader: a restore empties the store of a slot that had globals"),
+    ("r2-11", [(SM, "            // The world is a slot's and not what the open scene's file holds: unsaved against it.\n            m_dirty = true;\n", "")],
+     "a restored world is not marked unsaved against the open scene"),
+    ("r2-12", [(SM, "        m_lastLoadFailed = !outResult.ok;\n        m_lastLoadMessage = outResult.message;\n        if (outResult.ok) {\n            const std::string left = m_currentPath;\n            if (!restore->scene.empty())",
+                "        m_lastLoadFailed = false;\n        m_lastLoadMessage = outResult.message;\n        if (outResult.ok) {\n            const std::string left = m_currentPath;\n            if (!restore->scene.empty())")],
+     "a restore that fails is not LastLoadFailed"),
+    ("r2-13", [(SMH, "return m_pendingLoad || m_pendingNew || m_pendingRestore != nullptr;", "return m_pendingLoad || m_pendingNew;")],
+     "HasPending leaves out a queued restore, so the tick's load-break never fires and the restore waits for another request"),
+    ("r2-14", [(RS, "info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)", "info->isNew ? std::string{} : info->to")],
+     "the recording names the scene a slot recorded, not the slot's label"),
+    ("r2-15", [(SM, "info.isRestore = slot != nullptr;", "info.isRestore = false;")],
+     "a restore's SceneLoadInfo says it was an ordinary load"),
+    ("r2-16", [(SS, "const SerializationResult result = applyScene(registry, root, source);", "const SerializationResult result = applyScene(registry, root, source, LoadMode::Switch);")],
+     "a restore is a Switch: the persistent entities are kept AND loaded again"),
+    ("r2-17", [(SG, "if (hop == nullptr || !hop->apply) return refuse(", "if (hop == nullptr || !hop->apply) {\n            continue;\n        }\n        if (false) return refuse(")],
+     "a gap in the migration table is stepped over and the file is read as if it had been migrated"),
+    ("r2-18", [(SG, 'root.Set("Version", Json::Value(static_cast<double>(version + 1)));', ";")],
+     "a hop does not set the version it migrated to"),
+    ("r2-19", [(SG, "        for (std::size_t j = i + 1; j < text.size(); ++j) {\n            if (text[j] == '\\\\') {\n                ++j;\n            } else if (text[j] == '\"') {\n                return j + 1;\n            }\n        }",
+                "        for (std::size_t j = i + 1; j < text.size(); ++j) {\n            if (text[j] == '\"') {\n                return j + 1;\n            }\n        }")],
+     "List's scanner does not honour a backslash in a string: a name ending in an escaped quote ends the string early"),
+    ("r2-20", [(SG, "            if (inString) {\n                if (escaped) {\n                    escaped = false;\n                } else if (c == '\\\\') {\n                    escaped = true;\n                } else if (c == '\"') {\n                    inString = false;\n                }\n                continue;\n            }\n            if (c == '\"') {\n                inString = true;\n            } else if (c == '{' || c == '[') {\n                ++depth;",
+                "            if (inString && false) {\n                if (escaped) {\n                    escaped = false;\n                } else if (c == '\\\\') {\n                    escaped = true;\n                } else if (c == '\"') {\n                    inString = false;\n                }\n                continue;\n            }\n            if (c == '\"') {\n                inString = true;\n            } else if (c == '{' || c == '[') {\n                ++depth;")],
+     "List's scanner counts brackets inside a string: a slot named with a '}' is skipped at the wrong place"),
+    ("r2-21", [(SG, "if (lastNonSpace(tail) != '}') {", "if (false) {")],
+     "List does not look at the last bytes: a slot cut short in its snapshot lists as readable"),
+    ("r2-22", [(SG, "if (CleanSlotName(entry.slot) != entry.slot) {", "if (false) {")],
+     "List offers a file name that Read, Delete and Restore would clean into another slot"),
+    ("r2-23", [(SG, "for (int g = kMaxGenerations - 1; g >= 0; --g) {\n            const fs::path path = GenerationPath(primary, g);\n            if (!present(path)) continue;\n            result.existed = true;",
+                "for (int g = 0; g < kMaxGenerations; ++g) {\n            const fs::path path = GenerationPath(primary, g);\n            if (!present(path)) continue;\n            result.existed = true;")],
+     "Delete removes the slot first and the older generations after it: an interrupted delete leaves orphans"),
+    ("r2-24", [(SG, "            if (fileIsAtFault) {\n                UserFile::WriteOptions put;", "            if (false) {\n                UserFile::WriteOptions put;")],
+     "a recovered generation is read but never put back as the slot, so the next list still shows the damage"),
+    ("r2-25", [(SG, "movedTo = UserFile::MoveAside(primary, &moveError);", "movedTo.clear();\n            (void)moveError;")],
+     "a damaged primary is overwritten by the recovery instead of kept as evidence at .bad-N"),
+    ("r2-26", [(SG, "        SlotInfo info = options.slot;\n        if (info.scene.empty()) {",
+                "        SlotInfo info = options.slot;\n        if (info.savedAt == 0.0) info.savedAt = static_cast<double>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());\n        if (info.scene.empty()) {")],
+     "the engine stamps SavedAt from the wall clock when the game gave none"),
+    ("r2-27", [(SG, 'if (globals.IsObject() && (!globals["Floats"].AsObject().empty() || !globals["Strings"].AsObject().empty())) writer.Key("Globals").Tree(globals);',
+                'if (globals.IsObject()) writer.Key("Globals").Tree(globals);')],
+     "an empty store is written as a Globals block, so a slot of a game that never used them differs from one with none"),
+    ("r2-28", [(SG, "return static_cast<double>(clock->runTick) * static_cast<double>(clock->fixedDelta);", "return static_cast<double>(clock->runTick);")],
+     "RunSeconds is the tick count, not the time"),
+    ("r2-29", [("src/platform/UserFile.cpp", "    if (options.beforeCommit) options.beforeCommit();\n", "")],
+     "WriteAtomic never calls beforeCommit: the kill test's last step before the rename is never reached"),
+    ("r2-30", [("src/platform/UserFile.cpp", "ok = ::fseeko(file, static_cast<off_t>(offset), SEEK_SET) == 0;", "ok = ::fseeko(file, static_cast<off_t>(0), SEEK_SET) == 0;")],
+     "ReadRange reads from the start whatever the offset: List's tail check reads the head again"),
+    ("r2-31", [(SG, 'return utf8(leaf) + "/" + clean + ".sav";', 'return utf8(folder) + "/" + clean + ".sav";')],
+     "the label a recording writes is the machine's path to the slot"),
+    ("r2-32", [(SS, "const SerializationResult result = applyScene(registry, root, source);\n    if (result.ok) applyPhysicsSettings(registry, root);", "const SerializationResult result = applyScene(registry, root, source);\n    if (false) applyPhysicsSettings(registry, root);")],
+     "a restore does not put the physics settings (gravity, ground plane) back"),
+    ("r2-33", [(SG, "read.recover = options.recover;", "read.recover = false;")],
+     "Restore never recovers a damaged primary from an older generation"),
+    ("r2-34", [(SM, "            if (!restore->scene.empty()) m_currentPath = restore->scene;\n", "")],
+     "the slot's scene does not become the open scene"),
+    ("r2-35", [(SM, "void SceneManager::RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene) {\n    m_pendingLoad = false;", "void SceneManager::RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene) {\n    ;")],
+     "a restore queued after a load request leaves the load pending, so both would run"),
+    ("r2-36", [(SM, "void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {\n    m_pendingRestore.reset();", "void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {\n    ;")],
+     "a load requested after a restore leaves the restore queued, and the restore wins"),
+    ("r2-37", [(SG, "if (scan.version > static_cast<double>(kVersion)) {", "if (false) {")],
+     "List does not say that a slot from a newer build is too new"),
+    ("r2-38", [(SG, "if (version > static_cast<double>(schema.version)) {\n            result.status = ReadStatus::TooNew;", "if (false) {\n            result.status = ReadStatus::TooNew;")],
+     "a slot from a newer build is handed to the migration, which refuses it as damaged and not as too new"),
+    ("r2-39", [(SG, "        if (snapshot.Has(\"Globals\")) {\n            // A hand-edited slot with a block of its own inside the snapshot: it is not the envelope's word about the globals, and is left out.",
+                "        if (false) {\n            // A hand-edited slot with a block of its own inside the snapshot: it is not the envelope's word about the globals, and is left out.")],
+     "a Globals block inside the Snapshot of a hand-edited slot is read as the slot's globals"),
+]
+
+# The statement sweep over the pure functions of round 2: one statement or clause at a time.
+MUTANTS += [
+    ("r2-40", [(SG, "    for (const char c : requested) name += nameCharacter(static_cast<unsigned char>(c)) ? c : '_';", "    for (const char c : requested) name += (nameCharacter(static_cast<unsigned char>(c)) || true) ? c : '_';")],
+     "CleanSlotName: nothing is replaced"),
+    ("r2-41", [(SG, "    if (name.front() == '.') name.front() = '_';\n", "")],
+     "CleanSlotName: a leading dot stays"),
+    ("r2-42", [(SG, "        while (!text.empty() && text.front() == ' ') text.erase(text.begin());\n", "")],
+     "CleanSlotName: leading spaces are not trimmed"),
+    ("r2-43", [(SG, "        while (!text.empty() && (text.back() == ' ' || text.back() == '.')) text.pop_back();", "        while (!text.empty() && text.back() == ' ') text.pop_back();")],
+     "CleanSlotName: a trailing dot stays"),
+    ("r2-44", [(SG, "        name.resize(kMaxSlotNameBytes);\n        trim(name);\n", "")],
+     "CleanSlotName: a long name is not cut"),
+    ("r2-45", [(SG, "        name = prefixed;\n", "")],
+     "CleanSlotName: the prefix that makes a reserved name ordinary is computed and not used"),
+    ("r2-46", [(SG, '    path += generation == 1 ? ".bak" : ".bak" + std::to_string(generation);', '    path += ".bak";')],
+     "GenerationPath: every generation is .bak"),
+    ("r2-47", [(SG, "    if (generation <= 0) return primary;\n", "")],
+     "GenerationPath: generation 0 is .bak"),
+    ("r2-48", [(SG, "    for (int version = from; version < schema.version; ++version) {", "    for (int version = from + 1; version < schema.version; ++version) {")],
+     "Migrate: the first hop is skipped"),
+    ("r2-49", [(SG, '    if (from > schema.version) return refuse("version " + std::to_string(from) + " is newer than the " + std::to_string(schema.version) + " this build reads");\n', "")],
+     "Migrate: a version above the schema's is not refused by the table itself"),
+    ("r2-50", [(SG, "        if (!hop->apply(root, &hopWhy)) return refuse(", "        if (false && !hop->apply(root, &hopWhy)) return refuse(")],
+     "Migrate: a hop that refuses is taken as having worked"),
+    ("r2-51", [(SG, "        if (cut) addWarning(composed.warning, \"the slot's name was cut to \" + std::to_string(kMaxDisplayNameBytes) + \" bytes\");\n", "")],
+     "Compose: a cut name is not reported"),
+    ("r2-52", [(SG, "    const std::string clean = Json::detail::CleanUtf8(text);\n    if (clean.size() <= limit) return clean;", "    const std::string clean = text;\n    if (clean.size() <= limit) return clean;")],
+     "capText: text the game supplies is not made valid UTF-8"),
+    ("r2-53", [(SG, "    while (end > 0 && (static_cast<unsigned char>(clean[end]) & 0xC0u) == 0x80u) --end;\n", "")],
+     "capText: a cut may fall inside a multi-byte character"),
+]
+
+# The statement sweep, continued over the rest of the pure functions of the file: the structural scan, the header reader, the version reader and the look at a file before it is rotated.
+MUTANTS += [
+    ("r2-54", [(SG, "                stack.push_back(c);\n                ++scan.values;\n", "                stack.push_back(c);\n")],
+     "scanStructure: a container is not counted as a value"),
+    ("r2-55", [(SG, "            case ':':\n                ++scan.values;\n                break;\n", "            case ':':\n                break;\n")],
+     "scanStructure: a member is not counted as a value"),
+    ("r2-56", [(SG, "                if (!stack.empty() && stack.back() == '[') ++scan.values;\n", "")],
+     "scanStructure: an element of an array is not counted as a value"),
+    ("r2-57", [(SG, "                if (stack.size() >= kMaxDepth) {", "                if (stack.size() >= kMaxDepth && false) {")],
+     "scanStructure: nesting past the parser's depth is not refused"),
+    ("r2-58", [(SG, "                if (stack.empty() || stack.back() != (c == '}' ? '{' : '[')) {", "                if (stack.empty()) {")],
+     "scanStructure: a bracket that closes the wrong kind is taken as matching"),
+    ("r2-59", [(SG, "    if (inString) {\n        scan.error = \"a string is never closed\";\n        return scan;\n    }\n", "")],
+     "scanStructure: a string that is never closed is not noticed"),
+    ("r2-60", [(SG, "    if (!stack.empty()) {\n        scan.error = std::to_string(stack.size()) + \" bracket(s) are never closed", "    if (false) {\n        scan.error = std::to_string(stack.size()) + \" bracket(s) are never closed")],
+     "scanStructure: brackets never closed are not noticed"),
+    ("r2-61", [(SG, '    text("Scene", kMaxSceneBytes, info.scene);\n', "")],
+     "readSlotInfo: the Scene is not read"),
+    ("r2-62", [(SG, '    text("EngineVersion", kMaxEngineVersionBytes, info.engineVersion);\n', "")],
+     "readSlotInfo: the EngineVersion is not read"),
+    ("r2-63", [(SG, '    number("PlayTime", info.playTime);\n', "")],
+     "readSlotInfo: the PlayTime is not read"),
+    ("r2-64", [(SG, '    number("SavedAt", info.savedAt);\n', "")],
+     "readSlotInfo: the SavedAt is not read"),
+    ("r2-65", [(SG, "        if (!value.IsNumber() || !std::isfinite(value.AsNumber()) || value.AsNumber() < 0.0) {", "        if (!value.IsNumber() || !std::isfinite(value.AsNumber())) {")],
+     "readSlotInfo: a negative time is read as it stands"),
+    ("r2-66", [(SG, "    if (!std::isfinite(version) || version < 1.0 || version != std::floor(version)) {", "    if (!std::isfinite(version) || version < 1.0) {")],
+     "readVersion: a Version that is not a whole number is accepted"),
+    ("r2-67", [(SG, "    if (!std::isfinite(version) || version < 1.0 || version != std::floor(version)) {", "    if (!std::isfinite(version) || version < 0.0 || version != std::floor(version)) {")],
+     "readVersion: Version 0 is accepted"),
+    ("r2-68", [(SG, "    if (leaf.empty()) leaf = folder.parent_path().filename();\n", "")],
+     "LabelFor: a folder written with a trailing separator has no leaf, and the label starts with a slash"),
+    ("r2-69", [(SG, "    if (text.empty() || lastNonSpace(text) != '}') return false;", "    if (text.empty()) return false;")],
+     "looksWhole: a file that does not end where a slot ends is worth keeping"),
+    ("r2-70", [(SG, '    if (head.find("\\"Version\\"") == std::string::npos || head.find("\\"Slot\\"") == std::string::npos) return false;', '    if (head.find("\\"Version\\"") == std::string::npos) return false;')],
+     "looksWhole: a file with no Slot at its head is worth keeping"),
+    ("r2-71", [(SG, "        if (c != ' ' && c != '\\n' && c != '\\r' && c != '\\t') return c;", "        if (c != ' ' && c != '\\n' && c != '\\t') return c;")],
+     "lastNonSpace: a carriage return is a character"),
+]
+
 def run(cmd, cwd, timeout=1800, env=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
 
@@ -210,12 +382,16 @@ def main():
     ap.add_argument("--worktree", required=True)
     ap.add_argument("--build", default="build")
     ap.add_argument("--only", default="")
+    ap.add_argument("--round", default="", choices=["", "r2", "earlier"], help="r2: the round-2 mutants (r2-NN), earlier: M, R, D and W; with --only, both add up")
     ap.add_argument("--out", default="results.tsv")
     ap.add_argument("--patches", default="patches")
     ap.add_argument("--jobs", default="2")
     ap.add_argument("--check", action="store_true", help="only count the occurrences of every `old` string in the worktree (each must be 1); build and run nothing")
     args = ap.parse_args()
     only = [x for x in args.only.split(",") if x]
+    if args.round:
+        prefix = "r2-" if args.round == "r2" else ""
+        only += [ident for ident, edits, what in MUTANTS if (ident.startswith("r2-") if prefix else not ident.startswith("r2-"))]
     if args.check:
         bad = 0
         for ident, edits, what in MUTANTS:
@@ -237,7 +413,7 @@ def main():
         patch = run(["git", "diff"], args.worktree).stdout
         open(os.path.join(args.patches, ident + ".patch"), "w", encoding="utf-8").write(patch)
         options = EXTRA.get(ident, {})
-        suites = SUITES + options.get("suites", [])
+        suites = (R2_SUITES if ident.startswith("r2-") else SUITES) + options.get("suites", [])
         env = dict(os.environ, **options["env"]) if "env" in options else None
         build = run(["ninja", "-C", args.build, "-j" + args.jobs] + suites, args.worktree)
         caught = []

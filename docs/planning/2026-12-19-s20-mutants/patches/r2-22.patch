@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..c18ead4 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -919,7 +919,7 @@ ListResult List(const fs::path& folder) {
+                 listed.entries.push_back(entry);
+             };
+ 
+-            if (CleanSlotName(entry.slot) != entry.slot) {
++            if (false) {
+                 unreadable("the name '" + capText(entry.slot, 60) + "' is not one Read, Delete or Restore can be given: a slot name keeps letters, digits, space, '.', '_' and '-'");
+                 continue;
+             }
