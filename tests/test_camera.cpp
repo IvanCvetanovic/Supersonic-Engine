@@ -14,6 +14,7 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/CameraSystem.hpp"
 #include "core/Components.hpp"
@@ -1637,6 +1638,25 @@ static void testWorldBoundsAreTheRenderBoundsElseTheColliders() {
     CHECK(!Placement::WorldBounds(registry, entt::null, lo, hi));
 }
 
+static void testTheSceneBoundsAreTheUnionOfWhatIsDrawnAndSwitchedOn() {
+    entt::registry registry;
+    glm::vec3 lo(7.0f);
+    glm::vec3 hi(7.0f);
+    CHECK_MSG(!Placement::SceneBounds(registry, lo, hi), "nothing in the scene has a box");
+    CHECK_MSG(lo == glm::vec3(7.0f) && hi == glm::vec3(7.0f), "and the outputs are left alone");
+
+    addDrawn(registry, glm::vec3(-10.0f, 0.0f, 0.0f));
+    addBoxCollider(registry, glm::vec3(0.0f, 20.0f, 0.0f), glm::vec3(2.0f));
+    const entt::entity bare = registry.create();
+    registry.emplace<TransformComponent>(bare).position = glm::vec3(500.0f);
+    const entt::entity off = addDrawn(registry, glm::vec3(1000.0f, 0.0f, 0.0f));
+    CHECK(Activation::SetActive(registry, off, false));
+
+    CHECK(Placement::SceneBounds(registry, lo, hi));
+    CHECK_MSG(near3(lo, glm::vec3(-10.5f, -0.5f, -1.0f), 1e-5f), "the low corner of the drawn thing and the collider");
+    CHECK_MSG(near3(hi, glm::vec3(1.0f, 21.0f, 1.0f), 1e-5f), "the high corner: neither the bare entity at 500 nor the switched-off one at 1000 counts");
+}
+
 static void testTheSelectionCentreIsTheBoundsCentreElseTheOrigin() {
     entt::registry registry;
     glm::vec3 centre(0.0f);
@@ -1840,6 +1860,7 @@ static void runTests() {
     testADroppedPrefabIsPlacedAtThePointAndAMissingOneIsRefused();
     testADropIsOneUndoStep();
     testWorldBoundsAreTheRenderBoundsElseTheColliders();
+    testTheSceneBoundsAreTheUnionOfWhatIsDrawnAndSwitchedOn();
     testTheSelectionCentreIsTheBoundsCentreElseTheOrigin();
     testADropUnderTheCursorFindsTheColliderThenTheMeshThenTheGround();
     testAPlaneViewNeverAsksTheWorldWhatIsUnderTheCursor();
@@ -1848,6 +1869,6 @@ static void runTests() {
     testDropToGroundMovesAChildThroughItsWorldMatrix();
 }
 
-// The floor is the measured count: 726 checks (S23), GCC 13.3, Release, Linux. None of the cases branches on the configuration, a compiler or a
+// The floor is the measured count: 732 checks (S23), GCC 13.3, Release, Linux. None of the cases branches on the configuration, a compiler or a
 // window, so the number is the same in Debug and under Clang (re-measured at the S23 closing gates, below).
-TEST_MAIN("test_camera", 726)
+TEST_MAIN("test_camera", 732)

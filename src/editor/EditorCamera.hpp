@@ -149,12 +149,18 @@ public:
     glm::vec3 Pivot() const;
     float OrbitDistance() const { return m_orbitDistance; }
 
+    // True while the right button's look (the fly camera's, or the 2D view's pan) holds the pointer.
+    bool IsLooking() const { return m_looking; }
+
     float FlySpeed() const { return m_camera.movementSpeed; }
     void SetFlySpeed(float speed);
 
 private:
     void updateOrthographic(struct GLFWwindow* native, float deltaTime,
                             bool viewportHovered, bool rightHeld);
+
+    // The middle-button pan and the Alt + left-button orbit (card S23), latched like the look.
+    void updateDrags(struct GLFWwindow* native, bool viewportHovered, bool rightHeld);
 
     CameraComponent m_camera = [] {
         CameraComponent c;

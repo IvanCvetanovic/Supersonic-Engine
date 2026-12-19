@@ -265,6 +265,13 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
         ImGui::PushStyleColor(ImGuiCol_Text, Brand::TextDim);
         ImGui::Text(ICON_FA_EYE "  %u drawn  %u culled", m_renderStats.drawn, m_renderStats.culled);
         ImGui::PopStyleColor();
+
+        // While the right button holds the fly camera: how fast it flies, which the wheel changes (card S23).
+        if (m_editorCamera.IsLooking() && !m_editorCamera.IsOrthographic() && (!m_playMode || m_playMode->IsEditing())) {
+            ImGui::PushStyleColor(ImGuiCol_Text, Brand::TextDim);
+            ImGui::Text("fly speed %.2f  (wheel)", m_editorCamera.FlySpeed());
+            ImGui::PopStyleColor();
+        }
     }
     ImGui::End();
 
@@ -724,9 +731,35 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 m_editorCamera.SetOrthographic(ortho);
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Right-drag pans, the wheel zooms, WASD pans. "
+                ImGui::SetTooltip("The middle button pans, the wheel zooms, and with the right button down the drag pans and WASD pans too. "
                                   "Flying forward is not offered because under a "
                                   "parallel projection it changes nothing you can see.");
+            }
+            // The six views down an axis, the projection toggle and "frame all" (card S23). The keys are the numeric keypad's, as in the tools
+            // people already know (Ctrl for the opposite side), and the menu is for a keyboard that has no keypad.
+            if (ImGui::BeginMenu("Camera")) {
+                const auto axisItem = [&](const char* label, EditorCamera::AxisView view) {
+                    if (ImGui::MenuItem(label)) m_editorCamera.SetAxisView(view);
+                };
+                axisItem("Front   (Numpad 1)", EditorCamera::AxisView::Front);
+                axisItem("Back   (Ctrl+Numpad 1)", EditorCamera::AxisView::Back);
+                axisItem("Right   (Numpad 3)", EditorCamera::AxisView::Right);
+                axisItem("Left   (Ctrl+Numpad 3)", EditorCamera::AxisView::Left);
+                axisItem("Top   (Numpad 7)", EditorCamera::AxisView::Top);
+                axisItem("Bottom   (Ctrl+Numpad 7)", EditorCamera::AxisView::Bottom);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Perspective / Orthographic   (Numpad 5)")) {
+                    m_editorCamera.SetOrthographic(!m_editorCamera.IsOrthographic());
+                }
+                if (ImGui::MenuItem("Frame All   (Home)")) frameAll(registry);
+                ImGui::Separator();
+                float flySpeed = m_editorCamera.FlySpeed();
+                ImGui::SetNextItemWidth(160.0f);
+                if (ImGui::SliderFloat("Fly speed", &flySpeed, 0.25f, 200.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+                    m_editorCamera.SetFlySpeed(flySpeed);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also the wheel while the right button is down.");
+                ImGui::EndMenu();
             }
             // What the physics debug view draws (core/DebugDraw.hpp), bound to the registry's context object: a view option,
             // never part of the scene. Also --debug-draw.
@@ -966,6 +999,20 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 }
             }
         }
+
+        // The camera's keys (card S23), edit mode only (the editor camera is not what Play looks through). The keypad's 1, 3 and 7 are the
+        // six views (Ctrl for the other side of each), 5 flips the projection and Home frames everything that is drawn. None of these is a
+        // letter, so a field that is being typed in never sees them (WantTextInput stands this whole block down).
+        if (editing) {
+            const auto axisKey = [&](ImGuiKey key, EditorCamera::AxisView side, EditorCamera::AxisView opposite) {
+                if (ImGui::IsKeyPressed(key, false)) m_editorCamera.SetAxisView(io.KeyCtrl ? opposite : side);
+            };
+            axisKey(ImGuiKey_Keypad1, EditorCamera::AxisView::Front, EditorCamera::AxisView::Back);
+            axisKey(ImGuiKey_Keypad3, EditorCamera::AxisView::Right, EditorCamera::AxisView::Left);
+            axisKey(ImGuiKey_Keypad7, EditorCamera::AxisView::Top, EditorCamera::AxisView::Bottom);
+            if (ImGui::IsKeyPressed(ImGuiKey_Keypad5, false)) m_editorCamera.SetOrthographic(!m_editorCamera.IsOrthographic());
+            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
+        }
     }
 
     // The dockspace is submitted AFTER the menu bar, toolbar and status
@@ -1201,13 +1248,25 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // The collider tool (card S22b), when it is the viewport's tool: it draws the selected collider and runs its handles BEFORE the
         // click below is acted on, because a click on a handle is the start of a drag and never a pick. Play shows the outline and no
         // handles (Stop would revert what they wrote). It submits no ImGui item, so the image is still the last item here.
+        //
+        // Alt + the left button orbits the editor camera (card S23, perspective, edit mode): that press is the camera's, so it neither picks, paints a
+        // tile nor starts a handle of either tool. ImGuizmo is switched off for it in RenderGizmo. The selection's centre is also handed to the camera
+        // each frame: it is what an orbit turns about and a dolly runs toward (the next frame's Update reads it).
+        const bool editingForCamera = !m_playMode || m_playMode->IsEditing();
+        const bool altOrbit = editingForCamera && io.KeyAlt && !m_editorCamera.IsOrthographic();
+        if (glm::vec3 selectionCentre(0.0f); editingForCamera && Placement::SelectionCentre(registry, selectedEntity, selectionCentre)) {
+            m_editorCamera.SetPivotHint(selectionCentre);
+        } else {
+            m_editorCamera.ClearPivotHint();
+        }
+
         bool colliderOwnsClick = false;
         if (m_tool == ViewportTool::Collider) {
             const bool editingNow = !m_playMode || m_playMode->IsEditing();
             // The handles are projected through the camera a click is (pickingCamera), so they sit on what the picture shows (the review of S16: through the raw
             // camera a rig's fit and snap put them off the drawn object).
             const CameraComponent handleCamera = pickingCamera(registry);
-            m_colliderGizmo.Draw(registry, selectedEntity, handleCamera, viewportPos, viewportPanelSize, editingNow, imageHovered);
+            m_colliderGizmo.Draw(registry, selectedEntity, handleCamera, viewportPos, viewportPanelSize, editingNow, imageHovered && !altOrbit);
             colliderOwnsClick = m_colliderGizmo.OwnsPointer();
         } else {
             m_colliderGizmo.Cancel();
@@ -1227,11 +1286,11 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // it keeps painting.
         const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
         const bool brushOwnsClick =
-            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, viewportPos, viewportPanelSize);
+            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick && !altOrbit, viewportPos, viewportPanelSize);
 
         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
         // called): ViewportToolRules::ClickPicks says whether this click picks.
-        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick, m_tool, ImGuizmo::IsOver())) {
+        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick && !altOrbit, m_tool, ImGuizmo::IsOver())) {
             const ImVec2 mousePos = ImGui::GetMousePos();
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 
@@ -1741,6 +1800,16 @@ void EditorLayer::focusSelected(entt::registry& registry, entt::entity selected)
     }
     if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z)) return;
     m_editorCamera.FocusOn(target, distance);
+}
+
+void EditorLayer::frameAll(entt::registry& registry) {
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    if (!Placement::SceneBounds(registry, lo, hi)) {
+        SetStatus("Nothing to frame: no entity in the scene has a size.");
+        return;
+    }
+    m_editorCamera.FrameBounds(lo, hi);
 }
 
 entt::entity EditorLayer::duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount) {

@@ -47,6 +47,11 @@ bool LocalBounds(const entt::registry& registry, entt::entity entity, glm::vec3&
 // The world-space box an entity occupies: its render bounds, else its collider's, under the world matrix. False when it has neither.
 bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3& outMin, glm::vec3& outMax);
 
+// The box round every entity that has WorldBounds and is active in the hierarchy (a thing switched off is not in the picture, and a
+// view fitted to it would frame nothing visible): what "frame all" fits the camera to. False, with the outputs untouched, when
+// nothing has bounds.
+bool SceneBounds(const entt::registry& registry, glm::vec3& outMin, glm::vec3& outMax);
+
 // Where the entity IS for the camera to turn about: the centre of its WorldBounds, else its world origin. False for an entity with no
 // transform or a position that is not finite.
 bool SelectionCentre(const entt::registry& registry, entt::entity entity, glm::vec3& outCentre);

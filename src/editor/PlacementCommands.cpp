@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 
+#include "core/Activation.hpp"
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PrefabSerializer.hpp"
@@ -138,6 +140,25 @@ bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3&
     if (!isFinite3(worldMin) || !isFinite3(worldMax)) return false;
     outMin = worldMin;
     outMax = worldMax;
+    return true;
+}
+
+bool SceneBounds(const entt::registry& registry, glm::vec3& outMin, glm::vec3& outMax) {
+    bool any = false;
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    for (const entt::entity entity : registry.view<TransformComponent>()) {
+        if (!Activation::IsActive(registry, entity)) continue;
+        glm::vec3 entityLo(0.0f);
+        glm::vec3 entityHi(0.0f);
+        if (!WorldBounds(registry, entity, entityLo, entityHi)) continue;
+        lo = glm::min(lo, entityLo);
+        hi = glm::max(hi, entityHi);
+        any = true;
+    }
+    if (!any) return false;
+    outMin = lo;
+    outMax = hi;
     return true;
 }
 

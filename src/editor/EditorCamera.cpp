@@ -138,6 +138,10 @@ void EditorCamera::Update(Window& window, float deltaTime, bool viewportHovered)
 
     const bool rightHeld = glfwGetMouseButton(native, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
 
+    // The middle-button pan and the Alt + left-button orbit (card S23), in both projections (the orbit starts only in perspective). Before
+    // the right button's own look so that a drag that began with one never reads the other's last cursor.
+    updateDrags(native, viewportHovered, rightHeld);
+
     if (m_camera.isOrthographic()) {
         updateOrthographic(native, deltaTime, viewportHovered, rightHeld);
         return;
@@ -153,6 +157,17 @@ void EditorCamera::Update(Window& window, float deltaTime, bool viewportHovered)
         }
     } else if (!rightHeld) {
         m_looking = false;
+    }
+
+    // The wheel (card S23): with the right button down it is the fly speed (the idiom of every fly camera: the keys are what moves, the
+    // wheel is how fast), otherwise over the viewport it dollies toward the pivot, and a drag in progress (a pan, an orbit) is not
+    // interrupted by it. The latch is the right button's, so a look that has left the panel still reads it.
+    if (const float scroll = Input::Scroll(); scroll != 0.0f) {
+        if (m_looking) {
+            SetFlySpeed(FlySpeedAfterScroll(m_camera.movementSpeed, scroll));
+        } else if (viewportHovered && !m_panning && !m_orbiting) {
+            DollyBy(scroll);
+        }
     }
 
     // Fly keys require the right button held - the WASD-with-right-mouse idiom.
@@ -260,14 +275,14 @@ void EditorCamera::updateOrthographic(GLFWwindow* native, float deltaTime,
         m_camera.position += PanOffset(worldPerPixel, dx, dy, m_camera.right, m_camera.up);
     }
 
-    // Keys pan too, and unlike the fly camera they do not need a button held:
-    // there is no gizmo hotkey to collide with here, because E and R rotate and
-    // scale in a plane the 2D author is still allowed to use.
+    // Keys pan too, and like the fly camera's they need the right button held (OrthoKeyPan). They did not, and W then panned the view up and
+    // set the gizmo to Translate in the same frame, since the hotkeys only stand down while the right button is down; the middle button
+    // and the wheel are the no-key ways to move a 2D view, and the gizmo hotkeys are the keys' when nothing is held.
     //
     // Speed scales with the zoom, so one key press crosses the same fraction of
     // the screen however far out you are - the same argument the multiplicative
     // zoom rests on.
-    if (viewportHovered) {
+    if (OrthoKeyPan(rightHeld, m_looking)) {
         float speed = m_camera.orthoHeight * 0.6f * deltaTime;
         if (glfwGetKey(native, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) speed *= 3.0f;
 
@@ -275,6 +290,61 @@ void EditorCamera::updateOrthographic(GLFWwindow* native, float deltaTime,
         if (glfwGetKey(native, GLFW_KEY_S) == GLFW_PRESS) m_camera.position -= m_camera.up * speed;
         if (glfwGetKey(native, GLFW_KEY_A) == GLFW_PRESS) m_camera.position -= m_camera.right * speed;
         if (glfwGetKey(native, GLFW_KEY_D) == GLFW_PRESS) m_camera.position += m_camera.right * speed;
+    }
+#endif
+}
+
+void EditorCamera::updateDrags(GLFWwindow* native, bool viewportHovered, bool rightHeld) {
+#if !SUPERSONIC_WINDOW_GLFW
+    // Update() never calls this without GLFW; see there.
+    (void)native;
+    (void)viewportHovered;
+    (void)rightHeld;
+#else
+    const bool middleHeld = glfwGetMouseButton(native, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+    const bool leftHeld = glfwGetMouseButton(native, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    const bool altHeld = glfwGetKey(native, GLFW_KEY_LEFT_ALT) == GLFW_PRESS || glfwGetKey(native, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
+
+    // The right button's look (or the 2D view's right-drag pan) owns the pointer for as long as it is held, so neither of these starts
+    // under it and either ends when the right button goes down.
+    const bool rightOwnsPointer = rightHeld || m_looking;
+
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(native, &x, &y);
+
+    // The pan: middle button, over the viewport to start and then wherever the cursor goes, in either projection. It WINS over the orbit
+    // (an orbit in progress ends when the middle button goes down: two drags cannot both own the pointer).
+    if (!m_panning) {
+        if (middleHeld && viewportHovered && !rightOwnsPointer) {
+            m_panning = true;
+            m_orbiting = false;
+            m_lastOrbitX = x;
+            m_lastOrbitY = y;
+        }
+    } else if (!middleHeld || rightHeld) {
+        m_panning = false;
+    }
+
+    // The orbit: Alt + left button, perspective only (a 2D view stays square to its plane). It begins over the viewport and then follows
+    // the cursor until the left button is let go, whether Alt still is or not.
+    if (!m_orbiting) {
+        if (altHeld && leftHeld && viewportHovered && !rightOwnsPointer && !m_panning && !middleHeld && !m_camera.isOrthographic()) {
+            m_orbiting = true;
+            m_lastOrbitX = x;
+            m_lastOrbitY = y;
+        }
+    } else if (!leftHeld || rightHeld) {
+        m_orbiting = false;
+    }
+
+    if (m_panning || m_orbiting) {
+        const float dx = static_cast<float>(x - m_lastOrbitX);
+        const float dy = static_cast<float>(y - m_lastOrbitY);   // screen Y grows down
+        if (m_panning) PanBy(dx, dy);
+        else OrbitBy(dx, dy);
+        m_lastOrbitX = x;
+        m_lastOrbitY = y;
     }
 #endif
 }

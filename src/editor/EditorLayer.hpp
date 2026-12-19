@@ -220,6 +220,8 @@ private:
 
     // F frames the selection; Ctrl+D copies it beside itself.
     void focusSelected(entt::registry& registry, entt::entity selected);
+    // Home (card S23): the view that holds everything that is drawn and switched on, or a status line saying there is nothing to frame.
+    void frameAll(entt::registry& registry);
     // Copies the entity and everything under it (EntityListCodec::CloneSubtree) and returns the copy of the root, or entt::null.
     // `outCount` receives how many entities were copied.
     entt::entity duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount = nullptr);
