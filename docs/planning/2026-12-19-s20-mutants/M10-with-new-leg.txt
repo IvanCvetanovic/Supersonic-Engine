@@ -1,0 +1,7 @@
+  FAIL /tmp/w4-mut-s20/tests/test_userdata.cpp:757
+    unreadable.movedTo.empty()
+    nothing was moved aside: /tmp/ss_userfile_denied_12433_10/settings.json.bad-1
+  FAIL /tmp/w4-mut-s20/tests/test_userdata.cpp:758
+    slurp(file) == "{\"from\":\"primary\"}" && listing(denied.dir).size() == 2
+    the primary is where it was, as it was: [settings.json.bad-1, settings.json.bak]
+test_userdata: 270 checks, 2 failures

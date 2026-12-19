@@ -1,0 +1,13 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6ba2780..91fcd12 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -120,7 +120,7 @@ public:
+         if (m_frames.empty() || !m_frames.back().object) return fail("a key outside an object");
+         Frame& frame = m_frames.back();
+         if (frame.keyPending) return fail("a key written where the value of \"" + frame.pendingName + "\" is due");
+-        if (!frame.names.insert(name).second) return fail("the key \"" + name + "\" written twice in one object");
++        if (false && !frame.names.insert(name).second) return fail("the key \"" + name + "\" written twice in one object");
+         if (frame.count > 0) m_text += ',';
+         newline(m_frames.size());
+         m_text += '"';

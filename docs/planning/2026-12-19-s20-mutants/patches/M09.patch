@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 1c3e398..b863623 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -502,7 +502,7 @@ RecoverResult ReadRecovering(const fs::path& path,
+     RecoverResult out;
+     const ReadResult primary = ReadWhole(path, options);
+     out.primary = primary.status;
+-    if (primary.status == ReadStatus::Missing) return out;
++    if (false) return out;
+ 
+     std::string why;
+     if (primary.ok()) {

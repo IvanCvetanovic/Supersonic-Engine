@@ -1,0 +1,13 @@
+diff --git a/src/core/AtomicFile.cpp b/src/core/AtomicFile.cpp
+index b688e4b..a8c8221 100644
+--- a/src/core/AtomicFile.cpp
++++ b/src/core/AtomicFile.cpp
+@@ -82,7 +82,7 @@ bool AtomicFile::Commit() {
+ 
+     // The bytes to the disk before the name changes: a rename that reaches the disk ahead of the data it names is the file that is empty after a power cut. Best effort - a
+     // filesystem that refuses a sync (some network shares) saved before and saves still; the player's files (UserFile::WriteAtomic) make a failed sync a warning of their own.
+-    UserFile::SyncFile(m_temp);
++    (void)m_temp;
+ 
+     ec.clear();
+     fs::rename(m_temp, m_target, ec);

@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index 5647f6d..5d1609b 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -224,7 +224,7 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
+     if (fileVersion > kVersion) {
+         warnings.add("Version", "the file was written by a newer version (" + std::to_string(fileVersion) + ") of the game; what this build knows is read and the rest is kept as it was");
+     }
+-    next.m_version = std::max({next.m_version, fileVersion, kVersion});
++    next.m_version = std::max(next.m_version, kVersion);
+ 
+     // Video.
+     if (root.Has("Video")) {

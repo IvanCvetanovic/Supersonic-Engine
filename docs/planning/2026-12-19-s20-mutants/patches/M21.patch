@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index 5647f6d..a0957d0 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -672,7 +672,7 @@ ApplyReport PlayerSettings::ApplyToManifest(GameManifest& manifest) const {
+             manifest.width = windowSize->width;
+             manifest.height = windowSize->height;
+             // A fitted window overrides a stated size (GameManifest::fitWindowToMonitor), and the player's size is the more specific.
+-            manifest.fitWindowToMonitor = 0.0f;
++            ;
+             requested("Video.WindowSize", std::to_string(windowSize->width) + "x" + std::to_string(windowSize->height));
+         }
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index 5647f6d..3bdede6 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -422,7 +422,7 @@ bool PlayerSettings::Serialize(std::string& text, std::string* error, std::vecto
+     const bool uiOk = uiScale && validUiScale(*uiScale);
+     if (windowSize && !windowOk) leave("Video.WindowSize", "not a usable window size");
+     if (fullscreenSize && !modeOk) leave("Video.FullscreenSize", "not a usable mode");
+-    if (fullscreenRefresh && !refreshOk) leave("Video.FullscreenRefresh", "not 0 or 1 to " + std::to_string(kMaxRefreshRate) + " Hz");
++    if (false && fullscreenRefresh && !refreshOk) leave("Video.FullscreenRefresh", "not 0 or 1 to " + std::to_string(kMaxRefreshRate) + " Hz");
+     if (frameLimit && !limitOk) leave("Video.FrameLimit", "not " + limitWords());
+     if (renderScale && !scaleOk) leave("Video.RenderScale", "not a mode with a fraction above 0 and at most 1");
+     if (uiScale && !uiOk) leave("Video.UiScale", "not a number from 0.25 to 4");

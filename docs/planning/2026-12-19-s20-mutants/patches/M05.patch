@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 1c3e398..ddb2f08 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -315,7 +315,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+         once.attempts = 1;
+         const ReadResult old = ReadWhole(target, once);
+         if (old.ok()) {
+-            const bool worth = options.backupIf ? options.backupIf(old.text) : !old.text.empty();
++            const bool worth = !old.text.empty();
+             if (worth) {
+                 std::string backupError;
+                 const fs::path bakTemp = writeTemp(bak, old.text, options.sync, nullptr, backupError);

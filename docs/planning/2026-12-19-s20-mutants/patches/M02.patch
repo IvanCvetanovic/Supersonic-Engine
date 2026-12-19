@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 1c3e398..4b6fd5d 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -209,7 +209,7 @@ fs::path writeTemp(const fs::path& target, const std::string& bytes, bool sync,
+     }
+     std::string syncError;
+     if (ok) {
+-        if (sync) {
++        if (sync && false) {
+             ok = syncStream(file, syncError);
+         } else {
+             ok = std::fflush(file) == 0;

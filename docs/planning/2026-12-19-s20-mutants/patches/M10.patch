@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 1c3e398..61957ee 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -518,7 +518,7 @@ RecoverResult ReadRecovering(const fs::path& path,
+ 
+     // What is moved aside is what is wrong with the FILE; an unreadable or unstable one is the machine's, and moving it would only
+     // hide it from a read that may work in a moment.
+-    const bool moveIt = primary.ok() || primary.status == ReadStatus::NotAFile || primary.status == ReadStatus::TooLarge;
++    const bool moveIt = true;
+     std::string note = utf8(path.filename()) + " was not used (" + why + ")";
+     if (moveIt) {
+         std::string moveError;

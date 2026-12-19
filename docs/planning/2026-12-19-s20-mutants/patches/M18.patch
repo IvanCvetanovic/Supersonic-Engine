@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index 5647f6d..641d7d0 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -174,7 +174,7 @@ bool readPair(const Json::Value& section, const char* widthKey, const char* heig
+         return false;
+     }
+     PlayerSettings::Size size;
+-    if (!wholeIn(section[widthKey], 0.0, 4294967295.0, size.width) || !wholeIn(section[heightKey], 0.0, 4294967295.0, size.height) || !validSize(size)) {
++    if (!wholeIn(section[widthKey], 0.0, 4294967295.0, size.width) || !wholeIn(section[heightKey], 0.0, 4294967295.0, size.height)) {
+         warnings.add(path, std::string(widthKey) + " and " + heightKey + " must be whole numbers from " + std::to_string(GameManifest::kMinimumExtent) + " to " +
+                                std::to_string(GameManifest::kMaximumExtent));
+         return false;

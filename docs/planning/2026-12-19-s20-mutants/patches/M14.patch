@@ -1,0 +1,13 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6ba2780..7cb711a 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -235,7 +235,7 @@ private:
+             }
+         }
+         // The parser's count: a value inside k open containers is at depth k + 1, and past 64 it refuses.
+-        if (static_cast<int>(m_frames.size()) >= Parser::kMaxDepth) {
++        if (static_cast<int>(m_frames.size()) > Parser::kMaxDepth) {
+             fail("nesting deeper than " + std::to_string(Parser::kMaxDepth) + " levels");
+             return false;
+         }

@@ -1,0 +1,12 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index 5647f6d..367e189 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -569,7 +569,6 @@ ApplyReport PlayerSettings::Apply(const Targets& targets) const {
+                        window->SetFullscreenMode(mode.width, mode.height, WindowControl::kHighestRefreshRate)) {
+                 requested(what, size + " at the highest rate it is offered at (" + hz(rate) + " is not)");
+             } else {
+-                window->SetFullscreen(true);
+                 requested(what, size + " is not offered by this monitor; covering it at its current mode");
+             }
+         }

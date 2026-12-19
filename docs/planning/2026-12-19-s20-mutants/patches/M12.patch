@@ -1,0 +1,13 @@
+diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
+index 2e615db..061e8a9 100644
+--- a/src/platform/ExecutablePath.cpp
++++ b/src/platform/ExecutablePath.cpp
+@@ -351,7 +351,7 @@ bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
+             const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' || c == '-' || c == '_';
+             if (!keep) return refuse("a part of the name has a character outside letters, digits, space, '.', '-' and '_': '" + part + "'");
+         }
+-        if (isDeviceName(part)) return refuse("a part of the name is a Windows device name (con, prn, aux, nul, com1 to 9, lpt1 to 9): '" + part + "'");
++        if (false && isDeviceName(part)) return refuse("a part of the name is a Windows device name (con, prn, aux, nul, com1 to 9, lpt1 to 9): '" + part + "'");
+         if (endsLikeAFileLayerArtifact(part)) return refuse("a part of the name ends in what the user-file layer makes beside a file (.bak, .bad-N, .tmp-token), which is reserved: '" + part + "'");
+         if (slash == std::string::npos) break;
+         start = slash + 1;

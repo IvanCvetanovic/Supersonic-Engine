@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 1c3e398..462703f 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -304,7 +304,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+ #if !defined(_WIN32)
+     // The replaced file's permission bits, so a save does not quietly reset a file somebody made group-readable.
+     struct stat existing {};
+-    if (::stat(target.c_str(), &existing) == 0) ::chmod(temp.c_str(), existing.st_mode & 07777);
++    (void)existing;
+ #endif
+ 
+     // The file this replaces, kept - made through a temp of its own, so the backup is never half written, and only when it was

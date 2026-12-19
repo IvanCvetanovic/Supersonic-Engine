@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 1c3e398..59b4237 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -440,7 +440,7 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
+         ec.clear();
+         const std::uintmax_t sizeAfter = fs::file_size(path, ec);
+         const auto timeAfter = ec ? timeBefore : fs::last_write_time(path, ec);
+-        if (!ec && sizeAfter == sizeBefore && timeAfter == timeBefore && text.size() == sizeBefore) {
++        if (true || (!ec && sizeAfter == sizeBefore && timeAfter == timeBefore && text.size() == sizeBefore)) {
+             result.status = ReadStatus::Ok;
+             result.text = std::move(text);
+             result.error.clear();
