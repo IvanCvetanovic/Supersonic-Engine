@@ -14,7 +14,13 @@
 // system with only the clock faked, so the default stat function (write time and size) is still what they exercise.
 
 #include "TestHarness.hpp"
+#include "core/AssetDatabase.hpp"
+#include "core/AssetRefs.hpp"
+#include "core/AssetRepointer.hpp"
 #include "core/AssetWatcher.hpp"
+#include "core/Components.hpp"
+#include "core/EnvironmentSettings.hpp"
+#include "core/SoundCue.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -24,6 +30,8 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -494,6 +502,307 @@ static void testANewPrefabInTheWatchedFolderIsWatched() {
     CHECK_MSG(!rig.fired.empty() && rig.fired[0] == "assets/prefabs/c.prefab", "the callback names the new prefab");
 }
 
+// ---- AssetRefs and its lint (S31 step 3) ----------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// The path every field of a filled scene holds: "p/<component>.<field>", so a visit that reached the wrong field, or two fields through one row, is told apart by the path.
+std::string expectedPath(const AssetRefRow& row) { return std::string("p/") + row.component + "." + row.field; }
+
+// ONE entity with every component that holds an asset path, each field holding its own name's path, a registry context with a scene HDRI, and a cue with two clips. This is written
+// out by hand and not from the table, on purpose: it is the test's own list, and the table has to agree with it.
+entt::entity fillEveryField(entt::registry& registry) {
+    const entt::entity e = registry.create();
+    registry.emplace<MeshComponent>(e).filePath = "p/MeshComponent.filePath";
+    auto& material = registry.emplace<MaterialComponent>(e);
+    material.albedoTexturePath = "p/MaterialComponent.albedoTexturePath";
+    material.normalTexturePath = "p/MaterialComponent.normalTexturePath";
+    material.ormTexturePath = "p/MaterialComponent.ormTexturePath";
+    material.overlayTexturePath = "p/MaterialComponent.overlayTexturePath";
+    material.glossTexturePath = "p/MaterialComponent.glossTexturePath";
+    material.materialPath = "p/MaterialComponent.materialPath";
+    registry.emplace<ConvexHullColliderComponent>(e).sourcePath = "p/ConvexHullColliderComponent.sourcePath";
+    auto& audio = registry.emplace<AudioSourceComponent>(e);
+    audio.soundFile = "p/AudioSourceComponent.soundFile";
+    audio.cue = "p/AudioSourceComponent.cue";
+    registry.emplace<ReflectionProbeComponent>(e).hdriPath = "p/ReflectionProbeComponent.hdriPath";
+    registry.emplace<UIImageComponent>(e).path = "p/UIImageComponent.path";
+    auto& button = registry.emplace<UIButtonComponent>(e);
+    button.skin.normal = "p/UIButtonComponent.skin.normal";
+    button.skin.hover = "p/UIButtonComponent.skin.hover";
+    button.skin.pressed = "p/UIButtonComponent.skin.pressed";
+    button.skin.disabled = "p/UIButtonComponent.skin.disabled";
+    button.skin.focused = "p/UIButtonComponent.skin.focused";
+    auto& toggle = registry.emplace<UIToggleComponent>(e);
+    toggle.onImage = "p/UIToggleComponent.onImage";
+    toggle.offImage = "p/UIToggleComponent.offImage";
+    auto& slider = registry.emplace<UISliderComponent>(e);
+    slider.trackImage = "p/UISliderComponent.trackImage";
+    slider.fillImage = "p/UISliderComponent.fillImage";
+    slider.handleImage = "p/UISliderComponent.handleImage";
+    registry.ctx().emplace<EnvironmentSettings>().hdriPath = "p/EnvironmentSettings.hdriPath";
+    SoundCueLibrary::For(registry).Insert("p/AudioSourceComponent.cue", R"({"Version": 1, "Clips": ["p/clip_a.wav", "p/clip_b.wav"]})");
+    return e;
+}
+
+std::string joined(const std::vector<std::string>& lines) {
+    std::string out;
+    for (const std::string& line : lines) out += "\n      " + line;
+    return out;
+}
+
+std::string readHeader(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+bool anyContains(const std::vector<std::string>& lines, const std::string& needle) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string& line) { return line.find(needle) != std::string::npos; });
+}
+
+} // namespace
+
+static void testTheTableAndTheHeadersAgree() {
+    const std::vector<AssetRefs::HeaderText> headers = {{"src/core/Components.hpp", readHeader("src/core/Components.hpp")},
+                                                        {"src/core/EnvironmentSettings.hpp", readHeader("src/core/EnvironmentSettings.hpp")}};
+    CHECK_MSG(!headers[0].text.empty() && !headers[1].text.empty(), "the headers are read (the suite runs from the repository root)");
+
+    // The real headers and the real table agree: every path-looking member is a row or an exemption, every row and exemption is a member.
+    const std::vector<std::string> drift = AssetRefs::FindDrift(headers);
+    CHECK_MSG(drift.empty(), "the table and the headers disagree:" + joined(drift));
+
+    // A path field somebody adds to a component and does not list: named, with its struct.
+    std::vector<AssetRefs::HeaderText> planted = headers;
+    planted.push_back({"planted.hpp", "struct PlantedComponent {\n    std::string skyboxPath;\n    std::string title;\n    std::string note{\"x\"};\n    float soundVolume{1.0f};\n};\n"});
+    std::vector<std::string> found = AssetRefs::FindDrift(planted);
+    CHECK_MSG(found.size() == 1 && anyContains(found, "PlantedComponent::skyboxPath") && anyContains(found, "planted.hpp"), "a planted path field is named:" + joined(found));
+
+    // What it reads: initialised members, the other two string types, a struct's own members and not a function's locals, a static, or a comment.
+    planted.back().text =
+        "struct A {\n    std::string skyHdri{\"a/b.hdr\"};\n    std::vector<std::string> extraTextures;\n    std::filesystem::path sceneFile = \"x\";\n"
+        "    static std::string staticPath;\n    // std::string commentedPath;\n    /* std::string blockPath; */\n"
+        "    std::string Describe() const { std::string localPath = \"x\"; return localPath; }\n"
+        "    enum class Mode { On, Off };\n    std::string label;\n};\n"
+        "struct UIStateSkin {\n    std::string tooltip;\n};\n";
+    found = AssetRefs::FindDrift(planted);
+    CHECK_MSG(anyContains(found, "A::skyHdri") && anyContains(found, "A::extraTextures") && anyContains(found, "A::sceneFile"), "the three string types are read:" + joined(found));
+    CHECK_MSG(!anyContains(found, "staticPath") && !anyContains(found, "commentedPath") && !anyContains(found, "blockPath") && !anyContains(found, "localPath") && !anyContains(found, "A::label"),
+              "a static, a comment, a local and a name that is not a path are not:" + joined(found));
+    CHECK_MSG(anyContains(found, "UIStateSkin::tooltip"), "every member of UIStateSkin is a picture, whatever it is called:" + joined(found));
+
+    // An exemption takes a planted member out; a row does too.
+    const std::span<const AssetRefRow> rows = AssetRefs::Table();
+    std::vector<AssetRefs::AssetRefExemption> exemptions(AssetRefs::Exemptions().begin(), AssetRefs::Exemptions().end());
+    planted.back().text = "struct PlantedComponent {\n    std::string skyboxPath;\n};\n";
+    exemptions.push_back({"PlantedComponent", "skyboxPath", "a test's reason"});
+    found = AssetRefs::FindDrift(planted, rows, exemptions);
+    CHECK_MSG(found.empty(), "an exemption answers the lint:" + joined(found));
+    std::vector<AssetRefRow> withRow(rows.begin(), rows.end());
+    withRow.push_back({"PlantedComponent", "skyboxPath", "PlantedComponent", "skyboxPath", AssetKind::Environment, AssetTier::Standard, TextureSpace::None, false, false});
+    found = AssetRefs::FindDrift(planted, withRow, AssetRefs::Exemptions());
+    CHECK_MSG(found.empty(), "a row answers the lint:" + joined(found));
+
+    // A row, and an exemption, that name a member no header has: named, so a rename does not leave the table pointing at nothing.
+    std::vector<AssetRefRow> staleRows(rows.begin(), rows.end());
+    staleRows.push_back({"MaterialComponent", "bumpTexturePath", "MaterialComponent", "bumpTexturePath", AssetKind::Texture, AssetTier::Standard, TextureSpace::Data, false, false});
+    found = AssetRefs::FindDrift(headers, staleRows, AssetRefs::Exemptions());
+    CHECK_MSG(found.size() == 1 && anyContains(found, "MaterialComponent::bumpTexturePath") && anyContains(found, "no header declares it"), "a stale row is named:" + joined(found));
+    std::vector<AssetRefs::AssetRefExemption> staleExemptions(AssetRefs::Exemptions().begin(), AssetRefs::Exemptions().end());
+    staleExemptions.push_back({"AudioSourceComponent", "formerFile", "gone"});
+    found = AssetRefs::FindDrift(headers, rows, staleExemptions);
+    CHECK_MSG(found.size() == 1 && anyContains(found, "AudioSourceComponent::formerFile") && anyContains(found, "exemption"), "a stale exemption is named:" + joined(found));
+
+    // What the exemptions say is exempt, so the list does not grow without a reason.
+    for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
+    CHECK_EQ(AssetRefs::Table().size(), size_t{24});
+    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{5});
+}
+
+static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
+    entt::registry registry;
+    const entt::entity entity = fillEveryField(registry);
+
+    std::map<std::string, int> counts;
+    std::map<std::string, std::string> reached;
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) {
+        const std::string key = std::string(ref.row.component) + "." + ref.row.field;
+        ++counts[key];
+        reached[key] = ref.path;
+        if (std::string(ref.row.component) == "EnvironmentSettings") CHECK(ref.entity == entt::null);
+        else if (!ref.row.derived) CHECK(ref.entity == entity);
+    }, {.bulk = true, .derived = true});
+    size_t visits = 0;
+    for (const AssetRefRow& row : AssetRefs::Table()) {
+        const std::string key = std::string(row.component) + "." + row.field;
+        if (row.derived) {
+            CHECK_MSG(counts[key] == 2 && reached[key] == "p/clip_b.wav", key + " reaches both clips of the cue");
+            visits += 2;
+        } else {
+            CHECK_MSG(counts[key] == 1 && reached[key] == expectedPath(row), key + " is reached once, through its own field: " + reached[key]);
+            visits += 1;
+        }
+    }
+    size_t total = 0;
+    for (const auto& [key, n] : counts) total += n;
+    CHECK_MSG(total == visits && visits == 25, "no visit beyond the table's rows: " + std::to_string(total));
+
+    // The default asks for neither the overlay (a Bulk tier) nor the cue's clips (another asset's contents).
+    counts.clear();
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; });
+    CHECK_MSG(counts.size() == 22 && !counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the default leaves out the Bulk tier and the derived rows");
+    counts.clear();
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; }, {.bulk = true});
+    CHECK_MSG(counts.size() == 23 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "bulk adds the overlay and only it");
+    counts.clear();
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; }, {.derived = true});
+    CHECK_MSG(counts.size() == 23 && !counts.count("MaterialComponent.overlayTexturePath") && counts.count("AudioSourceComponent.cue->clips"), "derived adds the clips and only them");
+
+    // The rewriting visit: every row but the derived one, the overlay included, and it writes the FIELD (a reference, not a copy).
+    counts.clear();
+    AssetRefs::ForEachMutable(registry, [&](AssetRefEdit& edit) {
+        ++counts[std::string(edit.row.component) + "." + edit.row.field];
+        CHECK(!edit.row.derived);
+        edit.path += "!";
+    });
+    CHECK_MSG(counts.size() == 23 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the mutable visit reaches every row but the derived one");
+    bool everyFieldWritten = true;
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { everyFieldWritten = everyFieldWritten && ref.path == expectedPath(ref.row) + "!"; }, {.bulk = true});
+    CHECK_MSG(everyFieldWritten, "the mutable visit wrote each field it was handed");
+    CHECK_MSG(registry.get<ReflectionProbeComponent>(entity).hdriPath == "p/ReflectionProbeComponent.hdriPath!" && registry.get<MaterialComponent>(entity).glossTexturePath == "p/MaterialComponent.glossTexturePath!",
+              "the probe's HDRI and the gloss map are fields of the table");
+
+    // A field that is empty is not a path, and a registry with nothing in it visits nothing.
+    entt::registry empty;
+    size_t none = 0;
+    AssetRefs::ForEach(empty, [&](const AssetRef&) { ++none; }, {.bulk = true, .derived = true});
+    registry.get<MeshComponent>(entity).filePath.clear();
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { if (std::string(ref.row.component) == "MeshComponent") ++none; });
+    CHECK_EQ(none, size_t{0});
+}
+
+static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
+    // What a prefetch calls (X4): the files of a scene, once per field, with what loads them and under which cache key.
+    entt::registry registry;
+    const entt::entity entity = fillEveryField(registry);
+    const std::vector<CollectedAssetRef> all = AssetRefs::Collect(registry, {.bulk = true, .derived = true});
+    CHECK_EQ(all.size(), size_t{25});
+    const auto find = [&](const std::string& path) -> const CollectedAssetRef* {
+        for (const CollectedAssetRef& ref : all) if (ref.path == path) return &ref;
+        return nullptr;
+    };
+    const auto check = [&](const std::string& path, AssetKind kind, TextureSpace space, AssetTier tier, bool derived) {
+        const CollectedAssetRef* ref = find(path);
+        CHECK_MSG(ref && ref->row && ref->row->kind == kind && ref->row->space == space && ref->row->tier == tier && ref->row->derived == derived, path + " has the kind, colour space and tier of its field");
+    };
+    check("p/MeshComponent.filePath", AssetKind::Mesh, TextureSpace::None, AssetTier::Standard, false);
+    check("p/ConvexHullColliderComponent.sourcePath", AssetKind::Hull, TextureSpace::None, AssetTier::Standard, false);
+    check("p/MaterialComponent.albedoTexturePath", AssetKind::Texture, TextureSpace::Color, AssetTier::Standard, false);
+    check("p/MaterialComponent.normalTexturePath", AssetKind::Texture, TextureSpace::Data, AssetTier::Standard, false);
+    check("p/MaterialComponent.ormTexturePath", AssetKind::Texture, TextureSpace::Data, AssetTier::Standard, false);
+    check("p/MaterialComponent.glossTexturePath", AssetKind::Texture, TextureSpace::Data, AssetTier::Standard, false);
+    check("p/MaterialComponent.overlayTexturePath", AssetKind::Texture, TextureSpace::Color, AssetTier::Bulk, false);
+    check("p/MaterialComponent.materialPath", AssetKind::Material, TextureSpace::None, AssetTier::Standard, false);
+    check("p/AudioSourceComponent.soundFile", AssetKind::Audio, TextureSpace::None, AssetTier::Standard, false);
+    check("p/AudioSourceComponent.cue", AssetKind::SoundCue, TextureSpace::None, AssetTier::Standard, false);
+    check("p/clip_a.wav", AssetKind::Audio, TextureSpace::None, AssetTier::Standard, true);
+    check("p/ReflectionProbeComponent.hdriPath", AssetKind::Environment, TextureSpace::None, AssetTier::Standard, false);
+    check("p/EnvironmentSettings.hdriPath", AssetKind::Environment, TextureSpace::None, AssetTier::Standard, false);
+    check("p/UIImageComponent.path", AssetKind::UIImage, TextureSpace::None, AssetTier::Standard, false);
+    check("p/UIButtonComponent.skin.focused", AssetKind::UIImage, TextureSpace::None, AssetTier::Standard, false);
+    check("p/UISliderComponent.handleImage", AssetKind::UIImage, TextureSpace::None, AssetTier::Standard, false);
+    const CollectedAssetRef* mesh = find("p/MeshComponent.filePath");
+    const CollectedAssetRef* env = find("p/EnvironmentSettings.hdriPath");
+    CHECK_MSG(mesh && mesh->entity == entity && env && env->entity == entt::null, "a component's path names its entity, the context's none");
+    CHECK_EQ(AssetRefs::Collect(registry).size(), size_t{22});
+    CHECK(std::string(AssetKindName(AssetKind::Environment)) == "Environment" && std::string(AssetKindName(AssetKind::UIImage)) == "UIImage");
+}
+
+static void testRepointReachesTheProbeTheGlossAndTheSkin() {
+    entt::registry registry;
+    const entt::entity entity = fillEveryField(registry);
+
+    // Every path of the scene moves, one move each. The repointer used to have its own list, with no probe HDRI in it.
+    std::vector<AssetDatabase::Move> moves;
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { moves.push_back({"guid", ref.path, "q/" + ref.path.substr(2)}); }, {.bulk = true});
+    CHECK_EQ(moves.size(), size_t{23});
+    const RepointResult result = RepointAssets(registry, nullptr, moves);
+    CHECK_EQ(result.componentFields, size_t{22});
+    CHECK_EQ(result.environmentFields, size_t{1});
+    CHECK_EQ(result.materialFields, size_t{0});
+
+    CHECK_MSG(registry.get<ReflectionProbeComponent>(entity).hdriPath == "q/ReflectionProbeComponent.hdriPath", "a reflection probe's HDRI follows a rename");
+    CHECK_MSG(registry.get<MaterialComponent>(entity).glossTexturePath == "q/MaterialComponent.glossTexturePath", "the gloss map does");
+    CHECK_MSG(registry.get<MaterialComponent>(entity).overlayTexturePath == "q/MaterialComponent.overlayTexturePath", "and the overlay");
+    CHECK_MSG(registry.get<UIButtonComponent>(entity).skin.hover == "q/UIButtonComponent.skin.hover", "and a button's skin");
+    CHECK_MSG(registry.get<UISliderComponent>(entity).handleImage == "q/UISliderComponent.handleImage", "and a slider's handle");
+    CHECK_MSG(registry.ctx().get<EnvironmentSettings>().hdriPath == "q/EnvironmentSettings.hdriPath", "and the scene's HDRI");
+    bool all = true;
+    AssetRefs::ForEach(registry, [&](const AssetRef& ref) { all = all && ref.path.compare(0, 2, "q/") == 0; }, {.bulk = true});
+    CHECK_MSG(all, "every field of every row moved");
+
+    // The clips a cue names are the cue's author's to move: the repointer does not rewrite what it does not own.
+    entt::registry second;
+    fillEveryField(second);
+    const RepointResult clips = RepointAssets(second, nullptr, {{"guid", "p/clip_a.wav", "q/clip_a.wav"}});
+    CHECK_EQ(clips.Total(), size_t{0});
+}
+
+static void testTheOverlayIsWatchedOnlyWhenAsked() {
+    entt::registry registry;
+    fillEveryField(registry);
+    {
+        Rig rig;
+        const size_t named = AssetRefs::WatchAll(registry, rig.watcher, {});
+        const std::vector<std::string> watched = rig.watcher.WatchedPaths();
+        const std::set<std::string> paths(watched.begin(), watched.end());
+        CHECK_MSG(paths.count("p/MaterialComponent.glossTexturePath") && paths.count("p/ReflectionProbeComponent.hdriPath") && paths.count("p/EnvironmentSettings.hdriPath"), "the gloss map and both HDRIs are watched");
+        CHECK_MSG(paths.count("p/clip_a.wav") && paths.count("p/clip_b.wav") && paths.count("p/AudioSourceComponent.cue"), "a cue and its clips are watched");
+        CHECK_MSG(!paths.count("p/MaterialComponent.overlayTexturePath"), "the overlay is not, by default");
+        CHECK_EQ(named, size_t{24});
+        CHECK_EQ(watched.size(), size_t{24});
+    }
+    {
+        Rig rig;
+        CHECK_EQ(AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true}), size_t{25});
+        const std::vector<std::string> watched = rig.watcher.WatchedPaths();
+        CHECK_MSG(std::find(watched.begin(), watched.end(), "p/MaterialComponent.overlayTexturePath") != watched.end(), "with the opt-in it is");
+    }
+}
+
+static void testTheMetaIsWatchedInTheEditorOnly() {
+    entt::registry registry;
+    fillEveryField(registry);
+    {
+        Rig rig;
+        AssetRefs::WatchAll(registry, rig.watcher, {.meta = true});
+        const std::vector<std::string> watched = rig.watcher.WatchedPaths();
+        const std::set<std::string> paths(watched.begin(), watched.end());
+        // Every picture, in the registry or the HUD's store, has a sidecar that sets how it is read; nothing else does.
+        CHECK_MSG(paths.count("p/MaterialComponent.albedoTexturePath.meta") && paths.count("p/MaterialComponent.glossTexturePath.meta") && paths.count("p/UIImageComponent.path.meta") &&
+                      paths.count("p/UIButtonComponent.skin.pressed.meta") && paths.count("p/UISliderComponent.fillImage.meta"),
+                  "a picture's .meta is watched");
+        CHECK_MSG(!paths.count("p/MeshComponent.filePath.meta") && !paths.count("p/AudioSourceComponent.soundFile.meta") && !paths.count("p/MaterialComponent.materialPath.meta") &&
+                      !paths.count("p/EnvironmentSettings.hdriPath.meta") && !paths.count("p/clip_a.wav.meta"),
+                  "a mesh, a sound, a material and an HDRI have none that is read");
+        CHECK_MSG(!paths.count("p/MaterialComponent.overlayTexturePath.meta"), "and the overlay's is not, without the overlay");
+        CHECK_EQ(watched.size(), size_t{24 + 15});
+    }
+    {
+        Rig rig;
+        AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true, .meta = true});
+        CHECK_EQ(rig.watcher.WatchedCount(), size_t{25 + 16});
+    }
+    {
+        Rig rig;
+        AssetRefs::WatchAll(registry, rig.watcher, {});
+        bool anyMeta = false;
+        for (const std::string& path : rig.watcher.WatchedPaths()) anyMeta = anyMeta || (path.size() > 5 && path.compare(path.size() - 5, 5, ".meta") == 0);
+        CHECK_MSG(!anyMeta, "a game's players watch no .meta");
+    }
+}
+
 // ---- What this suite has always held: on real files, with the clock faked ------------------------------------------------------------------------------
 
 static void testAnUnchangedFileNeverFires() {
@@ -703,6 +1012,12 @@ static void runTests() {
     testAcknowledgeClearsAPendingChange();
     testCallbacksFireInPathOrder();
     testANewPrefabInTheWatchedFolderIsWatched();
+    testTheTableAndTheHeadersAgree();
+    testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne();
+    testCollectNamesEveryFileWithItsKindAndColourSpace();
+    testRepointReachesTheProbeTheGlossAndTheSkin();
+    testTheOverlayIsWatchedOnlyWhenAsked();
+    testTheMetaIsWatchedInTheEditorOnly();
     testAnUnchangedFileNeverFires();
     testAChangedFileFiresOnceWithItsPath();
     testADeletedFileDoesNotFire();

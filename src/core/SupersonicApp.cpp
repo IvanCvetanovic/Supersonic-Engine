@@ -2,6 +2,7 @@
 #include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
+#include "core/AssetRefs.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -2050,80 +2051,13 @@ void SupersonicApp::Run() {
             m_assetSweepPacer.Request();
         }
         if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {
-            for (auto [entity, mesh] : m_registry.view<MeshComponent>().each()) {
-                if (!mesh.filePath.empty()) m_assetWatcher.Watch(mesh.filePath);
-            }
-            for (auto [entity, material] : m_registry.view<MaterialComponent>().each()) {
-                if (!material.albedoTexturePath.empty()) m_assetWatcher.Watch(material.albedoTexturePath);
-                if (!material.normalTexturePath.empty()) m_assetWatcher.Watch(material.normalTexturePath);
-                // Every texture a material names, or editing that one and saving it
-                // does nothing at all: the watcher never fires, so Invalidate never
-                // runs, so the registry's generation never moves, so the resource
-                // signature never changes and SyncResources never re-acquires it.
-                // The whole chain is silent from the first missing line.
-                if (!material.ormTexturePath.empty()) m_assetWatcher.Watch(material.ormTexturePath);
-
-                // NOT the overlay, and the exception is deliberate. An overlay is
-                // one sprite's own baked light, so a 2D game names hundreds of them
-                // in a session - Magic Portals ships 730 lightmaps, at most 21 in a
-                // level - and Watch never forgets a path. Every watched path is a
-                // stat on every frame, and one pass of stats over those 730 files
-                // (a script's, not this watcher's) took 4.6 to 6.6 ms: a third of a
-                // 60 Hz frame. So an edited overlay file is read again only when
-                // something invalidates its path, as a game unloading a level does,
-                // until the watcher has the platform backend its own header says
-                // is due in the hundreds.
-
-                // And the shared asset itself. The three paths above are the
-                // RESOLVED ones Sync copied out of it, so without this line editing
-                // a .material in a text editor changes nothing until a restart -
-                // and worse, editing it to name a DIFFERENT texture leaves the old
-                // texture watched and the new one not.
-                if (!material.materialPath.empty()) m_assetWatcher.Watch(material.materialPath);
-            }
-
-            // And the sounds. Iterating on a footstep meant restarting the editor
-            // for exactly the same reason a material did.
-            for (auto [entity, source] : m_registry.view<AudioSourceComponent>().each()) {
-                if (!source.soundFile.empty()) m_assetWatcher.Watch(source.soundFile);
-                // A sound cue (S27): the cue file, and the clips it names, which the source plays instead of its own `soundFile`.
-                if (!source.cue.empty()) {
-                    m_assetWatcher.Watch(source.cue);
-                    if (const SoundCue* cue = SoundCueLibrary::For(m_registry).Acquire(source.cue)) {
-                        for (const SoundCueClip& clip : cue->clips) {
-                            if (!clip.path.empty()) m_assetWatcher.Watch(clip.path);
-                        }
-                    }
-                }
-            }
-
-            // A HUD image by path (S13), so an edited PNG reloads in the HUD like a texture on a mesh.
-            for (auto [entity, image] : m_registry.view<UIImageComponent>().each()) {
-                if (!image.path.empty()) m_assetWatcher.Watch(image.path);
-            }
-
-            // And the pictures of a button's skin, a toggle and a slider (S14), watched for the same reason.
-            for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {
-                for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {
-                    if (!path->empty()) m_assetWatcher.Watch(*path);
-                }
-            }
-            for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {
-                if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);
-                if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);
-            }
-            for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {
-                if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);
-                if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);
-                if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);
-            }
-
-            // A hull collider that names its own source. When it names none it is
-            // built from the entity's own mesh, which the loop above already
-            // watches - so only this case was outside everything.
-            for (auto [entity, hull] : m_registry.view<ConvexHullColliderComponent>().each()) {
-                if (!hull.sourcePath.empty()) m_assetWatcher.Watch(hull.sourcePath);
-            }
+            // One table of every path a scene can hold (core/AssetRefs.hpp), which the rename repointer reads too. The list that was here, written out
+            // component by component, had no gloss map, no reflection probe and no scene HDRI, and said in a comment why it had no overlay: a 2D game
+            // names hundreds (Magic Portals ships 730 lightmaps), `Watch` never forgets a path and each watched path is a look every interval, which
+            // is why the overlay is a tier of its own and stays out until a game asks for it. The table has the cue's clips as well, the way the
+            // sweep did, and the material's `materialPath` beside the three paths MaterialSystem::Sync copies out of it (editing a .material changes
+            // nothing without it, and editing one to name ANOTHER texture would leave the old one watched and the new one not).
+            AssetRefs::WatchAll(m_registry, m_assetWatcher, AssetRefs::WatchPolicy{});
         }
 
         {

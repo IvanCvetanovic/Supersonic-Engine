@@ -63,6 +63,8 @@
 #include "trace/TraceLayer.hpp"
 
 #include "core/Application.hpp"
+#include "core/AssetRefs.hpp"
+#include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -8335,36 +8337,54 @@ void testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTh
 }
 
 void testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk() {
-    // S14: an edited PNG of a skin, a toggle's two pictures or a slider's three reloads in the HUD like a mesh's texture does, because the app asks the asset watcher to watch it
-    // (SupersonicApp::Run, beside the HUD image loop). A statement of the six that went missing broke nothing a suite could see: the picture is still drawn, it just never
-    // reloads. The repoint itself (AssetRepointer) is held by test_assetdatabase; this holds that the watch is asked for, once each, in the HUD's order.
+    // S14: an edited PNG of a skin, a toggle's two pictures or a slider's three reloads in the HUD like a mesh's texture does, because the app asks the asset watcher to watch it. A
+    // statement of the six that went missing broke nothing a suite could see: the picture is still drawn, it just never reloads. The repoint itself (AssetRepointer) is held by
+    // test_assetdatabase.
+    //
+    // S31 moved the asking out of Run, where it was one statement a picture, into the table every path of a scene is listed in (AssetRefs): the frame's sweep is ONE call of
+    // AssetRefs::WatchAll, and what this holds is that the call is in Run, once, and that the table asks for each of the twelve pictures (the HUD image, the skin's five, the
+    // toggle's two, the slider's three and the hull's source), once each, through the real function. test_assetwatcher holds the whole table.
     const std::string source = readFile("src/core/SupersonicApp.cpp");
     CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
     if (source.empty()) return;
     const std::string run = withoutComments(textOfRun(source));
     CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
 
-    const char* const statements[] = {
-        "if (!image.path.empty()) m_assetWatcher.Watch(image.path);",
-        "for (auto [entity, button] : m_registry.view<UIButtonComponent>().each()) {",
-        "for (const std::string* path : {&button.skin.normal, &button.skin.hover, &button.skin.pressed, &button.skin.disabled, &button.skin.focused}) {",
-        "if (!path->empty()) m_assetWatcher.Watch(*path);",
-        "for (auto [entity, toggle] : m_registry.view<UIToggleComponent>().each()) {",
-        "if (!toggle.onImage.empty()) m_assetWatcher.Watch(toggle.onImage);",
-        "if (!toggle.offImage.empty()) m_assetWatcher.Watch(toggle.offImage);",
-        "for (auto [entity, slider] : m_registry.view<UISliderComponent>().each()) {",
-        "if (!slider.trackImage.empty()) m_assetWatcher.Watch(slider.trackImage);",
-        "if (!slider.fillImage.empty()) m_assetWatcher.Watch(slider.fillImage);",
-        "if (!slider.handleImage.empty()) m_assetWatcher.Watch(slider.handleImage);",
-        "if (!hull.sourcePath.empty()) m_assetWatcher.Watch(hull.sourcePath);",
+    const std::string call = squeezed("AssetRefs::WatchAll(m_registry, m_assetWatcher,");
+    const size_t at = run.find(call);
+    CHECK_MSG(at != std::string::npos, "Run sweeps the registry into the asset watcher through the table");
+    CHECK_MSG(at == std::string::npos || run.find(call, at + 1) == std::string::npos, "and once");
+
+    struct Picture {
+        const char* component;
+        const char* field;
+        void (*assign)(entt::registry&, entt::entity, const std::string&);
     };
-    size_t previous = 0;
-    for (const char* statement : statements) {
-        const std::string needle = squeezed(statement);
-        const size_t at = run.find(needle, previous);
-        CHECK_MSG(at != std::string::npos, std::string("Run asks for it, after the one before it in the HUD's order: ") + statement);
-        CHECK_MSG(at == std::string::npos || run.find(needle, at + 1) == std::string::npos, std::string("and only once: ") + statement);
-        if (at != std::string::npos) previous = at;
+    const Picture pictures[] = {
+        {"UIImageComponent", "path", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIImageComponent>(e).path = p; }},
+        {"UIButtonComponent", "skin.normal", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.normal = p; }},
+        {"UIButtonComponent", "skin.hover", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.hover = p; }},
+        {"UIButtonComponent", "skin.pressed", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.pressed = p; }},
+        {"UIButtonComponent", "skin.disabled", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.disabled = p; }},
+        {"UIButtonComponent", "skin.focused", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIButtonComponent>(e).skin.focused = p; }},
+        {"UIToggleComponent", "onImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIToggleComponent>(e).onImage = p; }},
+        {"UIToggleComponent", "offImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UIToggleComponent>(e).offImage = p; }},
+        {"UISliderComponent", "trackImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UISliderComponent>(e).trackImage = p; }},
+        {"UISliderComponent", "fillImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UISliderComponent>(e).fillImage = p; }},
+        {"UISliderComponent", "handleImage", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<UISliderComponent>(e).handleImage = p; }},
+        {"ConvexHullColliderComponent", "sourcePath", [](entt::registry& r, entt::entity e, const std::string& p) { r.emplace<ConvexHullColliderComponent>(e).sourcePath = p; }},
+    };
+    for (const Picture& picture : pictures) {
+        const std::string name = std::string(picture.component) + "::" + picture.field;
+        bool listed = false;
+        for (const AssetRefRow& row : AssetRefs::Table()) listed = listed || (std::string(row.component) == picture.component && std::string(row.field) == picture.field);
+        CHECK_MSG(listed, name + " is a row of the table");
+
+        entt::registry registry;
+        picture.assign(registry, registry.create(), "assets/ui/watched.png");
+        AssetWatcher watcher;
+        AssetRefs::WatchAll(registry, watcher, AssetRefs::WatchPolicy{});
+        CHECK_MSG(watcher.WatchedCount() == 1 && watcher.WatchedPaths()[0] == "assets/ui/watched.png", name + " is watched, once, when the sweep runs");
     }
 }
 

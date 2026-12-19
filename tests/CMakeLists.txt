@@ -29,6 +29,8 @@ add_engine_test(test_launchoptions)
 add_engine_test(test_json)
 add_engine_test(test_scenemanager)
 add_engine_test(test_assetwatcher)
+# WORKING_DIRECTORY (S31): the lint reads src/core/Components.hpp and src/core/EnvironmentSettings.hpp, which resolve against the repository root.
+set_tests_properties(test_assetwatcher PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)
