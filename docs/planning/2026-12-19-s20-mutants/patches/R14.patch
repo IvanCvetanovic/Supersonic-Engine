@@ -1,0 +1,13 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6985ab5..d4f9e02 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -179,7 +179,7 @@ inline std::string FloatText(float value) {
+     if (text == "null") return text;
+     // The reader makes a double of the text and casts it: check that route, and where it misses (2 floats of the 2^32, 0x15ae43fd and its negative among them)
+     // take the first number of digits it does not. Nine always do: a float is 6e-8 from the midpoint where the cast would turn, and nine digits are within 5e-10 of it.
+-    if (static_cast<float>(detail::ReaderValue(text)) == value) return text;
++    return text;
+     for (int digits = 1; digits <= 9; ++digits) {
+         text = detail::PrintfDigits(static_cast<double>(value), digits);
+         if (static_cast<float>(detail::ReaderValue(text)) == value) break;

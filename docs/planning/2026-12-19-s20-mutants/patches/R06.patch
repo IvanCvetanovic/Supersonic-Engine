@@ -1,0 +1,13 @@
+diff --git a/src/core/AtomicFile.cpp b/src/core/AtomicFile.cpp
+index ecb8a5c..8684e07 100644
+--- a/src/core/AtomicFile.cpp
++++ b/src/core/AtomicFile.cpp
+@@ -112,7 +112,7 @@ bool AtomicFile::Commit() {
+         return false;
+     }
+     UserFile::SyncFolder(fs::path(m_target).parent_path().empty() ? fs::path(".") : fs::path(m_target).parent_path());
+-    if (m_sweep) sweepOnce(m_target);
++    if (m_sweep && false) sweepOnce(m_target);
+     return true;
+ }
+ 

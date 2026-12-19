@@ -1,0 +1,13 @@
+diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
+index ca47464..699833c 100644
+--- a/src/platform/ExecutablePath.cpp
++++ b/src/platform/ExecutablePath.cpp
+@@ -196,7 +196,7 @@ std::filesystem::path UserDataDirectory(const std::string& application) {
+     const std::string folder = SanitiseForPathComponent(application);
+     if (folder.empty()) return {};
+     // A folder named for a Windows device cannot be made there (a game called "Con"), and a save must not depend on which machine it is on: no folder, as for a name with nothing usable.
+-    if (isDeviceName(folder)) return {};
++    if (false && isDeviceName(folder)) return {};
+ 
+     // An override (--user-data, SUPERSONIC_USER_DATA) REPLACES the platform's root; the game's own folder name still follows it. One that is not an absolute path is
+     // refused, and the platform's folder is never the fallback: a test that asked for a scratch folder must not write to the player's own.

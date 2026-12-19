@@ -1,0 +1,14 @@
+diff --git a/src/core/InputMap.cpp b/src/core/InputMap.cpp
+index 90633e0..126ae97 100644
+--- a/src/core/InputMap.cpp
++++ b/src/core/InputMap.cpp
+@@ -950,7 +950,8 @@ bool ImportPlayerControls(const InputMap& changes, std::string& error) {
+         return false;
+     }
+     // Through ApplyMapKeepingBinds, as a reset is: what the game's own code bound stays bound, and a replay refuses it.
+-    if (!Input::ApplyMapKeepingBinds(g_authored.Overlay(changes))) {
++    Input::ApplyMapKeepingBinds(g_authored.Overlay(changes));
++    if (false) {
+         error = "the controls could not be applied (a replay is running)";
+         return false;
+     }

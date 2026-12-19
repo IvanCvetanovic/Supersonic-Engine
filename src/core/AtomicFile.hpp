@@ -20,6 +20,12 @@ namespace Supersonic {
 // sibling always is. PipelineCache has done this since it was written; this is
 // the same thing for the files a person authors.
 //
+// The temporary has a name of its own ("<file>.tmp-<token>", made by exclusive create, S20)
+// and its bytes are synced before the rename and the folder after it. It used to be the one
+// fixed "<file>.tmp": two writers of one file shared it, and a stale one was overwritten.
+// Where no temporary can be made the save is still written in place, as it always was; a
+// PLAYER's file has no such fallback (platform/UserFile.hpp).
+//
 //     AtomicFile file(path);
 //     if (!file.IsOpen()) return failure;
 //     file.Stream() << content;
@@ -33,7 +39,10 @@ public:
     // `binary` is the mode the caller wrote in before. A text-mode stream on
     // Windows turns "\n" into "\r\n" and a binary one does not, and a save has to
     // write the bytes it always wrote.
-    explicit AtomicFile(const std::string& path, bool binary = false);
+    //
+    // `sweepStaleTemps`: after a good Commit, remove this file's own temporaries that a killed save left more than a day ago (UserFile::SweepStaleTemps), once per file per run.
+    // Off for a caller that writes thousands of files into one folder (the import's .meta files), where a listing of the folder per file would cost more than the writes.
+    explicit AtomicFile(const std::string& path, bool binary = false, bool sweepStaleTemps = true);
     ~AtomicFile();
 
     AtomicFile(const AtomicFile&) = delete;
@@ -52,6 +61,7 @@ private:
     std::string m_temp;
     std::ofstream m_stream;
     bool m_finished{false};
+    bool m_sweep{true};
 };
 
 } // namespace Supersonic

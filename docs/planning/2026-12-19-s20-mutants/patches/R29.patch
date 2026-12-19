@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..10c72f4 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -604,7 +604,7 @@ int SweepStaleTemps(const fs::path& target, std::int64_t olderThanSeconds, std::
+         for (const fs::path::string_type& prefix : prefixes) {
+             if (name.compare(0, prefix.size(), prefix) == 0) ours = true;
+         }
+-        if (!ours) continue;
++        (void)ours;
+         std::error_code entryError;
+         if (!it->is_regular_file(entryError)) continue;
+         const auto modified = it->last_write_time(entryError);

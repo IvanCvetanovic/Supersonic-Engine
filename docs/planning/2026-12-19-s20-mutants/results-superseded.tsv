@@ -1,0 +1,7 @@
+id	verdict	caught by (suite and exit status)	what it breaks	why it was run again
+M24	KILLED	test_savegame(-11)	a game's own (unknown) keys are dropped on read, so a save loses them	first run on 3011cb0; tests changed afterwards
+R11	SURVIVED		an overlong four-byte form is taken as valid	first run on 3011cb0; tests changed afterwards
+R16	BUILD-FAIL		a document with no usable member ({}, or all its members damaged) is accepted and replaces a good backup	first run on 3011cb0; tests changed afterwards
+W06	SURVIVED		readHex4: an escape cut short by the end of the document is not named as such	first run on e1c4247; the mutant or the tests changed afterwards
+W10	BUILD-FAIL		PrintfNumberText: the rising precision never stops, so every number has the full digits	first run on e1c4247; the mutant or the tests changed afterwards
+W11	BUILD-FAIL		isDeviceName: "con.txt" is no longer the device it is on Windows	first run on e1c4247; the mutant or the tests changed afterwards

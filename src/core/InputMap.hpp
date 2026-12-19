@@ -176,6 +176,17 @@ bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std
 // (a game that names none keeps no controls file).
 bool SaveControlOverrides(const std::string& overridesPath, std::string& error);
 
+// The player's changes as a map, for a store that is not controls.inputmap (PlayerSettings keeps them inside settings.json): the live
+// bindings' difference from the authored map, which is what SaveControlOverrides writes (it calls this). `changes` is empty when the
+// player changed nothing. False, with `error`, where no authored map was applied. Read-only: nothing is written or changed.
+bool ExportPlayerControls(InputMap& changes, std::string& error);
+
+// The authored map with `changes` over it (what ApplyStartupInputMap does with a controls file), applied through
+// Input::ApplyMapKeepingBinds so that what the game's own code bound stays bound. An empty `changes` is "restore defaults" without
+// removing any file. False, with `error`, with no authored map or while a replay is feeding the ticks (the live bindings are not
+// touched then, and the report of PlayerSettings::Apply says so).
+bool ImportPlayerControls(const InputMap& changes, std::string& error);
+
 // "Restore defaults": applies the authored map again (through Input::ApplyMapKeepingBinds, so what the game's code bound
 // stays bound) and removes the player's file. False, with `error`, with no authored map or while a replay runs.
 bool ResetControlOverrides(const std::string& overridesPath, std::string& error);

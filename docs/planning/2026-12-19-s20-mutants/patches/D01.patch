@@ -1,0 +1,13 @@
+diff --git a/src/core/Input.cpp b/src/core/Input.cpp
+index 9a72cd5..b6eac72 100644
+--- a/src/core/Input.cpp
++++ b/src/core/Input.cpp
+@@ -972,7 +972,7 @@ void Input::DiscardPendingTickInput() {
+ }
+ 
+ bool Input::TickWasPressed(const std::string& action) {
+-    if (g_replayingTick) {
++    if (false) {
+         return g_replayPress.find(action) != g_replayPress.end();
+     }
+     return g_tickPress.find(action) != g_tickPress.end();

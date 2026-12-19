@@ -579,7 +579,7 @@ static void testASubtreeLargerThanATreePrefabMayBeIsNeitherSavedNorCloned() {
                   refused.message.find("more than") != std::string::npos,
               "and says why, with the limit: " + refused.message);
     CHECK_MSG(slurp(file.path) == "previous prefab contents\n", "and the file that was there is untouched, not truncated or replaced");
-    CHECK_MSG(!std::filesystem::exists(file.path + ".tmp") && !std::filesystem::exists(file.path + ".part"), "with no temporary left beside it");
+    CHECK_MSG(::test::tempFilesBeside(file.path).empty(), "with no temporary left beside it");
 
     const size_t before = liveEntities(big);
     CHECK_MSG(EntityListCodec::CloneSubtree(big, root).empty(), "and it is not cloned");

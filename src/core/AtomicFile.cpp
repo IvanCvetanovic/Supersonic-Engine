@@ -1,13 +1,35 @@
 #include "core/AtomicFile.hpp"
 
+#include "platform/UserFile.hpp"
+
 #include <filesystem>
+#include <mutex>
+#include <set>
 #include <system_error>
 
 namespace Supersonic {
 
 namespace fs = std::filesystem;
 
-AtomicFile::AtomicFile(const std::string& path, bool binary) : m_target(path) {
+namespace {
+
+// A temp a killed save left is removed once it is a day old, by the first good save of its file in a run: once per file, because a save does not need the folder listed every time
+// (a scene is saved over and over) and the temp only ever comes from a run that ended badly, which is not this one.
+constexpr std::int64_t kStaleTempSeconds = 24 * 60 * 60;
+
+void sweepOnce(const std::string& target) {
+    static std::mutex mutex;
+    static std::set<std::string> done;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!done.insert(target).second) return;
+    }
+    UserFile::SweepStaleTemps(target, kStaleTempSeconds);
+}
+
+} // namespace
+
+AtomicFile::AtomicFile(const std::string& path, bool binary, bool sweepStaleTemps) : m_target(path), m_sweep(sweepStaleTemps) {
     const std::ios::openmode mode =
         std::ios::out | std::ios::trunc | (binary ? std::ios::binary : std::ios::openmode{});
 
@@ -20,12 +42,19 @@ AtomicFile::AtomicFile(const std::string& path, bool binary) : m_target(path) {
         if (!ec) m_target = resolved.string();
     }
 
-    m_temp = m_target + ".tmp";
-    m_stream.open(m_temp, mode);
-    if (m_stream.is_open()) return;
+    // The temporary is a name of its own, made by exclusive create (UserFile::CreateTemp): a second writer of the same file, a temporary a
+    // killed run left and a file somebody planted are never overwritten or renamed away, which the one fixed "<file>.tmp" could not say.
+    const std::filesystem::path temp = UserFile::CreateTemp(m_target);
+    if (!temp.empty()) {
+        m_temp = temp.string();
+        m_stream.open(m_temp, mode);
+        if (m_stream.is_open()) return;
+        std::error_code ignored;
+        fs::remove(m_temp, ignored);
+    }
 
     // The temporary could not be made - a directory that cannot be written to,
-    // beside a file that can. That is a case the old in-place write handled, and
+    // beside a file that can (or every name it tried was taken). That is a case the old in-place write handled, and
     // refusing to save where it used to work would be a regression, so fall back
     // to exactly what it did. Atomicity is lost for that save and nothing else.
     m_temp.clear();
@@ -71,6 +100,10 @@ bool AtomicFile::Commit() {
         if (!ec) fs::permissions(m_temp, existing.permissions(), ec);
     }
 
+    // The bytes to the disk before the name changes: a rename that reaches the disk ahead of the data it names is the file that is empty after a power cut. Best effort - a
+    // filesystem that refuses a sync (some network shares) saved before and saves still; the player's files (UserFile::WriteAtomic) make a failed sync a warning of their own.
+    UserFile::SyncFile(m_temp);
+
     ec.clear();
     fs::rename(m_temp, m_target, ec);
     if (ec) {
@@ -78,6 +111,8 @@ bool AtomicFile::Commit() {
         fs::remove(m_temp, ignored);
         return false;
     }
+    UserFile::SyncFolder(fs::path(m_target).parent_path().empty() ? fs::path(".") : fs::path(m_target).parent_path());
+    if (m_sweep) sweepOnce(m_target);
     return true;
 }
 

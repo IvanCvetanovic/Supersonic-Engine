@@ -57,6 +57,10 @@ public:
     virtual void Stop(uint32_t voice) = 0;
     virtual float GetGroupGain(uint8_t group) const = 0;
     virtual void SetGroupGain(uint8_t group, float gain, float seconds) = 0;
+    // The slot a group is called, or AudioGroups::Invalid (S20: a store that keeps a player's volumes by NAME needs it through this link-safe face). Not
+    // pure: an AudioVoiceControl that predates it (every fake in the suites) compiles unchanged and knows no group, so a volume applied to it is
+    // skipped and never misapplied to slot 0.
+    virtual uint8_t GroupByName(const std::string& /*name*/) const { return AudioGroups::Invalid; }
 };
 
 class AudioEngine : public AudioVoiceControl {
@@ -170,7 +174,7 @@ public:
     // for an empty name or when all sixteen are taken.
     uint8_t DefineGroup(const std::string& name);
     // The slot called `name`, or AudioGroups::Invalid.
-    uint8_t GroupByName(const std::string& name) const;
+    uint8_t GroupByName(const std::string& name) const override;
     // Linear, clamped to [0, 1]. A NaN and a slot that does not exist change nothing.
     void SetGroupGain(uint8_t group, float gain);
     // The gain a group was set to (not the point a ramp has reached): 1.0 until set, 0 for a slot that does not exist.

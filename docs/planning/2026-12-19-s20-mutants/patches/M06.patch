@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..4b613bc 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -337,7 +337,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+             result.warning = describe("the folder of", target, "was not synced: " + syncError);
+         }
+     }
+-    if (options.staleAfterSeconds > 0) {
++    if (false) {
+         std::string sweepWarning;
+         SweepStaleTemps(target, options.staleAfterSeconds, &sweepWarning);
+         if (result.warning.empty()) result.warning = sweepWarning;

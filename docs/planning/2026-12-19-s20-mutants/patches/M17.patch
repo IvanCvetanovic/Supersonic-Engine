@@ -1,0 +1,13 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 128b771..1223bbf 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -378,7 +378,7 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+             std::error_code absoluteError;
+             const std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(raw), absoluteError);
+             if (absoluteError) return fail("--user-data could not make '" + raw + "' absolute: " + absoluteError.message());
+-            options.userDataRoot = absolute.string();
++            options.userDataRoot = raw;
+         } else if (arg == "--screenshot-ui") {
+             if (!value(options.screenshotUiPath)) return fail("--screenshot-ui needs a path");
+             if (options.screenshotUiPath.empty()) return fail("--screenshot-ui needs a path");

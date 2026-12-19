@@ -1,0 +1,12 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6985ab5..2578b7c 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -124,7 +124,6 @@ inline std::string CleanUtf8(const std::string& text) {
+     if (i == text.size()) return text;
+ 
+     out.reserve(text.size() + 8);
+-    out.append(text, 0, i);
+     while (i < text.size()) {
+         const size_t length = Utf8LengthAt(text, i);
+         if (length != 0) {

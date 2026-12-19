@@ -14,6 +14,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
     const int count = static_cast<int>(args.size());
     const auto options = Supersonic::LaunchOptions::Parse(count, args.data());
+    options.ApplyUserDataRoot();
 
     if (options.helpRequested) {
         std::cout << Supersonic::LaunchOptions::Usage();

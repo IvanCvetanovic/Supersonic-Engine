@@ -1,0 +1,12 @@
+diff --git a/src/core/ViewportInfo.hpp b/src/core/ViewportInfo.hpp
+index e26d3cf..9ad8390 100644
+--- a/src/core/ViewportInfo.hpp
++++ b/src/core/ViewportInfo.hpp
+@@ -95,6 +95,7 @@ inline void CaptureViewportInto(const entt::registry& registry, Input::TickInput
+ // so a game that correctly did nothing during the recording starts acting
+ // during the replay, on a rectangle from a tick that has passed.
+ inline void BeginReplayedTickViewport(entt::registry& registry, const Input::TickInput& tick) {
++    if (registry.ctx().contains<ViewportInfo>()) return;
+     if (!tick.hasViewport) {
+         registry.ctx().erase<ViewportInfo>();
+         return;

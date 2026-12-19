@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..49f2aaa 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -52,7 +52,7 @@ std::string reason(int code) { return std::error_code(code, std::generic_categor
+ // which is what a virus scanner or an indexer gives for the few milliseconds it has the file), it is busy, or the call was interrupted. A permission that is really missing is
+ // EACCES too, and costs the other tries (three waits of the read's delay) before it is answered as what it is.
+ bool transientErrno(int code) {
+-    if (code == EACCES || code == EBUSY || code == EAGAIN || code == EINTR) return true;
++    if (code == EBUSY || code == EAGAIN || code == EINTR) return true;
+ #if defined(ETXTBSY)
+     if (code == ETXTBSY) return true;
+ #endif

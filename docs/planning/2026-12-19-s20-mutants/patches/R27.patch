@@ -1,0 +1,12 @@
+diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
+index ca47464..aea87b4 100644
+--- a/src/platform/ExecutablePath.cpp
++++ b/src/platform/ExecutablePath.cpp
+@@ -304,7 +304,6 @@ bool isDeviceName(std::string part) {
+ // What UserFile makes beside a file: ".bak", ".bad-<digits>" and ".tmp-<letters or digits>", at the END of a part, whatever the case: the file systems Windows uses and macOS's
+ // default do not tell ".BAK" from ".bak", so a name that differs from the layer's own only in case IS the layer's own there.
+ bool endsLikeAFileLayerArtifact(std::string part) {
+-    for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+     const auto endsWith = [&](const char* suffix) {
+         const std::size_t n = std::char_traits<char>::length(suffix);
+         return part.size() >= n && part.compare(part.size() - n, n, suffix) == 0;

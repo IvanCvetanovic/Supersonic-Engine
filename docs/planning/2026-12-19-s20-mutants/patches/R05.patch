@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..3293db5 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -260,7 +260,7 @@ bool renameOver(const fs::path& from, const fs::path& to, std::string& error) {
+ // Whether a modification time is further than `seconds` from now in EITHER direction: a temp made when the clock was wrong is dated ahead, and never becomes old.
+ bool farFromNow(fs::file_time_type modified, fs::file_time_type now, std::int64_t seconds) {
+     const auto limit = std::chrono::seconds(seconds);
+-    return modified > now ? modified - now > limit : now - modified > limit;
++    return now - modified > limit;
+ }
+ 
+ } // namespace

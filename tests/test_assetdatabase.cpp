@@ -17,6 +17,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/UIImageFiles.hpp"
 #include "editor/TextureImportPanel.hpp"
+#include "platform/UserFile.hpp"
 #include "TestHarness.hpp"
 
 #include <entt/entt.hpp>
@@ -1001,22 +1002,31 @@ static void testTheSetterWritesInPlaceWhereNoTemporaryCanBeMade() {
     // The card planned "a read-only directory leaves the old file and returns false". That is not what the write does, by design: AtomicFile, when it cannot make its sibling
     // temporary, falls back to the in-place write the code did before it ("refusing to save where it used to work would be a regression"), so a directory that cannot be written
     // beside a .meta that can still saves, and only a .meta that cannot be opened either is a refusal. As root (the cloud) and on Windows a read-only directory stops nothing, so the
-    // refusal itself cannot be built here; what can is the fallback: the temporary's name taken by a directory, so that it cannot be created.
+    // refusal itself cannot be built here; what can is the fallback: every temporary name the writer tries (UserFile::SetTempNameSource makes them all one) taken by a
+    // directory, so that none can be created.
     const fs::path root = freshRoot();
     const std::string guid = "1a1b2c3d4e5f60718293a4b5c6d7e8f9";
     const std::string asset = write(root / "textures/inplace.png", "pixels");
     const fs::path meta = root / "textures/inplace.png.meta";
     writeMeta(meta, guid, "00000000000000c1", "");
     std::error_code ec;
-    fs::create_directories(root / "textures/inplace.png.meta.tmp", ec);
+    fs::create_directories(root / "textures/inplace.png.meta.tmp-fixed", ec);
     CHECK_MSG(!ec, "the temporary's name could be taken by a directory here: " + ec.message());
+    // A second name for the file: written in place it changes with the file, replaced by a rename it keeps the old bytes. The distinction that shows the save went in place.
+    const fs::path link = root / "textures/inplace.keep";
+    fs::create_hard_link(meta, link, ec);
+    CHECK_MSG(!ec, "a second name for the .meta could be made here: " + ec.message());
 
     AssetDatabase::TextureSettings settings;
     settings.filter = AssetDatabase::TextureFilter::Nearest;
-    CHECK_MSG(AssetDatabase::SetTextureSettings(asset, settings), "with no temporary to make, the settings are still saved");
+    UserFile::SetTempNameSource([](int) { return std::string("fixed"); });
+    const bool saved = AssetDatabase::SetTextureSettings(asset, settings);
+    UserFile::SetTempNameSource(nullptr);
+    CHECK_MSG(saved, "with no temporary to make, the settings are still saved");
+    CHECK_MSG(readAll(link) == readAll(meta), "and in place: the file's other name sees the new bytes");
     CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset).filter == AssetDatabase::TextureFilter::Nearest, "in place, and the file holds them");
     CHECK_MSG(readAll(meta).find(guidLine(guid)) != std::string::npos, "with the identity it had");
-    CHECK_MSG(fs::is_directory(root / "textures/inplace.png.meta.tmp", ec), "and what held the temporary's name is left as it was");
+    CHECK_MSG(fs::is_directory(root / "textures/inplace.png.meta.tmp-fixed", ec), "and what held the temporary's name is left as it was");
 }
 
 static void testTheSetterReplacesTheFileAndLeavesNoTemporary() {
@@ -1037,7 +1047,7 @@ static void testTheSetterReplacesTheFileAndLeavesNoTemporary() {
     CHECK(AssetDatabase::SetTextureSettings(asset, settings));
     CHECK_MSG(readAll(meta) != before, "the .meta changed");
     CHECK_MSG(readAll(link) == before, "and it was REPLACED, not rewritten in place: the file's old name still holds the old bytes");
-    CHECK_MSG(!exists(meta.string() + ".tmp"), "no temporary is left beside it");
+    CHECK_MSG(::test::tempFilesBeside(meta.string()).empty(), "no temporary is left beside it");
 }
 
 static void testTheSetterRefusesWhatItCannotRewriteSafely() {
@@ -1450,4 +1460,4 @@ void runTests() {
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 336)
+TEST_MAIN("test_assetdatabase", 338)

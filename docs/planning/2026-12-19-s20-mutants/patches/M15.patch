@@ -1,0 +1,13 @@
+diff --git a/src/core/JsonWriter.hpp b/src/core/JsonWriter.hpp
+index 6985ab5..f3b3c56 100644
+--- a/src/core/JsonWriter.hpp
++++ b/src/core/JsonWriter.hpp
+@@ -152,7 +152,7 @@ std::string ShortestText(Float value, int maxDigits) {
+ 
+ template <typename Float>
+ std::string NumberTextOf(Float value, int maxDigits) {
+-    if (!std::isfinite(value)) return "null";
++    if (!std::isfinite(value)) return "0";
+     if (value == std::trunc(value) && std::fabs(value) < static_cast<Float>(1e15)) {
+         return WholeNumberText(static_cast<long long>(value), std::signbit(value));
+     }

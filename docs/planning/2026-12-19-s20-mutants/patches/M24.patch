@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..ebf56c0 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -408,7 +408,7 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
+             continue;
+         }
+         anyMember = true;
+-        keepOrNote(next.m_extras, key, root[key], overflowed);
++        (void)overflowed;
+     }
+     if (overflowed) warnings.add("(top level)", keptLimitWords());
+     if (!anyMember) {

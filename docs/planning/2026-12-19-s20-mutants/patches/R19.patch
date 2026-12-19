@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..808f5d3 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -354,7 +354,7 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
+                             warnings.add(path, "a group name must be 1 to " + std::to_string(kMaxNameBytes) + " printable bytes of ASCII or UTF-8");
+                         } else if (!gain.IsNumber() || !std::isfinite(gain.AsNumber()) || gain.AsNumber() < 0.0 || gain.AsNumber() > 1.0) {
+                             warnings.add(path, "must be a number from 0 to 1");
+-                        } else if (next.volumes.size() >= kMaxVolumes && next.volumes.find(name) == next.volumes.end()) {
++                        } else if (false) {
+                             // The limit is of the merged set: a name already held is updated at any count, and a new one past it is left out (it used to be 16 from the document on top of what was there).
+                             overflowed = true;
+                         } else {

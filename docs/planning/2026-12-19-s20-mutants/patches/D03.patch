@@ -1,0 +1,13 @@
+diff --git a/src/core/PlayerSettings.cpp b/src/core/PlayerSettings.cpp
+index cef4043..d5c1ce2 100644
+--- a/src/core/PlayerSettings.cpp
++++ b/src/core/PlayerSettings.cpp
+@@ -691,7 +691,7 @@ ApplyReport PlayerSettings::Apply(const Targets& targets) const {
+         } else if (!validUiScale(*uiScale)) {
+             skippedItem("Video.UiScale", "not a number from 0.25 to 4");
+         } else {
+-            targets.uiScale->userScale = *uiScale;
++            (void)uiScale;
+             requested("Video.UiScale", Json::FloatText(*uiScale));
+         }
+     }

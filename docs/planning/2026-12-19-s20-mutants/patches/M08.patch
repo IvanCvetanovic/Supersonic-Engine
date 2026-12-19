@@ -1,0 +1,22 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..e02a3a8 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -482,7 +482,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
+     }
+     if (chosen.empty()) {
+         // All taken: the oldest is replaced, so the newest evidence is what is kept.
+-        fs::file_time_type oldest = fs::file_time_type::max();
++        fs::file_time_type oldest = fs::file_time_type::min();
+         for (int n = 1; n <= kBadCopies; ++n) {
+             ec.clear();
+             const auto modified = fs::last_write_time(candidate(n), ec);
+@@ -490,7 +490,7 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
+                 chosen = candidate(n);
+                 break;
+             }
+-            if (modified < oldest) {
++            if (modified > oldest) {
+                 oldest = modified;
+                 chosen = candidate(n);
+             }

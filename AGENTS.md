@@ -132,7 +132,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Ninety-six suites. Rather than repeat the list here - the copy that used to
+Ninety-seven suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -164,7 +164,7 @@ not use `TEST_MAIN` (the editor, a game's own `main`) still shows the dialog. Th
 sanitizer build compiles with `-D_GLIBCXX_ASSERTIONS` for the same reason: an out-of-range
 subscript is an abort there too, not silence.
 
-Beside those, `test_simdriver`, `test_hotreload` and `test_inputmap` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree (`test_activation` was a fourth until S10: its leg that watches a switched-off source's voice stop now runs on a headless audio engine, so it passes on a machine with no sound card, and keeps `SKIP_RETURN_CODE 77` for a leg that cannot run): `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none), `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs) and `test_inputmap` on a machine with no locale whose decimal point is a comma (its leg that shows the `.inputmap` writer says a point whatever the locale says: `localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8` and `LOCPATH=<dir>` make one without installing anything). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
+Beside those, `test_simdriver`, `test_hotreload`, `test_inputmap`, `test_json`, `test_savegame` and `test_userdata` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree (`test_activation` was one more until S10: its leg that watches a switched-off source's voice stop now runs on a headless audio engine, so it passes on a machine with no sound card, and keeps `SKIP_RETURN_CODE 77` for a leg that cannot run): `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none; `test_savegame` too, for its camera-demo case), `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs), `test_userdata` where a fault it injects cannot be made (its own header says which), and `test_inputmap`, `test_json` and `test_savegame` on a machine with no locale whose decimal point is a comma (the leg of each that shows its writer or reader says a point whatever the locale says: `localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8` and `LOCPATH=<dir>` make one without installing anything). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
 
 Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
 promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU

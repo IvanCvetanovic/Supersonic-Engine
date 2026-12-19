@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..1ce4f35 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -331,7 +331,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
+         result.error = describe("could not replace", target, error);
+         return result;
+     }
+-    if (options.sync) {
++    if (false) {
+         std::string syncError;
+         if (!SyncFolder(folder, &syncError) && result.warning.empty()) {
+             result.warning = describe("the folder of", target, "was not synced: " + syncError);

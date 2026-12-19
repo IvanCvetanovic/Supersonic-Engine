@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index a8e14af..a035820 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -150,7 +150,7 @@ FILE* makeTemp(const fs::path& target, fs::path& tempPath, std::string& error) {
+     for (int attempt = 0; attempt < kTempTries; ++attempt) {
+         const fs::path candidate = folder / fs::path(prefix + fs::path(tokenFor(attempt)).native());
+         errno = 0;
+-        FILE* file = openFile(candidate, "wbx", L"wbx");
++        FILE* file = openFile(candidate, "wb", L"wb");
+         if (file != nullptr) {
+             tempPath = candidate;
+             return file;

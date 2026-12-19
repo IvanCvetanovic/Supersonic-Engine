@@ -5,6 +5,8 @@
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 
+#include "platform/ExecutablePath.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -161,6 +163,10 @@ const char* LaunchOptions::Usage() {
            "  --fonts <path>  load this table of UI font faces ({\"Fonts\": {name: [files]}}, files\n"
            "                  relative to the table) for this run, over the game manifest's Fonts key and\n"
            "                  assets/fonts/fonts.json (a headless run has nothing to draw and ignores it)\n"
+           "  --user-data <dir>  keep the player's files (settings, controls, saves) under this folder\n"
+           "                  instead of the platform's (%APPDATA%, Application Support, XDG_DATA_HOME),\n"
+           "                  with the game's own folder name still added; SUPERSONIC_USER_DATA is the\n"
+           "                  same without the flag. A relative folder is made absolute where it is typed\n"
            "  --headless      run with no window, no device and no audio, in virtual time: --frames <n>\n"
            "                  frames of --scene, or the ticks of a --replay, then one [Headless] line\n"
            "                  (scene, step, frames, ticks, hash, result). Exits 0 (it ran, and a replay\n"
@@ -364,6 +370,15 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
         } else if (arg == "--fonts") {
             if (!value(options.fontTable)) return fail("--fonts needs a path");
             if (options.fontTable.empty()) return fail("--fonts needs a path");
+        } else if (arg == "--user-data") {
+            std::string raw;
+            if (!value(raw) || raw.empty()) return fail("--user-data needs a folder");
+            // Absolute NOW, against the working directory the command was typed in: a packaged game moves its working directory to its own folder at startup, and a
+            // relative root read after that would be a folder nobody named.
+            std::error_code absoluteError;
+            const std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(raw), absoluteError);
+            if (absoluteError) return fail("--user-data could not make '" + raw + "' absolute: " + absoluteError.message());
+            options.userDataRoot = absolute.string();
         } else if (arg == "--screenshot-ui") {
             if (!value(options.screenshotUiPath)) return fail("--screenshot-ui needs a path");
             if (options.screenshotUiPath.empty()) return fail("--screenshot-ui needs a path");
@@ -546,6 +561,14 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
     }
 
     return options;
+}
+
+} // namespace Supersonic
+
+namespace Supersonic {
+
+void LaunchOptions::ApplyUserDataRoot() const {
+    if (ok && !userDataRoot.empty()) SetUserDataRoot(std::filesystem::path(userDataRoot));
 }
 
 } // namespace Supersonic

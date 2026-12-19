@@ -1,0 +1,13 @@
+diff --git a/src/platform/ExecutablePath.cpp b/src/platform/ExecutablePath.cpp
+index ca47464..7798f4d 100644
+--- a/src/platform/ExecutablePath.cpp
++++ b/src/platform/ExecutablePath.cpp
+@@ -354,7 +354,7 @@ bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
+         ++parts;
+         if (parts > 8) return refuse("the name is too deep: more than 8 parts");
+         if (part.empty()) return refuse("a part of the name is empty (a leading, a doubled or a trailing '/')");
+-        if (part.front() == '.') return refuse("a part of the name begins with a dot ('.', '..' and hidden names are refused): '" + part + "'");
++        if (false) return refuse("a part of the name begins with a dot ('.', '..' and hidden names are refused): '" + part + "'");
+         if (part.back() == '.') return refuse("a part of the name ends with a dot (Windows drops it): '" + part + "'");
+         if (part.front() == ' ' || part.back() == ' ') return refuse("a part of the name begins or ends with a space: '" + part + "'");
+         if (part.size() > 100) return refuse("a part of the name is longer than 100 characters");

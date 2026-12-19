@@ -381,19 +381,38 @@ private:
                 case 'r':  out += '\r'; break;
                 case 't':  out += '\t'; break;
                 case 'u': {
-                    if (m_pos + 4 > m_text.size()) return fail("truncated \\u escape");
-                    const std::string hex = m_text.substr(m_pos, 4);
-                    m_pos += 4;
-                    const auto code = static_cast<unsigned>(std::strtoul(hex.c_str(), nullptr, 16));
-                    // Minimal UTF-8 encoding; enough for the ASCII control
-                    // characters Escape() emits.
+                    unsigned code = 0;
+                    if (!readHex4(code)) return false;
+                    if (code >= 0xD800 && code <= 0xDBFF) {
+                        // A high half takes the low half that follows it, as one character. With none (or a different escape) after it, it is not a character at all: the
+                        // replacement character, and what follows is read as itself. These used to be written as two three-byte halves (CESU-8), which is not UTF-8.
+                        unsigned low = 0;
+                        const size_t resume = m_pos;
+                        if (m_pos + 1 < m_text.size() && m_text[m_pos] == '\\' && m_text[m_pos + 1] == 'u') {
+                            m_pos += 2;
+                            if (!readHex4(low)) return false;
+                        }
+                        if (low >= 0xDC00 && low <= 0xDFFF) {
+                            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                        } else {
+                            m_pos = resume;
+                            code = 0xFFFD;
+                        }
+                    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+                        code = 0xFFFD;
+                    }
                     if (code < 0x80) {
                         out += static_cast<char>(code);
                     } else if (code < 0x800) {
                         out += static_cast<char>(0xC0 | (code >> 6));
                         out += static_cast<char>(0x80 | (code & 0x3F));
-                    } else {
+                    } else if (code < 0x10000) {
                         out += static_cast<char>(0xE0 | (code >> 12));
+                        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+                        out += static_cast<char>(0x80 | (code & 0x3F));
+                    } else {
+                        out += static_cast<char>(0xF0 | (code >> 18));
+                        out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
                         out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
                         out += static_cast<char>(0x80 | (code & 0x3F));
                     }
@@ -403,6 +422,25 @@ private:
             }
         }
         return fail("unterminated string");
+    }
+
+    // Exactly four hex digits at the cursor, or a failure that says which. (strtoul stopped at the first character that was not a digit and read "\\u12G4" as 0x12, and
+    // "\\u-001" as a number it made up.)
+    bool readHex4(unsigned& code) {
+        if (m_pos + 4 > m_text.size()) return fail("truncated \\u escape");
+        unsigned value = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char c = m_text[m_pos + static_cast<size_t>(i)];
+            unsigned digit = 0;
+            if (c >= '0' && c <= '9') digit = static_cast<unsigned>(c - '0');
+            else if (c >= 'a' && c <= 'f') digit = static_cast<unsigned>(c - 'a') + 10;
+            else if (c >= 'A' && c <= 'F') digit = static_cast<unsigned>(c - 'A') + 10;
+            else return fail("invalid \\u escape");
+            value = value * 16 + digit;
+        }
+        m_pos += 4;
+        code = value;
+        return true;
     }
 
     bool parseNumber(Value& out) {

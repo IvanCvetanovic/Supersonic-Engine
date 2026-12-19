@@ -6,10 +6,13 @@
 // pure-logic checks would cost more than it returns. Each test binary is a
 // plain executable that returns non-zero on failure, which is all CTest needs.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #if defined(_MSC_VER)
 #include <crtdbg.h>
@@ -71,6 +74,52 @@ inline void notChecked(const std::string& what) {
     g_notCheckedWhat += what;
     report(true, "(NOT CHECKED)", __FILE__, __LINE__, what);
 }
+
+// The names beside `path` that a writer's temporary would carry: `<name>.tmp`, `<name>.tmp-<token>`, `<name>.part`. A check that "no temporary is
+// left" used to look for the one fixed name `<name>.tmp`; AtomicFile's temps are unique since S20, so a check for that name alone can never fail.
+inline std::vector<std::string> tempFilesBeside(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> found;
+    std::error_code ec;
+    const fs::path file(path);
+    const fs::path folder = file.parent_path().empty() ? fs::path(".") : file.parent_path();
+    const std::string base = file.filename().string();
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.rfind(base + ".tmp", 0) == 0 || name.rfind(base + ".part", 0) == 0) found.push_back(name);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
+// Unsets an environment variable for the life of the object and puts back what it held. SUPERSONIC_USER_DATA moves every player folder (S20), so a developer who exports it
+// for portable runs made two suites that assume the platform's own root fail with nothing to say why; a suite that asks "where does it go with nothing set" scrubs it first.
+class ScopedUnsetEnv {
+public:
+    explicit ScopedUnsetEnv(const char* name) : m_name(name) {
+        if (const char* value = std::getenv(name)) {
+            m_had = true;
+            m_value = value;
+        }
+        set(nullptr);
+    }
+    ~ScopedUnsetEnv() { set(m_had ? m_value.c_str() : nullptr); }
+    ScopedUnsetEnv(const ScopedUnsetEnv&) = delete;
+    ScopedUnsetEnv& operator=(const ScopedUnsetEnv&) = delete;
+
+private:
+    void set(const char* value) const {
+#if defined(_WIN32)
+        _putenv_s(m_name.c_str(), value != nullptr ? value : "");
+#else
+        if (value != nullptr) ::setenv(m_name.c_str(), value, 1);
+        else ::unsetenv(m_name.c_str());
+#endif
+    }
+    std::string m_name;
+    std::string m_value;
+    bool m_had{false};
+};
 
 inline bool nearly(float a, float b, float eps = 1e-4f) {
     return std::fabs(a - b) <= eps;
