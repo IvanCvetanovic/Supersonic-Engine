@@ -2194,7 +2194,10 @@ static void testEverySlotThatIsNotWholeIsRefusedWithAReason() {
         {"entities not an array", envelopeText("1", "{}", R"({"Version": 3, "Entities": {}})"), sg::ReadStatus::Damaged, "Entities"},
         {"snapshot from the future", envelopeText("1", "{}", R"({"Version": 4, "Entities": []})"), sg::ReadStatus::TooNew, "newer build"},
         {"a key said twice", R"({"Version": 1, "Version": 2, "Slot": {}, "Snapshot": {"Entities": []}})", sg::ReadStatus::Damaged, "twice"},
-        {"nested past the parser", std::string(70, '[') + std::string(70, ']'), sg::ReadStatus::Damaged, ""},
+        {"nested past the parser", std::string(70, '[') + std::string(70, ']'), sg::ReadStatus::Damaged, "nested deeper than"},
+        {"a bracket of the wrong kind", R"({"Version": 1, "Slot": {}, "Snapshot": {"Entities": [}})", sg::ReadStatus::Damaged, "brackets do not match"},
+        {"a string that never ends", R"({"Version": 1, "Slot": {"Name": "unclosed)", sg::ReadStatus::Damaged, "string is never closed"},
+        {"brackets left open", R"({"Version": 1, "Slot": {}, "Snapshot": {"Entities": [1, 2)", sg::ReadStatus::Damaged, "bracket(s) are never closed"},
     };
     for (const Row& row : table) {
         const sg::ReadResult read = sg::ParseEnvelope(row.text, row.name + ".sav");
@@ -2210,6 +2213,39 @@ static void testEverySlotThatIsNotWholeIsRefusedWithAReason() {
     many += "1]}}";
     const sg::ReadResult huge = sg::ParseEnvelope(many, "many.sav");
     CHECK_MSG(huge.status == sg::ReadStatus::TooLarge && contains(huge.error, "values"), "five million values are refused before the parse: " + huge.error);
+
+    // The count is by structure and exact at the limit, whichever kind of value fills it: a container, a member (a colon) and an element after the first (a comma) each count. A document at
+    // the limit passes the scan (and is refused by the parser for the key it says twice, which is how the check shows it got that far, without a tree of four million values being built);
+    // one value over is refused for its size.
+    const auto expectScan = [&](const std::string& what, const std::string& text, bool over) {
+        const sg::ReadResult read = sg::ParseEnvelope(text, what + ".sav");
+        if (over) {
+            CHECK_MSG(read.status == sg::ReadStatus::TooLarge && contains(read.error, "values"), what + ": one value over the limit is refused before the parse: " + read.error.substr(0, 200));
+        } else {
+            CHECK_MSG(read.status == sg::ReadStatus::Damaged && contains(read.error, "twice"), what + ": a document at the limit passes the scan and is the parser's to refuse: " + read.error.substr(0, 200));
+        }
+    };
+    const std::uint64_t limit = sg::kMaxValues;
+    const auto arrayDocument = [&](std::uint64_t elements) {
+        // 9 values before the elements (the outer object, its four members and the two containers they hold, and the array), then one comma for every element after the first.
+        std::string text = R"({"Version": 1, "Version": 2, "Slot": {}, "Snapshot": {"Entities": [)";
+        text.reserve(text.size() + 2 * elements + 8);
+        for (std::uint64_t i = 1; i < elements; ++i) text += "1,";
+        text += "1]}}";
+        return text;
+    };
+    expectScan("array at the limit", arrayDocument(limit - 8), false);
+    expectScan("array over the limit", arrayDocument(limit - 7), true);
+    const auto objectDocument = [&](std::uint64_t members) {
+        // 10 values before the members (the outer object, its three members, the containers they hold, the empty array and the member "p" that holds the last), then one colon for every member.
+        std::string text = R"({"Version": 1, "Slot": {}, "Snapshot": {"Entities": [], "p": {)";
+        text.reserve(text.size() + 5 * members + 8);
+        for (std::uint64_t i = 1; i < members; ++i) text += "\"\":0,";
+        text += "\"\":0}}}";
+        return text;
+    };
+    expectScan("object at the limit", objectDocument(limit - 10), false);
+    expectScan("object over the limit", objectDocument(limit - 9), true);
 }
 
 static void testTheMetadataOfASlotIsReadTolerantlyAndCapped() {
@@ -2345,6 +2381,34 @@ static void testADamagedPrimaryIsNotRotatedOverTheGoodGenerations() {
     CHECK_MSG(playTimeOf(primary) == 4.0, "the new slot is in place");
     CHECK_MSG(slurp(sg::GenerationPath(primary, 1)) == second && slurp(sg::GenerationPath(primary, 2)) == first, "and both good older generations are as they were: a cut file did not push the oldest out");
     drop(folder.parent_path());
+
+    // What a primary must look like to be kept as a generation: whole in structure, Version and Slot at its head, and ending where a slot ends. A file that is none of those is not
+    // rotated and the older generations stay; one that an editor saved with other line endings is still a slot, and is.
+    const auto rotatesOver = [&](const std::string& text) {
+        const fs::path base = scratch("worth");
+        const fs::path dir = base / "saves";
+        for (int v = 1; v <= 3; ++v) CHECK(sg::Write(dir, "w", registry, optionsFor("w", static_cast<double>(v))).ok);
+        const fs::path file = dir / "w.sav";
+        spit(file, text);
+        const std::string older = slurp(sg::GenerationPath(file, 1));
+        const sg::WriteResult written = sg::Write(dir, "w", registry, optionsFor("w", 4.0));
+        const bool kept = written.ok && written.rotated && slurp(sg::GenerationPath(file, 1)) == text;
+        const bool left = written.ok && !written.rotated && slurp(sg::GenerationPath(file, 1)) == older;
+        CHECK_MSG(kept || left, "a save over this primary either keeps it as the first generation or leaves the older ones as they were: " + written.error);
+        drop(base);
+        return kept;
+    };
+    std::string crlf;
+    for (const char c : whole) {
+        if (c == '\n') crlf += '\r';
+        crlf += c;
+    }
+    CHECK_MSG(rotatesOver(whole), "a whole slot is rotated");
+    CHECK_MSG(rotatesOver(crlf), "a whole slot that was saved with CR LF line endings is still a slot and is rotated");
+    CHECK_MSG(!rotatesOver(whole + "\nand then some words"), "a slot with something after its closing brace is not worth keeping");
+    CHECK_MSG(!rotatesOver(R"({"Version": 1, "Snapshot": {"Entities": []}})"), "a document with no Slot at its head is not worth keeping");
+    CHECK_MSG(!rotatesOver(R"({"Slot": {}, "Snapshot": {"Entities": []}})"), "nor one with no Version");
+    CHECK_MSG(!rotatesOver(""), "nor an empty file");
 }
 
 static void testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder() {
@@ -2870,6 +2934,7 @@ static void testARestoreIsQueuedAtOnceAndAppliedAtTheFrameBoundaryAsAReplace() {
 
     const sg::RestoreResult queued = sg::Restore(target, folder, "Slot 1");
     CHECK_MSG(queued.queued && queued.label == "saves/Slot 1.sav" && queued.read.ok(), queued.error);
+    CHECK_MSG(sg::LabelFor(folder / "", "Slot 1") == "saves/Slot 1.sav" && sg::LabelFor(fs::path("saves"), "Slot 1") == "saves/Slot 1.sav", "a folder written with a trailing separator is labelled by its own name, and no machine's path is in a label: " + sg::LabelFor(folder / "", "Slot 1"));
     CHECK_MSG(manager.HasPending() && SceneSerializer::SerializeSnapshot(target) == before, "queued, and the world is exactly as it was: a restore is never made inside whatever asked for it");
 
     SerializationResult result;
@@ -3621,15 +3686,15 @@ static void runTests() {
 }
 
 // THE FLOOR is the count reachable in every configuration, and says which configuration measured it. Measured on Linux (GCC 13.3, Release, run as root and as nobody, the same
-// number both ways): 1684 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case says NOT CHECKED) and no
-// locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 1689 with the plugin beside it, which the build puts there; 1702 with a de_DE.UTF-8
-// made by localedef (LOCPATH) as well, which ends green. 76 of the 1684 are checks that exist only where a process can fork or be dropped to another user (the killed writer and the
-// read-only folder: `[S20] checks that exist only where ...` is printed at the end), so the WINDOWS floor is 1608, DERIVED from that count and not measured (no MSVC here): the first
+// number both ways): 1729 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case says NOT CHECKED) and no
+// locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 1734 with the plugin beside it, which the build puts there; 1747 with a de_DE.UTF-8
+// made by localedef (LOCPATH) as well, which ends green. 76 of the 1729 are checks that exist only where a process can fork or be dropped to another user (the killed writer and the
+// read-only folder: `[S20] checks that exist only where ...` is printed at the end), so the WINDOWS floor is 1653, DERIVED from that count and not measured (no MSVC here): the first
 // MSVC run records the real one and puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before round 2 the minimal configuration was 1131 (1136 with the plugin,
 // 1145 with the locale). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1608;
+constexpr int kMinChecks = 1653;
 #else
-constexpr int kMinChecks = 1684;
+constexpr int kMinChecks = 1729;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)
