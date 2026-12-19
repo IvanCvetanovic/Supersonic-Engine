@@ -319,7 +319,7 @@ CameraComponent EditorLayer::pickingCamera(entt::registry& registry) {
     return m_editorCamera.Get();
 }
 
-bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered,
+bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bool imageHovered, bool cameraOwnsClick,
                              const ImVec2& viewportPos, const ImVec2& viewportSize) {
     const InspectorPanel::TileBrush& brush = m_inspectorPanel.GetTileBrush();
     if (!brush.painting) return false;
@@ -329,7 +329,9 @@ bool EditorLayer::paintTiles(entt::registry& registry, entt::entity selected, bo
     // From here the brush owns the click even when nothing is painted: a
     // stroke that runs off the edge of the map must not pick whatever is
     // behind it and drop the map out of the inspector mid-stroke.
-    if (!imageHovered || ImGuizmo::IsOver() || ImGuizmo::IsUsing()) return true;
+    // `cameraOwnsClick`: Alt + the left button is the editor camera's orbit (card S23), which paints nothing. It is a parameter of its own and not folded into
+    // `imageHovered` so that the caller's `imageHovered && !uiOwnsTheClick` (held as source text by test_simdriver) stays what S14 wrote.
+    if (!imageHovered || cameraOwnsClick || ImGuizmo::IsOver() || ImGuizmo::IsUsing()) return true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) return true;
 
     const ImVec2 mousePos = ImGui::GetMousePos();
@@ -1312,7 +1314,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // it keeps painting.
         const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
         const bool brushOwnsClick =
-            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick && !altOrbit, viewportPos, viewportPanelSize);
+            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, altOrbit, viewportPos, viewportPanelSize);
 
         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
         // called): ViewportToolRules::ClickPicks says whether this click picks.
