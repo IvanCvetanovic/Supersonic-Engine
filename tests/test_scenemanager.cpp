@@ -10,11 +10,17 @@
 // and refills the registry, and the editor asks for one from inside its own UI
 // build, while panels are iterating views over that registry.
 
+#include "AudioFixtures.hpp"
 #include "TestHarness.hpp"
+#include "core/AudioEngine.hpp"
+#include "core/AudioLedger.hpp"
+#include "core/AudioSystem.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/ComponentFields.hpp"
+#include "core/Effects.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
 #include "core/InterpolationSystem.hpp"
@@ -22,12 +28,16 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/PrefabSerializer.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
+#include "core/TimeControl.hpp"
 #include "core/SceneLoadInfo.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSwitch.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/Components.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -1076,6 +1086,362 @@ static void testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds() {
     CHECK_MSG(bareMode.Play(bare).ok && bareMode.Stop(bare).ok, "Play and Stop with no manager published still work");
 }
 
+// ---- S19, the review pass, finding 5: what the card said the other systems do across a Switch -------------------------------------------------------
+//
+// The card listed eight interactions and the closing commit's table of tests named none of them. Each case below holds one claim by BEHAVIOUR, through the
+// system that owns it, and each was shown to have teeth by a mutant of the code it reads (docs/planning/2026-12-19-s19-mutants/): they pass on the code as it
+// stands because the claims were true; they are here so that a change that makes one false fails something. The eighth, hot reload of `GameScripts` across a
+// Switch, is NOT held by any case: `test_hotreload` never loads a scene, and the claim is in the hand-off (L8) for a machine that can run it.
+
+namespace {
+
+// The built-ins are registered once for the process, as the app does at construction.
+void registerBuiltIns() {
+    static const bool once = (ScriptEngine::RegisterBuiltInScripts(), true);
+    (void)once;
+}
+
+// One tick as the driver runs it: the clock's own step, the script pass, then the queued commands.
+void runAScriptTick(entt::registry& registry, float step) {
+    if (auto* clock = registry.ctx().find<SimulationClock>()) ++clock->tick;
+    ScriptEngine::Update(registry, step);
+    ScriptEngine::ApplyPendingCommands(registry);
+}
+
+size_t livingEntities(const entt::registry& registry) {
+    const auto* storage = registry.storage<entt::entity>();
+    return storage ? static_cast<size_t>(storage->free_list()) : 0;
+}
+
+} // namespace
+
+static void testTheLookupsAfterASwitchSeeTheKeptAndTheNewEntitiesAndAnameBothHoldResolvesTheSameWayEveryTime() {
+    const std::string level = "test_sm_switch_lookup_tmp.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        makeIded(source, "Door");
+        makeIded(source, "Shared");
+        const entt::entity crate = makeIded(source, "Crate");
+        EntityLookup::AddToGroup(source, crate, "props");
+        CHECK(SceneSerializer::Serialize(source, level).ok);
+    }
+
+    // The same history twice: the answers must be the same entities, in the same order, with the same ids.
+    struct Answers {
+        bool ok{false};
+        std::vector<EntityIds::Id> sharedIds;
+        std::vector<EntityIds::Id> propsIds;
+        EntityIds::Id playerId{0}, doorId{0}, keptSharedId{0};
+    };
+    auto run = [&]() {
+        Answers answers;
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity enemy = makeIded(registry, "Enemy");                   // id 1
+        EntityLookup::AddToGroup(registry, enemy, "props");
+        EntityLookup::AddToGroup(registry, enemy, "hostile");
+        const entt::entity player = makeIded(registry, "Player");                 // id 2
+        EntityLookup::AddToGroup(registry, player, "props");
+        const entt::entity sharedKept = makeIded(registry, "Shared");             // id 3
+        registry.emplace<PersistOnLoadComponent>(player);
+        registry.emplace<PersistOnLoadComponent>(sharedKept);
+
+        SceneManager scenes;
+        const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+        CHECK_MSG(result.ok, result.message);
+        if (!result.ok || !registry.valid(player) || !registry.valid(sharedKept)) return answers;
+
+        CHECK_MSG(EntityLookup::FindByName(registry, "Player") == player, "a name finds the kept entity");
+        const entt::entity door = EntityLookup::FindByName(registry, "Door");
+        CHECK_MSG(door != entt::null && !registry.all_of<PersistOnLoadComponent>(door), "and the file's entity");
+        CHECK_MSG(EntityLookup::FindByName(registry, "Enemy") == entt::null, "and not the one the Switch destroyed");
+        CHECK_MSG(!EntityLookup::InGroup(registry, player, "hostile") && EntityLookup::InGroup(registry, player, "props"), "a kept entity keeps its groups");
+
+        std::vector<entt::entity> found;
+        EntityLookup::FindAllByName(registry, "Shared", found);
+        CHECK_MSG(found.size() == 2, "a name both hold finds both: " + std::to_string(found.size()));
+        for (const entt::entity entity : found) answers.sharedIds.push_back(EntityIds::Of(registry, entity));
+        CHECK_MSG(!found.empty() && found.front() == sharedKept, "the kept one first: the order is ascending by stable id, the survivor holds the smaller, and the incoming one was renumbered past it");
+        EntityLookup::FindInGroup(registry, "props", found);
+        for (const entt::entity entity : found) answers.propsIds.push_back(EntityIds::Of(registry, entity));
+        CHECK_MSG(found.size() == 2 && found.front() == player, "a group holds the kept entity and the file's, and not the destroyed Enemy that was in it");
+        answers.playerId = EntityIds::Of(registry, player);
+        answers.doorId = EntityIds::Of(registry, door);
+        answers.keptSharedId = EntityIds::Of(registry, sharedKept);
+        answers.ok = true;
+        return answers;
+    };
+    const Answers first = run();
+    const Answers second = run();
+    std::remove(level.c_str());
+    CHECK_MSG(first.ok && second.ok, "both runs got as far as the answers");
+    CHECK_MSG(first.sharedIds == second.sharedIds && first.propsIds == second.propsIds && first.playerId == second.playerId && first.doorId == second.doorId && first.keptSharedId == second.keptSharedId,
+              "the same history resolves a shared name and a group to the same entities, in the same order, every run");
+}
+
+static void testAKeptPrefabInstanceKeepsItsWholeTreeAndAnInstanceOfAnUntaggedPrefabGoes() {
+    const std::string companionFile = "test_sm_switch_companion_tmp.prefab";
+    const std::string crateFile = "test_sm_switch_crate_tmp.prefab";
+    const std::string level = "test_sm_switch_prefab_tmp.scene";
+    {
+        entt::registry source;
+        const entt::entity companion = makeTagged(source, "Companion");
+        source.emplace<PersistOnLoadComponent>(companion);                      // only the ROOT is tagged: the children stay because they hang from it
+        const entt::entity lantern = makeTagged(source, "Lantern");
+        source.emplace<HierarchyComponent>(lantern, companion);
+        const entt::entity flame = makeTagged(source, "Flame");
+        source.emplace<HierarchyComponent>(flame, lantern);
+        CHECK(PrefabSerializer::SavePrefab(source, companion, companionFile).ok);
+        const entt::entity crate = makeTagged(source, "Crate");
+        const entt::entity lid = makeTagged(source, "Lid");
+        source.emplace<HierarchyComponent>(lid, crate);
+        CHECK(PrefabSerializer::SavePrefab(source, crate, crateFile).ok);
+    }
+    writeLevel(level, {"Next"}, true);
+    PrefabSerializer::ClearCache();
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::vector<entt::entity> firstCompanion, secondCompanion, aCrate;
+    const entt::entity rootOne = PrefabSerializer::InstantiatePrefab(registry, companionFile, nullptr, EntityIds::kNone, &firstCompanion);
+    const entt::entity rootTwo = PrefabSerializer::InstantiatePrefab(registry, companionFile, nullptr, EntityIds::kNone, &secondCompanion);
+    const entt::entity rootCrate = PrefabSerializer::InstantiatePrefab(registry, crateFile, nullptr, EntityIds::kNone, &aCrate);
+    CHECK_MSG(rootOne != entt::null && rootTwo != entt::null && rootCrate != entt::null && firstCompanion.size() == 3 && secondCompanion.size() == 3 && aCrate.size() == 2, "two companions (three entities each) and a crate (two) are placed");
+    if (firstCompanion.size() != 3 || secondCompanion.size() != 3 || aCrate.size() != 2) return;
+    CHECK_MSG(registry.all_of<PersistOnLoadComponent>(rootOne) && registry.all_of<PersistOnLoadComponent>(rootTwo) && !registry.all_of<PersistOnLoadComponent>(rootCrate),
+              "an instance of a prefab saved from a tagged root is tagged, and one of an untagged prefab is not");
+    std::vector<EntityIds::Id> ids;
+    for (const entt::entity entity : firstCompanion) ids.push_back(EntityIds::Of(registry, entity));
+    for (const entt::entity entity : secondCompanion) ids.push_back(EntityIds::Of(registry, entity));
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    std::remove(companionFile.c_str());
+    std::remove(crateFile.c_str());
+    PrefabSerializer::ClearCache();
+    CHECK_MSG(result.ok, result.message);
+
+    bool allThere = true;
+    for (const entt::entity entity : firstCompanion) allThere = allThere && registry.valid(entity);
+    for (const entt::entity entity : secondCompanion) allThere = allThere && registry.valid(entity);
+    CHECK_MSG(allThere, "every entity of both kept instances is alive: the root is the tag's, the lantern and the flame are kept by their ancestor");
+    CHECK_MSG(!registry.valid(rootCrate) && !registry.valid(aCrate[1]), "and the instance of the untagged prefab is gone, with its child");
+    if (!allThere) return;
+    CHECK_MSG(registry.get<HierarchyComponent>(firstCompanion[1]).parent == firstCompanion[0] && registry.get<HierarchyComponent>(firstCompanion[2]).parent == firstCompanion[1]
+                  && registry.get<HierarchyComponent>(secondCompanion[1]).parent == secondCompanion[0] && registry.get<HierarchyComponent>(secondCompanion[2]).parent == secondCompanion[1],
+              "each instance's links stay inside that instance (the first's lantern hangs from the first's root, the second's from the second's)");
+    bool sameIds = true;
+    size_t at = 0;
+    for (const entt::entity entity : firstCompanion) sameIds = sameIds && EntityIds::Of(registry, entity) == ids[at++];
+    for (const entt::entity entity : secondCompanion) sameIds = sameIds && EntityIds::Of(registry, entity) == ids[at++];
+    CHECK_MSG(sameIds, "and every one keeps its stable id");
+    CHECK_MSG(countByTag(registry, "Companion") == 2 && countByTag(registry, "Lantern") == 2 && countByTag(registry, "Flame") == 2 && countByTag(registry, "Next") == 1 && livingEntities(registry) == 7,
+              "seven entities in all: the two trees and the file's");
+}
+
+static void testAnEffectOnAKeptRootKeepsItsRemainingLifeWhateverTheNewScenesTickIs() {
+    registerBuiltIns();
+    const std::string level = "test_sm_switch_effect_tmp.scene";
+    writeLevel(level, {"Next"}, true);
+    constexpr float kStep = 1.0f / 60.0f;
+    constexpr float kLifetimeSeconds = 0.5f;   // thirty ticks of the fixed step
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    auto makeEffect = [&](const char* name, bool kept) {
+        const entt::entity entity = makeIded(registry, name);
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = Effects::kTimedDestroyScript;
+        script.isEnabled = true;
+        script.parameters.emplace_back(Effects::kLifetimeParameter, kLifetimeSeconds);
+        if (kept) registry.emplace<PersistOnLoadComponent>(entity);
+        return entity;
+    };
+    const entt::entity keptEffect = makeEffect("KeptEffect", true);
+    const entt::entity lostEffect = makeEffect("LostEffect", false);
+    registry.ctx().emplace<SimulationClock>();
+
+    for (int tick = 0; tick < 10; ++tick) runAScriptTick(registry, kStep);
+    CHECK_MSG(registry.valid(keptEffect) && registry.valid(lostEffect), "both effects are alive after ten of their thirty ticks");
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(registry.valid(keptEffect) && !registry.valid(lostEffect), "a Switch keeps the tagged effect and destroys the other");
+    if (!registry.valid(keptEffect)) return;
+    const SimulationClock* clock = registry.ctx().find<SimulationClock>();
+    CHECK_MSG(clock != nullptr && clock->tick == 0, "the new scene's clock starts at tick 0 (the effect counts its own ticks, and not this)");
+
+    for (int tick = 0; tick < 19; ++tick) runAScriptTick(registry, kStep);
+    CHECK_MSG(registry.valid(keptEffect), "nineteen ticks into the new scene it has run twenty-nine of its thirty and is alive");
+    runAScriptTick(registry, kStep);
+    CHECK_MSG(!registry.valid(keptEffect), "its thirtieth run ends it: ten before the Switch and twenty after, not thirty after");
+}
+
+static void testACameraRigOnAKeptCameraFollowsAKeptTargetAndHoldsWhenItsTargetWasDestroyed() {
+    const std::string level = "test_sm_switch_rig_tmp.scene";
+    writeLevel(level, {"Next"}, true);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity player = makeIded(registry, "Player");
+    const entt::entity enemy = makeIded(registry, "Enemy");
+    registry.emplace<PersistOnLoadComponent>(player);
+    auto makeCamera = [&](const char* name, entt::entity target) {
+        const entt::entity camera = makeIded(registry, name);
+        registry.emplace<PersistOnLoadComponent>(camera);
+        auto& view = registry.emplace<CameraComponent>(camera);
+        view.projection = CameraComponent::Projection::Orthographic;
+        view.orthoHeight = 10.0f;
+        view.position = glm::vec3(0.0f, 0.0f, 20.0f);
+        auto& follow = registry.emplace<CameraFollowComponent>(camera);
+        follow.target = EntityRef{EntityIds::Of(registry, target)};
+        follow.model = CameraFollowComponent::Model::Instant;
+        return camera;
+    };
+    const entt::entity followsPlayer = makeCamera("FollowsPlayer", player);
+    const entt::entity followsEnemy = makeCamera("FollowsEnemy", enemy);
+    registry.get<TransformComponent>(player).position = glm::vec3(7.0f, 3.0f, 0.0f);
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    if (!registry.valid(player) || !registry.valid(followsPlayer) || !registry.valid(followsEnemy)) { CHECK_MSG(false, "the kept entities are alive"); return; }
+    CHECK_MSG(!registry.valid(enemy), "the enemy went");
+
+    CameraFollowSystem::Update(registry, 1.0f / 60.0f);
+    const glm::vec3 followed = registry.get<CameraComponent>(followsPlayer).position;
+    CHECK_MSG(std::fabs(followed.x - 7.0f) < 1e-4f && std::fabs(followed.y - 3.0f) < 1e-4f, "a rig on a kept camera whose target is kept still follows it after the Switch (" + std::to_string(followed.x) + ", " + std::to_string(followed.y) + ")");
+    const glm::vec3 idle = registry.get<CameraComponent>(followsEnemy).position;
+    CHECK_MSG(idle.x == 0.0f && idle.y == 0.0f && idle.z == 20.0f, "and one whose target was destroyed holds the camera where it was, as an unresolved reference does today");
+}
+
+static void testAHitStopAskedInTheLastTickOfASceneDoesNotCarryIntoTheNextOne() {
+    const std::string level = "test_sm_switch_dial_tmp.scene";
+    writeLevel(level, {"Next"}, true);
+    for (const LoadMode mode : {LoadMode::Switch, LoadMode::Replace}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity keeper = makeIded(registry, "Keeper");
+        registry.emplace<PersistOnLoadComponent>(keeper);
+        TimeControl& dial = registry.ctx().emplace<TimeControl>();
+        dial.inTick = true;                       // the last tick of the scene that is being left
+        dial.RequestHitStop(0.25f);
+        dial.RequestWorldHold(12);
+        dial.SetScale(0.5f);
+        dial.inTick = false;
+        dial.SetPaused(true);
+        dial.unscaledSeconds = 41.5;
+        CHECK_MSG(dial.Stopped() && dial.Held() && dial.hitStopRemaining > 0.0f, "(the control: the dial is stopped, held and in a hit-stop before the load)");
+
+        SceneManager scenes;
+        const SerializationResult result = loadThrough(scenes, registry, level, mode);
+        CHECK_MSG(result.ok, result.message);
+        const TimeControl& after = registry.ctx().get<TimeControl>();
+        const std::string which = mode == LoadMode::Switch ? " (a Switch)" : " (a Replace)";
+        CHECK_MSG(after.hitStopRemaining == 0.0f && after.holdTicksRemaining == 0 && !after.Held() && !after.Stopped() && after.scale == 1.0f && !after.paused,
+                  "no request of the scene that was left reaches the one that opened: no hit-stop, hold, pause or slow motion" + which);
+        CHECK_MSG(after.unscaledSeconds == 41.5, "and the process's own clock of the dial is kept" + which);
+    }
+}
+
+static void testASocketOnAKeptEntityWhoseBoneOwnerWasDestroyedIsLeftWhereItIs() {
+    const std::string level = "test_sm_switch_socket_tmp.scene";
+    writeLevel(level, {"Next"}, true);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity keptRig = makeIded(registry, "KeptRig");
+    const entt::entity lostRig = makeIded(registry, "LostRig");
+    registry.emplace<PersistOnLoadComponent>(keptRig);
+    auto makeProp = [&](const char* name, entt::entity owner) {
+        const entt::entity prop = makeIded(registry, name);
+        registry.emplace<PersistOnLoadComponent>(prop);
+        registry.emplace<BoneAttachComponent>(prop).skinned = EntityRef{EntityIds::Of(registry, owner)};
+        registry.get<BoneAttachComponent>(prop).joint = "hand";
+        return prop;
+    };
+    const entt::entity sword = makeProp("Sword", keptRig);
+    const entt::entity shield = makeProp("Shield", lostRig);
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    if (!registry.valid(sword) || !registry.valid(shield) || !registry.valid(keptRig)) { CHECK_MSG(false, "the kept entities are alive"); return; }
+    CHECK_MSG(!registry.valid(lostRig), "the bone owner of the shield went");
+
+    Log::Clear();
+    AnimationLibrary library;
+    const SocketResult placed = SocketSystem::Apply(registry, library);
+    CHECK_MSG(placed.attached == 0 && placed.unresolved == 2, "neither socket is placed (the library holds no skeleton): " + std::to_string(placed.attached) + " placed, " + std::to_string(placed.unresolved) + " left");
+    int goneOwner = 0, keptOwner = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category != "SocketSystem") continue;
+        if (entry.message.find("'Shield'") != std::string::npos && entry.message.find("no skinned entity to follow") != std::string::npos) ++goneOwner;
+        if (entry.message.find("'Sword'") != std::string::npos && entry.message.find("has no skeleton") != std::string::npos) ++keptOwner;
+    }
+    CHECK_MSG(goneOwner == 1, "the shield's owner no longer resolves: it is told so once, and stays where its transform puts it");
+    CHECK_MSG(keptOwner == 1, "the sword's owner still resolves after the Switch (the reference is the stable id, and the survivor holds it): what it lacks is a skeleton, which is a different sentence");
+    SocketSystem::Restore(registry);
+}
+
+static void testAKeptAudioSourceKeepsItsVoiceADestroyedOneLosesItAndTheLedgerStartsAgain() {
+    const std::string level = "test_sm_switch_audio_tmp.scene";
+    const std::string clip = "test_sm_switch_audio_tmp.wav";
+    writeLevel(level, {"Next"}, true);
+    {
+        std::ofstream file(clip, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(AudioFixtures::kMono16Wav), static_cast<std::streamsize>(sizeof(AudioFixtures::kMono16Wav)));
+        CHECK_MSG(file.good(), "the fixture sound is written");
+    }
+    AudioEngineOptions options;
+    options.headless = true;
+    options.autoPump = false;
+    AudioEngine engine(options);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+
+    auto makeSpeaker = [&](const char* name, bool kept) {
+        const entt::entity entity = makeIded(registry, name);
+        auto& source = registry.emplace<AudioSourceComponent>(entity);
+        source.soundFile = clip;
+        source.loop = true;
+        source.isPlaying = true;
+        if (kept) registry.emplace<PersistOnLoadComponent>(entity);
+        return entity;
+    };
+    const entt::entity keptSpeaker = makeSpeaker("KeptSpeaker", true);
+    const entt::entity lostSpeaker = makeSpeaker("LostSpeaker", false);
+    AudioSystem::Update(registry, engine, 0.016f);
+    const uint32_t keptVoice = registry.get<AudioSourceComponent>(keptSpeaker).voice;
+    const uint32_t lostVoice = registry.get<AudioSourceComponent>(lostSpeaker).voice;
+    CHECK_MSG(keptVoice != AudioEngine::kInvalidVoice && lostVoice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(keptVoice) && engine.IsVoicePlaying(lostVoice), "(the control: both sources are sounding before the load)");
+
+    AudioLedger& ledger = AudioLedger::For(registry);
+    const AudioHandle handle = ledger.Play(clip, AudioPlayParams{});
+    CHECK_MSG(handle != 0 && ledger.EntryCount() == 1, "(and a script's sound is on the ledger)");
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(registry.valid(keptSpeaker) && !registry.valid(lostSpeaker), "a Switch keeps the tagged speaker and destroys the other");
+    if (!registry.valid(keptSpeaker)) { AudioSystem::Detach(registry); std::remove(clip.c_str()); return; }
+    CHECK_MSG(registry.get<AudioSourceComponent>(keptSpeaker).voice == keptVoice && engine.IsVoicePlaying(keptVoice), "the kept source keeps its voice: the hook stops the voices of the sources that are destroyed, and only those");
+    CHECK_MSG(!engine.IsVoicePlaying(lostVoice), "the destroyed source's voice is stopped by the destroy");
+    CHECK_MSG(engine.GetStats().voices == 1, "and the engine has the one voice: " + std::to_string(engine.GetStats().voices));
+    const AudioLedger& fresh = AudioLedger::For(registry);
+    CHECK_MSG(fresh.EntryCount() == 0 && fresh.NextHandle() == 1, "the ledger is the simulation's shadow of what a script started and starts again with the world, as it does in any load: no entry, the handle counter back at 1");
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(engine.IsVoicePlaying(keptVoice) && engine.GetStats().voices == 1, "and the next Update leaves the kept voice sounding");
+    AudioSystem::Detach(registry);
+    std::remove(clip.c_str());
+}
+
 static void testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce() {
     const std::string level = "test_sm_switch_events_tmp.scene";
     writeLevel(level, {"LevelA"}, false);
@@ -1437,6 +1803,13 @@ static void runTests() {
     testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhateverFrameTheLoadFellIn();
     testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce();
     testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds();
+    testTheLookupsAfterASwitchSeeTheKeptAndTheNewEntitiesAndAnameBothHoldResolvesTheSameWayEveryTime();
+    testAKeptPrefabInstanceKeepsItsWholeTreeAndAnInstanceOfAnUntaggedPrefabGoes();
+    testAnEffectOnAKeptRootKeepsItsRemainingLifeWhateverTheNewScenesTickIs();
+    testACameraRigOnAKeptCameraFollowsAKeptTargetAndHoldsWhenItsTargetWasDestroyed();
+    testAHitStopAskedInTheLastTickOfASceneDoesNotCarryIntoTheNextOne();
+    testASocketOnAKeptEntityWhoseBoneOwnerWasDestroyedIsLeftWhereItIs();
+    testAKeptAudioSourceKeepsItsVoiceADestroyedOneLosesItAndTheLedgerStartsAgain();
     testASwitchThatFailsDestroysNothing();
     testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo();
     testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity();
