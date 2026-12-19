@@ -15,6 +15,7 @@
 #include "TestHarness.hpp"
 #include "core/LayerStack.hpp"
 #include "core/Components.hpp"
+#include "core/SceneLoadInfo.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -441,8 +442,86 @@ static void testEveryRouteThatReplacesTheSceneIsToldAndEveryRefusedOneIsNot() {
     stack.Clear(&registry);
 }
 
+// S19, step 1. The one announcement stays OnSceneChanged; what a layer reads INSIDE it to learn which replacement this was is the
+// SceneLoadInfo that SceneManager::ApplyPending published, matched to the generation. An undo or a Stop replaces the scene and
+// publishes no info, so the match is the test, and no second hook or counter exists to ask.
+namespace {
+
+struct LoadReader : EngineLayer {
+    const char* Name() const override { return "reader"; }
+    void OnSceneChanged(entt::registry& registry) override {
+        ++told;
+        const auto* info = registry.ctx().find<const SceneLoadInfo>();
+        const auto* generation = registry.ctx().find<const SceneGeneration>();
+        wasALoad = info != nullptr && generation != nullptr && info->generation == generation->value;
+        to = wasALoad ? info->to : std::string();
+        wasNew = wasALoad && info->isNew;
+    }
+    int told{0};
+    bool wasALoad{false};
+    bool wasNew{false};
+    std::string to;
+};
+
+} // namespace
+
+static void testALayerToldOfAReplacementCanTellALoadFromARestore() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "supersonic-test-layerstack-info";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const std::string scenePath = (dir / "one.scene").string();
+    {
+        std::ofstream file(scenePath);
+        file << kOneEntityScene;
+    }
+
+    entt::registry registry;
+    LayerStack stack;
+    auto owned = std::make_unique<LoadReader>();
+    LoadReader* reader = owned.get();
+    stack.Push(std::move(owned), registry);
+    SceneManager manager;
+    SerializationResult result;
+
+    manager.RequestLoad(scenePath);
+    CHECK(manager.ApplyPending(registry, result) && result.ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(reader->told == 1 && reader->wasALoad && reader->to == scenePath, "told of a manager's load, it finds the info of THAT load: " + reader->to);
+    CHECK_MSG(!reader->wasNew, "and that it was not a New scene");
+
+    // Undo, redo and Stop restore a snapshot: the layer is told, and the info it finds is the older load's.
+    CHECK(SceneSerializer::DeserializeFromString(registry, SceneSerializer::SerializeSnapshot(registry)).ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(reader->told == 2 && !reader->wasALoad, "told of a restore, it finds no info that describes it: the info is the load before");
+
+    manager.RequestNew();
+    CHECK(manager.ApplyPending(registry, result) && result.ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(reader->told == 3 && reader->wasALoad && reader->wasNew, "a New scene is a load, and says it is new");
+
+    // A refused load announces nothing, and a request that is not applied yet announces nothing.
+    manager.RequestLoad((dir / "no_such.scene").string());
+    stack.SyncScene(registry);
+    CHECK(manager.ApplyPending(registry, result) && !result.ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(reader->told == 3, "a load that failed replaced nothing, so nothing is announced");
+    CHECK_MSG(manager.LastLoadFailed(), "and the manager says it failed");
+
+    // Two loads between two syncs are one announcement, whose info is the LAST load's.
+    manager.RequestLoad(scenePath);
+    CHECK(manager.ApplyPending(registry, result) && result.ok);
+    manager.RequestNew();
+    CHECK(manager.ApplyPending(registry, result) && result.ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(reader->told == 4 && reader->wasALoad && reader->wasNew, "two loads in one sync interval are told once, and the info is the later one's");
+    stack.Clear(&registry);
+    fs::remove_all(dir, ec);
+}
+
 static void runTests() {
     testALayerIsToldWhenTheSceneIsReplaced();
+    testALayerToldOfAReplacementCanTellALoadFromARestore();
     testEveryRouteThatReplacesTheSceneIsToldAndEveryRefusedOneIsNot();
     testALayerPushedFromInsideTheSceneCallbackIsAttachedAndNotToldAboutThatScene();
     testLayersRunInPushOrder();
@@ -453,4 +532,5 @@ static void runTests() {
     testANullLayerIsIgnoredRatherThanStored();
 }
 
-TEST_MAIN("test_layerstack", 24)
+// S19 step 1 added one case (a layer told of a replacement can tell a load from a restore through SceneLoadInfo): 82 checks, none conditional on the machine, and the floor is the count.
+TEST_MAIN("test_layerstack", 82)

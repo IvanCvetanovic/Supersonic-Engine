@@ -11,10 +11,12 @@
 // build, while panels are iterating views over that registry.
 
 #include "TestHarness.hpp"
+#include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
+#include "core/SceneLoadInfo.hpp"
 #include "core/SceneManager.hpp"
 #include "core/Components.hpp"
 
@@ -369,6 +371,145 @@ static void testNewSceneAndALoadReplaceTheSolverSettings() {
     CHECK_MSG(result.ok && settingsAfterLoad(registry).solver.IsDefault(), "a scene saved with default settings is back to the defaults");
 }
 
+// ---- S19, step 1: what a load was, published for the layers and the scripts --------------------------------------------------------
+
+namespace {
+
+// The info the last successful load left in the registry's context, or null when none did.
+const SceneLoadInfo* infoOf(const entt::registry& registry) { return registry.ctx().find<const SceneLoadInfo>(); }
+
+uint64_t generationOf(const entt::registry& registry) {
+    const auto* generation = registry.ctx().find<const SceneGeneration>();
+    return generation ? generation->value : 0;
+}
+
+void writeOneEntityScene(const std::string& path, const char* name) {
+    entt::registry source;
+    makeTagged(source, name);
+    CHECK(SceneSerializer::Serialize(source, path).ok);
+}
+
+} // namespace
+
+static void testASuccessfulLoadPublishesWhichSceneItLeftAndWhichItOpened() {
+    const std::string path = "test_sm_info_tmp.scene";
+    writeOneEntityScene(path, "OnDisk");
+
+    entt::registry registry;
+    makeTagged(registry, "Open");
+    SceneManager scenes;
+    CHECK_MSG(infoOf(registry) == nullptr, "no load has been applied: nothing is published");
+    CHECK_MSG(!scenes.LastLoadFailed() && scenes.LastLoadMessage().empty(), "and no load has failed");
+
+    scenes.RequestLoad(path);
+    CHECK_MSG(infoOf(registry) == nullptr, "a request publishes nothing: the load is the frame's, applied later");
+
+    SerializationResult result{};
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(path.c_str());
+    CHECK_MSG(result.ok, result.message);
+
+    const SceneLoadInfo* info = infoOf(registry);
+    CHECK_MSG(info != nullptr, "a load that worked publishes what it was");
+    if (info == nullptr) return;
+    CHECK_MSG(info->from == SceneManager::kDefaultScene, "it names the scene that was open: '" + info->from + "'");
+    CHECK_MSG(info->to == path, "and the one that is: '" + info->to + "'");
+    CHECK_MSG(info->mode == LoadMode::Replace && !info->isNew, "a plain request is a Replace and is not a New scene");
+    CHECK_MSG(info->message == result.message && !info->message.empty(), "its message is the load's own");
+    CHECK_MSG(info->generation > 0 && info->generation == generationOf(registry),
+              "its generation is the SceneGeneration the load produced (" + std::to_string(info->generation) + " against " + std::to_string(generationOf(registry)) + ")");
+    CHECK_MSG(!scenes.LastLoadFailed() && scenes.LastLoadMessage() == result.message, "and the last load did not fail");
+}
+
+static void testAFailedLoadPublishesNothingAndSaysSoUntilTheNextOneWorks() {
+    const std::string good = "test_sm_info_good_tmp.scene";
+    writeOneEntityScene(good, "OnDisk");
+
+    entt::registry registry;
+    makeTagged(registry, "Open");
+    SceneManager scenes;
+
+    scenes.RequestLoad("test_sm_definitely_missing_9921.scene");
+    SerializationResult result{};
+    CHECK(scenes.ApplyPending(registry, result));
+    CHECK_MSG(!result.ok, "a missing scene fails");
+    CHECK_MSG(infoOf(registry) == nullptr, "a failed load publishes no info: a struct that exists describes a load that happened");
+    CHECK_MSG(generationOf(registry) == 0, "and bumps no generation");
+    CHECK_MSG(scenes.LastLoadFailed() && scenes.LastLoadMessage() == result.message && !result.message.empty(),
+              "the failure is the manager's to report: the flag and the message");
+
+    // A load that works clears the flag and publishes.
+    scenes.RequestLoad(good);
+    CHECK(scenes.ApplyPending(registry, result));
+    CHECK_MSG(result.ok && !scenes.LastLoadFailed() && scenes.LastLoadMessage() == result.message, "the next load that works clears the failure");
+    const SceneLoadInfo* info = infoOf(registry);
+    CHECK_MSG(info != nullptr && info->to == good, "and publishes");
+    if (info == nullptr) { std::remove(good.c_str()); return; }
+    const SceneLoadInfo before = *info;
+
+    // A failure after a success leaves the info of the load that worked, exactly: the open scene is that load's.
+    scenes.RequestLoad("test_sm_definitely_missing_9922.scene");
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(good.c_str());
+    CHECK_MSG(!result.ok && scenes.LastLoadFailed(), "a second failure is a failure");
+    const SceneLoadInfo* after = infoOf(registry);
+    CHECK_MSG(after != nullptr && after->to == before.to && after->from == before.from && after->generation == before.generation && after->message == before.message,
+              "and leaves the info of the load that worked as it was");
+    CHECK_MSG(after != nullptr && after->generation == generationOf(registry), "which still describes the open scene");
+
+    // Nothing pending is not a load at all: neither the flag nor the info moves.
+    CHECK_MSG(!scenes.ApplyPending(registry, result), "nothing queued: nothing applied");
+    CHECK_MSG(scenes.LastLoadFailed(), "and a call that applied nothing leaves the last answer alone");
+}
+
+static void testANewSceneIsALoadOfItsOwn() {
+    entt::registry registry;
+    makeTagged(registry, "Open");
+    SceneManager scenes;
+    scenes.RequestNew();
+    SerializationResult result{};
+    CHECK(scenes.ApplyPending(registry, result));
+    CHECK_MSG(result.ok && result.message == "New scene.", result.message);
+    const SceneLoadInfo* info = infoOf(registry);
+    CHECK_MSG(info != nullptr, "a new scene publishes what it was");
+    if (info == nullptr) return;
+    CHECK_MSG(info->isNew && info->mode == LoadMode::Replace, "it is marked as a New scene, and a Replace");
+    CHECK_MSG(info->from == SceneManager::kDefaultScene && info->to == SceneManager::kDefaultScene, "and names the default scene on both sides");
+    CHECK_MSG(info->message == "New scene." && info->generation > 0 && info->generation == generationOf(registry), "with the load's message and generation");
+    CHECK_MSG(!scenes.LastLoadFailed(), "and did not fail");
+}
+
+static void testEachLoadReplacesTheInfoAndASnapshotRestoreLeavesItStale() {
+    const std::string first = "test_sm_info_first_tmp.scene";
+    const std::string second = "test_sm_info_second_tmp.scene";
+    writeOneEntityScene(first, "First");
+    writeOneEntityScene(second, "Second");
+
+    entt::registry registry;
+    SceneManager scenes;
+    SerializationResult result{};
+    scenes.RequestLoad(first);
+    CHECK(scenes.ApplyPending(registry, result) && result.ok);
+    const uint64_t firstGeneration = generationOf(registry);
+    scenes.RequestLoad(second);
+    CHECK(scenes.ApplyPending(registry, result) && result.ok);
+    std::remove(first.c_str());
+    std::remove(second.c_str());
+
+    const SceneLoadInfo* info = infoOf(registry);
+    CHECK_MSG(info != nullptr && info->from == first && info->to == second, "a second load names the first as the scene it left");
+    CHECK_MSG(info != nullptr && info->generation == firstGeneration + 1 && info->generation == generationOf(registry), "and its generation is the next one");
+
+    // Undo, redo and Stop restore a snapshot through the same loader: the scene is replaced and no load is described. A layer that is
+    // told of the replacement sees an info whose generation is not the registry's, which is how it knows the world was restored.
+    const uint64_t loadGeneration = info != nullptr ? info->generation : 0;
+    CHECK(SceneSerializer::DeserializeFromString(registry, SceneSerializer::SerializeSnapshot(registry)).ok);
+    const SceneLoadInfo* stale = infoOf(registry);
+    CHECK_MSG(generationOf(registry) == loadGeneration + 1, "a snapshot restore bumps the generation");
+    CHECK_MSG(stale != nullptr && stale->generation == loadGeneration && stale->generation != generationOf(registry),
+              "and leaves the info of the load before it, whose generation is no longer the registry's");
+}
+
 static void runTests() {
     testStartsOnTheDefaultAndCleanly();
     testRequestLoadDoesNotTouchTheRegistryUntilApplied();
@@ -381,6 +522,12 @@ static void runTests() {
     testAdoptLoadedNamesTheSceneStartupOpened();
     testThePublishedManagerSurvivesTheLoadItPerforms();
     testNewSceneAndALoadReplaceTheSolverSettings();
+    testASuccessfulLoadPublishesWhichSceneItLeftAndWhichItOpened();
+    testAFailedLoadPublishesNothingAndSaysSoUntilTheNextOneWorks();
+    testANewSceneIsALoadOfItsOwn();
+    testEachLoadReplacesTheInfoAndASnapshotRestoreLeavesItStale();
 }
 
-TEST_MAIN("test_scenemanager", 72)
+// 72 before S19 step 1; its four cases (a load publishes what it was, a failed load publishes nothing, a New scene is a load of its own, each load replaces the
+// info) make 119. Nothing in this suite is conditional on the machine, so the floor is the count.
+TEST_MAIN("test_scenemanager", 119)

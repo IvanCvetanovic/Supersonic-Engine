@@ -1,6 +1,32 @@
 #include "core/SceneManager.hpp"
 
+#include "core/EntityIds.hpp"
+
 namespace Supersonic {
+
+namespace {
+
+// The SceneGeneration the registry is at now (0 where no scene was ever loaded into it).
+uint64_t generationNow(const entt::registry& registry) {
+    const SceneGeneration* generation = registry.ctx().find<const SceneGeneration>();
+    return generation != nullptr ? generation->value : 0;
+}
+
+} // namespace
+
+// Step 1 of S19: what the load that just applied was, left where a layer told of the replacement can read it. The caller has already
+// bumped SceneGeneration (the loader does), so the generation here is the one this load produced.
+void SceneManager::publishLoad(entt::registry& registry, const std::string& from, const std::string& to, bool isNew,
+                               const SerializationResult& result) {
+    SceneLoadInfo info;
+    info.from = from;
+    info.to = to;
+    info.mode = LoadMode::Replace;
+    info.isNew = isNew;
+    info.generation = generationNow(registry);
+    info.message = result.message;
+    registry.ctx().insert_or_assign<SceneLoadInfo>(std::move(info));
+}
 
 SerializationResult SceneManager::Save(entt::registry& registry) {
     const auto result = SceneSerializer::Serialize(registry, m_currentPath);
@@ -42,9 +68,13 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         const SerializationResult cleared =
             SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}");
         if (!cleared.ok) registry.clear();
+        const std::string left = m_currentPath;
         m_currentPath = kDefaultScene;
         m_dirty = false;
         outResult = { true, "New scene." };
+        m_lastLoadFailed = false;
+        m_lastLoadMessage = outResult.message;
+        publishLoad(registry, left, m_currentPath, true, outResult);
         return true;
     }
 
@@ -60,9 +90,13 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
     // non-destructive - it parses before it touches the registry - so a failed
     // load leaves the previous scene open, and the name has to agree with that
     // rather than pointing at a file that was never loaded.
+    m_lastLoadFailed = !outResult.ok;
+    m_lastLoadMessage = outResult.message;
     if (outResult.ok) {
+        const std::string left = m_currentPath;
         m_currentPath = path;
         m_dirty = false;
+        publishLoad(registry, left, m_currentPath, false, outResult);
     }
     return true;
 }

@@ -4653,6 +4653,71 @@ void testApplyPendingSceneLoadClearsAndResetsInOrder() {
     restInput();
 }
 
+void testTheLoadInfoIsPublishedBeforeTheHookAndTheNextFramesLayerReadsIt() {
+    // S19, step 1. SceneManager::ApplyPending publishes a SceneLoadInfo for a load that worked; the driver's statements after it are
+    // the ones above, so by the time the host's hook runs the info is there (the editor reads it as it reads the result) and the
+    // tracker is already cleared; a layer is told by the NEXT frame's PreSimulate (the only caller of SyncScene) and finds the info of
+    // that very load; a load that fails publishes nothing and tells nobody.
+    restInput();
+    LoadWorld world;
+    if (!world.started) {
+        CHECK_MSG(false, "the load world starts: " + world.w.error);
+        return;
+    }
+    DriverWorld& w = world.w;
+    struct Reader : EngineLayer {
+        const char* Name() const override { return "load-info-reader"; }
+        void OnSceneChanged(entt::registry& registry) override {
+            ++told;
+            const auto* info = registry.ctx().find<const SceneLoadInfo>();
+            const auto* generation = registry.ctx().find<const SceneGeneration>();
+            matched = info != nullptr && generation != nullptr && info->generation == generation->value;
+            to = matched ? info->to : std::string();
+        }
+        int told{0};
+        bool matched{false};
+        std::string to;
+    };
+    auto owned = std::make_unique<Reader>();
+    Reader* reader = owned.get();
+    w.layers.Push(std::move(owned), w.registry);
+
+    struct Seen { bool hasInfo{false}; std::string to; std::string message; size_t tracked{99}; uint64_t generation{0}; uint64_t infoGeneration{1}; };
+    Seen seen;
+    w.atTheHook = [&](const SerializationResult&) {
+        const auto* info = w.registry.ctx().find<const SceneLoadInfo>();
+        seen.hasInfo = info != nullptr;
+        if (info != nullptr) {
+            seen.to = info->to;
+            seen.message = info->message;
+            seen.infoGeneration = info->generation;
+        }
+        seen.tracked = w.contactTracker.TrackedEntityCount();
+        seen.generation = w.registry.ctx().get<SceneGeneration>().value;
+    };
+    w.sceneManager.RequestLoad(kParented);
+    w.driver->ApplyPendingSceneLoad();
+    CHECK_MSG(seen.hasInfo && seen.to == kParented, "the hook runs with the info already published, and it names the scene that is open ('" + seen.to + "')");
+    CHECK_MSG(seen.message == w.lastHookResult.message && !seen.message.empty() && seen.infoGeneration == seen.generation,
+              "the info is the load's own: the message the hook is handed, and the generation the load produced");
+    CHECK_MSG(seen.tracked == 0, "and the tracker was cleared before the hook as well (" + std::to_string(seen.tracked) + " tracked)");
+    CHECK_MSG(reader->told == 0, "a layer is not told inside the load: the frame's PreSimulate does that");
+
+    legacy::FrameIn in;
+    in.deltaTime = 0.025f;
+    appFrame(w, in);
+    CHECK_MSG(reader->told == 1 && reader->matched && reader->to == kParented,
+              "the next frame tells the layer once, and the info it finds is the load's (told " + std::to_string(reader->told) + ", to '" + reader->to + "')");
+
+    // A load that fails: nothing published, nobody told, and the manager says so.
+    w.sceneManager.RequestLoad("tests/smoke/there_is_no_such_scene.scene");
+    w.driver->ApplyPendingSceneLoad();
+    CHECK_MSG(seen.to == kParented && w.sceneManager.LastLoadFailed(), "a failed load leaves the info of the one that worked and is the manager's to report");
+    appFrame(w, in);
+    CHECK_MSG(reader->told == 1, "and tells no layer");
+    restInput();
+}
+
 void testASceneLoadForgetsTheNavigationFocus() {
     // S14, stage 4. UINavigationState is a handle in the registry's CONTEXT, which a scene load's registry.clear() does not touch, and a loader that makes entities with the handles
     // it was given can put a different element under the very same handle. The load forgets it (UIInput::ResetNavigation) once the new scene is in; a load that failed leaves
@@ -8416,6 +8481,7 @@ static void runTests() {
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
     testApplyPendingSceneLoadClearsAndResetsInOrder();
+    testTheLoadInfoIsPublishedBeforeTheHookAndTheNextFramesLayerReadsIt();
     testASceneLoadForgetsTheNavigationFocus();
     testTheSceneLoadedHookIsReadWhenItIsCalled();
     testCloseFrameInputDropsClicksNothingWillConsumeAndRepublishesTheTracker();
@@ -8511,4 +8577,6 @@ static void runTests() {
 // And the Wave 3 merge (S15, S16, S17 and X6 on top of S18): 1966 with no plugin beside the binary and 1980 where there is one (measured both ways at the merge, by copying the binary to a folder of its own), and the floor was the first.
 // And S27's step 4 (a sprite event named `fx:` makes its effect in the tick's `commands` step and a held tick makes none; the glue statement's place in the sprites block): fourteen checks, so 1980 with no plugin beside the binary
 // and 1994 where there is one (measured both ways at the review pass of S27, by copying the binary to a folder of its own), and the floor is the first, as it was before: 1980, which is the count with no plugin.
-TEST_MAIN("test_simdriver", 1980)
+// And S19's step 1 (the load info is published before the hook runs and the next frame's layer reads it; a failed load leaves it and sets the failure flag): seven checks, so 1987 with no plugin beside the binary
+// and 2001 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 1987)

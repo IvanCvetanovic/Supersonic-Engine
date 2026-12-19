@@ -4,6 +4,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/SceneLoadInfo.hpp"
 #include "core/SceneSerializer.hpp"
 
 namespace Supersonic {
@@ -64,15 +65,30 @@ public:
 
     // Performs a queued load or new-scene, and reports what happened. Returns
     // false when there was nothing to do, so a caller can skip the rest.
+    //
+    // On SUCCESS it publishes a SceneLoadInfo in the registry's context (card S19: which scene was left, which is open, the mode, the
+    // SceneGeneration the load produced); on a failure it publishes nothing, bumps nothing and keeps the scene that was open.
     bool ApplyPending(entt::registry& registry, SerializationResult& outResult);
 
+    // Whether the last load or New scene that was APPLIED failed, and its message. False before any was applied and after a success,
+    // so a script that asks after loadScene reads the answer to ITS request (a frame later: the load is deferred to the frame's
+    // end). A failed load keeps the open scene; this is how a caller learns that it did.
+    bool LastLoadFailed() const { return m_lastLoadFailed; }
+    const std::string& LastLoadMessage() const { return m_lastLoadMessage; }
+
 private:
+    void publishLoad(entt::registry& registry, const std::string& from, const std::string& to, bool isNew,
+                     const SerializationResult& result);
+
     std::string m_currentPath{kDefaultScene};
     bool m_dirty{false};
 
     bool m_pendingLoad{false};
     bool m_pendingNew{false};
     std::string m_pendingPath;
+
+    bool m_lastLoadFailed{false};
+    std::string m_lastLoadMessage;
 };
 
 } // namespace Supersonic
