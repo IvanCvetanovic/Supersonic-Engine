@@ -1,0 +1,13 @@
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+index 742fc74..617b277 100644
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -3240,7 +3240,7 @@ void InspectorPanel::RenderGizmo(
+     const glm::mat4 gizmoBefore = gizmo;
+ 
+     const glm::bvec3 mask = Placement::GizmoAxisMask(camera);
+-    ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
++    ImGuizmo::SetAxisMask(false && mask.x, false && mask.y, false && mask.z);
+     ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));
+ 
+     Placement::GizmoKind kind = Placement::GizmoKind::Translate;

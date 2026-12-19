@@ -1,0 +1,13 @@
+diff --git a/src/editor/PlacementMath.cpp b/src/editor/PlacementMath.cpp
+index 9b50e54..9e25100 100644
+--- a/src/editor/PlacementMath.cpp
++++ b/src/editor/PlacementMath.cpp
+@@ -170,7 +170,7 @@ int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::ve
+     if (!shapes.ReserveLines(static_cast<size_t>(lines))) return 0;
+ 
+     // A hair toward the camera, so a tile written at z = 0 does not hide it.
+-    const float z = (camera.front.z < 0.0f ? 1.0f : -1.0f) * kGridZOffset;
++    const float z = 1.0f * kGridZOffset;
+     const glm::vec4 minor(0.5f, 0.5f, 0.5f, 0.22f);
+     const glm::vec4 major(0.6f, 0.6f, 0.6f, 0.45f);
+     const glm::vec4 xAxis(0.90f, 0.25f, 0.25f, 0.85f);

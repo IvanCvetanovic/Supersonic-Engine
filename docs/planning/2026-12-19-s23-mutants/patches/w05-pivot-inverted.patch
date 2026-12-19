@@ -1,0 +1,13 @@
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+index 742fc74..b99405f 100644
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -3230,7 +3230,7 @@ void InspectorPanel::RenderGizmo(
+     const bool snapping = Placement::SnapActive(settings.snap, io.KeyCtrl);
+ 
+     glm::mat4 gizmo = entityWorld;
+-    if (settings.pivot == Placement::PivotMode::Center && slice == nullptr) {
++    if (settings.pivot == Placement::PivotMode::Origin && slice == nullptr) {
+         glm::vec3 localMin(0.0f);
+         glm::vec3 localMax(0.0f);
+         const bool hasBounds = Placement::LocalBounds(registry, selectedEntity, localMin, localMax);

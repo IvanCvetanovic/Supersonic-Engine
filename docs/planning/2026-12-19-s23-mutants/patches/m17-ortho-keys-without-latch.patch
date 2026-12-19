@@ -1,0 +1,13 @@
+diff --git a/src/editor/EditorCamera.cpp b/src/editor/EditorCamera.cpp
+index 5d66bcd..5406243 100644
+--- a/src/editor/EditorCamera.cpp
++++ b/src/editor/EditorCamera.cpp
+@@ -439,7 +439,7 @@ float EditorCamera::FlySpeedAfterScroll(float current, float scroll) {
+ }
+ 
+ bool EditorCamera::OrthoKeyPan(bool rightHeld, bool looking) {
+-    return rightHeld && looking;
++    return rightHeld && (looking || rightHeld);
+ }
+ 
+ float EditorCamera::FramingDistance(float radius, float fovDegrees, float aspect) {
