@@ -43,9 +43,11 @@
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/EventQueue.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/GlobalState.hpp"
 #include "core/Input.hpp"
+#include "core/InterpolationSystem.hpp"
 #include "core/InputMap.hpp"
 #include "core/Json.hpp"
 #include "core/JsonWriter.hpp"
@@ -2061,6 +2063,112 @@ static void testAWrittenSlotReadsBackWithEverythingItSaid() {
     drop(folder.parent_path());
 }
 
+// Review pass (finding 1): a slot is the SIMULATION's state, and between two ticks the transform of an interpolated entity and the pose of an interpolated camera hold the
+// picture Apply drew at the frame's alpha, which a number the simulation continues from must never depend on. The same simulation state, saved at three places of the frame, is one
+// file; the registry is left as the frame drew it.
+static void testASlotWrittenBetweenTicksHoldsTheSimulationsPoseAndNotThePicture() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    PhysicsSettings physics;
+    physics.interpolateDynamicBodies = true;
+    registry.ctx().insert_or_assign(physics);
+    registry.ctx().insert_or_assign(EnvironmentSettings{});
+    const auto make = [&](const char* name) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TagComponent>(entity, TagComponent{name});
+        registry.emplace<TransformComponent>(entity);
+        EntityIds::Assign(registry, entity);
+        return entity;
+    };
+    const entt::entity byHand = make("ByHand");
+    registry.emplace<InterpolatedTransformComponent>(byHand);
+    // The engine's own kind: a dynamic body the switch gives a component at the first tick. It remembers what it drew, and a write made since is the world's.
+    const entt::entity automatic = make("Automatic");
+    registry.emplace<RigidBodyComponent>(automatic);
+    const entt::entity camera = make("Camera");
+    registry.emplace<CameraComponent>(camera);
+    registry.emplace<InterpolatedCameraComponent>(camera);
+    const entt::entity scenery = make("Scenery");
+    registry.get<TransformComponent>(scenery).position = glm::vec3(5.0f, 0.0f, 0.0f);
+
+    // A tick as the driver brackets it: the events' bracket around the interpolation's, the move in between.
+    const auto tick = [&](float x, float turn) {
+        EventQueue::BeginTick(registry);
+        InterpolationSystem::BeginTick(registry);
+        registry.get<TransformComponent>(byHand).position = glm::vec3(x, 1.0f, 0.0f);
+        registry.get<TransformComponent>(byHand).rotation.y = turn;
+        registry.get<TransformComponent>(automatic).position = glm::vec3(0.0f, x, 2.0f * x);
+        CameraComponent& view = registry.get<CameraComponent>(camera);
+        view.position = glm::vec3(x * 0.5f, 3.0f, 4.0f);
+        view.yaw = x * 3.0f;
+        view.fov = 40.0f + x;
+        view.updateCameraVectors();
+        InterpolationSystem::EndTick(registry);
+        EventQueue::EndTick(registry);
+    };
+    tick(0.0f, 0.0f);
+    tick(10.0f, 1.0f);
+
+    const fs::path folder = scratch("pose") / "saves";
+    const auto save = [&](const char* name) {
+        const sg::WriteResult written = sg::Write(folder, name, registry, optionsFor("same"));
+        CHECK_MSG(written.ok, written.error);
+        return slurp(folder / (std::string(name) + ".sav"));
+    };
+
+    InterpolationSystem::Apply(registry, 0.25f);
+    const glm::vec3 drawnQuarter = registry.get<TransformComponent>(byHand).position;
+    const float drawnCameraQuarter = registry.get<CameraComponent>(camera).position.x;
+    const std::string quarter = save("quarter");
+    CHECK_MSG(registry.get<TransformComponent>(byHand).position == drawnQuarter && registry.get<CameraComponent>(camera).position.x == drawnCameraQuarter,
+              "writing a slot leaves the picture as the frame drew it: the transform and the camera are where Apply put them");
+    CHECK_MSG(registry.all_of<InterpolatedTransformComponent>(automatic) && registry.get<InterpolatedTransformComponent>(automatic).automatic &&
+                  registry.get<InterpolatedTransformComponent>(automatic).drawn,
+              "and the engine's own component still remembers what it drew");
+    CHECK_MSG(registry.get<TransformComponent>(automatic).position == glm::vec3(0.0f, 2.5f, 5.0f), "at the quarter, y = 2.5 and z = 5 (the picture, not the world's 10 and 20)");
+
+    InterpolationSystem::Apply(registry, 0.75f);
+    const std::string threeQuarters = save("threequarters");
+    CHECK_MSG(registry.get<TransformComponent>(byHand).position.x == 7.5f, "the picture at 0.75 is x = 7.5 and the Write did not move it");
+
+    // Inside a tick (a layer's OnFixedUpdate, a script): the transforms already ARE the world's, the first moment of the next tick.
+    EventQueue::BeginTick(registry);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_MSG(registry.get<TransformComponent>(byHand).position.x == 10.0f, "the tick put the world's pose back: x = 10");
+    const std::string inATick = save("inatick");
+    EventQueue::EndTick(registry);
+
+    CHECK_MSG(contains(inATick, "ByHand"), "the file holds the entities");
+    CHECK_MSG(quarter == inATick, "a slot written at alpha 0.25 is the slot written inside the tick: the simulation's pose and not the drawn one");
+    CHECK_MSG(threeQuarters == inATick, "and the one written at alpha 0.75 too");
+
+    // And what it holds is the world's pose, not a number near it: restored, the entities are where the tick left them.
+    const sg::ReadResult read = sg::Read(folder, "quarter");
+    CHECK_MSG(read.ok(), read.error);
+    entt::registry restored;
+    Json::Value snapshot = read.envelope.snapshot;
+    snapshot.Set("Globals", Json::Value{});
+    CHECK(SceneSerializer::DeserializeSnapshot(restored, snapshot, true, "slot").ok);
+    bool sawBody = false;
+    bool sawCamera = false;
+    for (const entt::entity entity : restored.view<TagComponent>()) {
+        const std::string& name = restored.get<TagComponent>(entity).tag;
+        if (name == "ByHand") {
+            sawBody = true;
+            const TransformComponent& transform = restored.get<TransformComponent>(entity);
+            CHECK_MSG(transform.position == glm::vec3(10.0f, 1.0f, 0.0f) && transform.rotation.y == 1.0f, "the body is at the end of the last tick: x = " + std::to_string(transform.position.x));
+        } else if (name == "Camera") {
+            sawCamera = true;
+            const CameraComponent& view = restored.get<CameraComponent>(entity);
+            CHECK_MSG(view.position == glm::vec3(5.0f, 3.0f, 4.0f) && view.yaw == 30.0f && view.fov == 50.0f, "and so is the camera: x = " + std::to_string(view.position.x) + ", yaw " + std::to_string(view.yaw));
+        } else if (name == "Scenery") {
+            CHECK_MSG(restored.get<TransformComponent>(entity).position == glm::vec3(5.0f, 0.0f, 0.0f), "an entity that is not interpolated is saved as it is");
+        }
+    }
+    CHECK_MSG(sawBody && sawCamera, "both were restored");
+    drop(folder.parent_path());
+}
+
 static void testAnEmptyNameAndAHostileNameAreRefusedBeforeAnythingIsWritten() {
     const fs::path folder = scratch("badname") / "saves";
     entt::registry registry;
@@ -3653,6 +3761,7 @@ static void runTests() {
     testASlotNameNeverLeavesTheFolder();
     testTheSlotFolderIsInsideTheUserDataFolder();
     testAWrittenSlotReadsBackWithEverythingItSaid();
+    testASlotWrittenBetweenTicksHoldsTheSimulationsPoseAndNotThePicture();
     testAnEmptyNameAndAHostileNameAreRefusedBeforeAnythingIsWritten();
     testTheSnapshotComesBackByteForByteIntoAnotherRegistry();
     testWhatANullGlobalsBlockDoesAndANoGlobalsSlotEmptiesTheStore();

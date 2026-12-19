@@ -1,6 +1,7 @@
 #include "core/SaveGame.hpp"
 
 #include "core/AssetVersion.hpp"
+#include "core/InterpolationSystem.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
@@ -473,7 +474,14 @@ WriteResult Write(const fs::path& folder, const std::string& slot, entt::registr
         if (info.scene.empty()) {
             if (SceneManager* const* manager = registry.ctx().find<SceneManager*>(); manager != nullptr && *manager != nullptr) info.scene = (*manager)->CurrentPath();
         }
-        const Composed composed = Compose(SceneSerializer::SerializeSnapshot(registry), info, clean);
+        // The simulation's pose and not the frame's picture (InterpolationSystem::WorldPoseScope): a Write from per-frame code, after Apply drew an interpolated entity or camera at the
+        // frame's alpha, must be the file the same state gives inside a tick. The registry is left as the frame drew it.
+        std::string snapshotText;
+        {
+            InterpolationSystem::WorldPoseScope world(registry);
+            snapshotText = SceneSerializer::SerializeSnapshot(registry);
+        }
+        const Composed composed = Compose(snapshotText, info, clean);
         if (!composed.ok) {
             result.error = composed.error;
             return result;
