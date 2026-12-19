@@ -3248,7 +3248,10 @@ void InspectorPanel::RenderGizmo(
     const glm::bvec3 mask = Placement::GizmoAxisMask(camera, gizmoAxesAreLocal, gizmo);
     ImGuizmo::SetAxisMask(mask.x, mask.y, mask.z);
     ImGuizmo::Enable(!(io.KeyAlt && !camera.isOrthographic() && !ImGuizmo::IsUsing()));
-    const float relativeSnap = Placement::RelativeSnap(settings.snap, snapping, kind);
+    // The gate runs every frame, snapping or not, so that it has seen the press: ImGuizmo snaps the drag's cumulative value, and on the
+    // click frame that is the value the drag starts from (a scale of 1.0 under a step of 0.3 is 0.9), so a bare click would resize.
+    const bool snapGateOpen = m_dragSnapGate.Frame(ImGuizmo::IsUsing(), io.MousePos.x, io.MousePos.y);
+    const float relativeSnap = snapGateOpen ? Placement::RelativeSnap(settings.snap, snapping, kind) : 0.0f;
     const float snapValues[3] = {relativeSnap, relativeSnap, relativeSnap};
 
     ImGuizmo::Manipulate(

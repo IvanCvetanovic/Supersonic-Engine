@@ -115,6 +115,19 @@ float RelativeSnap(const SnapSettings& settings, bool active, GizmoKind kind) {
     return 0.0f;
 }
 
+bool DragSnapGate::Frame(bool wasUsing, float pointerX, float pointerY) {
+    if (!wasUsing) {
+        // Not in a drag (or the frame it begins in): remember where the pointer is, which is where it will be pressed.
+        m_moved = false;
+        m_pressX = pointerX;
+        m_pressY = pointerY;
+        return false;
+    }
+    // A pointer that is not a number has not moved anywhere, and does not close a gate that is already open.
+    if (!m_moved && std::isfinite(pointerX) && std::isfinite(pointerY) && (pointerX != m_pressX || pointerY != m_pressY)) m_moved = true;
+    return m_moved;
+}
+
 // ---- Pivot -------------------------------------------------------------------------------------------------------------
 
 glm::vec3 PivotPoint(PivotMode mode, const glm::mat4& entityWorld, bool hasBounds, const glm::vec3& localBoundsMin,

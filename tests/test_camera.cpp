@@ -2176,6 +2176,33 @@ static void testTheGizmoMasksTheAxisThatPointsIntoTheScreen() {
     CHECK(!mask.x && !mask.z);
 }
 
+static void testTheRelativeSnapWaitsForThePointerToMove() {
+    Placement::DragSnapGate gate;
+    // Hovering the gizmo, nothing held: the pointer wanders and the gate is shut (nothing is being snapped).
+    CHECK(!gate.Frame(false, 100.0f, 100.0f));
+    CHECK(!gate.Frame(false, 110.0f, 100.0f));
+    // The click: ImGuizmo begins the drag inside this frame's Manipulate, so it is still "not using" here. No snap on this frame, so the
+    // cumulative value the drag starts from is not rounded to a step that does not divide it.
+    CHECK_MSG(!gate.Frame(false, 120.0f, 80.0f), "the press frame");
+    // Held, the pointer where it was pressed: still no snap (a bare click changes nothing).
+    CHECK_MSG(!gate.Frame(true, 120.0f, 80.0f), "held, not moved");
+    CHECK(!gate.Frame(true, 120.0f, 80.0f));
+    // It moves: from here the snap applies, and keeps applying when the pointer comes back to where it was pressed.
+    CHECK_MSG(gate.Frame(true, 121.0f, 80.0f), "the first frame the pointer has moved");
+    CHECK(gate.Frame(true, 120.0f, 80.0f));
+    CHECK(gate.Frame(true, 300.0f, 300.0f));
+    // The drag ends, and the next one starts shut again.
+    CHECK(!gate.Frame(false, 300.0f, 300.0f));
+    CHECK_MSG(!gate.Frame(true, 300.0f, 300.0f), "a second drag, not yet moved");
+    CHECK(gate.Frame(true, 300.0f, 310.0f));
+
+    // A pointer that is not a number never opens it, and does not close an open one for good.
+    Placement::DragSnapGate odd;
+    CHECK(!odd.Frame(false, 5.0f, 5.0f));
+    CHECK(!odd.Frame(true, std::numeric_limits<float>::quiet_NaN(), 5.0f));
+    CHECK(odd.Frame(true, 6.0f, 5.0f));
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2282,6 +2309,7 @@ static void runTests() {
     testDropToGroundThroughATurnedAndStretchedParent();
     testTheOrbitStartsOnTheClickAndNotOnAnAltPressedMidDrag();
     testTheGizmoMasksTheAxisThatPointsIntoTheScreen();
+    testTheRelativeSnapWaitsForThePointerToMove();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).

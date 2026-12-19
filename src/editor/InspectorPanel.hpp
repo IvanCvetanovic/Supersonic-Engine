@@ -105,6 +105,7 @@ private:
 
     ImGuizmo::OPERATION m_gizmoOperation{ImGuizmo::TRANSLATE};
     GizmoSettings m_gizmoSettings;
+    Placement::DragSnapGate m_dragSnapGate;   // S23: the relative snap waits for the pointer to move, so a bare click changes nothing
     // The drag of the scale tool over a nine-slice (S15): the box it began with, so that a cumulative scale is not applied to every frame's size.
     NineSliceSystem::ScaleDrag m_nineSliceDrag;
     bool m_viewIs2D{false};

@@ -62,6 +62,23 @@ enum class GizmoKind { Translate, Rotate, Scale };
 // and a value that is not positive and finite are 0.
 float RelativeSnap(const SnapSettings& settings, bool active, GizmoKind kind);
 
+// Whether the relative snap (rotate and scale) is handed to ImGuizmo on a frame. ImGuizmo snaps the CUMULATIVE value of a drag to
+// multiples of the step, and on the click frame that value is the one the drag starts from: a scale factor of 1.0 snapped to a step that
+// does not divide it (0.15, 0.3, 0.4) becomes 1.05 or 0.9, and an angle is rounded to the step, so a bare click, with no movement at
+// all, resized or turned the entity. The gate is closed on the press frame and until the pointer has moved since it, then open until
+// the drag ends. One per panel; it holds only the pointer's place at the press and whether it has moved.
+class DragSnapGate {
+public:
+    // `wasUsing` is ImGuizmo::IsUsing() BEFORE this frame's Manipulate (false on the click frame, when the drag begins inside it);
+    // the pointer is in the same units from frame to frame. True when the snap applies this frame.
+    bool Frame(bool wasUsing, float pointerX, float pointerY);
+
+private:
+    bool m_moved{false};
+    float m_pressX{0.0f};
+    float m_pressY{0.0f};
+};
+
 // ---- Pivot ---------------------------------------------------------------------------------------------------------------
 
 enum class PivotMode { Origin, Center };
