@@ -21,6 +21,7 @@
 #include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/Log.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SoundCue.hpp"
 #include "renderer/EnvironmentSlots.hpp"
@@ -629,7 +630,159 @@ static void testAZeroSizedFileNeverSettles() {
     rig.runFor(3.0);
     CHECK_MSG(rig.fired.empty(), "a file of no bytes is never settled, however long it stays that way");
     rig.files["trunc.png"] = {1003, 12};
-    CHECK_EQ(rig.runFor(1.0), size_t{1});
+    // Once it had been looked at for a while it is looked at less often (review of S31: a file of no bytes that nobody writes cost ten stats a second for ever), so the
+    // bytes are noticed at the next look, which is at most the ceiling away, and settled an interval after: testAPathThatStaysPendingIsLookedAtLessOften... holds the bound.
+    CHECK_EQ(rig.runFor(AssetWatcher::Options{}.maxBackoff + AssetWatcher::Options{}.interval + 3 * kFrame), size_t{1});
+}
+
+// ---- A path that stays pending (review of S31) ------------------------------------------------------------------------------------------------------
+
+static void testTheWaitAfterAnUnsettledLookIsHeldToItsBits() {
+    const AssetWatcher::Options defaults;   // 0.25, 0.1, 4
+    CHECK_EQ(AssetWatcher::kQuickLooks, uint32_t{8});
+    for (uint32_t looks : {0u, 1u, 2u, 7u, 8u}) {
+        CHECK_MSG(AssetWatcher::UnsettledWait(defaults, looks, false) == 0.1 && AssetWatcher::UnsettledWait(defaults, looks, true) == 0.1,
+                  "the first eight looks at a path that did not settle are a settle interval apart, moving or held (look " + std::to_string(looks) + ")");
+    }
+    for (uint32_t looks : {9u, 10u, 100u, 4000000000u}) {
+        CHECK_MSG(AssetWatcher::UnsettledWait(defaults, looks, false) == 0.25, "after them, a file still MOVING is looked at once an interval (look " + std::to_string(looks) + ")");
+    }
+    const double held[] = {0.5, 1.0, 2.0, 4.0, 4.0};
+    for (uint32_t i = 0; i < 5; ++i) CHECK_MSG(AssetWatcher::UnsettledWait(defaults, 9 + i, true) == held[i], "and one that has held the same state backs off as a path that cannot be stat'ed does (look " + std::to_string(9 + i) + ")");
+    CHECK_MSG(AssetWatcher::UnsettledWait(defaults, 4000000000u, true) == 4.0, "to the ceiling, however long it has been");
+
+    // The options are the caller's: a settle interval longer than the interval is the floor of both, a ceiling under it is the interval, and 0, 0, 0 is the old poll.
+    const AssetWatcher::Options slowSettle{0.25, 0.5, 4.0};
+    CHECK_MSG(AssetWatcher::UnsettledWait(slowSettle, 9, false) == 0.5 && AssetWatcher::UnsettledWait(slowSettle, 9, true) == 0.5 && AssetWatcher::UnsettledWait(slowSettle, 10, true) == 1.0,
+              "never below the settle interval");
+    const AssetWatcher::Options quick{0.05, 0.1, 1.0};
+    CHECK_MSG(AssetWatcher::UnsettledWait(quick, 9, false) == 0.1 && AssetWatcher::UnsettledWait(quick, 12, true) == 0.8 && AssetWatcher::UnsettledWait(quick, 13, true) == 1.0 &&
+                  AssetWatcher::UnsettledWait(quick, 14, true) == 1.0,
+              "and never past the ceiling");
+    const AssetWatcher::Options oldPoll{0.0, 0.0, 0.0};
+    CHECK_MSG(AssetWatcher::UnsettledWait(oldPoll, 1, false) == 0.0 && AssetWatcher::UnsettledWait(oldPoll, 9, true) == 0.0 && AssetWatcher::UnsettledWait(oldPoll, 4000000000u, true) == 0.0,
+              "an interval of 0 is every poll, held or not");
+}
+
+static void testAPathThatStaysPendingIsLookedAtLessOftenAndStillFiresWhenItSettles() {
+    // A file of no bytes, touched once and left (a tool that truncated it and was killed; a placeholder an export writes first): it can never settle, and the watcher used to
+    // look at it every settle interval for ever, ten stats a second against the quiet path's four.
+    {
+        Rig rig;
+        rig.files["empty.png"] = {1000, 10};
+        rig.watcher.Watch("empty.png");
+        rig.runFor(1.0);
+        rig.files["empty.png"] = {1002, 0};
+        const size_t before = rig.looksOf("empty.png");
+        Log::Clear();
+        rig.runFor(60.0);
+        const size_t looks = rig.looksOf("empty.png") - before;
+        CHECK_MSG(looks >= 20 && looks <= 30, "a file of no bytes left alone for a minute is looked at about 25 times, not 600: " + std::to_string(looks));
+        CHECK_MSG(rig.fired.empty(), "and never fires");
+
+        // The looks: eight a settle interval apart, then a wait that doubles to the ceiling, none longer than that.
+        const std::vector<double>& at = rig.looks["empty.png"];
+        double longest = 0.0;
+        bool shortOnly = true;
+        for (size_t i = before + 1; i < at.size(); ++i) {
+            const double gap = at[i] - at[i - 1];
+            longest = std::max(longest, gap);
+            if (i > before + 12) shortOnly = shortOnly && gap > 3.9;
+        }
+        CHECK_MSG(longest <= 4.0 + 2 * kFrame, "no wait is longer than the ceiling: " + std::to_string(longest));
+        CHECK_MSG(shortOnly, "and once it has backed off the looks are the ceiling's apart");
+
+        size_t said = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "AssetWatcher" && entry.message.find("empty.png") != std::string::npos && entry.message.find("has not held still") != std::string::npos) ++said;
+        }
+        CHECK_MSG(said == size_t{1}, "and says so once, not at every look: " + std::to_string(said));
+
+        // It gets its bytes: noticed within the ceiling and one more interval.
+        const double wrote = rig.now;
+        rig.files["empty.png"] = {1003, 12};
+        while (rig.fired.empty() && rig.now < wrote + 10.0) rig.frame();
+        CHECK_EQ(rig.fired.size(), size_t{1});
+        CHECK_MSG(!rig.firedAt.empty() && rig.firedAt[0] - wrote <= 4.0 + 0.25 + 3 * kFrame, "a file that gets its bytes fires within the ceiling and an interval: " + std::to_string(rig.firedAt.empty() ? -1.0 : rig.firedAt[0] - wrote));
+    }
+
+    // A file that is still MOVING for half a minute: after the quick looks, once an interval (not ten a second), and the moment the writer stops it settles within an interval.
+    {
+        Rig rig;
+        rig.files["export.png"] = {1000, 100};
+        rig.watcher.Watch("export.png");
+        rig.runFor(1.0);
+        const double writerStops = rig.now + 30.0;
+        rig.beforeStat = [&](const std::string& path) {
+            if (path == "export.png" && rig.now < writerStops) {
+                rig.files[path].size += 10;
+                rig.files[path].writeTime += 1;
+            }
+        };
+        const size_t before = rig.looksOf("export.png");
+        rig.runFor(30.0);
+        const size_t looks = rig.looksOf("export.png") - before;
+        CHECK_MSG(looks >= 100 && looks <= 130, "a file written for half a minute is looked at about 120 times, not 300: " + std::to_string(looks));
+        CHECK_MSG(rig.fired.empty(), "and does not fire while it moves");
+        while (rig.fired.empty() && rig.now < writerStops + 5.0) rig.frame();
+        CHECK_EQ(rig.fired.size(), size_t{1});
+        CHECK_MSG(!rig.firedAt.empty() && rig.firedAt[0] - writerStops <= 0.25 + 0.25 + 3 * kFrame, "and fires within two intervals of the writer stopping: " + std::to_string(rig.firedAt.empty() ? -1.0 : rig.firedAt[0] - writerStops));
+    }
+
+    // The case that has always held: a writer that finishes within the quick looks is decided at the settle interval, as before (testAFileStillBeingWrittenDoesNotFire's five growths).
+    {
+        Rig rig;
+        rig.files["quick.png"] = {1000, 100};
+        rig.watcher.Watch("quick.png");
+        rig.runFor(1.0);
+        int growsLeft = 6;
+        rig.beforeStat = [&](const std::string& path) {
+            if (path == "quick.png" && growsLeft > 0) {
+                --growsLeft;
+                rig.files[path].size += 100;
+                rig.files[path].writeTime += 1;
+            }
+        };
+        Log::Clear();
+        const size_t looksBefore = rig.looksOf("quick.png");
+        while (rig.fired.empty() && rig.now < 200.0) rig.frame();
+        CHECK_MSG(rig.fired.size() == size_t{1} && rig.looksOf("quick.png") - looksBefore == size_t{7}, "seven looks decide a writer that stops after six growths");
+        bool complained = false;
+        for (const Log::Entry& entry : Log::Snapshot()) complained = complained || entry.message.find("has not held still") != std::string::npos;
+        CHECK_MSG(!complained, "and a path that settled quickly is not complained of");
+    }
+}
+
+static void testAFolderIsWatchedPerExtension() {
+    // `WatchDirectory(dir, ext)` called a second time for the same folder with another extension used to answer 0 and ignore the second extension without a word: a folder
+    // that holds prefabs and a second kind of file asked for later was half watched.
+    Rig rig;
+    std::map<std::string, std::vector<std::string>> listing;
+    rig.watcher.SetListFunction([&](const std::string& directory, const std::string& extension) { return listing[directory + "|" + extension]; });
+    listing["art|.png"] = {"art/a.png"};
+    listing["art|.obj"] = {"art/b.obj"};
+    rig.files["art"] = {500, 0};
+    rig.files["art/a.png"] = {600, 10};
+    rig.files["art/b.obj"] = {601, 10};
+
+    CHECK_EQ(rig.watcher.WatchDirectory("art", ".png"), size_t{1});
+    CHECK_MSG(rig.watcher.WatchDirectory("art", ".obj") == size_t{1}, "the same folder asked for with another extension is watched for that extension too");
+    CHECK_MSG(rig.watcher.WatchedDirectoryCount() == size_t{2} && rig.watcher.WatchedCount() == size_t{2}, "as a second watch of the folder");
+    CHECK_MSG(rig.watcher.WatchDirectory("art", ".png") == size_t{0} && rig.watcher.WatchDirectory("art", ".obj") == size_t{0}, "and the same pair again is still a no-op");
+    CHECK_MSG(rig.watcher.WatchedDirectoryCount() == size_t{2}, "which adds no watch");
+
+    // Each is looked at and lists on its own terms: a file of either kind made later is found when the folder's time moves.
+    listing["art|.png"].push_back("art/c.png");
+    listing["art|.obj"].push_back("art/d.obj");
+    rig.files["art/c.png"] = {700, 10};
+    rig.files["art/d.obj"] = {701, 10};
+    rig.files["art"] = {501, 0};
+    rig.runFor(1.0);
+    CHECK_MSG(rig.watcher.WatchedCount() == size_t{4}, "a new file of each extension is watched: " + std::to_string(rig.watcher.WatchedCount()));
+    CHECK_MSG(rig.fired.empty(), "and nothing fires for them");
+
+    rig.watcher.Clear();
+    CHECK_MSG(rig.watcher.WatchedDirectoryCount() == size_t{0} && rig.watcher.WatchDirectory("art", ".obj") == size_t{2}, "Clear forgets both, and a watch afterwards starts again");
 }
 
 static void testAcknowledgeClearsAPendingChange() {
@@ -1917,6 +2070,9 @@ static void runTests() {
     testAChangeSeenAgainAfterItWasCancelledNeedsItsOwnSettling();
     testAFileThatWentAndCameBackAsItWasIsAFileThatCameBack();
     testAZeroSizedFileNeverSettles();
+    testTheWaitAfterAnUnsettledLookIsHeldToItsBits();
+    testAPathThatStaysPendingIsLookedAtLessOftenAndStillFiresWhenItSettles();
+    testAFolderIsWatchedPerExtension();
     testAcknowledgeClearsAPendingChange();
     testAcknowledgeForgetsWhatTheChangeWasPendingOn();
     testAcknowledgeAdoptsWhatItFound();
@@ -1953,4 +2109,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 484)
+TEST_MAIN("test_assetwatcher", 524)

@@ -1,8 +1,11 @@
 #include "core/AssetWatcher.hpp"
 
+#include "core/Log.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <system_error>
 
@@ -78,6 +81,14 @@ double AssetWatcher::Backoff(const Options& options, uint32_t failures) {
     return std::min(wait, ceiling);
 }
 
+double AssetWatcher::UnsettledWait(const Options& options, uint32_t looks, bool held) {
+    if (looks <= kQuickLooks) return options.settleInterval;
+    // Past the quick looks: a file still moving is looked at once an interval, and one that has held its state backs off with the failures' own arithmetic (look 9 is
+    // the first failure of the count). Neither is ever looked at more often than a settle interval: the floor of both is the caller's.
+    const double wait = held ? Backoff(options, looks - kQuickLooks) : options.interval;
+    return std::max(wait, options.settleInterval);
+}
+
 double AssetWatcher::backoff(uint32_t failures) const { return Backoff(m_options, failures); }
 
 double AssetWatcher::NextRegular(double origin, double interval, double now) {
@@ -121,16 +132,23 @@ size_t AssetWatcher::watchFilesOf(const std::string& directory, const std::strin
     return added;
 }
 
+std::string AssetWatcher::directoryKey(const std::string& directory, const std::string& extension) {
+    // A newline cannot be in a folder's name or an extension, so the pair cannot be spelled two ways.
+    return directory + '\n' + extension;
+}
+
 size_t AssetWatcher::WatchDirectory(const std::string& directory, const std::string& extension) {
-    if (directory.empty() || m_directories.find(directory) != m_directories.end()) return 0;
+    const std::string key = directoryKey(directory, extension);
+    if (directory.empty() || m_directories.find(key) != m_directories.end()) return 0;
 
     Directory entry{};
+    entry.directory = directory;
     entry.extension = extension;
     entry.present = stat(directory, entry.last);
     const double now = m_clock();
     entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());
     entry.nextDue = m_options.interval > 0.0 ? entry.origin : now;
-    m_directories.emplace(directory, entry);
+    m_directories.emplace(key, entry);
     return watchFilesOf(directory, extension);
 }
 
@@ -153,12 +171,14 @@ void AssetWatcher::Acknowledge(const std::string& path) {
         // anyway.
         it->second.present = false;
         it->second.pending = false;
+        it->second.unsettled = 0;
         return;
     }
 
     it->second.confirmed = now;
     it->second.present = true;
     it->second.pending = false;
+    it->second.unsettled = 0;
     it->second.failures = 0;
 }
 
@@ -176,12 +196,12 @@ size_t AssetWatcher::Poll() {
     const double now = m_clock();
 
     // Folders first, because looking at one may watch files, which inserts into m_watched, which the scan below walks.
-    for (auto& [directory, entry] : m_directories) {
+    for (auto& [key, entry] : m_directories) {
         if (now < entry.nextDue) continue;
 
         ++m_lastPollStats;
         AssetStat seen{};
-        if (!stat(directory, seen)) {
+        if (!stat(entry.directory, seen)) {
             entry.present = false;
             ++entry.failures;
             entry.nextDue = now + backoff(entry.failures);
@@ -194,7 +214,7 @@ size_t AssetWatcher::Poll() {
         entry.nextDue = nextRegular(entry.origin, now);
         // The listing happens after the look, so a file made between the two is found the next time the folder moves, or never: the
         // folder's time is the cheap question and the listing the dear one, and a prefab is made by a person, a second at a time.
-        if (moved) watchFilesOf(directory, entry.extension);
+        if (moved) watchFilesOf(entry.directory, entry.extension);
     }
 
     // Collected during the scan and fired afterwards, NOT from inside the loop.
@@ -232,6 +252,7 @@ size_t AssetWatcher::Poll() {
             }
             entry.pending = true;
             entry.pendingStat = seen;
+            entry.unsettled = 0;
             entry.nextDue = now + m_options.settleInterval;
             continue;
         }
@@ -239,19 +260,29 @@ size_t AssetWatcher::Poll() {
         // Pending: a change has been seen, and this look decides whether the writer has finished.
         if (entry.present && seen == entry.confirmed) {
             entry.pending = false;   // it went back to what it was: nothing to reload
+            entry.unsettled = 0;
             entry.nextDue = nextRegular(entry.origin, now);
             continue;
         }
         if (seen != entry.pendingStat || seen.size == 0) {
-            // Still moving, or a file of no bytes (a writer that truncated it first): not finished.
+            // Still moving, or a file of no bytes (a writer that truncated it first): not finished. For the first few looks that is a writer at work and the next look is a
+            // settle interval away; after them it is a long write or a path that is stuck, which UnsettledWait looks at less often (a file of no bytes that nobody is
+            // writing used to cost ten stats a second for ever).
+            const bool held = seen == entry.pendingStat;
             entry.pendingStat = seen;
-            entry.nextDue = now + m_options.settleInterval;
+            if (entry.unsettled < UINT32_MAX) ++entry.unsettled;
+            if (entry.unsettled == kQuickLooks + 1) {
+                SUPERSONIC_LOG_WARN("AssetWatcher") << path << " has not held still for " << kQuickLooks << " looks (" << (held ? "it is empty, or not a file" : "something is still writing it")
+                                                    << "): looking at it less often until it does; it is reloaded when it settles.";
+            }
+            entry.nextDue = now + UnsettledWait(m_options, entry.unsettled, held);
             continue;
         }
 
         entry.confirmed = seen;
         entry.present = true;
         entry.pending = false;
+        entry.unsettled = 0;
         entry.nextDue = nextRegular(entry.origin, now);
         changed.push_back(path);
     }

@@ -78,7 +78,8 @@ public:
 
     // Watches a folder for FILES THAT APPEAR (a prefab made while the editor runs): the folder is looked at like a path is, and when its
     // time or size has moved it is listed and every file of `extension` it names that is not watched yet is watched. Nothing fires for a
-    // file found this way, which nothing has cached. Lists the folder now too, and answers how many files that watched.
+    // file found this way, which nothing has cached. Lists the folder now too, and answers how many files that watched. Each (folder, extension)
+    // pair is a watch of its own, so one folder asked for with two extensions is looked at, and listed, for both; the same pair again is a no-op (0).
     size_t WatchDirectory(const std::string& directory, const std::string& extension);
 
     // Records a path's CURRENT state without firing, so a write the ENGINE
@@ -125,6 +126,14 @@ public:
     // The first of a path's own times (origin + n * interval) that is AFTER `now`: late by a whole interval or more (a hitch, a breakpoint) it is still one of them. For an
     // interval of 0 or less every poll is a look, and the answer is `now`.
     static double NextRegular(double origin, double interval, double now);
+    // How many looks at a changed path that did not settle are made at the settle interval before the cadence falls back (below).
+    static constexpr uint32_t kQuickLooks = 8;
+    // The wait after the `looks`-th look (1 for the first) at a changed path that did NOT settle: a path whose change is pending and could not be decided. Up to kQuickLooks
+    // of them it is the settle interval, so a writer that finishes within a second is noticed within a tenth of one. After that the writer is evidently a long one or the
+    // path is stuck, and looking every tenth of a second for ever costs more than a quiet path's four a second: a file that is still MOVING (`held` false) is looked at once
+    // an interval; one that has held the same state at every look and still cannot settle (`held` true: a file of no bytes touched once, a folder named as a file) backs off
+    // as a path that cannot be stat'ed does, up to `maxBackoff`. Never below the settle interval.
+    static double UnsettledWait(const Options& options, uint32_t looks, bool held);
 
     std::vector<std::string> WatchedPaths() const {
         std::vector<std::string> paths;
@@ -142,9 +151,11 @@ private:
         double origin{0.0};        // where this path's own places in the interval are: origin + n * interval
         double nextDue{0.0};
         uint32_t failures{0};      // looks in a row that failed: the back-off's exponent
+        uint32_t unsettled{0};     // looks in a row at this pending change that did not settle it: UnsettledWait's exponent
     };
 
     struct Directory {
+        std::string directory;
         std::string extension;
         AssetStat last{};
         bool present{false};
@@ -158,6 +169,7 @@ private:
     double backoff(uint32_t failures) const;
     double nextRegular(double origin, double now) const;
     size_t watchFilesOf(const std::string& directory, const std::string& extension);
+    static std::string directoryKey(const std::string& directory, const std::string& extension);
 
     Options m_options;
     Clock m_clock;
@@ -165,7 +177,7 @@ private:
     ListFunction m_list;
     Callback m_callback;
     std::unordered_map<std::string, Entry> m_watched;
-    std::unordered_map<std::string, Directory> m_directories;
+    std::unordered_map<std::string, Directory> m_directories;   // keyed by the folder and the extension (directoryKey)
     uint64_t m_watchSerial{0};     // every Watch of a new path or folder takes the next place in the interval
     size_t m_lastPollStats{0};
     uint64_t m_totalStats{0};
