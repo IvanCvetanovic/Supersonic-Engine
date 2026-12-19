@@ -182,7 +182,15 @@ static void testThePureArithmeticOfTheCostModelHoldsItsBits() {
     CHECK_MSG(AssetWatcher::Backoff(underTheInterval, 0) == 0.25 && AssetWatcher::Backoff(underTheInterval, 9) == 0.25, "a ceiling under the interval is the interval");
     AssetWatcher::Options everyPoll = defaults;
     everyPoll.interval = 0.0;
-    CHECK_MSG(AssetWatcher::Backoff(everyPoll, 0) == 0.0 && AssetWatcher::Backoff(everyPoll, 4000000000u) == 0.0, "an interval of 0 has no back-off, and is not a loop of four billion turns");
+    CHECK_MSG(AssetWatcher::Backoff(everyPoll, 0) == 0.0 && AssetWatcher::Backoff(everyPoll, 4000000000u) == 0.0, "an interval of 0 has no back-off");
+    {
+        // The loop of four billion turns gives the same answer, only seconds later (a 0 doubled stays 0: five seconds at 3 GHz, more anywhere slower), so the answer cannot
+        // tell it from the guarded one; the time can. A bound of a whole second is some six orders of magnitude over the guarded call's.
+        const auto began = std::chrono::steady_clock::now();
+        const double wait = AssetWatcher::Backoff(everyPoll, 4000000000u);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        CHECK_MSG(wait == 0.0 && seconds < 1.0, "an interval of 0 is not a loop of four billion turns: it took " + std::to_string(seconds) + " s");
+    }
 
     // The next of a path's own times after now.
     CHECK_MSG(AssetWatcher::NextRegular(100.0, 0.25, 100.1) == 100.25, "the next place after a look soon after the last");
@@ -1729,4 +1737,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 439)
+TEST_MAIN("test_assetwatcher", 440)
