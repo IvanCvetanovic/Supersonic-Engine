@@ -150,6 +150,12 @@ public:
     ViewportTool GetViewportTool() const { return m_tool; }
     void SetViewportTool(ViewportTool tool) { m_tool = tool; }
 
+    // The XY grid of the 2D view (card S23): the View menu's switch (on by default; a view option, in no scene) and how many lines the last frame emitted
+    // (0 in Play, in a packaged game, with the switch off and in any view that is not a plane view), which a host reads to show the draw happened.
+    bool ViewGridVisible() const { return m_viewGrid; }
+    void SetViewGridVisible(bool visible) { m_viewGrid = visible; }
+    int GridLinesLastFrame() const { return m_gridLinesLastFrame; }
+
     // Whether the viewport panel currently owns the pointer / the keyboard.
     // The camera used to be gated on ImGui's WantCaptureMouse, which is true
     // for the whole viewport window - so right-drag look never fired at all.
@@ -251,6 +257,8 @@ private:
     TextureImportPanel m_textureImportPanel;
 
     bool m_gameMode{false};
+    bool m_viewGrid{true};
+    int m_gridLinesLastFrame{0};
     float m_renderScale{1.0f};
     bool m_showDemoWindow{false};
 

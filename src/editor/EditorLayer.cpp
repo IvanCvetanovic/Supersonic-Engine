@@ -21,6 +21,7 @@
 #include "core/SceneSerializer.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
+#include "core/WorldShapes.hpp"
 #include "core/ViewportInfo.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ComponentCodec.hpp"
@@ -761,6 +762,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also the wheel while the right button is down.");
                 ImGui::EndMenu();
             }
+            ImGui::MenuItem("XY Grid (2D view)", nullptr, &m_viewGrid);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Lines on the snap step across the 2D (front or back) view. Drawn only while editing; never in Play or in a game.");
+            }
             // What the physics debug view draws (core/DebugDraw.hpp), bound to the registry's context object: a view option,
             // never part of the scene. Also --debug-draw.
             if (auto* debugDraw = registry.ctx().find<DebugDrawSettings>()) {
@@ -1157,6 +1162,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
     // 4. Game Viewport Window displaying Offscreen Texture
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    m_gridLinesLastFrame = 0;   // set again below when the viewport is drawn and its view takes a grid
     const bool viewportVisible = ImGui::Begin("Viewport");
 
     // Sampled here rather than from io.WantCaptureMouse, which is true
@@ -1258,6 +1264,17 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             m_editorCamera.SetPivotHint(selectionCentre);
         } else {
             m_editorCamera.ClearPivotHint();
+        }
+
+        // The XY grid of the 2D view (card S23), through WorldShapes like every other line the world shows: the depth-tested list, cleared by the renderer
+        // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (buildGameView returns before this half) and
+        // the --screenshot of a game never see it. Its step is the snap step's X and Y, so the lines are the lattice a snapped move lands on.
+        m_gridLinesLastFrame = 0;
+        if (Placement::GridVisible(editingForCamera, m_gameMode, m_viewGrid, m_editorCamera.Get())) {
+            if (auto** shapeSlot = registry.ctx().find<WorldShapes*>(); shapeSlot != nullptr && *shapeSlot != nullptr) {
+                const glm::vec3& step = m_inspectorPanel.GetGizmoSettings().snap.step;
+                m_gridLinesLastFrame = Placement::EmitXYGrid(**shapeSlot, m_editorCamera.Get(), glm::vec2(step.x, step.y));
+            }
         }
 
         bool colliderOwnsClick = false;
