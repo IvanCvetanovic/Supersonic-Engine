@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <regex>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "core/AssetDatabase.hpp"
 #include "core/AssetWatcher.hpp"
@@ -204,7 +207,46 @@ bool endsWithOneOf(const std::string& lower, std::initializer_list<const char*> 
     return false;
 }
 
-// The text with its comments and its preprocessor lines taken out (a `#include` has no `;` to end it, and would be glued to the statement after it).
+std::string collapsed(const std::string& text) {
+    std::string out;
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\n' || c == '\t' || c == '\r') {
+            space = true;
+        } else {
+            if (space && !out.empty()) out.push_back(' ');
+            space = false;
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+// A `'` between two digits is a digit separator (`1'000'000`), not the start of a character literal.
+bool isDigitSeparator(const std::string& text, size_t i) {
+    return i > 0 && i + 1 < text.size() && std::isxdigit(static_cast<unsigned char>(text[i - 1])) && std::isxdigit(static_cast<unsigned char>(text[i + 1]));
+}
+
+// The end (one past the closing quote) of the string or character literal that starts at `i`, whose quote is `quote`: a backslash takes the next character with it.
+size_t endOfLiteral(const std::string& text, size_t i, char quote) {
+    size_t j = i + 1;
+    while (j < text.size() && text[j] != quote) j += (text[j] == '\\') ? 2 : 1;
+    return std::min(j + 1, text.size());
+}
+
+// The end of the raw string literal whose `R"` starts at `i` (`R"delim( ... )delim"`), or `i` when it is not one.
+size_t endOfRawString(const std::string& text, size_t i) {
+    if (i == 0 || text[i] != '"' || text[i - 1] != 'R') return i;
+    const size_t open = text.find('(', i);
+    if (open == std::string::npos) return i;
+    const std::string closing = ")" + text.substr(i + 1, open - i - 1) + "\"";
+    const size_t close = text.find(closing, open);
+    return close == std::string::npos ? text.size() : close + closing.size();
+}
+
+// The text with its comments and its preprocessor lines taken out (a `#include` has no `;` to end it, and would be glued to the statement after it; a `#define` of
+// several lines ends at the first line that does not end in a backslash). A `//` inside a string or character literal is not a comment, and a `"` inside a
+// character literal does not start a string.
 std::string stripComments(const std::string& text) {
     std::string out;
     out.reserve(text.size());
@@ -212,17 +254,34 @@ std::string stripComments(const std::string& text) {
     bool lineStart = true;
     while (i < text.size()) {
         if (lineStart && text[i] == '#') {
-            while (i < text.size() && text[i] != '\n') ++i;
+            while (i < text.size()) {
+                if (text[i] == '\n') {
+                    size_t before = i;
+                    if (before > 0 && text[before - 1] == '\r') --before;
+                    if (before == 0 || text[before - 1] != '\\') break;
+                }
+                ++i;
+            }
             continue;
         }
         if (text[i] != ' ' && text[i] != '\t' && text[i] != '\n') lineStart = false;
         if (text[i] == '\n') lineStart = true;
-        if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+        if (text[i] == '"') {
+            const size_t raw = endOfRawString(text, i);
+            const size_t to = raw != i ? raw : endOfLiteral(text, i, '"');
+            out.append(text, i, to - i);
+            i = to;
+        } else if (text[i] == '\'' && !isDigitSeparator(text, i)) {
+            const size_t to = endOfLiteral(text, i, '\'');
+            out.append(text, i, to - i);
+            i = to;
+        } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '/') {
             while (i < text.size() && text[i] != '\n') ++i;
         } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             i += 2;
             while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
             i += 2;
+            out.push_back(' ');
         } else {
             out.push_back(text[i++]);
         }
@@ -230,15 +289,123 @@ std::string stripComments(const std::string& text) {
     return out;
 }
 
-// The string-like members of every struct or class in `text`: the text is walked once, a statement at a time, with a stack of the scopes it is inside (a
-// struct by name, anything else by nothing), so a local of an inline function and a member of a nested enum are not members.
-std::vector<Member> membersOf(const HeaderText& header) {
-    static const std::regex declaration(
-        R"(^\s*(?:(?:inline|mutable|const)\s+)*(std::string|std::filesystem::path|std::vector<std::string>)\s+(\w+)\s*(?:=[^;{}]*)?$)");
-    static const std::regex structHead(R"(\b(?:struct|class)\s+(\w+)\b[^()]*$)");
+// `text` split at the commas that are not inside a bracket of any of the four kinds (`<>` included: a template's arguments are one piece).
+std::vector<std::string> splitTopLevel(const std::string& text) {
+    std::vector<std::string> parts;
+    int depth = 0;
+    std::string current;
+    for (const char c : text) {
+        if (c == '(' || c == '[' || c == '{' || c == '<') ++depth;
+        else if (c == ')' || c == ']' || c == '}' || c == '>') --depth;
+        if (c == ',' && depth == 0) {
+            parts.push_back(current);
+            current.clear();
+        } else {
+            current.push_back(c);
+        }
+    }
+    parts.push_back(current);
+    return parts;
+}
+
+// Whether `type` (the text of a declaration's type) holds file names: a string, a string view, a path, a `const char*`, an alias of one of those the header made, or
+// a standard container with one of those among its arguments (`std::optional<std::string>`, `std::array<std::string, 3>`, `std::map<std::string, ...>`).
+bool isStringLike(std::string type, const std::set<std::string>& aliases) {
+    static const std::regex constWord(R"(\bconst\b)");
+    type = collapsed(std::regex_replace(type, constWord, " "));
+    while (!type.empty() && type.back() == ' ') type.pop_back();
+    if (type == "char *" || type == "char*") return true;
+    const size_t angle = type.find('<');
+    std::string name = collapsed(type.substr(0, angle));
+    if (name.rfind("::", 0) == 0) name = name.substr(2);
+    if (name.rfind("std::", 0) == 0) name = name.substr(5);
+    if (name == "string" || name == "string_view" || name == "filesystem::path" || name == "fs::path") return true;
+    if (aliases.count(name)) return true;
+    static const std::set<std::string> containers = {"optional", "vector", "array", "set", "unordered_set", "list", "deque", "map", "unordered_map", "pair"};
+    if (angle != std::string::npos && containers.count(name) && type.back() == '>') {
+        for (const std::string& argument : splitTopLevel(type.substr(angle + 1, type.size() - angle - 2))) {
+            if (isStringLike(argument, aliases)) return true;
+        }
+    }
+    return false;
+}
+
+struct Declaration {
+    std::string type;
+    std::vector<std::string> names;
+};
+
+// What `statement` (the text up to a `;`, or up to the `{` of an initialiser) declares when it is a data member of a string-like type: `std::string a, b = "x";`,
+// `[[maybe_unused]] const std::optional<std::string> c;`, `char d[64];`. Nothing for a function (a name followed by `(`), a reference, a static, a typedef or any
+// other statement.
+std::optional<Declaration> readDeclaration(std::string statement, const std::set<std::string>& aliases) {
+    static const std::regex attributes(R"(\[\[[^\]]*\]\])");
+    static const std::regex alignas_(R"(\balignas\s*\([^)]*\))");
+    static const std::regex declarator(R"(^(\w+)\s*(\[[^\]]*\])?\s*(?:=.*)?$)");
+    static const std::regex specifier(R"(^(?:inline|mutable|const|volatile)\b\s*)");
+    static const std::regex notAMember(R"(\b(?:static|typedef|using|friend|extern|return|template|operator|virtual)\b)");
+    statement = collapsed(std::regex_replace(std::regex_replace(statement, attributes, " "), alignas_, " "));
+    if (std::regex_search(statement, notAMember)) return std::nullopt;
+    std::smatch match;
+    while (std::regex_search(statement, match, specifier)) statement = statement.substr(match.length());
+
+    // The type: a qualified name, its template arguments, and what follows it (`const`, `*`).
+    size_t at = 0;
+    const auto isNameChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == ':'; };
+    while (at < statement.size() && isNameChar(statement[at])) ++at;
+    if (at == 0) return std::nullopt;
+    if (at < statement.size() && statement[at] == ' ' && at + 1 < statement.size() && statement[at + 1] == '<') ++at;
+    if (at < statement.size() && statement[at] == '<') {
+        int depth = 0;
+        while (at < statement.size()) {
+            if (statement[at] == '<') ++depth;
+            else if (statement[at] == '>' && --depth == 0) { ++at; break; }
+            ++at;
+        }
+        if (depth != 0) return std::nullopt;
+    }
+    for (;;) {
+        size_t next = at;
+        while (next < statement.size() && statement[next] == ' ') ++next;
+        if (statement.compare(next, 5, "const") == 0 && (next + 5 == statement.size() || !isNameChar(statement[next + 5]))) at = next + 5;
+        else if (next < statement.size() && statement[next] == '*') at = next + 1;
+        else if (next < statement.size() && statement[next] == '&') return std::nullopt;
+        else break;
+    }
+    Declaration declaration;
+    declaration.type = collapsed(statement.substr(0, at));
+    const bool characters = declaration.type == "char" || declaration.type == "unsigned char";
+    const bool stringLike = isStringLike(declaration.type, aliases);
+    if (!stringLike && !characters) return std::nullopt;
+
+    for (const std::string& piece : splitTopLevel(statement.substr(at))) {
+        const std::string one = collapsed(piece);
+        std::smatch parts;
+        if (!std::regex_match(one, parts, declarator)) return std::nullopt;
+        // A character is no name of a file, an array of them is (`char path[260]`).
+        if (stringLike || parts[2].matched) declaration.names.push_back(parts[1].str());
+    }
+    if (declaration.names.empty()) return std::nullopt;
+    if (!stringLike) declaration.type += "[]";
+    return declaration;
+}
+
+// The string-like members of every struct, class or union in `text`: the text is walked once, a statement at a time, with a stack of the scopes it is inside (a
+// struct by name, anything else by nothing), so a local of an inline function and a member of a nested enum are not members. An anonymous struct or union inside a
+// struct is the struct's own members. `aliases` is what `using` and `typedef` have made of a string so far (it carries from one header to the next).
+//
+// It is a TEXT scan and not a parser, and it does not see: a member declared by a macro (the `#define` is taken out), a type it cannot tell is a string (a
+// template parameter, an alias made in a header it was not given, `using namespace`), a member of a type that merely holds one (`std::vector<std::pair<int,
+// std::string>>` is read, a struct of its own is not: its own members are), or a struct whose name sits behind an export macro.
+std::vector<Member> membersOf(const HeaderText& header, std::set<std::string>& aliases) {
+    static const std::regex structHead(R"(\b(?:struct|class|union)\s+(\w+)\b[^()]*$)");
+    static const std::regex anonymousHead(R"(\b(?:struct|union)\s*$)");
     static const std::regex enumHead(R"(\benum\b)");
-    static const std::regex staticMember(R"(\bstatic\b)");
     static const std::regex accessSpecifier(R"(\b(?:public|private|protected)\s*:)");
+    static const std::regex attributes(R"(\[\[[^\]]*\]\])");
+    static const std::regex alignas_(R"(\balignas\s*\([^)]*\))");
+    static const std::regex usingAlias(R"(^\s*using\s+(\w+)\s*=\s*(.+)$)");
+    static const std::regex typedefAlias(R"(^\s*typedef\s+(.+?)\s+(\w+)\s*$)");
 
     const std::string text = stripComments(header.text);
     std::vector<Member> members;
@@ -247,21 +414,24 @@ std::vector<Member> membersOf(const HeaderText& header) {
     size_t i = 0;
     while (i < text.size()) {
         const char c = text[i];
-        if (c == '"') {
-            size_t j = i + 1;
-            while (j < text.size() && text[j] != '"') j += (text[j] == '\\') ? 2 : 1;
-            statement += "\"\"";
-            i = j + 1;
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i))) {
+            const size_t raw = c == '"' ? endOfRawString(text, i) : i;
+            const size_t to = raw != i ? raw : endOfLiteral(text, i, c);
+            statement += c == '"' ? "\"\"" : "''";
+            i = to;
             continue;
         }
         if (c == '{') {
-            std::smatch match;
             statement = std::regex_replace(statement, accessSpecifier, "");
-            if (!scopes.empty() && !scopes.back().empty() && std::regex_match(statement, match, declaration)) {
+            if (!scopes.empty() && !scopes.back().empty() && readDeclaration(statement, aliases)) {
                 // `std::string name{...};`: a member's initialiser, not a scope.
                 int depth = 1;
                 size_t j = i + 1;
                 while (j < text.size() && depth > 0) {
+                    if (text[j] == '"' || (text[j] == '\'' && !isDigitSeparator(text, j))) {
+                        j = endOfLiteral(text, j, text[j]);
+                        continue;
+                    }
                     if (text[j] == '{') ++depth;
                     else if (text[j] == '}') --depth;
                     ++j;
@@ -270,8 +440,12 @@ std::vector<Member> membersOf(const HeaderText& header) {
                 continue;
             }
             std::smatch head;
-            const bool isEnum = std::regex_search(statement, enumHead);
-            scopes.push_back(!isEnum && std::regex_search(statement, head, structHead) ? head[1].str() : std::string());
+            const std::string named = std::regex_replace(std::regex_replace(statement, attributes, " "), alignas_, " ");
+            const bool isEnum = std::regex_search(named, enumHead);
+            std::string scope;
+            if (!isEnum && std::regex_search(named, head, structHead)) scope = head[1].str();
+            else if (!isEnum && std::regex_search(named, anonymousHead) && !scopes.empty()) scope = scopes.back();
+            scopes.push_back(scope);
             statement.clear();
             ++i;
             continue;
@@ -284,10 +458,15 @@ std::vector<Member> membersOf(const HeaderText& header) {
         }
         if (c == ';') {
             std::smatch match;
-            statement = std::regex_replace(statement, accessSpecifier, "");
-            if (!scopes.empty() && !scopes.back().empty() && std::regex_match(statement, match, declaration) &&
-                !std::regex_search(statement, staticMember)) {
-                members.push_back({header.name, scopes.back(), match[2].str(), match[1].str()});
+            statement = collapsed(std::regex_replace(statement, accessSpecifier, ""));
+            if (std::regex_match(statement, match, usingAlias)) {
+                if (isStringLike(match[2].str(), aliases)) aliases.insert(match[1].str());
+            } else if (std::regex_match(statement, match, typedefAlias)) {
+                if (isStringLike(match[1].str(), aliases)) aliases.insert(match[2].str());
+            } else if (!scopes.empty() && !scopes.back().empty()) {
+                if (const auto declared = readDeclaration(statement, aliases)) {
+                    for (const std::string& name : declared->names) members.push_back({header.name, scopes.back(), name, declared->type});
+                }
             }
             statement.clear();
             ++i;
@@ -321,13 +500,14 @@ std::vector<std::string> FindDrift(const std::vector<HeaderText>& headers, std::
     std::vector<std::string> problems;
     std::set<std::pair<std::string, std::string>> declared;   // every string-like member of every header, listed or not
     std::set<std::pair<std::string, std::string>> listed;
+    std::set<std::string> aliases;   // what `using` and `typedef` made of a string, carried from header to header in the order given
     for (const AssetRefRow& row : rows) {
         if (row.declaredStruct[0] != '\0') listed.insert({row.declaredStruct, row.declaredField});
     }
     for (const AssetRefExemption& exemption : exemptions) listed.insert({exemption.declaredStruct, exemption.declaredField});
 
     for (const HeaderText& header : headers) {
-        for (const Member& member : membersOf(header)) {
+        for (const Member& member : membersOf(header, aliases)) {
             declared.insert({member.structName, member.name});
             if (looksLikeAPath(member) && !listed.count({member.structName, member.name})) {
                 problems.push_back(member.header + ": " + member.structName + "::" + member.name + " (" + member.type +

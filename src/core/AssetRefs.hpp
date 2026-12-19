@@ -125,10 +125,20 @@ struct AssetRefExemption {
 
 std::span<const AssetRefExemption> Exemptions();
 
-// Reads the headers for every `std::string`, `std::filesystem::path` or `std::vector<std::string>` member (not a static, not in a function) whose name ends
-// in path, file, texture, image, hdri, cue, clip, sound, mesh, material, prefab, scene, atlas or sheet in any letter case, or that sits in `UIStateSkin`
-// (whose members are named for the state they draw), and answers one line for each that is neither a row nor an exemption. Also answers a line for each
-// row and each exemption that names a member no header declares, so a rename cannot leave the table pointing at nothing. Empty when they agree.
+// Reads the headers for every data member of a string-like type (a `std::string`, `std::string_view`, `std::filesystem::path`, `const char*` or `char[N]`, an alias of
+// one made by `using` or `typedef` in the headers given, or a standard container or `std::optional` of one; several declarators of one statement are each a member; not a
+// static, not in a function) whose name ends in path, file, texture, image, hdri, cue, clip, sound, mesh, material, prefab, scene, atlas or sheet in any letter case
+// (or the plural of one), or that sits in `UIStateSkin` (whose members are named for the state they draw), and answers one line for each that is neither a row nor an
+// exemption. Also answers a line for each row and each exemption that names a member no header declares, so a rename cannot leave the table pointing at nothing.
+// Empty when they agree.
+//
+// It is a TEXT SCAN and not a parser (the review pass of S31 widened it from the shapes a first reader saw: several names in one declaration, the optional and the
+// array, `string_view` and `const char*`, aliases, attributes and `alignas` on a member or a struct, a `//` or a `"` inside a literal, a multi-line `#define`, an
+// anonymous union or struct). What it does NOT see: a member declared by a macro, a member whose type is a template parameter or an alias made in a header it was not
+// given, a struct whose name sits behind an export macro, and any path held by something that is not a string at all (an id that names a file). The headers it is
+// given are the caller's choice: test_assetwatcher gives it every header that defines a `...Component` (and fails when one is missing from its list), and so a
+// component declared in a header nobody listed is a hole; a path a component holds that is not a member (read out of another asset, as the cue's clips are, or out of
+// a glTF's own images) is the table's derived rows or no row, and the lint cannot say.
 std::vector<std::string> FindDrift(const std::vector<HeaderText>& headers);
 std::vector<std::string> FindDrift(const std::vector<HeaderText>& headers, std::span<const AssetRefRow> rows,
                                    std::span<const AssetRefExemption> exemptions);

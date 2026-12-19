@@ -38,6 +38,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -1191,9 +1192,32 @@ bool anyContains(const std::vector<std::string>& lines, const std::string& needl
 } // namespace
 
 static void testTheTableAndTheHeadersAgree() {
-    const std::vector<AssetRefs::HeaderText> headers = {{"src/core/Components.hpp", readHeader("src/core/Components.hpp")},
-                                                        {"src/core/EnvironmentSettings.hpp", readHeader("src/core/EnvironmentSettings.hpp")}};
-    CHECK_MSG(!headers[0].text.empty() && !headers[1].text.empty(), "the headers are read (the suite runs from the repository root)");
+    // Every header that declares a scene's data: Components.hpp and the settings that live in the registry's context, and the headers a feature put its own components in
+    // (the review pass of S31 widened this from the first two: none holds a path today, and the next one that does is named). A header that defines a `...Component` and is
+    // not on this list fails the case below, so a new component's header cannot be left out of the scan by never being added to it.
+    static const char* const kScanned[] = {
+        "src/core/Components.hpp",    "src/core/EnvironmentSettings.hpp", "src/core/CameraFollow.hpp", "src/core/Light2D.hpp",     "src/core/SpriteEvents.hpp", "src/core/TweenComponent.hpp",
+        "src/core/SocketSystem.hpp",  "src/core/NineSliceSystem.hpp",     "src/core/TransformMemo.hpp", "src/core/PhysicsSettings.hpp", "src/core/RenderSettings.hpp",
+    };
+    std::vector<AssetRefs::HeaderText> headers;
+    for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
+    bool allRead = true;
+    for (const AssetRefs::HeaderText& header : headers) allRead = allRead && !header.text.empty();
+    CHECK_MSG(allRead, "the headers are read (the suite runs from the repository root)");
+    {
+        static const std::regex definesAComponent(R"((?:^|\n)\s*(?:struct|class)\s+\w+Component\b\s*(?:final\s*)?[:{])");
+        std::string unlisted;
+        size_t defining = 0;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator("src", ec)) {
+            if (!entry.is_regular_file() || entry.path().extension() != ".hpp") continue;
+            const std::string name = entry.path().generic_string();
+            if (!std::regex_search(readHeader(name.c_str()), definesAComponent)) continue;
+            ++defining;
+            if (std::find_if(headers.begin(), headers.end(), [&](const AssetRefs::HeaderText& header) { return header.name == name; }) == headers.end()) unlisted += "\n      " + name;
+        }
+        CHECK_MSG(defining >= 8 && unlisted.empty(), "every header that defines a ...Component is scanned (found " + std::to_string(defining) + "); not on the list:" + unlisted);
+    }
 
     // The real headers and the real table agree: every path-looking member is a row or an exemption, every row and exemption is a member.
     const std::vector<std::string> drift = AssetRefs::FindDrift(headers);
@@ -1295,6 +1319,88 @@ static void testTheLintReaderTakesOutCommentsPreprocessorLinesAndAccessSpecifier
     CHECK_MSG(!anyContains(found, "ghost"), "and nothing a comment holds is:" + joined(found));
     CHECK_MSG(!anyContains(found, "Planted::tag") && !anyContains(found, "Planted::note"), "nor a name that is no path:" + joined(found));
     CHECK_MSG(found.size() == size_t{6}, "nothing else is said:" + joined(found));
+}
+
+// The shapes a path member can be declared in that the first reader did not see (the review pass of S31: each is a member a person would write, and a path added in one of
+// them was a quiet hole in the table). Each hero is reported, each ghost is not; the lint is a text scan and says so in its header, and this is the list of what it reads.
+static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
+    const std::string text =
+        "#include <string>\n"
+        "using AliasString = std::string;\n"
+        "typedef std::filesystem::path AliasPath;\n"
+        "using AliasList = std::vector<std::string>;\n"
+        "namespace fs = std::filesystem;\n"
+        "struct Shapes {\n"
+        "    std::string firstTitle, heroSecondPath;\n"
+        "    std::string heroOneFile{\"x\"}, heroTwoTexture = \"y\", plainName;\n"
+        "    std::optional<std::string> heroOptionalPath;\n"
+        "    std::vector<std::filesystem::path> heroListedPaths;\n"
+        "    std::array<std::string, 3> heroFaceTextures;\n"
+        "    std::string_view heroViewFile;\n"
+        "    const char* heroRawFile = \"x\";\n"
+        "    char heroBufferFile[64];\n"
+        "    [[maybe_unused]] std::string heroAttributedPath;\n"
+        "    std::map<std::string, std::string> heroMeshes;\n"
+        "    mutable std::string heroMutableSheet;\n"
+        "    const std::string heroConstAtlas = \"a\";\n"
+        "    std::vector<std::string> heroInitialisedClips = {\"a\", \"b\"};\n"
+        "    std::string heroBracedPath{}, heroLastFile{};\n"
+        // The ghosts: not members, not strings, not paths.
+        "    static std::optional<std::string> ghostStaticPath;\n"
+        "    std::string_view GhostDescribe() const;\n"
+        "    std::string GhostName(int index) const { return \"\"; }\n"
+        "    int ghostPathCount;\n"
+        "    std::vector<int> ghostPathIndices;\n"
+        "    std::function<std::string(int)> ghostPathOf;\n"
+        "    std::string& ghostReferencePath;\n"
+        "    float ghostSoundVolume{1.0f};\n"
+        "    char ghostLetterFile;\n"
+        "};\n"
+        "struct Aliased {\n"
+        "    AliasString heroAliasedPath;\n"
+        "    AliasPath heroTypedefFile;\n"
+        "    fs::path heroNamespaceFile;\n"
+        "    AliasList heroAliasedClips;\n"
+        "    std::vector<AliasString> heroListOfAliasedMeshes;\n"
+        "    int ghostAliasCount;\n"
+        "};\n"
+        "struct alignas(16) Aligned { std::string heroAlignedPath; };\n"
+        "struct [[nodiscard]] Attributed final : Shapes { std::string heroAttributedStructPath; };\n"
+        "struct Nested {\n"
+        "    union { std::string heroUnionFile; int ghostUnionCount; };\n"
+        "    struct { std::string heroAnonymousSheet; } inner;\n"
+        "};\n"
+        "struct WithLiterals {\n"
+        "    std::string heroUrlPath = \"http://example.com/a\";\n"
+        "    char quote = '\"';\n"
+        "    char slash = '/';\n"
+        "    int big = 1'000'000;\n"
+        "    std::string heroAfterLiteralsFile;\n"
+        "    std::string raw = R\"x(// no ; comment \" here)x\";\n"
+        "    std::string heroAfterRawPath;\n"
+        "};\n"
+        "#define MEMBERS \\\n"
+        "    std::string ghostMacroPath; \\\n"
+        "    std::string ghostMacroFile;\n"
+        "struct AfterTheMacro { std::string heroAfterMacroPath; };\n";
+    const std::vector<std::string> found = AssetRefs::FindDrift({{"shapes.hpp", text}}, {}, {});
+
+    const char* heroes[][2] = {
+        {"Shapes", "heroSecondPath"}, {"Shapes", "heroOneFile"}, {"Shapes", "heroTwoTexture"}, {"Shapes", "heroOptionalPath"}, {"Shapes", "heroListedPaths"},
+        {"Shapes", "heroFaceTextures"}, {"Shapes", "heroViewFile"}, {"Shapes", "heroRawFile"}, {"Shapes", "heroBufferFile"}, {"Shapes", "heroAttributedPath"},
+        {"Shapes", "heroMeshes"}, {"Shapes", "heroMutableSheet"}, {"Shapes", "heroConstAtlas"}, {"Shapes", "heroInitialisedClips"}, {"Shapes", "heroBracedPath"},
+        {"Shapes", "heroLastFile"}, {"Aliased", "heroAliasedPath"}, {"Aliased", "heroTypedefFile"}, {"Aliased", "heroNamespaceFile"}, {"Aliased", "heroAliasedClips"},
+        {"Aliased", "heroListOfAliasedMeshes"}, {"Aligned", "heroAlignedPath"}, {"Attributed", "heroAttributedStructPath"}, {"Nested", "heroUnionFile"},
+        {"Nested", "heroAnonymousSheet"}, {"WithLiterals", "heroUrlPath"}, {"WithLiterals", "heroAfterLiteralsFile"}, {"WithLiterals", "heroAfterRawPath"},
+        {"AfterTheMacro", "heroAfterMacroPath"},
+    };
+    for (const auto& hero : heroes) {
+        CHECK_MSG(anyContains(found, std::string(hero[0]) + "::" + hero[1] + " ("), std::string(hero[0]) + "::" + hero[1] + " is read:" + joined(found));
+    }
+    CHECK_MSG(!anyContains(found, "ghost") && !anyContains(found, "GhostDescribe") && !anyContains(found, "GhostName") && !anyContains(found, "firstTitle") &&
+                  !anyContains(found, "plainName") && !anyContains(found, "::quote") && !anyContains(found, "::slash") && !anyContains(found, "::big") && !anyContains(found, "::raw"),
+              "and no ghost, no function, no name that is no path:" + joined(found));
+    CHECK_MSG(found.size() == sizeof(heroes) / sizeof(heroes[0]), "nothing else is said: " + std::to_string(found.size()) + joined(found));
 }
 
 static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
@@ -2161,6 +2267,7 @@ static void runTests() {
     testTheTableAndTheHeadersAgree();
     testTheLintReadsEverySuffixItClaimsAndNoOther();
     testTheLintReaderTakesOutCommentsPreprocessorLinesAndAccessSpecifiers();
+    testTheLintReadsEveryShapeAStringMemberIsDeclaredIn();
     testASourceWithNoCueOrAMissingOneNamesNoClips();
     testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne();
     testCollectNamesEveryFileWithItsKindAndColourSpace();
@@ -2187,4 +2294,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 534)
+TEST_MAIN("test_assetwatcher", 566)
