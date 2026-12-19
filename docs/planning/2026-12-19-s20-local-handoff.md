@@ -1,4 +1,4 @@
-# Local verification handoff: user files and player settings (S20, steps 1 to 3), 19 December 2026
+# Local verification handoff: user files, player settings, save slots and the restore measurement (S20, steps 1 to 6), 19 December 2026
 
 **Read this first if you are the agent asked to verify S20 on the owner's PC and laptops.**
 It says what S20 changed, what the cloud session has and has not checked, what it could not test at all, and what to run, in order, with the result each step should give written down
@@ -7,7 +7,7 @@ It says what S20 changed, what the cloud session has and has not checked, what i
 here unchanged and are not repeated: a failing check is a finding and never a number to re-pin; run each executable once (Smart App Control); absolute paths for anything you keep; record each
 machine's OS, CPU, GPU, driver, compiler, CMake and SDK versions; report on a branch, not `main`.
 
-The work is [card S20](2026-11-27-plan/cards/S20.md) of the [detailed plan](2026-11-27-detailed-plan.md), Wave 4 lane C, on branch `wave4/c`, on top of `9be84c5`. **Steps 1 to 3 are round 1 (V1 to V13); round 2 (lane D, `wave4/d`, on `976be35`) is steps 4 and 6 and the MEASUREMENT half of step 5: the save envelope and slots, and a table of what a slot does not bring back (V14 to V20 below, and the section "Round 2" after the review pass's).
+The work is [card S20](2026-11-27-plan/cards/S20.md) of the [detailed plan](2026-11-27-detailed-plan.md), Wave 4 lane C, on branch `wave4/c`, on top of `9be84c5`. **Steps 1 to 3 are round 1 (V1 to V13); round 2 (lane D, `wave4/d`, on `976be35`) is steps 4 and 6 and the MEASUREMENT half of step 5: the save envelope and slots, and a table of what a slot does not bring back (V14 to V21 below, and the section "Round 2" after the review pass's).
 The checkpoint contract itself, a runtime snapshot that brings the hidden state back, is NOT built and waits for the owner's word (card S20, open question 4).**
 **The code to verify** is the tip of that branch at which this file exists. **Nobody has run any of it on Windows, macOS or a real monitor: the cloud box is Linux, runs as root, has a software
 Vulkan device and no display but Xvfb's, and everything below that says "Windows" or "on each laptop" is the part that is yours.**
@@ -54,7 +54,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Linux, **as root**
 | A WERROR build of every target, GCC 13.3, Release | exit 0, no warning |
 | `ctest`, `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` under `xvfb-run -a` | 99 of 99 (97 suites, `test_reporttext`, `test_shaderlock`); `test_inputmap` (no decimal-comma locale) and `test_hotreload` (root) Skipped, as ever |
 | `test_userdata` | 353 checks after the review pass (270 at the first closing), with every POSIX leg run (the read-only folder by dropping to `nobody` for the call, the full disk by `RLIMIT_FSIZE`, a child killed by `SIGKILL` between the halves of a write) |
-| `test_savegame` | 1136 checks after the review pass (1012 at the first closing; 1145 where a comma locale exists), 21 cases: the tolerance table (60 rows), round trip and byte-stable second save, unknown keys kept, versions, recovery, `Apply` against stand-ins and a headless `AudioEngine`, the manifest, the controls, and the two-folder determinism and replay cases with their control, then (review pass) a run that reads an action inside a tick, one that reads the UI scale, the window's shape against a camera rig, and the frame cadence against a parented world |
+| `test_savegame` (round 1's gate, history: the current counts are V1's and the round 2 paragraph's) | 1136 checks after the review pass (1012 at the first closing; 1145 where a comma locale exists), 21 cases: the tolerance table (60 rows), round trip and byte-stable second save, unknown keys kept, versions, recovery, `Apply` against stand-ins and a headless `AudioEngine`, the manifest, the controls, and the two-folder determinism and replay cases with their control, then (review pass) a run that reads an action inside a tick, one that reads the UI scale, the window's shape against a camera rig, and the frame cadence against a parented world |
 | `tests/settings_host.cpp` on Linux | `write`, `write`, then a third `write` killed with `SIGKILL` at the half: the folder then held generation 2 whole, its `.bak`, and a temp of exactly half the bytes that `check` never read. `apply` under Xvfb through a real GLFW window: a windowed size, fullscreen at the desktop mode, fullscreen at an exactly listed mode and back to windowed, each with a PASS verdict |
 | `tools/check.sh docs` | exit 0 |
 | The mutation pass | see [the mutants' README](2026-12-19-s20-mutants/README.md) |
@@ -97,12 +97,13 @@ the rest are rejected with the evidence in the tip commit's report. What changes
 - **What a slot does not bring back** (measured, ARCHITECTURE.md 8j has the table): a body's sleep state, a script's `state`, the clock inside the scene and the random streams. A restore alone continues differently from the original from its first hash; with the four put back by hand the 61 hashes are identical. **`SnapshotMode::Runtime`, the step that would bring them back, is not built.**
 - **`UserFile::ReadRange` and `WriteOptions::beforeCommit`**, two additions to the file layer, and **`tests/settings_host.cpp`** with two modes more (`slot-write`, `slot-check`) for the steps below.
 - **No script ABI change** (no 14.17: 14.16 stays, the context stays 208 bytes), no scene key, component, hash, replay format, shader or CMake option.
+- **What the review pass of round 2 changed** (every item is in the "Review and fix pass" of the card's round 2 and in UPGRADING.md): `Write` saves the simulation's pose (not the drawn one) for interpolated entities; a save that does not land puts the generations back (the rotation has a SPARE name, `.bak<N>`, so the oldest save is not written over until the new one is in place); `Write` refuses what `Read` would refuse (over 4,000,000 values), a slot file that is a symlink, and a primary from a newer build; a recovery reads the older generation first, COPIES the damaged file aside and replaces the primary in one rename, and a file over a LIMIT (`TooLarge`) is never moved or cut; `Read` refuses an `Entities` array that is not objects or holds more than a million entries (a hostile slot made the heap corrupt) and moves the snapshot instead of copying it twice (the peak was twice the stated figure); a slot's `Scene` is adopted as the open path only if it is a relative path of the game; `List` keeps the first names in order past 4,096 files and skips a byte-order mark; and what a restore RESETS beside the four facts (the time dial and holds, pending events, the audio ledger, animation events, collision exceptions, the contact tracker's memory) is measured and written down. V15 to V17 are updated for the spare name and the undo, and V21 is new.
 
 **Values that moved on purpose: none.** Every pin of round 1's list above is unchanged, and the cloud's `replay` and corpus runs of this round say so (the card's As built, round 2, has them).
 
-What the cloud ran for round 2, on Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, as root and (for `test_savegame`) as `nobody`: every case of `test_savegame` (1729 checks in the minimal configuration, 1734 with the plugin, 1747 with a `de_DE.UTF-8` as well; 76 of them exist only where a process can fork), including a forked writer killed with `SIGKILL` at six steps of a three-generation rotation, a read-only folder by dropping to `nobody`, and the whole measurement. `settings_host`'s two new modes were run once by hand: four writes, a fifth killed at `commit`, and a check that read generation 4 whole.
+What the cloud ran for round 2, on Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, as root and (for `test_savegame`) as `nobody`: every case of `test_savegame` (2023 checks in the minimal configuration, 2028 with the plugin, 2041 with a `de_DE.UTF-8` as well, after the review pass; 128 of them exist only where a process can fork; the first closing of round 2 had 1729, 1734 and 1747), including a forked writer killed with `SIGKILL` at each of seven steps of a three-generation rotation, a read-only folder by dropping to `nobody`, and the whole measurement. `settings_host`'s two new modes were run once by hand: four writes, a fifth killed at `commit`, and a check that read generation 4 whole.
 
-**What it could not run, and who can** (the steps are V14 to V20): Windows and MSVC (the rename over a scanner-held slot, `TerminateProcess` in the middle of a rotation, a slot folder with a non-ANSI name, the Windows branch of the floor); the same bytes and the same hash of a slot on every machine's CPU and compiler; what the extra copy per save and the rotation cost on a real disk; a game that adopts slots. **Neither game is on the cloud box**, so nothing here was run against Penumbra (pin `1a05128`) or Magic Portals (pin `1fc77be`).
+**What it could not run, and who can** (the steps are V14 to V21): Windows and MSVC (the rename over a scanner-held slot, `TerminateProcess` in the middle of a rotation, a slot folder with a non-ANSI name, the Windows branch of the floor); the same bytes and the same hash of a slot on every machine's CPU and compiler; what the extra copy per save and the rotation cost on a real disk; a game that adopts slots. **Neither game is on the cloud box**, so nothing here was run against Penumbra (pin `1a05128`) or Magic Portals (pin `1fc77be`).
 
 ## The expectations, written down first
 
@@ -116,9 +117,10 @@ What the cloud ran for round 2, on Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=
 | A write while it is held for 3 s | fails with a sentence that names `could not replace` and the system's reason; the old file reads whole; no `.tmp-` file is left | V3 |
 | A write whose process is ended by `Stop-Process -Force` after `HALF` | `check` reads the PREVIOUS generation from the primary; the folder holds a `.tmp-` file of about half the bytes; the next write succeeds | V4 |
 | `apply` of a mode this monitor lists | `Video.FullscreenMode: WxH at N Hz` asked, the monitor visibly changes mode, verdict PASS | V7 |
-| `test_savegame` on MSVC (round 2) | 0 failures; the killed-writer and read-only-folder cases say `NOT CHECKED`, so the suite ends Skipped (exit 77) there as `test_userdata` does; the checks it makes are 1653 or more (1729 on Linux minus the 76 that need `fork`), `[S20] checks that exist only where a process can fork ...: 0`, and the `[S20 measured]` table the same as Linux's | V14 |
-| A slot write while its file is held open for 150 ms / for the whole write / while its `.bak` is held | succeeds / fails naming `could not replace` and the old slot reads whole / succeeds with a warning that the older generations were not moved up | V15 |
-| A slot write ended by `Stop-Process -Force` at `temp-half`, `rotate-1-2`, `rotated` or `commit` | `slot-check` reads the last finished generation (4) from the primary, `recovered=no`, with a `.tmp-` leftover and the older generations as V16 lists them for that step; the next write succeeds | V16 |
+| `test_savegame` on MSVC (round 2) | 0 failures; the killed-writer and read-only-folder cases say `NOT CHECKED`, so the suite ends Skipped (exit 77) there as `test_userdata` does; the checks it makes are 1895 or more (2023 on Linux minus the 128 that need `fork`, a link or a drive's worth of files), `[S20] checks that exist only where a process can fork ...: 0`, and the `[S20 measured]` table the same as Linux's | V14 |
+| A slot write while its file is held open for 150 ms / for the whole write / while its `.bak` is held | succeeds / fails naming `could not replace`, the old slot reads whole AND the folder is exactly `host.sav`, `.bak`, `.bak2` as before (no generation is lost by a save that does not land) / succeeds with a warning that the older generations were not moved up | V15 |
+| `Save` then `save` as slot names, a slot file that is a symlink, a folder of 66,000 files | one slot file (and its `.bak`) on NTFS, two files on a case-sensitive folder; the link is refused with a sentence naming it; `list: 4096 entries, truncated=yes`, the first `f00001` and the last `f04096` | V21 |
+| A slot write ended by `Stop-Process -Force` at `temp-half`, `rotate-2-3`, `rotate-1-2`, `rotated` or `commit` (and `committed`, `pruned`) | `slot-check` reads the last finished generation (4, or 5 from `committed` on) from the primary, `recovered=no`, with a `.tmp-` leftover before `committed` and the older generations as V16 lists them for that step; the next write succeeds | V16 |
 | A slot folder with a non-ANSI name | `slot-write`, `slot-check` and `List` work through it | V17 |
 | The slot written with `GENERATION=1 GENERATIONS=1` | 1,314 bytes, md5 `a66cb434b551d5f217c49fa7f0c45a78`, `restored hash=0c4791ef5ea25171` on every machine (the Linux value) | V18 |
 
@@ -138,7 +140,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 Expect zero warnings and 99 passing entries in each configuration. The suites S20 touches and the last line each should print (GCC and Clang agree on all of them; a lower count on MSVC is a finding unless
 it is `test_userdata`'s POSIX legs, which print `NOT CHECKED`): `test_json` 569 (627 where the machine has a locale whose decimal point is a comma, which Windows has as `German_Germany.1252`), `test_userdata` 353 (fewer on Windows, see above), `test_serialize` 1460, `test_prefabtree` 290, `test_assetdatabase` 338,
-`test_launchoptions` 6551, `test_savegame` 1136 (1145 with a comma locale; 1131 and Skipped with no GameScripts beside it), `test_inputmap` 1893 (Skipped without a comma locale). `test_json` and `test_savegame` now end Skipped (exit 77) on a machine with no comma locale, as `test_inputmap` does: on Windows and on a Mac they are expected to RUN those legs, and a Skipped there is a finding about the locale list. **A Debug run matters here**: MSVC's CRT asserts and the checked STL are on, and the new code indexes strings and walks
+`test_launchoptions` 6551, `test_savegame` 2041 (with a comma locale and the plugin; 2028 with the plugin only; 2023 and Skipped with neither: GCC 13.3, Release, Linux; 128 of them exist only where a process can fork or a link can be made, so MSVC's are fewer, V14), `test_inputmap` 1893 (Skipped without a comma locale). `test_json` and `test_savegame` now end Skipped (exit 77) on a machine with no comma locale, as `test_inputmap` does: on Windows and on a Mac they are expected to RUN those legs, and a Skipped there is a finding about the locale list. **A Debug run matters here**: MSVC's CRT asserts and the checked STL are on, and the new code indexes strings and walks
 directories; an abort is a finding. Run `test_hotreload` as a user who cannot write to the plugin folder, as the earlier handoffs do.
 
 ### V2: The user-file layer on a plain Windows folder
@@ -317,7 +319,7 @@ ctest --test-dir build -C Debug -R test_savegame --output-on-failure -V
 
 Expect `0 failures` in both, and the suite to END Skipped (exit 77, reported as Skipped by ctest) on Windows even with the plugin and a comma locale present, because the killed-writer case and the read-only-folder case
 say `NOT CHECKED` there (they need `fork` and POSIX permission bits; V15 and V16 are their Windows form). The line `[S20] checks that exist only where a process can fork or drop its privileges: 0` must say 0. The count must be
-at least 1653 (the Linux minimal configuration's 1729 minus the 76 that are POSIX-only: a DERIVED number, never measured on Windows), with the plugin 5 more and with a German locale 13 more. **Write down the real count
+at least 1895 (the Linux minimal configuration's 2023 minus the 128 that are POSIX-only: a DERIVED number, never measured on Windows), with the plugin 5 more and with a German locale 13 more. **Write down the real count
 and put it in the Windows branch of `kMinChecks` at the foot of `tests/test_savegame.cpp`** (and the comment above it). Read the `[S20 measured]` lines: they must be the Linux table, row for row (`restore only` 0 and 61; each of
 the single facets 0 and 61; `+ all four` -1 and 0). **A different row is a finding about floating point and not a number to adjust**: write down the row, the compiler flags (`/fp:precise` or `/fp:fast`) and which hash first differed; the measurement says the
 hidden state is these four facts, and another machine disagreeing would say there is a fifth. A failure in a rotation, recovery or List case is a finding in `SaveGame.cpp`: the first failing line names the case.
@@ -348,7 +350,7 @@ $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; .\build\tests\Release\setting
 ```
 
 Expect (a) `wrote slot generation 4 ... rotated yes` and exit 0 (the renames retry six times over 420 ms on Windows). Expect (b) `slot write failed: ...` with the system's reason, exit 1, and the check after it to read `generation-global=4` from the primary
-with no `.tmp-` file in the folder. Expect (c) exit 0 with a `slot write warning: the older generations of ... could not be moved up (...); the new save was written without a backup`, and the check to read `generation-global=6`. **If (b) SUCCEEDS**,
+with no `.tmp-` file in the folder, `list: host readable=yes name='Host slot 4' older=2`, and the folder holding exactly `host.sav`, `host.sav.bak` and `host.sav.bak2` and NO `host.sav.bak3`: **read all three generations** (`Get-ChildItem $S\saves`, and `slot-check` with `SUPERSONIC_SETTINGS_HOST_GENERATION` unset): the save that did not land must have put the shifted generations back. A `.bak3` or a missing `.bak2` here is the undo not running, a finding in `SaveGame.cpp`'s `putTheShiftsBack`. Expect (c) exit 0 with a `slot write warning: the older generations of ... could not be moved up (...); the new save was written without a backup`, and the check to read `generation-global=6`. **If (b) SUCCEEDS**,
 `fs::rename` replaced a file that was open without delete sharing (POSIX rename semantics on a recent Windows 10 or 11 when the other handle has `FILE_SHARE_DELETE`): write down the Windows build; it is not a failure. If (a) fails, 420 ms is too
 short for this machine's scanner: write down what held the file and for how long and the retry count in `renameReplace` (`SaveGame.cpp`) is the thing to change. If (c) fails the save instead of warning, the rotation's failure is not being turned into "no backup".
 Git Bash: the same with `exec 3< file`-style holds does not hold a Windows share mode; use the PowerShell form.
@@ -357,7 +359,7 @@ Git Bash: the same with `exec 3< file`-style holds does not hold a Windows share
 
 ```
 $S = "$env:TEMP\s20r2"; $env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\saves"
-foreach ($step in 'temp-half','rotate-1-2','rotated','commit') {
+foreach ($step in 'temp-half','rotate-2-3','rotate-1-2','rotated','commit','committed','pruned') {
   Remove-Item -Recurse -Force "$S\saves" -ErrorAction SilentlyContinue
   $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"; Remove-Item Env:SUPERSONIC_SETTINGS_HOST_STALL_STEP -ErrorAction SilentlyContinue
   1..4 | ForEach-Object { $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "$_"; .\build\tests\Release\settings_host.exe | Out-Null }
@@ -371,11 +373,20 @@ foreach ($step in 'temp-half','rotate-1-2','rotated','commit') {
 }
 ```
 
-Git Bash form of the loop body: start the host with `&`, wait for `STEP` in its output file, `kill -9 $!` (which is `TerminateProcess` under MSYS), and run the same checks. Expect, for every step: `read: Ok generation=0 recovered=no generation-global=4` (the kill is before
-the rename over the primary, so the slot is the last write that finished), `list: host readable=yes`, one `host.sav.tmp-<12 hex digits>` left over, and the next write succeeding (`wrote slot generation 6`). What else the folder holds depends on the step, and is the rotation's own order
-(older generations are moved up first, then the primary is copied to `.bak`, then the new file replaces the primary): at `temp-half` and `rotate-1-2` the primary (generation 4), `.bak` (3) and `.bak2` (2); at `rotated` the primary (4) and `.bak2` (3) and NO `.bak` (it has just
-been moved up and the new one is not made yet); at `commit` the primary (4), `.bak` (4, the copy) and `.bak2` (3). Every file named is whole, and `read` is of the primary in all four. (The cloud's run of `commit` on Linux read generation 4 with the three files whole, 1,314 bytes each.)
-**If `read` says Damaged or Missing, or the primary is half a file**, the rename is not atomic on this file system (`fsutil fsinfo volumeinfo`) or the rotation lost the slot: stop and report which step.
+Git Bash form of the loop body: start the host with `&`, wait for `STEP` in its output file, `kill -9 $!` (which is `TerminateProcess` under MSYS), and run the same checks. The step's name is given BEFORE the step is done. Expect, for every step before `committed`: `read: Ok generation=0 recovered=no generation-global=4` (the kill is before
+the rename over the primary, so the slot is the last write that finished), `list: host readable=yes`, one `host.sav.tmp-<12 hex digits>` left over (`committed` and `pruned` have none), and the next write succeeding (`wrote slot generation 6`, three files of the slot). What else the folder holds is the rotation's own order (every older generation moves up one name, the oldest onto the spare `.bak3`; then the primary is copied to `.bak`; then the new file replaces the primary; then the spare is dropped). The cloud's run on Linux (GCC 13.3, `/home/user/w4-evidence/S20/handoff/v16-steps.log`), after four writes with the default three generations, killed at:
+
+| Step (killed before it) | The folder holds (every file whole, 1,314 bytes) | `read` |
+|---|---|---|
+| `temp-half` | primary (4), `.bak` (3), `.bak2` (2), a temp of 657 bytes | generation 4 |
+| `rotate-2-3` | primary (4), `.bak` (3), `.bak2` (2), a full temp | generation 4 |
+| `rotate-1-2` | primary (4), `.bak` (3), `.bak3` (2: the oldest, moved up), a full temp | generation 4 |
+| `rotated` | primary (4), `.bak2` (3), `.bak3` (2) and NO `.bak` (it has just been moved up and the new one is not made yet), a full temp | generation 4 |
+| `commit` | primary (4), `.bak` (4, the copy), `.bak2` (3), `.bak3` (2), a full temp | generation 4 |
+| `committed` | primary (5), `.bak` (4), `.bak2` (3), `.bak3` (2: the spare, dropped by the next save) | generation 5 |
+| `pruned` | primary (5), `.bak` (4), `.bak2` (3) | generation 5 |
+
+**If `read` says Damaged or Missing, or the primary is half a file**, the rename is not atomic on this file system (`fsutil fsinfo volumeinfo`) or the rotation lost the slot: stop and report which step. **What this does and does not show:** a process ended at a step. A power cut between two renames (a file system that makes the second visible without the first) is argued from the order and has not been run on any machine: nobody can make one here.
 
 ### V17: A slot folder with a name that is not ANSI
 
@@ -417,6 +428,31 @@ Neither game is on the cloud box and neither uses slots, so this is the first ru
 at a menu action, record a run that does so (`--record`), and replay it with `--replay` and `--user-data` pointing at a folder that holds THE SAME slot: expect `Replay reproduced N of N`, and in the recording one `load <tick> replace saves/<slot>.sav` line. Replay it against a folder whose slot differs: expect `Replay diverged` at the checkpoint on or after the load.
 A game whose recording holds a restore but ships no slot fails its replay by design: keep the slot with the recording. Record which engine pin the game was on and what its own suites said; a game's test that read `SceneManager::HasPending()` is unchanged (a queued restore is pending, as a queued load is).
 
+### V21: Names that differ only in case, a link where a slot should be, and a folder of 66,000 files (the PC; the second needs a privilege)
+
+```
+$S = "$env:TEMP\s20v21"; Remove-Item -Recurse -Force $S -ErrorAction SilentlyContinue; New-Item -ItemType Directory $S | Out-Null
+$env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\saves"; $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"
+# (a) two names that differ only in case
+$env:SUPERSONIC_SETTINGS_HOST_SLOT_NAME = "Save"; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "1"; .\build\tests\Release\settings_host.exe
+$env:SUPERSONIC_SETTINGS_HOST_SLOT_NAME = "save"; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "2"; .\build\tests\Release\settings_host.exe
+Get-ChildItem "$S\saves" | Select-Object Name, Length
+# (b) a slot file that is a symbolic link (needs Developer Mode or an elevated prompt)
+Remove-Item Env:SUPERSONIC_SETTINGS_HOST_SLOT_NAME; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "1"; $env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\linked"
+.\build\tests\Release\settings_host.exe; Move-Item "$S\linked\host.sav" "$S\real.sav"; New-Item -ItemType SymbolicLink -Path "$S\linked\host.sav" -Target "$S\real.sav" | Out-Null
+$env:SUPERSONIC_SETTINGS_HOST_GENERATION = "2"; .\build\tests\Release\settings_host.exe; $LASTEXITCODE
+# (c) a folder of 66,000 files
+New-Item -ItemType Directory "$S\big" | Out-Null; 1..66000 | ForEach-Object { [IO.File]::WriteAllText("$S\big\f$($_.ToString('00000')).sav", 'x') }
+$env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; $env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\big"
+$out = .\build\tests\Release\settings_host.exe; ($out | Select-String 'list: 4096 entries').Line; ($out | Select-String 'list: f').Count; ($out | Select-String 'list: f' | Select-Object -First 1).Line; ($out | Select-String 'list: f' | Select-Object -Last 1).Line
+# (d) a slot path past 260 characters: a folder whose name is 230 characters, then the write
+$long = "$S\" + ('d' * 230); $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"; $env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$long\saves"; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "1"
+.\build\tests\Release\settings_host.exe; $LASTEXITCODE
+```
+
+Git Bash: the same with `export`, `ln -s` (which MSYS makes a copy of unless `MSYS=winsymlinks:nativestrict`; use the PowerShell form for (b)) and `for i in $(seq -f %05g 1 66000); do printf x > "$S/big/f$i.sav"; done`. What Linux (GCC 13.3, Release) gave: (a) two files, `Save.sav` and `save.sav`, one write each, 1 file of the slot; (b) `slot write failed: the slot ...host.sav is a symbolic link, which a save does not write through ...; it was not written`, exit 1, the link still a link, `real.sav` untouched; (c) `list: 4096 entries, truncated=yes`, 4,096 `list: f...` lines, the first `f00001`, the last `f04096`, in about a second.
+Expect on Windows: (a) the SECOND write rotates over the FIRST (`wrote slot generation 2 ... (2 file(s) of the slot, rotated yes)`) and the folder holds one slot file (write down whether it is named `Save.sav` or `save.sav`) with its `.bak`: two names, one slot, which is why a game's menu names its slots with names that are clean in both readings and `CleanSlotName` keeps case; (b) the same refusal as Linux, with the link intact (a symbolic link is rare on Windows and a game rarely meets one: this is the check that the refusal reads it there, `fs::symlink_status` on a link made by `mklink` or `New-Item`); a directory JUNCTION is not a symlink to `std::filesystem` on every MSVC, and one where the slot FOLDER is a junction should work (write down what happens); (c) the same four lines as Linux, and the time it takes (a folder of 66,000 entries lists slowly on a spinning disk and on a network share: write the seconds down; the cap on entries looked at is 1,048,576); (d) either a write that succeeds (long paths enabled in the manifest and the registry) or `slot write failed: ...` with the system's reason, exit 1 and the folder not made half way, and no `.tmp-` file: write down which, with the Windows build and `LongPathsEnabled`. **If (a) shows two files on NTFS**, the folder is case-sensitive (`fsutil file queryCaseSensitiveInfo`): not a finding.
+
 ## Outcome
 
-(empty: append the results of V1 to V20 here, on a branch, with each machine's versions.)
+(empty: append the results of V1 to V21 here, on a branch, with each machine's versions.)
