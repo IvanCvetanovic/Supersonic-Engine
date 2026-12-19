@@ -1470,6 +1470,15 @@ static void testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnReque
     CHECK_MSG(slots.Invalidate("b.hdr") == size_t{1} && slots.Invalidate("b.hdr") == size_t{1}, "asking twice before it is built is still one slot, twice");
     slots.Record(1, "b.hdr", 0.5f, false);
     CHECK_MSG(!slots.Stale(1) && !slots.HasMap(1) && slots.Mask() == 0b001u, "a build that failed holds no map, and is no longer stale");
+
+    // Giving back a slot that HOLDS a map (the case above gave back one that held only a name): the mask loses its bit and the slot is the constant cube again.
+    EnvironmentSlots<2> held;
+    held.Record(0, "x.hdr", 3.0f, true);
+    held.Record(1, "y.hdr", 2.0f, true);
+    CHECK_MSG(held.Mask() == 0b11u && held.NeedsClearing(0) && held.NeedsClearing(1), "two slots hold a map each");
+    held.Clear(0);
+    CHECK_MSG(!held.HasMap(0) && held.Mask() == 0b10u && !held.NeedsClearing(0) && held.Intensity(0) == 1.0f && held.Path(0).empty(), "a slot given back no longer holds its map, so the shader is not told it does");
+    CHECK_MSG(held.HasMap(1) && held.Path(1) == "y.hdr" && held.Intensity(1) == 2.0f, "and its neighbour is untouched");
 }
 
 // ---- What this suite has always held: on real files, with the clock faked ------------------------------------------------------------------------------
@@ -1737,4 +1746,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 440)
+TEST_MAIN("test_assetwatcher", 443)
