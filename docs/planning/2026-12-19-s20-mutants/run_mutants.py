@@ -430,7 +430,7 @@ MUTANTS += [
     ("rv-27", [(SG, "UserFile::CopyAside(primary, &asideError)", "UserFile::MoveAside(primary, &asideError)")], "recovery moves the damaged file aside before the older one is in place: a kill between leaves a slot with no file"),
     ("rv-28", [(SG, "            step(\"promoted\");\n", "")], "the step after the replacement is not announced (the kill test would not stop there)"),
     ("rv-29", [(SG, "            step(\"evidence\");\n", "")], "the step after the evidence is kept is not announced"),
-    ("rv-30", [(SG, "        if (replaceIt) {", "        if (false) {")], "a recovery reads the older generation and never puts it back as the primary"),
+    ("rv-30", [(SG, "        if (replaceIt) {", "        if (false && replaceIt) {")], "a recovery reads the older generation and never puts it back as the primary"),
     ("rv-31", [(SG, "                replaceIt = false;\n", "")], "a damaged file that could not be kept as evidence is replaced all the same"),
     # findings 11, 12, TooNew, symlink: what Write refuses
     ("rv-32", [(SG, "if (scan.ok && scan.values > kMaxValues) {\n            result.error = \"the slot \"", "if (false && scan.ok && scan.values > kMaxValues) {\n            result.error = \"the slot \"")],
@@ -475,7 +475,21 @@ MUTANTS += [
     # findings 7: the cases the card promised
     ("rv-63", [(AV, 'if (fromVersion < 2 && !root.Has("Physics")) {', 'if (fromVersion < 3 && !root.Has("Physics")) {')], "a Version 2 snapshot is given the ground plane a Version 1 one is"),
     ("rv-64", [(CR, 'rig.target.id = asId(n["Target"].AsNumber(0.0));', ";")], "a camera's stored entity reference is not read back from a snapshot"),
+    # the replacements of the four round-2 mutants whose anchors the rotation's rewrite (finding 3) removed (see SUPERSEDED)
+    ("rv-65", [(SG, "for (int g = firstGap - 1; g >= 1; --g) {", "for (int g = 1; g < firstGap; ++g) {")], "the rotation shifts the NEWEST generation first, so each shift writes over the one it should have moved next (r2-01's, on the new loop)"),
+    ("rv-66", [(SG, "for (int g = kGenerationNames - 1; g >= 0; --g) {\n            const fs::path path = GenerationPath(primary, g);", "for (int g = 0; g < kGenerationNames; ++g) {\n            const fs::path path = GenerationPath(primary, g);")],
+     "Delete removes the slot first and the older generations after it: an interrupted delete leaves orphans (r2-23's, on the new loop)"),
+    ("rv-67", [(SG, "for (int g = kGenerationNames - 1; g >= 0; --g) {\n            const fs::path path = GenerationPath(primary, g);", "for (int g = kMaxGenerations - 1; g >= 0; --g) {\n            const fs::path path = GenerationPath(primary, g);")],
+     "Delete leaves the spare generation a killed save may have left, so a deleted slot's name still lists a `.bak<N>` orphan"),
 ]
+# Round 2's mutants whose anchors the review pass's rewrite of the rotation and of the recovery removed from SaveGame.cpp: they were killed against the code they were made for
+# (results-r2.tsv, unchanged), `--check` reports them as superseded and not as stale, and the new code's version of each is the mutant named here.
+SUPERSEDED = {
+    "r2-01": "rv-65 (the rotation's loop is `firstGap - 1` down to 1 now)",
+    "r2-03": "rv-20 (the prune runs to the spare name now)",
+    "r2-23": "rv-66 (Delete runs over the spare name too)",
+    "r2-24": "rv-30 (the recovery's put-back is `replaceIt` now)",
+}
 EXTRA.update({
     "rv-09": {"suites": LOAD_SUITES},
     "rv-10": {"suites": LOAD_SUITES},
@@ -523,6 +537,9 @@ def main():
     if args.check:
         bad = 0
         for ident, edits, what in MUTANTS:
+            if ident in SUPERSEDED:
+                print("%s: superseded by %s" % (ident, SUPERSEDED[ident]))
+                continue
             for rel, old, new in edits:
                 n = open(os.path.join(args.worktree, rel), encoding="utf-8").read().count(old)
                 if n != 1:
@@ -534,6 +551,9 @@ def main():
     out = open(args.out, "a", encoding="utf-8")
     for ident, edits, what in MUTANTS:
         if only and ident not in only:
+            continue
+        if ident in SUPERSEDED:
+            print("%s: superseded by %s, not run" % (ident, SUPERSEDED[ident]))
             continue
         run(["git", "checkout", "--", "."], args.worktree)
         run(["git", "clean", "-fdq"], args.worktree)    # a mutant can make a stray file (M13 makes a folder named after the relative override) that would fail every later run

@@ -2177,6 +2177,37 @@ static void testASlotWrittenBetweenTicksHoldsTheSimulationsPoseAndNotThePicture(
         }
     }
     CHECK_MSG(sawBody && sawCamera, "both were restored");
+
+    // Inside a tick AFTER the tick moved things (a layer's OnFixedUpdate, a script): the live transform IS the simulation's and the slot holds it. The bracket does nothing there; one
+    // that did would swap in the previous tick's end pose (`current`), which is what this tick has already left behind, and the file would hold a world the tick never had.
+    EventQueue::BeginTick(registry);
+    InterpolationSystem::BeginTick(registry);
+    registry.get<TransformComponent>(byHand).position = glm::vec3(50.0f, 1.0f, 0.0f);
+    registry.get<CameraComponent>(camera).position = glm::vec3(60.0f, 3.0f, 4.0f);
+    const std::string movedInATick = save("movedinatick");
+    CHECK_MSG(registry.get<TransformComponent>(byHand).position.x == 50.0f && registry.get<CameraComponent>(camera).position.x == 60.0f,
+              "a write inside a tick leaves what the tick did where it was");
+    EventQueue::EndTick(registry);
+    CHECK_MSG(movedInATick != inATick, "and the file differs from the one written before the tick moved anything");
+    const sg::ReadResult movedRead = sg::Read(folder, "movedinatick");
+    CHECK_MSG(movedRead.ok(), movedRead.error);
+    entt::registry movedRestored;
+    Json::Value movedSnapshot = movedRead.envelope.snapshot;
+    movedSnapshot.Set("Globals", Json::Value{});
+    CHECK(SceneSerializer::DeserializeSnapshot(movedRestored, movedSnapshot, true, "slot").ok);
+    bool sawMovedBody = false;
+    bool sawMovedCamera = false;
+    for (const entt::entity entity : movedRestored.view<TagComponent>()) {
+        const std::string& name = movedRestored.get<TagComponent>(entity).tag;
+        if (name == "ByHand") {
+            sawMovedBody = true;
+            CHECK_MSG(movedRestored.get<TransformComponent>(entity).position.x == 50.0f, "a slot written inside a tick holds the pose the tick made: x = " + std::to_string(movedRestored.get<TransformComponent>(entity).position.x));
+        } else if (name == "Camera") {
+            sawMovedCamera = true;
+            CHECK_MSG(movedRestored.get<CameraComponent>(entity).position.x == 60.0f, "and so does the camera: x = " + std::to_string(movedRestored.get<CameraComponent>(entity).position.x));
+        }
+    }
+    CHECK_MSG(sawMovedBody && sawMovedCamera, "both were there");
     drop(folder.parent_path());
 }
 
@@ -2515,6 +2546,18 @@ static void testNoSlotAsksTheRegistryForMoreEntitiesThanItHas() {
     CHECK_MSG(text.size() < 4'000'000, "the file is small: " + std::to_string(text.size()) + " bytes");
     const sg::ReadResult huge = sg::ParseEnvelope(text, "huge.sav");
     CHECK_MSG(huge.status == sg::ReadStatus::TooLarge && contains(huge.error, "1100000") && contains(huge.error, "entities"), "the reader says TooLarge and why: " + huge.error);
+    // The reader's own boundary (the loader's and the codec's are held above): a slot of exactly the limit reads, one more does not.
+    const auto slotOf = [&](std::size_t count) {
+        std::string body = std::string("{\"Version\": 1, \"Slot\": {}, \"Snapshot\": {\"Version\": 3, \"Entities\": [");
+        body.reserve(body.size() + 3 * count + 8);
+        for (std::size_t i = 0; i < count; ++i) body += i == 0 ? "{}" : ",{}";
+        body += "]}}";
+        return body;
+    };
+    const sg::ReadResult atTheLimit = sg::ParseEnvelope(slotOf(limit), "limit.sav");
+    CHECK_MSG(atTheLimit.ok(), "a slot of exactly the limit reads: " + atTheLimit.error);
+    const sg::ReadResult pastTheLimit = sg::ParseEnvelope(slotOf(limit + 1), "past.sav");
+    CHECK_MSG(pastTheLimit.status == sg::ReadStatus::TooLarge && contains(pastTheLimit.error, "1000001"), "one more is TooLarge, with its number: " + pastTheLimit.error);
 
     // A Switch keeps entities, and what it keeps counts: the same number of file entities is too many beside one that stays.
     const fs::path folder = scratch("switchcap");
@@ -2872,14 +2915,45 @@ static void testASaveThatFailsToCommitLosesNoGeneration() {
     }
     sg::WriteOptions vanish = optionsFor("r", 5.0);
     vanish.generations = kGenerations;
+    // What is on disk when the commit is about to happen: the moves already made were put back AT ONCE, when the rename that could not be made failed, and not only after the commit, so
+    // that a writer killed at the commit step leaves the generations where they were (no spare name, the oldest still at its own).
+    bool spareAtCommit = true;
+    double secondAtCommit = -1.0;
     vanish.atStep = [&](const std::string& step) {
         if (step == "rotate-1-2") fs::remove(sg::GenerationPath(broken / "r.sav", 1));
+        if (step == "commit") {
+            spareAtCommit = fs::exists(sg::GenerationPath(broken / "r.sav", kGenerations));
+            if (fs::exists(sg::GenerationPath(broken / "r.sav", 2))) secondAtCommit = playTimeOf(sg::GenerationPath(broken / "r.sav", 2));
+        }
     };
     const sg::WriteResult went = sg::Write(broken, "r", registry, vanish);
+    CHECK_MSG(!spareAtCommit && secondAtCommit == 2.0, "at the commit step the move that was made is already undone: no spare name, and the oldest is at its own (" + std::to_string(secondAtCommit) + ")");
     CHECK_MSG(went.ok && !went.rotated && !went.warning.empty(), "the save is written, rotates nothing and says why: " + went.error + " / " + went.warning);
     CHECK_MSG(playTimeOf(broken / "r.sav") == 5.0 && playTimeOf(sg::GenerationPath(broken / "r.sav", 2)) == 2.0, "the slot is the new one and the generation that had been moved up is back at its own name");
     CHECK_MSG(filesIn(broken) == (std::vector<std::string>{"r.sav", "r.sav.bak2"}), "nothing is left at the spare name: " + joined(filesIn(broken)));
     drop(broken.parent_path());
+
+    // A save that lands with no copy of the old slot (the rotation was done, and the copy then could not be made: here a FOLDER stands at the first generation's name, which a file
+    // cannot replace) puts the generations back that the rotation moved, and does not let the prune drop the oldest for it. The first name stays blocked, so the generation that
+    // was there is the one this fault costs; the oldest, which the prune would have taken, is at its own name.
+    const fs::path blocked = scratch("failbackup") / "saves";
+    for (int v = 1; v <= 4; ++v) {
+        sg::WriteOptions options = optionsFor("b", static_cast<double>(v));
+        options.generations = kGenerations;
+        CHECK(sg::Write(blocked, "b", registry, options).ok);
+    }
+    sg::WriteOptions noCopy = optionsFor("b", 5.0);
+    noCopy.generations = kGenerations;
+    noCopy.atStep = [&](const std::string& step) {
+        if (step == "rotated") fs::create_directory(sg::GenerationPath(blocked / "b.sav", 1));
+    };
+    const sg::WriteResult landed = sg::Write(blocked, "b", registry, noCopy);
+    CHECK_MSG(landed.ok && !landed.rotated && !landed.warning.empty(), "the save lands, rotates nothing and says so: " + landed.error + " / " + landed.warning);
+    CHECK_MSG(playTimeOf(blocked / "b.sav") == 5.0, "the slot is the new one");
+    CHECK_MSG(fs::exists(sg::GenerationPath(blocked / "b.sav", 2)) && playTimeOf(sg::GenerationPath(blocked / "b.sav", 2)) == 2.0,
+              "the oldest generation (2) is still at its own name, not dropped as the spare: " + joined(filesIn(blocked, true)));
+    CHECK_MSG(!fs::exists(sg::GenerationPath(blocked / "b.sav", kGenerations)), "and nothing is left at the spare name: " + joined(filesIn(blocked, true)));
+    drop(blocked.parent_path());
 }
 
 // ---- a write holds itself to what a read will accept ----------------------------------------------------------------------------
@@ -3302,6 +3376,33 @@ static void testAReadOnlyFolderIsAnErrorAndTheSlotIsLeftAlone() {
             CHECK_MSG(around.ok() && around.generation == 1 && !around.recovered && around.movedTo.empty(), "with recovery the generation before is read, and nothing is moved or put back: " + around.error);
             CHECK_MSG(fs::exists(folder / "a.sav") && playTimeOf(folder / "a.sav.bak") == 1.0, "the unreadable file is where it was");
         }
+        // A DAMAGED slot in a folder nothing can be made in: its evidence cannot be kept, so it is not replaced, the older generation is read in its place, and no put-back is tried.
+        {
+            const std::string whole = slurp(folder / "a.sav");
+            {
+                std::ofstream cut(folder / "a.sav", std::ios::binary | std::ios::trunc);
+                cut << whole.substr(0, whole.size() / 2);
+            }
+            const std::string cutText = slurp(folder / "a.sav");
+            sg::ReadResult noEvidence;
+            sg::ReadOptions recover;
+            recover.recover = true;
+            const bool third = asSomeoneWithoutAccess(folder, 0555, [&] { noEvidence = sg::Read(folder, "a", recover); });
+            if (!third) {
+                ::test::notChecked("a damaged slot in a read-only folder: this process can neither drop to nobody nor chmod");
+            } else {
+                const auto warned = [&](const std::string& what) {
+                    for (const std::string& warning : noEvidence.warnings) {
+                        if (contains(warning, what)) return true;
+                    }
+                    return false;
+                };
+                CHECK_MSG(noEvidence.ok() && noEvidence.generation == 1 && !noEvidence.recovered && noEvidence.movedTo.empty(), "the generation before is read and nothing is put back: " + noEvidence.error);
+                CHECK_MSG(warned("could not be kept as evidence") && warned("so it was not replaced"), "and it says the evidence could not be kept, so the slot was not replaced");
+                CHECK_MSG(!warned("could not be put back"), "no put-back was even tried: a replacement without the evidence is the one thing this must not do");
+                CHECK_MSG(slurp(folder / "a.sav") == cutText, "the damaged file is where it was, byte for byte");
+            }
+        }
     }
     drop(folder.parent_path());
     g_posixOnlyChecks += ::test::g_checks - checksBefore;
@@ -3585,6 +3686,13 @@ static void testDeleteRemovesTheOldestGenerationFirstAndTheSlotLast() {
     const sg::DeleteResult again = sg::Delete(folder, "a");
     CHECK_MSG(again.ok && !again.existed && again.removed == 0, "deleting what is not there is not an error");
     CHECK_MSG(sg::Delete(folder / "nowhere", "a").ok, "nor is a folder that is not there");
+    // Every name a generation can have goes with the slot, the highest one (the spare name of a slot that keeps the most, which a save killed in a rotation leaves) included.
+    for (int v = 1; v <= 2; ++v) CHECK(sg::Write(folder, "c", registry, optionsFor("c", static_cast<double>(v))).ok);
+    spit(sg::GenerationPath(folder / "c.sav", 5), "a generation of a slot that once kept more");
+    spit(sg::GenerationPath(folder / "c.sav", sg::kMaxGenerations), "left by a save that was killed");
+    const sg::DeleteResult strays = sg::Delete(folder, "c");
+    CHECK_MSG(strays.ok && strays.removed == 4, "the slot, its one generation and the two strays: " + std::to_string(strays.removed) + " " + strays.error);
+    CHECK_MSG(filesIn(folder) == (std::vector<std::string>{"a.sav.bad-1", "keep.sav"}), "and nothing of the slot is left: " + joined(filesIn(folder)));
 
     // The order. A generation that cannot be removed (a folder with something in it stands where `.bak` should be) stops the delete: the OLDEST was removed before it, and the slot itself
     // is still here, whole and listed, which is the state an interrupted delete must leave.
@@ -3708,6 +3816,7 @@ static void testASlotsSceneNameIsAdoptedOnlyIfItIsAPlausibleRelativePath() {
         {"assets/scenes/Cave.scene", true},   {"Cave.scene", true},          {"assets\\scenes\\Cave.scene", true}, {"scenes/a b/c.scene", true},     {"a..b/c.scene", true},
         {"/etc/cron.d/x", false},             {"\\\\server\\share\\x.scene", false}, {"C:/Windows/x.scene", false}, {"c:x.scene", false},    {"../../x.scene", false},
         {"scenes/../../x.scene", false},      {"scenes/..", false},          {"scenes\\..\\x.scene", false},  {"a\nb.scene", false},               {std::string("a\0b", 3), false},
+        {"a\x7f.scene", false},               {"a\x1f.scene", false},        {"a\x20.scene", true},          {"a\xC3\xA9.scene", true},   // DEL and the last control character are not; a space and a UTF-8 letter are
     };
     for (const auto& row : rows) {
         const bool plausible = sg::PlausibleScenePath(row.first);
@@ -4596,16 +4705,17 @@ static void runTests() {
 }
 
 // THE FLOOR is the count reachable in every configuration, and says which configuration measured it. Measured on Linux (GCC 13.3, Release, run as root and as nobody, the same
-// number both ways) after the S20 review pass: 2023 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case
-// says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2028 with the plugin beside it, which the build puts there; 2041
-// with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 128 of the 2023 are checks that exist only where a process can fork or be dropped to another
-// user, a link can be made or a folder of 66,000 files is cheap (the killed writers, the read-only folder, the symlinks, the big List: `[S20] checks that exist only where ...` is
-// printed at the end), so the WINDOWS floor is 1895, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and puts it here
-// (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the review pass the minimal configuration was 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136
-// with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
+// number both ways) after the mutation pass of the S20 review pass: 2070 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the
+// camera demo's window case says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2075 with the plugin beside it, which
+// the build puts there; 2088 with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 132 of the 2070 are checks that exist only where a process can fork
+// or be dropped to another user, a link can be made or a folder of 66,000 files is cheap (the killed writers, the read-only folder, the symlinks, the big List: `[S20] checks that
+// exist only where ...` is printed at the end), so the WINDOWS floor is 1938, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and
+// puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the mutation pass of the review it was 2023 (1895 on Windows, 128 POSIX-only); before the review pass
+// 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136 with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under
+// its floor, which this exists to catch; raised with the cases.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1895;
+constexpr int kMinChecks = 1938;
 #else
-constexpr int kMinChecks = 2023;
+constexpr int kMinChecks = 2070;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)
