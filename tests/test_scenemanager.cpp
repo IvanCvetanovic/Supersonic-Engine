@@ -17,6 +17,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
+#include "core/InterpolationSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -937,6 +938,104 @@ static void testAKeptInterpolatedEntityIsCutAtTheLoad() {
     CHECK_MSG(registry.get<InterpolatedCameraComponent>(camera).snapPending, "and so is a kept interpolated camera");
 }
 
+namespace {
+
+// What a Switch that re-roots a kept entity leaves, after a frame that was DRAWN at `alpha` (review pass of S19, findings 1 and 2).
+struct ReRooted {
+    bool alive{false};
+    glm::vec3 inTheLoadFrame{0.0f};          // the kept entity's TransformComponent right after the load
+    glm::vec3 afterAFrameWithNoTick{0.0f};   // after a frame that ran no tick and so drew the slide again
+    glm::vec3 afterTheNextTick{0.0f};        // and after the next tick's BeginTick, which puts the world's pose back over the picture
+    uint64_t hash{0};
+    uint64_t hashAfterTheNextTick{0};
+};
+
+// A platform that the Switch destroys and a kept entity (carrying the tag) that stands on it, one of them or both with a hand-made InterpolatedTransformComponent. The tick
+// moved the platform from x = 9 to x = 10 and the kept entity from local x = 0 to local x = 1; the frame drew the slide at `alpha`, resolved the world, and then the load ran,
+// as SimulationDriver::RunFrame orders them. Where the kept entity stands in the SIMULATION is x = 11 whatever alpha the frame arrived at.
+ReRooted reRootAfterAFrameDrawnAt(float alpha, bool platformInterpolated, bool keptInterpolated, const std::string& level) {
+    entt::registry registry;
+    const entt::entity platform = registry.create();
+    registry.emplace<TagComponent>(platform, "Platform");
+    registry.emplace<TransformComponent>(platform).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    if (platformInterpolated) {
+        auto& interp = registry.emplace<InterpolatedTransformComponent>(platform);
+        interp.previousPosition = glm::vec3(9.0f, 0.0f, 0.0f);
+        interp.currentPosition = glm::vec3(10.0f, 0.0f, 0.0f);
+        interp.captured = true;
+    }
+    const entt::entity kept = registry.create();
+    registry.emplace<TagComponent>(kept, "Player");
+    registry.emplace<TransformComponent>(kept).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(kept, platform);
+    registry.emplace<PersistOnLoadComponent>(kept);
+    if (keptInterpolated) {
+        auto& interp = registry.emplace<InterpolatedTransformComponent>(kept);
+        interp.previousPosition = glm::vec3(0.0f, 0.0f, 0.0f);
+        interp.currentPosition = glm::vec3(1.0f, 0.0f, 0.0f);
+        interp.captured = true;
+    }
+
+    InterpolationSystem::Apply(registry, alpha);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    CHECK_MSG(result.ok, result.message);
+
+    ReRooted out;
+    out.alive = registry.valid(kept);
+    if (!out.alive) return out;
+    out.inTheLoadFrame = registry.get<TransformComponent>(kept).position;
+    out.hash = StateHash::Compute(registry);
+    InterpolationSystem::Apply(registry, 0.6f);   // the next frame ran no tick: it draws the slide again, from what the interpolation holds
+    out.afterAFrameWithNoTick = registry.get<TransformComponent>(kept).position;
+    InterpolationSystem::BeginTick(registry);     // and the one after it runs one
+    out.afterTheNextTick = registry.get<TransformComponent>(kept).position;
+    out.hashAfterTheNextTick = StateHash::Compute(registry);
+    return out;
+}
+
+} // namespace
+
+static void testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhateverFrameTheLoadFellIn() {
+    // The re-root reads the pose of the kept entity and of every ancestor. The frame that is loading drew the slide of an interpolated body into its TransformComponent at ITS
+    // alpha, so a re-root that read the transforms as they stood wrote a number that depends on how the frame boundary fell into the kept entity's placement, and a replay at another frame
+    // step diverged at the first checkpoint after the load. It reads the world's pose (InterpolationSystem's own restore, the one a tick begins with) instead, and what it writes is the
+    // pose the simulation continues from: the next tick's restore must not put the old local placement back over it.
+    const std::string level = "test_sm_switch_alpha_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    struct Row { const char* what; bool platform; bool kept; };
+    const Row rows[] = {
+        {"an interpolated platform under a plain kept entity", true, false},
+        {"a plain platform under an interpolated kept entity", false, true},
+        {"an interpolated platform under an interpolated kept entity", true, true},
+        {"a plain platform under a plain kept entity (the control)", false, false},
+    };
+    const float alphas[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+    for (const Row& row : rows) {
+        const ReRooted first = reRootAfterAFrameDrawnAt(alphas[0], row.platform, row.kept, level);
+        CHECK_MSG(first.alive, std::string(row.what) + ": the kept entity is alive");
+        if (!first.alive) continue;
+        const glm::vec3 where(11.0f, 0.0f, 0.0f);
+        CHECK_MSG(glm::length(first.inTheLoadFrame - where) < 1e-5f,
+                  std::string(row.what) + ": the kept entity stands at the simulation's world placement (11, 0, 0) in the load frame, found x = " + std::to_string(first.inTheLoadFrame.x));
+        CHECK_MSG(glm::length(first.afterTheNextTick - where) < 1e-5f,
+                  std::string(row.what) + ": and the next tick begins from that placement, not from the old local one (x = " + std::to_string(first.afterTheNextTick.x) + ")");
+        CHECK_MSG(glm::length(first.afterAFrameWithNoTick - where) < 1e-5f,
+                  std::string(row.what) + ": and a frame that runs no tick before the next draw draws it there with no slide (x = " + std::to_string(first.afterAFrameWithNoTick.x) + ")");
+        for (const float alpha : alphas) {
+            const ReRooted run = reRootAfterAFrameDrawnAt(alpha, row.platform, row.kept, level);
+            CHECK_MSG(run.alive && run.inTheLoadFrame == first.inTheLoadFrame && run.hash == first.hash,
+                      std::string(row.what) + ": a frame drawn at alpha " + std::to_string(alpha) + " leaves the same placement and the same state hash as one drawn at 0");
+            CHECK_MSG(run.afterTheNextTick == first.afterTheNextTick && run.hashAfterTheNextTick == first.hashAfterTheNextTick,
+                      std::string(row.what) + ": and the same next tick (alpha " + std::to_string(alpha) + ")");
+        }
+    }
+    std::remove(level.c_str());
+}
+
 static void testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce() {
     const std::string level = "test_sm_switch_events_tmp.scene";
     writeLevel(level, {"LevelA"}, false);
@@ -1295,6 +1394,7 @@ static void runTests() {
     testAnIncomingIdThatAKeptEntityHoldsIsRenumberedAndTheReferencesToItFollow();
     testAKeptEntitysDanglingReferenceIsNotCapturedByAnIncomingEntity();
     testAKeptInterpolatedEntityIsCutAtTheLoad();
+    testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhateverFrameTheLoadFellIn();
     testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce();
     testASwitchThatFailsDestroysNothing();
     testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo();

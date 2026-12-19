@@ -77,6 +77,20 @@ std::unordered_set<entt::entity> collectKept(entt::registry& registry) {
     return kept;
 }
 
+// The world's pose of an entity and of every ancestor of it, written into their TransformComponents (InterpolationSystem::PutWorldPoseBack): a Switch is applied after the
+// frame drew the interpolated bodies at its own alpha, and the world placement a re-root keeps is computed from those transforms. The walk is CurrentWorldMatrix's (the same
+// bound, an entity met twice ends it), so what it restores is what that reads.
+void putTheWorldsPoseBackAlongTheChain(entt::registry& registry, entt::entity entity) {
+    constexpr size_t kMaxChain = 256;
+    std::unordered_set<entt::entity> seen;
+    for (entt::entity current = entity; current != entt::null && registry.valid(current) && seen.size() < kMaxChain && seen.insert(current).second;) {
+        InterpolationSystem::PutWorldPoseBack(registry, current);
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
+        if (hierarchy == nullptr) break;
+        current = hierarchy->parent;
+    }
+}
+
 } // namespace
 
 void ForEachReference(entt::registry& registry, entt::entity entity, const std::function<void(EntityRef&)>& visit) {
@@ -110,9 +124,13 @@ void MakeRoom(entt::registry& registry, const Plan& plan) {
         if (parent == entt::null) continue;
         if (registry.valid(parent) && plan.kept.count(parent) != 0) continue;
 
+        // The placement it keeps is the SIMULATION's, never the picture's (review pass): the frame being loaded in has drawn every interpolated body at its alpha, and a number that
+        // depends on how the frame boundary fell would be a function of the frame rate in the hashed world. What is written is then the pose the simulation continues from.
+        putTheWorldsPoseBackAlongTheChain(registry, entity);
         const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
         hierarchy.parent = entt::null;
         TransformSystem::SetWorldMatrix(registry, entity, world);
+        InterpolationSystem::AdoptPose(registry, entity);
         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: it is a root now, at the world placement it had." << std::endl;
     }
 

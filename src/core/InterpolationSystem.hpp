@@ -71,6 +71,18 @@ public:
 
     // Snap for every interpolated entity and camera: a scene change, a level load, a respawn of the whole party.
     static void SnapAll(entt::registry& registry);
+
+    // THE WORLD'S POSE FOR ONE ENTITY, between ticks (card S19, review pass). BeginTick's put-back, for a caller that has to READ a transform when no tick is running and
+    // must not read the picture: TransformComponent holds the pose Apply drew at the frame's alpha, which a number the simulation continues from must never depend on. After it
+    // the entity's TransformComponent is what the next BeginTick would restore (the engine-made component's rule included: a write made since the draw is the world's value),
+    // and the drawing history is cleared as BeginTick clears it. An entity with no interpolated component, or one that has not run a whole tick (`captured`), is left as it is:
+    // its transform IS the world's pose. The one caller is a scene Switch that re-roots a kept entity (core/SceneSwitch.cpp), which reads the pose of the entity and of each ancestor.
+    static void PutWorldPoseBack(entt::registry& registry, entt::entity entity);
+
+    // The entity's TransformComponent is now its pose in the simulation, written by something other than a tick (a Switch re-rooting it at its world placement): the
+    // interpolation's `current` and `previous` are made it, so the next BeginTick restores THIS pose over the picture and not the one the entity had before the write, and a frame
+    // that runs no tick before the next draw draws it there, with no slide from the old one. Nothing for an entity with no interpolated component. A cut asked for (Snap) stays asked for.
+    static void AdoptPose(entt::registry& registry, entt::entity entity);
 };
 
 } // namespace Supersonic

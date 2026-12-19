@@ -83,6 +83,7 @@
 #include "core/InputRecording.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/LayerStack.hpp"
+#include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/MovingPlatformSystem.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -3448,6 +3449,105 @@ void testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRe
         CHECK_MSG(probe->rows[4].stayOrExitAnywhere == 0, "and no entity of the new scene reads a Stay or an Exit: nothing was touching before this tick (" + std::to_string(probe->rows[4].stayOrExitAnywhere) + ")");
     }
     restInput();
+}
+
+// S19 (review pass, finding 1): a layer that moves an interpolated platform every tick, hashes the world after every tick and asks for a SWITCH on one of them. The platform is the
+// parent of a kept entity, so the Switch re-roots that entity at its world placement; the frame the load is applied in has drawn the platform at ITS alpha, and the placement
+// must not depend on it.
+struct PlatformMover final : EngineLayer {
+    entt::entity platform{entt::null};
+    uint64_t at{0};
+    std::string scene;
+    std::vector<uint64_t> hashes;
+    float platformXWhenAsked{0.0f};   // where the simulation had the platform on the tick that asked
+    const char* Name() const override { return "PlatformMover"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (registry.valid(platform)) registry.get<TransformComponent>(platform).position.x += 0.1f;
+        hashes.push_back(StateHash::Compute(registry));
+        if (hashes.size() == at) {
+            platformXWhenAsked = registry.get<TransformComponent>(platform).position.x;
+            registry.ctx().get<SceneManager*>()->RequestLoad(scene, LoadMode::Switch);
+        }
+    }
+};
+
+void testASwitchThatReRootsAKeptEntityLeavesTheSameWorldAtAnyFrameStep() {
+    // A recording is a list of ticks and a replay may be run at any frame step, so what a load writes into the world must be a function of the ticks and never of the frame it was applied in.
+    // The same world is run at six frame steps through the driver's frame (the app's own order: the frame's interpolation is drawn BEFORE the load is applied); the state hash of
+    // every tick, across the load, must be the same at every step. One step is exactly one tick a frame (the draw is at alpha 0), the others fall at an alpha of their own.
+    const fs::path level = scratchDirectory() / "s19_reroot_level.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        const entt::entity entity = source.create();
+        source.emplace<TagComponent>(entity, "NextLevel");
+        source.emplace<TransformComponent>(entity);
+        EntityIds::Assign(source, entity);
+        CHECK_MSG(SceneSerializer::Serialize(source, level.string()).ok, "the next level is written");
+    }
+    struct Result {
+        std::vector<uint64_t> hashes;
+        bool switched{false};
+        float keptX{0.0f};           // where the kept entity stands when the run ends
+        float expectedKeptX{0.0f};   // the platform's x on the tick that asked, plus the kept entity's local 1: its world placement then, which a root keeps
+    };
+    const auto run = [&level](float frameStep, bool keptInterpolated) {
+        restInput();
+        DriverWorld w;
+        w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+        w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+        EntityIds::Attach(w.registry);
+        const entt::entity platform = w.registry.create();
+        w.registry.emplace<TagComponent>(platform, "Platform");
+        w.registry.emplace<TransformComponent>(platform).position = glm::vec3(10.0f, 0.0f, 0.0f);
+        w.registry.emplace<InterpolatedTransformComponent>(platform);
+        const entt::entity kept = w.registry.create();
+        w.registry.emplace<TagComponent>(kept, "Player");
+        w.registry.emplace<TransformComponent>(kept).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        w.registry.emplace<HierarchyComponent>(kept, platform);
+        w.registry.emplace<PersistOnLoadComponent>(kept);
+        if (keptInterpolated) w.registry.emplace<InterpolatedTransformComponent>(kept);
+        EntityIds::Assign(w.registry, platform);
+        EntityIds::Assign(w.registry, kept);
+        auto moverOwner = std::make_unique<PlatformMover>();
+        PlatformMover* mover = moverOwner.get();
+        mover->platform = platform;
+        mover->at = 46;
+        mover->scene = level.string();
+        w.layers.Push(std::move(moverOwner), w.registry);
+
+        legacy::FrameIn in;
+        in.deltaTime = frameStep;
+        for (int frame = 0; frame < 400 && mover->hashes.size() < 140; ++frame) appFrame(w, in);
+        Result result;
+        result.hashes = mover->hashes;
+        result.switched = findByTag(w.registry, "NextLevel") != entt::null && w.registry.valid(kept) && !w.registry.valid(platform) &&
+                          w.registry.get<HierarchyComponent>(kept).parent == entt::null;
+        result.keptX = w.registry.valid(kept) ? w.registry.get<TransformComponent>(kept).position.x : 0.0f;
+        result.expectedKeptX = mover->platformXWhenAsked + 1.0f;
+        restInput();
+        return result;
+    };
+    for (const bool keptInterpolated : {false, true}) {
+        const std::string which = keptInterpolated ? "an interpolated platform under an interpolated kept entity" : "an interpolated platform under a plain kept entity";
+        const Result reference = run(1.0f / 60.0f, keptInterpolated);
+        CHECK_MSG(reference.switched && reference.hashes.size() >= 140, which + ": the reference run switched levels and ran its ticks (" + std::to_string(reference.hashes.size()) + ")");
+        CHECK_MSG(reference.keptX == reference.expectedKeptX,
+                  which + ": the kept entity stands where it stood in the world on the tick that asked, " + std::to_string(reference.expectedKeptX) + " (found " + std::to_string(reference.keptX) + ")");
+        for (const float step : {0.0249f, 0.05f, 0.0123f, 0.0151f, 0.0199f, 0.0333f}) {
+            const Result other = run(step, keptInterpolated);
+            CHECK_MSG(other.switched && other.hashes.size() >= 140, which + ": the run at a frame step of " + std::to_string(step) + " switched levels too");
+            CHECK_MSG(other.keptX == other.expectedKeptX, which + ": and at a frame step of " + std::to_string(step) + " the kept entity stands where it stood (found " + std::to_string(other.keptX) + ", wanted " + std::to_string(other.expectedKeptX) + ")");
+            size_t firstDifference = 0;
+            const size_t common = std::min(reference.hashes.size(), other.hashes.size());
+            while (firstDifference < common && reference.hashes[firstDifference] == other.hashes[firstDifference]) ++firstDifference;
+            CHECK_MSG(firstDifference == common,
+                      which + ": the world after every tick is the same at a frame step of " + std::to_string(step) + " as at 1/60 (the first difference is at tick " +
+                          std::to_string(firstDifference + 1) + " of " + std::to_string(common) + "; the load was asked for on tick 46)");
+        }
+    }
+    std::error_code ec;
+    fs::remove(level, ec);
 }
 
 // A layer whose state is a function of EVERY field of EVERY event the tracker holds: it folds the phase, the partner, the normal, the trigger flag, the point, the impulse and
@@ -8578,6 +8678,7 @@ static void runTests() {
     testTheTickHandsTheTrackerThePairsTheSolverSawComing();
     testTheApproachingListBelongsToTheTickThatMadeIt();
     testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter();
+    testASwitchThatReRootsAKeptEntityLeavesTheSameWorldAtAnyFrameStep();
     testAWorldWhoseHashDependsOnEveryFieldOfTheEventsIsTheSameAtAnyCadenceInBothWirings();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
