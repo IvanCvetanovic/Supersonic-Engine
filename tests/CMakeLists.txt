@@ -173,6 +173,11 @@ add_engine_test(test_userdata)
 # SKIP_RETURN_CODE 77: the user-file layer's fault injection needs a way to take the write permission away (becoming `nobody` as root, a chmod otherwise), a resource limit
 # and a fork; a leg this machine cannot make says NOT CHECKED (tests/TestHarness.hpp notChecked), and a suite that passed everything it ran and ended with one is Skipped.
 set_tests_properties(test_userdata PROPERTIES SKIP_RETURN_CODE 77)
+# The player's options as a file (S20, steps 2 and 3): the tolerant read, the write, the file's recovery, Apply against stand-ins, the controls over a real
+# authored map, and the claim that a settings file changes nothing a run computes (a run of MainScene under two user-data folders hashes the same and one's
+# recording replays under the other, with the control that a layer reading a setting into a transform does not). It runs MainScene, so from the repository root.
+add_engine_test(test_savegame)
+set_tests_properties(test_savegame PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_mixer)
 # The Android sound's policy, pure and header-only: when a stream is closed, opened anew and retried
 # (core/AudioStreamKeeper.hpp), and when the app has earned its sound back (platform/AudioWake.hpp).

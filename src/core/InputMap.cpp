@@ -924,7 +924,8 @@ bool SaveControlOverrides(const std::string& overridesPath, std::string& error) 
         error = "there is nowhere to save the controls";
         return false;
     }
-    const InputMap diff = playersControls(g_authored).DiffAgainst(g_authored);
+    InputMap diff;
+    if (!ExportPlayerControls(diff, error)) return false;
     std::error_code ec;
     if (diff.IsEmpty()) {
         // Nothing differs from the authored map: the player's file, if there is one, is out of date, and a next start reads none.
@@ -932,6 +933,28 @@ bool SaveControlOverrides(const std::string& overridesPath, std::string& error) 
         return true;
     }
     return InputMap::Save(diff, overridesPath, error);
+}
+
+bool ExportPlayerControls(InputMap& changes, std::string& error) {
+    if (!g_haveAuthored) {
+        error = "no authored map was applied at startup, so there is nothing for the controls to differ from";
+        return false;
+    }
+    changes = playersControls(g_authored).DiffAgainst(g_authored);
+    return true;
+}
+
+bool ImportPlayerControls(const InputMap& changes, std::string& error) {
+    if (!g_haveAuthored) {
+        error = "no authored map was applied at startup, so there is nothing for the controls to change";
+        return false;
+    }
+    // Through ApplyMapKeepingBinds, as a reset is: what the game's own code bound stays bound, and a replay refuses it.
+    if (!Input::ApplyMapKeepingBinds(g_authored.Overlay(changes))) {
+        error = "the controls could not be applied (a replay is running)";
+        return false;
+    }
+    return true;
 }
 
 bool ResetControlOverrides(const std::string& overridesPath, std::string& error) {
