@@ -63,6 +63,16 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 Not run on the cloud, and why: `physics_bench` (nothing under physics or transforms changed), `options` (no CMake file changed), `frames`, `fixtures` and `speed` (no pass, shader, picture or counted work changed: the
 Inspector's checkbox is editor UI), the validation tree, ASan and TSan (the orchestrator's), MSVC, a real GPU, either game.
 
+## The review pass (19 December 2026), and what it changed in this file
+
+An independent review of the branch found nine things; the pass re-checked each against the code and fixed what was real (the card's As built, "The review and fix pass", and UPGRADING.md's "S19, the review pass" have them in full).
+What changes for the person verifying: **a Switch re-roots a kept entity at the SIMULATION's pose**, so the same recording reproduces at any frame step (the reviewer's recording of a kept child of an interpolated platform reproduced at three frame steps and diverged at six others before; after the fix
+`SupersonicHeadless` reproduces my copy of it at all eight steps I tried, `/home/user/w4-evidence/S19/review/e2e/` on the cloud box, and `test_simdriver`'s new case holds the same at seven frame steps through the driver: it runs in every `ctest`, so L1 and L2 carry it);
+a re-root that cannot keep a shear logs one Warning (so a `[SceneSwitch] ... was sheared` line in a game's log is this, not a failure); the editor's second Play after a failed load starts with no failure on record (L9);
+the replay file's `load` line cannot say a path it could not read back; the id rule is "the counter is never put back", not "ids are not reissued". **The counts above moved:** `test_scenemanager` 307 to 528, `test_replay` 2638 to 2647,
+`test_simdriver` 2019 to 2060 with the plugin (2005 to 2046 with none beside the binary: the floor). **No pin, recording, corpus trace or checkpoint moved** (the replay pins and the corpus were run again at the pass's tip: see the card).
+The eighth claim of the card's interaction list, that `test_hotreload` holds hot reload across a Switch, was never true: it is L8 below.
+
 ## What the cloud could not implement or test
 
 | What | Why the cloud could not | Step |
@@ -79,7 +89,7 @@ Inspector's checkbox is editor UI), the validation tree, ASan and TSan (the orch
 
 | What | Expected | Why |
 |---|---|---|
-| ctest on MSVC, Debug and Release | every entry passes (`test_hotreload` RUNS for a user who cannot write into the plugin folder; `test_inputmap` may end Skipped as in the cloud); `test_scenemanager` 307, `test_serialize` 1513, `test_undo` 576, `test_determinism` 590, `test_replay` 2638, `test_simdriver` 2019 (2005 with no plugin beside the binary, which is its floor), `test_scriptabi` 1515, `test_scripts` 388 (a build without the plugin runs fewer: its floor is 234), `test_layerstack` 82, `test_hotreload` 116 | the counts are the cloud's; a platform may differ only in a Skipped leg, never a failure |
+| ctest on MSVC, Debug and Release | every entry passes (`test_hotreload` RUNS for a user who cannot write into the plugin folder; `test_inputmap` may end Skipped as in the cloud); `test_scenemanager` 528, `test_serialize` 1513, `test_undo` 576, `test_determinism` 590, `test_replay` 2647, `test_simdriver` 2060 (2046 with no plugin beside the binary, which is its floor), `test_scriptabi` 1515, `test_scripts` 388 (a build without the plugin runs fewer: its floor is 234), `test_layerstack` 82, `test_hotreload` 116 | the counts are the cloud's; a platform may differ only in a Skipped leg, never a failure |
 | `MainScene`, `TimeStutter`, `RandomWalk`, `SignalDemo`, `AnimationDemo`, `CameraFollowDemo` replays | the checkpoints in `tools/check.sh` (`PIN_*`), unchanged, on MSVC and on both CPUs | `runTick == tick` in a run that never loads after its first tick |
 | `LevelSwitchReplace` and `LevelSwitchSwitch` replays | `PIN_LEVELSWITCH_REPLACE` and `PIN_LEVELSWITCH_SWITCH` above; each recording is 443 and 441 bytes on the cloud and holds one `load 46 replace ...` or `load 46 switch ...` line | the two scenes differ in one tag and one script parameter, so the first checkpoint differs by the tag's hash term and the script's parameters and the later ones by the world |
 | `test_replay`'s two-scene test | checkpoints `0:4b4f6070b2b09b25,60:94568de850e94d2c,100:f2badbc0f2afe701` (the first is MainScene's, which the file's first scene is) | the suite asserts them; read the line it prints if it fails |
@@ -185,6 +195,28 @@ Expect the last block, "a level change (S19)", to print a Replace in a fraction 
 about a quarter of the Switch's time and 21,264 of its 21,671 allocations, and the line "a Switch costs ... more than a Replace here" to be about two milliseconds for the 4,996 entities destroyed. **What it means:** the cloud's numbers are on a shared four-core box; if a laptop reads a
 Switch of this world at more than about 10 ms, or `MakePlan` as most of it, hoisting the plan's per-walk containers (the first thing ARCHITECTURE.md 8i names) is a card, with the numbers; it is a finding to report, not
 a reason to change the code on the spot.
+
+### L8: Hot reload of `GameScripts` across a Switch (Windows, and one laptop)
+
+The card said `test_hotreload` held this and it does not (that suite never loads a scene, and it ends Skipped as root on the cloud box). The claim is that the scripts of a KEPT entity are bound by name, as at any time, so a reload after a Switch (or across one) swaps their code and keeps their state.
+Copy `assets/scenes/LevelSwitchSwitch.scene` to a path of your own and add `"PersistOnLoad": true` to the entity that holds `LevelSwitchScript` (the conductor), so the plugin script is on a kept entity; open the copy in the editor and press Play. After the level change (about
+three quarters of a second), rebuild the plugin twice:
+
+```
+cmake --build build --config Debug --target GameScripts
+cmake --build build --config Debug --target GameScripts
+```
+
+Expect the statistics panel's reload count to go up by one each time, `[HotReload] loaded GameScripts ...` twice in the log, no crash, and the conductor's script (select it: its state `ticks` in the Inspector, if the panel shows script state) to go on counting
+from where it was and not from zero (the state is the entity's, the code is the plugin's). **What a failure means:** a script that restarts at 0 after the reload is the plugin's state being copied into the new code by a key the Switch did not keep; a crash is a script token
+(it carries the scene generation) held across the load by the plugin: say which. If the Inspector shows no script state, say so and judge by the log alone.
+
+### L9: The editor's second Play after a failed load (one laptop)
+
+`SceneManager::LastLoadFailed()` used to survive Stop and Play in the editor, because the manager lives outside the registry; `PlayMode::Play` and `Stop` now forget it (`test_scenemanager` holds the logic with a manager of its own and a `PlayMode`, with no window).
+To see it with the editor: move `assets/scenes/LevelSwitchNext.scene` to a name of your own, open `LevelSwitchReplace.scene`, press Play and wait two seconds (the level change fails and the world stays; the log says the scene is missing), press Stop, put the file back and Play again, then Stop.
+Expect the second Play to run the level change as the file says and no `loadFailed` global set by the first tick of it (the script writes `loadFailed` only when `lastLoadFailed` answers 1; the editor has no panel for globals, so this is judged from the second Play reaching the new level
+and the log showing no second failure). **What a failure means:** a second Play that behaves as if the first load had failed is `ForgetLastLoad` not reaching the manager the editor owns (`PlayMode` reads the one the registry publishes: say whether the editor published it).
 
 ## Outcome
 

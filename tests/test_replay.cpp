@@ -3407,19 +3407,21 @@ static void testASceneLoadLineRoundTripsAndOnlyThenIsTheFileVersionThree() {
     awkward.sceneLoads.push_back({3, LoadMode::Replace, false, "   "});
     awkward.sceneLoads.push_back({4, LoadMode::Switch, false, ""});
     awkward.sceneLoads.push_back({5, LoadMode::Replace, false, "  padded \t name.scene  "});
+    awkward.sceneLoads.push_back({5, LoadMode::Switch, false, "\t \t"});   // blank by tabs (the review pass's mutation sweep: a writer that counted only spaces made a file nobody could read)
     const std::string awkwardText = InputRecording::Write(awkward);
     const InputRecording awkwardBack = InputRecording::Parse(awkwardText, "awkward");
     CHECK_MSG(awkwardBack.ok, "a file Write made from paths with a line break or nothing visible in them reads back: " + awkwardBack.error);
-    if (awkwardBack.ok && awkwardBack.sceneLoads.size() == 5) {
+    if (awkwardBack.ok && awkwardBack.sceneLoads.size() == 6) {
         CHECK_MSG(awkwardBack.sceneLoads[0].path == "a?b.scene" && awkwardBack.sceneLoads[1].path == "carriage?",
                   "a line break in a path is written as a question mark: '" + awkwardBack.sceneLoads[0].path + "', '" + awkwardBack.sceneLoads[1].path + "'");
-        CHECK_MSG(awkwardBack.sceneLoads[2].path == "?" && awkwardBack.sceneLoads[3].path == "?", "and a path that is blank or empty is written as one");
+        CHECK_MSG(awkwardBack.sceneLoads[2].path == "?" && awkwardBack.sceneLoads[3].path == "?" && awkwardBack.sceneLoads[5].path == "?" && awkwardBack.sceneLoads[5].mode == LoadMode::Switch,
+                  "and a path that is blank (by spaces or by tabs) or empty is written as one");
         CHECK_MSG(awkwardBack.sceneLoads[4].path == "  padded \t name.scene  ", "while spaces at either end and a tab inside are kept exactly");
         CHECK_MSG(awkwardBack.sceneLoads[0].mode == LoadMode::Replace && awkwardBack.sceneLoads[1].mode == LoadMode::Switch && awkwardBack.sceneLoads[0].tick == 1 && awkwardBack.sceneLoads[4].tick == 5,
                   "the ticks and the modes are as they were");
         CHECK_MSG(InputRecording::Write(awkwardBack) == awkwardText, "and a second write is the first byte for byte");
     } else if (awkwardBack.ok) {
-        CHECK_MSG(false, "the five loads are read back (found " + std::to_string(awkwardBack.sceneLoads.size()) + ")");
+        CHECK_MSG(false, "the six loads are read back (found " + std::to_string(awkwardBack.sceneLoads.size()) + ")");
     }
 
     const InputRecording twice = InputRecording::Parse(head + "load 3 replace a.scene\nload 3 replace b.scene\nend 5\n", "twice");

@@ -842,6 +842,13 @@ static void testAReRootThatCannotKeepTheShearOfAnUnevenlyScaledParentSaysSoAndOn
     const entt::entity uniform = hang("Uniform", "EvenParent", glm::vec3(2.0f), glm::vec3(0.4f, 0.7f, -0.3f), glm::vec3(1.0f, 2.0f, 0.5f));
     const entt::entity unrotated = hang("Unrotated", "StretchedParent", glm::vec3(3.0f, 1.0f, 1.0f), glm::vec3(0.0f), glm::vec3(1.0f, 2.0f, 1.0f));
     const entt::entity quarterTurn = hang("QuarterTurn", "SquashedParent", glm::vec3(3.0f, 1.0f, 1.0f), glm::vec3(0.0f, 0.0f, 1.5707964f), glm::vec3(1.0f));
+    const entt::entity mild = hang("MildShear", "AlmostEvenParent", glm::vec3(1.05f, 1.0f, 1.0f), glm::vec3(0.0f, 0.0f, 0.3f), glm::vec3(1.0f));   // 1.4 percent of the matrix: a shear all the same
+    // A turn about the x axis under a parent stretched in x and y alike: the first column of the world matrix is exactly the stretch, and the shear is in the other two (the
+    // mutation sweep of the review pass showed a comparison of the first column alone passed the first four rows, which it must not).
+    const entt::entity aboutX = hang("AboutX", "FlatParent", glm::vec3(3.0f, 3.0f, 1.0f), glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(1.0f));
+    // A huge placement that is no shear at all: float error of a decomposition grows with the terms, so the tolerance is relative to them (a tolerance of one part in a thousand
+    // of 1 would report the rounding of a world scaled a hundred thousand times).
+    const entt::entity huge = hang("Huge", "VastParent", glm::vec3(100000.0f), glm::vec3(0.4f, 0.7f, -0.3f), glm::vec3(1.0f, 2.0f, 0.5f));
     const glm::mat4 shearedWorld = TransformSystem::CurrentWorldMatrix(registry, sheared);
 
     Log::Clear();
@@ -849,12 +856,17 @@ static void testAReRootThatCannotKeepTheShearOfAnUnevenlyScaledParentSaysSoAndOn
     const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
     std::remove(level.c_str());
     CHECK_MSG(result.ok, result.message);
-    if (!registry.valid(sheared) || !registry.valid(uniform) || !registry.valid(unrotated) || !registry.valid(quarterTurn)) { CHECK_MSG(false, "the kept entities are alive"); return; }
+    if (!registry.valid(sheared) || !registry.valid(uniform) || !registry.valid(unrotated) || !registry.valid(quarterTurn) || !registry.valid(mild) || !registry.valid(aboutX) || !registry.valid(huge)) {
+        CHECK_MSG(false, "the kept entities are alive");
+        return;
+    }
 
-    CHECK_MSG(loggedLines(Log::Level::Warning, "Sheared") == 1 && loggedLines(Log::Level::Warning, "sheared") == 1,
-              "the child that lost its shear is named in one warning: " + std::to_string(loggedLines(Log::Level::Warning, "Sheared")) + " naming it, " + std::to_string(loggedLines(Log::Level::Warning, "sheared")) + " saying what");
-    CHECK_MSG(loggedLines(Log::Level::Warning, "") == 1, "and it is the only warning of the load (a rotation under a uniform scale, a stretch with no rotation, and a quarter turn that is a permutation are all kept exactly): " + std::to_string(loggedLines(Log::Level::Warning, "")));
-    CHECK_MSG(loggedLines(Log::Level::Info, "is a root now") == 4, "each re-root still has its Info line");
+    CHECK_MSG(loggedLines(Log::Level::Warning, "Sheared") == 1 && loggedLines(Log::Level::Warning, "was sheared (a rotated child") == 3,
+              "the child that lost its shear is named in one warning: " + std::to_string(loggedLines(Log::Level::Warning, "Sheared")) + " naming it, " + std::to_string(loggedLines(Log::Level::Warning, "was sheared (a rotated child")) + " saying what (one for each of the three sheared children)");
+    CHECK_MSG(loggedLines(Log::Level::Warning, "MildShear") == 1, "a shear of a few percent is one all the same, and is named too");
+    CHECK_MSG(loggedLines(Log::Level::Warning, "AboutX") == 1, "a shear that leaves the first column alone is reported too");
+    CHECK_MSG(loggedLines(Log::Level::Warning, "") == 3, "and those three are the only warnings of the load (a rotation under a uniform scale, a stretch with no rotation, a quarter turn that is a permutation and a world a hundred thousand times as large with nothing sheared in it are all kept as they were): " + std::to_string(loggedLines(Log::Level::Warning, "")));
+    CHECK_MSG(loggedLines(Log::Level::Info, "is a root now") == 7, "each re-root still has its Info line");
     // The nearest TRS is what is kept, and it is the same every run: the position is exact, and the warning is not a refusal to re-root.
     const HierarchyComponent* hierarchy = registry.try_get<HierarchyComponent>(sheared);
     CHECK_MSG(hierarchy == nullptr || hierarchy->parent == entt::null, "the child is a root all the same");
@@ -1097,6 +1109,81 @@ static void testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhatever
     std::remove(level.c_str());
 }
 
+static void testAReRootAdoptsTheRotationAndTheScaleToo() {
+    // The re-root writes the world's rotation and scale into the kept entity's transform as well as its position, and a hand-made InterpolatedTransformComponent on it must start
+    // from all three: a frame that runs no tick before the next draw draws the slide from `previous` to `current`, and a `previous` that was left at the old local rotation or
+    // scale drew the entity turning and growing into its new pose (the mutation sweep of the review pass: the position alone was held).
+    const std::string level = "test_sm_switch_adopt_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    const entt::entity platform = registry.create();
+    registry.emplace<TagComponent>(platform, "Platform");
+    TransformComponent& platformTransform = registry.emplace<TransformComponent>(platform);
+    platformTransform.position = glm::vec3(10.0f, 0.0f, 0.0f);
+    platformTransform.rotation = glm::vec3(0.0f, 0.0f, 0.6f);
+    platformTransform.scale = glm::vec3(2.0f);
+    const entt::entity kept = registry.create();
+    registry.emplace<TagComponent>(kept, "Player");
+    registry.emplace<TransformComponent>(kept).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(kept, platform);
+    registry.emplace<PersistOnLoadComponent>(kept);
+    auto& interp = registry.emplace<InterpolatedTransformComponent>(kept);
+    interp.previousPosition = interp.currentPosition = glm::vec3(1.0f, 0.0f, 0.0f);
+    interp.captured = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    if (!registry.valid(kept)) { CHECK_MSG(false, "the kept entity is alive"); return; }
+    const TransformComponent adopted = registry.get<TransformComponent>(kept);
+    CHECK_MSG(glm::length(adopted.rotation) > 0.1f && adopted.scale.x > 1.9f, "(the setup: the world placement the re-root wrote turns and enlarges what the local one did not)");
+
+    InterpolationSystem::Apply(registry, 0.5f);   // the next frame ran no tick
+    const TransformComponent& drawn = registry.get<TransformComponent>(kept);
+    CHECK_MSG(glm::length(drawn.position - adopted.position) < 1e-6f, "a frame with no tick draws the adopted position, with no slide");
+    CHECK_MSG(glm::length(drawn.rotation - adopted.rotation) < 1e-6f, "and the adopted rotation: " + std::to_string(drawn.rotation.z) + " against " + std::to_string(adopted.rotation.z));
+    CHECK_MSG(glm::length(drawn.scale - adopted.scale) < 1e-6f, "and the adopted scale: " + std::to_string(drawn.scale.x) + " against " + std::to_string(adopted.scale.x));
+}
+
+static void testAReRootUnderAParentRingTerminatesAndLeavesTheKeptEntityAtTheWorldPlacementItHad() {
+    // No scene the engine writes holds a ring of parents, a hand-made one can: the walk up the chain that puts the world's pose back has a bound and ends at an entity it met, as
+    // TransformSystem::CurrentWorldMatrix's does, so a ring is read the way that reads it and is not walked for ever.
+    const std::string level = "test_sm_switch_ring_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    const entt::entity a = registry.create();
+    registry.emplace<TagComponent>(a, "RingA");
+    registry.emplace<TransformComponent>(a).position = glm::vec3(3.0f, 0.0f, 0.0f);
+    const entt::entity b = registry.create();
+    registry.emplace<TagComponent>(b, "RingB");
+    registry.emplace<TransformComponent>(b).position = glm::vec3(0.0f, 5.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(a, b);
+    registry.emplace<HierarchyComponent>(b, a);
+    const entt::entity kept = registry.create();
+    registry.emplace<TagComponent>(kept, "Player");
+    registry.emplace<TransformComponent>(kept).position = glm::vec3(1.0f, 0.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(kept, a);
+    registry.emplace<PersistOnLoadComponent>(kept);
+    for (const entt::entity entity : {a, b, kept}) {
+        auto& interp = registry.emplace<InterpolatedTransformComponent>(entity);
+        interp.previousPosition = interp.currentPosition = registry.get<TransformComponent>(entity).position;
+        interp.captured = true;
+    }
+
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(registry.valid(kept) && !registry.valid(a) && !registry.valid(b), "the ring is gone and the kept entity is not");
+    if (!registry.valid(kept)) return;
+    const HierarchyComponent* hierarchy = registry.try_get<HierarchyComponent>(kept);
+    CHECK_MSG(hierarchy == nullptr || hierarchy->parent == entt::null, "and it is a root");
+}
+
 static void testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds() {
     // `lastLoadFailed` is read by a script from the manager, which lives outside the registry: in no hash, no snapshot and no replay. A recording only reproduces the loads the run made, so
     // the answer a run starts with must not be the previous run's: in the editor a failed load in Play 1 left it true through Stop and into the first tick of Play 2, where a fresh start reads
@@ -1209,6 +1296,7 @@ static void testTheLookupsAfterASwitchSeeTheKeptAndTheNewEntitiesAndAnameBothHol
         CHECK_MSG(found.size() == 2, "a name both hold finds both: " + std::to_string(found.size()));
         for (const entt::entity entity : found) answers.sharedIds.push_back(EntityIds::Of(registry, entity));
         CHECK_MSG(!found.empty() && found.front() == sharedKept, "the kept one first: the order is ascending by stable id, the survivor holds the smaller, and the incoming one was renumbered past it");
+        CHECK_MSG(EntityLookup::FindByName(registry, "Shared") == sharedKept, "and FindByName, which keeps the least key in one pass, answers that same kept entity");
         EntityLookup::FindInGroup(registry, "props", found);
         for (const entt::entity entity : found) answers.propsIds.push_back(EntityIds::Of(registry, entity));
         CHECK_MSG(found.size() == 2 && found.front() == player, "a group holds the kept entity and the file's, and not the destroyed Enemy that was in it");
@@ -1849,6 +1937,8 @@ static void runTests() {
     testAKeptInterpolatedEntityIsCutAtTheLoad();
     testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhateverFrameTheLoadFellIn();
     testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce();
+    testAReRootAdoptsTheRotationAndTheScaleToo();
+    testAReRootUnderAParentRingTerminatesAndLeavesTheKeptEntityAtTheWorldPlacementItHad();
     testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds();
     testTheLookupsAfterASwitchSeeTheKeptAndTheNewEntitiesAndAnameBothHoldResolvesTheSameWayEveryTime();
     testAKeptPrefabInstanceKeepsItsWholeTreeAndAnInstanceOfAnUntaggedPrefabGoes();
@@ -1876,5 +1966,6 @@ static void runTests() {
 // and a file that only names the counter) make it 307. Nothing in this suite is conditional on the machine, so the floor is the count.
 // S19's review pass: a Switch re-roots at the simulation's pose at any alpha (four worlds drawn at five alphas), a failed load is forgotten by Play and Stop, the shear a re-root cannot keep is warned about
 // (and the three that it can are silent), the id check that says what a Switch reserves, and the seven interaction cases (lookups, a kept prefab tree, an effect's remaining life, a camera rig, the time dial,
-// a socket, a kept audio source and the ledger) make it 512 (GCC 13.3, Release). Nothing in this suite is conditional on the machine or on a plugin: the audio case runs on a headless engine and writes its own clip.
-TEST_MAIN("test_scenemanager", 512)
+// a socket, a kept audio source and the ledger) make it 512, and the mutation pass of the review (a re-root adopts the rotation and the scale too, a ring of parents ends the walk, two shears more and a huge
+// placement that has none, a mild shear, the first name a lookup finds) make it 528 (GCC 13.3, Release). Nothing in this suite is conditional on the machine or on a plugin: the audio case runs on a headless engine and writes its own clip.
+TEST_MAIN("test_scenemanager", 528)

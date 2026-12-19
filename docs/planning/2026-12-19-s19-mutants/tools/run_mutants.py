@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # (MUTANTS_MODULE=mutants4 python3 run_mutants.py WT OUT [ids|all] runs the stage-4 list.) (Harness of the S13 mutants, from the S2 one: a mutant may name the suites that can see it, and the suites that need a device run under xvfb-run -a with SUPERSONIC_REQUIRE_DEVICE=1.) Applies each mutant of mutants.py to the scratch worktree, builds, runs the suites, restores. One line per mutant on stdout (TSV) and a patch per mutant in OUT/patches.
-import subprocess, sys, os, time, json, difflib, signal
+import subprocess, sys, os, time, json, difflib, signal, re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 WT = sys.argv[1]
 OUT = sys.argv[2]
@@ -68,14 +68,17 @@ for mut in mutants.M:
             print('%s\tBUILD-ERROR\t\t%s | %s' % (mut['id'], mut['what'], err[0][-120:] if err else ''), flush=True)
             continue
         failed = []
+        ats = []
         first = ''
         for suite in suites:
             try:
                 r = sh('ulimit -v 3000000; ./build/tests/%s' % suite, timeout=SUITE_LIMIT)
             except subprocess.TimeoutExpired:   # a mutant can make a loop endless: the group is killed, and a hang is a kill, as in sweep.py
                 r = subprocess.CompletedProcess('', 124, 'FAIL hang\n\n(over %d seconds: a hang)\n' % SUITE_LIMIT, '')
-            if r.returncode != 0:
+            if r.returncode not in (0, 77):   # 77 is a Skipped suite (test_simdriver with no plugin beside it: its other checks ran and passed): not a kill
                 failed.append(suite)
+                at = re.findall(r'FAIL \S*?([A-Za-z0-9_]+\.cpp):(\d+)', r.stdout)   # which checks failed (the review pass of S19 reads which CASE caught a mutant)
+                if at: ats.append('%s@%s' % (suite, ','.join(sorted(set(n for _, n in at), key=int)[:8])))
                 if not first:
                     lines = r.stdout.splitlines()
                     for i, l in enumerate(lines):
@@ -84,6 +87,6 @@ for mut in mutants.M:
                             break
                     if not first: first = '%s: exit %d' % (suite, r.returncode)
         status = 'KILLED' if failed else 'SURVIVED'
-        print('%s\t%s\t%s\t%s | %s | %ds' % (mut['id'], status, ','.join(failed), mut['what'], first, time.time() - t0), flush=True)
+        print('%s\t%s\t%s\t%s | %s | at %s | %ds' % (mut['id'], status, ','.join(failed), mut['what'], first, ' '.join(ats), time.time() - t0), flush=True)
     finally:
         restore(mut['file'])
