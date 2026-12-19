@@ -16,6 +16,7 @@
 #include "core/ComponentFields.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/GlobalState.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -29,6 +30,7 @@
 #include "core/TransformSystem.hpp"
 
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -1000,6 +1002,117 @@ static void testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity() {
     CHECK_MSG(hashA == hashB, "and the same hash");
 }
 
+// ---- S19, step 4: the globals, which a load does not touch ---------------------------------------------------------------------------------
+
+static void testTheGlobalStoreHoldsNumbersAndStringsInSortedOrderAndRefusesWhatItCannotCarry() {
+    entt::registry registry;
+    CHECK_MSG(GlobalState::Find(static_cast<const entt::registry&>(registry)) == nullptr, "a registry that never set a global has no store (a read does not make one)");
+    GlobalState& store = GlobalState::Of(registry);
+    CHECK_MSG(&GlobalState::Of(registry) == &store, "Of makes the store once");
+    CHECK_MSG(store.Empty() && GlobalState::Find(static_cast<const entt::registry&>(registry)) == &store, "made, and empty");
+
+    CHECK(store.SetFloat("score", 12.5f) == GlobalState::SetResult::Ok);
+    CHECK(store.SetFloat("lives", 3.0f) == GlobalState::SetResult::Ok);
+    CHECK(store.SetString("slot", "B") == GlobalState::SetResult::Ok);
+    CHECK_MSG(store.HasFloat("score") && store.GetFloat("score") == 12.5f, "a number comes back as it went in");
+    CHECK_MSG(store.GetFloat("nothing", 7.0f) == 7.0f && !store.HasFloat("nothing"), "a name that is not there answers the fallback");
+    CHECK_MSG(store.HasString("slot") && store.GetString("slot") == "B" && store.GetString("score").empty(), "a string is its own kind: a number's name is not a string's");
+    CHECK_MSG(!store.HasString("score") && !store.HasFloat("slot"), "the two kinds are two namespaces");
+    CHECK_MSG(store.FloatCount() == 2 && store.StringCount() == 1 && !store.Empty(), "counted by kind");
+    CHECK_MSG(store.Floats().begin()->first == "lives", "the entries are held in name order, whatever order they were set in");
+    store.SetFloat("score", 99.0f);
+    CHECK_MSG(store.GetFloat("score") == 99.0f && store.FloatCount() == 2, "a second set of a name replaces it and does not add one");
+
+    // What it refuses, and that a refusal changes nothing.
+    CHECK_MSG(store.SetFloat("bad", std::numeric_limits<float>::quiet_NaN()) == GlobalState::SetResult::NotFinite, "a NaN is refused: Json::Parse would refuse a snapshot that held one");
+    CHECK_MSG(store.SetFloat("bad", std::numeric_limits<float>::infinity()) == GlobalState::SetResult::NotFinite, "and so is an infinity");
+    CHECK_MSG(store.SetFloat("", 1.0f) == GlobalState::SetResult::BadName && store.SetString("", "x") == GlobalState::SetResult::BadName, "a name has at least a byte");
+    CHECK_MSG(store.SetFloat(std::string(GlobalState::kMaxNameBytes + 1, 'n'), 1.0f) == GlobalState::SetResult::BadName, "and at most the bound");
+    CHECK_MSG(store.SetFloat(std::string(GlobalState::kMaxNameBytes, 'n'), 1.0f) == GlobalState::SetResult::Ok, "the bound itself is allowed");
+    CHECK_MSG(store.SetFloat(std::string("tab\there"), 1.0f) == GlobalState::SetResult::BadName && store.SetString(std::string("nl\nhere"), "x") == GlobalState::SetResult::BadName, "a control character in a name is refused: it is a JSON key");
+    CHECK_MSG(store.SetString("long", std::string(GlobalState::kMaxStringBytes + 1, 's')) == GlobalState::SetResult::TooLong, "a string past the bound is refused");
+    CHECK_MSG(store.SetString("long", std::string(GlobalState::kMaxStringBytes, 's')) == GlobalState::SetResult::Ok && store.GetString("long").size() == GlobalState::kMaxStringBytes, "and the bound itself is allowed");
+    CHECK_MSG(!store.HasFloat("bad") && store.FloatCount() == 3, "a refused number left no entry (score, lives and the 64-byte name)");
+    CHECK_MSG(store.SetString("raw", std::string("q\"b\\n\n\xC3\xA9", 9)) == GlobalState::SetResult::Ok && store.GetString("raw").size() == 9, "a string holds any bytes (it is escaped when written)");
+
+    // The bound on the count: a NEW name past it is refused, a name that exists is still replaced.
+    entt::registry crowded;
+    GlobalState& full = GlobalState::Of(crowded);
+    bool allTaken = true;
+    for (size_t i = 0; i < GlobalState::kMaxEntries; ++i) allTaken = allTaken && full.SetFloat("n" + std::to_string(i), static_cast<float>(i)) == GlobalState::SetResult::Ok;
+    CHECK_MSG(allTaken, "kMaxEntries numbers are taken");
+    CHECK_MSG(full.SetFloat("one-too-many", 1.0f) == GlobalState::SetResult::Full && !full.HasFloat("one-too-many"), "the 257th number is refused");
+    CHECK_MSG(full.SetFloat("n7", -1.0f) == GlobalState::SetResult::Ok && full.GetFloat("n7") == -1.0f && full.FloatCount() == GlobalState::kMaxEntries, "a full store still replaces a value it holds");
+    CHECK_MSG(full.SetString("a-string", "x") == GlobalState::SetResult::Ok, "and its strings are counted apart");
+    allTaken = true;
+    for (size_t i = 1; i < GlobalState::kMaxEntries; ++i) allTaken = allTaken && full.SetString("s" + std::to_string(i), "x") == GlobalState::SetResult::Ok;
+    CHECK_MSG(allTaken, "and kMaxEntries strings");
+    CHECK_MSG(full.SetString("one-too-many", "x") == GlobalState::SetResult::Full, "the 257th string is refused");
+
+    const char* refusals[] = { GlobalState::Describe(GlobalState::SetResult::BadName), GlobalState::Describe(GlobalState::SetResult::NotFinite),
+                               GlobalState::Describe(GlobalState::SetResult::TooLong), GlobalState::Describe(GlobalState::SetResult::Full) };
+    bool distinct = true;
+    for (int a = 0; a < 4; ++a) {
+        if (std::string(refusals[a]).empty()) distinct = false;
+        for (int b = a + 1; b < 4; ++b) {
+            if (std::string(refusals[a]) == refusals[b]) distinct = false;
+        }
+    }
+    CHECK_MSG(distinct, "each refusal has words of its own for the log");
+
+    store.Clear();
+    CHECK_MSG(store.Empty() && store.FloatCount() == 0 && store.StringCount() == 0 && GlobalState::Find(static_cast<const entt::registry&>(registry)) == &store,
+              "Clear empties the store and keeps it");
+}
+
+static void testTheGlobalsOutliveEveryKindOfLoadAndAFailedOne() {
+    const std::string level = "test_sm_globals_level_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity player = makeIded(registry, "Player");
+    registry.emplace<PersistOnLoadComponent>(player);
+    GlobalState& store = GlobalState::Of(registry);
+    store.SetFloat("score", 40.0f);
+    store.SetString("slot", "B");
+
+    const auto holds = [&](const char* what) {
+        const GlobalState* now = GlobalState::Find(static_cast<const entt::registry&>(registry));
+        const bool ok = now != nullptr && now->GetFloat("score") == 40.0f && now->GetString("slot") == "B" && now->FloatCount() == 1 && now->StringCount() == 1;
+        CHECK_MSG(ok, std::string("the globals are as they were after ") + what);
+    };
+
+    SceneManager scenes;
+    CHECK(loadThrough(scenes, registry, level, LoadMode::Replace).ok);
+    holds("a Replace load, which took the whole world with it");
+    CHECK_MSG(findByTag(registry, "Player") == entt::null, "(the control: the world did go)");
+
+    registry.clear();
+    const entt::entity again = makeIded(registry, "Player");
+    registry.emplace<PersistOnLoadComponent>(again);
+    CHECK(loadThrough(scenes, registry, level, LoadMode::Switch).ok);
+    holds("a Switch load");
+
+    scenes.RequestNew();
+    SerializationResult fresh{};
+    CHECK(scenes.ApplyPending(registry, fresh));
+    holds("a New scene, which takes the registry down to nothing");
+
+    scenes.RequestLoad("test_sm_globals_no_such_scene.scene");
+    SerializationResult missing{};
+    CHECK(scenes.ApplyPending(registry, missing));
+    CHECK_MSG(!missing.ok, "(the control: that load did fail)");
+    holds("a load that failed");
+
+    // And they are state: the world with them is not the world without.
+    GlobalState::Of(registry).Clear();
+    const uint64_t cleared = StateHash::Compute(registry);
+    GlobalState::Of(registry).SetFloat("score", 40.0f);
+    CHECK_MSG(StateHash::Compute(registry) != cleared, "the same world with a global set hashes differently from the same world without");
+    std::remove(level.c_str());
+}
+
 static void runTests() {
     testStartsOnTheDefaultAndCleanly();
     testRequestLoadDoesNotTouchTheRegistryUntilApplied();
@@ -1027,10 +1140,13 @@ static void runTests() {
     testASwitchThatFailsDestroysNothing();
     testASceneThatAuthorsAKeptEntityGetsTwoAndTheLogSaysSo();
     testTwoSwitchesOfOneHistoryLeaveTheSameWorldAndTheSameNextEntity();
+    testTheGlobalStoreHoldsNumbersAndStringsInSortedOrderAndRefusesWhatItCannotCarry();
+    testTheGlobalsOutliveEveryKindOfLoadAndAFailedOne();
 }
 
 // 72 before S19 step 1; its four cases (a load publishes what it was, a failed load publishes nothing, a New scene is a load of its own, each load replaces the
 // info) make 119; step 3's eleven (a Switch keeps what carries the tag and destroys the rest, the default load is a Replace, the tree, the joint, the renumbered id,
-// the dangling reference, the cut, the events, a failed Switch, an authored copy, the same history twice) make 228. Nothing in this suite is conditional on the
+// the dangling reference, the cut, the events, a failed Switch, an authored copy, the same history twice) make 228; step 4's two (the globals store and what it refuses, and the globals a load of every kind leaves alone)
+// make 273. Nothing in this suite is conditional on the
 // machine, so the floor is the count.
-TEST_MAIN("test_scenemanager", 228)
+TEST_MAIN("test_scenemanager", 273)

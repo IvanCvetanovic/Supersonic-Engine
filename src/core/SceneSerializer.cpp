@@ -15,6 +15,7 @@
 #include "core/ComponentCodec.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/GlobalState.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/SolverSettingsFields.hpp"
 #include "core/RandomService.hpp"
@@ -128,7 +129,7 @@ SolverSettings readSolverSettings(const Json::Value& node) {
 // prefabs cannot describe the same entity differently.
 // One writer, used by both the on-disk save and the in-memory Play snapshot, so
 // the two formats cannot drift apart.
-size_t writeScene(entt::registry& registry, std::ostream& file) {
+size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals = false) {
     // Nothing that reaches this stream can be a NaN or an infinity, which Json::Parse
     // refuses: one of either anywhere made the whole scene unreadable. See
     // FiniteNumbersOnly. Held for the whole write, so every entity's components go
@@ -262,6 +263,36 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
             file << ", \"Quantize\": \"Rgb565\"";
         }
         file << " },\n";
+    }
+
+    // The globals (core/GlobalState.hpp), in a SNAPSHOT only and only while there are any: a scene file is a level and the score is not part of one, and a registry
+    // with none writes the bytes it always did. Sorted by name (the store is), so the same store is the same text and EditHistory's comparison of texts sees no change
+    // where there is none. The stream's precision is the snapshot's (nine digits), so a number reads back as the same float.
+    if (withGlobals) {
+        if (const GlobalState* globals = GlobalState::Find(static_cast<const entt::registry&>(registry)); globals != nullptr && !globals->Empty()) {
+            file << "  \"Globals\": {";
+            bool firstKind = true;
+            if (globals->FloatCount() > 0) {
+                file << " \"Floats\": {";
+                bool first = true;
+                for (const auto& [name, value] : globals->Floats()) {
+                    file << (first ? " " : ", ") << '"' << Json::Escape(name) << "\": " << value;
+                    first = false;
+                }
+                file << " }";
+                firstKind = false;
+            }
+            if (globals->StringCount() > 0) {
+                file << (firstKind ? " " : ", ") << "\"Strings\": {";
+                bool first = true;
+                for (const auto& [name, value] : globals->Strings()) {
+                    file << (first ? " " : ", ") << '"' << Json::Escape(name) << "\": \"" << Json::Escape(value) << '"';
+                    first = false;
+                }
+                file << " }";
+            }
+            file << " },\n";
+        }
     }
 
     file << "  \"Entities\": [\n";
@@ -663,6 +694,40 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + "." };
 }
 
+// The snapshot's "Globals" block (core/GlobalState.hpp). A snapshot is the truth about the store: the entries it holds are put back and nothing else stays, and a snapshot
+// that has none empties a store that exists (it never makes one). A hand-edited block loads what it can: an entry whose name the store refuses, whose value is not a number
+// (or not a string), or that does not fit is skipped, and ONE warning says how many, never one for each.
+void applyGlobals(entt::registry& registry, const Json::Value& root) {
+    const bool present = root.Has("Globals");
+    GlobalState* store = GlobalState::Find(registry);
+    if (!present) {
+        if (store != nullptr) store->Clear();
+        return;
+    }
+    if (store == nullptr) {
+        // Nothing to put back and no store to empty: do not make one for a block with nothing in it.
+        const Json::Value& block = root["Globals"];
+        if (!block.IsObject() || (block["Floats"].AsObject().empty() && block["Strings"].AsObject().empty())) return;
+        store = &GlobalState::Of(registry);
+    }
+    store->Clear();
+    const Json::Value& block = root["Globals"];
+    size_t skipped = 0;
+    if (block.IsObject()) {
+        for (const auto& [name, value] : block["Floats"].AsObject()) {
+            if (!value.IsNumber() || store->SetFloat(name, value.AsFloat()) != GlobalState::SetResult::Ok) ++skipped;
+        }
+        for (const auto& [name, value] : block["Strings"].AsObject()) {
+            if (!value.IsString() || store->SetString(name, value.AsString()) != GlobalState::SetResult::Ok) ++skipped;
+        }
+    }
+    if (skipped > 0) {
+        SUPERSONIC_LOG_WARN("GlobalState") << skipped << (skipped == 1 ? " entry" : " entries") << " of the snapshot's Globals block could not be loaded and "
+                                           << (skipped == 1 ? "was" : "were") << " skipped (a name of 1 to " << GlobalState::kMaxNameBytes << " bytes with no control character, a finite number or a string of at most "
+                                           << GlobalState::kMaxStringBytes << " bytes, and at most " << GlobalState::kMaxEntries << " of each kind).";
+    }
+}
+
 } // namespace
 
 std::string SceneSerializer::SerializeToString(entt::registry& registry) {
@@ -678,11 +743,11 @@ std::string SceneSerializer::SerializeSnapshot(entt::registry& registry) {
     // FiniteNumbersOnly installs formats a finite value with the stream's own
     // precision, so this is the whole change.
     out.precision(std::numeric_limits<float>::max_digits10);
-    writeScene(registry, out);
+    writeScene(registry, out, true);
     return out.str();
 }
 
-SerializationResult SceneSerializer::DeserializeFromString(entt::registry& registry, const std::string& text) {
+SerializationResult SceneSerializer::DeserializeFromString(entt::registry& registry, const std::string& text, bool restoreGlobals) {
     Json::Value root;
     std::string error;
     if (!Json::Parse(text, root, error)) {
@@ -694,6 +759,7 @@ SerializationResult SceneSerializer::DeserializeFromString(entt::registry& regis
     const SerializationResult result = applyScene(registry, root, "snapshot");
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
+    if (result.ok && restoreGlobals) applyGlobals(registry, root);
     return result;
 }
 

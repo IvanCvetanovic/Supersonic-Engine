@@ -30,6 +30,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/GlobalState.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
@@ -3618,6 +3619,66 @@ static void testThePersistOnLoadTagIsInTheHashOnlyWhileItIsThere() {
     (void)firstA;
 }
 
+// S19, step 4: the globals (core/GlobalState.hpp) are state a tick reads, so they are folded, and only while there are any.
+static void testTheGlobalsAreInTheHashOnlyWhileThereAreAnyAndEveryPartOfAnEntryIsFolded() {
+    const uint64_t none = hashOfASmallWorld([](entt::registry&) {});
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r); }) == none, "a store that was made and holds nothing folds nothing: the hash of a build that never heard of it");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("a", 1.0f); GlobalState::Of(r).Clear(); }) == none, "and one that was cleared is the hash it was");
+
+    const uint64_t score = hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("score", 1.0f); });
+    CHECK_MSG(score != none, "a number moves the hash: the next level reads it");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("score", 2.0f); }) != score, "the value is folded");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("scorf", 1.0f); }) != score, "and so is the name");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("score", 1.0f); }) == score, "two runs that set the same number agree");
+
+    const uint64_t slot = hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetString("slot", "B"); });
+    CHECK_MSG(slot != none && slot != score, "a string moves it, as another state than a number");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetString("slot", "C"); }) != slot, "its value is folded");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetString("slat", "B"); }) != slot, "and its name");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetString("score", "1"); }) != score, "a string called score is not the number called score");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetString("slot", ""); }) != none, "an empty string is still an entry");
+
+    const uint64_t both = hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("score", 1.0f); GlobalState::Of(r).SetString("slot", "B"); });
+    CHECK_MSG(both != score && both != slot, "both are another state than either");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetString("slot", "B"); GlobalState::Of(r).SetFloat("score", 1.0f); }) == both, "the order they were set in is not state");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) {
+        GlobalState::Of(r).SetFloat("a", 1.0f);
+        GlobalState::Of(r).SetFloat("b", 2.0f);
+    }) == hashOfASmallWorld([](entt::registry& r) {
+        GlobalState::Of(r).SetFloat("b", 2.0f);
+        GlobalState::Of(r).SetFloat("a", 1.0f);
+    }), "nor is it for two numbers");
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) {
+        GlobalState::Of(r).SetFloat("a", 1.0f);
+        GlobalState::Of(r).SetFloat("b", 2.0f);
+    }) != hashOfASmallWorld([](entt::registry& r) {
+        GlobalState::Of(r).SetFloat("a", 2.0f);
+        GlobalState::Of(r).SetFloat("b", 1.0f);
+    }), "but which name holds which value is");
+
+    // THE FOLD ORDER (the contract the random service's comment states): the stream, the audio ledger, THIS, then the game's contributors. Pinned as one world with all of
+    // them, so two of the terms trading places moves it. (Recorded by this card from the build that added the term, GCC 13.3, x64 Linux.)
+    const auto build = [](entt::registry& r) {
+        RandomService::Get(r).Stream("loot").NextU64();
+        GlobalState::Of(r).SetFloat("score", 40.0f);
+        GlobalState::Of(r).SetString("slot", "B");
+    };
+    const uint64_t streamOnly = hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); });
+    const uint64_t streamAndGlobals = hashOfASmallWorld(build);
+    CHECK_MSG(streamAndGlobals != streamOnly && streamAndGlobals != hashOfASmallWorld([](entt::registry& r) { GlobalState::Of(r).SetFloat("score", 40.0f); GlobalState::Of(r).SetString("slot", "B"); }),
+              "each of the two terms is in the hash of the two together");
+    StateHash::ClearContributors();
+    StateHash::RegisterContributor("S19Probe", [](const entt::registry&, StateHash::Mixer& out) { out.U64(5); });
+    const uint64_t withContributor = hashOfASmallWorld(build);
+    StateHash::ClearContributors();
+    CHECK_MSG(withContributor != streamAndGlobals, "a contributor registered beside them still moves the hash");
+    std::printf("    a stream and two globals: %016llx, and with a contributor: %016llx\n", static_cast<unsigned long long>(streamAndGlobals), static_cast<unsigned long long>(withContributor));
+    constexpr uint64_t kStreamAndGlobals = 0xe9a13044f460066full;
+    constexpr uint64_t kStreamGlobalsAndContributor = 0xfba606c6024f7e4full;
+    CHECK_MSG(streamAndGlobals == kStreamAndGlobals, "a world with a stream and two globals hashes to the number this build recorded");
+    CHECK_MSG(withContributor == kStreamGlobalsAndContributor, "and with a contributor it hashes to the number this build recorded");
+}
+
 static void testInterpolationRuleIsPinnedBeforeActivation() {
     entt::registry registry;
     const entt::entity entity = registry.create();
@@ -3732,9 +3793,10 @@ static void runTests() {
     testIgnoredPairsAreInTheHashOnlyWhenPresent();
     testTheOptInBodyFieldsAreInTheHashOnlyWhenSet();
     testThePersistOnLoadTagIsInTheHashOnlyWhileItIsThere();
+    testTheGlobalsAreInTheHashOnlyWhileThereAreAnyAndEveryPartOfAnEntryIsFolded();
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570.
+// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589.
 // Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 570)
+TEST_MAIN("test_determinism", 589)

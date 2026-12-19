@@ -68,7 +68,7 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         // own. The serializer's own comment says a load must assign every
         // world setting; this goes through it, with nothing to assign from.
         const SerializationResult cleared =
-            SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}");
+            SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}", false);
         if (!cleared.ok) registry.clear();
         const std::string left = m_currentPath;
         m_currentPath = kDefaultScene;

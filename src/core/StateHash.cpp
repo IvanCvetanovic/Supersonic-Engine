@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/GlobalState.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
@@ -91,6 +92,7 @@ constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a
 constexpr uint64_t kCharacterDomain = 0x4348415241435452ull;   // "CHARACTR": a character controller's state (S2)
 constexpr uint64_t kPlatformDomain = 0x504c4154464f524dull;    // "PLATFORM": a moving platform's place on its path (S35)
 constexpr uint64_t kAudioLedgerDomain = 0x415544494f4c4447ull; // "AUDIOLDG": the simulation's ledger of the sounds it asked for (S11)
+constexpr uint64_t kGlobalsDomain = 0x474c4f42414c5354ull;     // "GLOBALST": the named numbers and strings that outlive a level (S19, core/GlobalState.hpp)
 constexpr uint64_t kTweenDomain = 0x545745454e494e47ull;       // "TWEENING": the running tweens of an entity that has any (S18)
 constexpr uint64_t kCameraRigDomain = 0x43414d52494721ull;     // "CAMRIG!": a 2D camera rig's state (S16)
 
@@ -688,7 +690,7 @@ uint64_t Compute(const entt::registry& registry) {
     // pinned a seed), hashes byte for byte as it did before the service existed, so no kCanonical, recording or
     // golden moves. The terms are independent and guarded separately, so landing one without another changes
     // nothing for the other. The fold order, shared by every card that adds one: the entity walk, the id
-    // counter, PhysicsSettings, the world hold, the pending events, THIS, the audio ledger (S11, below), then the game's contributors. The
+    // counter, PhysicsSettings, the world hold, the pending events, THIS, the audio ledger (S11, below), the globals (S19, below it), then the game's contributors. The
     // claimed and pinned flags stay out on purpose (they say how the seed arrived, not what a tick will draw), and
     // so do the engine's particles, which are per-frame and cosmetic and draw from a stateless keyed hash that
     // never creates a service (core/ParticleSystem.hpp).
@@ -707,6 +709,15 @@ uint64_t Compute(const entt::registry& registry) {
     if (const auto* ledger = registry.ctx().find<AudioLedger>(); ledger != nullptr && ledger->Active()) {
         Mixer folded(mix(kSeed, &kAudioLedgerDomain, sizeof(kAudioLedgerDomain)));
         ledger->FoldInto(folded);
+        const uint64_t value = folded.Value();
+        hash = mix(hash, &value, sizeof(value));
+    }
+
+    // THE GLOBALS (S19): the named numbers and strings a level change keeps (core/GlobalState.hpp), only while there are any, guarded like the terms above and for the same reason: a
+    // registry that never set one hashes exactly as it did before they existed. After the audio ledger and before the game's contributors, which is the fold order every card shares.
+    if (const auto* globals = registry.ctx().find<GlobalState>(); globals != nullptr && !globals->Empty()) {
+        Mixer folded(mix(kSeed, &kGlobalsDomain, sizeof(kGlobalsDomain)));
+        globals->FoldInto(folded);
         const uint64_t value = folded.Value();
         hash = mix(hash, &value, sizeof(value));
     }
