@@ -41,6 +41,7 @@
 #include "core/Components.hpp"
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityListCodec.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/EventQueue.hpp"
@@ -2356,6 +2357,113 @@ static void testEverySlotThatIsNotWholeIsRefusedWithAReason() {
     expectScan("object over the limit", objectDocument(limit - 9), true);
 }
 
+// Review pass (findings 8 and 9): a slot is a file the player can edit, the first loader whose input is not the game's own. The scene codec skips an Entities element that is not an
+// object (an old scene may hold a stray one), which for a slot meant `[1, 2, 3]` read as a whole world of NOTHING and a restore that wiped the live one; and it created whatever
+// number of entities it was asked for, so a small file of empty objects ran the registry's 20-bit entity number past its end (a Release build corrupted the heap or crashed, probed at
+// 1.1 million). Both are refused before the registry is touched, by the reader and by the loader beneath it.
+static void testASlotThatIsNotAWorldIsRefusedBeforeItWipesOne() {
+    const auto snapshotOf = [](const std::string& entities) { return std::string(R"({"Version": 3, "Entities": )") + entities + "}"; };
+    struct Row {
+        std::string name;
+        std::string entities;
+        std::string said;
+    };
+    const std::vector<Row> table = {
+        {"numbers", "[1, 2, 3]", "element 0"},
+        {"a null", "[null]", "element 0"},
+        {"an object and a number", "[{}, 5]", "element 1"},
+        {"a string", R"(["x"])", "element 0"},
+        {"an array", "[[]]", "element 0"},
+        {"objects then a boolean", R"([{"Id": 1}, {"Id": 2}, true])", "element 2"},
+    };
+    for (const Row& row : table) {
+        const sg::ReadResult read = sg::ParseEnvelope(envelopeText("1", "{}", snapshotOf(row.entities)), row.name + ".sav");
+        CHECK_MSG(read.status == sg::ReadStatus::Damaged && contains(read.error, "not an object") && contains(read.error, row.said), row.name + ": Damaged, naming the element: " + read.error);
+    }
+    CHECK_MSG(sg::ParseEnvelope(envelopeText("1", "{}", snapshotOf("[]")), "empty.sav").ok(), "a world of no entities is still a world (a New scene saves one)");
+
+    // Through Restore, onto a world that must survive: nothing is queued, nothing is destroyed.
+    const fs::path folder = scratch("notaworld") / "saves";
+    entt::registry target;
+    buildWorld(target, 2);
+    SceneManager manager;
+    target.ctx().emplace<SceneManager*>(&manager);
+    const std::string before = SceneSerializer::SerializeSnapshot(target);
+    CHECK(sg::WriteEnvelope(folder, "hollow", envelopeText("1", R"({"Name": "hollow"})", snapshotOf("[1, 2, 3]"))).ok);
+    const sg::RestoreResult hollow = sg::Restore(target, folder, "hollow");
+    CHECK_MSG(!hollow.queued && hollow.read.status == sg::ReadStatus::Damaged && !manager.HasPending(), "a slot of numbers queues no restore: " + hollow.error);
+    SerializationResult applied;
+    CHECK_MSG(!manager.ApplyPending(target, applied) && SceneSerializer::SerializeSnapshot(target) == before, "and the world is as it was");
+
+    // A reference that points at nothing (an element index past the array) is the loader's refusal, before it clears anything.
+    for (const char* member : {"Parent", "JointConnectedBody"}) {
+        const std::string entities = std::string(R"([{"Id": 1}, {")") + member + R"(": 99}])";
+        const sg::ReadResult dangling = sg::ParseEnvelope(envelopeText("1", "{}", snapshotOf(entities)), "dangling.sav");
+        CHECK_MSG(dangling.ok(), "a dangling " + std::string(member) + " is a document the loader judges, not the reader: " + dangling.error);
+        std::string why;
+        CHECK(sg::Queue(manager, dangling.envelope, "saves/dangling.sav", &why));
+        CHECK_MSG(manager.ApplyPending(target, applied) && !applied.ok && contains(applied.message, "out-of-range") && contains(applied.message, member), std::string(member) + ": refused by the loader: " + applied.message);
+        CHECK_MSG(manager.LastLoadFailed() && SceneSerializer::SerializeSnapshot(target) == before, "and the world was not touched");
+    }
+    drop(folder.parent_path());
+}
+
+static void testNoSlotAsksTheRegistryForMoreEntitiesThanItHas() {
+    const std::size_t limit = EntityListCodec::kMaxSceneEntities;
+    CHECK_MSG(limit == 1'000'000 && limit < (1u << 20) - 1, "the limit is a million and below the registry's 20-bit entity number");
+    const auto emptyObjects = [](std::size_t count) {
+        Json::Array array;
+        array.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) array.push_back(Json::Value(Json::Object{}));
+        return array;
+    };
+    std::string error;
+    CHECK_MSG(EntityListCodec::Validate(emptyObjects(limit), error), "a scene of exactly the limit passes the structural check: " + error);
+    error.clear();
+    CHECK_MSG(!EntityListCodec::Validate(emptyObjects(limit + 1), error) && contains(error, "1000001") && contains(error, "1000000"), "one past it is refused, with both numbers: " + error);
+    // Elements that are not objects are skipped by the codec and do not count against the registry.
+    Json::Array mixed = emptyObjects(limit);
+    mixed.push_back(Json::Value(5.0));
+    error.clear();
+    CHECK_MSG(EntityListCodec::Validate(mixed, error), "a stray number beside a full world is not an entity: " + error);
+
+    // The loader: refused before the registry is touched, by the shared check.
+    entt::registry target;
+    buildWorld(target, 2);
+    const std::string before = SceneSerializer::SerializeSnapshot(target);
+    Json::Value snapshot = Json::Value(Json::Object{{"Version", Json::Value(3.0)}, {"Entities", Json::Value(emptyObjects(limit + 1))}});
+    const SerializationResult refused = SceneSerializer::DeserializeSnapshot(target, snapshot, true, "huge");
+    CHECK_MSG(!refused.ok && contains(refused.message, "1000001") && SceneSerializer::SerializeSnapshot(target) == before, "the snapshot loader refuses it and the world is untouched: " + refused.message);
+
+    // The reader: a slot of 1,100,000 empty objects is 3.3 MB of text and well under the value limit, and is TooLarge for its entities. (Without the check a Release build wrote
+    // past the registry's entity numbers and died with SIGSEGV on this file, probed.)
+    std::string text = std::string("{\"Version\": 1, \"Slot\": {}, \"Snapshot\": {\"Version\": 3, \"Entities\": [");
+    text.reserve(text.size() + 3 * (limit + 100000) + 8);
+    for (std::size_t i = 0; i < limit + 100000; ++i) text += i == 0 ? "{}" : ",{}";
+    text += "]}}";
+    CHECK_MSG(text.size() < 4'000'000, "the file is small: " + std::to_string(text.size()) + " bytes");
+    const sg::ReadResult huge = sg::ParseEnvelope(text, "huge.sav");
+    CHECK_MSG(huge.status == sg::ReadStatus::TooLarge && contains(huge.error, "1100000") && contains(huge.error, "entities"), "the reader says TooLarge and why: " + huge.error);
+
+    // A Switch keeps entities, and what it keeps counts: the same number of file entities is too many beside one that stays.
+    const fs::path folder = scratch("switchcap");
+    {
+        std::ofstream file(folder / "full.scene");
+        file << "{\"Entities\": [";
+        for (std::size_t i = 0; i < limit; ++i) file << (i == 0 ? "{}" : ",{}");
+        file << "]}";
+    }
+    entt::registry keeper;
+    EntityIds::Attach(keeper);
+    const entt::entity kept = keeper.create();
+    keeper.emplace<TagComponent>(kept, TagComponent{"Kept"});
+    keeper.emplace<PersistOnLoadComponent>(kept);
+    EntityIds::Assign(keeper, kept);
+    const SerializationResult switched = SceneSerializer::Deserialize(keeper, (folder / "full.scene").string(), LoadMode::Switch);
+    CHECK_MSG(!switched.ok && contains(switched.message, "keeps") && keeper.valid(kept) && keeper.all_of<PersistOnLoadComponent>(kept), "a Switch whose total would pass the limit is refused and keeps what it had: " + switched.message);
+    drop(folder);
+}
+
 static void testTheMetadataOfASlotIsReadTolerantlyAndCapped() {
     const std::string longName(10000, 'n');
     const sg::ReadResult read = sg::ParseEnvelope(envelopeText("1", R"({"Name": ")" + longName + R"(", "PlayTime": "soon", "Scene": 5, "SavedAt": -4, "EngineVersion": ["x"]})"), "meta.sav");
@@ -3767,6 +3875,8 @@ static void runTests() {
     testWhatANullGlobalsBlockDoesAndANoGlobalsSlotEmptiesTheStore();
     testTheGlobalsOfAHostileSlotAreSkippedOrTheSlotIsDamaged();
     testEverySlotThatIsNotWholeIsRefusedWithAReason();
+    testASlotThatIsNotAWorldIsRefusedBeforeItWipesOne();
+    testNoSlotAsksTheRegistryForMoreEntitiesThanItHas();
     testTheMetadataOfASlotIsReadTolerantlyAndCapped();
     testWhatTheGameSaysIsSanitisedAndNoClockIsRead();
     testRunSecondsIsTheRunsTicksTimesTheStep();

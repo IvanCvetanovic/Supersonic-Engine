@@ -611,6 +611,17 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     SceneSwitch::Plan plan;
     if (mode == LoadMode::Switch) plan = SceneSwitch::MakePlan(registry);
     const bool switching = !plan.kept.empty();
+    if (switching) {
+        // What stays counts against the registry's entity number as well as what the file adds (validateScene bounded the file alone).
+        std::size_t incoming = 0;
+        for (const auto& node : entities) {
+            if (node.IsObject()) ++incoming;
+        }
+        if (plan.kept.size() + incoming > EntityListCodec::kMaxSceneEntities) {
+            return { false, source + " is structurally invalid: it holds " + std::to_string(incoming) + " entities and the Switch keeps " + std::to_string(plan.kept.size()) +
+                                ", more than the " + std::to_string(EntityListCodec::kMaxSceneEntities) + " a scene may hold (scene left untouched)." };
+        }
+    }
 
     if (mint && !switching) {
         // BEFORE the clear, as well as relying on the eraser that fires for every entity the

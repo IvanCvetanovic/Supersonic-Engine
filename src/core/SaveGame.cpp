@@ -1,6 +1,7 @@
 #include "core/SaveGame.hpp"
 
 #include "core/AssetVersion.hpp"
+#include "core/EntityListCodec.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/SceneManager.hpp"
@@ -574,6 +575,20 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
         if (!root["Slot"].IsObject()) return damaged("it has no Slot object");
         if (!root["Snapshot"].IsObject()) return damaged("it has no Snapshot object");
         if (!root["Snapshot"]["Entities"].IsArray()) return damaged("its Snapshot has no Entities array");
+        {
+            // The scene codec skips an element that is not an object (an old scene may hold a stray one), which for a slot is a world of nothing: a restore of `[1, 2, 3]` wiped the
+            // live world and loaded none. And a world of more entities than the registry numbers is refused before anything is created (EntityListCodec::kMaxSceneEntities).
+            const Json::Array& entities = root["Snapshot"]["Entities"].AsArray();
+            for (std::size_t i = 0; i < entities.size(); ++i) {
+                if (!entities[i].IsObject()) return damaged("element " + std::to_string(i) + " of its Snapshot's Entities array is not an object");
+            }
+            if (entities.size() > EntityListCodec::kMaxSceneEntities) {
+                result.status = ReadStatus::TooLarge;
+                result.error = label + " holds " + std::to_string(entities.size()) + " entities, over the limit of " + std::to_string(EntityListCodec::kMaxSceneEntities) +
+                               " entities for a scene; it was refused before anything was created";
+                return result;
+            }
+        }
 
         Envelope envelope;
         envelope.fileVersion = fileVersion;
