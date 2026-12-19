@@ -776,6 +776,12 @@ static void testAnEscapeReadsAsTheCharacterItNamesAndABadOneIsRefused() {
     for (const char* bad : {"\"\\u12G4\"", "\"\\u+123\"", "\"\\u 123\"", "\"\\u-001\"", "\"\\u12\"", "\"\\u\"", "\"\\uZZZZ\"", "\"\\u00e\""}) {
         CHECK_MSG(textOf(bad) == "<refused>", std::string("refused: ") + bad);
     }
+    // And the reason is the right one: a document that ends inside the escape says it was cut short, one with a character that is no digit says that.
+    Json::Value ignored;
+    std::string why;
+    CHECK_MSG(!Json::Parse("\"\\u12", ignored, why) && why.find("truncated \\u escape") != std::string::npos, "a document that ends inside the escape: " + why);
+    CHECK_MSG(!Json::Parse("\"\\u", ignored, why) && why.find("truncated \\u escape") != std::string::npos, "and one that ends at its backslash and letter: " + why);
+    CHECK_MSG(!Json::Parse("\"\\u12G4\"", ignored, why) && why.find("invalid \\u escape") != std::string::npos, "a letter that is no digit: " + why);
 }
 
 static void testTheWriterWritesValidUtf8WhateverItIsHanded() {
@@ -882,7 +888,7 @@ static void runTests() {
     testThePrintfRouteForNumbersIsHeldInTheCLocaleAndUnderACommaOne();
 }
 
-// 569 is the count measured on a machine with no comma-decimal locale (GCC 13.3, Linux x64, Release, run as root: the three legs that need one say NOT CHECKED and the suite ends
-// Skipped); with a locale installed (de_DE.UTF-8 made by localedef, LOCPATH) it is 627, never lower. Nothing else varies by configuration: the printf route for numbers is
+// 572 is the count measured on a machine with no comma-decimal locale (GCC 13.3, Linux x64, Release, run as root: the three legs that need one say NOT CHECKED and the suite ends
+// Skipped); with a locale installed (de_DE.UTF-8 made by localedef, LOCPATH) it is 630, never lower. Nothing else varies by configuration: the printf route for numbers is
 // called directly, so a standard library with std::to_chars for floating point and one without run the same checks.
-TEST_MAIN("test_json", 569)
+TEST_MAIN("test_json", 572)
