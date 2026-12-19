@@ -1,0 +1,12 @@
+diff --git a/src/core/Json.hpp b/src/core/Json.hpp
+index 76bb665..43a4645 100644
+--- a/src/core/Json.hpp
++++ b/src/core/Json.hpp
+@@ -147,7 +147,6 @@ public:
+         const auto it = m_object.find(key);
+         if (it == m_object.end()) return Value{};
+         Value taken = std::move(it->second);
+-        m_object.erase(it);
+         return taken;
+     }
+ 

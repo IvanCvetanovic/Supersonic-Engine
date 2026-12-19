@@ -1,0 +1,72 @@
+id	verdict	caught by (suite and exit status)	what it breaks	note
+r2-01	KILLED	test_savegame(1)	rotation shifts the NEWEST generation first, so each shift writes over the one it should have moved next	
+r2-02	KILLED	test_savegame(1)	a damaged primary is rotated like a whole one and pushes the good generations out of the window	first run: BUILD-FAIL (the mutation did not build under -Werror; written again so that it does)
+r2-03	KILLED	test_savegame(1)	a slot that now keeps fewer generations leaves the first of the extra ones on disk	
+r2-04	KILLED	test_savegame(1)	a MISSING primary is answered from an older generation: a slot the player deleted comes back	
+r2-05	KILLED	test_savegame(1)	a slot from a newer build is treated as damaged: moved aside and replaced by an older generation	
+r2-06	KILLED	test_savegame(1)	a slot name keeps a '/': it names a file in another folder	
+r2-07	KILLED	test_savegame(1)	a name Windows reserves (CON, NUL, COM1) is used as it is	
+r2-08	KILLED	test_savegame(1)	a slot of exactly the cap is refused (off by one at the limit)	
+r2-09	KILLED	test_savegame(1),test_serialize(1)	the globals are not restored: the store keeps whatever the registry had	
+r2-10	KILLED	test_savegame(1)	the envelope's Globals are never handed to the loader: a restore empties the store of a slot that had globals	
+r2-11	KILLED	test_savegame(1)	a restored world is not marked unsaved against the open scene	
+r2-12	KILLED	test_savegame(1)	a restore that fails is not LastLoadFailed	
+r2-13	KILLED	test_savegame(1)	HasPending leaves out a queued restore, so the tick's load-break never fires and the restore waits for another request	
+r2-14	KILLED	test_savegame(1)	the recording names the scene a slot recorded, not the slot's label	
+r2-15	KILLED	test_savegame(1)	a restore's SceneLoadInfo says it was an ordinary load	
+r2-16	KILLED	test_savegame(1),test_scenemanager(1)	a restore is a Switch: the persistent entities are kept AND loaded again	
+r2-17	KILLED	test_savegame(1)	a gap in the migration table is stepped over and the file is read as if it had been migrated	first run: BUILD-FAIL (the mutation did not build under -Werror; written again so that it does)
+r2-18	KILLED	test_savegame(1)	a hop does not set the version it migrated to	
+r2-19	KILLED	test_savegame(1)	List's scanner does not honour a backslash in a string: a name ending in an escaped quote ends the string early	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-20	KILLED	test_savegame(1)	List's scanner counts brackets inside a string: a slot named with a '}' is skipped at the wrong place	first run: BUILD-FAIL (the mutation did not build under -Werror; written again so that it does)
+r2-21	KILLED	test_savegame(1)	List does not look at the last bytes: a slot cut short in its snapshot lists as readable	
+r2-22	KILLED	test_savegame(1)	List offers a file name that Read, Delete and Restore would clean into another slot	
+r2-23	KILLED	test_savegame(1)	Delete removes the slot first and the older generations after it: an interrupted delete leaves orphans	
+r2-24	KILLED	test_savegame(1)	a recovered generation is read but never put back as the slot, so the next list still shows the damage	
+r2-25	KILLED	test_savegame(1)	a damaged primary is overwritten by the recovery instead of kept as evidence at .bad-N	
+r2-26	KILLED	test_savegame(1)	the engine stamps SavedAt from the wall clock when the game gave none	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-27	KILLED	test_savegame(1)	an empty store is written as a Globals block, so a slot of a game that never used them differs from one with none	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-28	KILLED	test_savegame(1)	RunSeconds is the tick count, not the time	
+r2-29	KILLED	test_savegame(1)	WriteAtomic never calls beforeCommit: the kill test's last step before the rename is never reached	
+r2-30	KILLED	test_savegame(1)	ReadRange reads from the start whatever the offset: List's tail check reads the head again	
+r2-31	KILLED	test_savegame(1)	the label a recording writes is the machine's path to the slot	
+r2-32	KILLED	test_savegame(1),test_scenemanager(1),test_serialize(-11)	a restore does not put the physics settings (gravity, ground plane) back	
+r2-33	KILLED	test_savegame(1)	Restore never recovers a damaged primary from an older generation	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-34	KILLED	test_savegame(1)	the slot's scene does not become the open scene	
+r2-35	KILLED	test_savegame(1)	a restore queued after a load request leaves the load pending, so both would run	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-36	KILLED	test_savegame(1)	a load requested after a restore leaves the restore queued, and the restore wins	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-37	KILLED	test_savegame(1)	List does not say that a slot from a newer build is too new	
+r2-38	KILLED	test_savegame(1)	a slot from a newer build is handed to the migration, which refuses it as damaged and not as too new	
+r2-39	KILLED	test_savegame(1)	a Globals block inside the Snapshot of a hand-edited slot is read as the slot's globals	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-40	KILLED	test_savegame(1)	CleanSlotName: nothing is replaced	first run: BUILD-FAIL (the mutation did not build under -Werror; written again so that it does)
+r2-41	KILLED	test_savegame(1)	CleanSlotName: a leading dot stays	
+r2-42	KILLED	test_savegame(1)	CleanSlotName: leading spaces are not trimmed	
+r2-43	KILLED	test_savegame(1)	CleanSlotName: a trailing dot stays	
+r2-44	KILLED	test_savegame(1)	CleanSlotName: a long name is not cut	
+r2-45	KILLED	test_savegame(1)	CleanSlotName: the prefix that makes a reserved name ordinary is computed and not used	
+r2-46	KILLED	test_savegame(1)	GenerationPath: every generation is .bak	
+r2-47	KILLED	test_savegame(1)	GenerationPath: generation 0 is .bak	
+r2-48	KILLED	test_savegame(1)	Migrate: the first hop is skipped	
+r2-49	KILLED	test_savegame(1)	Migrate: a version above the schema's is not refused by the table itself	
+r2-50	KILLED	test_savegame(1)	Migrate: a hop that refuses is taken as having worked	
+r2-51	KILLED	test_savegame(1)	Compose: a cut name is not reported	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-52	KILLED	test_savegame(1)	capText: text the game supplies is not made valid UTF-8	
+r2-53	KILLED	test_savegame(1)	capText: a cut may fall inside a multi-byte character	
+r2-54	KILLED	test_savegame(1)	scanStructure: a container is not counted as a value	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-55	KILLED	test_savegame(1)	scanStructure: a member is not counted as a value	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-56	KILLED	test_savegame(1)	scanStructure: an element of an array is not counted as a value	
+r2-57	KILLED	test_savegame(1)	scanStructure: nesting past the parser's depth is not refused	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-58	KILLED	test_savegame(1)	scanStructure: a bracket that closes the wrong kind is taken as matching	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-59	KILLED	test_savegame(1)	scanStructure: a string that is never closed is not noticed	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-60	KILLED	test_savegame(1)	scanStructure: brackets never closed are not noticed	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-61	KILLED	test_savegame(1)	readSlotInfo: the Scene is not read	
+r2-62	KILLED	test_savegame(1)	readSlotInfo: the EngineVersion is not read	
+r2-63	KILLED	test_savegame(1)	readSlotInfo: the PlayTime is not read	
+r2-64	KILLED	test_savegame(1)	readSlotInfo: the SavedAt is not read	
+r2-65	KILLED	test_savegame(1)	readSlotInfo: a negative time is read as it stands	
+r2-66	KILLED	test_savegame(1)	readVersion: a Version that is not a whole number is accepted	
+r2-67	KILLED	test_savegame(1)	readVersion: Version 0 is accepted	
+r2-68	KILLED	test_savegame(1)	LabelFor: a folder written with a trailing separator has no leaf, and the label starts with a slash	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-69	KILLED	test_savegame(1)	looksWhole: a file that does not end where a slot ends is worth keeping	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-70	KILLED	test_savegame(1)	looksWhole: a file with no Slot at its head is worth keeping	first run: SURVIVED; the cases added in ab20592 and f464112 kill it
+r2-71	KILLED	test_savegame(1)	lastNonSpace: a carriage return is a character	first run: SURVIVED; the cases added in ab20592 and f464112 kill it

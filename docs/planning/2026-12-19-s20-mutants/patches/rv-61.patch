@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 158ff22..ca32574 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -482,7 +482,6 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+         // be recycled here: both are emptied with the world, and the next tick's sprites step and the next frame's animation advance
+         // fill them again. Only a context that exists is touched (a load makes none), and the cumulative `dropped` count stays.
+         if (auto* animationEvents = registry.ctx().find<AnimationEvents>()) {
+-            animationEvents->sprite.clear();
+             animationEvents->skeletal.clear();
+         }
+     }

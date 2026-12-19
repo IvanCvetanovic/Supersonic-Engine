@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..9f39ad3 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -243,7 +243,6 @@ std::string CleanSlotName(const std::string& requested, std::string* why) {
+     name.reserve(requested.size());
+     for (const char c : requested) name += nameCharacter(static_cast<unsigned char>(c)) ? c : '_';
+     const auto trim = [](std::string& text) {
+-        while (!text.empty() && text.front() == ' ') text.erase(text.begin());
+         while (!text.empty() && (text.back() == ' ' || text.back() == '.')) text.pop_back();
+     };
+     trim(name);

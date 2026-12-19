@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..fa92d9a 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -589,7 +589,7 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
+                 result.warnings.push_back(label + ": Globals is not an object and is read as none");
+             }
+         }
+-        if (snapshot.Has("Globals")) {
++        if (false) {
+             // A hand-edited slot with a block of its own inside the snapshot: it is not the envelope's word about the globals, and is left out.
+             Json::Object members = snapshot.AsObject();
+             members.erase("Globals");

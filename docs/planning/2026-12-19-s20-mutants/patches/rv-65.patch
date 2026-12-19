@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..196efb3 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -637,7 +637,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+                     break;
+                 }
+             }
+-            for (int g = firstGap - 1; g >= 1; --g) {
++            for (int g = 1; g < firstGap; ++g) {
+                 const fs::path from = GenerationPath(result.path, g);
+                 if (!present(from)) continue;
+                 step("rotate-" + std::to_string(g) + "-" + std::to_string(g + 1));

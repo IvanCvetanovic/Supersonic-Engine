@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..a4ffa18 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -673,7 +673,7 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
+         }
+         result = readFileKeeping(primary, options, nullptr);
+         if (!options.recover) return result;
+-        if (result.status == ReadStatus::Ok || result.status == ReadStatus::Missing || result.status == ReadStatus::TooNew) return result;
++        if (result.status == ReadStatus::Ok || result.status == ReadStatus::Missing) return result;
+ 
+         // The primary is not usable. A damaged or too-large one (or a folder where the file should be) is the FILE's fault: it is kept as evidence at `.bad-N` and the newest whole older
+         // generation is read and put back as the slot. An unreadable one is the machine's (a scanner holding it, a permission): nothing is moved, and the older generation is read in its place.

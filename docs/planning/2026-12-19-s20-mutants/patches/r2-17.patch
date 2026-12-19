@@ -1,0 +1,16 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..82e16c4 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -512,7 +512,10 @@ bool Migrate(Json::Value& root, int from, const Schema& schema, std::string* why
+                 break;
+             }
+         }
+-        if (hop == nullptr || !hop->apply) return refuse("no migration from version " + std::to_string(version) + " to " + std::to_string(version + 1));
++        if (hop == nullptr || !hop->apply) {
++            continue;
++        }
++        if (false) return refuse("no migration from version " + std::to_string(version) + " to " + std::to_string(version + 1));
+         std::string hopWhy;
+         if (!hop->apply(root, &hopWhy)) return refuse(hopWhy.empty() ? "the migration from version " + std::to_string(version) + " refused the slot" : hopWhy);
+         root.Set("Version", Json::Value(static_cast<double>(version + 1)));

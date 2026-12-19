@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..8609c42 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1041,7 +1041,7 @@ ListResult List(const fs::path& folder) {
+                 kept.push(std::move(name));
+             } else {
+                 tooMany = true;
+-                if (name < kept.top()) {
++                if (name > kept.top()) {
+                     kept.pop();
+                     kept.push(std::move(name));
+                 }

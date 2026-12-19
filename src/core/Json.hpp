@@ -121,7 +121,7 @@ public:
         return m_type == Type::Bool ? m_bool : fallback;
     }
 
-    // The one mutator, and it exists for exactly one caller: a migration has to
+    // The mutator a migration needs, and it exists for exactly one caller: a migration has to
     // be able to add the key a newer reader expects to a document written
     // before that key existed. Everything else here is built by the parser and
     // read.
@@ -137,6 +137,18 @@ public:
             m_keyOrder.clear();
         }
         m_object.insert_or_assign(key, std::move(value));
+    }
+
+    // Moves a member out and leaves the object without it; null for a member that is not there or a value that is not an object. It exists for the one reader that holds a tree
+    // worth megabytes (a save slot's Snapshot) and must not copy it: a copy of a tree is the largest allocation a restore makes. The recorded key order keeps the name, and
+    // OrderedKeys leaves out a recorded key that is gone.
+    Value Take(const std::string& key) {
+        if (m_type != Type::Object) return Value{};
+        const auto it = m_object.find(key);
+        if (it == m_object.end()) return Value{};
+        Value taken = std::move(it->second);
+        m_object.erase(it);
+        return taken;
     }
 
 private:

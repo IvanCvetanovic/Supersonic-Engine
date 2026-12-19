@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..a539660 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -565,7 +565,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+         // What Read would refuse is not written: a slot of more values than Read parses (kMaxValues) was a save the player could not load, written over the good ones and rotated in.
+         // Text that is not whole in structure is left to Read to call damaged, as before.
+         const Scan scan = scanStructure(envelopeText);
+-        if (scan.ok && scan.values > kMaxValues) {
++        if (scan.ok && scan.values >= kMaxValues) {
+             result.error = "the slot " + about(result.path) + " would hold about " + std::to_string(scan.values) + " values, over the limit of " + std::to_string(kMaxValues) +
+                            " values a save slot is read with; it was not written and the old one was left as it was";
+             return result;

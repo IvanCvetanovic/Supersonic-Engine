@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..695dba9 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -470,6 +470,7 @@ WriteResult Write(const fs::path& folder, const std::string& slot, entt::registr
+             return result;
+         }
+         SlotInfo info = options.slot;
++        if (info.savedAt == 0.0) info.savedAt = static_cast<double>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+         if (info.scene.empty()) {
+             if (SceneManager* const* manager = registry.ctx().find<SceneManager*>(); manager != nullptr && *manager != nullptr) info.scene = (*manager)->CurrentPath();
+         }

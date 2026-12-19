@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..65bea66 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -349,7 +349,7 @@ Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const st
+         // with the block left out, and reads as having none.
+         if (snapshot.Has("Globals")) {
+             const Json::Value& globals = snapshot["Globals"];
+-            if (globals.IsObject() && (!globals["Floats"].AsObject().empty() || !globals["Strings"].AsObject().empty())) writer.Key("Globals").Tree(globals);
++            if (globals.IsObject()) writer.Key("Globals").Tree(globals);
+         }
+         writer.Key("Snapshot").BeginObject();
+         for (const std::string& key : snapshot.OrderedKeys()) {

@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..a7d281b 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -979,7 +979,6 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
+                 replaceIt = false;
+                 notKept = "the damaged " + about(primary) + " could not be kept as evidence (" + asideError + "), so it was not replaced";
+             }
+-            step("evidence");
+         }
+         candidate.movedTo = evidence;
+         candidate.warnings.push_back(about(primary) + " was not used (" + primaryResult.error + ")" + (evidence.empty() ? "" : "; kept as " + utf8(evidence.filename())) + "; read " +

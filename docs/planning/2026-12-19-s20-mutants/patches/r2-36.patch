@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneManager.cpp b/src/core/SceneManager.cpp
+index 66c5bfc..b5d389d 100644
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -48,7 +48,7 @@ SerializationResult SceneManager::SaveAs(entt::registry& registry, const std::st
+ }
+ 
+ void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {
+-    m_pendingRestore.reset();
++    ;
+     m_pendingLoad = true;
+     m_pendingNew = false;
+     m_pendingPath = path;

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..6fed5e2 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -297,7 +297,7 @@ std::string LabelFor(const fs::path& folder, const std::string& slot) {
+ double RunSeconds(const entt::registry& registry) {
+     const SimulationClock* clock = registry.ctx().find<const SimulationClock>();
+     if (clock == nullptr) return 0.0;
+-    return static_cast<double>(clock->runTick) * static_cast<double>(clock->fixedDelta);
++    return static_cast<double>(clock->runTick);
+ }
+ 
+ // ---- the envelope --------------------------------------------------------------------------------------------------------------------

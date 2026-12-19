@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..c67854f 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -175,7 +175,6 @@ void readSlotInfo(const Json::Value& slot, SlotInfo& info, std::vector<std::stri
+     text("Scene", kMaxSceneBytes, info.scene);
+     text("EngineVersion", kMaxEngineVersionBytes, info.engineVersion);
+     number("PlayTime", info.playTime);
+-    number("SavedAt", info.savedAt);
+ }
+ 
+ // The envelope's Version as a number a build can compare, or false with why.

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..70073ae 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -42,7 +42,7 @@ bool nameCharacter(unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A'
+ 
+ // The text cut to at most `limit` bytes, never in the middle of a character, and as valid UTF-8 as the writer would make it.
+ std::string capText(const std::string& text, std::size_t limit, bool* cut = nullptr) {
+-    const std::string clean = Json::detail::CleanUtf8(text);
++    const std::string clean = text;
+     if (clean.size() <= limit) return clean;
+     if (cut != nullptr) *cut = true;
+     std::size_t end = limit;

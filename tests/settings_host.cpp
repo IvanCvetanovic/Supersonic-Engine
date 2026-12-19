@@ -3,7 +3,7 @@
 // fullscreen mode a player chose is applied by the real window. It is built with the suites and is not one.
 //
 //   settings_host [engine arguments: --user-data <dir> --window WxH --frames N ...]
-//   SUPERSONIC_SETTINGS_HOST_MODE=apply|write|check     what to do (default apply)
+//   SUPERSONIC_SETTINGS_HOST_MODE=apply|write|check|slot-write|slot-check     what to do (default apply)
 //   SUPERSONIC_SETTINGS_HOST_FILE=<path>                the settings file (default: UserDataFile("SettingsHost", "settings.json"), so --user-data moves it)
 //
 //   apply   Runs the real SupersonicApp (a window; NOT with --hidden, which drops every window request and says so) with one layer that loads the
@@ -20,15 +20,29 @@
 //   check   No window. Loads the file as a game would (a refused primary is moved aside and the .bak read), prints where the document came from,
 //           its generation, every warning and the folder's listing. Exit 0 when a document was read, 1 when none was.
 //
-//   SUPERSONIC_SETTINGS_HOST_GENERATION=<n>    (write) the number written as the extra key "HostGeneration" (default 1)
+//   slot-write  (S20, round 2) No window. Writes the save slot "host" of a small world (a floor, a crate, the global "generation" = GENERATION) into the folder
+//           (SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER, default UserDataFile("SettingsHost", "saves")) through SaveGame::Write with 3 generations (GENERATIONS). With
+//           STALL_STEP=<step> (temp-half, rotate-2-3, rotate-1-2, rotated, commit, committed, pruned: the name is given BEFORE the step is done) and STALL_MS it prints `[SettingsHost] STEP <step>` and waits there, so that a
+//           script can kill the process (Windows: Stop-Process -Force is TerminateProcess; POSIX: kill -9) in the middle of a rotation.
+//   slot-check  (S20, round 2) No window. Lists the folder's slots, reads "host" WITH recovery as Restore would, prints the status, the generation read and the global
+//           "generation" it holds, the StateHash of the slot's world read into a registry of its own, and the folder's listing. Exit 0 when the slot was read, 1 when it was not.
+//
+//   SUPERSONIC_SETTINGS_HOST_SLOT_NAME=<name>  (slot-write, slot-check) the slot's name (default host): "Save" and "save" are two slots on a file system that keeps case and one on one that does not
+//   SUPERSONIC_SETTINGS_HOST_GENERATION=<n>    (write) the number written as the extra key "HostGeneration" (default 1); (slot-write) the global "generation"
 //   SUPERSONIC_SETTINGS_HOST_PADDING_KB=<n>    (write) a string of n KiB beside it, up to 512, so that a write is long enough to be caught in (default 0)
 //   SUPERSONIC_SETTINGS_HOST_STALL_MS=<ms>     (write) the pause after the first half (default 0: none, and Save is used)
 //   SUPERSONIC_SETTINGS_HOST_FULLSCREEN=<WxH@HZ|desktop|off>  (write) Video.Fullscreen and the mode, "desktop" is fullscreen at the monitor's own
 //   SUPERSONIC_SETTINGS_HOST_WINDOW=<WxH>      (write) Video.WindowWidth and Video.WindowHeight
 
+#include "core/Components.hpp"
 #include "core/EngineLayer.hpp"
+#include "core/EntityIds.hpp"
+#include "core/GlobalState.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/PlayerSettings.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/StateHash.hpp"
 #include "core/SupersonicApp.hpp"
 #include "core/WindowControl.hpp"
 #include "platform/ExecutablePath.hpp"
@@ -37,6 +51,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -329,6 +344,107 @@ int runCheck() {
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// ---- slots (S20, round 2) --------------------------------------------------------------------------------------------------------------------
+
+fs::path slotFolder() {
+    const std::string chosen = setting("SLOT_FOLDER", "");
+    if (!chosen.empty()) return fs::path(chosen);
+    std::string why;
+    const fs::path path = SaveGame::SlotFolder("SettingsHost", &why);
+    if (path.empty()) std::cerr << "[SettingsHost] no folder for the slots: " << why << std::endl;
+    return path;
+}
+
+void printFolder(const fs::path& folder) {
+    std::error_code ec;
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code sizeError;
+        const auto size = it->is_regular_file(sizeError) ? it->file_size(sizeError) : 0;
+        names.push_back(it->path().filename().string() + " (" + std::to_string(static_cast<unsigned long long>(size)) + " bytes)");
+    }
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) std::cout << "[SettingsHost] folder holds: " << name << std::endl;
+}
+
+int runSlotWrite() {
+    const fs::path folder = slotFolder();
+    if (folder.empty()) return EXIT_FAILURE;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity floor = registry.create();
+    registry.emplace<TagComponent>(floor, TagComponent{"Floor"});
+    registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+    EntityIds::Assign(registry, floor);
+    const entt::entity crate = registry.create();
+    registry.emplace<TagComponent>(crate, TagComponent{"Crate"});
+    registry.emplace<TransformComponent>(crate).position = glm::vec3(1.0f, 0.5f, 0.0f);
+    EntityIds::Assign(registry, crate);
+    const std::string generation = setting("GENERATION", "1");
+    GlobalState::Of(registry).SetFloat("generation", static_cast<float>(std::atoll(generation.c_str())));
+
+    SaveGame::WriteOptions options;
+    options.slot.name = "Host slot " + generation;
+    options.slot.savedAt = static_cast<double>(std::atoll(generation.c_str()));   // the host's own number: the engine reads no clock for it
+    options.generations = std::max(1, std::atoi(setting("GENERATIONS", "3").c_str()));
+    const std::string stallStep = setting("STALL_STEP", "");
+    const int stallMs = std::atoi(setting("STALL_MS", "0").c_str());
+    if (!stallStep.empty() && stallMs > 0) {
+        options.atStep = [stallStep, stallMs](const std::string& step) {
+            if (step != stallStep) return;
+            std::cout << "[SettingsHost] STEP " << step << std::endl;
+            std::cout.flush();
+            std::this_thread::sleep_for(std::chrono::milliseconds(stallMs));
+        };
+    }
+    const SaveGame::WriteResult result = SaveGame::Write(folder, setting("SLOT_NAME", "host"), registry, options);
+    if (!result.ok) {
+        std::cout << "[SettingsHost] slot write failed: " << result.error << std::endl;
+        return EXIT_FAILURE;
+    }
+    if (!result.warning.empty()) std::cout << "[SettingsHost] slot write warning: " << result.warning << std::endl;
+    std::cout << "[SettingsHost] wrote slot generation " << generation << " to " << result.path.string() << " (" << result.generations << " file(s) of the slot, rotated "
+              << (result.rotated ? "yes" : "no") << ")" << std::endl;
+    return EXIT_SUCCESS;
+}
+
+int runSlotCheck() {
+    const fs::path folder = slotFolder();
+    if (folder.empty()) return EXIT_FAILURE;
+    std::cout << "[SettingsHost] slot folder: " << folder.string() << std::endl;
+    const SaveGame::ListResult listed = SaveGame::List(folder);
+    std::cout << "[SettingsHost] list: " << listed.entries.size() << " entr" << (listed.entries.size() == 1 ? "y" : "ies") << ", truncated=" << (listed.truncated ? "yes" : "no") << std::endl;
+    for (const SaveGame::ListEntry& entry : listed.entries) {
+        std::cout << "[SettingsHost] list: " << entry.slot << " readable=" << (entry.readable ? "yes" : "no") << " name='" << entry.info.name << "' older=" << entry.olderGenerations;
+        if (!entry.readable) std::cout << " reason: " << entry.reason;
+        std::cout << std::endl;
+    }
+    SaveGame::ReadOptions read;
+    read.recover = true;
+    const SaveGame::ReadResult result = SaveGame::Read(folder, setting("SLOT_NAME", "host"), read);
+    static const char* const kStatus[] = {"Ok", "Missing", "Damaged", "TooLarge", "TooNew", "Unreadable"};
+    std::cout << "[SettingsHost] read: " << kStatus[static_cast<int>(result.status)] << " generation=" << result.generation << " recovered=" << (result.recovered ? "yes" : "no");
+    if (result.ok() && result.envelope.hasGlobals) {
+        const Json::Value& floats = result.envelope.globals["Floats"];
+        if (floats.Has("generation")) std::cout << " generation-global=" << static_cast<long long>(floats["generation"].AsNumber());
+    }
+    std::cout << std::endl;
+    if (result.ok()) {
+        // The slot's world read into a registry of its own, the way Restore's load applies it, and hashed: the number is the same on every machine that reads the same bytes.
+        Json::Value snapshot = result.envelope.snapshot;
+        snapshot.Set("Globals", result.envelope.hasGlobals ? result.envelope.globals : Json::Value{});
+        entt::registry fresh;
+        const SerializationResult applied = SceneSerializer::DeserializeSnapshot(fresh, snapshot, true, "slot");
+        char hex[32];
+        std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(StateHash::Compute(fresh)));
+        std::cout << "[SettingsHost] restored hash=" << hex << " (" << (applied.ok ? "applied" : "NOT applied: " + applied.message) << ")" << std::endl;
+    }
+    if (!result.error.empty()) std::cout << "[SettingsHost] read error: " << result.error << std::endl;
+    for (const std::string& warning : result.warnings) std::cout << "[SettingsHost] read warning: " << warning << std::endl;
+    printFolder(folder);
+    return result.ok() ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -342,6 +458,8 @@ int main(int argc, char** argv) {
     if (mode == "apply") return runApply(options);
     if (mode == "write") return runWrite();
     if (mode == "check") return runCheck();
-    std::cerr << "[SettingsHost] SUPERSONIC_SETTINGS_HOST_MODE is apply, write or check, not '" << mode << "'" << std::endl;
+    if (mode == "slot-write") return runSlotWrite();
+    if (mode == "slot-check") return runSlotCheck();
+    std::cerr << "[SettingsHost] SUPERSONIC_SETTINGS_HOST_MODE is apply, write, check, slot-write or slot-check, not '" << mode << "'" << std::endl;
     return EXIT_FAILURE;
 }

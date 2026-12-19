@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..f431ebd 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -983,7 +983,7 @@ ListResult List(const fs::path& folder) {
+                 unreadable("it was written by a newer build (format version " + std::to_string(versionForSentence(scan.version)) + "; this build reads up to " + std::to_string(kVersion) + ")");
+                 continue;
+             }
+-            if (lastNonSpace(tail) != '}') {
++            if (false) {
+                 unreadable("it does not end where a slot ends (the file looks cut short)");
+                 continue;
+             }

@@ -2,6 +2,8 @@
 
 #include <entt/entt.hpp>
 
+#include <memory>
+
 namespace Supersonic {
 
 // Draws the world between two ticks instead of on them.
@@ -83,6 +85,28 @@ public:
     // interpolation's `current` and `previous` are made it, so the next BeginTick restores THIS pose over the picture and not the one the entity had before the write, and a frame
     // that runs no tick before the next draw draws it there, with no slide from the old one. Nothing for an entity with no interpolated component. A cut asked for (Snap) stays asked for.
     static void AdoptPose(entt::registry& registry, entt::entity entity);
+
+    // A BRACKET FOR A READER OF THE SIMULATION'S STATE THAT MAY RUN BETWEEN TICKS (card S20, review pass: SaveGame::Write). Between two ticks the TransformComponent of an
+    // interpolated entity and the CameraComponent of an interpolated camera hold the picture Apply drew at the frame's alpha, and a file that is later restored and continued
+    // from must hold the simulation's pose and never the picture: the same state, saved at another place of the frame, would otherwise be another file, and a replay (which writes
+    // at its own cadence) would diverge from the run it replays. For the life of the object every entity that has run a whole tick has the pose the next BeginTick would put back
+    // (PutWorldPoseBack's rule, the engine-made component's included), every interpolated camera has its authoritative pose, and the destructor puts the picture back exactly as
+    // it was: the registry is left as the frame drew it, nothing is written for good.
+    //
+    // INSIDE A TICK (EventQueue::InTick: a layer's OnFixedUpdate, a script) it does nothing: BeginTick already put the world's pose back and the tick may have moved things since,
+    // so the live transform IS the simulation's and `current` is the previous tick's. A reader inside a tick sees what the tick has made of the world, as every other reader does.
+    class WorldPoseScope {
+    public:
+        explicit WorldPoseScope(entt::registry& registry);
+        ~WorldPoseScope();
+        WorldPoseScope(const WorldPoseScope&) = delete;
+        WorldPoseScope& operator=(const WorldPoseScope&) = delete;
+
+    private:
+        struct State;
+        entt::registry& m_registry;
+        std::unique_ptr<State> m_state;
+    };
 };
 
 } // namespace Supersonic

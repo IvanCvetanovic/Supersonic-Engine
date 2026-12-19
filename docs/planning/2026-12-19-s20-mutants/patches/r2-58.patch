@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..a56ceca 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -102,7 +102,7 @@ Scan scanStructure(const std::string& text) {
+                 break;
+             case '}':
+             case ']':
+-                if (stack.empty() || stack.back() != (c == '}' ? '{' : '[')) {
++                if (stack.empty()) {
+                     scan.error = "its brackets do not match";
+                     return scan;
+                 }

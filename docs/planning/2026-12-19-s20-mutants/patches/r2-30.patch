@@ -1,0 +1,13 @@
+diff --git a/src/platform/UserFile.cpp b/src/platform/UserFile.cpp
+index 7dac99f..bb4e695 100644
+--- a/src/platform/UserFile.cpp
++++ b/src/platform/UserFile.cpp
+@@ -502,7 +502,7 @@ RangeResult ReadRange(const fs::path& path, std::uint64_t offset, std::uint64_t
+ #if defined(_WIN32)
+         ok = _fseeki64(file, static_cast<__int64>(offset), SEEK_SET) == 0;
+ #else
+-        ok = ::fseeko(file, static_cast<off_t>(offset), SEEK_SET) == 0;
++        ok = ::fseeko(file, static_cast<off_t>(0), SEEK_SET) == 0;
+ #endif
+         if (ok) {
+             const std::uint64_t want = std::min<std::uint64_t>(length, size - offset);

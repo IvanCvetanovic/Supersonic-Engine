@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..408392c 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -570,7 +570,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+                            " values a save slot is read with; it was not written and the old one was left as it was";
+             return result;
+         }
+-        if (envelopeText.size() > kMaxSlotBytes) {
++        if (false) {
+             addWarning(result.warning, "the slot " + about(result.path) + " is " + std::to_string(envelopeText.size()) + " bytes, over the " + std::to_string(kMaxSlotBytes) +
+                                            " bytes Read accepts by default: a read of it needs ReadOptions::maxBytes (and Restore's RestoreOptions::maxBytes) raised to match");
+         }

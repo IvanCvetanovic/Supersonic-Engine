@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..46004e6 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -133,7 +133,7 @@ Scan scanStructure(const std::string& text) {
+ char lastNonSpace(const std::string& text) {
+     for (std::size_t i = text.size(); i > 0; --i) {
+         const char c = text[i - 1];
+-        if (c != ' ' && c != '\n' && c != '\r' && c != '\t') return c;
++        if (c != ' ' && c != '\n' && c != '\t') return c;
+     }
+     return '\0';
+ }

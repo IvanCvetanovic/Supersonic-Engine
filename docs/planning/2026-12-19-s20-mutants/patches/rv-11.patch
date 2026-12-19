@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 158ff22..df152d5 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -617,7 +617,7 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
+         for (const auto& node : entities) {
+             if (node.IsObject()) ++incoming;
+         }
+-        if (plan.kept.size() + incoming > EntityListCodec::kMaxSceneEntities) {
++        if (false && plan.kept.size() + incoming > EntityListCodec::kMaxSceneEntities) {
+             return { false, source + " is structurally invalid: it holds " + std::to_string(incoming) + " entities and the Switch keeps " + std::to_string(plan.kept.size()) +
+                                 ", more than the " + std::to_string(EntityListCodec::kMaxSceneEntities) + " a scene may hold (scene left untouched)." };
+         }

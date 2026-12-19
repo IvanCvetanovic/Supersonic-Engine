@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..110f392 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -813,7 +813,7 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
+             // live world and loaded none. And a world of more entities than the registry numbers is refused before anything is created (EntityListCodec::kMaxSceneEntities).
+             const Json::Array& entities = root["Snapshot"]["Entities"].AsArray();
+             for (std::size_t i = 0; i < entities.size(); ++i) {
+-                if (!entities[i].IsObject()) return damaged("element " + std::to_string(i) + " of its Snapshot's Entities array is not an object");
++                if (false && !entities[i].IsObject()) return damaged("element " + std::to_string(i) + " of its Snapshot's Entities array is not an object");
+             }
+             if (entities.size() > EntityListCodec::kMaxSceneEntities) {
+                 result.status = ReadStatus::TooLarge;

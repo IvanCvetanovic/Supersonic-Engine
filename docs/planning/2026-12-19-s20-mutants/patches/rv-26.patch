@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..08220b0 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -934,7 +934,7 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
+         // evidence at `.bad-N` and replaced by it. A file over a LIMIT (its size, its value count, its entity count: the caller's, or the engine's) is not damaged and is never moved or
+         // cut; and an unreadable one is the machine's (a scanner holding it, a permission): neither is touched, and the older generation is read in its place.
+         const ReadResult primaryResult = result;
+-        const bool fileIsAtFault = primaryResult.status == ReadStatus::Damaged;
++        const bool fileIsAtFault = primaryResult.status == ReadStatus::Damaged || primaryResult.status == ReadStatus::TooLarge;
+         const auto step = [&](const char* name) {
+             if (options.atStep) options.atStep(name);
+         };

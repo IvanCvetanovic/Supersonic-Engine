@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..e533655 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -985,7 +985,7 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
+         candidate.warnings.push_back(about(primary) + " was not used (" + primaryResult.error + ")" + (evidence.empty() ? "" : "; kept as " + utf8(evidence.filename())) + "; read " +
+                                      utf8(GenerationPath(primary, candidate.generation).filename()) + " instead");
+         if (!notKept.empty()) candidate.warnings.push_back(notKept);
+-        if (replaceIt) {
++        if (false && replaceIt) {
+             UserFile::WriteOptions put;
+             put.keepBackup = false;
+             const UserFile::WriteResult back = UserFile::WriteAtomic(primary, text, put);

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..27debd0 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -632,7 +632,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+             // below was going to drop anyway). Oldest first, one rename each: after any of them every generation is where it was or one place older, and none is lost.
+             int firstGap = generations;
+             for (int g = 1; g < generations; ++g) {
+-                if (!present(GenerationPath(result.path, g))) {
++                if (false) {
+                     firstGap = g;
+                     break;
+                 }

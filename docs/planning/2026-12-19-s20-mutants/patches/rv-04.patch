@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index be7f30d..64468f1 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -346,7 +346,7 @@ InterpolationSystem::WorldPoseScope::~WorldPoseScope() {
+     }
+     for (State::Camera& saved : m_state->cameras) {
+         if (!m_registry.valid(saved.entity)) continue;
+-        if (auto* camera = m_registry.try_get<CameraComponent>(saved.entity)) *camera = saved.camera;
++        ;
+     }
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..f5910a1 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -282,7 +282,7 @@ fs::path SlotPath(const fs::path& folder, const std::string& slot, std::string*
+ fs::path GenerationPath(const fs::path& primary, int generation) {
+     if (generation <= 0) return primary;
+     fs::path path = primary;
+-    path += generation == 1 ? ".bak" : ".bak" + std::to_string(generation);
++    path += ".bak";
+     return path;
+ }
+ 

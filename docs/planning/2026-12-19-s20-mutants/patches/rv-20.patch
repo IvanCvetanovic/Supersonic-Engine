@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..d57461f 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -674,7 +674,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+         step("committed");
+ 
+         // A slot that now keeps fewer generations than it did drops the older ones, after the new file is in place and never before; the spare name goes with them.
+-        for (int g = generations; g < kGenerationNames; ++g) {
++        for (int g = generations + 1; g < kGenerationNames; ++g) {
+             const fs::path old = GenerationPath(result.path, g);
+             if (!present(old)) continue;
+             std::error_code ec;

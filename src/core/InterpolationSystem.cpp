@@ -1,6 +1,7 @@
 #include "core/InterpolationSystem.hpp"
 
 #include "core/Components.hpp"
+#include "core/EventQueue.hpp"
 #include "core/PhysicsSettings.hpp"
 
 #include <algorithm>
@@ -289,6 +290,64 @@ void InterpolationSystem::AdoptPose(entt::registry& registry, entt::entity entit
     interp->currentRotation = interp->previousRotation = transform->rotation;
     interp->currentScale = interp->previousScale = transform->scale;
     interp->drawn = false;
+}
+
+struct InterpolationSystem::WorldPoseScope::State {
+    struct Body {
+        entt::entity entity;
+        TransformComponent transform;
+        InterpolatedTransformComponent interp;
+        bool hasWorld;
+        WorldTransformComponent world;
+    };
+    struct Camera {
+        entt::entity entity;
+        CameraComponent camera;
+    };
+    std::vector<Body> bodies;
+    std::vector<Camera> cameras;
+};
+
+InterpolationSystem::WorldPoseScope::WorldPoseScope(entt::registry& registry) : m_registry(registry) {
+    // Inside a tick the live transforms are the simulation's (see the header); nothing to take and nothing to give back.
+    if (EventQueue::InTick(registry)) return;
+    m_state = std::make_unique<State>();
+
+    for (const entt::entity entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {
+        auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+        if (!interp.captured) continue;   // it has not run a whole tick: its transform IS the world's pose
+        auto& transform = registry.get<TransformComponent>(entity);
+        State::Body saved{entity, transform, interp, false, {}};
+        if (const auto* world = registry.try_get<WorldTransformComponent>(entity)) {
+            saved.hasWorld = true;
+            saved.world = *world;
+        }
+        m_state->bodies.push_back(std::move(saved));
+        putTheWorldsPoseBack(registry, entity, interp, transform);
+    }
+    for (const entt::entity entity : registry.view<InterpolatedCameraComponent, CameraComponent>()) {
+        const auto& interp = registry.get<InterpolatedCameraComponent>(entity);
+        if (!interp.captured) continue;
+        auto& camera = registry.get<CameraComponent>(entity);
+        m_state->cameras.push_back({entity, camera});
+        applyPose(camera, interp.current);
+    }
+}
+
+InterpolationSystem::WorldPoseScope::~WorldPoseScope() {
+    if (!m_state) return;
+    for (State::Body& saved : m_state->bodies) {
+        if (!m_registry.valid(saved.entity)) continue;
+        if (auto* transform = m_registry.try_get<TransformComponent>(saved.entity)) *transform = saved.transform;
+        if (auto* interp = m_registry.try_get<InterpolatedTransformComponent>(saved.entity)) *interp = saved.interp;
+        if (saved.hasWorld) {
+            if (auto* world = m_registry.try_get<WorldTransformComponent>(saved.entity)) *world = saved.world;
+        }
+    }
+    for (State::Camera& saved : m_state->cameras) {
+        if (!m_registry.valid(saved.entity)) continue;
+        if (auto* camera = m_registry.try_get<CameraComponent>(saved.entity)) *camera = saved.camera;
+    }
 }
 
 void InterpolationSystem::Apply(entt::registry& registry, float alpha) {

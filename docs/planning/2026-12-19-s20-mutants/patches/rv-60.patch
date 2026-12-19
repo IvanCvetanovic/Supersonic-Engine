@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 158ff22..102b9ab 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -476,7 +476,6 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+         // left cannot name a sound of the one that is opening, and Stop, Play and a replay's second launch count from 1 as the first
+         // did. Only a ledger that exists is reset: a load does not make one, and a game that never played through it has nothing to
+         // forget (and nothing in its hash).
+-        AudioLedger::Reset(registry);
+ 
+         // THE ANIMATION EVENT LISTS (S18, core/AnimationEvents.hpp) name entities of the world that was left, and a handle there can
+         // be recycled here: both are emptied with the world, and the next tick's sprites step and the next frame's animation advance

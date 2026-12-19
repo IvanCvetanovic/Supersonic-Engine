@@ -969,6 +969,37 @@ void testTheCopyThatIsReplacedWhenAllSixteenAreTakenIsTheOneMovedAsideFirst() {
     CHECK_MSG(slurp(scratch / "f.json.bad-16") == "bad 16", "and the last of the sixteen, with the oldest contents, was kept: " + slurp(scratch / "f.json.bad-16"));
 }
 
+void testACopyAsideTakesTheSameNamesAndLeavesTheFileWhereItWas() {
+    // S20's review pass: a reader that replaces a refused file with a good one in a single rename keeps the refused one by COPYING it, because a MoveAside leaves the name empty until
+    // the put-back and a kill in between left no file at all.
+    Scratch scratch("copyaside");
+    const fs::path file = scratch / "f.json";
+    put(file, "refused");
+    std::string error;
+    const fs::path first = uf::CopyAside(file, &error);
+    CHECK_MSG(first.filename() == "f.json.bad-1" && slurp(first) == "refused" && slurp(file) == "refused", "a copy at the first free name, and the original is where it was: " + error);
+    const fs::path second = uf::CopyAside(file, &error);
+    CHECK_MSG(second.filename() == "f.json.bad-2" && slurp(second) == "refused", "the next copy takes the next name: " + error);
+    const fs::path moved = uf::MoveAside(file, &error);
+    CHECK_MSG(moved.filename() == "f.json.bad-3" && !fs::exists(file), "and a MoveAside after them takes the third, so the two share one numbering: " + error);
+
+    CHECK_MSG(uf::CopyAside(file, &error).empty() && !error.empty(), "a file that is not there is refused with a sentence: " + error);
+    const fs::path folder = scratch / "d.json";
+    fs::create_directories(folder / "inside");
+    error.clear();
+    CHECK_MSG(uf::CopyAside(folder, &error).empty() && error.find("folder") != std::string::npos && fs::is_directory(folder), "a folder is refused: MoveAside is what moves one: " + error);
+
+    // All sixteen taken: the one made first is replaced, as MoveAside does, and the copy is stamped with when it was made.
+    const fs::path crowded = scratch / "c.json";
+    for (int i = 1; i <= 17; ++i) {
+        put(crowded, "copy " + std::to_string(i));
+        std::error_code ec;
+        fs::last_write_time(crowded, fs::file_time_type::clock::now() - std::chrono::hours(24 * i), ec);
+        CHECK_MSG(!uf::CopyAside(crowded, &error).empty(), error);
+    }
+    CHECK_MSG(slurp(scratch / "c.json.bad-1") == "copy 17" && slurp(scratch / "c.json.bad-16") == "copy 16" && slurp(crowded) == "copy 17", "the seventeenth copy replaced the first: " + slurp(scratch / "c.json.bad-1"));
+}
+
 void testAStaleTempIsSweptWhetherItsClockWasRightOrNot() {
     Scratch scratch("sweep");
     const fs::path target = scratch / "settings.json";
@@ -1219,6 +1250,7 @@ static void runTests() {
     testAnOpenThatFailsForAMomentIsRetriedAndOneThatFailsForGoodIsNotHidden();
     testAFileTooLargeToReadIsKeptAsItsFirstBytesOnly();
     testTheCopyThatIsReplacedWhenAllSixteenAreTakenIsTheOneMovedAsideFirst();
+    testACopyAsideTakesTheSameNamesAndLeavesTheFileWhereItWas();
     testAStaleTempIsSweptWhetherItsClockWasRightOrNot();
     testAnEditorsFileLeavesNoStaleTempBehindItEither();
 
@@ -1227,16 +1259,16 @@ static void runTests() {
     testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows();
 }
 
-// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 353 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every case
+// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 376 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every case
 // running. When every fault-injection leg says NOT CHECKED (a container that can neither drop to nobody nor chmod: the read-only folder, the full disk, the two unreadable-file legs)
 // they leave out 13 checks, and the cases added by the review pass (the retried open, the kept head, the order of the sixteen copies, the sweep, AtomicFile's temp, the guard's rows)
-// need no privilege and make 31 more, so that configuration is 340 - DERIVED from the per-case counts and not measured, since this box can do either - and the floor is 336: tight
+// need no privilege and make 31 more, and S20's second review pass added 23 (CopyAside, no privilege either), so that configuration is 363 - DERIVED from the per-case counts and not measured, since this box can do either - and the floor is 359: tight
 // enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not measured (no MSVC here): the pure cases and the replace-over-a-file
 // cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor stays at the old conservative 120 until the first MSVC run records
 // the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
 #if defined(_WIN32)
 constexpr int kMinChecks = 120;
 #else
-constexpr int kMinChecks = 336;
+constexpr int kMinChecks = 359;
 #endif
 TEST_MAIN("test_userdata", kMinChecks)

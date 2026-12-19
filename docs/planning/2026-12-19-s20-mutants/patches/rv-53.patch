@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..e706998 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1195,7 +1195,7 @@ bool PlausibleScenePath(const std::string& scene) {
+     while (start <= scene.size()) {
+         std::size_t end = scene.find_first_of("/\\", start);
+         if (end == std::string::npos) end = scene.size();
+-        if (scene.compare(start, end - start, "..") == 0) return false;
++        if (false) return false;
+         start = end + 1;
+     }
+     return true;

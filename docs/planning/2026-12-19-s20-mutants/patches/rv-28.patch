@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..954a6ea 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -995,7 +995,6 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
+             } else {
+                 candidate.warnings.push_back("it could not be put back as the slot (" + back.error + ")");
+             }
+-            step("promoted");
+         }
+         return candidate;
+     } catch (const std::exception& e) {

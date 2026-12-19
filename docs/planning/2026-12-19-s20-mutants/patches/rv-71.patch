@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1c80bea..e80b564 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -149,7 +149,7 @@ bool looksWhole(const std::string& text) {
+     if (head.find("\"Version\"") == std::string::npos || head.find("\"Slot\"") == std::string::npos) return false;
+     // Whole in structure, and not past what Read parses: a slot Read refuses for its value count is not worth a generation.
+     const Scan scan = scanStructure(text);
+-    return scan.ok && scan.values <= kMaxValues;
++    return scan.values <= kMaxValues;
+ }
+ 
+ // ---- the metadata a slot says about itself ----------------------------------------------------------------------------------------------

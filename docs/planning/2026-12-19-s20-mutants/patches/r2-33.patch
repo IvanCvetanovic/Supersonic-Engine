@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..2849792 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1063,7 +1063,7 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
+         }
+         result.label = LabelFor(folder, slot);
+         ReadOptions read;
+-        read.recover = options.recover;
++        read.recover = false;
+         read.maxBytes = options.maxBytes;
+         read.schema = options.schema;
+         result.read = Read(folder, slot, read);

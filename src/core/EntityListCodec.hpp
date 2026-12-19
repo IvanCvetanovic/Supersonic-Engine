@@ -35,6 +35,12 @@ namespace EntityListCodec {
 // entities is refused before any is created.
 inline constexpr std::size_t kMaxTreeEntities = 16384;
 
+// The most entities a SCENE may hold, and so the most a save slot's snapshot may (card S20, review pass). The registry's entity number has twenty bits, 1,048,575 of them
+// before it wraps into the version bits, and past that a Release build corrupts the heap (an assertion in a Debug one): a file asking for more is refused before any is created,
+// exactly as one asking for a bad Parent is. A million is far past any world a frame can simulate and leaves room for the entities a Switch keeps (SceneSerializer's applyScene
+// adds the kept count to the file's). A slot is a file the player can edit, so this is the first loader whose input is not the game's own.
+inline constexpr std::size_t kMaxSceneEntities = 1'000'000;
+
 // Extra members written at the head of each element, before its links, for a caller whose elements
 // carry something the codec does not know (the scene's stable id). Each member it writes ends in ",\n".
 using LeadingMembers =

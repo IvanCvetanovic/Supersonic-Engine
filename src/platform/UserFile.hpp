@@ -24,6 +24,7 @@
 //                 so the next save does not overwrite the one thing that would explain what happened; a directory standing
 //                 where the file should be is moved too. ReadRecovering keeps a file refused for its SIZE as its first
 //                 `maxBytes` bytes only, so sixteen copies of a huge file are not a full disk.
+//   CopyAside     the same name, taken by a copy that leaves the original (a reader that replaces a refused file in one rename).
 //   ReadRecovering  the three together: the primary, else (after moving it aside) the .bak, else nothing - and which.
 //
 // A SYMLINK where the file should be is written THROUGH, on purpose: the temp is made beside what the link points at and replaces that, so the link
@@ -58,6 +59,9 @@ struct WriteOptions {
     std::int64_t staleAfterSeconds = 24 * 60 * 60;
     // Test hook: called with the temp's path after the first half of the bytes is written and flushed, before the second.
     std::function<void(const std::filesystem::path& temp)> afterFirstHalf;
+    // Test hook (S20, round 2): called after the new bytes are in their temp and the backup, if one is kept, is in place, and before the rename over the target. A child killed
+    // here leaves the old file whole AND its copy as the backup: the one moment of a save with two names for the same bytes.
+    std::function<void()> beforeCommit;
 };
 
 struct WriteResult {
@@ -95,9 +99,27 @@ struct ReadResult {
 
 ReadResult ReadWhole(const std::filesystem::path& path, const ReadOptions& options = {});
 
+struct RangeResult {
+    ReadStatus status = ReadStatus::Missing;   // Ok, Missing, NotAFile or Unreadable
+    std::uint64_t fileSize = 0;                // the file's size when it was looked at
+    std::string text;                          // the bytes from `offset`, at most `length` of them
+    std::string error;
+    bool ok() const { return status == ReadStatus::Ok; }
+};
+
+// At most `length` bytes of the file from `offset` (clamped to its end), and the size it had: the head and the tail of a file whose middle nobody wants to read (S20 round 2:
+// SaveGame::List reads the first 16 KiB and the last 64 bytes of each slot and never its snapshot). One look and no retry, because a listing is a glance and a file that changed
+// under it is listed as it was a moment ago; a file larger than anything is fine, since only the range is read. Nothing throws.
+RangeResult ReadRange(const std::filesystem::path& path, std::uint64_t offset, std::uint64_t length);
+
 // <path>.bad-N for the first N in 1..16 not taken; when all 16 are, the oldest is replaced. Returns where it went, or empty
 // with `error` set. Works on a directory.
 std::filesystem::path MoveAside(const std::filesystem::path& path, std::string* error = nullptr);
+
+// The same name, taken by a COPY: the file stays where it is. For a reader that is about to replace a refused file with a good one in a single rename, so that the name is never
+// empty in between (a kill after a MoveAside and before the put-back leaves no file at all; a kill after a CopyAside leaves the refused one, and its copy). A file only; a folder is
+// refused with `error`, and MoveAside is what moves one. Through a symlink it copies what the link points at.
+std::filesystem::path CopyAside(const std::filesystem::path& path, std::string* error = nullptr);
 
 enum class RecoverSource { None, Primary, Backup };
 

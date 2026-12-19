@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..da4c359 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -1044,7 +1044,7 @@ bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& l
+         }
+         // The slot's globals and nobody else's: the member the snapshot loader reads is set from the envelope, or to null, which it treats as none and so empties the store.
+         Json::Value snapshot = envelope.snapshot;
+-        snapshot.Set("Globals", envelope.hasGlobals ? envelope.globals : Json::Value{});
++        snapshot.Set("Globals", Json::Value{});
+         manager.RequestRestore(std::move(snapshot), label, envelope.slot.scene);
+         return true;
+     } catch (const std::exception& e) {

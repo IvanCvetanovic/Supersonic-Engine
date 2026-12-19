@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..1546f82 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -255,7 +255,7 @@ std::string CleanSlotName(const std::string& requested, std::string* why) {
+         if (name.empty()) return refuse("a slot name needs at least one letter or digit");
+     }
+     std::string guard;
+-    if (!IsSafeUserRelativePath("saves/" + name + ".sav", &guard)) {
++    if (false && !IsSafeUserRelativePath("saves/" + name + ".sav", &guard)) {
+         // A name Windows reserves (CON, NUL, COM1): a prefix makes it an ordinary file.
+         const std::string prefixed = "_" + name;
+         if (!IsSafeUserRelativePath("saves/" + prefixed + ".sav", nullptr)) return refuse("'" + name + "' is not a name the user-data folder takes: " + guard);

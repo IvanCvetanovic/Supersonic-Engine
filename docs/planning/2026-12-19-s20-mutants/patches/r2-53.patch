@@ -1,0 +1,12 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..118450b 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -46,7 +46,6 @@ std::string capText(const std::string& text, std::size_t limit, bool* cut = null
+     if (clean.size() <= limit) return clean;
+     if (cut != nullptr) *cut = true;
+     std::size_t end = limit;
+-    while (end > 0 && (static_cast<unsigned char>(clean[end]) & 0xC0u) == 0x80u) --end;
+     return clean.substr(0, end);
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index 4d8e475..dbf16e2 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -177,7 +177,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         const CameraFollowComponent d;
+ 
+         // The ids a file can spell are the integers 1 to 2^53 - 1; anything else is no target (core/JsonInts.hpp).
+-        rig.target.id = asId(n["Target"].AsNumber(0.0));
++        ;
+         rig.offset = vec2Or(n["Offset"], d.offset, finiteOr);
+         rig.model = readModel(n["Model"], d.model);
+         rig.smoothTime = nonNegativeOr(n["SmoothTime"], d.smoothTime);

@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneManager.cpp b/src/core/SceneManager.cpp
+index 66c5bfc..e327886 100644
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -23,7 +23,7 @@ void SceneManager::publishLoad(entt::registry& registry, const std::string& from
+     info.to = to;
+     info.mode = mode;
+     info.isNew = isNew;
+-    info.isRestore = slot != nullptr;
++    info.isRestore = false;
+     if (slot != nullptr) info.slot = *slot;
+     info.generation = generationNow(registry);
+     info.message = result.message;

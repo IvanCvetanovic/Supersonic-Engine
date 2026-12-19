@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index ca70e4a..ed538e4 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -136,7 +136,7 @@ void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
+     // What a load is called in a recording: the scene file it opened, or, for a save slot restored through the scene manager (card S20, round 2), the label of the slot
+     // ("saves/autosave.sav", relative to the user-data folder: never a machine's path, never the slot's bytes). A restore is a Replace, so the line is `load <tick> replace <label>`
+     // and the checkpoint on or after it holds what the slot gave; a replay that has another slot of that name diverges at the first checkpoint it reaches.
+-    const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)};
++    const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : info->to};
+ 
+     if (m_recording) {
+         m_recording->sceneLoads.push_back(load);

@@ -33,6 +33,12 @@ struct SceneLoadInfo {
     bool isNew{false};                 // a RequestNew, which loads an empty scene
     uint64_t generation{0};            // SceneGeneration::value after this load
     std::string message;               // the load's own message ("Loaded 18 entities from ...", "New scene.")
+    // A save slot restored through SceneManager::RequestRestore (card S20, round 2): the world came from a slot's snapshot and not from a scene file. `mode` is Replace (a slot
+    // holds every entity it had, the persistent ones included, so a Switch would restore each of those twice) and `to` is the scene the slot said was open ("" when it said none:
+    // then it is the scene that was). `slot` is the label the restore was given, `saves/autosave.sav` by SaveGame::Restore: a path relative to the user-data folder and never a
+    // machine's, which is what a recording writes where a scene's path goes. False and empty for every other load.
+    bool isRestore{false};
+    std::string slot;
 };
 
 } // namespace Supersonic

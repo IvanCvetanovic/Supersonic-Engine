@@ -70,6 +70,11 @@ bool Validate(const Json::Array& array, std::string& error, const EntityCheck& e
         if (!node.IsObject()) continue;
         ++objectCount;
     }
+    // Before any is created, and for every caller (a scene file, a snapshot, a save slot): the registry's entity number is twenty bits wide (kMaxSceneEntities).
+    if (objectCount > kMaxSceneEntities) {
+        error = "the Entities array holds " + std::to_string(objectCount) + " entities, more than the " + std::to_string(kMaxSceneEntities) + " a scene may hold";
+        return false;
+    }
 
     std::size_t index = 0;
     for (const auto& node : array) {

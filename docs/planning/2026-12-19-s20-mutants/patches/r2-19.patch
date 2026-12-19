@@ -1,0 +1,15 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 1671168..9c61382 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -741,9 +741,7 @@ std::size_t skipValue(const std::string& text, std::size_t i) {
+     const char first = text[i];
+     if (first == '"') {
+         for (std::size_t j = i + 1; j < text.size(); ++j) {
+-            if (text[j] == '\\') {
+-                ++j;
+-            } else if (text[j] == '"') {
++            if (text[j] == '"') {
+                 return j + 1;
+             }
+         }

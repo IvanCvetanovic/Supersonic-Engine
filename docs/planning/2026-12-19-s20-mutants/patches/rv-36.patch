@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..1df3642 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -580,7 +580,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+         // a folder that is a link is fine (the slot and every generation are in the one real folder).
+         {
+             std::error_code linkError;
+-            if (fs::is_symlink(fs::symlink_status(result.path, linkError))) {
++            if (fs::is_symlink(fs::symlink_status(result.path, linkError)) && false) {
+                 result.error = "the slot " + about(result.path) + " is a symbolic link, which a save does not write through (its generations would be made beside the link and not beside the file it points at); " +
+                                "it was not written. Replace the link with the file, or keep the link on the folder";
+                 return result;

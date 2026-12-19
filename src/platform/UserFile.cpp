@@ -326,6 +326,7 @@ WriteResult WriteAtomic(const fs::path& requested, const std::string& bytes, con
         }
     }
 
+    if (options.beforeCommit) options.beforeCommit();
     if (!renameOver(temp, target, error)) {
         removeQuietly(temp);
         result.error = describe("could not replace", target, error);
@@ -463,7 +464,71 @@ ReadResult ReadWhole(const fs::path& path, const ReadOptions& options) {
     return result;
 }
 
-fs::path MoveAside(const fs::path& path, std::string* error) {
+RangeResult ReadRange(const fs::path& path, std::uint64_t offset, std::uint64_t length) {
+    RangeResult result;
+    std::error_code ec;
+    const fs::file_status status = fs::status(path, ec);
+    if (status.type() == fs::file_type::not_found) {
+        result.status = ReadStatus::Missing;
+        result.error = describe("there is no file", path, "");
+        return result;
+    }
+    if (ec) {
+        result.status = ReadStatus::Unreadable;
+        result.error = describe("could not look at", path, ec.message());
+        return result;
+    }
+    if (status.type() != fs::file_type::regular) {
+        result.status = ReadStatus::NotAFile;
+        result.error = describe("not a file:", path, "it is a folder or a special file");
+        return result;
+    }
+    const std::uintmax_t size = fs::file_size(path, ec);
+    if (ec) {
+        result.status = ReadStatus::Unreadable;
+        result.error = describe("could not look at", path, ec.message());
+        return result;
+    }
+    result.fileSize = size;
+    errno = 0;
+    FILE* file = openFile(path, "rb", L"rb");
+    if (file == nullptr) {
+        result.status = ReadStatus::Unreadable;
+        result.error = describe("could not open", path, reason(errno));
+        return result;
+    }
+    bool ok = true;
+    if (offset < size && length > 0) {
+#if defined(_WIN32)
+        ok = _fseeki64(file, static_cast<__int64>(offset), SEEK_SET) == 0;
+#else
+        ok = ::fseeko(file, static_cast<off_t>(offset), SEEK_SET) == 0;
+#endif
+        if (ok) {
+            const std::uint64_t want = std::min<std::uint64_t>(length, size - offset);
+            result.text.resize(static_cast<std::size_t>(want));
+            const std::size_t got = std::fread(result.text.data(), 1, result.text.size(), file);
+            result.text.resize(got);
+            ok = got == want || std::ferror(file) == 0;
+        }
+    }
+    const int readErrno = errno;
+    std::fclose(file);
+    if (!ok) {
+        result.status = ReadStatus::Unreadable;
+        result.text.clear();
+        result.error = describe("could not read", path, reason(readErrno));
+        return result;
+    }
+    result.status = ReadStatus::Ok;
+    return result;
+}
+
+namespace {
+
+// The name `<path>.bad-N` an aside file goes to: the first of 1..kBadCopies not taken, or, when all are, the one put there FIRST (cleared). Empty, with `error`, when there is nothing at
+// `path` or the oldest cannot be cleared.
+fs::path asideName(const fs::path& path, std::string* error) {
     auto fail = [&](const std::string& why) {
         if (error != nullptr) *error = why;
         return fs::path{};
@@ -499,13 +564,48 @@ fs::path MoveAside(const fs::path& path, std::string* error) {
         fs::remove_all(chosen, ec);
         if (ec) return fail(describe("could not clear", chosen, ec.message()));
     }
-    ec.clear();
-    fs::rename(path, chosen, ec);
-    if (ec) return fail(describe("could not move aside", path, ec.message()));
-    // A rename keeps the modification time of the CONTENTS, and "the oldest is replaced" must mean the one moved aside first: a file written a year ago that was moved aside a
-    // second ago is the newest evidence there is. Stamped now (best effort: where it cannot be, the order falls back to the contents', as it was).
-    ec.clear();
+    return chosen;
+}
+
+// A rename keeps the modification time of the CONTENTS, and "the oldest is replaced" must mean the one moved aside first: a file written a year ago that was moved aside a
+// second ago is the newest evidence there is. Stamped now (best effort: where it cannot be, the order falls back to the contents', as it was).
+void stampNow(const fs::path& chosen) {
+    std::error_code ec;
     fs::last_write_time(chosen, fs::file_time_type::clock::now(), ec);
+}
+
+} // namespace
+
+fs::path MoveAside(const fs::path& path, std::string* error) {
+    const fs::path chosen = asideName(path, error);
+    if (chosen.empty()) return chosen;
+    std::error_code ec;
+    fs::rename(path, chosen, ec);
+    if (ec) {
+        if (error != nullptr) *error = describe("could not move aside", path, ec.message());
+        return fs::path{};
+    }
+    stampNow(chosen);
+    return chosen;
+}
+
+fs::path CopyAside(const fs::path& path, std::string* error) {
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) {
+        if (error != nullptr) *error = describe("could not copy aside", path, "it is a folder (MoveAside moves one)");
+        return fs::path{};
+    }
+    const fs::path chosen = asideName(path, error);
+    if (chosen.empty()) return chosen;
+    ec.clear();
+    fs::copy_file(path, chosen, fs::copy_options::none, ec);
+    if (ec) {
+        std::error_code ignored;
+        fs::remove(chosen, ignored);
+        if (error != nullptr) *error = describe("could not copy aside", path, ec.message());
+        return fs::path{};
+    }
+    stampNow(chosen);
     return chosen;
 }
 

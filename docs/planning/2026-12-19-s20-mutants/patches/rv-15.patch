@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..f81ca3b 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -829,7 +829,7 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
+ 
+         // The snapshot is its own versioned document, and a restore from a string never ran the migrations a scene FILE does: this is where they run.
+         // MOVED out of the parsed document and not copied: the tree is the largest thing a restore holds (about 150 bytes a value), and a copy of it doubled the peak.
+-        Json::Value snapshot = root.Take("Snapshot");
++        Json::Value snapshot = root["Snapshot"];
+         const int snapshotVersion = AssetVersion::Read(snapshot);
+         if (!AssetVersion::IsReadable(snapshotVersion, AssetVersion::kScene)) {
+             result.status = ReadStatus::TooNew;

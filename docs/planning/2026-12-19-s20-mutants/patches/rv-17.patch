@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..70ab76f 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -659,7 +659,7 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
+             // and stays only where there was no generation to put back).
+             putTheShiftsBack();
+             // A slot with no older generation made one of the primary on the way (the same bytes as the slot): a save that did not land leaves nothing new beside it.
+-            if (firstWasFree && written.backedUp) {
++            if (false && firstWasFree && written.backedUp) {
+                 std::error_code ignored;
+                 fs::remove(GenerationPath(result.path, 1), ignored);
+             }

@@ -1,0 +1,13 @@
+diff --git a/src/core/SaveGame.cpp b/src/core/SaveGame.cpp
+index 786892c..bfcd2d0 100644
+--- a/src/core/SaveGame.cpp
++++ b/src/core/SaveGame.cpp
+@@ -455,7 +455,7 @@ HeadScan scanHead(const std::string& head) {
+     bool haveSlot = false;
+     // The UTF-8 byte order mark an editor on Windows writes first: the strict parser reads past it, so Read says Ok for a slot that begins with one, and the head must too (List
+     // said "does not begin with '{'" for a slot Read loaded).
+-    std::size_t i = head.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
++    std::size_t i = head.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 0 : 0;
+     i = skipSpace(head, i);
+     if (i >= head.size() || head[i] != '{') {
+         scan.error = "it does not begin with '{', so it is not a save slot";
