@@ -23,6 +23,7 @@ recorded **NOT DONE** until you have done it.
 | `f9724ab` | step 5: the viewport's drop target and Edit > Drop to Ground |
 | `446b4b8` | step 6: `tests/placement_host.cpp` (built with the suites, not a suite) |
 | the closing commits | the mutants folder, ARCHITECTURE.md 7r, README, AGENTS.md, the card's As built, the tracker row and this file |
+| `3330526` to `e2b029c` and the commits after it | the review and fix pass (below): the snap, grid, dolly, frame and drop fixes, the orbit's press edge, the axis mask by the gizmo's own axes, the click-frame snap gate, Home and End on the viewport only, the host script in a scratch project, the docs |
 
 Nothing has been pushed, no tag exists, no game has moved its pin and no pull request is open. Like the other records in this directory this is a dated snapshot: append your results to the
 Outcome at the foot, on a branch (`local-verification-s23`), and do not edit the sections above it.
@@ -54,20 +55,22 @@ are not in git.
 |---|---|
 | A WERROR build of every target, GCC 13.3, Release | exit 0, no warning |
 | `ctest --test-dir build-check/release` under `xvfb-run -a`, `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` | 98 of 98 entries: 96 passed, `test_hotreload` (the cloud runs as root) and `test_inputmap` (no decimal-comma locale) Skipped |
-| `test_camera`, last line | `732 checks, 0 failures` on GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release (the suite branches on no configuration, compiler or window) |
+| `test_camera`, last line | `895 checks, 0 failures` on GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release (the suite branches on no configuration, compiler or window) |
 | Clang 18.1.3, `SUPERSONIC_WERROR=ON`, every target | no warning; `ctest` 98 entries, 0 failed, the same two Skipped; `test_simdriver` 2015, `test_collideredit` 16175, `test_feedback` 20814, `test_skeletal` 465, `test_camerarig` 268 |
 | `tools/check.sh docs` | exit 0 |
 | `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0, every pin as recorded, every corrupted-checkpoint control caught at its tick |
 | corpus compare against the Wave 1 base (`--files trace,recording.replay,exit`) | 29 of 29 lines, 70 files, identical |
 | `tools/check.sh frames`, `tools/check.sh options` | exit 0 each |
 | `python3 tools/fixtures.py diff --base <the engine before S23's lane> --new <this one>` | 11 of 11 fixtures identical |
-| `tools/verify-placement-host.sh --exe build-check/release/tests/placement_host` | held: five cases (grid lines 18, 18, 0, 0, 0), seven controls refused |
+| `tools/verify-placement-host.sh --exe build-check/release/tests/placement_host` | held: five cases (grid lines 18, 18, 0, 0, 0; the script holds a relation, plane views above 0, since the count follows the layout), eight controls refused, run in a scratch project so the checkout's `imgui.ini` is untouched |
 | `placement_host`, 13 configurations, `--screenshot-ui` | exit 0 each; pictures looked at (the 2D gizmo shows only the in-plane axes, the grid, Center against Origin) |
 | `git diff -U0 182bb4b.. -- src/editor/EditorLayer.cpp \| grep -n 'buildGameView\|ViewportInfo'` and `git diff --stat 182bb4b.. -- src/core src/renderer assets/shaders plugins` | nothing printed, nothing listed |
-| the mutants ([README](2026-12-19-s23-mutants/README.md)) | 20 of the rules, all killed by `test_camera`; 5 of the wiring, 3 killed by the placement-host script, **2 survived** (the 2D axis mask never handed to ImGuizmo; the Center pivot's condition inverted): only a comparison of the gizmo's pictures shows them, which is V3 and V6 of this list |
+| the mutants ([README](2026-12-19-s23-mutants/README.md)), regenerated in the review pass | 44 of the rules: 43 killed by `test_camera`, 1 equivalent (`m21`); 8 of the wiring: 3 caught by the placement-host script (`w01` to `w03`), 3 by pictures only (`w04`, `w05`, `w07`), **2 by nothing** (`w06`, Home and End read wherever the keyboard focus is, and `w08`, the click-frame gate not asked: the host presses no key and drags nothing): only V17 and V15 hold those two calls |
 | `physics_bench`, `tools/check.sh speed` | not run: nothing in `src/core` changed and `test_speed` passed in `ctest` |
 
 The first full `ctest` of the closing tree failed `test_simdriver` (S14's source-text case on the tile brush's call; step 3 had changed that call); it was fixed in the code, not the test (`3dcc675`).
+
+**After the review pass** (the commits listed above `the closing commits`; the card's "Review and fix pass" has the table): a WERROR build of every target (exit 0, no warning), `ctest` 98 entries with 0 failed and the same two Skipped, `bash tools/check.sh docs` and `bash tools/check.sh frames` exit 0, `python3 tools/fixtures.py diff` 11 of 11 identical, `tools/verify-placement-host.sh` held, Clang 18.1.3 (`test_camera`, `test_simdriver`, `SupersonicEngine`, `placement_host`) no warning and 895 and 2015 checks, GCC Debug (`test_camera`, `test_simdriver`) 895 and 2015, and the boundary greps print nothing. The replay and corpus gates, `physics_bench`, `speed` and `options` were **not** run in this pass: it changed no file under `src/core`, `src/renderer`, `assets/shaders` or `plugins` and no CMake file, and the editor is not in the tick. Nothing was dragged or pressed: V14 to V20 below are NOT DONE.
 
 ## What the cloud could not implement or test
 
@@ -79,12 +82,13 @@ The first full `ctest` of the closing tree failed `test_simdriver` (S14's source
 6. **The grid's look against real sprites and tiles.** It sits 0.01 in front of the plane (toward the camera) and a tile map with a different z, or a very distant camera, may z-fight or float over it; only a person can say whether it is readable.
 7. **Rotate and scale snaps are relative to where the drag began** (ImGuizmo's own, as the item asks of position only), and ImGuizmo forces the scale tool to the entity's own axes whatever the World toggle says; both are documented, neither is an absolute rule.
 8. **A nine-slice keeps the Origin pivot** (S15's scale tool grows its box and a pivot at the middle would move the origin); the Center toggle is ignored for one.
+9. **The review pass's pointer and keyboard interactions** (V14 to V20): Alt pressed in the middle of a gizmo drag, a bare click on a scale or rotate handle under a step, a yawed entity in a Front view, Home and End with another panel focused, drops in the side views and at the horizon and from inside a room, Drop to Ground over a group, and a wheel dolly after flying past the selection. The rules each of them calls are held by `test_camera`; the wiring that calls the rules (`EditorCamera::updateDrags`, `InspectorPanel::RenderGizmo`, the Home and End lines of `EditorLayer::BuildUI`) were mutated (`w06` to `w08`, see the mutants' README): `w06` (Home and End) and `w08` (the click-frame gate) survived every script and every picture, and `w07` (the axis mask's axes) is seen only in a picture, so these steps are what hold the calls.
 
 ## The expectations, written down first
 
 | What | Expected | Why |
 |---|---|---|
-| ctest on MSVC, Debug and Release | every entry passes; `test_hotreload` Skipped for a privileged user, `test_inputmap` Skipped without a decimal-comma locale; `test_camera`'s last line `732 checks, 0 failures` | no platform-conditional code in S23's suite |
+| ctest on MSVC, Debug and Release | every entry passes; `test_hotreload` Skipped for a privileged user, `test_inputmap` Skipped without a decimal-comma locale; `test_camera`'s last line `895 checks, 0 failures` | no platform-conditional code in S23's suite |
 | the replay pins, the corpus | unchanged | the editor is not in the tick |
 | `placement_host` 2D scene, front view, grid on | `[PlacementHost] scene=2d ... gridLines=18` and a picture with a grid | what the cloud's lavapipe run printed |
 | `placement_host` with `SUPERSONIC_PLACEMENT_HOST_GRID=off`, a 3D scene, or the Play control | `gridLines=0` | the grid is drawn only editing, only in a plane view, only with the toggle on |
@@ -104,7 +108,7 @@ ctest --test-dir build -C Debug --output-on-failure
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Git Bash is the same. Expect zero warnings and every entry passing. `test_camera` should end `732 checks, 0 failures` in every configuration (the floor is measured; a lower count on MSVC means a block of cases fell out, a different one is a finding). A Debug run matters: the checked STL is on and the new code indexes vectors and divides by lengths; an abort is a finding. `placement_host.exe` is among the Release outputs (`build\tests\Release\placement_host.exe`); it was configured with the same warning options as `collider_tool_host`, so any warning there is a finding.
+Git Bash is the same. Expect zero warnings and every entry passing. `test_camera` should end `895 checks, 0 failures` in every configuration (the floor is measured; a lower count on MSVC means a block of cases fell out, a different one is a finding). A Debug run matters: the checked STL is on and the new code indexes vectors and divides by lengths; an abort is a finding. `placement_host.exe` is among the Release outputs (`build\tests\Release\placement_host.exe`); it was configured with the same warning options as `collider_tool_host`, so any warning there is a finding.
 
 ### V2: The tick did not move (any machine)
 
@@ -180,6 +184,38 @@ At 125 and 150 percent display scaling and on a monitor that differs from the pr
 ### V13: What is not built, for the owner to rank
 
 A view cube; multi-selection (a pivot over several entities); a work plane other than z = 0 and the ground; a snap for the camera's orbit; the scale tool in World space (ImGuizmo does not offer it); a nine-slice with a Center pivot; a grid for the 3D ground at the snap step (the existing ground grid is untouched); relative rotate and scale snap made absolute.
+
+### The review pass's interactions (V14 to V20)
+
+The review of S23 found twenty things; the fixes are in the commits listed at the top, each with a case in `test_camera` that ran red first. What follows is the part of them that only a pointer and a keyboard can show. Every step is **NOT DONE** until you have written what you saw under Outcome.
+
+### V14: Alt in the middle of a drag does not turn the camera
+
+3D scene. Select an entity, `W`, press the left button on the X arrow and start dragging, then press and hold `Alt` WITHOUT letting go and keep dragging. **Expect:** the entity keeps following the pointer and the camera does not move; let go, then hold `Alt` and press the left button on an empty part of the viewport and drag: the camera orbits (and the same click on a gizmo handle with `Alt` already held does not start a gizmo drag, as before). A camera that turns under a gizmo drag is the orbit starting on the level of the two buttons, not on the press (`EditorCamera::OrbitStarts`, `PressEdge`; mutants `m31` and `m32`). Also: hold `Alt`, press the left button OUTSIDE the viewport (the hierarchy), drag into the viewport: no orbit.
+
+### V15: A bare click on a scale or rotate handle changes nothing
+
+3D scene, `R` (scale), Snap on, open the snap popup and set the scale step to 0.3 (and the rotate step to 20 for the next half). Press and release on the X scale handle without moving the pointer. **Expect:** the Inspector's scale does not change (1.000 stays 1.000; before the fix it became 0.9 or 1.2). Press, move the pointer a few pixels, and the scale snaps in steps of 0.3 from where the drag began, as before. Repeat with `E` (rotate): a bare click on a ring leaves the rotation as it was. A bare click that does change the entity is the click-frame gate (`DragSnapGate`, mutants `m34` and `m35`, wiring `w08`).
+
+### V16: A yawed entity in a plane view hides the handle that points into the screen
+
+3D scene or 2D scene with an orthographic Front view (`Numpad 1`, 5 for orthographic). Select an entity and set its Y rotation to 90 in the Inspector. In *Local* the entity's own X axis is the one that points into the screen: **expect** the X arrow hidden (translate) and the other two shown; switch to *World*: the Z arrow is the hidden one, as in the plain 2D view. Press `R`: the handles are the entity's own whatever the toggle says (ImGuizmo's rule), so the same X handle is the one hidden. Before the fix the mask always named the world axis and the wrong arrow was drawn in Local and in scale (`GizmoAxisMask(camera, localAxes, gizmo)`, mutants `m08` and `m33`, wiring `w07`).
+
+### V17: Home and End belong to the viewport
+
+Click a row in the Hierarchy (keyboard focus there, pointer over the Hierarchy) and press `Home` and `End`. **Expect:** the Hierarchy's own list navigation moves its selection to the first and last rows, and the camera does not frame the scene and no entity drops to the ground. Then hover the viewport (no click needed) and press `Home`: the camera frames the scene; select an entity, press `End`: it drops. Also with the keyboard focus in a text field (the Inspector's name): neither key frames or drops. The Home and End lines of `EditorLayer::BuildUI` are `w06`'s statement; `SceneKeysApply` is `m36`'s.
+
+### V18: Drops at the horizon, in the side views and from inside a room
+
+(a) 3D scene, perspective camera looking almost horizontally (pitch about -1 degree): drag a prefab over the viewport near the horizon. **Expect** the cross to stay within the camera's far plane (it falls to six units ahead when the ground is farther than that); before the fix it flew to a point a hundred kilometres away. (b) `Numpad Ctrl+3` (Left) then `Numpad 3` (Right), orthographic: a drop lands on the x = 0 plane with the pointer's y and z, not "six ahead" of the orthographic eye, unless a collider or a bounds is under the pointer (a 3D author in a side view still drops on things). (c) Fly the camera inside a room whose walls and floor are colliders (a box collider you are inside of) and drop a prefab: it lands on the wall or floor the pointer is over, not on the camera. A trigger volume the eye is in is never a drop target. Held by `m37` to `m39` in `test_camera`; the visible cross is yours.
+
+### V19: Drop to Ground over a group and its children
+
+Build a group: an empty entity with two children, each a mesh with a box collider, one of them hanging 2 units lower than the other, above a floor with a collider. Select the group (the root, which has no mesh of its own) and press `End`. **Expect:** the group comes to rest with the LOWEST child's bottom on the floor, once; pressing `End` again does nothing (it does not sink onto its own children's colliders, which are not the ground it lands on). Switch the lowest child off (the Active checkbox): `End` on the group (lift it first with the gizmo) drops it by the remaining child's bottom, and a switched-off child that hangs 100 metres down does not hold the group up. Also: rotate the parent 90 degrees and stretch it, and repeat: the bottom is the lowest point of the world-space boxes. Then Home with only colliders in the scene (no mesh): the camera still frames them; with a hidden mesh and a visible one: only the visible one is framed (`m40` to `m44`).
+
+### V20: Navigation at the edges of a float
+
+(a) Select an entity, fly the camera past it (it is now behind you) and turn the wheel: the camera dollies by a step that scales with how far away the pivot is, not by a few millimetres, and middle-drag pans at a sensible rate (`DollyDepth`, mutants `m27`, `m28`). (b) Put an entity at x = 5e7 (type it in) and press `F` (frame selection): the view stays where it was (the box is further than the editor frames, `kMaxFrameCoordinate = 1e7`) and the status line says the box could not be framed; `Home` with that entity in the scene does the same for the whole scene rather than flying the camera to infinity (`m29`). (c) Select an entity at x = 20000 with Snap on (step 1): drag the Y arrow: x stays at exactly 20000 (not 20000.0156), and a bare click on any handle changes nothing (`m23`, `m24`). (d) Frame a small selection after framing a scene with an entity a million metres out: the far plane comes back down (the statistics overlay's camera line, or the shadow range) and does not stay at its largest (`m30`).
 
 ## Outcome
 
