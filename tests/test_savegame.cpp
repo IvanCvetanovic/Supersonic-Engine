@@ -1468,7 +1468,7 @@ static void testTheKeysAGameKeepsAreCapped() {
     CHECK_MSG(settings.Extras().size() == cap, "a game's own keys stop at the limit: " + std::to_string(settings.Extras().size()));
     char lastKept[16];
     std::snprintf(lastKept, sizeof lastKept, "k%05d", static_cast<int>(cap) - 1);
-    CHECK_MSG(settings.Extras().front().first == "k00000" && settings.Extras().back().first == lastKept, "the first ones are the ones kept, in file order");
+    CHECK_MSG(!settings.Extras().empty() && settings.Extras().front().first == "k00000" && settings.Extras().back().first == lastKept, "the first ones are the ones kept, in file order");
     CHECK_MSG(warns(report, "(top level)") && report.warnings.size() == 1, "one warning says so, not one for each");
     // A key already there is replaced in place at the limit; a new one is refused with its reason.
     std::string why;

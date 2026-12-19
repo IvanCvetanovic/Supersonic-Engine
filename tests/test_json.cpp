@@ -787,6 +787,9 @@ static void testTheWriterWritesValidUtf8WhateverItIsHanded() {
         {"\xE2\x82", replacement + replacement, "a three-byte character cut short"},
         {"\xC0\x80", replacement + replacement, "an overlong NUL"},
         {"\xE0\x80\x80", replacement + replacement + replacement, "an overlong three-byte form"},
+        {"\xE0\x9F\xBF", replacement + replacement + replacement, "the longest overlong three-byte form (U+07FF)"},
+        {"\xF0\x80\x80\x80", replacement + replacement + replacement + replacement, "an overlong four-byte form"},
+        {"\xF0\x8F\xBF\xBF", replacement + replacement + replacement + replacement, "the longest overlong four-byte form (U+FFFF)"},
         {"\xED\xA0\xBD\xED\xB8\x80", replacement + replacement + replacement + replacement + replacement + replacement, "CESU-8: two surrogate halves"},
         {"\xF4\x90\x80\x80", replacement + replacement + replacement + replacement, "past U+10FFFF"},
         {"\x80", replacement, "a continuation byte alone"},
@@ -879,7 +882,7 @@ static void runTests() {
     testThePrintfRouteForNumbersIsHeldInTheCLocaleAndUnderACommaOne();
 }
 
-// 563 is the count measured on a machine with no comma-decimal locale (GCC 13.3, Linux x64, Release, run as root: the three legs that need one say NOT CHECKED and the suite ends
-// Skipped); with a locale installed (de_DE.UTF-8 made by localedef, LOCPATH) it is 621, never lower. Nothing else varies by configuration: the printf route for numbers is
+// 569 is the count measured on a machine with no comma-decimal locale (GCC 13.3, Linux x64, Release, run as root: the three legs that need one say NOT CHECKED and the suite ends
+// Skipped); with a locale installed (de_DE.UTF-8 made by localedef, LOCPATH) it is 627, never lower. Nothing else varies by configuration: the printf route for numbers is
 // called directly, so a standard library with std::to_chars for floating point and one without run the same checks.
-TEST_MAIN("test_json", 563)
+TEST_MAIN("test_json", 569)
