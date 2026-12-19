@@ -615,9 +615,22 @@ static void testFixingABrokenMaterialClearsTheCachedMiss() {
     cleanup();
 }
 
+// The watcher looks at a path once an interval and reports a change one settle delay after it saw it (S31), so the cases that ask whether it fired run it on a clock they
+// move, a frame at a time: `pollFor` is how many files fired in that many seconds of frames.
+static size_t pollFor(AssetWatcher& watcher, double& now, double seconds) {
+    size_t fired = 0;
+    for (const double end = now + seconds; now < end - 1e-9;) {
+        now += 1.0 / 64.0;
+        fired += watcher.Poll();
+    }
+    return fired;
+}
+
 static void testSavingFromTheEditorDoesNotFireTheWatcher() {
     cleanup();
+    double now = 100.0;
     AssetWatcher watcher;
+    watcher.SetClock([&now] { return now; });
     int fired = 0;
     watcher.SetCallback([&](const std::string&) { ++fired; });
 
@@ -637,7 +650,7 @@ static void testSavingFromTheEditorDoesNotFireTheWatcher() {
     moveWriteTime(kPathA, -2);
     watcher.Acknowledge(kPathA);
     watcher.Watch(kPathA);
-    CHECK_EQ(watcher.Poll(), size_t{0});
+    CHECK_EQ(pollFor(watcher, now, 1.0), size_t{0});
 
     // The inspector edits the shared asset in place and presses Save. Without
     // the acknowledgement the next poll reads the file back over the values
@@ -646,13 +659,13 @@ static void testSavingFromTheEditorDoesNotFireTheWatcher() {
     if (MaterialAsset* asset = library.Get(id)) asset->roughness = 0.9f;
     library.Save(id);
 
-    CHECK_MSG(watcher.Poll() == size_t{0}, "the engine must not read its own write back");
+    CHECK_MSG(pollFor(watcher, now, 2.0) == size_t{0}, "the engine must not read its own write back");
     CHECK_EQ(fired, 0);
 
     // And it is still watching: an edit made ELSEWHERE still fires.
     writeRaw(kPathA, MaterialLibrary::Serialize(makeAsset("External", 0.11f)));
     moveWriteTime(kPathA, +2);   // a later edit than the save the watcher acknowledged
-    CHECK_MSG(watcher.Poll() == size_t{1}, "an edit from outside must still fire");
+    CHECK_MSG(pollFor(watcher, now, 1.0) == size_t{1}, "an edit from outside must still fire");
 
     cleanup();
 }

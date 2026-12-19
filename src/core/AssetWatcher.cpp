@@ -1,21 +1,128 @@
 #include "core/AssetWatcher.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <system_error>
+
 namespace fs = std::filesystem;
 
 namespace Supersonic {
+
+namespace {
+
+// The golden ratio's fractional part: the n-th multiple, taken mod 1, falls in the gap between its neighbours that is widest, so any run
+// of consecutive n is spread over the unit interval as evenly as numbers can be, whatever the length of the run and without knowing it.
+constexpr double kGoldenFraction = 0.6180339887498949;
+
+double steadySeconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool fileSystemStat(const std::string& path, AssetStat& out) {
+    std::error_code ec;
+    const auto written = fs::last_write_time(path, ec);
+    if (ec) return false;
+    out.writeTime = static_cast<int64_t>(written.time_since_epoch().count());
+    // A folder has no size to report; its time is what moves when a file is added or removed.
+    std::error_code sizeError;
+    const auto size = fs::file_size(path, sizeError);
+    out.size = sizeError ? 0 : static_cast<uint64_t>(size);
+    return true;
+}
+
+std::vector<std::string> fileSystemList(const std::string& directory, const std::string& extension) {
+    std::vector<std::string> found;
+    std::error_code ec;
+    if (!fs::is_directory(directory, ec)) return found;
+    // Stepped with the error_code overload. The range-for increments through the throwing one, and this runs at start-up and from the
+    // frame: a folder with one entry the process may not stat took the engine down before its first frame.
+    for (auto it = fs::directory_iterator(directory, ec); it != fs::directory_iterator() && !ec; it.increment(ec)) {
+        std::error_code entryError;
+        if (it->is_regular_file(entryError) && it->path().extension() == extension) found.push_back(it->path().generic_string());
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
+} // namespace
+
+AssetWatcher::AssetWatcher() : AssetWatcher(Options{}) {}
+
+AssetWatcher::AssetWatcher(const Options& options)
+    : m_options(options), m_clock(steadySeconds), m_stat(fileSystemStat), m_list(fileSystemList) {}
+
+void AssetWatcher::SetClock(Clock clock) { m_clock = clock ? std::move(clock) : Clock(steadySeconds); }
+void AssetWatcher::SetStatFunction(StatFunction stat) { m_stat = stat ? std::move(stat) : StatFunction(fileSystemStat); }
+void AssetWatcher::SetListFunction(ListFunction list) { m_list = list ? std::move(list) : ListFunction(fileSystemList); }
+
+bool AssetWatcher::stat(const std::string& path, AssetStat& out) {
+    ++m_totalStats;
+    return m_stat(path, out);
+}
+
+double AssetWatcher::phaseOfNextWatch() {
+    const double n = static_cast<double>(++m_watchSerial);
+    double whole = 0.0;
+    return std::modf(n * kGoldenFraction, &whole);
+}
+
+double AssetWatcher::backoff(uint32_t failures) const {
+    // interval * 2^failures, but never past the ceiling and never an overflow for a path that has failed for a year.
+    double wait = m_options.interval;
+    for (uint32_t i = 0; i < failures && wait < m_options.maxBackoff; ++i) wait *= 2.0;
+    return std::min(wait, std::max(m_options.maxBackoff, m_options.interval));
+}
+
+double AssetWatcher::nextRegular(double origin, double now) const {
+    if (m_options.interval <= 0.0) return now;
+    // The first of the path's OWN times (origin + n * interval) after now. Late by a whole interval or more (a hitch, a breakpoint) it is
+    // still one of them, so a hitch does not put every path on the frame that was late again. A path edited, or one that failed, comes back
+    // to its own place too, and not to the place its last look happened to fall on.
+    const double steps = std::floor((now - origin) / m_options.interval) + 1.0;
+    double next = origin + steps * m_options.interval;
+    if (next <= now) next += m_options.interval;
+    return next;
+}
 
 void AssetWatcher::Watch(const std::string& path) {
     if (path.empty()) return;
     if (m_watched.find(path) != m_watched.end()) return;
 
+    const double now = m_clock();
     Entry entry{};
-    std::error_code ec;
-    entry.writeTime = fs::last_write_time(path, ec);
-    // Recording the CURRENT time is what stops an asset already on disk from
+    // Recording the CURRENT state is what stops an asset already on disk from
     // firing a reload on the very first poll. A watcher that reloads everything
     // once at startup is indistinguishable from one that is broken.
-    entry.present = !ec;
+    entry.present = stat(path, entry.confirmed);
+    // The first look is a whole interval and a place in it away: the file was just looked at.
+    entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());
+    entry.nextDue = m_options.interval > 0.0 ? entry.origin : now;
     m_watched.emplace(path, entry);
+}
+
+size_t AssetWatcher::watchFilesOf(const std::string& directory, const std::string& extension) {
+    size_t added = 0;
+    for (const std::string& file : m_list(directory, extension)) {
+        if (m_watched.find(file) != m_watched.end()) continue;
+        Watch(file);
+        ++added;
+    }
+    return added;
+}
+
+size_t AssetWatcher::WatchDirectory(const std::string& directory, const std::string& extension) {
+    if (directory.empty() || m_directories.find(directory) != m_directories.end()) return 0;
+
+    Directory entry{};
+    entry.extension = extension;
+    entry.present = stat(directory, entry.last);
+    const double now = m_clock();
+    entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());
+    entry.nextDue = m_options.interval > 0.0 ? entry.origin : now;
+    m_directories.emplace(directory, entry);
+    return watchFilesOf(directory, extension);
 }
 
 void AssetWatcher::Acknowledge(const std::string& path) {
@@ -23,25 +130,27 @@ void AssetWatcher::Acknowledge(const std::string& path) {
 
     auto it = m_watched.find(path);
     if (it == m_watched.end()) {
-        // Watch() already records the current time without firing, which is
+        // Watch() already records the current state without firing, which is
         // exactly what acknowledging an unwatched path means.
         Watch(path);
         return;
     }
 
-    std::error_code ec;
-    const auto writeTime = fs::last_write_time(path, ec);
-    if (ec) {
+    AssetStat now{};
+    if (!stat(path, now)) {
         // The write failed, or something removed the file between writing and
-        // acknowledging. Leaving the old time and clearing present means the
-        // file fires when it comes back, which is the behaviour a caller who
-        // could not write would want anyway.
+        // acknowledging. Clearing present means the file fires when it comes
+        // back, which is the behaviour a caller who could not write would want
+        // anyway.
         it->second.present = false;
+        it->second.pending = false;
         return;
     }
 
-    it->second.writeTime = writeTime;
+    it->second.confirmed = now;
     it->second.present = true;
+    it->second.pending = false;
+    it->second.failures = 0;
 }
 
 void AssetWatcher::Forget(const std::string& path) {
@@ -50,9 +159,35 @@ void AssetWatcher::Forget(const std::string& path) {
 
 void AssetWatcher::Clear() {
     m_watched.clear();
+    m_directories.clear();
 }
 
 size_t AssetWatcher::Poll() {
+    m_lastPollStats = 0;
+    const double now = m_clock();
+
+    // Folders first, because looking at one may watch files, which inserts into m_watched, which the scan below walks.
+    for (auto& [directory, entry] : m_directories) {
+        if (now < entry.nextDue) continue;
+
+        ++m_lastPollStats;
+        AssetStat seen{};
+        if (!stat(directory, seen)) {
+            entry.present = false;
+            ++entry.failures;
+            entry.nextDue = now + backoff(entry.failures);
+            continue;
+        }
+        entry.failures = 0;
+        const bool moved = !entry.present || seen != entry.last;
+        entry.last = seen;
+        entry.present = true;
+        entry.nextDue = nextRegular(entry.origin, now);
+        // The listing happens after the look, so a file made between the two is found the next time the folder moves, or never: the
+        // folder's time is the cheap question and the listing the dear one, and a prefab is made by a person, a second at a time.
+        if (moved) watchFilesOf(directory, entry.extension);
+    }
+
     // Collected during the scan and fired afterwards, NOT from inside the loop.
     //
     // A callback is allowed to watch things - reloading a material reads the
@@ -64,27 +199,56 @@ size_t AssetWatcher::Poll() {
     std::vector<std::string> changed;
 
     for (auto& [path, entry] : m_watched) {
-        std::error_code ec;
-        const auto writeTime = fs::last_write_time(path, ec);
+        if (now < entry.nextDue) continue;
 
-        if (ec) {
-            // Gone, or briefly unreadable because something is mid-write. Both
-            // are handled by waiting: the registries already fall back visibly
-            // for a missing file, and reloading on a partial write would read
-            // half a PNG.
+        ++m_lastPollStats;
+        AssetStat seen{};
+        if (!stat(path, seen)) {
+            // Gone, or briefly unreadable because something is mid-write, or not a file at all. All are handled by waiting, and by
+            // waiting longer each time: the registries already fall back visibly for a missing file, and reloading on a partial
+            // write would read half a PNG. A change that was pending stays pending.
             entry.present = false;
+            ++entry.failures;
+            entry.nextDue = now + backoff(entry.failures);
+            continue;
+        }
+        entry.failures = 0;
+
+        if (!entry.pending) {
+            // A file that has just reappeared counts as changed, so deleting and restoring one - which is what several art tools do
+            // instead of writing in place - still reloads.
+            if (entry.present && seen == entry.confirmed) {
+                entry.nextDue = nextRegular(entry.origin, now);
+                continue;
+            }
+            entry.pending = true;
+            entry.pendingStat = seen;
+            entry.nextDue = now + m_options.settleInterval;
             continue;
         }
 
-        // A file that has just reappeared counts as changed, so deleting and
-        // restoring one - which is what several art tools do instead of writing
-        // in place - still reloads.
-        const bool moved = !entry.present || writeTime != entry.writeTime;
-        entry.writeTime = writeTime;
-        entry.present = true;
+        // Pending: a change has been seen, and this look decides whether the writer has finished.
+        if (entry.present && seen == entry.confirmed) {
+            entry.pending = false;   // it went back to what it was: nothing to reload
+            entry.nextDue = nextRegular(entry.origin, now);
+            continue;
+        }
+        if (seen != entry.pendingStat || seen.size == 0) {
+            // Still moving, or a file of no bytes (a writer that truncated it first): not finished.
+            entry.pendingStat = seen;
+            entry.nextDue = now + m_options.settleInterval;
+            continue;
+        }
 
-        if (moved) changed.push_back(path);
+        entry.confirmed = seen;
+        entry.present = true;
+        entry.pending = false;
+        entry.nextDue = nextRegular(entry.origin, now);
+        changed.push_back(path);
     }
+
+    // In an order that does not depend on how the table happens to be laid out.
+    std::sort(changed.begin(), changed.end());
 
     if (m_callback) {
         for (const auto& path : changed) m_callback(path);

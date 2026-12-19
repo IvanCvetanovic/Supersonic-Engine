@@ -1598,8 +1598,8 @@ void SupersonicApp::Run() {
         // Swap in a rebuilt script plugin. Cheap: one stat unless it changed.
         m_hotReload->Poll();
 
-        // Same cadence and same reasoning as the plugin poll above: a stat per
-        // watched path, and only a changed write time costs anything.
+        // The plugin poll above is one stat. This one is a clock read and a scan of the table until a path's turn comes: each path is looked at once
+        // an interval (a quarter of a second), not once a frame, and a file that changed is reported one settle delay after it was seen (S31).
         if (m_manifest.assetWatching) m_assetWatcher.Poll();
         if (m_options.maxFrames > 0 && frame == 2) {
             SUPERSONIC_LOG_INFO("SelfCheck") << "Watching "
@@ -2034,8 +2034,22 @@ void SupersonicApp::Run() {
         // Register whatever the scene currently names, so a path that arrives
         // by drag-and-drop or by loading a scene starts being watched without
         // anyone remembering to say so. Watch() returns immediately for a path
-        // it already knows, so this is a hash lookup per asset per frame.
-        if (m_manifest.assetWatching) {
+        // it already knows, so this is a hash lookup per asset per sweep.
+        //
+        // Not every frame (S31): on the first, every eighth after it, when a scene was loaded and when a drag-drop ended. The sweep is a hash lookup per
+        // path, and a scene that has not changed names the same paths as it did a frame ago. A path that arrives between two sweeps is watched up to
+        // eight frames late, which is sooner than a person can save a file they have only just named.
+        const bool dragDropActive = ImGui::GetDragDropPayload() != nullptr;
+        if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();
+        m_dragDropWasActive = dragDropActive;
+        // A scene load (the file, Play's Stop, an undo: every one bumps SceneGeneration) names new paths all at once.
+        const auto* sceneGeneration = m_registry.ctx().find<const SceneGeneration>();
+        const uint64_t sceneNow = sceneGeneration ? sceneGeneration->value : 0;
+        if (sceneNow != m_sweptSceneGeneration) {
+            m_sweptSceneGeneration = sceneNow;
+            m_assetSweepPacer.Request();
+        }
+        if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {
             for (auto [entity, mesh] : m_registry.view<MeshComponent>().each()) {
                 if (!mesh.filePath.empty()) m_assetWatcher.Watch(mesh.filePath);
             }
