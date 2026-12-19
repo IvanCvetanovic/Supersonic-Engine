@@ -103,7 +103,9 @@ bool GridVisible(bool editing, bool gameMode, bool toggle, const CameraComponent
 // a step of 0.001 draws a grid and not four million lines. Every tenth line is heavier, the two axes (x = 0 and y = 0) are coloured
 // (red for the X axis, green for the Y axis), and the lines lie at z = +kGridZOffset for a camera looking down -Z and -kGridZOffset
 // for one looking down +Z: a hair toward the camera, so a tile written at z = 0 does not hide it. A step that is not positive and finite
-// is 1. Nothing is emitted for a camera that is not a plane view or whose size is not a finite positive number.
+// is 1. Nothing is emitted for a camera that is not a plane view or whose size is not a finite positive number, nor for one so far from the
+// origin that a lattice index would be past 2^53 (a camera at 1e19: the index is a 64-bit integer made from a double, and out of range the
+// conversion is undefined).
 int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::vec2& step,
                int maxLinesPerAxis = kGridMaxLinesPerAxis);
 

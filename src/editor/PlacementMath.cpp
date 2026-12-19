@@ -179,6 +179,15 @@ int EmitXYGrid(WorldShapes& shapes, const CameraComponent& camera, const glm::ve
     for (int doublings = 0; doublings < 256 && latticeCount(loY, hiY, stepY) > cap; ++doublings) stepY *= 2.0;
     if (latticeCount(loX, hiX, stepX) > cap || latticeCount(loY, hiY, stepY) > cap) return 0;
 
+    // The lattice indices below are 64-bit integers made from these doubles. Out of that integer's range (a camera at 1e19) the conversion is
+    // undefined, and where the doubles themselves stop counting by one (past 2^53) a loop over the indices is a loop over nothing real. Such a
+    // view is not one a grid can be drawn on: the count above compares a DIFFERENCE, which says nothing about how far from zero the lattice is.
+    constexpr double kMaxLatticeIndex = 9.0e15; // under 2^53 = 9.007e15
+    if (!(std::fabs(loX / stepX) <= kMaxLatticeIndex && std::fabs(hiX / stepX) <= kMaxLatticeIndex &&
+          std::fabs(loY / stepY) <= kMaxLatticeIndex && std::fabs(hiY / stepY) <= kMaxLatticeIndex)) {
+        return 0;
+    }
+
     const long long firstX = static_cast<long long>(std::ceil(loX / stepX));
     const long long lastX = static_cast<long long>(std::floor(hiX / stepX));
     const long long firstY = static_cast<long long>(std::ceil(loY / stepY));

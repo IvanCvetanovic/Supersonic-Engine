@@ -1829,6 +1829,24 @@ static void testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt() {
     CHECK_MSG(snappedByMistake == 0, "an x drag in a far, turned frame rounds x and leaves y and z where they were, to the rounding of the world coordinates");
 }
 
+static void testAGridFarPastWhatAnIntegerCountsIsNotDrawnAndNotCounted() {
+    // A lattice index is a 64-bit integer made from a double. A camera at 1e19 (or 1e30) is past 2^63, where the conversion is undefined: an
+    // x86 gave a stray line at the converted INT64_MIN and an arm64 saturates, so that `for (index <= last; ++index)` never ends. Nothing a
+    // float can say is on the lattice out there, so nothing is drawn.
+    const float huge[] = {1.0e19f, -1.0e19f, 1.0e30f, 3.0e38f, std::numeric_limits<float>::max()};
+    for (const float where : huge) {
+        WorldShapes alongX;
+        CHECK_EQ(Placement::EmitXYGrid(alongX, planeCamera(false, 10.0f, 1.0f, glm::vec2(where, 0.0f)), glm::vec2(1.0f)), 0);
+        CHECK_EQ(alongX.LineCount(), size_t{0});
+        WorldShapes alongY;
+        CHECK_EQ(Placement::EmitXYGrid(alongY, planeCamera(true, 10.0f, 1.0f, glm::vec2(0.0f, where)), glm::vec2(1.0f)), 0);
+        CHECK_EQ(alongY.LineCount(), size_t{0});
+    }
+    // And a view that is far but whose lattice is countable still draws: 4 million units out, on a step of 1.
+    WorldShapes far;
+    CHECK_MSG(Placement::EmitXYGrid(far, planeCamera(false, 10.0f, 1.0f, glm::vec2(4.0e6f, 0.0f)), glm::vec2(1.0f)) > 0, "a countable lattice is a grid");
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -1923,6 +1941,7 @@ static void runTests() {
     // S23, the review pass.
     testSnapValueNeverTurnsAFiniteValueIntoAnInfinity();
     testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt();
+    testAGridFarPastWhatAnIntegerCountsIsNotDrawnAndNotCounted();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
