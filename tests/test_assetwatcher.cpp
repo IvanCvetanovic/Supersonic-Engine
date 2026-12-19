@@ -793,7 +793,9 @@ static void testTheCountOfUnsettledLooksStartsOverWithEachChange() {
     while (rig.fired.size() < 2 && rig.now < started + 6.0) rig.frame();
     CHECK_EQ(rig.fired.size(), size_t{2});
     const double took = rig.firedAt.size() < 2 ? -1.0 : rig.firedAt[1] - started;
-    CHECK_MSG(took > 0.0 && took <= 1.2, "a second change is looked at as a first one is (quick looks, not the interval the first one ended on): fired after " + std::to_string(took));
+    // Five growths and then a look that agrees: six looks a settle interval apart, 0.56 s measured. With the count the first change ended on (more than the quick looks) every
+    // look of the second is an interval apart and it takes 1.13 s: the bound is between the two (a mutant that kept the count showed the first bound, 1.2, was above both).
+    CHECK_MSG(took > 0.0 && took <= 0.75, "a second change is looked at as a first one is (quick looks, not the interval the first one ended on): fired after " + std::to_string(took));
 }
 
 static void testAFolderIsWatchedPerExtension() {
