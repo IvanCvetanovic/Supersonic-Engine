@@ -1876,6 +1876,16 @@ void testTheInspectorsCueFieldIsAppliedOnEnterOrWhenLeftAndNotAtEveryKey() {
     rig.type("x");
     rig.key(ImGuiKey_Enter);
     CHECK_MSG(audio.cue == longPath + "x", "a 704-byte path keeps every byte of it when a letter is added at its end (" + std::to_string(audio.cue.size()) + " bytes)");
+
+    // Enter in a box nothing was typed in is no edit: the cue is what it was and a failed source stays failed (trying again is the Retry Load button's, and an edit's).
+    audio.cue = "tests/audio/step.cue";
+    audio.failedToLoad = true;
+    rig.frames(2);
+    CHECK_MSG(rig.pointAt(cueId), "the box once more, with its short path");
+    rig.click();
+    rig.key(ImGuiKey_Enter);
+    rig.frames(2);
+    CHECK_MSG(audio.cue == "tests/audio/step.cue" && audio.failedToLoad, "Enter with nothing typed changes nothing and does not clear a failure");
 }
 
 void testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain() {
@@ -2674,6 +2684,90 @@ void testASpriteCuesVariantIsTheTicksOwnWhateverNumberOfTicksAFrameBatched() {
     }
 }
 
+// The other half of the clock fix: a clock whose step IS usable but is not the default is the step the world ticks in, so Stop counts the longest particle's 2.5 seconds in it
+// (75 ticks of 1/30, 300 of 1/120) and not in the default's 150. (The degenerate cases above all fall back to 1/60, so a `tickSecondsOf` that never read the clock passed them.)
+void testAUsableClockStepThatIsNotTheDefaultIsTheOneStopCountsIn() {
+    TempFile timed("test_feedback_usable_timed.prefab");
+    writeSparkPrefab(timed.path, RootScript::TimedDestroy);
+    struct Case {
+        float step;
+        int ticksAfterTheStop;
+    };
+    for (const Case& c : {Case{1.0f / 30.0f, 75}, Case{1.0f / 120.0f, 300}}) {
+        const std::string which = " (a clock step of 1/" + std::to_string(static_cast<int>(1.0f / c.step + 0.5f)) + ")";
+        World world;
+        world.registry.ctx().emplace<SimulationClock>().fixedDelta = c.step;
+        const entt::entity root = Effects::Play(world.registry, timed.path, glm::vec3(0.0f));
+        CHECK(root != entt::null);
+        if (root == entt::null) return;
+        for (int i = 0; i < 5; ++i) world.tick();
+        CHECK(Effects::Stop(world.registry, root));
+        for (int i = 0; i < c.ticksAfterTheStop - 1; ++i) world.tick();
+        CHECK_MSG(world.registry.valid(root), "stopped, the effect lives its particles' 2.5 seconds in ticks of the clock's own step" + which);
+        world.tick();
+        CHECK_MSG(!world.registry.valid(root), "and is gone on the " + std::to_string(c.ticksAfterTheStop) + "th tick after the stop" + which);
+    }
+}
+
+// The ordinal counts the sounds of ONE cue, ONE key and ONE clock reading in a drain, and nothing wider: a second entity, a second cue and the next tick each start again at
+// 0, and the skeletal (frame) requests of a drain, which share the drain's one frame count, count among themselves whatever counter field they carry. Each sound is held to
+// `SoundCue::Resolve` for the number it should have, so a tally that shares a number it should not, or splits one it should keep, is another variant. (The review pass of S27
+// found no case that told a tally per cue and key from one per key, or per cue, and none for the frame requests' own count.)
+void testTheDrainsOrdinalIsPerCueKeyClockAndTickAndNothingWider() {
+    AudioEngine engine(headlessOptions());
+    const char* names[] = {"generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"};
+    for (const char* name : names) CHECK(engine.AddClip(name, sawClip(4800)) != nullptr);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    AudioSystem::Attach(registry, engine);
+    SoundCueLibrary& library = SoundCueLibrary::For(registry);
+    const char* text = R"({"Clips": ["generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"], "Volume": [0.2, 0.9], "Pitch": [0.8, 1.2]})";
+    library.Insert("six.cue", text);
+    library.Insert("alt.cue", text);
+    const SoundCue* six = library.Acquire("six.cue");
+    const SoundCue* alt = library.Acquire("alt.cue");
+    CHECK(six != nullptr && alt != nullptr);
+    if (six == nullptr || alt == nullptr) return;
+
+    struct Sound {
+        const char* cue;
+        uint64_t counter;
+        uint64_t key;
+        bool frame;
+        uint64_t ordinal;   // what the drain must number it
+    };
+    const Sound sounds[] = {
+        {"six.cue", 4, 11, false, 0},   // the first of (six, 11, tick 4)
+        {"six.cue", 4, 12, false, 0},   // another entity on the same tick: its own count
+        {"alt.cue", 4, 11, false, 0},   // another cue of the same entity on the same tick: its own count
+        {"six.cue", 4, 11, false, 1},   // the second of (six, 11, tick 4)
+        {"six.cue", 5, 11, false, 0},   // the next tick: from 0 again
+        {"six.cue", 7, 11, true, 0},    // a frame request: the first of the frame's
+        {"six.cue", 9, 11, true, 1},    // and a frame request that carries another counter field is still the frame's second (they share the drain's frame count)
+    };
+    PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+    for (const Sound& sound : sounds) queue.requests.push_back({sound.cue, glm::vec3(0.0f), sound.counter, sound.key, sound.frame});
+    AudioSystem::Update(registry, engine, 0.0f);
+    constexpr size_t kSounds = sizeof(sounds) / sizeof(sounds[0]);
+    CHECK_MSG(queue.played.size() == kSounds, "seven requests, seven sounds");
+    const SoundCueHistories* histories = SoundCueHistories::Find(registry);
+    CHECK(histories != nullptr);
+    if (queue.played.size() != kSounds || histories == nullptr) return;
+    for (size_t i = 0; i < kSounds; ++i) {
+        const SoundCue& cue = sounds[i].cue == std::string("alt.cue") ? *alt : *six;
+        SoundCueRequest request;
+        request.counter = sounds[i].frame ? histories->frames : sounds[i].counter;
+        request.key = sounds[i].key;
+        request.ordinal = sounds[i].ordinal;
+        SoundCueHistory fresh;
+        const SoundCueResult want = cue.Resolve(fresh, request);
+        const auto& played = queue.played[i];
+        CHECK_MSG(want.Plays() && played.clip == cue.clips[static_cast<size_t>(want.clip)].path && played.volume == want.volume && played.pitch == want.pitch && played.counter == request.counter,
+                  "sound " + std::to_string(i) + " (" + sounds[i].cue + ", key " + std::to_string(sounds[i].key) + ", " + (sounds[i].frame ? "frame" : "tick " + std::to_string(sounds[i].counter)) +
+                      ") is the cue's draw for ordinal " + std::to_string(sounds[i].ordinal));
+    }
+}
+
 // A sound the engine does not start (here a clip that is not there) is a sound nobody heard: the cue's memory is as it was, so its cooldown has not begun, its play count has not moved
 // and a shuffle is not a clip further on. The same cue with a clip that plays is the control: its memory does move.
 void testASoundTheEngineRefusesLeavesTheCuesMemoryAsItWas() {
@@ -3111,6 +3205,8 @@ void runTests() {
     testAQueuedCueIsHeardFromWhereItFiredAndACooldownKeepsTheSecondQuiet();
     testThreeSoundsOfOneCueAndKeyInOneDrainAreOrdinalsZeroOneAndTwo();
     testASpriteCuesVariantIsTheTicksOwnWhateverNumberOfTicksAFrameBatched();
+    testAUsableClockStepThatIsNotTheDefaultIsTheOneStopCountsIn();
+    testTheDrainsOrdinalIsPerCueKeyClockAndTickAndNothingWider();
     testASoundTheEngineRefusesLeavesTheCuesMemoryAsItWas();
     testTheEffectsBlockQueuesOnlyTheFlagsThisEngineKnows();
     testAPartWhoseFlagIsNotSetIsNotApplied();
@@ -3137,4 +3233,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 20787)
+TEST_MAIN("test_feedback", 20814)
