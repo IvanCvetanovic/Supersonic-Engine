@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -40,5 +40,5 @@
+     return [&watcher, reload = std::move(reload)](const std::string& picture) {
+         if (reload) reload(picture);
+-        watcher.Acknowledge(AssetDatabase::MetaPathFor(picture));
++
+     };
+ }

@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -75,5 +75,5 @@
+     const double ceiling = std::max(options.maxBackoff, options.interval);
+     // `wait > 0` because an interval of 0 doubles to 0 for ever: four billion failures would be four billion turns of this loop, on the frame.
+-    for (uint32_t i = 0; i < failures && wait > 0.0 && wait < ceiling; ++i) wait *= 2.0;
++    for (uint32_t i = 0; i < failures && wait > 0.0 && wait < ceiling; ++i) wait += options.interval;
+     return std::min(wait, ceiling);
+ }

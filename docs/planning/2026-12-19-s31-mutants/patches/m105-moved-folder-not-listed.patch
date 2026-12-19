@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -195,5 +195,5 @@
+         // The listing happens after the look, so a file made between the two is found the next time the folder moves, or never: the
+         // folder's time is the cheap question and the listing the dear one, and a prefab is made by a person, a second at a time.
+-        if (moved) watchFilesOf(directory, entry.extension);
++        (void)moved;
+     }
+ 

@@ -1,0 +1,8 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -58,5 +58,4 @@
+             if (m_paths[slot] != path) continue;
+             m_stale[slot] = true;
+-            ++held;
+         }
+         return held;

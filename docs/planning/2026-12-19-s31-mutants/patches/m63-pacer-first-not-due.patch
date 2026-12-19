@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.hpp
++++ b/src/core/AssetWatcher.hpp
+@@ -195,5 +195,5 @@
+     unsigned m_every;
+     unsigned m_since{0};
+-    bool m_first{true};
++    bool m_first{false};
+     bool m_requested{false};
+ };

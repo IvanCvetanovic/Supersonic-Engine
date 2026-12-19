@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -323,5 +323,5 @@
+     std::set<std::pair<std::string, std::string>> listed;
+     for (const AssetRefRow& row : rows) {
+-        if (row.declaredStruct[0] != '\0') listed.insert({row.declaredStruct, row.declaredField});
++        (void)row;
+     }
+     for (const AssetRefExemption& exemption : exemptions) listed.insert({exemption.declaredStruct, exemption.declaredField});

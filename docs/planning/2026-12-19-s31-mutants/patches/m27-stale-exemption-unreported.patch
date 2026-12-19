@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -342,5 +342,5 @@
+     }
+     for (const AssetRefExemption& exemption : exemptions) {
+-        if (!declared.count({exemption.declaredStruct, exemption.declaredField})) {
++        if (false) {
+             problems.push_back(std::string("the exemption list names ") + exemption.declaredStruct + "::" + exemption.declaredField +
+                                " and no header declares it");

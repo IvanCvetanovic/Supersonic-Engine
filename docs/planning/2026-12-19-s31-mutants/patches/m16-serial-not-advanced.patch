@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -68,5 +68,5 @@
+ }
+ 
+-double AssetWatcher::phaseOfNextWatch() { return PhaseOfNthWatch(++m_watchSerial); }
++double AssetWatcher::phaseOfNextWatch() { return PhaseOfNthWatch(m_watchSerial); }
+ 
+ double AssetWatcher::Backoff(const Options& options, uint32_t failures) {

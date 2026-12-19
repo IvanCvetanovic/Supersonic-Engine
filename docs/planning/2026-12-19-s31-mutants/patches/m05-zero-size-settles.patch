@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -243,5 +243,5 @@
+             continue;
+         }
+-        if (seen != entry.pendingStat || seen.size == 0) {
++        if (seen != entry.pendingStat) {
+             // Still moving, or a file of no bytes (a writer that truncated it first): not finished.
+             entry.pendingStat = seen;

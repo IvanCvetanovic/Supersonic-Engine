@@ -1,0 +1,602 @@
+[
+ {
+  "id": "m01-lattice-lost",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    double next = origin + steps * interval;",
+  "new": "    double next = now + interval + 0.0 * steps + 0.0 * origin;",
+  "what": "nextRegular returns now + interval: a path drifts to the frame its last look fell on, and a hitch re-synchronises every path",
+  "mode": "cpp"
+ },
+ {
+  "id": "m02-backoff-uncapped",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    return std::min(wait, ceiling);",
+  "new": "    return wait;",
+  "what": "back-off has no ceiling when the ceiling is not a power-of-two multiple of the interval",
+  "mode": "cpp"
+ },
+ {
+  "id": "m03-backoff-additive",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "wait *= 2.0",
+  "new": "wait += m_options.interval",
+  "what": "back-off grows by one interval a failure, not by doubling",
+  "mode": "cpp"
+ },
+ {
+  "id": "m04-first-sighting-fires",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "            entry.pending = true;\n            entry.pendingStat = seen;\n            entry.nextDue = now + m_options.settleInterval;\n            continue;\n        }\n\n        // Pending",
+  "new": "            entry.confirmed = seen;\n            entry.present = true;\n            entry.nextDue = nextRegular(entry.origin, now);\n            changed.push_back(path);\n            continue;\n        }\n\n        // Pending",
+  "what": "no settle: a changed stat fires on the look that sees it (the old watcher)",
+  "mode": "cpp"
+ },
+ {
+  "id": "m05-zero-size-settles",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "if (seen != entry.pendingStat || seen.size == 0) {",
+  "new": "if (seen != entry.pendingStat) {",
+  "what": "a file of no bytes that holds still counts as settled",
+  "mode": "cpp"
+ },
+ {
+  "id": "m06-revert-not-cancelled",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "        if (entry.present && seen == entry.confirmed) {\n            entry.pending = false;   // it went back to what it was: nothing to reload\n            entry.nextDue = nextRegular(entry.origin, now);\n            continue;\n        }\n",
+  "new": "",
+  "what": "a file that went back to what it was is still reloaded",
+  "mode": "cpp"
+ },
+ {
+  "id": "m07-callbacks-unsorted",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    std::sort(changed.begin(), changed.end());",
+  "new": "",
+  "what": "callbacks fire in the hash table's order, not the path order",
+  "mode": "cpp"
+ },
+ {
+  "id": "m08-acknowledge-keeps-pending",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    it->second.confirmed = now;\n    it->second.present = true;\n    it->second.pending = false;\n    it->second.failures = 0;",
+  "new": "    it->second.confirmed = now;\n    it->second.present = true;\n    it->second.failures = 0;",
+  "what": "Acknowledge leaves a pending change pending: the engine's own write is read back as an edit",
+  "mode": "cpp"
+ },
+ {
+  "id": "m09-stagger-collapsed",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "constexpr double kGoldenFraction = 0.6180339887498949;",
+  "new": "constexpr double kGoldenFraction = 0.5;",
+  "what": "every path lands on one of two phases: 500 stats on one frame in sixteen",
+  "mode": "cpp"
+ },
+ {
+  "id": "m10-failures-stick",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "        entry.failures = 0;\n\n        if (!entry.pending) {",
+  "new": "\n        if (!entry.pending) {",
+  "what": "a success does not reset the back-off",
+  "mode": "cpp"
+ },
+ {
+  "id": "m11-directory-time-ignored",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "const bool moved = !entry.present || seen != entry.last;",
+  "new": "const bool moved = !entry.present;",
+  "what": "a watched folder is listed again only when it reappears, never when its time moves",
+  "mode": "cpp"
+ },
+ {
+  "id": "m12-every-path-every-poll",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    for (auto& [path, entry] : m_watched) {\n        if (now < entry.nextDue) continue;\n",
+  "new": "    for (auto& [path, entry] : m_watched) {\n",
+  "what": "every path is stat'ed on every poll (the cost model is gone)",
+  "mode": "cpp"
+ },
+ {
+  "id": "m13-startup-reload",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "entry.present = stat(path, entry.confirmed);",
+  "new": "stat(path, entry.confirmed);\n    entry.present = false;",
+  "what": "a path already on disk is read as a new file at its first look",
+  "mode": "cpp"
+ },
+ {
+  "id": "m14-total-stats-not-counted",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    ++m_totalStats;\n",
+  "new": "",
+  "what": "TotalStats counts nothing",
+  "mode": "cpp"
+ },
+ {
+  "id": "m15-poll-stats-not-reset",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    m_lastPollStats = 0;\n",
+  "new": "",
+  "what": "LastPollStats accumulates across polls",
+  "mode": "cpp"
+ },
+ {
+  "id": "m20-derived-not-watched",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    options.derived = true;",
+  "new": "    options.derived = false;",
+  "what": "a cue's clips are not watched",
+  "mode": "cpp"
+ },
+ {
+  "id": "m21-meta-for-every-kind",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "if (policy.meta && (ref.row.kind == AssetKind::Texture || ref.row.kind == AssetKind::UIImage)) {",
+  "new": "if (policy.meta) {",
+  "what": "a mesh's sidecar is watched too",
+  "mode": "cpp"
+ },
+ {
+  "id": "m22-meta-always",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "if (policy.meta && (ref.row.kind == AssetKind::Texture || ref.row.kind == AssetKind::UIImage)) {",
+  "new": "if (ref.row.kind == AssetKind::Texture || ref.row.kind == AssetKind::UIImage) {",
+  "what": "the sidecar is watched in a packaged game",
+  "mode": "cpp"
+ },
+ {
+  "id": "m23-overlay-always",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    options.bulk = policy.bulk;",
+  "new": "    options.bulk = true;",
+  "what": "the 730 lightmaps are watched whatever the manifest says",
+  "mode": "cpp"
+ },
+ {
+  "id": "m24-skin-rule-lost",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    if (member.structName == \"UIStateSkin\") return true;",
+  "new": "",
+  "what": "the lint no longer reads every member of UIStateSkin",
+  "mode": "cpp"
+ },
+ {
+  "id": "m25-plural-rule-lost",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    return lower.size() > 1 && lower.back() == 's' && endsWithOneOf(lower.substr(0, lower.size() - 1), suffixes);",
+  "new": "    return false;",
+  "what": "the lint misses extraTextures-style plurals",
+  "mode": "cpp"
+ },
+ {
+  "id": "m26-stale-row-unreported",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "if (row.declaredStruct[0] != '\\0' && !declared.count({row.declaredStruct, row.declaredField})) {",
+  "new": "if (false) {",
+  "what": "a row naming a deleted field is not reported",
+  "mode": "cpp"
+ },
+ {
+  "id": "m27-stale-exemption-unreported",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "        if (!declared.count({exemption.declaredStruct, exemption.declaredField})) {",
+  "new": "        if (false) {",
+  "what": "an exemption naming a deleted field is not reported",
+  "mode": "cpp"
+ },
+ {
+  "id": "m28-exemptions-ignored",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    for (const AssetRefExemption& exemption : exemptions) listed.insert({exemption.declaredStruct, exemption.declaredField});",
+  "new": "",
+  "what": "every exempt member is reported as unlisted",
+  "mode": "cpp"
+ },
+ {
+  "id": "m29-hdri-suffix-lost",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "\"cue\", \"clip\", \"sound\", \"mesh\", \"material\", \"prefab\", \"scene\", \"atlas\", \"sheet\"};",
+  "new": "\"cue\", \"clip\", \"sound\", \"mesh\", \"material\", \"prefab\", \"atlas\", \"sheet\"};",
+  "what": "a member ending in \"scene\" is no longer taken for a path (the open scene)",
+  "mode": "cpp"
+ },
+ {
+  "id": "m30-bulk-gate-lost",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    if (row.tier == AssetTier::Bulk && !options.bulk) return false;",
+  "new": "",
+  "what": "the overlay is visited and collected whatever is asked",
+  "mode": "cpp"
+ },
+ {
+  "id": "m31-derived-gate-lost",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "    if (row.derived && !options.derived) return false;",
+  "new": "",
+  "what": "the derived row is visited by every caller",
+  "mode": "cpp"
+ },
+ {
+  "id": "m40b-outcome-last-wins",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    outcome.reloaded |= targets.InvalidateMesh(\"file:\" + path);",
+  "new": "    outcome.reloaded = targets.InvalidateMesh(\"file:\" + path);",
+  "what": "the mesh answer replaces the texture answer instead of joining it: a path both held reads as not held",
+  "mode": "cpp"
+ },
+ {
+  "id": "m41-meta-falls-through",
+  "file": "src/core/AssetReload.cpp",
+  "old": "        outcome.reloaded |= targets.InvalidateUIImage(asset);\n        return outcome;",
+  "new": "        outcome.reloaded |= targets.InvalidateUIImage(asset);",
+  "what": "a .meta path also reloads meshes, materials and the rest",
+  "mode": "cpp"
+ },
+ {
+  "id": "m42-mesh-before-texture",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    outcome.reloaded |= targets.InvalidateTexture(path);\n    outcome.reloaded |= targets.InvalidateMesh(\"file:\" + path);",
+  "new": "    outcome.reloaded |= targets.InvalidateMesh(\"file:\" + path);\n    outcome.reloaded |= targets.InvalidateTexture(path);",
+  "what": "two owners swap places",
+  "mode": "cpp"
+ },
+ {
+  "id": "m43-meta-write-read-back",
+  "file": "src/core/AssetReload.cpp",
+  "old": "        watcher.Acknowledge(AssetDatabase::MetaPathFor(picture));",
+  "new": "",
+  "what": "the engine's own .meta write is read back as an edit",
+  "mode": "cpp"
+ },
+ {
+  "id": "m44-dirty-before-playing",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    if (playing) return OpenSceneChange::KeptBecausePlaying;\n    if (dirty) return OpenSceneChange::KeptBecauseEdited;",
+  "new": "    if (dirty) return OpenSceneChange::KeptBecauseEdited;\n    if (playing) return OpenSceneChange::KeptBecausePlaying;",
+  "what": "a playing, dirty scene is reported as edited",
+  "mode": "cpp"
+ },
+ {
+  "id": "m45-scene-path-compared-raw",
+  "file": "src/core/AssetReload.cpp",
+  "old": "if (AssetDatabase::NormalisePath(changedPath) != AssetDatabase::NormalisePath(currentPath)) return OpenSceneChange::Ignore;",
+  "new": "if (changedPath != currentPath) return OpenSceneChange::Ignore;",
+  "what": "./a.scene and a.scene (or backslashes) are two scenes",
+  "mode": "cpp"
+ },
+ {
+  "id": "m46-empty-current-reloads",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    if (currentPath.empty() || changedPath.empty()) return OpenSceneChange::Ignore;\n",
+  "new": "",
+  "what": "an unnamed scene reloads on any empty path",
+  "mode": "cpp"
+ },
+ {
+  "id": "m47-prefab-cache-kept",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    targets.ClearPrefabCache();\n",
+  "new": "",
+  "what": "an edited prefab is instantiated from the cached copy",
+  "mode": "cpp"
+ },
+ {
+  "id": "m48-editor-not-told",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    targets.NotifyEditor(path);\n",
+  "new": "",
+  "what": "the editor is not told what changed",
+  "mode": "cpp"
+ },
+ {
+  "id": "m49-meta-suffix-boundary",
+  "file": "src/core/AssetReload.cpp",
+  "old": "return path.size() > suffix.size() &&",
+  "new": "return path.size() >= suffix.size() &&",
+  "what": "a file named exactly \".meta\" is a sidecar of nothing",
+  "mode": "cpp"
+ },
+ {
+  "id": "m50-save-not-announced",
+  "file": "src/core/SceneManager.cpp",
+  "old": "        m_dirty = false;\n        if (m_savedHook) m_savedHook(m_currentPath);",
+  "new": "        m_dirty = false;",
+  "what": "a Save is read back as an outside edit",
+  "mode": "cpp"
+ },
+ {
+  "id": "m51-saveas-not-announced",
+  "file": "src/core/SceneManager.cpp",
+  "old": "        m_dirty = false;\n        if (m_savedHook) m_savedHook(path);",
+  "new": "        m_dirty = false;",
+  "what": "a SaveAs is read back as an outside edit",
+  "mode": "cpp"
+ },
+ {
+  "id": "m52-failed-save-announced",
+  "file": "src/core/SceneManager.cpp",
+  "old": "    if (result.ok) {\n        m_dirty = false;\n        if (m_savedHook) m_savedHook(m_currentPath);\n    }",
+  "new": "    if (result.ok) {\n        m_dirty = false;\n    }\n    if (m_savedHook) m_savedHook(m_currentPath);",
+  "what": "a failed save tells the watcher to forget what is on disk",
+  "mode": "cpp"
+ },
+ {
+  "id": "m60-pacer-period-nine",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "++m_since >= m_every",
+  "new": "++m_since > m_every",
+  "what": "the sweep runs every ninth frame",
+  "mode": "hdr"
+ },
+ {
+  "id": "m61-pacer-request-ignored",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "    void Request() { m_requested = true; }",
+  "new": "    void Request() {}",
+  "what": "a scene load does not ask for a sweep",
+  "mode": "hdr"
+ },
+ {
+  "id": "m62-pacer-count-not-reset",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "            m_requested = false;\n            m_since = 0;",
+  "new": "            m_requested = false;",
+  "what": "after the first sweep every frame is a sweep",
+  "mode": "hdr"
+ },
+ {
+  "id": "m63-pacer-first-not-due",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "    bool m_first{true};",
+  "new": "    bool m_first{false};",
+  "what": "the first frame does not sweep",
+  "mode": "hdr"
+ },
+ {
+  "id": "m64-pacer-zero-period",
+  "file": "src/core/AssetWatcher.hpp",
+  "old": "m_every(every == 0 ? 1 : every)",
+  "new": "m_every(every)",
+  "what": "a period of 0 is not read as 1 (argued equivalent: ++since >= 0 is always true)",
+  "mode": "hdr"
+ },
+ {
+  "id": "m70-slots-ignore-stale",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "return m_stale[slot] || path != m_paths[slot] || intensity != m_intensities[slot];",
+  "new": "return path != m_paths[slot] || intensity != m_intensities[slot];",
+  "what": "an invalidated slot is not built again",
+  "mode": "hdr"
+ },
+ {
+  "id": "m71-slots-ignore-intensity",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "return m_stale[slot] || path != m_paths[slot] || intensity != m_intensities[slot];",
+  "new": "(void)intensity; return m_stale[slot] || path != m_paths[slot];",
+  "what": "an intensity change does not rebuild",
+  "mode": "hdr"
+ },
+ {
+  "id": "m72-record-keeps-stale",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_hasMap[slot] = hasMap;\n        m_stale[slot] = false;",
+  "new": "        m_hasMap[slot] = hasMap;",
+  "what": "a rebuilt slot stays stale for ever (a reload every frame)",
+  "mode": "hdr"
+ },
+ {
+  "id": "m73-invalidate-empty-path",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        if (path.empty()) return 0;\n",
+  "new": "",
+  "what": "an empty path invalidates every empty slot",
+  "mode": "hdr"
+ },
+ {
+  "id": "m74-invalidate-every-slot",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "            if (m_paths[slot] != path) continue;\n",
+  "new": "",
+  "what": "every slot is invalidated by any path",
+  "mode": "hdr"
+ },
+ {
+  "id": "m75-invalidate-drops-the-map",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "            m_stale[slot] = true;\n            ++held;",
+  "new": "            m_stale[slot] = true;\n            m_hasMap[slot] = false;\n            ++held;",
+  "what": "the old cubes stop lighting while the new ones are made",
+  "mode": "hdr"
+ },
+ {
+  "id": "m76-invalidate-count-lost",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "            ++held;\n",
+  "new": "",
+  "what": "Invalidate answers 0",
+  "mode": "hdr"
+ },
+ {
+  "id": "m77-clear-keeps-stale",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_hasMap[slot] = false;\n        m_stale[slot] = false;\n    }\n\n    // Whether giving",
+  "new": "        m_hasMap[slot] = false;\n    }\n\n    // Whether giving",
+  "what": "a slot given back stays stale",
+  "mode": "hdr"
+ },
+ {
+  "id": "m78-needs-clearing-map-only",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "return m_hasMap[slot] || !m_paths[slot].empty();",
+  "new": "return m_hasMap[slot];",
+  "what": "a slot whose file failed to load is not given back",
+  "mode": "hdr"
+ },
+ {
+  "id": "m79-mask-collapsed",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "if (m_hasMap[slot]) mask |= (1u << slot);",
+  "new": "if (m_hasMap[slot]) mask |= 1u;",
+  "what": "the mask cannot tell which slot has a map",
+  "mode": "hdr"
+ },
+ {
+  "id": "m80-clear-intensity",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_intensities[slot] = 1.0f;",
+  "new": "        m_intensities[slot] = 0.0f;",
+  "what": "a cleared slot remembers an intensity no scene asks for",
+  "mode": "hdr"
+ },
+ {
+  "id": "m02b-backoff-ceiling-is-maxbackoff",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    return std::min(wait, ceiling);",
+  "new": "    return std::min(wait, options.maxBackoff);",
+  "what": "a ceiling under the interval undercuts the interval (a path waits less than one look)",
+  "mode": "cpp"
+ },
+ {
+  "id": "m16-serial-not-advanced",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "return PhaseOfNthWatch(++m_watchSerial);",
+  "new": "return PhaseOfNthWatch(m_watchSerial);",
+  "what": "every path gets the 0th phase: the stagger is lost and every look of every path falls on one frame",
+  "mode": "cpp"
+ },
+ {
+  "id": "m17-backoff-zero-guard-lost",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": " && wait > 0.0 && wait < ceiling",
+  "new": "  && wait < ceiling",
+  "what": "an interval of 0 loops once per recorded failure (four billion turns) on the frame",
+  "mode": "cpp"
+ },
+ {
+  "id": "m18-nextregular-rounding-guard-lost",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    if (next <= now) next += interval;\n",
+  "new": "",
+  "what": "a rounded quotient lands the next look ON now: the same path is looked at twice in a frame",
+  "mode": "cpp"
+ },
+ {
+  "id": "m19-nextregular-zero-interval",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    if (interval <= 0.0) return now;\n",
+  "new": "",
+  "what": "an interval of 0 divides by zero: the look is at NaN, never due",
+  "mode": "cpp"
+ },
+ {
+  "id": "m21b-nextregular-floor-to-ceil",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "std::floor((now - origin) / interval) + 1.0",
+  "new": "std::ceil((now - origin) / interval)",
+  "what": "a look exactly on a place is followed by the same place",
+  "mode": "cpp"
+ },
+ {
+  "id": "m81-record-forgets-path",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_paths[slot] = path;\n        m_intensities[slot] = intensity;",
+  "new": "        (void)path;\n        m_intensities[slot] = intensity;",
+  "what": "Record keeps no path: the slot is always wanted again",
+  "mode": "hdr"
+ },
+ {
+  "id": "m82-record-forgets-intensity",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_intensities[slot] = intensity;\n        m_hasMap[slot] = hasMap;",
+  "new": "        (void)intensity;\n        m_hasMap[slot] = hasMap;",
+  "what": "Record keeps no intensity: a slot built at 2.0 is wanted again at every look",
+  "mode": "hdr"
+ },
+ {
+  "id": "m83-record-forgets-map",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_hasMap[slot] = hasMap;\n        m_stale[slot] = false;\n    }\n\n    // The slot was given back",
+  "new": "        (void)hasMap;\n        m_stale[slot] = false;\n    }\n\n    // The slot was given back",
+  "what": "Record keeps no map flag: the shader mask never shows the slot",
+  "mode": "hdr"
+ },
+ {
+  "id": "m84-clear-keeps-path",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_paths[slot].clear();\n",
+  "new": "",
+  "what": "Clear keeps the path: a slot given back is still asked about, and NeedsClearing stays true",
+  "mode": "hdr"
+ },
+ {
+  "id": "m85-clear-keeps-map",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_intensities[slot] = 1.0f;\n        m_hasMap[slot] = false;",
+  "new": "        m_intensities[slot] = 1.0f;",
+  "what": "Clear keeps the map flag: the mask shows a slot nobody holds",
+  "mode": "hdr"
+ },
+ {
+  "id": "m90-default-texture-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool InvalidateTexture(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool InvalidateTexture(const std::string& path) { (void)path; return true; }",
+  "what": "the default of InvalidateTexture says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m91-default-mesh-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool InvalidateMesh(const std::string& key) { (void)key; return false; }",
+  "new": "    virtual bool InvalidateMesh(const std::string& key) { (void)key; return true; }",
+  "what": "the default of InvalidateMesh says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m92-default-uiimage-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool InvalidateUIImage(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool InvalidateUIImage(const std::string& path) { (void)path; return true; }",
+  "what": "the default of InvalidateUIImage says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m93-default-environment-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool InvalidateEnvironment(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool InvalidateEnvironment(const std::string& path) { (void)path; return true; }",
+  "what": "the default of InvalidateEnvironment says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m94-default-material-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool ReloadMaterial(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool ReloadMaterial(const std::string& path) { (void)path; return true; }",
+  "what": "the default of ReloadMaterial says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m95-default-animation-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool ReloadAnimation(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool ReloadAnimation(const std::string& path) { (void)path; return true; }",
+  "what": "the default of ReloadAnimation says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m96-default-audio-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool ReloadAudio(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool ReloadAudio(const std::string& path) { (void)path; return true; }",
+  "what": "the default of ReloadAudio says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ },
+ {
+  "id": "m97-default-hull-true",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool InvalidateHull(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool InvalidateHull(const std::string& path) { (void)path; return true; }",
+  "what": "the default of InvalidateHull says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "hdr"
+ }
+]

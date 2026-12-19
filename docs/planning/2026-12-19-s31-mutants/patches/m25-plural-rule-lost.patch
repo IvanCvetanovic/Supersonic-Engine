@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -308,5 +308,5 @@
+     if (endsWithOneOf(lower, suffixes)) return true;
+     if (lower.size() > 2 && lower.compare(lower.size() - 2, 2, "es") == 0 && endsWithOneOf(lower.substr(0, lower.size() - 2), suffixes)) return true;
+-    return lower.size() > 1 && lower.back() == 's' && endsWithOneOf(lower.substr(0, lower.size() - 1), suffixes);
++    return false;
+ }
+ 

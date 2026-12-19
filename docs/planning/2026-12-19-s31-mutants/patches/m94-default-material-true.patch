@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -35,5 +35,5 @@
+     virtual bool InvalidateEnvironment(const std::string& path) { (void)path; return false; }
+     // The material library: a cached .material is read again in place, keeping its id.
+-    virtual bool ReloadMaterial(const std::string& path) { (void)path; return false; }
++    virtual bool ReloadMaterial(const std::string& path) { (void)path; return true; }
+     // The animation library: the rigs and clips of a model file.
+     virtual bool ReloadAnimation(const std::string& path) { (void)path; return false; }

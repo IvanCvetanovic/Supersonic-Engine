@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -164,5 +164,5 @@
+ 
+ void AssetWatcher::Forget(const std::string& path) {
+-    m_watched.erase(path);
++    (void)path;
+ }
+ 

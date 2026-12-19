@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -325,5 +325,5 @@
+         if (row.declaredStruct[0] != '\0') listed.insert({row.declaredStruct, row.declaredField});
+     }
+-    for (const AssetRefExemption& exemption : exemptions) listed.insert({exemption.declaredStruct, exemption.declaredField});
++
+ 
+     for (const HeaderText& header : headers) {

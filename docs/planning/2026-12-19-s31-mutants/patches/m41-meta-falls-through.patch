@@ -1,0 +1,8 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -19,5 +19,4 @@
+         outcome.reloaded |= targets.InvalidateTexture(asset);
+         outcome.reloaded |= targets.InvalidateUIImage(asset);
+-        return outcome;
+     }
+ 

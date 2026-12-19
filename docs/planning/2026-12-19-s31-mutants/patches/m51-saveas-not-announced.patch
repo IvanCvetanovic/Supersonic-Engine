@@ -1,0 +1,8 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -19,5 +19,4 @@
+         m_currentPath = path;
+         m_dirty = false;
+-        if (m_savedHook) m_savedHook(path);
+     }
+     return result;

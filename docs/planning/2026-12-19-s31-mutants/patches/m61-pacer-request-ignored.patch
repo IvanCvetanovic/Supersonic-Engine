@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.hpp
++++ b/src/core/AssetWatcher.hpp
+@@ -179,5 +179,5 @@
+ 
+     // Asks for a sweep on the next Due.
+-    void Request() { m_requested = true; }
++    void Request() {}
+ 
+     // Call once a frame; true when this frame sweeps.

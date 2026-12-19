@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -34,5 +34,5 @@
+     void Record(size_t slot, const std::string& path, float intensity, bool hasMap) {
+         m_paths[slot] = path;
+-        m_intensities[slot] = intensity;
++        (void)intensity;
+         m_hasMap[slot] = hasMap;
+         m_stale[slot] = false;

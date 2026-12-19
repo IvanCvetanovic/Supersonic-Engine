@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -337,5 +337,5 @@
+     }
+     for (const AssetRefRow& row : rows) {
+-        if (row.declaredStruct[0] != '\0' && !declared.count({row.declaredStruct, row.declaredField})) {
++        if (false) {
+             problems.push_back(std::string("AssetRefs::Table names ") + row.declaredStruct + "::" + row.declaredField + " and no header declares it");
+         }

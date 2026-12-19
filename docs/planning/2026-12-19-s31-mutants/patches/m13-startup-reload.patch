@@ -1,0 +1,10 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -105,5 +105,6 @@
+     // firing a reload on the very first poll. A watcher that reloads everything
+     // once at startup is indistinguishable from one that is broken.
+-    entry.present = stat(path, entry.confirmed);
++    stat(path, entry.confirmed);
++    entry.present = false;
+     // The first look is a whole interval and a place in it away: the file was just looked at.
+     entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());

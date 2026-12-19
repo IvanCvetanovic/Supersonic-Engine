@@ -1,0 +1,8 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -47,5 +47,4 @@
+ 
+ OpenSceneChange DecideOpenSceneChange(const std::string& changedPath, const std::string& currentPath, bool dirty, bool playing) {
+-    if (currentPath.empty() || changedPath.empty()) return OpenSceneChange::Ignore;
+     if (AssetDatabase::NormalisePath(changedPath) != AssetDatabase::NormalisePath(currentPath)) return OpenSceneChange::Ignore;
+     if (playing) return OpenSceneChange::KeptBecausePlaying;

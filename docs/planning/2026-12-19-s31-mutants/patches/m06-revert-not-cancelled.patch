@@ -1,0 +1,12 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -238,9 +238,4 @@
+ 
+         // Pending: a change has been seen, and this look decides whether the writer has finished.
+-        if (entry.present && seen == entry.confirmed) {
+-            entry.pending = false;   // it went back to what it was: nothing to reload
+-            entry.nextDue = nextRegular(entry.origin, now);
+-            continue;
+-        }
+         if (seen != entry.pendingStat || seen.size == 0) {
+             // Still moving, or a file of no bytes (a writer that truncated it first): not finished.

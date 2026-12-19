@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.cpp
++++ b/src/core/AssetReload.cpp
+@@ -50,5 +50,5 @@
+     if (AssetDatabase::NormalisePath(changedPath) != AssetDatabase::NormalisePath(currentPath)) return OpenSceneChange::Ignore;
+     if (playing) return OpenSceneChange::KeptBecausePlaying;
+-    if (dirty) return OpenSceneChange::KeptBecauseEdited;
++    (void)dirty;
+     return OpenSceneChange::Reload;
+ }

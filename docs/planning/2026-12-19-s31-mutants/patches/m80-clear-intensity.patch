@@ -1,0 +1,9 @@
+--- a/src/renderer/EnvironmentSlots.hpp
++++ b/src/renderer/EnvironmentSlots.hpp
+@@ -42,5 +42,5 @@
+     void Clear(size_t slot) {
+         m_paths[slot].clear();
+-        m_intensities[slot] = 1.0f;
++        m_intensities[slot] = 0.0f;
+         m_hasMap[slot] = false;
+         m_stale[slot] = false;

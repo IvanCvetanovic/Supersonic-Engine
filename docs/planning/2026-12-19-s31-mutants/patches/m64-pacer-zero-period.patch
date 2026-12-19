@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.hpp
++++ b/src/core/AssetWatcher.hpp
+@@ -176,5 +176,5 @@
+ class AssetSweepPacer {
+ public:
+-    explicit AssetSweepPacer(unsigned every = 8) : m_every(every == 0 ? 1 : every) {}
++    explicit AssetSweepPacer(unsigned every = 8) : m_every(every) {}
+ 
+     // Asks for a sweep on the next Due.

@@ -1,0 +1,98 @@
+[
+ {
+  "id": "m100-phase-always-zero",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    return std::modf(static_cast<double>(n) * kGoldenFraction, &whole);",
+  "new": "    (void)n; (void)whole; return 0.0;",
+  "what": "every path starts at the same place in the interval",
+  "mode": "cpp"
+ },
+ {
+  "id": "m101-write-time-dropped",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    out.writeTime = static_cast<int64_t>(written.time_since_epoch().count());",
+  "new": "    (void)written;",
+  "what": "the default stat reads no write time: a file edited to the same size is never seen",
+  "mode": "cpp"
+ },
+ {
+  "id": "m102-size-dropped",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    out.size = sizeError ? 0 : static_cast<uint64_t>(size);",
+  "new": "    (void)size; (void)sizeError; out.size = 0;",
+  "what": "the default stat reads no size: no file ever settles (a size of 0 never does)",
+  "mode": "cpp"
+ },
+ {
+  "id": "m103-extension-ignored",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "it->path().extension() == extension",
+  "new": "((void)extension, true)",
+  "what": "a watched folder watches every file it holds, whatever its extension",
+  "mode": "cpp"
+ },
+ {
+  "id": "m104-folders-listed",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "if (it->is_regular_file(entryError) && ",
+  "new": "if (((void)entryError, true) && ",
+  "what": "a folder named x.prefab is listed as a file",
+  "mode": "cpp"
+ },
+ {
+  "id": "m105-moved-folder-not-listed",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "        if (moved) watchFilesOf(directory, entry.extension);",
+  "new": "        (void)moved;",
+  "what": "a folder whose time moved is not listed again: a new prefab is never found",
+  "mode": "cpp"
+ },
+ {
+  "id": "m106-playing-not-read",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    if (playing) return OpenSceneChange::KeptBecausePlaying;",
+  "new": "    (void)playing;",
+  "what": "the open scene is replaced under a playing game",
+  "mode": "cpp"
+ },
+ {
+  "id": "m107-dirty-not-read",
+  "file": "src/core/AssetReload.cpp",
+  "old": "    if (dirty) return OpenSceneChange::KeptBecauseEdited;",
+  "new": "    (void)dirty;",
+  "what": "the open scene is replaced over unsaved edits",
+  "mode": "cpp"
+ },
+ {
+  "id": "m108-forget-does-nothing",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    m_watched.erase(path);\n}",
+  "new": "    (void)path;\n}",
+  "what": "Forget leaves the path watched",
+  "mode": "cpp"
+ },
+ {
+  "id": "m109-rows-not-listed",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "        if (row.declaredStruct[0] != '\\0') listed.insert({row.declaredStruct, row.declaredField});",
+  "new": "        (void)row;",
+  "what": "no row covers its field: the lint reports every row's field as unlisted",
+  "mode": "cpp"
+ },
+ {
+  "id": "m110-clips-not-visited",
+  "file": "src/core/AssetRefs.cpp",
+  "old": "                if (!clip.path.empty()) fn(AssetRef{clipsRow, entity, clip.path});",
+  "new": "                (void)clip;",
+  "what": "a cue's clips are never named",
+  "mode": "cpp"
+ },
+ {
+  "id": "m111-stat-always-succeeds",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "    return m_stat(path, out);",
+  "new": "    (void)path; out = AssetStat{}; return true;",
+  "what": "every stat succeeds with the same answer: nothing ever changes, and nothing ever fails",
+  "mode": "cpp"
+ }
+]

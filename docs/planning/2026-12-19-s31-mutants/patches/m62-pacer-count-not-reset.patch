@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.hpp
++++ b/src/core/AssetWatcher.hpp
+@@ -186,5 +186,4 @@
+             m_first = false;
+             m_requested = false;
+-            m_since = 0;
+             return true;
+         }

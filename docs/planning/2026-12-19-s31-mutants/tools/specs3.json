@@ -1,0 +1,26 @@
+[
+ {
+  "id": "m03b-backoff-additive",
+  "file": "src/core/AssetWatcher.cpp",
+  "old": "wait *= 2.0",
+  "new": "wait += options.interval",
+  "what": "back-off grows by one interval a failure, not by doubling",
+  "mode": "cpp"
+ },
+ {
+  "id": "m85-clear-keeps-map",
+  "file": "src/renderer/EnvironmentSlots.hpp",
+  "old": "        m_intensities[slot] = 1.0f;\n        m_hasMap[slot] = false;",
+  "new": "        m_intensities[slot] = 1.0f;",
+  "what": "Clear keeps the map flag: the mask shows a slot nobody holds",
+  "mode": "hdr"
+ },
+ {
+  "id": "m90c-default-texture-true-built-everywhere",
+  "file": "src/core/AssetReload.hpp",
+  "old": "    virtual bool InvalidateTexture(const std::string& path) { (void)path; return false; }",
+  "new": "    virtual bool InvalidateTexture(const std::string& path) { (void)path; return true; }",
+  "what": "the default of InvalidateTexture says it held something: a game that overrides none of the others reads every edit as reloaded",
+  "mode": "cpp"
+ }
+]

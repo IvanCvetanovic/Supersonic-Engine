@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -305,5 +305,5 @@
+     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+     // The singular too: a `std::vector<std::string>` of them is named in the plural (`extraTextures`, `meshes`).
+-    const std::initializer_list<const char*> suffixes = {"path", "file", "texture", "image", "hdri", "cue", "clip", "sound", "mesh", "material", "prefab", "scene", "atlas", "sheet"};
++    const std::initializer_list<const char*> suffixes = {"path", "file", "texture", "image", "hdri", "cue", "clip", "sound", "mesh", "material", "prefab", "atlas", "sheet"};
+     if (endsWithOneOf(lower, suffixes)) return true;
+     if (lower.size() > 2 && lower.compare(lower.size() - 2, 2, "es") == 0 && endsWithOneOf(lower.substr(0, lower.size() - 2), suffixes)) return true;

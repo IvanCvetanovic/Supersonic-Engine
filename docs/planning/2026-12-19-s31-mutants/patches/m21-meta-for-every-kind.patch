@@ -1,0 +1,9 @@
+--- a/src/core/AssetRefs.cpp
++++ b/src/core/AssetRefs.cpp
+@@ -179,5 +179,5 @@
+         watcher.Watch(ref.path);
+         ++named;
+-        if (policy.meta && (ref.row.kind == AssetKind::Texture || ref.row.kind == AssetKind::UIImage)) {
++        if (policy.meta) {
+             watcher.Watch(AssetDatabase::MetaPathFor(ref.path));
+         }

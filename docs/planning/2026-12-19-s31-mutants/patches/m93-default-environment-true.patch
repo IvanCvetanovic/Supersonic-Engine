@@ -1,0 +1,9 @@
+--- a/src/core/AssetReload.hpp
++++ b/src/core/AssetReload.hpp
+@@ -33,5 +33,5 @@
+     virtual bool InvalidateUIImage(const std::string& path) { (void)path; return false; }
+     // The renderer's environment probes: a slot holding this HDRI is read again by the next frame.
+-    virtual bool InvalidateEnvironment(const std::string& path) { (void)path; return false; }
++    virtual bool InvalidateEnvironment(const std::string& path) { (void)path; return true; }
+     // The material library: a cached .material is read again in place, keeping its id.
+     virtual bool ReloadMaterial(const std::string& path) { (void)path; return false; }

@@ -1,0 +1,9 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -258,5 +258,5 @@
+ 
+     // In an order that does not depend on how the table happens to be laid out.
+-    std::sort(changed.begin(), changed.end());
++
+ 
+     if (m_callback) {

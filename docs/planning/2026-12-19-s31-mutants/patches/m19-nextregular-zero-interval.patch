@@ -1,0 +1,8 @@
+--- a/src/core/AssetWatcher.cpp
++++ b/src/core/AssetWatcher.cpp
+@@ -82,5 +82,4 @@
+ 
+ double AssetWatcher::NextRegular(double origin, double interval, double now) {
+-    if (interval <= 0.0) return now;
+     // The first of the path's OWN times (origin + n * interval) after now. Late by a whole interval or more (a hitch, a breakpoint) it is
+     // still one of them, so a hitch does not put every path on the frame that was late again. A path edited, or one that failed, comes back
