@@ -98,7 +98,8 @@ struct CameraFollowComponent {
 // A layer of the world that moves less than the camera does (S16): the entity and everything under it are drawn shifted by
 // (camera - anchor) * (1 - factor), per axis, so a factor of 1 is the world, 0 is glued to the screen and 0.5 is half the
 // camera's speed. The shift is made on the world matrices for one DrawFrame and undone after it (CameraPresentation), so it is
-// presentation only: nothing a tick, the debug view or the editor reads is ever moved, and none of it is in a hash.
+// presentation only: nothing a tick, the debug view or the editor reads is ever moved, and none of it is in a hash. Only the world MATRICES are
+// shifted: the live particles of an emitter under the layer are drawn from their own world-space positions and are not (the emitter's origin is).
 struct ParallaxComponent {
     glm::vec2 factor{0.5f, 0.5f};
     glm::vec2 anchor{0.0f, 0.0f};          // the camera position at which the layer appears where it was placed

@@ -971,5 +971,9 @@ int main() {
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
 
-    return ::test::summary("test_device", 141);
+    // The floor is the count UNDER the validation layers: one check (that a build with no layers, asked for nothing, requests no debug
+    // extension) exists only without them, so the suite makes 141 checks in a tree with none and 140 in the validation tree. S15's review pass
+    // set 141 from the first and `tools/check.sh validation` failed it as "skipped work" at 140; a floor that one of the two legs cannot reach
+    // is not a floor.
+    return ::test::summary("test_device", 140);
 }

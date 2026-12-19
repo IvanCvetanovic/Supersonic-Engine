@@ -25,7 +25,7 @@ CameraComponent build(const entt::registry& registry, entt::entity cameraEntity,
     }
 
     // 2. SHAKE: the tick's trauma, along the camera's own right and up, at the time the frame is at (the tick and how far into
-    // the next one: smooth between ticks, a pure function of the tick and alpha, frozen while the clock is).
+    // the next one: smooth between ticks, a pure function of the tick and alpha, still while no tick runs (a pause, a hit-stop); under S7's world hold a held tick still counts, so the noise keeps moving while the trauma, which only the rig's step decays, stands still).
     if (withShake && rig->trauma > 0.0f) {
         if (const auto* clock = registry.ctx().find<SimulationClock>()) {
             const double t = (static_cast<double>(clock->tick) - 1.0 + static_cast<double>(clock->alpha)) * static_cast<double>(clock->fixedDelta);

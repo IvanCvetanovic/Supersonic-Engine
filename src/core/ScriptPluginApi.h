@@ -96,56 +96,6 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
- *  14.12 (S18) - the animation gameplay block: one new BLOCK, SupersonicScriptAnimationEx, after the last pointer of the context (`animationEx`), and the struct
- *       SupersonicAnimationEvent it reads events into. It holds FOUR things, each documented where the block is declared:
- *         - TWEENS (tweenStart, tweenStop, tweenIsActive, tweenIsFinished): a value moved from `from` to `to` over a duration of SIMULATION seconds through one of the 31
- *           easing curves of core/Easing.hpp (kind 0 is linear, then 1 + 3 * family + mode: the numbers are the ABI's and never change), on a position, rotation, scale, material
- *           tint, camera ortho height or one named script state value. The tween runs on the tick, so a replay reproduces it and it is in the state hash while it exists (a
- *           scene that never starts one hashes as before). Scope: tick.
- *         - SPRITE CONTROL (spritePlay, spriteStop, spriteRestart, spriteSetFrame, spriteIsFinished): the flipbook's own hashed state, written on the tick as any script write is.
- *           Sprite animation was not in the ABI at all. Scope: tick.
- *         - SPRITE EVENTS (spriteEventCount, spriteEventAt): the cells the tick's flipbook step ENTERED that the scene authored an event on, and the tick a non-looping run stopped
- *           on its last cell, read BY QUERY as contacts are (not a callback, not through the event queue: see core/AnimationEvents.hpp for why). Derived from hashed state, so a
- *           replay produces the same list from any checkpoint. Scope: tick.
- *       There is NO skeletal read in the block, and that is a decision and not a gap (the block's first form had three, skeletalEventCount, skeletalEventAt and
- *       animatorIsFinished, which S18's review pass took out before 14.12 left the branch). A script runs only inside a tick, and skeletal animation runs on the FRAME clock, outside
- *       the hash and the replay: what a tick read of it was the list of the previous frame, which a frame of no tick never showed it, a frame of two showed twice, and a
- *       headless run did not have. A sound played from it (the use the header advertised) entered the audio ledger, which the hash folds, so the hash became a function of the
- *       frame rate. Skeletal events and a clip's `finished` are for a LAYER's OnUpdate (the frame's callback), through AnimationEvents::skeletal and AnimatorComponent::finished,
- *       and a tick script gets none of it, as it gets no audio device state and no window focus.
- *       Sockets (BoneAttachComponent) need no script call: they are a scene component the engine resolves after the frame's poses.
- *       Appended as a block of its own, as the audio and widgets blocks were, so that the lanes of a wave that add to other blocks do not meet in one struct. NO existing slot
- *       changed signature or meaning. A plugin built against an earlier minor loads in an engine of 14.12 and has no animationEx block; one built against 14.12 is refused by an
- *       older engine.
- *  14.13 (X6; Wave 3's table gave S18 14.12, X6 14.13, S16 14.14 and S27 14.15, and the merge kept that numbering) - the emitter block (X6): one new BLOCK, SupersonicScriptEmitter, after the last pointer of the context (`emitter`), with the five
- *       calls a script needs to run a particle emitter that a scene placed: play, pause, stop, clear and burst. Every call names the emitter by the SupersonicEntity
- *       token of the entity that carries it, and does nothing for 0, for a token of an entity that is gone and for an entity with no ParticleEmitterComponent.
- *       WRITES ONLY, AND PRESENTATION. Particles are drawn, never simulated: the pool, the run's clock and the play state are updated by the FRAME's delta after the
- *       tick loop, are in no state hash and no recording, and a replay or a headless run (which has no particles) that makes these calls changes nothing it holds. So
- *       there is deliberately NO read (no isPlaying, no liveCount): an answer that depends on the frame rate must not be able to reach simulation state. A script that
- *       needs to know a burst happened knows it because it asked for it. Frame scope, like setText.
- *       What the calls mean (the same ParticleSystem calls the editor's preview row makes): play starts an idle or stopped emitter from the start of its run, and
- *       resumes a paused one; pause freezes emission AND the motion of what is alive; stop ends emission and lets the live particles finish; clear removes every live
- *       particle at once; burst(count) asks for `count` particles on the emitter's next update (a paused emitter keeps them waiting, a stopped or idle one throws them
- *       without starting; the requests add up and saturate; a count of 0 or less is nothing). An emitter whose `playOnAwake` is true starts itself in Play without any
- *       call, as every emitter did before this block; `playOnAwake` false waits for play.
- *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct.
- *       A plugin built against an earlier minor loads in an engine of 14.13 and never sees the block; one built against 14.13 is refused by an older engine, so its
- *       ctx->emitter is the engine's and is not null (a script that tests it anyway, as the samples do, is only careful).
- *  14.14 (S16; Wave 3's table numbered it 14.14, after S18's 14.12 and X6's 14.13) - the camera block (S16): one new BLOCK, SupersonicScriptCamera, after the last pointer of the context (`camera`), four calls
- *       that reach the 2D camera rig (core/CameraFollow.hpp): shake, setTarget, setZoom and cut. The camera is named by the same SupersonicEntity token as everything else, and the
- *       token 0 means THE PRIMARY CAMERA (a script rarely holds its camera's token, and there is one on the screen); a token that names nothing, and a camera that has no rig, are
- *       refused without a write and answer 0. Every call answers 1 when it reached a rig and wrote, else 0.
- *       WHAT A CALL DOES. The writes are applied at once and are tick state: the rig's own update runs in the `commands` step, after every script of the tick, so a shake asked for in
- *       tick T is in the picture of tick T, and setTarget, setZoom and cut take effect in the same tick's follow. They are in the state hash (the rig's trauma, target and zoom target
- *       are folded while the component exists), so a replay that makes the same calls on the same ticks agrees and one that does not diverges. shake ADDS trauma (held to 1 at each
- *       step: shakes are folded one after the other in the order the scripts ran in, which is deterministic, so a replay folds them alike; float addition is not associative, so
- *       from a trauma that is not zero two orders can differ in the last bit); setTarget, setZoom and cut REPLACE, so two scripts that disagree about one camera in one tick leave
- *       the result to the order the scripts ran in (the pool order, which the header says depends on how components were added): keep one writer per camera.
- *       WHAT IT DOES NOT DO. It moves no camera by itself, writes no transform and no CameraComponent: the rig does, on its tick. The shake offset is presentation (the render copy of
- *       the camera, never a pointer ray unless the rig's shakeAffectsPicking is set), so what a script reads of the camera does not shake.
- *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of
- *       14.14 and has no camera block; one built against 14.14 is refused by an older engine.
  *  14.15 (S27; the last of Wave 3's four, after S18's 14.12, X6's 14.13 and S16's 14.14) - the effects block (S27): one new BLOCK, SupersonicScriptEffects, after the last pointer of the context (`effects`), two
  *       calls and a parameter record, for the one-shot pieces of feedback a game is made of (a hit spark, a dust puff, a pickup glint). An EFFECT is an ordinary prefab: a root entity that carries
  *       a particle emitter (X6) and usually a script that ends it, perhaps with children. playEffect(path, position, params) makes one and returns the TOKEN the root will have; stopEffect(token)
@@ -170,6 +120,56 @@
  *       which its own lifetime script emits like any destroy.
  *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of 14.15 and has no
  *       effects block; one built against 14.15 is refused by an older engine.
+ *  14.14 (S16; Wave 3's table numbered it 14.14, after S18's 14.12 and X6's 14.13) - the camera block (S16): one new BLOCK, SupersonicScriptCamera, after the last pointer of the context (`camera`), four calls
+ *       that reach the 2D camera rig (core/CameraFollow.hpp): shake, setTarget, setZoom and cut. The camera is named by the same SupersonicEntity token as everything else, and the
+ *       token 0 means THE PRIMARY CAMERA (a script rarely holds its camera's token, and there is one on the screen); a token that names nothing, and a camera that has no rig, are
+ *       refused without a write and answer 0. Every call answers 1 when it reached a rig and wrote, else 0.
+ *       WHAT A CALL DOES. The writes are applied at once and are tick state: the rig's own update runs in the `commands` step, after every script of the tick, so a shake asked for in
+ *       tick T is in the picture of tick T, and setTarget, setZoom and cut take effect in the same tick's follow. They are in the state hash (the rig's trauma, target and zoom target
+ *       are folded while the component exists), so a replay that makes the same calls on the same ticks agrees and one that does not diverges. shake ADDS trauma (held to 1 at each
+ *       step: shakes are folded one after the other in the order the scripts ran in, which is deterministic, so a replay folds them alike; float addition is not associative, so
+ *       from a trauma that is not zero two orders can differ in the last bit); setTarget, setZoom and cut REPLACE, so two scripts that disagree about one camera in one tick leave
+ *       the result to the order the scripts ran in (the pool order, which the header says depends on how components were added): keep one writer per camera.
+ *       WHAT IT DOES NOT DO. It moves no camera by itself, writes no transform and no CameraComponent: the rig does, on its tick. The shake offset is presentation (the render copy of
+ *       the camera, never a pointer ray unless the rig's shakeAffectsPicking is set), so what a script reads of the camera does not shake.
+ *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct. A plugin built against an earlier minor loads in an engine of
+ *       14.14 and has no camera block; one built against 14.14 is refused by an older engine.
+ *  14.13 (X6; Wave 3's table gave S18 14.12, X6 14.13, S16 14.14 and S27 14.15, and the merge kept that numbering) - the emitter block (X6): one new BLOCK, SupersonicScriptEmitter, after the last pointer of the context (`emitter`), with the five
+ *       calls a script needs to run a particle emitter that a scene placed: play, pause, stop, clear and burst. Every call names the emitter by the SupersonicEntity
+ *       token of the entity that carries it, and does nothing for 0, for a token of an entity that is gone and for an entity with no ParticleEmitterComponent.
+ *       WRITES ONLY, AND PRESENTATION. Particles are drawn, never simulated: the pool, the run's clock and the play state are updated by the FRAME's delta after the
+ *       tick loop, are in no state hash and no recording, and a replay or a headless run (which has no particles) that makes these calls changes nothing it holds. So
+ *       there is deliberately NO read (no isPlaying, no liveCount): an answer that depends on the frame rate must not be able to reach simulation state. A script that
+ *       needs to know a burst happened knows it because it asked for it. Frame scope, like setText.
+ *       What the calls mean (the same ParticleSystem calls the editor's preview row makes): play starts an idle or stopped emitter from the start of its run, and
+ *       resumes a paused one; pause freezes emission AND the motion of what is alive; stop ends emission and lets the live particles finish; clear removes every live
+ *       particle at once; burst(count) asks for `count` particles on the emitter's next update (a paused emitter keeps them waiting, a stopped or idle one throws them
+ *       without starting; the requests add up and saturate; a count of 0 or less is nothing). An emitter whose `playOnAwake` is true starts itself in Play without any
+ *       call, as every emitter did before this block; `playOnAwake` false waits for play.
+ *       Appended as a block of its own, so that the lanes of the wave that add to other blocks do not meet in one struct.
+ *       A plugin built against an earlier minor loads in an engine of 14.13 and never sees the block; one built against 14.13 is refused by an older engine, so its
+ *       ctx->emitter is the engine's and is not null (a script that tests it anyway, as the samples do, is only careful).
+ *  14.12 (S18) - the animation gameplay block: one new BLOCK, SupersonicScriptAnimationEx, after the last pointer of the context (`animationEx`), and the struct
+ *       SupersonicAnimationEvent it reads events into. It holds THREE things, each documented where the block is declared:
+ *         - TWEENS (tweenStart, tweenStop, tweenIsActive, tweenIsFinished): a value moved from `from` to `to` over a duration of SIMULATION seconds through one of the 31
+ *           easing curves of core/Easing.hpp (kind 0 is linear, then 1 + 3 * family + mode: the numbers are the ABI's and never change), on a position, rotation, scale, material
+ *           tint, camera ortho height or one named script state value. The tween runs on the tick, so a replay reproduces it and it is in the state hash while it exists (a
+ *           scene that never starts one hashes as before). Scope: tick.
+ *         - SPRITE CONTROL (spritePlay, spriteStop, spriteRestart, spriteSetFrame, spriteIsFinished): the flipbook's own hashed state, written on the tick as any script write is.
+ *           Sprite animation was not in the ABI at all. Scope: tick.
+ *         - SPRITE EVENTS (spriteEventCount, spriteEventAt): the cells the tick's flipbook step ENTERED that the scene authored an event on, and the tick a non-looping run stopped
+ *           on its last cell, read BY QUERY as contacts are (not a callback, not through the event queue: see core/AnimationEvents.hpp for why). Derived from hashed state, so a
+ *           replay produces the same list from any checkpoint. Scope: tick.
+ *       There is NO skeletal read in the block, and that is a decision and not a gap (the block's first form had three, skeletalEventCount, skeletalEventAt and
+ *       animatorIsFinished, which S18's review pass took out before 14.12 left the branch). A script runs only inside a tick, and skeletal animation runs on the FRAME clock, outside
+ *       the hash and the replay: what a tick read of it was the list of the previous frame, which a frame of no tick never showed it, a frame of two showed twice, and a
+ *       headless run did not have. A sound played from it (the use the header advertised) entered the audio ledger, which the hash folds, so the hash became a function of the
+ *       frame rate. Skeletal events and a clip's `finished` are for a LAYER's OnUpdate (the frame's callback), through AnimationEvents::skeletal and AnimatorComponent::finished,
+ *       and a tick script gets none of it, as it gets no audio device state and no window focus.
+ *       Sockets (BoneAttachComponent) need no script call: they are a scene component the engine resolves after the frame's poses.
+ *       Appended as a block of its own, as the audio and widgets blocks were, so that the lanes of a wave that add to other blocks do not meet in one struct. NO existing slot
+ *       changed signature or meaning. A plugin built against an earlier minor loads in an engine of 14.12 and has no animationEx block; one built against 14.12 is refused by an
+ *       older engine.
  *  14.11 (S14; see the 14.10 entry for how the Wave 2 merge numbered the lanes' minors, audio 14.9, input 14.10, ui 14.11) - the widgets block (S14): one
  *       new BLOCK, SupersonicScriptWidgets, after the last pointer of the context (`widgets`), and the event kind SUPERSONIC_EVENT_UI_VALUE_CHANGED (3). The
  *       value widgets are the toggle (a checkbox, or one of a radio group) and the slider; their VALUES are read and written here (isChecked, setChecked,
@@ -379,13 +379,13 @@
  *  14.11 [S14] LANDED   the widgets block (value widgets, setImage, the navigation switch and the player's UI scale) and the UI_VALUE_CHANGED event
  *                       kind (3), one block of its own after the audio block. S13 added no ABI.
  *  (S6's remainder, world append setParent (queued) and lookup appends parentOf and childrenOf, held 14.9 in this table until S11's audio block took the number;
- *                       it takes the next free minor when it lands.)
+ *                       it took 14.15 when it landed.)
  *  14.12 [S18] LANDED   the animation gameplay block (tween start and stop, sprite play, stop, restart and set-frame, sprite events read by query, and
  *                       `finished` for a flipbook; no skeletal read, see the 14.12 entry above), a new block after the widgets block. The plan filed S18's animation events, sockets
- *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6's 14.13 and S16's 14.14 (the merge kept all three) and of S27, which takes the next free minor when it lands. The event
+ *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6's 14.13 and S16's 14.14 (the merge kept all three) and of S27, which took 14.15 when it landed. The event
  *                       KINDS for animation events are not event-queue kinds: an animation event is read by query, not delivered through events->at.
  *  14.13 [X6]  LANDED   the emitter block (play, pause, stop, clear, burst by the token of the entity that carries the emitter), one block of its own after the animation
- *                       block. Wave 3's table gave 14.12 to S18, 14.13 to X6, 14.14 to S16 and 14.15 to S27, which drives this block from animation events.
+ *                       block. Wave 3's table gave 14.12 to S18, 14.13 to X6, 14.14 to S16 and 14.15 to S27 (whose animation-event glue does not use this block: it queues effect spawns and cue requests on the engine's own side).
  *  14.14 [S16] LANDED   the camera block (shake, setTarget, setZoom and cut on a 2D camera rig; token 0 is the primary camera), a new block after the emitter block; see the 14.14 entry above.
  *  14.15 [S27] LANDED   the effects block (playEffect with colour, count and lifetime parameters, and stopEffect), a new block after the camera block; see the 14.15 entry above. Animation
  *                       events drive it without a script: an event named `fx:<prefab>` plays an effect and `cue:<cue>` sounds a cue (core/AnimationFeedback.hpp), which is the engine's, not a slot.
@@ -1412,7 +1412,8 @@ typedef struct SupersonicScriptWidgets {
  *   SUPERSONIC_TWEEN_ROTATION 1       the transform's Euler rotation in RADIANS, three values
  *   SUPERSONIC_TWEEN_SCALE 2          the transform's scale, three values
  *   SUPERSONIC_TWEEN_MATERIAL_TINT 3  the material's albedo colour, four values (r, g, b, a)
- *   SUPERSONIC_TWEEN_ORTHO_HEIGHT 4   the camera's orthographic height, one value
+ *   SUPERSONIC_TWEEN_ORTHO_HEIGHT 4   the camera's orthographic height, one value (on a camera that carries a CameraFollow rig the rig writes the height from its own zoom
+ *                                     later in the same tick, so the tween is not seen there: zoom a rigged camera through the camera block's setZoom)
  *   SUPERSONIC_TWEEN_STATE_VALUE 5    one entry of the entity's ScriptComponent state, named by `stateName`, one value (the entry is made if it is absent)
  * The unused values of from and to are ignored. `loop` is SUPERSONIC_TWEEN_ONCE 0 (runs to `to` and finishes), SUPERSONIC_TWEEN_LOOP 1 (from..to, jumps back, never finishes) or
  * SUPERSONIC_TWEEN_PING_PONG 2 (from..to..from). A tween whose component is missing finishes without writing. An entity that is switched off (setActive 0) does not advance its
@@ -1580,7 +1581,7 @@ typedef struct SupersonicScriptEffects {
     SupersonicEntity (*playEffect)(void* opaque, const char* prefabPath, const float position[3], const SupersonicEffectParams* params);
 
     /* Ends an effect gracefully: its emitters stop emitting, and its root ends on a tick, after the longest particle lifetime. QUEUED, applied after this tick's spawns, so an effect
-     * played this tick can be stopped this tick. Answers 1 when queued and 0 for a token that names nothing in this scene. */
+     * played this tick can be stopped this tick. Answers 1 when queued and 0 for a token that names nothing in this scene, for a null opaque and for a full queue (256 stops and spawns a tick). */
     int (*stopEffect)(void* opaque, SupersonicEntity effect);
 } SupersonicScriptEffects;
 
