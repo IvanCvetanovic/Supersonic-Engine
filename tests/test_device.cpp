@@ -1079,6 +1079,42 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
             if (entry.message.find("read again") != std::string::npos) again = true;
         }
         CHECK_MSG(!again, "and a further edit with no invalidation is not read: nothing re-reads a file by itself, the watcher's call is the one trigger");
+
+        // A file edited into one that will not read (a tool that truncated it and had not yet written the rest, or a format the loader refuses): the slot keeps the cubes it
+        // had and the scene is still lit by them. The review of S31 found it dropped to the analytic hemisphere while the log line, the comments and UPGRADING said otherwise.
+        const auto channelsOfMiddle = [&](double& red, double& green, double& blue) {
+            const Supersonic::test::ImageF picture = harness.SceneHdr();
+            red = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
+            green = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 1);
+            blue = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
+        };
+        writeTextFile(path, "this is not a radiance file");
+        Log::Clear();
+        CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "the renderer says a slot held the garbled file too");
+        harness.Render(camera, 2);
+        bool kept = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "VulkanRenderer" && entry.message.find(path + " changed on disk and was read again in ") != std::string::npos &&
+                entry.message.find("the slot keeps the cubes it had") != std::string::npos) kept = true;
+        }
+        CHECK_MSG(kept, "a file that will not read says so, and that the slot keeps its cubes");
+        double gr = 0.0, gg = 0.0, gb = 0.0;
+        channelsOfMiddle(gr, gg, gb);
+        if (seesTheSky) CHECK_MSG(gb > 2.0 * gr && gb > 0.1, "and the scene is still lit, and its sky still drawn, by the last cubes that read: blue, not the analytic grey (r " + std::to_string(gr) + ", b " + std::to_string(gb) + ")");
+
+        Log::Clear();
+        harness.Render(camera, 2);
+        again = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.message.find("read again") != std::string::npos) again = true;
+        }
+        CHECK_MSG(!again, "the failed file is tried once: the frames after it do not read it again");
+
+        writeFlatRadiance(path, green);   // saved again, whole this time
+        CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "the next save is announced as the first was");
+        harness.Render(camera, 2);
+        channelsOfMiddle(gr, gg, gb);
+        if (seesTheSky) CHECK_MSG(gg > 2.0 * gr && gg > 2.0 * gb && gg > 0.1, "and read: the sky is green (r " + std::to_string(gr) + ", g " + std::to_string(gg) + ", b " + std::to_string(gb) + ")");
     }
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
@@ -1121,6 +1157,8 @@ int main() {
     // The floor is the count UNDER the validation layers: one check (that a build with no layers, asked for nothing, requests no debug
     // extension) exists only without them, so the suite makes 141 checks in a tree with none and 140 in the validation tree. S15's review pass
     // set 141 from the first and `tools/check.sh validation` failed it as "skipped work" at 140; a floor that one of the two legs cannot reach
-    // is not a floor.
-    return ::test::summary("test_device", 154);
+    // is not a floor. The same holds for the compact scene set: its legs make no colour check where no sky is drawn (the HDRI case's, S31), so the floor is the
+    // count of the validation tree on the compact set. Measured at the review pass of S31 (GCC 13.3, Release, lavapipe): 164 with no layers, 159 with no layers
+    // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which is the floor.
+    return ::test::summary("test_device", 158);
 }

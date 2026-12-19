@@ -977,13 +977,17 @@ bool VulkanRenderer::InvalidateEnvironment(const std::string& path) {
 bool VulkanRenderer::loadEnvironmentSlot(size_t slot, const std::string& path, float intensity) {
     // A slot built again because its file changed is the one a person is waiting on, and the convolution is seconds of work done inside a frame: the
     // time is logged, so a stall in a frame is one grep from its cause (S31).
-    const bool again = m_environmentSlots.Stale(slot);
+    // The slot's own file, invalidated and asked for again (a stale slot asked for ANOTHER file is an ordinary load of that one).
+    const bool again = m_environmentSlots.Stale(slot) && m_environmentSlots.Path(slot) == path;
+    // What a failed read leaves: the cubes it had, still lighting the scene (EnvironmentSlots::Record keeps the map), or nothing where it held none.
+    const bool keeps = m_environmentSlots.KeepsOnFailedRead(slot, path);
     const auto begin = std::chrono::steady_clock::now();
     const bool hasMap = m_environments[slot]->Load(path, intensity);
     if (again) {
         const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
         SUPERSONIC_LOG_INFO("VulkanRenderer") << "Environment slot " << slot << ": " << path << " changed on disk and was read again in "
-                                              << milliseconds << " ms" << (hasMap ? "." : ", and would not read: the slot keeps the cubes it had.");
+                                              << milliseconds << " ms"
+                                              << (hasMap ? "." : (keeps ? ", and would not read: the slot keeps the cubes it had." : ", and would not read: the slot holds no map."));
     }
     return hasMap;
 }

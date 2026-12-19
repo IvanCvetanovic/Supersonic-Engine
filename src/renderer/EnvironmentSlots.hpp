@@ -31,12 +31,22 @@ public:
     }
 
     // The slot was built from `path` at `intensity`; `hasMap` is whether a file was read (a constant colour, or a file that would not load, has none).
+    //
+    // One exception, the review of S31's: a RE-read of the file the slot already holds a map of (it was invalidated, still names the same path, and held a map) that FAILS
+    // keeps the map. EnvironmentProbe::Load fails before it touches the cubes, so what the slot holds is the file's last good picture, and a half-written or garbled save is
+    // a moment in an editor session and not the end of the scene's lighting; recording "no map" here turned the mask bit off and dropped the scene to the analytic
+    // hemisphere with perfectly good cubes bound and unused. The path and intensity are recorded as asked, so the failed file is tried once and not every frame, and the
+    // next save is announced and read as the first was. A read that fails for any other slot (never stale, another path, no map held) holds no map, as it always did.
     void Record(size_t slot, const std::string& path, float intensity, bool hasMap) {
+        const bool keepsWhatItHad = !hasMap && KeepsOnFailedRead(slot, path);
         m_paths[slot] = path;
         m_intensities[slot] = intensity;
-        m_hasMap[slot] = hasMap;
+        m_hasMap[slot] = hasMap || keepsWhatItHad;
         m_stale[slot] = false;
     }
+
+    // Whether a failed read of `path` into `slot` would leave it lighting the scene with the cubes it holds: it was invalidated, holds a map, and is built from this file.
+    bool KeepsOnFailedRead(size_t slot, const std::string& path) const { return m_stale[slot] && m_hasMap[slot] && m_paths[slot] == path; }
 
     // The slot was given back: nothing is asked of it, and the renderer loads the constant black cube behind it.
     void Clear(size_t slot) {
@@ -50,7 +60,7 @@ public:
     bool NeedsClearing(size_t slot) const { return m_hasMap[slot] || !m_paths[slot].empty(); }
 
     // A file changed on disk: every slot built from it wants building again, whatever the scene asks for next. The old cubes go on lighting until the new
-    // ones are ready (a failed read keeps them, as a failed read always did), so the mask does not change here. Answers how many slots held the file.
+    // ones are ready, and go on lighting if the new file will not read (Record's rule), so the mask does not change here. Answers how many slots held the file.
     size_t Invalidate(const std::string& path) {
         if (path.empty()) return 0;
         size_t held = 0;

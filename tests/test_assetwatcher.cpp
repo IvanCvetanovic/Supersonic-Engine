@@ -1621,7 +1621,8 @@ static void testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnReque
     CHECK_MSG(slots.Invalidate("never_loaded.hdr") == size_t{0} && !slots.Wants(1, "b.hdr", 0.5f), "nor does a file no slot was built from");
     CHECK_MSG(slots.Invalidate("b.hdr") == size_t{1} && slots.Invalidate("b.hdr") == size_t{1}, "asking twice before it is built is still one slot, twice");
     slots.Record(1, "b.hdr", 0.5f, false);
-    CHECK_MSG(!slots.Stale(1) && !slots.HasMap(1) && slots.Mask() == 0b001u, "a build that failed holds no map, and is no longer stale");
+    CHECK_MSG(!slots.Stale(1) && slots.HasMap(1) && slots.Mask() == 0b011u,
+              "a RE-read of a file the slot held a map of that fails is no longer stale and keeps the map: the cubes are still the file's last good ones (review of S31)");
 
     // Giving back a slot that HOLDS a map (the case above gave back one that held only a name): the mask loses its bit and the slot is the constant cube again.
     EnvironmentSlots<2> held;
@@ -1631,6 +1632,55 @@ static void testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnReque
     held.Clear(0);
     CHECK_MSG(!held.HasMap(0) && held.Mask() == 0b10u && !held.NeedsClearing(0) && held.Intensity(0) == 1.0f && held.Path(0).empty(), "a slot given back no longer holds its map, so the shader is not told it does");
     CHECK_MSG(held.HasMap(1) && held.Path(1) == "y.hdr" && held.Intensity(1) == 2.0f, "and its neighbour is untouched");
+}
+
+static void testAReReadThatFailsKeepsTheCubesTheSlotHadAndNothingElseDoes() {
+    // Review of S31: a file edited into one that will not read (a tool that truncates first and writes after, a format the loader refuses) used to give the slot
+    // back its path and intensity with NO MAP, so the shader was told the scene had no environment and fell to the analytic hemisphere, while every comment, the log line
+    // and UPGRADING said the old cubes kept lighting it. EnvironmentProbe::Load fails before it touches the cubes, so they were there and unused.
+    EnvironmentSlots<3> slots;
+    slots.Record(0, "sky.hdr", 1.0f, true);
+    slots.Record(1, "room.hdr", 0.5f, true);
+    slots.Record(2, "empty.hdr", 1.0f, false);   // a slot whose first read failed: it never held a map
+
+    // The file of slot 0 was edited into garbage: stale, and the build fails.
+    CHECK_EQ(slots.Invalidate("sky.hdr"), size_t{1});
+    CHECK_MSG(slots.Wants(0, "sky.hdr", 1.0f), "it wants building again");
+    slots.Record(0, "sky.hdr", 1.0f, false);
+    CHECK_MSG(slots.HasMap(0) && (slots.Mask() & 1u) != 0u, "the failed re-read keeps the map: the shader is still told there is an environment");
+    CHECK_MSG(!slots.Stale(0) && !slots.Wants(0, "sky.hdr", 1.0f), "and the file is tried once, not every frame: the slot is no longer stale and asks for nothing new");
+    CHECK_MSG(slots.Path(0) == "sky.hdr" && slots.Intensity(0) == 1.0f, "it holds what it was asked for");
+
+    // The next good save is read as the first was.
+    CHECK_EQ(slots.Invalidate("sky.hdr"), size_t{1});
+    slots.Record(0, "sky.hdr", 1.0f, true);
+    CHECK_MSG(slots.HasMap(0) && !slots.Stale(0), "a good re-read ends it as it always did");
+
+    // Only a RE-read of the SAME file keeps anything. A slot that is not stale and fails (nothing was invalidated: the file was gone or the scene changed it) has no map,
+    CHECK_MSG(!slots.Stale(1), "slot 1 is not stale");
+    slots.Record(1, "room.hdr", 0.5f, false);
+    CHECK_MSG(!slots.HasMap(1) && (slots.Mask() & 2u) == 0u, "a build that was not a re-read and failed holds no map");
+    // and neither does one asked for ANOTHER file while its old one was stale: the old cubes are another file's.
+    slots.Record(1, "room.hdr", 0.5f, true);
+    CHECK_EQ(slots.Invalidate("room.hdr"), size_t{1});
+    slots.Record(1, "other.hdr", 0.5f, false);
+    CHECK_MSG(!slots.HasMap(1) && !slots.Stale(1), "a failed read of a different file than the stale one holds no map: those cubes are not what the scene now asks for");
+
+    // A slot that held no map has none to keep.
+    CHECK_EQ(slots.Invalidate("empty.hdr"), size_t{1});
+    slots.Record(2, "empty.hdr", 1.0f, false);
+    CHECK_MSG(!slots.HasMap(2) && !slots.Stale(2), "a stale slot that never held a map still holds none after a failed read");
+
+    // The slot's own record of the intensity is what was asked, kept or not.
+    EnvironmentSlots<2> louder;
+    louder.Record(0, "a.hdr", 1.0f, true);
+    louder.Invalidate("a.hdr");
+    louder.Record(0, "a.hdr", 2.0f, false);
+    CHECK_MSG(louder.HasMap(0) && louder.Intensity(0) == 2.0f && !louder.Wants(0, "a.hdr", 2.0f), "an intensity asked for in the same frame is recorded as tried, so the failure is not retried every frame");
+
+    // A slot given back after a kept map is still given back.
+    louder.Clear(0);
+    CHECK_MSG(!louder.HasMap(0) && louder.Mask() == 0u, "and Clear still lets go of a kept map");
 }
 
 // ---- What this suite has always held: on real files, with the clock faked ------------------------------------------------------------------------------
@@ -1891,6 +1941,7 @@ static void runTests() {
     testAnEnginesOwnMetaWriteIsNotReadBackAsAnEdit();
     testASceneSaveIsNotReadBackAsAnEdit();
     testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnRequest();
+    testAReReadThatFailsKeepsTheCubesTheSlotHadAndNothingElseDoes();
     testAnUnchangedFileNeverFires();
     testAChangedFileFiresOnceWithItsPath();
     testADeletedFileDoesNotFire();
@@ -1902,4 +1953,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 469)
+TEST_MAIN("test_assetwatcher", 484)
