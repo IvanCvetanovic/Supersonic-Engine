@@ -2185,6 +2185,60 @@ void testThreeSoundsOfOneCueAndKeyInOneDrainAreOrdinalsZeroOneAndTwo() {
               "and no two of the tick's three have the same volume: each ordinal is a draw of its own");
 }
 
+// A sprite cue's variant is a function of (cue, TICK, key, ordinal), and of nothing the frame batched. Two ticks of one cue and one entity that reach ONE drain (the frame ran
+// two ticks) are each their own tick's sound 0, exactly as if each had been drained alone: the ordinal counts the sounds of one tick, not the sounds of one drain. Before the
+// review pass of S27 the drain numbered them 0 and 1, so the later tick drew for ordinal 1 and a replay at another frame rate, or after a hitch, heard other footsteps.
+void testASpriteCuesVariantIsTheTicksOwnWhateverNumberOfTicksAFrameBatched() {
+    const char* names[] = {"generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"};
+    constexpr uint64_t kTicks = 12;
+    constexpr uint64_t kKey = 11;
+    SoundCue oracle;
+    {
+        entt::registry scratch;
+        SoundCueLibrary& library = SoundCueLibrary::For(scratch);
+        library.Insert("six.cue", R"({"Clips": ["generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"], "Volume": [0.2, 0.9], "Pitch": [0.8, 1.2]})");
+        const SoundCue* cue = library.Acquire("six.cue");
+        CHECK(cue != nullptr);
+        if (cue == nullptr) return;
+        oracle = *cue;
+    }
+
+    // Twelve ticks, each with one sound of the cue, batched `perFrame` ticks to a drain: what the drains started, in tick order.
+    auto heardWith = [&](uint64_t perFrame) {
+        AudioEngine engine(headlessOptions());
+        for (const char* name : names) CHECK(engine.AddClip(name, sawClip(4800)) != nullptr);
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        AudioSystem::Attach(registry, engine);
+        SoundCueLibrary::For(registry).Insert("six.cue", R"({"Clips": ["generated:a", "generated:b", "generated:c", "generated:d", "generated:e", "generated:f"], "Volume": [0.2, 0.9], "Pitch": [0.8, 1.2]})");
+        PresentationCueQueue& queue = PresentationCueQueue::For(registry);
+        std::vector<PresentationCuePlayed> heard;
+        for (uint64_t tick = 1; tick <= kTicks;) {
+            for (uint64_t i = 0; i < perFrame && tick <= kTicks; ++i, ++tick) queue.requests.push_back({"six.cue", glm::vec3(0.0f), tick, kKey, false});
+            AudioSystem::Update(registry, engine, 0.0f);
+            for (const PresentationCuePlayed& played : queue.played) heard.push_back(played);
+        }
+        return heard;
+    };
+
+    for (const uint64_t perFrame : {1u, 2u, 3u, 5u, 12u}) {
+        const std::vector<PresentationCuePlayed> heard = heardWith(perFrame);
+        CHECK_MSG(heard.size() == kTicks, std::to_string(perFrame) + " tick(s) a frame: every tick's sound starts");
+        if (heard.size() != kTicks) continue;
+        for (uint64_t tick = 1; tick <= kTicks; ++tick) {
+            SoundCueRequest request;
+            request.counter = tick;
+            request.key = kKey;
+            request.ordinal = 0;
+            SoundCueHistory fresh;
+            const SoundCueResult want = oracle.Resolve(fresh, request);
+            const PresentationCuePlayed& got = heard[static_cast<size_t>(tick - 1)];
+            CHECK_MSG(want.Plays() && got.counter == tick && got.clip == oracle.clips[static_cast<size_t>(want.clip)].path && got.volume == want.volume && got.pitch == want.pitch,
+                      "tick " + std::to_string(tick) + " with " + std::to_string(perFrame) + " tick(s) a frame is the cue's draw for (tick, key, ordinal 0): " + got.clip);
+        }
+    }
+}
+
 // A sound the engine does not start (here a clip that is not there) is a sound nobody heard: the cue's memory is as it was, so its cooldown has not begun, its play count has not moved
 // and a shuffle is not a clip further on. The same cue with a clip that plays is the control: its memory does move.
 void testASoundTheEngineRefusesLeavesTheCuesMemoryAsItWas() {
@@ -2617,6 +2671,7 @@ void runTests() {
     testAQueuedCueFromAClipUsesTheAudioSystemsFrameCountAndTwoInOneTickDiffer();
     testAQueuedCueIsHeardFromWhereItFiredAndACooldownKeepsTheSecondQuiet();
     testThreeSoundsOfOneCueAndKeyInOneDrainAreOrdinalsZeroOneAndTwo();
+    testASpriteCuesVariantIsTheTicksOwnWhateverNumberOfTicksAFrameBatched();
     testASoundTheEngineRefusesLeavesTheCuesMemoryAsItWas();
     testTheEffectsBlockQueuesOnlyTheFlagsThisEngineKnows();
     testAPartWhoseFlagIsNotSetIsNotApplied();
@@ -2643,4 +2698,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 20541)
+TEST_MAIN("test_feedback", 20637)

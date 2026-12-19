@@ -65,7 +65,8 @@ AudioSpatialResult positionalSpatial(const AudioListenerPose& listener, const gl
 // variation is drawn for; the cue chooses a clip, a volume and a pitch (SoundCue::Resolve, the pure function a cue source calls), and the sound is
 // started from where the event fired, as a one-shot with the source defaults' distance model. A sprite request carries the TICK it fired on as its
 // counter, a skeletal one is given this update's frame count (the histories' own); the key is the entity's, and the ordinal says which of the
-// frame's sounds of that cue and key and clock this is, so two footsteps of one frame differ.
+// sounds of that cue and key and COUNTER this is (a tick's, or the frame's), so two footsteps of one tick differ and one tick's footstep is the same
+// whether the frame ran one tick or five.
 //
 // PRESENTATION: nothing here enters AudioLedger or reaches a hash. A sound from sprite-clock state is a reaction to hashed state, heard and
 // read by nothing a tick can branch on; the request queue is filled whether or not there is an engine, so the simulation does not know. A
@@ -84,11 +85,14 @@ void drainCueRequests(entt::registry& registry, AudioEngine& audio, const AudioL
 
     SoundCueLibrary& library = SoundCueLibrary::For(registry);
     SoundCueHistories& histories = SoundCueHistories::For(registry);
-    // How many sounds of (cue, key, clock) this drain has already asked for: the n-th gets ordinal n.
+    // How many sounds of (cue, key, counter) this drain has already asked for: the n-th gets ordinal n. A sprite request's counter is the TICK it fired on, so two
+    // ticks that one frame batched are each their own tick's sound 0 (a variant that depended on how many ticks a frame ran would differ at another frame rate and after a
+    // hitch); every skeletal request of a drain shares the drain's one frame count, so for those `counter` is not read.
     struct Seen {
         uint64_t cue;
         uint64_t key;
         bool frameCounter;
+        uint64_t counter;
         uint64_t count;
     };
     std::vector<Seen> seen;
@@ -100,13 +104,14 @@ void drainCueRequests(entt::registry& registry, AudioEngine& audio, const AudioL
         uint64_t ordinal = 0;
         bool found = false;
         for (Seen& entry : seen) {
-            if (entry.cue == cue->id && entry.key == request.key && entry.frameCounter == request.frameCounter) {
+            if (entry.cue == cue->id && entry.key == request.key && entry.frameCounter == request.frameCounter &&
+                (request.frameCounter || entry.counter == request.counter)) {
                 ordinal = entry.count++;
                 found = true;
                 break;
             }
         }
-        if (!found) seen.push_back({cue->id, request.key, request.frameCounter, 1});
+        if (!found) seen.push_back({cue->id, request.key, request.frameCounter, request.counter, 1});
 
         SoundCueHistory& history = histories.byCue[cue->id];
         const SoundCueHistory before = history;
