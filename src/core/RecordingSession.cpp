@@ -133,7 +133,10 @@ void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
     const SceneLoadInfo* info = registry.ctx().find<const SceneLoadInfo>();
     if (info == nullptr) return;   // not a load the scene manager made: nothing to say about it
     const uint64_t tick = runTickOf(registry);
-    const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : info->to};
+    // What a load is called in a recording: the scene file it opened, or, for a save slot restored through the scene manager (card S20, round 2), the label of the slot
+    // ("saves/autosave.sav", relative to the user-data folder: never a machine's path, never the slot's bytes). A restore is a Replace, so the line is `load <tick> replace <label>`
+    // and the checkpoint on or after it holds what the slot gave; a replay that has another slot of that name diverges at the first checkpoint it reaches.
+    const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)};
 
     if (m_recording) {
         m_recording->sceneLoads.push_back(load);

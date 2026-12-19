@@ -1,9 +1,11 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include <entt/entt.hpp>
 
+#include "core/Json.hpp"
 #include "core/SceneLoadInfo.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -64,7 +66,20 @@ public:
     void RequestLoad(const std::string& path, LoadMode mode = LoadMode::Replace);
     void RequestNew();
 
-    bool HasPending() const { return m_pendingLoad || m_pendingNew; }
+    // Queues the restore of a save slot's snapshot (card S20, round 2; SaveGame::Restore is the caller that matters). Nothing happens to the registry until ApplyPending runs, which
+    // is at the same frame boundary a scene load is applied at and never inside a tick.
+    //
+    // It is a REPLACE through the load path S19 built: the snapshot is validated before the registry is touched (a refusal destroys nothing and is LastLoadFailed), the world is
+    // cleared and refilled, the physics, environment and rendering settings and the globals are put back, and a SceneLoadInfo is published with isRestore set and `label` as its
+    // slot, which is what a recording writes on its `load` line. It is NOT a Switch: a slot already holds the entities that carry PersistOnLoadComponent (they were in the world
+    // when it was written), and a Switch keeps the live ones and loads the slot's beside them, which restores each of them twice.
+    //
+    // `snapshot` is the tree SceneSerializer::SerializeSnapshot wrote, migrated to this build's version, with its "Globals" member the slot's (absent or null: the store is emptied,
+    // as for any snapshot with none). `scene` is the scene path the slot recorded; when it is not empty it becomes the open scene on success. A later request of any kind
+    // replaces this one, as a later RequestLoad replaces an earlier one.
+    void RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene);
+
+    bool HasPending() const { return m_pendingLoad || m_pendingNew || m_pendingRestore != nullptr; }
 
     // Performs a queued load or new-scene, and reports what happened. Returns
     // false when there was nothing to do, so a caller can skip the rest.
@@ -89,13 +104,20 @@ public:
 
 private:
     void publishLoad(entt::registry& registry, const std::string& from, const std::string& to, LoadMode mode, bool isNew,
-                     const SerializationResult& result);
+                     const SerializationResult& result, const std::string* slot);
 
     std::string m_currentPath{kDefaultScene};
     bool m_dirty{false};
 
     bool m_pendingLoad{false};
     bool m_pendingNew{false};
+    // A queued restore: shared so that a copy of the manager (the editor's tests copy nothing, but a value type should copy) does not copy a snapshot, and empty when none is queued.
+    struct PendingRestore {
+        Json::Value snapshot;
+        std::string label;
+        std::string scene;
+    };
+    std::shared_ptr<PendingRestore> m_pendingRestore;
     std::string m_pendingPath;
     LoadMode m_pendingMode{LoadMode::Replace};
 

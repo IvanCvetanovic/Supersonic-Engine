@@ -754,10 +754,14 @@ SerializationResult SceneSerializer::DeserializeFromString(entt::registry& regis
     if (!Json::Parse(text, root, error)) {
         return { false, "snapshot could not be parsed: " + error };
     }
+    return DeserializeSnapshot(registry, root, restoreGlobals, "snapshot");
+}
+
+SerializationResult SceneSerializer::DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals, const std::string& source) {
     if (!root.IsObject() || !root["Entities"].IsArray()) {
-        return { false, "snapshot has no Entities array" };
+        return { false, source + " has no Entities array" };
     }
-    const SerializationResult result = applyScene(registry, root, "snapshot");
+    const SerializationResult result = applyScene(registry, root, source);
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     if (result.ok && restoreGlobals) applyGlobals(registry, root);

@@ -8,6 +8,10 @@
 
 namespace Supersonic {
 
+namespace Json {
+class Value;
+}
+
 // Both operations report what happened so the editor can surface it. The old
 // bool return was discarded at every call site, so a failed save was invisible
 // to anyone not watching the console.
@@ -44,6 +48,12 @@ public:
     // session set and an undo step forgets what came after it. Without it the store is left as it is: the New scene, which loads text
     // that is no snapshot of anything and must not take a game's score with it.
     static SerializationResult DeserializeFromString(entt::registry& registry, const std::string& text, bool restoreGlobals = true);
+
+    // The same, from a document already parsed (card S20, round 2: a save slot's snapshot arrives as a tree, and writing it out as text to read it back would be a second parse of the
+    // largest thing in the file). DeserializeFromString is a parse and a call to this, so the two cannot differ: what is read, in what order, and what a refusal leaves untouched are
+    // one function's. `source` names the document in the message ("Loaded 18 entities from <source>."; "snapshot" is what the text form has always said). The version of `root` is NOT
+    // checked or migrated here, as DeserializeFromString never did: a caller that holds a file runs AssetVersion::Migrate first (SaveGame does).
+    static SerializationResult DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals = true, const std::string& source = "snapshot");
 };
 
 } // namespace Supersonic
