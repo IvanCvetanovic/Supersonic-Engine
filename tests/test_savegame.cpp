@@ -4596,15 +4596,16 @@ static void runTests() {
 }
 
 // THE FLOOR is the count reachable in every configuration, and says which configuration measured it. Measured on Linux (GCC 13.3, Release, run as root and as nobody, the same
-// number both ways): 1729 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case says NOT CHECKED) and no
-// locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 1734 with the plugin beside it, which the build puts there; 1747 with a de_DE.UTF-8
-// made by localedef (LOCPATH) as well, which ends green. 76 of the 1729 are checks that exist only where a process can fork or be dropped to another user (the killed writer and the
-// read-only folder: `[S20] checks that exist only where ...` is printed at the end), so the WINDOWS floor is 1653, DERIVED from that count and not measured (no MSVC here): the first
-// MSVC run records the real one and puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before round 2 the minimal configuration was 1131 (1136 with the plugin,
-// 1145 with the locale). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
+// number both ways) after the S20 review pass: 2023 in the configuration that runs the fewest checks, which has no GameScripts beside the test binary (the camera demo's window case
+// says NOT CHECKED) and no locale whose decimal point is a comma (two cases say so), where the suite ends Skipped; 2028 with the plugin beside it, which the build puts there; 2041
+// with a de_DE.UTF-8 made by localedef (LOCPATH, LC_ALL) as well, which ends green. 128 of the 2023 are checks that exist only where a process can fork or be dropped to another
+// user, a link can be made or a folder of 66,000 files is cheap (the killed writers, the read-only folder, the symlinks, the big List: `[S20] checks that exist only where ...` is
+// printed at the end), so the WINDOWS floor is 1895, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and puts it here
+// (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the review pass the minimal configuration was 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136
+// with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under its floor, which this exists to catch; raised with the cases.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1653;
+constexpr int kMinChecks = 1895;
 #else
-constexpr int kMinChecks = 1729;
+constexpr int kMinChecks = 2023;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)
