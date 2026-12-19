@@ -3,7 +3,8 @@
 // S23: the placement operations that need a registry (PlacementMath.hpp is the arithmetic that does not).
 //
 // Editor-only, like everything under src/editor: nothing here is in the tick, and a packaged game's BuildUI returns before any of it runs
-// (the window-less SupersonicHeadless links none of it, which tools/verify-headless-link.sh holds).
+// (the window-less SupersonicHeadless links none of it: `nm` finds no Placement:: symbol in it, and tools/verify-headless-link.sh holds that
+// no src/editor/ header is in the closure of its driver and that it defines no Supersonic::EditorLayer symbol).
 
 #include <string>
 

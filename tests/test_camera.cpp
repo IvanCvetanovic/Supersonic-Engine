@@ -1793,12 +1793,39 @@ static void testSnapValueNeverTurnsAFiniteValueIntoAnInfinity() {
     CHECK(sameBits(Placement::SnapValue(1.0e20f, 1.0e-30f), 1.0e20f));
     // A denormal step is a lattice of nothing a float can say.
     CHECK(sameBits(Placement::SnapValue(1.0f, 1.0e-40f), 1.0f));
-    // The product can overflow where the quotient does not.
+    // The product can overflow where the quotient does not: 3.4e38 / 7e37 is 4.86, which rounds to 5, and 5 * 7e37 is past what a float holds.
+    CHECK(sameBits(Placement::SnapValue(3.4e38f, 7.0e37f), 3.4e38f));
+    CHECK(sameBits(Placement::SnapValue(-3.4e38f, 7.0e37f), -3.4e38f));
     CHECK(std::isfinite(Placement::SnapValue(std::numeric_limits<float>::max(), 1.0e30f)));
     CHECK(std::isfinite(Placement::SnapValue(-std::numeric_limits<float>::max(), 1.0e30f)));
     // And nothing that was rounded before is rounded differently now.
     CHECK_NEAR(Placement::SnapValue(7.3f, 0.5f), 7.5f);
     CHECK_NEAR(Placement::SnapValue(-0.5f, 1.0f), -1.0f);
+}
+
+static void testTheMovedFloorIsHandedToAScaledParentInItsOwnUnits() {
+    // The noise floor is a distance in WORLD units; an axis of a scaled parent counts in its own, so the floor is multiplied by the length of that
+    // axis's row of the inverse (a world metre is a thousandth of a local unit in a parent scaled 1000, and a thousand local units in one scaled 0.001).
+    const glm::vec3 whole(1.0f);
+
+    // A parent scaled 1000: a 1 mm world drag is 1e-6 local, far under a floor of 1e-5 counted in local units, and still a move.
+    const glm::mat4 huge = glm::scale(glm::mat4(1.0f), glm::vec3(1000.0f));
+    const glm::vec3 big = Placement::SnapMovedAxes(glm::vec3(500.0f, 0.0f, 0.0f), glm::vec3(500.001f, 0.0f, 0.0f), whole, huge);
+    CHECK_MSG(sameBits(big.x, 1000.0f), "a millimetre in a parent scaled 1000 is a move, and lands on the local lattice (local 0.500001 -> 1)");
+    CHECK(sameBits(big.y, 0.0f) && sameBits(big.z, 0.0f));
+
+    // A parent scaled 0.001: 4 micrometres is 4e-3 local, over a floor counted in local units and under the same floor counted in the parent's own.
+    const glm::mat4 tiny = glm::scale(glm::mat4(1.0f), glm::vec3(0.001f));
+    const glm::vec3 beforeTiny(0.0004f, 0.0f, 0.0f);
+    const glm::vec3 afterTiny(0.0004f + 4.0e-6f, 0.0f, 0.0f);
+    CHECK_MSG(sameBits3(Placement::SnapMovedAxes(beforeTiny, afterTiny, whole, tiny), afterTiny), "4 micrometres in a parent scaled 0.001 are noise: the value comes back bit for bit");
+
+    // Both at once, on different axes: the floor of each axis is its own.
+    const glm::mat4 mixed = glm::scale(glm::mat4(1.0f), glm::vec3(1000.0f, 0.001f, 1.0f));
+    const glm::vec3 mixedAfter(500.001f, 0.0004f + 4.0e-6f, 0.0f);
+    const glm::vec3 got = Placement::SnapMovedAxes(glm::vec3(500.0f, 0.0004f, 0.0f), mixedAfter, whole, mixed);
+    CHECK_MSG(sameBits(got.x, 1000.0f), "x moved and landed on its lattice");
+    CHECK_MSG(std::fabs(got.y - mixedAfter.y) < 1.0e-7f, "y was not moved, and is not rounded to the lattice (local 0.404 would be 0)");
 }
 
 static void testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt() {
@@ -2304,6 +2331,7 @@ static void runTests() {
 
     // S23, the review pass.
     testSnapValueNeverTurnsAFiniteValueIntoAnInfinity();
+    testTheMovedFloorIsHandedToAScaledParentInItsOwnUnits();
     testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt();
     testAGridFarPastWhatAnIntegerCountsIsNotDrawnAndNotCounted();
     testADollyAndAPanStillMoveTheCameraWhenThePivotIsNotAhead();
@@ -2321,6 +2349,6 @@ static void runTests() {
     testHomeAndEndAreTheScenesOnlyWhereTheViewportIsBeingWorkedIn();
 }
 
-// The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
-// None of the cases branches on the configuration, a compiler or a window.
-TEST_MAIN("test_camera", 732)
+// The floor is the measured count: 895 checks (S23 and its review pass), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux
+// (MSVC has not run it). None of the cases branches on the configuration, a compiler or a window.
+TEST_MAIN("test_camera", 895)
