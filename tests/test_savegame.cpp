@@ -2856,6 +2856,140 @@ static void testASaveThatFailsToCommitLosesNoGeneration() {
     drop(broken.parent_path());
 }
 
+// ---- a write holds itself to what a read will accept ----------------------------------------------------------------------------
+
+// `count` ones in a slot's Snapshot: its structure holds 12 values and one more for each element after the first, which is how scanStructure counts (every container, every member,
+// every element after the first of an array).
+static std::string slotOfValues(std::uint64_t count) {
+    std::string text = R"({"Version":1,"Slot":{"Name":"N","PlayTime":9},"Snapshot":{"Version":3,"Entities":[],"X":[)";
+    text.reserve(text.size() + static_cast<std::size_t>(count) * 2);
+    for (std::uint64_t i = 0; i + 12 < count; ++i) {
+        if (i > 0) text += ',';
+        text += '1';
+    }
+    text += "]}}\n";
+    return text;
+}
+
+// Read refuses a slot of more than kMaxValues values before it parses it, so a write of one was a save the player could never load: it was written, rotated in over the good
+// generations, and the next recovery moved it aside. A write now refuses it first, with the numbers, and leaves the old slot as it was.
+static void testASlotTheReaderWouldRefuseIsNotWritten() {
+    const fs::path folder = scratch("writecaps") / "saves";
+    entt::registry registry;
+    buildWorld(registry, 1);
+    for (int v = 1; v <= 3; ++v) CHECK(sg::Write(folder, "a", registry, optionsFor("a", static_cast<double>(v))).ok);
+    const std::string before = slurp(folder / "a.sav");
+    const std::string older = slurp(sg::GenerationPath(folder / "a.sav", 1));
+
+    const std::string over = slotOfValues(sg::kMaxValues + 1);
+    CHECK_MSG(over.size() < sg::kMaxSlotBytes, "the text is under the byte limit (" + std::to_string(over.size()) + " bytes): only its value count is the problem");
+    const sg::WriteResult refused = sg::WriteEnvelope(folder, "a", over);
+    CHECK_MSG(!refused.ok && contains(refused.error, "values") && contains(refused.error, std::to_string(sg::kMaxValues)), "refused, naming the values and the limit: " + refused.error);
+    CHECK_MSG(slurp(folder / "a.sav") == before && slurp(sg::GenerationPath(folder / "a.sav", 1)) == older && filesIn(folder, true) == (std::vector<std::string>{"a.sav", "a.sav.bak", "a.sav.bak2"}),
+              "the old slot and its generations are as they were, and no temp is left: " + joined(filesIn(folder, true)));
+    CHECK_MSG(sg::ParseEnvelope(over, "over.sav").status == sg::ReadStatus::TooLarge, "and the reader does refuse the same text, which is why it was not written");
+
+    const std::string exact = slotOfValues(sg::kMaxValues);
+    const sg::WriteResult accepted = sg::WriteEnvelope(folder, "exact", exact);
+    CHECK_MSG(accepted.ok, "a slot of exactly the limit is written: " + accepted.error);
+
+    // A primary that is over the limit on disk (an older build's, or a hand-made one) is not worth rotating in as a generation: Read would refuse it, and it would push a good one out.
+    spit(folder / "a.sav", over);
+    const sg::WriteResult next = sg::Write(folder, "a", registry, optionsFor("a", 4.0));
+    CHECK_MSG(next.ok && !next.rotated && slurp(sg::GenerationPath(folder / "a.sav", 1)) == older, "a primary the reader would refuse is not kept as a generation: " + next.error);
+    drop(folder.parent_path());
+
+    // A limit raised for one write (WriteOptions::maxBytes) lets a slot through that the default read refuses by its size: the write says so.
+    const fs::path big = scratch("writebig") / "saves";
+    std::string pad = R"({"Version":1,"Slot":{"Name":"N"},"Snapshot":{"Version":3,"Entities":[],"Pad":")";
+    pad += std::string(static_cast<std::size_t>(sg::kMaxSlotBytes) + 1024, 'x');
+    pad += "\"}}\n";
+    sg::WriteOptions raised;
+    raised.maxBytes = sg::kMaxSlotBytes * 2;
+    raised.sync = false;
+    const sg::WriteResult wrote = sg::WriteEnvelope(big, "big", pad, raised);
+    CHECK_MSG(wrote.ok && contains(wrote.warning, "maxBytes") && contains(wrote.warning, std::to_string(sg::kMaxSlotBytes)), "written, with a warning that a read needs the same maxBytes: " + wrote.error + " / " + wrote.warning);
+    CHECK_MSG(sg::Read(big, "big").status == sg::ReadStatus::TooLarge, "and the default read refuses it, as the warning said");
+    sg::ReadOptions wide;
+    wide.maxBytes = sg::kMaxSlotBytes * 2;
+    CHECK_MSG(sg::Read(big, "big", wide).ok(), "while a read given the same limit reads it");
+    drop(big.parent_path());
+}
+
+// A newer build's slot is not damaged, and Read never moves it. A save from this build over it rotated it into `.bak`, then `.bak2`, then off the end: three saves destroyed it, with
+// ok=true and no warning. A save over a slot whose envelope says a newer Version is refused, with a sentence, and the slot is left as it was.
+static void testASaveDoesNotDestroyASlotFromANewerBuild() {
+    const fs::path folder = scratch("writefuture") / "saves";
+    entt::registry registry;
+    buildWorld(registry, 1);
+    const fs::path primary = folder / "k.sav";
+    const std::string future = envelopeText("9", R"({"Name": "from the future", "PlayTime": 77})", R"({"Version": 3, "Entities": []})");
+    spit(primary, future);
+    for (int attempt = 1; attempt <= 4; ++attempt) {
+        const sg::WriteResult refused = sg::Write(folder, "k", registry, optionsFor("k", static_cast<double>(attempt)));
+        CHECK_MSG(!refused.ok && contains(refused.error, "newer build") && contains(refused.error, "k.sav"), "save " + std::to_string(attempt) + " is refused, naming the file and the newer build: " + refused.error);
+    }
+    CHECK_MSG(slurp(primary) == future && filesIn(folder, true) == std::vector<std::string>{"k.sav"}, "and the slot is byte for byte as it was, with nothing made beside it: " + joined(filesIn(folder, true)));
+
+    // The version is known from the head of the file even when the Slot is not in it (a Snapshot first, longer than a head).
+    const std::string lateSlot = "{\"Version\": 9, \"Snapshot\": {\"Version\": 3, \"Entities\": [], \"Pad\": \"" + std::string(sg::kHeadBytes + 100, 'p') + "\"}, \"Slot\": {\"Name\": \"late\"}}";
+    spit(primary, lateSlot);
+    CHECK_MSG(!sg::Write(folder, "k", registry, optionsFor("k", 5.0)).ok && slurp(primary) == lateSlot, "a Version in the head is enough, wherever the Slot is");
+
+    // A deliberate overwrite is a Delete first (which asks nothing) and then a save: the player chose it, with the sentence in front of them.
+    CHECK(sg::Delete(folder, "k").ok);
+    CHECK_MSG(sg::Write(folder, "k", registry, optionsFor("k", 6.0)).ok && playTimeOf(primary) == 6.0, "after a Delete the slot can be written");
+    // The version this build writes, and an older one, are overwritten as ever.
+    spit(primary, envelopeText("1"));
+    CHECK_MSG(sg::Write(folder, "k", registry, optionsFor("k", 7.0)).ok, "a slot of this build's version is overwritten");
+    drop(folder.parent_path());
+}
+
+static void testASaveDoesNotWriteThroughALinkedSlotAndStillWorksInALinkedFolder() {
+#if defined(_WIN32)
+    ::test::notChecked("a symbolic link as the slot file: creating one needs a privilege or developer mode on Windows (the S20 handoff has the form)");
+#else
+    const int checksBefore = ::test::g_checks;
+    const fs::path base = scratch("writelink");
+    const fs::path folder = base / "saves";
+    const fs::path elsewhere = base / "elsewhere";
+    entt::registry registry;
+    buildWorld(registry, 1);
+    CHECK(sg::Write(elsewhere, "real", registry, optionsFor("real", 1.0)).ok);
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    fs::create_symlink(elsewhere / "real.sav", folder / "s.sav", ec);
+    if (ec) {
+        ::test::notChecked("a symbolic link as the slot file: " + ec.message());
+    } else {
+        const std::string target = slurp(elsewhere / "real.sav");
+        const sg::WriteResult refused = sg::Write(folder, "s", registry, optionsFor("s", 2.0));
+        CHECK_MSG(!refused.ok && contains(refused.error, "link"), "a save onto a symbolic link is refused with a sentence: " + refused.error);
+        CHECK_MSG(slurp(elsewhere / "real.sav") == target && filesIn(elsewhere, true) == std::vector<std::string>{"real.sav"} && fs::is_symlink(folder / "s.sav") && filesIn(folder, true) == std::vector<std::string>{"s.sav"},
+                  "and nothing was written, rotated or made: " + joined(filesIn(elsewhere, true)) + " | " + joined(filesIn(folder, true)));
+        CHECK_MSG(sg::Read(folder, "s").ok(), "a read through the link still works");
+        // A link to nothing is the same.
+        fs::create_symlink(base / "nowhere.sav", folder / "dangling.sav", ec);
+        CHECK_MSG(!sg::Write(folder, "dangling", registry, optionsFor("d")).ok && !fs::exists(base / "nowhere.sav"), "a dangling link is refused and its target is not made");
+    }
+    drop(base);
+
+    // A FOLDER that is a link is fine: the slot and every generation are in the one real folder.
+    const fs::path realFolder = scratch("writelinkdir") / "real";
+    const fs::path linked = scratch("writelinkdir2") / "linked";
+    fs::create_directories(realFolder, ec);
+    fs::create_directories(linked.parent_path(), ec);
+    fs::create_directory_symlink(realFolder, linked, ec);
+    if (!ec) {
+        for (int v = 1; v <= 3; ++v) CHECK(sg::Write(linked, "m", registry, optionsFor("m", static_cast<double>(v))).ok);
+        CHECK_MSG(filesIn(realFolder) == (std::vector<std::string>{"m.sav", "m.sav.bak", "m.sav.bak2"}) && playTimeOf(realFolder / "m.sav.bak2") == 1.0, "a linked folder holds the slot and its generations: " + joined(filesIn(realFolder)));
+    }
+    drop(realFolder.parent_path());
+    drop(linked.parent_path());
+    g_posixOnlyChecks += ::test::g_checks - checksBefore;
+#endif
+}
+
 // ---- reading a slot that is damaged, from the future, too large or held ----------------------------------------------------------
 
 static void testADamagedPrimaryIsRecoveredFromAnOlderGenerationAndPutBack() {
@@ -3316,6 +3450,75 @@ static void testAListOfThousandsOfSlotsIsCapped() {
     bool sorted = true;
     for (std::size_t i = 1; i < listed.entries.size(); ++i) sorted = sorted && listed.entries[i - 1].slot < listed.entries[i].slot;
     CHECK_MSG(sorted, "in order all the same");
+    drop(folder.parent_path());
+}
+
+// More slot files in a folder than List collects: the first 4096 NAMES in order, however the file system hands them out. It used to stop collecting at 65,536 entries in directory order
+// and sort what it had, so a folder past that listed a different 4096 on a different machine (and `truncated` said so, which was true and no help).
+static void testAListOfAFolderPastTheCandidateLimitIsTheFirstNamesInOrder() {
+#if defined(_WIN32)
+    ::test::notChecked("a folder of 66,000 slot files: slow on NTFS, the S20 handoff has the form");
+#else
+    const int checksBefore = ::test::g_checks;
+    const fs::path folder = scratch("hugelist") / "saves";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    constexpr int kFiles = 66000;
+    for (int i = kFiles - 1; i >= 0; --i) {
+        char name[32];
+        std::snprintf(name, sizeof name, "n%05d.sav", i);
+        std::ofstream(folder / name, std::ios::binary).put('x');
+    }
+    const sg::ListResult listed = sg::List(folder);
+    CHECK_MSG(listed.truncated && listed.entries.size() == sg::kMaxListEntries, "the list is capped and says so: " + std::to_string(listed.entries.size()));
+    bool firstNames = true;
+    for (std::size_t i = 0; i < listed.entries.size(); ++i) {
+        char name[32];
+        std::snprintf(name, sizeof name, "n%05d", static_cast<int>(i));
+        firstNames = firstNames && listed.entries[i].slot == name;
+    }
+    CHECK_MSG(firstNames, "and they are the first 4096 names in order, not whichever 4096 the folder handed out first: first " + (listed.entries.empty() ? std::string("none") : listed.entries.front().slot) +
+                              ", last " + (listed.entries.empty() ? std::string("none") : listed.entries.back().slot));
+    drop(folder.parent_path());
+    g_posixOnlyChecks += ::test::g_checks - checksBefore;
+#endif
+}
+
+// A slot an editor on Windows saved with a UTF-8 byte order mark: Read parses it (the strict parser reads past one) and List said "does not begin with '{'". And List is a glance: a
+// file cut at a closing brace inside the snapshot is listed (its head and its last bytes look like a slot) and Read, which sees all of it, says Damaged. The header says List is a hint.
+static void testAListAndAReadAgreeAboutABOMAndTheListIsAHint() {
+    const fs::path folder = scratch("bomlist") / "saves";
+    entt::registry registry;
+    buildWorld(registry, 3);
+    CHECK(sg::Write(folder, "plain", registry, optionsFor("Plain", 3.0)).ok);
+    const std::string text = slurp(folder / "plain.sav");
+    spit(folder / "marked.sav", "\xEF\xBB\xBF" + text);
+    const sg::ReadResult read = sg::Read(folder, "marked");
+    CHECK_MSG(read.ok() && read.envelope.slot.name == "Plain", "a slot that begins with a byte order mark reads: " + read.error);
+    const sg::ListResult listed = sg::List(folder);
+    bool seen = false;
+    for (const sg::ListEntry& entry : listed.entries) {
+        if (entry.slot != "marked") continue;
+        seen = true;
+        CHECK_MSG(entry.readable && entry.info.name == "Plain" && entry.info.playTime == 3.0, "and List shows it with its name: " + entry.reason);
+    }
+    CHECK_MSG(seen, "it is listed");
+    // The mark alone, or a mark and then something that is not a slot, is not one.
+    spit(folder / "onlymark.sav", "\xEF\xBB\xBF");
+    spit(folder / "marknotjson.sav", "\xEF\xBB\xBFhello");
+    for (const sg::ListEntry& entry : sg::List(folder).entries) {
+        if (entry.slot == "onlymark" || entry.slot == "marknotjson") CHECK_MSG(!entry.readable, entry.slot + " is not a slot: " + entry.reason);
+    }
+
+    // The glance and the verdict: cut the file after a '}' that is inside the snapshot.
+    const std::size_t cut = text.rfind('}', text.size() * 3 / 4);
+    CHECK_MSG(cut != std::string::npos && cut > text.size() / 2, "a closing brace in the second half of the file to cut after");
+    spit(folder / "cut.sav", text.substr(0, cut + 1));
+    bool cutSeen = false;
+    for (const sg::ListEntry& entry : sg::List(folder).entries) {
+        if (entry.slot == "cut") cutSeen = entry.readable;
+    }
+    CHECK_MSG(cutSeen && sg::Read(folder, "cut").status == sg::ReadStatus::Damaged, "a file cut after an inner brace is listed (List reads 16 KiB and the last 64 bytes) and Read, which reads all of it, says Damaged: the list is a hint");
     drop(folder.parent_path());
 }
 
@@ -4121,6 +4324,9 @@ static void runTests() {
     testADamagedPrimaryIsNotRotatedOverTheGoodGenerations();
     testAKilledWriterLeavesEveryGenerationWholeOrOnePlaceOlder();
     testASaveThatFailsToCommitLosesNoGeneration();
+    testASlotTheReaderWouldRefuseIsNotWritten();
+    testASaveDoesNotDestroyASlotFromANewerBuild();
+    testASaveDoesNotWriteThroughALinkedSlotAndStillWorksInALinkedFolder();
     testADamagedPrimaryIsRecoveredFromAnOlderGenerationAndPutBack();
     testARecoveryNeverLeavesTheSlotWithoutAFile();
     testAMissingSlotIsNotAnsweredFromABackup();
@@ -4131,6 +4337,8 @@ static void runTests() {
     testMigrationIsOnePureFunctionPerHopAndAGapIsRefused();
     testListGlancesAtTheHeadAndTheTailAndNeverParsesASnapshot();
     testAListOfThousandsOfSlotsIsCapped();
+    testAListOfAFolderPastTheCandidateLimitIsTheFirstNamesInOrder();
+    testAListAndAReadAgreeAboutABOMAndTheListIsAHint();
     testDeleteRemovesTheOldestGenerationFirstAndTheSlotLast();
     testARestoreIsQueuedAtOnceAndAppliedAtTheFrameBoundaryAsAReplace();
     testARestoreThatCannotBeAppliedDestroysNothingAndSaysSo();

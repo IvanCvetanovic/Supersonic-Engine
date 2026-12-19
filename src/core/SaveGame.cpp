@@ -19,6 +19,8 @@
 #include <exception>
 #include <limits>
 #include <new>
+#include <queue>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -30,7 +32,7 @@ namespace {
 
 constexpr std::size_t kMaxDepth = 64;                       // the parser's own cap on nesting
 constexpr std::uint64_t kListFallbackBytes = 1024 * 1024;   // a slot whose head said nothing is read whole only up to this
-constexpr std::size_t kMaxCandidates = 65536;               // file names List collects from one folder before it stops looking
+constexpr std::uint64_t kMaxVisited = 1'048'576;            // directory entries List looks at in one folder before it stops (the first kMaxListEntries names of those it saw are listed)
 
 std::string utf8(const fs::path& path) {
     const auto text = path.u8string();
@@ -146,7 +148,9 @@ bool looksWhole(const std::string& text) {
     if (text.empty() || lastNonSpace(text) != '}') return false;
     const std::string head = text.substr(0, static_cast<std::size_t>(std::min<std::uint64_t>(text.size(), kHeadBytes)));
     if (head.find("\"Version\"") == std::string::npos || head.find("\"Slot\"") == std::string::npos) return false;
-    return scanStructure(text).ok;
+    // Whole in structure, and not past what Read parses: a slot Read refuses for its value count is not worth a generation.
+    const Scan scan = scanStructure(text);
+    return scan.ok && scan.values <= kMaxValues;
 }
 
 // ---- the metadata a slot says about itself ----------------------------------------------------------------------------------------------
@@ -380,6 +384,158 @@ Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const st
     return composed;
 }
 
+// ---- the head of a slot ---------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+std::size_t skipSpace(const std::string& text, std::size_t i) {
+    while (i < text.size() && (text[i] == ' ' || text[i] == '\n' || text[i] == '\r' || text[i] == '\t')) ++i;
+    return i;
+}
+
+// The index just past the JSON value that starts at `i`, or npos when the text ends before the value does.
+std::size_t skipValue(const std::string& text, std::size_t i) {
+    if (i >= text.size()) return std::string::npos;
+    const char first = text[i];
+    if (first == '"') {
+        for (std::size_t j = i + 1; j < text.size(); ++j) {
+            if (text[j] == '\\') {
+                ++j;
+            } else if (text[j] == '"') {
+                return j + 1;
+            }
+        }
+        return std::string::npos;
+    }
+    if (first == '{' || first == '[') {
+        int depth = 0;
+        bool inString = false;
+        bool escaped = false;
+        for (std::size_t j = i; j < text.size(); ++j) {
+            const char c = text[j];
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                ++depth;
+            } else if (c == '}' || c == ']') {
+                if (--depth == 0) return j + 1;
+            }
+        }
+        return std::string::npos;
+    }
+    std::size_t j = i;
+    while (j < text.size() && text[j] != ',' && text[j] != '}' && text[j] != ']' && text[j] != ' ' && text[j] != '\n' && text[j] != '\r' && text[j] != '\t') ++j;
+    return j >= text.size() ? std::string::npos : j;
+}
+
+struct HeadScan {
+    bool found = false;        // Version and Slot were both read
+    bool pastHead = false;     // the text ended before they were found
+    bool versionKnown = false; // the Version was read, whether or not the Slot was
+    std::string error;
+    double version = 0.0;
+    SlotInfo info;
+};
+
+// The Version and the Slot of an envelope, read from the first bytes of it and nothing else: the top-level members in order, each skipped past by its brackets, stopping the moment both
+// are in hand. The Snapshot, which is nearly all of the file, is never reached.
+HeadScan scanHead(const std::string& head) {
+    HeadScan scan;
+    bool haveVersion = false;
+    bool haveSlot = false;
+    // The UTF-8 byte order mark an editor on Windows writes first: the strict parser reads past it, so Read says Ok for a slot that begins with one, and the head must too (List
+    // said "does not begin with '{'" for a slot Read loaded).
+    std::size_t i = head.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+    i = skipSpace(head, i);
+    if (i >= head.size() || head[i] != '{') {
+        scan.error = "it does not begin with '{', so it is not a save slot";
+        return scan;
+    }
+    ++i;
+    for (;;) {
+        i = skipSpace(head, i);
+        if (i >= head.size()) {
+            scan.pastHead = true;
+            return scan;
+        }
+        if (head[i] == '}') break;
+        if (head[i] == ',') {
+            ++i;
+            continue;
+        }
+        if (head[i] != '"') {
+            scan.error = "a member name was expected at byte " + std::to_string(i);
+            return scan;
+        }
+        const std::size_t keyEnd = skipValue(head, i);
+        if (keyEnd == std::string::npos) {
+            scan.pastHead = true;
+            return scan;
+        }
+        const std::string key = head.substr(i + 1, keyEnd - i - 2);
+        i = skipSpace(head, keyEnd);
+        if (i >= head.size()) {
+            scan.pastHead = true;
+            return scan;
+        }
+        if (head[i] != ':') {
+            scan.error = "a ':' was expected after \"" + capText(key, 24) + "\"";
+            return scan;
+        }
+        i = skipSpace(head, i + 1);
+        const std::size_t valueEnd = skipValue(head, i);
+        if (valueEnd == std::string::npos) {
+            scan.pastHead = true;
+            return scan;
+        }
+        if (key == "Version" || key == "Slot") {
+            Json::Value value;
+            std::string error;
+            if (!Json::Parse(head.substr(i, valueEnd - i), value, error)) {
+                scan.error = "its " + key + " does not parse: " + error;
+                return scan;
+            }
+            if (key == "Version") {
+                std::string why;
+                if (!readVersion(Json::Value(Json::Object{{"Version", value}}), scan.version, why)) {
+                    scan.error = why;
+                    return scan;
+                }
+                haveVersion = true;
+                scan.versionKnown = true;
+            } else {
+                if (!value.IsObject()) {
+                    scan.error = "its Slot is not an object";
+                    return scan;
+                }
+                std::vector<std::string> ignored;
+                readSlotInfo(value, scan.info, ignored, "");
+                haveSlot = true;
+            }
+        }
+        i = valueEnd;
+        if (haveVersion && haveSlot) break;
+    }
+    if (!haveVersion || !haveSlot) {
+        scan.error = std::string("it has no ") + (haveVersion ? "Slot" : "Version") + " member";
+        return scan;
+    }
+    scan.found = true;
+    return scan;
+}
+
+} // namespace
+
 // ---- write ---------------------------------------------------------------------------------------------------------------------------
 
 WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const std::string& envelopeText, const WriteOptions& options) {
@@ -403,6 +559,45 @@ WriteResult WriteEnvelope(const fs::path& folder, const std::string& slot, const
             result.error = "the slot " + about(result.path) + " would be " + std::to_string(envelopeText.size()) + " bytes, over the limit of " + std::to_string(options.maxBytes) +
                            " bytes for a save slot; it was not written and the old one was left as it was";
             return result;
+        }
+
+
+        // What Read would refuse is not written: a slot of more values than Read parses (kMaxValues) was a save the player could not load, written over the good ones and rotated in.
+        // Text that is not whole in structure is left to Read to call damaged, as before.
+        const Scan scan = scanStructure(envelopeText);
+        if (scan.ok && scan.values > kMaxValues) {
+            result.error = "the slot " + about(result.path) + " would hold about " + std::to_string(scan.values) + " values, over the limit of " + std::to_string(kMaxValues) +
+                           " values a save slot is read with; it was not written and the old one was left as it was";
+            return result;
+        }
+        if (envelopeText.size() > kMaxSlotBytes) {
+            addWarning(result.warning, "the slot " + about(result.path) + " is " + std::to_string(envelopeText.size()) + " bytes, over the " + std::to_string(kMaxSlotBytes) +
+                                           " bytes Read accepts by default: a read of it needs ReadOptions::maxBytes (and Restore's RestoreOptions::maxBytes) raised to match");
+        }
+
+        // The slot's own file is a file in this folder: a symbolic link there is written THROUGH by UserFile (the file it points at is replaced and the link stays), which puts the
+        // temp and the first backup beside the target and every older generation beside the link, so a rotation and a recovery would work on two folders. Refused, with a sentence;
+        // a folder that is a link is fine (the slot and every generation are in the one real folder).
+        {
+            std::error_code linkError;
+            if (fs::is_symlink(fs::symlink_status(result.path, linkError))) {
+                result.error = "the slot " + about(result.path) + " is a symbolic link, which a save does not write through (its generations would be made beside the link and not beside the file it points at); " +
+                               "it was not written. Replace the link with the file, or keep the link on the folder";
+                return result;
+            }
+        }
+        // A slot from a newer build is not damaged, and rotating it would push it off the end after a few saves from this one: refused, and left where it is. The envelope's Version is in
+        // the head of the file; a newer SNAPSHOT version under the same envelope version is only seen by Read (whoever bumps AssetVersion::kScene bumps the envelope's version too).
+        {
+            const UserFile::RangeResult head = UserFile::ReadRange(result.path, 0, kHeadBytes);
+            if (head.ok() && head.fileSize > 0) {
+                const HeadScan existing = scanHead(head.text);
+                if (existing.versionKnown && existing.version > static_cast<double>(kVersion)) {
+                    result.error = "the slot " + about(result.path) + " was written by a newer build (format version " + std::to_string(versionForSentence(existing.version)) + "; this build reads and writes up to " +
+                                   std::to_string(kVersion) + ") and was not overwritten; this save was not made. Save to another slot, or Delete this one first";
+                    return result;
+                }
+            }
         }
 
         const auto step = [&](const std::string& name) {
@@ -815,157 +1010,15 @@ ReadResult Read(const fs::path& folder, const std::string& slot, const ReadOptio
 
 // ---- list ----------------------------------------------------------------------------------------------------------------------------
 
-namespace {
-
-std::size_t skipSpace(const std::string& text, std::size_t i) {
-    while (i < text.size() && (text[i] == ' ' || text[i] == '\n' || text[i] == '\r' || text[i] == '\t')) ++i;
-    return i;
-}
-
-// The index just past the JSON value that starts at `i`, or npos when the text ends before the value does.
-std::size_t skipValue(const std::string& text, std::size_t i) {
-    if (i >= text.size()) return std::string::npos;
-    const char first = text[i];
-    if (first == '"') {
-        for (std::size_t j = i + 1; j < text.size(); ++j) {
-            if (text[j] == '\\') {
-                ++j;
-            } else if (text[j] == '"') {
-                return j + 1;
-            }
-        }
-        return std::string::npos;
-    }
-    if (first == '{' || first == '[') {
-        int depth = 0;
-        bool inString = false;
-        bool escaped = false;
-        for (std::size_t j = i; j < text.size(); ++j) {
-            const char c = text[j];
-            if (inString) {
-                if (escaped) {
-                    escaped = false;
-                } else if (c == '\\') {
-                    escaped = true;
-                } else if (c == '"') {
-                    inString = false;
-                }
-                continue;
-            }
-            if (c == '"') {
-                inString = true;
-            } else if (c == '{' || c == '[') {
-                ++depth;
-            } else if (c == '}' || c == ']') {
-                if (--depth == 0) return j + 1;
-            }
-        }
-        return std::string::npos;
-    }
-    std::size_t j = i;
-    while (j < text.size() && text[j] != ',' && text[j] != '}' && text[j] != ']' && text[j] != ' ' && text[j] != '\n' && text[j] != '\r' && text[j] != '\t') ++j;
-    return j >= text.size() ? std::string::npos : j;
-}
-
-struct HeadScan {
-    bool found = false;       // Version and Slot were both read
-    bool pastHead = false;    // the text ended before they were found
-    std::string error;
-    double version = 0.0;
-    SlotInfo info;
-};
-
-// The Version and the Slot of an envelope, read from the first bytes of it and nothing else: the top-level members in order, each skipped past by its brackets, stopping the moment both
-// are in hand. The Snapshot, which is nearly all of the file, is never reached.
-HeadScan scanHead(const std::string& head) {
-    HeadScan scan;
-    bool haveVersion = false;
-    bool haveSlot = false;
-    std::size_t i = skipSpace(head, 0);
-    if (i >= head.size() || head[i] != '{') {
-        scan.error = "it does not begin with '{', so it is not a save slot";
-        return scan;
-    }
-    ++i;
-    for (;;) {
-        i = skipSpace(head, i);
-        if (i >= head.size()) {
-            scan.pastHead = true;
-            return scan;
-        }
-        if (head[i] == '}') break;
-        if (head[i] == ',') {
-            ++i;
-            continue;
-        }
-        if (head[i] != '"') {
-            scan.error = "a member name was expected at byte " + std::to_string(i);
-            return scan;
-        }
-        const std::size_t keyEnd = skipValue(head, i);
-        if (keyEnd == std::string::npos) {
-            scan.pastHead = true;
-            return scan;
-        }
-        const std::string key = head.substr(i + 1, keyEnd - i - 2);
-        i = skipSpace(head, keyEnd);
-        if (i >= head.size()) {
-            scan.pastHead = true;
-            return scan;
-        }
-        if (head[i] != ':') {
-            scan.error = "a ':' was expected after \"" + capText(key, 24) + "\"";
-            return scan;
-        }
-        i = skipSpace(head, i + 1);
-        const std::size_t valueEnd = skipValue(head, i);
-        if (valueEnd == std::string::npos) {
-            scan.pastHead = true;
-            return scan;
-        }
-        if (key == "Version" || key == "Slot") {
-            Json::Value value;
-            std::string error;
-            if (!Json::Parse(head.substr(i, valueEnd - i), value, error)) {
-                scan.error = "its " + key + " does not parse: " + error;
-                return scan;
-            }
-            if (key == "Version") {
-                std::string why;
-                if (!readVersion(Json::Value(Json::Object{{"Version", value}}), scan.version, why)) {
-                    scan.error = why;
-                    return scan;
-                }
-                haveVersion = true;
-            } else {
-                if (!value.IsObject()) {
-                    scan.error = "its Slot is not an object";
-                    return scan;
-                }
-                std::vector<std::string> ignored;
-                readSlotInfo(value, scan.info, ignored, "");
-                haveSlot = true;
-            }
-        }
-        i = valueEnd;
-        if (haveVersion && haveSlot) break;
-    }
-    if (!haveVersion || !haveSlot) {
-        scan.error = std::string("it has no ") + (haveVersion ? "Slot" : "Version") + " member";
-        return scan;
-    }
-    scan.found = true;
-    return scan;
-}
-
-} // namespace
-
 ListResult List(const fs::path& folder) {
     ListResult listed;
     try {
         std::error_code ec;
         if (!fs::exists(folder, ec)) return listed;
-        std::vector<std::string> names;
+        // The first kMaxListEntries NAMES, in order, whatever order the file system hands them out in: every entry is looked at and a bounded heap keeps the smallest names seen (a
+        // folder of 66,000 slots listed whichever 4,096 came first, which differ between machines). Past kMaxVisited directory entries it stops looking, and the list is best effort.
+        std::priority_queue<std::string> kept;
+        std::uint64_t visited = 0;
         bool tooMany = false;
         fs::directory_iterator it(folder, ec);
         if (ec) {
@@ -977,20 +1030,28 @@ ListResult List(const fs::path& folder) {
                 listed.error = "the slots in " + about(folder) + " could not be listed to the end: " + ec.message();
                 break;
             }
-            const std::string name = utf8(it->path().filename());
-            if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".sav") != 0) continue;
-            if (UserFile::IsTempName(name)) continue;
-            if (names.size() >= kMaxCandidates) {
+            if (++visited > kMaxVisited) {
                 tooMany = true;
                 break;
             }
-            names.push_back(name);
+            std::string name = utf8(it->path().filename());
+            if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".sav") != 0) continue;
+            if (UserFile::IsTempName(name)) continue;
+            if (kept.size() < kMaxListEntries) {
+                kept.push(std::move(name));
+            } else {
+                tooMany = true;
+                if (name < kept.top()) {
+                    kept.pop();
+                    kept.push(std::move(name));
+                }
+            }
         }
+        std::vector<std::string> names;
+        names.reserve(kept.size());
+        for (; !kept.empty(); kept.pop()) names.push_back(kept.top());
         std::sort(names.begin(), names.end());
-        if (names.size() > kMaxListEntries || tooMany) {
-            listed.truncated = true;
-            names.resize(std::min(names.size(), kMaxListEntries));
-        }
+        if (tooMany) listed.truncated = true;
 
         for (const std::string& file : names) {
             ListEntry entry;
