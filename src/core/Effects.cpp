@@ -68,9 +68,11 @@ bool setState(ScriptComponent& script, const char* name, float value) {
     return true;
 }
 
+// The length of a tick as the DRIVER reads it (SimulationDriver::Simulate: a clock step that is not a positive number is kDefaultGameTick, and that is what the
+// scripts, the pacer and the recording are given), so that a lifetime counted here is counted in the unit the world ticks in. A world with no clock ticks at the default.
 float tickSecondsOf(const entt::registry& registry) {
     const auto* clock = registry.ctx().find<SimulationClock>();
-    return clock ? clock->fixedDelta : 1.0f / 60.0f;
+    return clock && clock->fixedDelta > 0.0f ? clock->fixedDelta : kDefaultGameTick;
 }
 
 bool finite4(const glm::vec4& v) {

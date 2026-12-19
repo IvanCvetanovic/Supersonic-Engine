@@ -1652,6 +1652,81 @@ void testStopEndsAnEffectAfterItsLongestParticleLifetimeAndStopsItsEmitters() {
     CHECK(!Effects::Stop(fourth.registry, entt::null));
 }
 
+// A clock whose step is not a positive number is a world the driver runs at kDefaultGameTick (SimulationDriver::Simulate hands the pacer, the scripts and the recording that
+// instead), so a lifetime or a stop read in the clock's own step would count seconds in a unit the world does not tick in: Stop would end the effect after ONE tick, and a root
+// with no script would be given a Lifetime of zero seconds. Both read the step the driver does.
+void testAClockWithNoUsableStepIsReadAsTheDefaultTickByPlayAndStop() {
+    TempFile timed("test_feedback_degenerate_timed.prefab"), none("test_feedback_degenerate_none.prefab");
+    writeSparkPrefab(timed.path, RootScript::TimedDestroy);
+    writeSparkPrefab(none.path, RootScript::None);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const float badStep : {0.0f, -1.0f, nan}) {
+        const std::string which = " (a clock step of " + std::to_string(badStep) + ")";
+        // With the lifetime script: stopped on its fifth tick it ends 150 ticks later (2.5 s, the longest particle, at the 1/60 the world ticks in), not on the next.
+        {
+            World world;
+            world.registry.ctx().emplace<SimulationClock>().fixedDelta = badStep;
+            const entt::entity root = Effects::Play(world.registry, timed.path, glm::vec3(0.0f));
+            CHECK(root != entt::null);
+            if (root == entt::null) return;
+            for (int i = 0; i < 5; ++i) world.tick();
+            CHECK(Effects::Stop(world.registry, root));
+            for (int i = 0; i < 149; ++i) world.tick();
+            CHECK_MSG(world.registry.valid(root), "stopped, the effect lives its particles' 2.5 seconds of ticks of 1/60" + which);
+            world.tick();
+            CHECK_MSG(!world.registry.valid(root), "and is gone on the 150th tick after the stop" + which);
+        }
+        // With no script: the one it is given must not end it before the stop does (a Lifetime of zero seconds is one tick).
+        {
+            World world;
+            world.registry.ctx().emplace<SimulationClock>().fixedDelta = badStep;
+            const entt::entity root = Effects::Play(world.registry, none.path, glm::vec3(0.0f));
+            CHECK(root != entt::null);
+            if (root == entt::null) return;
+            CHECK(Effects::Stop(world.registry, root));
+            const auto* script = world.registry.try_get<ScriptComponent>(root);
+            CHECK(script != nullptr);
+            if (script == nullptr) return;
+            float lifetime = -1.0f;
+            for (const auto& [name, value] : script->parameters) {
+                if (name == Effects::kLifetimeParameter) lifetime = value;
+            }
+            CHECK_MSG(Effects::LifetimeTicks(lifetime, kStep) == Effects::kMaxLifetimeTicks,
+                      "the script it is given has a Lifetime that is the longest there is, in ticks of 1/60 (" + std::to_string(lifetime) + " s)" + which);
+            for (int i = 0; i < 149; ++i) world.tick();
+            CHECK_MSG(world.registry.valid(root), "alive on the 149th tick after the stop" + which);
+            world.tick();
+            CHECK_MSG(!world.registry.valid(root), "gone on the 150th" + which);
+        }
+        // A lifetime asked for and a nonsense one: the first is its seconds, the second is one tick of the step the world ticks in.
+        {
+            World world;
+            world.registry.ctx().emplace<SimulationClock>().fixedDelta = badStep;
+            Effects::Parameters brief;
+            brief.flags = Effects::kApplyLifetime;
+            brief.lifetime = 0.5f;
+            const entt::entity root = Effects::Play(world.registry, none.path, glm::vec3(0.0f), &brief);
+            CHECK(root != entt::null);
+            if (root == entt::null) return;
+            CHECK_EQ(goneOnTick(world, root, kStep, 400), 30);
+            World nonsense;
+            nonsense.registry.ctx().emplace<SimulationClock>().fixedDelta = badStep;
+            brief.lifetime = nan;
+            const entt::entity other = Effects::Play(nonsense.registry, none.path, glm::vec3(0.0f), &brief);
+            CHECK(other != entt::null);
+            if (other == entt::null) return;
+            const auto* script = nonsense.registry.try_get<ScriptComponent>(other);
+            float lifetime = -1.0f;
+            if (script) {
+                for (const auto& [name, value] : script->parameters) {
+                    if (name == Effects::kLifetimeParameter) lifetime = value;
+                }
+            }
+            CHECK_MSG(std::fabs(lifetime - 1.0f / 60.0f) < 1.0e-7f, "an unusable lifetime is one tick of 1/60, not zero seconds" + which + " (" + std::to_string(lifetime) + ")");
+        }
+    }
+}
+
 void testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt() {
     TempFile file("test_feedback_queued.prefab");
     writeSparkPrefab(file.path, RootScript::None);
@@ -2658,6 +2733,7 @@ void runTests() {
     testCountScaleScalesCapacityRateAndEveryBurst();
     testALifetimeGivesTheRootTheLifetimeScriptAndEndsItOnTheNthTick();
     testStopEndsAnEffectAfterItsLongestParticleLifetimeAndStopsItsEmitters();
+    testAClockWithNoUsableStepIsReadAsTheDefaultTickByPlayAndStop();
     testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt();
     testTheQueuedStopEndsTheEffectAndTwoStopsAreOneInEveryOrder();
     testAnEventNameIsAPrefixAndAPathOrNothing();
@@ -2698,4 +2774,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 20637)
+TEST_MAIN("test_feedback", 20681)
