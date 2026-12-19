@@ -364,6 +364,132 @@ MUTANTS += [
      "lastNonSpace: a carriage return is a character"),
 ]
 
+
+# ---- The review pass of round 2 (S20 steps 4 to 6, 19 December 2026): rv-NN -----------------------------------------------------------------------------------------------------
+# One mutant of each thing the fixes added or changed, and a statement-at-a-time sweep of the pure functions among them (PlausibleScenePath, looksWhole, scanHead's byte-order mark). They run
+# against RV_SUITES: `test_savegame` alone for SaveGame.cpp, which only it uses, and the suites that load a scene for the engine's own files (EXTRA below adds them per mutant). The ids
+# are `rv-NN`, the patches `patches/rv-NN.patch`, and `--round rv` selects them. A mutant a machine without a comma locale cannot kill is run under LOCPATH (RV_ENV), as round 2's were.
+IS = "src/core/InterpolationSystem.cpp"
+JS = "src/core/Json.hpp"
+SD = "src/core/SimulationDriver.cpp"
+EL = "src/core/EntityListCodec.cpp"
+CR = "src/core/CameraRigCodec.cpp"
+AV = "src/core/AssetVersion.hpp"
+RV_SUITES = ["test_savegame"]
+RV_ENV = {"LOCPATH": os.environ.get("S20_LOCPATH", "/tmp/w4d-loc")}
+LOAD_SUITES = ["test_serialize", "test_scenemanager"]
+MUTANTS += [
+    # finding 1: a slot written between ticks holds the simulation's pose
+    ("rv-01", [(SG, "            InterpolationSystem::WorldPoseScope world(registry);\n", "")], "Write serialises the frame's drawn pose, not the simulation's"),
+    ("rv-02", [(IS, "    if (EventQueue::InTick(registry)) return;\n    m_state = std::make_unique<State>();", "    m_state = std::make_unique<State>();")],
+     "inside a tick the pose scope still swaps the live transforms for the previous tick's"),
+    ("rv-03", [(IS, "if (auto* transform = m_registry.try_get<TransformComponent>(saved.entity)) *transform = saved.transform;", ";")],
+     "the pose scope leaves the world's pose in the transforms: the frame's picture is not given back"),
+    ("rv-04", [(IS, "if (auto* camera = m_registry.try_get<CameraComponent>(saved.entity)) *camera = saved.camera;", ";")],
+     "the pose scope does not give an interpolated camera's drawn view back"),
+    ("rv-05", [(IS, "if (auto* interp = m_registry.try_get<InterpolatedTransformComponent>(saved.entity)) *interp = saved.interp;", ";")],
+     "the pose scope does not give back the interpolation state (what was drawn)"),
+    # findings 8, 9, 10: a world that is not a world
+    ("rv-06", [(SG, "                if (!entities[i].IsObject()) return damaged(", "                if (false && !entities[i].IsObject()) return damaged(")],
+     "an Entities array of numbers reads Ok and restores an empty world over the player's"),
+    ("rv-07", [(SG, "if (entities.size() > EntityListCodec::kMaxSceneEntities) {", "if (entities.size() >= EntityListCodec::kMaxSceneEntities) {")],
+     "the entity limit refuses one entity too early (boundary)"),
+    ("rv-08", [(SG, "if (entities.size() > EntityListCodec::kMaxSceneEntities) {", "if (false && entities.size() > EntityListCodec::kMaxSceneEntities) {")],
+     "Read does not refuse a slot of more entities than the registry numbers"),
+    ("rv-09", [(EL, "if (objectCount > kMaxSceneEntities) {", "if (false && objectCount > kMaxSceneEntities) {")],
+     "the scene codec asks the registry for more entities than it has (the heap corruption of the blocker)"),
+    ("rv-10", [(EL, "if (objectCount > kMaxSceneEntities) {", "if (objectCount >= kMaxSceneEntities) {")],
+     "the codec's entity limit refuses one entity too early (boundary)"),
+    ("rv-11", [(SS, "if (plan.kept.size() + incoming > EntityListCodec::kMaxSceneEntities) {", "if (false && plan.kept.size() + incoming > EntityListCodec::kMaxSceneEntities) {")],
+     "a Switch load keeps the persistent entities and adds a world that together is more than the registry numbers"),
+    # findings 4 and 11: the snapshot is moved, not copied
+    ("rv-12", [(JS, "        m_object.erase(it);\n        return taken;", "        return taken;")], "Json::Value::Take leaves the member in the object"),
+    ("rv-13", [(SG, "    envelope.snapshot = Json::Value{};\n    return queueSnapshot", "    return queueSnapshot")], "a moved-from snapshot is still an empty OBJECT, so the envelope's `snapshot` reads as present"),
+    ("rv-14", [(SG, "if (!Queue(**published, std::move(result.read.envelope), result.label, &why)) {", "if (!Queue(**published, result.read.envelope, result.label, &why)) {")],
+     "Restore copies the snapshot into the request, as it did (the peak memory the finding measured)"),
+    ("rv-15", [(SG, "Json::Value snapshot = root.Take(\"Snapshot\");", "Json::Value snapshot = root[\"Snapshot\"];")],
+     "ParseEnvelope copies the snapshot out of the parsed tree: EQUIVALENT for every suite (only the peak memory differs, which the probe of the review measured, not a suite)"),
+    # finding 3: a save that does not land loses no generation
+    ("rv-16", [(SG, "            putTheShiftsBack();\n            // A slot with no older generation made one of the primary", "            // A slot with no older generation made one of the primary")],
+     "a save whose commit fails leaves the generations shifted"),
+    ("rv-17", [(SG, "if (firstWasFree && written.backedUp) {", "if (false && firstWasFree && written.backedUp) {")],
+     "a failed save of a slot with no older generation leaves the copy of the primary it made"),
+    ("rv-18", [(SG, "if (!written.backedUp) putTheShiftsBack();", "(void)0;")], "a save that landed with no backup leaves a gap at the first name, and the prune drops the oldest"),
+    ("rv-19", [(SG, "                if (!present(GenerationPath(result.path, g))) {\n                    firstGap = g;", "                if (false) {\n                    firstGap = g;")],
+     "the rotation moves over a gap a killed save left"),
+    ("rv-20", [(SG, "for (int g = generations; g < kGenerationNames; ++g) {\n            const fs::path old", "for (int g = generations + 1; g < kGenerationNames; ++g) {\n            const fs::path old")],
+     "the prune leaves the spare generation on disk"),
+    ("rv-21", [(SG, "for (int g = firstGap - 1; g >= 1; --g) {", "for (int g = firstGap - 2; g >= 1; --g) {")], "the oldest generation is not moved up: it is written over by the one before it"),
+    ("rv-22", [(SG, "                    putTheShiftsBack();\n                    rotationWarning", "                    rotationWarning")], "a rotation rename that fails halfway leaves the moves already made"),
+    ("rv-23", [(SG, "                shifted.push_back(g);\n", "")], "a move is not remembered, so nothing is put back"),
+    ("rv-24", [(SG, "renameReplace(GenerationPath(result.path, *it + 1), GenerationPath(result.path, *it), ignored);", "(void)ignored;")], "the undo does not rename anything back"),
+    ("rv-25", [(SG, "for (auto it = shifted.rbegin(); it != shifted.rend(); ++it) {", "for (auto it = shifted.begin(); it != shifted.end(); ++it) {")], "the shifts are undone oldest first and write over each other"),
+    # findings 13, 14, 15: recovery
+    ("rv-26", [(SG, "const bool fileIsAtFault = primaryResult.status == ReadStatus::Damaged;", "const bool fileIsAtFault = primaryResult.status == ReadStatus::Damaged || primaryResult.status == ReadStatus::TooLarge;")],
+     "a file over a limit is treated as damaged: moved aside and replaced, a smaller maxBytes loses a whole slot"),
+    ("rv-27", [(SG, "UserFile::CopyAside(primary, &asideError)", "UserFile::MoveAside(primary, &asideError)")], "recovery moves the damaged file aside before the older one is in place: a kill between leaves a slot with no file"),
+    ("rv-28", [(SG, "            step(\"promoted\");\n", "")], "the step after the replacement is not announced (the kill test would not stop there)"),
+    ("rv-29", [(SG, "            step(\"evidence\");\n", "")], "the step after the evidence is kept is not announced"),
+    ("rv-30", [(SG, "        if (replaceIt) {", "        if (false) {")], "a recovery reads the older generation and never puts it back as the primary"),
+    ("rv-31", [(SG, "                replaceIt = false;\n", "")], "a damaged file that could not be kept as evidence is replaced all the same"),
+    # findings 11, 12, TooNew, symlink: what Write refuses
+    ("rv-32", [(SG, "if (scan.ok && scan.values > kMaxValues) {\n            result.error = \"the slot \"", "if (false && scan.ok && scan.values > kMaxValues) {\n            result.error = \"the slot \"")],
+     "Write writes a slot Read calls TooLarge for its value count"),
+    ("rv-33", [(SG, "if (scan.ok && scan.values > kMaxValues) {\n            result.error = \"the slot \"", "if (scan.ok && scan.values >= kMaxValues) {\n            result.error = \"the slot \"")],
+     "Write refuses a slot of exactly the limit (boundary)"),
+    ("rv-34", [(SG, "return scan.ok && scan.values <= kMaxValues;", "return scan.ok;")], "a primary Read would refuse for its value count is rotated in as a generation"),
+    ("rv-35", [(SG, "if (envelopeText.size() > kMaxSlotBytes) {\n            addWarning", "if (false) {\n            addWarning")], "a Write past the default byte cap, allowed by maxBytes, does not warn that Read needs it raised"),
+    ("rv-36", [(SG, "if (fs::is_symlink(fs::symlink_status(result.path, linkError))) {", "if (fs::is_symlink(fs::symlink_status(result.path, linkError)) && false) {")], "a slot that is a symlink is written through"),
+    ("rv-37", [(SG, "if (existing.versionKnown && existing.version > static_cast<double>(kVersion)) {", "if (false && existing.versionKnown && existing.version > static_cast<double>(kVersion)) {")],
+     "Write rotates a newer build's slot out of its window"),
+    ("rv-38", [(SG, "if (existing.versionKnown && existing.version > static_cast<double>(kVersion)) {", "if (existing.versionKnown && existing.version >= static_cast<double>(kVersion)) {")],
+     "Write refuses a slot of this build's own version"),
+    ("rv-39", [(SG, "if (head.ok() && head.fileSize > 0) {", "if (false && head.ok() && head.fileSize > 0) {")], "the head of the existing primary is never read before a Write"),
+    # finding 16, 19: List
+    ("rv-40", [(SG, 'head.compare(0, 3, "\\xEF\\xBB\\xBF") == 0 ? 3 : 0;', 'head.compare(0, 3, "\\xEF\\xBB\\xBF") == 0 ? 0 : 0;')], "List does not skip a byte-order mark that Read skips"),
+    ("rv-41", [(SG, "                if (name < kept.top()) {", "                if (name > kept.top()) {")], "past the cap List keeps the LARGEST names"),
+    ("rv-42", [(SG, "if (kept.size() < kMaxListEntries) {", "if (kept.size() <= kMaxListEntries) {")], "List keeps one name more than the cap"),
+    ("rv-43", [(SG, "                tooMany = true;\n                if (name < kept.top()) {", "                if (name < kept.top()) {")], "a folder past the cap is not reported as truncated"),
+    ("rv-44", [(SG, "        std::sort(names.begin(), names.end());\n        if (tooMany)", "        if (tooMany)")], "List answers in the heap's order, not in name order"),
+    ("rv-45", [(SG, "            if (++visited > kMaxVisited) {", "            if (++visited > kMaxVisited && false) {")],
+     "List never stops looking in a folder of millions of entries: NOT REACHABLE by a suite (a million files), held by the constant and the handoff"),
+    # finding 18 (JSON numbering 19): the scene path a slot may make the open one, one statement at a time
+    ("rv-46", [(SG, "    if (scene.empty() || scene.size() > kMaxSceneBytes) return false;", "    if (scene.empty()) return false;")], "a scene path of any length is plausible"),
+    ("rv-47", [(SG, "    if (scene.empty() || scene.size() > kMaxSceneBytes) return false;", "    if (scene.size() > kMaxSceneBytes) return false;")], "an empty scene path is plausible"),
+    ("rv-48", [(SG, "        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return false;", "        if (false && (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)) return false;")], "a control character may be in the path"),
+    ("rv-49", [(SG, "        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return false;", "        if (static_cast<unsigned char>(c) < 0x20) return false;")], "a DEL may be in the path"),
+    ("rv-50", [(SG, "    if (scene[0] == '/' || scene[0] == '\\\\') return false;", "    if (false) return false;")], "an absolute path is plausible"),
+    ("rv-51", [(SG, "    if (scene[0] == '/' || scene[0] == '\\\\') return false;", "    if (scene[0] == '/') return false;")], "a path with a leading backslash is plausible"),
+    ("rv-52", [(SG, "    if (scene.size() >= 2 && scene[1] == ':' && std::isalpha(static_cast<unsigned char>(scene[0])) != 0) return false;", "    if (false) return false;")], "a drive-letter path is plausible"),
+    ("rv-53", [(SG, '        if (scene.compare(start, end - start, "..") == 0) return false;', "        if (false) return false;")], "a path with a .. part is plausible"),
+    ("rv-54", [(SG, 'scene.find_first_of("/\\\\", start)', "scene.find('/', start)")], "a .. between backslashes is not seen"),
+    ("rv-55", [(SG, "PlausibleScenePath(envelope.slot.scene) ? envelope.slot.scene : std::string()", "envelope.slot.scene")], "Restore makes whatever the slot names the open scene"),
+    ("rv-56", [(SG, "if (!result.read.envelope.slot.scene.empty() && !PlausibleScenePath(result.read.envelope.slot.scene)) {", "if (false) {")], "Restore does not say the scene was not adopted"),
+    # finding 13: what a restore resets (the measurement of testWhatElseARestoreResetsIsMeasured)
+    ("rv-57", [(SD, "        m_p.contactTracker.Clear();\n", "")], "the contact tracker keeps what was touching across a scene load or a restore"),
+    ("rv-58", [(SS, "if (auto* dial = registry.ctx().find<TimeControl>()) dial->ResetRequests();", ";")], "a scene load or restore keeps the time dial's scale, pause and holds"),
+    ("rv-59", [(SS, "    EventQueue::Clear(registry);", "    ;")], "a load keeps the events emitted and not yet delivered"),
+    ("rv-60", [(SS, "        AudioLedger::Reset(registry);\n", "")], "a load keeps the audio ledger"),
+    ("rv-61", [(SS, "            animationEvents->sprite.clear();\n", "")], "a load keeps the frame's sprite animation events"),
+    ("rv-62", [(SS, "registry.ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{});", ";")], "a load keeps the collision exceptions"),
+    # findings 7: the cases the card promised
+    ("rv-63", [(AV, 'if (fromVersion < 2 && !root.Has("Physics")) {', 'if (fromVersion < 3 && !root.Has("Physics")) {')], "a Version 2 snapshot is given the ground plane a Version 1 one is"),
+    ("rv-64", [(CR, 'rig.target.id = asId(n["Target"].AsNumber(0.0));', ";")], "a camera's stored entity reference is not read back from a snapshot"),
+]
+EXTRA.update({
+    "rv-09": {"suites": LOAD_SUITES},
+    "rv-10": {"suites": LOAD_SUITES},
+    "rv-11": {"suites": LOAD_SUITES},
+    "rv-57": {"suites": ["test_simdriver"]},
+    "rv-58": {"suites": LOAD_SUITES + ["test_simdriver"]},
+    "rv-59": {"suites": LOAD_SUITES + ["test_simdriver"]},
+    "rv-60": {"suites": LOAD_SUITES},
+    "rv-61": {"suites": LOAD_SUITES},
+    "rv-62": {"suites": LOAD_SUITES},
+    "rv-63": {"suites": LOAD_SUITES},
+    "rv-64": {"suites": LOAD_SUITES},
+})
+
 def run(cmd, cwd, timeout=1800, env=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
 
@@ -382,7 +508,7 @@ def main():
     ap.add_argument("--worktree", required=True)
     ap.add_argument("--build", default="build")
     ap.add_argument("--only", default="")
-    ap.add_argument("--round", default="", choices=["", "r2", "earlier"], help="r2: the round-2 mutants (r2-NN), earlier: M, R, D and W; with --only, both add up")
+    ap.add_argument("--round", default="", choices=["", "r2", "rv", "earlier"], help="r2: the round-2 mutants (r2-NN), rv: the review pass of round 2 (rv-NN), earlier: M, R, D and W; with --only, both add up")
     ap.add_argument("--out", default="results.tsv")
     ap.add_argument("--patches", default="patches")
     ap.add_argument("--jobs", default="2")
@@ -390,8 +516,10 @@ def main():
     args = ap.parse_args()
     only = [x for x in args.only.split(",") if x]
     if args.round:
-        prefix = "r2-" if args.round == "r2" else ""
-        only += [ident for ident, edits, what in MUTANTS if (ident.startswith("r2-") if prefix else not ident.startswith("r2-"))]
+        if args.round in ("r2", "rv"):
+            only += [ident for ident, edits, what in MUTANTS if ident.startswith(args.round + "-")]
+        else:
+            only += [ident for ident, edits, what in MUTANTS if not ident.startswith(("r2-", "rv-"))]
     if args.check:
         bad = 0
         for ident, edits, what in MUTANTS:
@@ -413,8 +541,9 @@ def main():
         patch = run(["git", "diff"], args.worktree).stdout
         open(os.path.join(args.patches, ident + ".patch"), "w", encoding="utf-8").write(patch)
         options = EXTRA.get(ident, {})
-        suites = (R2_SUITES if ident.startswith("r2-") else SUITES) + options.get("suites", [])
-        env = dict(os.environ, **options["env"]) if "env" in options else None
+        base = RV_SUITES if ident.startswith("rv-") else (R2_SUITES if ident.startswith("r2-") else SUITES)
+        suites = base + [x for x in options.get("suites", []) if x not in base]
+        env = dict(os.environ, **options["env"]) if "env" in options else (dict(os.environ, **RV_ENV) if ident.startswith("rv-") else None)
         build = run(["ninja", "-C", args.build, "-j" + args.jobs] + suites, args.worktree)
         caught = []
         if build.returncode != 0:

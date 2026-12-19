@@ -139,7 +139,7 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 Expect zero warnings and 99 passing entries in each configuration. The suites S20 touches and the last line each should print (GCC and Clang agree on all of them; a lower count on MSVC is a finding unless
-it is `test_userdata`'s POSIX legs, which print `NOT CHECKED`): `test_json` 569 (627 where the machine has a locale whose decimal point is a comma, which Windows has as `German_Germany.1252`), `test_userdata` 353 (fewer on Windows, see above), `test_serialize` 1460, `test_prefabtree` 290, `test_assetdatabase` 338,
+it is `test_userdata`'s POSIX legs, which print `NOT CHECKED`): `test_json` 572 (630 where the machine has a locale whose decimal point is a comma, which Windows has as `German_Germany.1252`), `test_userdata` 376 (as root on Linux, every POSIX leg run; fewer on Windows, see above), `test_serialize` 1527, `test_prefabtree` 290, `test_assetdatabase` 338,
 `test_launchoptions` 6551, `test_savegame` 2041 (with a comma locale and the plugin; 2028 with the plugin only; 2023 and Skipped with neither: GCC 13.3, Release, Linux; 128 of them exist only where a process can fork or a link can be made, so MSVC's are fewer, V14), `test_inputmap` 1893 (Skipped without a comma locale). `test_json` and `test_savegame` now end Skipped (exit 77) on a machine with no comma locale, as `test_inputmap` does: on Windows and on a Mac they are expected to RUN those legs, and a Skipped there is a finding about the locale list. **A Debug run matters here**: MSVC's CRT asserts and the checked STL are on, and the new code indexes strings and walks
 directories; an abort is a finding. Run `test_hotreload` as a user who cannot write to the plugin folder, as the earlier handoffs do.
 
