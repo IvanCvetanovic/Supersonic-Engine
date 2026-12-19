@@ -25,7 +25,7 @@ m('rr-no-putback', SS, '        putTheWorldsPoseBackAlongTheChain(registry, enti
 m('rr-chain-first-only', SS, '        InterpolationSystem::PutWorldPoseBack(registry, current);\n', '        InterpolationSystem::PutWorldPoseBack(registry, current);\n        break;\n',
   'only the entity itself is given its simulation pose back, not the platform it hangs from', REROOT)
 m('rr-chain-no-seen', SS, 'seen.size() < kMaxChain && seen.insert(current).second;', 'seen.size() < kMaxChain;',
-  'the chain walk does not stop at an entity it has met (a Parent ring would loop to the bound)', REROOT)
+  'the chain walk does not record the entities it has met (and its bound counts those: a Parent ring is walked for ever)', REROOT)
 m('rr-chain-unbounded', SS, '    for (entt::entity current = entity; current != entt::null && registry.valid(current) && seen.size() < kMaxChain && seen.insert(current).second;) {',
   '    (void)kMaxChain;\n    (void)seen;\n    for (entt::entity current = entity; current != entt::null && registry.valid(current);) {',
   'the chain walk has neither the bound nor the seen-set (a ring of parents is walked for ever: a hang)', RUN)
@@ -80,7 +80,7 @@ m('sh-tolerance-1e-1', SS, 'constexpr float kShearTolerance = 1e-3f;', 'constexp
 m('sh-translation-column', SS, 'for (int column = 0; column < 3; ++column) {\n                for (int row = 0; row < 3; ++row) {\n                    difference', 'for (int column = 0; column < 4; ++column) {\n                for (int row = 0; row < 3; ++row) {\n                    difference',
   'the translation column is compared too (exact either way, so a difference there would be the re-root\'s own error)', RUN)
 m('sh-one-column', SS, 'for (int column = 0; column < 3; ++column) {\n                for (int row = 0; row < 3; ++row) {\n                    difference', 'for (int column = 0; column < 1; ++column) {\n                for (int row = 0; row < 3; ++row) {\n                    difference',
-  'only the first column of the 3x3 is compared (the reviewer\'s shear is in the second)', RUN)
+  'only the first column of the 3x3 is compared (a turn about x under a parent stretched in x and y leaves it exact and shears the other two)', RUN)
 m('sh-no-magnitude', SS, 'magnitude = std::max(magnitude, std::fabs(world[column][row]));', '(void)magnitude;',
   'the tolerance is relative to 1 and not to the placement\'s largest term', RUN)
 m('sh-info-line-lost', SS, '        SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: it is a root now, at the world placement it had." << std::endl;\n\n        // WHAT A TRANSFORM', '\n        // WHAT A TRANSFORM',

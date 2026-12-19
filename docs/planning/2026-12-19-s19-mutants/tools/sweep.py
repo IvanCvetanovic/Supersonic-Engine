@@ -69,7 +69,7 @@ for i in cands:
             r = sh('ulimit -v 3000000; ./build/tests/%s' % suite, timeout=120)
         except subprocess.TimeoutExpired:
             r = subprocess.CompletedProcess('', 124, 'FAIL hang\n\n(over two minutes: a hang)\n', '')
-        if r.returncode != 0:
+        if r.returncode not in (0, 77):   # 77 is a Skipped suite (test_simdriver with no plugin beside it in the scratch tree: its other checks ran and passed), and is no kill
             # A failure that is only the timing test of S4's getWorldPosition (a ratio of two wall-clock times, which fails under load whatever the mutant did) is not a kill:
             # three of the first tier's kills were that and nothing else, and were re-run (the README's "late" section).
             blocks = [' '.join(x.strip() for x in r.stdout.splitlines()[j:j + 3]) for j, l in enumerate(r.stdout.splitlines()) if l.strip().startswith('FAIL ')]

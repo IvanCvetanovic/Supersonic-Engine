@@ -1,0 +1,10 @@
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -276,7 +276,6 @@
+     if (entity == entt::null || !registry.valid(entity)) return;
+     auto* interp = registry.try_get<InterpolatedTransformComponent>(entity);
+     auto* transform = registry.try_get<TransformComponent>(entity);
+-    if (interp == nullptr || transform == nullptr) return;
+     putTheWorldsPoseBack(registry, entity, *interp, *transform);
+ }
+ 

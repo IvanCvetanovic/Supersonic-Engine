@@ -1,0 +1,11 @@
+--- a/src/core/EntityLookup.cpp
++++ b/src/core/EntityLookup.cpp
+@@ -41,7 +41,7 @@
+     for (const entt::entity entity : registry.view<const TagComponent>()) {
+         if (std::string_view(registry.get<const TagComponent>(entity).tag) != name) continue;
+         const Key key = keyOf(registry, entity);
+-        if (best == entt::null || key < bestKey) {
++        if (best == entt::null || bestKey < key) {
+             best = entity;
+             bestKey = key;
+         }

@@ -1,0 +1,11 @@
+--- a/src/core/EntityLookup.cpp
++++ b/src/core/EntityLookup.cpp
+@@ -26,7 +26,7 @@
+ 
+ void sortCanonically(const entt::registry& registry, std::vector<entt::entity>& entities) {
+     std::sort(entities.begin(), entities.end(), [&registry](entt::entity a, entt::entity b) {
+-        return keyOf(registry, a) < keyOf(registry, b);
++        return keyOf(registry, b) < keyOf(registry, a);
+     });
+ }
+ 

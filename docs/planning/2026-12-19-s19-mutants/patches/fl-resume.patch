@@ -1,0 +1,10 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -24,6 +24,7 @@
+ 
+ SerializationResult PlayMode::Play(entt::registry& registry) {
+     if (m_state == State::Paused) {
++        forgetTheLastLoad(registry);
+         Resume();
+         return { true, "Resumed." };
+     }

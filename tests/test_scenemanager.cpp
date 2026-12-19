@@ -1148,6 +1148,27 @@ static void testAReRootAdoptsTheRotationAndTheScaleToo() {
     CHECK_MSG(glm::length(drawn.scale - adopted.scale) < 1e-6f, "and the adopted scale: " + std::to_string(drawn.scale.x) + " against " + std::to_string(adopted.scale.x));
 }
 
+static void testAdoptPoseOnAnEngineMadeComponentThatWasDrawnLeavesItNotDrawnOver() {
+    // AdoptPose is a function of its own (the scene Switch calls PutWorldPoseBack for the same entity just before it, which clears the flag too, so through the Switch the two are one
+    // statement): the pose it writes is the simulation's and no picture, and an engine-made component that was drawn must stop reading as one, or BeginTick would take a number
+    // written next to it for the picture and put the world's pose back over it. The statement sweep of the review pass deleted it and nothing noticed.
+    entt::registry registry;
+    const entt::entity body = registry.create();
+    registry.emplace<TransformComponent>(body).position = glm::vec3(3.0f, 0.0f, 0.0f);
+    auto& interp = registry.emplace<InterpolatedTransformComponent>(body);
+    interp.automatic = true;
+    interp.captured = true;
+    interp.previousPosition = glm::vec3(2.0f, 0.0f, 0.0f);
+    interp.currentPosition = glm::vec3(3.0f, 0.0f, 0.0f);
+    InterpolationSystem::Apply(registry, 0.5f);
+    CHECK_MSG(registry.get<InterpolatedTransformComponent>(body).drawn, "(the setup: Apply drew the engine-made component, and says it did)");
+    registry.get<TransformComponent>(body).position = glm::vec3(7.0f, 0.0f, 0.0f);   // what a re-root writes
+    InterpolationSystem::AdoptPose(registry, body);
+    const InterpolatedTransformComponent& adopted = registry.get<InterpolatedTransformComponent>(body);
+    CHECK_MSG(!adopted.drawn, "the adopted pose is the simulation's and not a picture of it");
+    CHECK_MSG(adopted.currentPosition == glm::vec3(7.0f, 0.0f, 0.0f) && adopted.previousPosition == glm::vec3(7.0f, 0.0f, 0.0f), "and both ends of the slide are it");
+}
+
 static void testAReRootUnderAParentRingTerminatesAndLeavesTheKeptEntityAtTheWorldPlacementItHad() {
     // No scene the engine writes holds a ring of parents, a hand-made one can: the walk up the chain that puts the world's pose back has a bound and ends at an entity it met, as
     // TransformSystem::CurrentWorldMatrix's does, so a ring is read the way that reads it and is not walked for ever.
@@ -1938,6 +1959,7 @@ static void runTests() {
     testAKeptEntityLeftWithNoParentStandsWhereTheSimulationHadItWhateverFrameTheLoadFellIn();
     testTheEventQueueIsClearedAndTheSceneLoadedEventIsDeliveredOnce();
     testAReRootAdoptsTheRotationAndTheScaleToo();
+    testAdoptPoseOnAnEngineMadeComponentThatWasDrawnLeavesItNotDrawnOver();
     testAReRootUnderAParentRingTerminatesAndLeavesTheKeptEntityAtTheWorldPlacementItHad();
     testAFailedLoadIsForgottenWhenARunBeginsAndWhenItEnds();
     testTheLookupsAfterASwitchSeeTheKeptAndTheNewEntitiesAndAnameBothHoldResolvesTheSameWayEveryTime();
@@ -1966,6 +1988,6 @@ static void runTests() {
 // and a file that only names the counter) make it 307. Nothing in this suite is conditional on the machine, so the floor is the count.
 // S19's review pass: a Switch re-roots at the simulation's pose at any alpha (four worlds drawn at five alphas), a failed load is forgotten by Play and Stop, the shear a re-root cannot keep is warned about
 // (and the three that it can are silent), the id check that says what a Switch reserves, and the seven interaction cases (lookups, a kept prefab tree, an effect's remaining life, a camera rig, the time dial,
-// a socket, a kept audio source and the ledger) make it 512, and the mutation pass of the review (a re-root adopts the rotation and the scale too, a ring of parents ends the walk, two shears more and a huge
-// placement that has none, a mild shear, the first name a lookup finds) make it 528 (GCC 13.3, Release). Nothing in this suite is conditional on the machine or on a plugin: the audio case runs on a headless engine and writes its own clip.
-TEST_MAIN("test_scenemanager", 528)
+// a socket, a kept audio source and the ledger) make it 512, and the mutation pass of the review (a re-root adopts the rotation and the scale too, AdoptPose on its own leaves a drawn component not drawn over, a ring of parents ends
+// the walk, two shears more and a huge placement that has none, a mild shear, the first name a lookup finds) make it 531 (GCC 13.3, Release). Nothing in this suite is conditional on the machine or on a plugin: the audio case runs on a headless engine and writes its own clip.
+TEST_MAIN("test_scenemanager", 531)

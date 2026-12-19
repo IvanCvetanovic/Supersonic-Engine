@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.hpp
++++ b/src/core/SceneManager.hpp
+@@ -83,7 +83,6 @@
+     // the last one's (card S19, review pass): PlayMode::Play and Stop call it (the editor's Play 2 would otherwise read Play 1's failed load on its first tick, where a fresh
+     // start reads none), through the manager the registry publishes. The scene that is open, the dirty flag and a queued load are not touched.
+     void ForgetLastLoad() {
+-        m_lastLoadFailed = false;
+         m_lastLoadMessage.clear();
+     }
+ 

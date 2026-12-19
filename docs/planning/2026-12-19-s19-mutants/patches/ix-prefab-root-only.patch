@@ -1,0 +1,10 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -52,6 +52,7 @@
+     std::unordered_set<entt::entity> kept;
+     for (const entt::entity entity : registry.view<PersistOnLoadComponent>()) kept.insert(entity);
+     if (kept.empty()) return kept;
++    return kept;
+ 
+     std::unordered_set<entt::entity> rejected;   // entities whose chain was walked and met no kept entity
+     for (const entt::entity start : registry.view<HierarchyComponent>()) {

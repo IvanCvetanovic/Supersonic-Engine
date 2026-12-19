@@ -1,0 +1,11 @@
+--- a/src/core/InputRecording.cpp
++++ b/src/core/InputRecording.cpp
+@@ -308,7 +308,7 @@
+     for (char& c : path) {
+         if (c == '\r' || c == '\n') c = '?';
+     }
+-    if (path.find_first_not_of(" \t") == std::string::npos) return "?";
++    if (path.find_first_not_of(" \t") == std::string::npos) return "";
+     return path;
+ }
+ 

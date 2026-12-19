@@ -1,0 +1,12 @@
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -288,8 +288,7 @@
+     interp->currentPosition = interp->previousPosition = transform->position;
+     interp->currentRotation = interp->previousRotation = transform->rotation;
+     interp->currentScale = interp->previousScale = transform->scale;
+-    interp->drawn = false;
+-}
++    }
+ 
+ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
+     const float t = std::clamp(alpha, 0.0f, 1.0f);

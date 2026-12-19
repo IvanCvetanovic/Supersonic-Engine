@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.hpp
++++ b/src/core/SceneManager.hpp
+@@ -84,7 +84,6 @@
+     // start reads none), through the manager the registry publishes. The scene that is open, the dirty flag and a queued load are not touched.
+     void ForgetLastLoad() {
+         m_lastLoadFailed = false;
+-        m_lastLoadMessage.clear();
+     }
+ 
+ private:

@@ -1,0 +1,10 @@
+--- a/src/core/PlayMode.cpp
++++ b/src/core/PlayMode.cpp
+@@ -102,7 +102,6 @@
+     m_state = State::Edit;
+     m_singleStepRequested = false;
+     Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
+-    forgetTheLastLoad(registry);                // and so is the load it failed (SceneManager::ForgetLastLoad)
+ 
+     if (m_snapshot.empty()) {
+         return { false, "No snapshot to restore; the scene is left as it is." };

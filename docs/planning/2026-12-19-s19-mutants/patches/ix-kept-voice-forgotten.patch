@@ -1,0 +1,11 @@
+--- a/src/core/SceneSwitch.cpp
++++ b/src/core/SceneSwitch.cpp
+@@ -207,7 +207,7 @@
+ }
+ 
+ void CutKept(entt::registry& registry, const Plan& plan) {
+-    for (const entt::entity entity : plan.kept) InterpolationSystem::Snap(registry, entity);
++    for (const entt::entity entity : plan.kept) { InterpolationSystem::Snap(registry, entity); if (auto* source = registry.try_get<AudioSourceComponent>(entity)) source->voice = 0xFFFFFFFFu; }
+ }
+ 
+ } // namespace Supersonic::SceneSwitch
