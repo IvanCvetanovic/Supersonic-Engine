@@ -1869,6 +1869,6 @@ static void runTests() {
     testDropToGroundMovesAChildThroughItsWorldMatrix();
 }
 
-// The floor is the measured count: 732 checks (S23), GCC 13.3, Release, Linux. None of the cases branches on the configuration, a compiler or a
-// window, so the number is the same in Debug and under Clang (re-measured at the S23 closing gates, below).
+// The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
+// None of the cases branches on the configuration, a compiler or a window.
 TEST_MAIN("test_camera", 732)
