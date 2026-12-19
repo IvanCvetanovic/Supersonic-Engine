@@ -798,6 +798,40 @@ static void testTheCountOfUnsettledLooksStartsOverWithEachChange() {
     CHECK_MSG(took > 0.0 && took <= 0.75, "a second change is looked at as a first one is (quick looks, not the interval the first one ended on): fired after " + std::to_string(took));
 }
 
+// A change that arrives before the look that would have ended the last one's pending state is a change of its own too: the settle rule's two looks a settle interval apart, and a
+// count of unsettled looks that starts again. (A statement sweep showed `entry.pending = false` at the settle of the Poll deletable: the next look then took a fresh change for a
+// still-moving old one and carried its count, which only a change made inside one interval of the last settle can show.)
+static void testAChangeRightAfterASlowOneIsDecidedAtTheSettleInterval() {
+    Rig rig;
+    rig.files["art.png"] = {1000, 100};
+    rig.watcher.Watch("art.png");
+    rig.runFor(1.0);
+
+    // A writer that moves for three seconds, so that the count passes the quick looks many times over, then stops and settles.
+    const double firstStops = rig.now + 3.0;
+    rig.beforeStat = [&](const std::string& path) {
+        if (path == "art.png" && rig.now < firstStops) {
+            rig.files[path].size += 10;
+            rig.files[path].writeTime += 1;
+        }
+    };
+    while (rig.fired.empty() && rig.now < firstStops + 5.0) rig.frame();
+    CHECK_EQ(rig.fired.size(), size_t{1});
+    rig.beforeStat = nullptr;
+
+    // The same frame it fired in, somebody saves it again: the next look is at the path's own next place, less than an interval away.
+    rig.files["art.png"] = {900000, 7777};
+    const size_t looksAtTheFire = rig.looksOf("art.png");
+    while (rig.fired.size() < 2 && rig.now < firstStops + 15.0) rig.frame();
+    CHECK_EQ(rig.fired.size(), size_t{2});
+    const std::vector<double>& looks = rig.looks["art.png"];
+    CHECK_MSG(looks.size() == looksAtTheFire + 2, "two looks decide it, the one that sees it and the one that agrees: " + std::to_string(looks.size() - looksAtTheFire));
+    if (looks.size() >= looksAtTheFire + 2) {
+        const double gap = looks[looksAtTheFire + 1] - looks[looksAtTheFire];
+        CHECK_MSG(gap > 0.0 && gap <= 0.125, "and they are a settle interval apart (0.1 s and a frame), not the interval a long write ended on: " + std::to_string(gap));
+    }
+}
+
 static void testAFolderIsWatchedPerExtension() {
     // `WatchDirectory(dir, ext)` called a second time for the same folder with another extension used to answer 0 and ignore the second extension without a word: a folder
     // that holds prefabs and a second kind of file asked for later was half watched.
@@ -1385,6 +1419,16 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
         "    const std::string heroConstAtlas = \"a\";\n"
         "    std::vector<std::string> heroInitialisedClips = {\"a\", \"b\"};\n"
         "    std::string heroBracedPath{}, heroLastFile{};\n"
+        // Shapes the statement sweep of the review pass showed nothing held: a comment between two tokens, a call with a comma in a default value, a template inside a
+        // template, `const` after the type, a leading `::`, a space before `<` or `*`.
+        "    std::string/* glue */heroGluedFile;\n"
+        "    std::string heroCallPath = std::string(1, 'x'), heroTwinPath;\n"
+        "    std::map<int, std::pair<int, std::string>> heroNestedMeshes;\n"
+        "    std::string const heroEastConstFile = \"x\";\n"
+        "    const char* const heroConstPointerFile = \"x\";\n"
+        "    ::std::string heroGlobalQualifiedFile;\n"
+        "    std::vector <std::string> heroSpacedTemplateFiles;\n"
+        "    const char * heroSpacedPointerFile = \"x\";\n"
         // The ghosts: not members, not strings, not paths.
         "    static std::optional<std::string> ghostStaticPath;\n"
         "    std::string_view GhostDescribe() const;\n"
@@ -1424,17 +1468,35 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
         "    std::string ghostMacroPath; \\\n"
         "    std::string ghostMacroFile;\n"
         "    std::string heroAfterMacroPath;\n"
-        "};\n";
-    const std::vector<std::string> found = AssetRefs::FindDrift({{"shapes.hpp", text}}, {}, {});
+        "};\n"
+        // Raw strings with an encoding prefix hide what is inside them, and a name that ends in R then a string is not one (a macro that is a string, then a string: legal).
+        "struct RawForms {\n"
+        "    std::string a = u8R\"(; std::string ghostInU8Path; )\";\n"
+        "    std::string b = LR\"x(; std::string ghostInLPath; )x\";\n"
+        "    std::string c = uR\"(; std::string ghostInLowerUPath; )\", d = UR\"(; std::string ghostInUpperUPath; )\";\n"
+        "    std::string heroAfterPrefixedRawsPath;\n"
+        "    const char* e = kFOR\"x\";\n"
+        "    const char* f = FOUR\"x\";\n"
+        "    const char* g = xLR\"x\";\n"
+        "    const char* h = k_R\"x\";\n"
+        "    const char* j = k2R\"x\";\n"
+        "    std::string heroAfterNamesEndingInRFile;\n"
+        "};\n"
+        "void Later();\n";
+    // A `R"` with no `(` after it anywhere is no raw string either (the header is ill-formed, and the reader must not take the rest of it for the literal).
+    const std::string ill = "struct Ill {\n    const char* a = R\"x\";\n    std::string heroAfterAnIllFormedRawPath;\n};\n";
+    const std::vector<std::string> found = AssetRefs::FindDrift({{"shapes.hpp", text}, {"ill.hpp", ill}}, {}, {});
 
     const char* heroes[][2] = {
         {"Shapes", "heroSecondPath"}, {"Shapes", "heroOneFile"}, {"Shapes", "heroTwoTexture"}, {"Shapes", "heroOptionalPath"}, {"Shapes", "heroListedPaths"},
         {"Shapes", "heroFaceTextures"}, {"Shapes", "heroViewFile"}, {"Shapes", "heroRawFile"}, {"Shapes", "heroBufferFile"}, {"Shapes", "heroAttributedPath"},
         {"Shapes", "heroMeshes"}, {"Shapes", "heroMutableSheet"}, {"Shapes", "heroConstAtlas"}, {"Shapes", "heroInitialisedClips"}, {"Shapes", "heroBracedPath"},
-        {"Shapes", "heroLastFile"}, {"Aliased", "heroAliasedPath"}, {"Aliased", "heroTypedefFile"}, {"Aliased", "heroNamespaceFile"}, {"Aliased", "heroAliasedClips"},
+        {"Shapes", "heroLastFile"}, {"Shapes", "heroGluedFile"}, {"Shapes", "heroCallPath"}, {"Shapes", "heroTwinPath"}, {"Shapes", "heroNestedMeshes"},
+        {"Shapes", "heroEastConstFile"}, {"Shapes", "heroConstPointerFile"}, {"Shapes", "heroGlobalQualifiedFile"}, {"Shapes", "heroSpacedTemplateFiles"},
+        {"Shapes", "heroSpacedPointerFile"}, {"Aliased", "heroAliasedPath"}, {"Aliased", "heroTypedefFile"}, {"Aliased", "heroNamespaceFile"}, {"Aliased", "heroAliasedClips"},
         {"Aliased", "heroListOfAliasedMeshes"}, {"Aligned", "heroAlignedPath"}, {"Attributed", "heroAttributedStructPath"}, {"Nested", "heroUnionFile"},
         {"Nested", "heroAnonymousSheet"}, {"WithLiterals", "heroUrlPath"}, {"WithLiterals", "heroAfterLiteralsFile"}, {"WithLiterals", "heroAfterRawPath"},
-        {"WithAMacro", "heroAfterMacroPath"},
+        {"WithAMacro", "heroAfterMacroPath"}, {"RawForms", "heroAfterPrefixedRawsPath"}, {"RawForms", "heroAfterNamesEndingInRFile"}, {"Ill", "heroAfterAnIllFormedRawPath"},
     };
     for (const auto& hero : heroes) {
         CHECK_MSG(anyContains(found, std::string(hero[0]) + "::" + hero[1] + " ("), std::string(hero[0]) + "::" + hero[1] + " is read:" + joined(found));
@@ -1443,6 +1505,17 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
                   !anyContains(found, "plainName") && !anyContains(found, "::quote") && !anyContains(found, "::slash") && !anyContains(found, "::big") && !anyContains(found, "::raw"),
               "and no ghost, no function, no name that is no path:" + joined(found));
     CHECK_MSG(found.size() == sizeof(heroes) / sizeof(heroes[0]), "nothing else is said: " + std::to_string(found.size()) + joined(found));
+    // The message says what the member's type was read as: a character array is `char[]`, a string is the text of its type.
+    CHECK_MSG(anyContains(found, "Shapes::heroBufferFile (char[])") && anyContains(found, "Shapes::heroSecondPath (std::string)"), "and says the type it read:" + joined(found));
+
+    // The same headers with the line endings a Windows checkout has: every answer is the same (a `#define` that continues over lines ends at a backslash before the `\r`).
+    std::string crlf;
+    for (const char c : text) {
+        if (c == '\n') crlf += '\r';
+        crlf += c;
+    }
+    const std::vector<std::string> foundCrlf = AssetRefs::FindDrift({{"shapes.hpp", crlf}, {"ill.hpp", ill}}, {}, {});
+    CHECK_MSG(foundCrlf == found, "and a header with CRLF line endings says the same:" + joined(foundCrlf));
 
     // An alias made in one header is known to the headers after it (in the order the caller gives them), and not to the ones before.
     const std::vector<std::string> across = AssetRefs::FindDrift(
@@ -2322,6 +2395,7 @@ static void runTests() {
     testTheWaitAfterAnUnsettledLookIsHeldToItsBits();
     testAPathThatStaysPendingIsLookedAtLessOftenAndStillFiresWhenItSettles();
     testTheCountOfUnsettledLooksStartsOverWithEachChange();
+    testAChangeRightAfterASlowOneIsDecidedAtTheSettleInterval();
     testAFolderIsWatchedPerExtension();
     testAcknowledgeClearsAPendingChange();
     testAcknowledgeForgetsWhatTheChangeWasPendingOn();
@@ -2361,4 +2435,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 574)
+TEST_MAIN("test_assetwatcher", 592)

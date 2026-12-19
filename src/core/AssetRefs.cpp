@@ -234,9 +234,18 @@ size_t endOfLiteral(const std::string& text, size_t i, char quote) {
     return std::min(j + 1, text.size());
 }
 
+// Whether the `R` just before the quote at `quote` is all of a raw string's prefix (`R`, `LR`, `uR`, `UR` or `u8R`) and not the end of a name: `kFOR"x"` is a macro that is a
+// string, then a string, and has no raw string in it. The caller has checked that the character before the quote is an `R`.
+bool endsARawPrefix(const std::string& text, size_t quote) {
+    size_t start = quote - 1;
+    if (start >= 2 && text[start - 2] == 'u' && text[start - 1] == '8') start -= 2;
+    else if (start >= 1 && (text[start - 1] == 'L' || text[start - 1] == 'u' || text[start - 1] == 'U')) start -= 1;
+    return start == 0 || !(std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_');
+}
+
 // The end of the raw string literal whose `R"` starts at `i` (`R"delim( ... )delim"`), or `i` when it is not one.
 size_t endOfRawString(const std::string& text, size_t i) {
-    if (i == 0 || text[i] != '"' || text[i - 1] != 'R') return i;
+    if (i == 0 || text[i] != '"' || text[i - 1] != 'R' || !endsARawPrefix(text, i)) return i;
     const size_t open = text.find('(', i);
     if (open == std::string::npos) return i;
     const std::string closing = ")" + text.substr(i + 1, open - i - 1) + "\"";
