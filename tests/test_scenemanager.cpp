@@ -817,6 +817,52 @@ static void testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot
 }
 
 // An entity is named in the log by its tag, else by its stable id, else by its slot (the statement sweep of S19 deleted the second).
+static void testAReRootThatCannotKeepTheShearOfAnUnevenlyScaledParentSaysSoAndOneThatCanSaysNothing() {
+    // THE REVIEW PASS (finding 8). A child rotated under a parent of uneven scale has a world matrix that is not a position, a rotation and a scale (it is sheared), and
+    // a TransformComponent holds nothing else, so a re-root can only keep the nearest one. That is the engine's rule when ANY parent is destroyed
+    // (TransformSystem::OnParentDestroyed); what a Switch owes is that it says so, once, naming the entity, and says nothing where nothing was lost.
+    const std::string level = "test_sm_switch_shear_tmp.scene";
+    writeLevel(level, {"LevelA"}, false);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    auto hang = [&](const char* name, const char* parentName, const glm::vec3& parentScale, const glm::vec3& childRotation, const glm::vec3& childScale) {
+        const entt::entity parent = makeIded(registry, parentName);
+        registry.get<TransformComponent>(parent).position = glm::vec3(4.0f, 1.0f, -2.0f);
+        registry.get<TransformComponent>(parent).scale = parentScale;
+        const entt::entity child = makeIded(registry, name);
+        registry.get<TransformComponent>(child).position = glm::vec3(1.0f, 2.0f, 0.0f);
+        registry.get<TransformComponent>(child).rotation = childRotation;
+        registry.get<TransformComponent>(child).scale = childScale;
+        registry.emplace<HierarchyComponent>(child, parent);
+        registry.emplace<PersistOnLoadComponent>(child);
+        return child;
+    };
+    const entt::entity sheared = hang("Sheared", "UnevenParent", glm::vec3(3.0f, 1.0f, 1.0f), glm::vec3(0.0f, 0.0f, 0.7f), glm::vec3(1.0f));
+    const entt::entity uniform = hang("Uniform", "EvenParent", glm::vec3(2.0f), glm::vec3(0.4f, 0.7f, -0.3f), glm::vec3(1.0f, 2.0f, 0.5f));
+    const entt::entity unrotated = hang("Unrotated", "StretchedParent", glm::vec3(3.0f, 1.0f, 1.0f), glm::vec3(0.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+    const entt::entity quarterTurn = hang("QuarterTurn", "SquashedParent", glm::vec3(3.0f, 1.0f, 1.0f), glm::vec3(0.0f, 0.0f, 1.5707964f), glm::vec3(1.0f));
+    const glm::mat4 shearedWorld = TransformSystem::CurrentWorldMatrix(registry, sheared);
+
+    Log::Clear();
+    SceneManager scenes;
+    const SerializationResult result = loadThrough(scenes, registry, level, LoadMode::Switch);
+    std::remove(level.c_str());
+    CHECK_MSG(result.ok, result.message);
+    if (!registry.valid(sheared) || !registry.valid(uniform) || !registry.valid(unrotated) || !registry.valid(quarterTurn)) { CHECK_MSG(false, "the kept entities are alive"); return; }
+
+    CHECK_MSG(loggedLines(Log::Level::Warning, "Sheared") == 1 && loggedLines(Log::Level::Warning, "sheared") == 1,
+              "the child that lost its shear is named in one warning: " + std::to_string(loggedLines(Log::Level::Warning, "Sheared")) + " naming it, " + std::to_string(loggedLines(Log::Level::Warning, "sheared")) + " saying what");
+    CHECK_MSG(loggedLines(Log::Level::Warning, "") == 1, "and it is the only warning of the load (a rotation under a uniform scale, a stretch with no rotation, and a quarter turn that is a permutation are all kept exactly): " + std::to_string(loggedLines(Log::Level::Warning, "")));
+    CHECK_MSG(loggedLines(Log::Level::Info, "is a root now") == 4, "each re-root still has its Info line");
+    // The nearest TRS is what is kept, and it is the same every run: the position is exact, and the warning is not a refusal to re-root.
+    const HierarchyComponent* hierarchy = registry.try_get<HierarchyComponent>(sheared);
+    CHECK_MSG(hierarchy == nullptr || hierarchy->parent == entt::null, "the child is a root all the same");
+    const glm::mat4 placed = TransformSystem::CurrentWorldMatrix(registry, sheared);
+    CHECK_MSG(placed[3] == shearedWorld[3], "and stands at the same point: the position is the world one's translation, bit for bit");
+    CHECK_MSG(sameMatrix(TransformSystem::CurrentWorldMatrix(registry, uniform), registry.get<TransformComponent>(uniform).getModelMatrix(), 1e-6f), "(a root's world matrix is its own)");
+}
+
 static void testAKeptEntityWithNoNameIsNamedInTheLogByItsIdAndFailingThatByItsSlot() {
     const std::string level = "test_sm_switch_names_tmp.scene";
     writeLevel(level, {"LevelA"}, false);
@@ -1797,6 +1843,7 @@ static void runTests() {
     testTheDefaultLoadIsAReplaceAndIgnoresTheTag();
     testTheDescendantsOfAKeptEntityAreKeptAndAKeptEntityWhoseParentGoesKeepsItsPlace();
     testAKeptJointWhosePartnerGoesIsReleasedAndOneWhosePartnerStaysIsNot();
+    testAReRootThatCannotKeepTheShearOfAnUnevenlyScaledParentSaysSoAndOneThatCanSaysNothing();
     testAnIncomingIdThatAKeptEntityHoldsIsRenumberedAndTheReferencesToItFollow();
     testAKeptEntitysDanglingReferenceIsNotCapturedByAnIncomingEntity();
     testAKeptInterpolatedEntityIsCutAtTheLoad();

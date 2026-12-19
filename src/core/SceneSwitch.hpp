@@ -31,7 +31,12 @@ namespace Supersonic {
 //     withheld. Ids the file does not carry are minted from the counter, past everything handed out so far.
 //   - THE PARENT CHAIN IS THE ONLY HIERARCHY LINK (HierarchyComponent has a parent and no child list), so "everything that hangs from a kept
 //     entity" is every entity with a kept ancestor. A kept entity whose parent is not kept is re-rooted at its world placement
-//     (TransformSystem::CurrentWorldMatrix before the destroy, SetWorldMatrix after the link is cut), with one log line naming it.
+//     (TransformSystem::CurrentWorldMatrix before the link is cut, SetWorldMatrix after), with one log line naming it. The placement is the
+//     SIMULATION's: the frame the load falls in has drawn interpolated bodies at its own alpha, so the entity's chain is first given back the
+//     pose the tick left (InterpolationSystem::PutWorldPoseBack), and the entity then continues from the pose it was given
+//     (InterpolationSystem::AdoptPose), so no number the hash reads depends on where the frame boundary fell. A TransformComponent is a
+//     position, a rotation and a scale: a rotated child of a parent scaled unevenly is sheared, a re-root keeps the nearest TRS (as
+//     TransformSystem::OnParentDestroyed does for any parent that is destroyed) and says so in one warning naming the entity.
 //   - THE ONLY OTHER ENTITY LINK is JointComponent::connectedBody. A kept joint whose other end is destroyed hangs from the world anchor
 //     from then on (one log line); a joint between two kept entities is left alone. Stable-id references (EntityRef) are not changed: one that
 //     names a destroyed entity resolves to nothing, as a dangling one always does.

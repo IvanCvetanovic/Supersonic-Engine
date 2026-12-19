@@ -1,5 +1,7 @@
 #include "core/SceneSwitch.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <unordered_set>
@@ -77,6 +79,10 @@ std::unordered_set<entt::entity> collectKept(entt::registry& registry) {
     return kept;
 }
 
+// How far the 3x3 of a re-rooted entity's new transform may differ from the world placement it had, relative to the largest of that placement's terms (and 1), before the shear
+// it could not keep is reported. Float error of a decomposition into Euler angles is a few parts in a million; a shear is a term of the matrix.
+constexpr float kShearTolerance = 1e-3f;
+
 // The world's pose of an entity and of every ancestor of it, written into their TransformComponents (InterpolationSystem::PutWorldPoseBack): a Switch is applied after the
 // frame drew the interpolated bodies at its own alpha, and the world placement a re-root keeps is computed from those transforms. The walk is CurrentWorldMatrix's (the same
 // bound, an entity met twice ends it), so what it restores is what that reads.
@@ -132,6 +138,26 @@ void MakeRoom(entt::registry& registry, const Plan& plan) {
         TransformSystem::SetWorldMatrix(registry, entity, world);
         InterpolationSystem::AdoptPose(registry, entity);
         SUPERSONIC_LOG_INFO("SceneSwitch") << nameOf(registry, entity) << " is kept and its parent is not: it is a root now, at the world placement it had." << std::endl;
+
+        // WHAT A TRANSFORM CANNOT HOLD (review pass). A rotated child under a parent of uneven scale has a world matrix that is sheared, and a TransformComponent is a position, a
+        // rotation and a scale and nothing else, so the re-root keeps the nearest one: the same rule as TransformSystem::OnParentDestroyed for any parent that is destroyed. The
+        // translation is exact either way; the 3x3 is what can differ. It is said once, by name, as a warning, because the entity now looks different and the log is where a game
+        // will look. Only the log: the world is the same whether or not it is written. A matrix that is not finite (a NaN placed in) differs by NaN and is reported too.
+        if (const auto* local = registry.try_get<TransformComponent>(entity)) {
+            const glm::mat4 kept = local->getModelMatrix();
+            float difference = 0.0f;
+            float magnitude = 1.0f;
+            for (int column = 0; column < 3; ++column) {
+                for (int row = 0; row < 3; ++row) {
+                    difference = std::max(difference, std::fabs(kept[column][row] - world[column][row]));
+                    magnitude = std::max(magnitude, std::fabs(world[column][row]));
+                }
+            }
+            if (!(difference <= kShearTolerance * magnitude)) {
+                SUPERSONIC_LOG_WARN("SceneSwitch") << nameOf(registry, entity) << " was sheared (a rotated child of a parent that is scaled unevenly) and a transform holds no shear: it keeps the nearest position, rotation and scale,"
+                                                   << " which differs from the placement it had by " << difference << " in a rotation or scale term." << std::endl;
+            }
+        }
     }
 
     // A kept joint whose other end goes lets go of it and hangs from the world anchor, as a joint with no other end does.
