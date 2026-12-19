@@ -26,6 +26,13 @@
 //                 `maxBytes` bytes only, so sixteen copies of a huge file are not a full disk.
 //   ReadRecovering  the three together: the primary, else (after moving it aside) the .bak, else nothing - and which.
 //
+// A SYMLINK where the file should be is written THROUGH, on purpose: the temp is made beside what the link points at and replaces that, so the link
+// stays a link (a dotfile manager, a synced folder and a portable install on another drive all keep a player's file this way, and a rename over the
+// link itself would silently cut it). It is not a hole: a link can only be put there by whoever can write the player's own folder, and that person
+// can replace the settings file outright. The layer therefore does not refuse a link and does not follow one in the folder part of the path any
+// differently from the system; a game that holds a stricter policy checks `std::filesystem::is_symlink` before it calls. MoveAside moves the LINK
+// (a rename), never what it points at.
+//
 // POSIX and Windows differ in what rename over an existing file and fsync promise: the guarantees held by
 // tests/test_userdata.cpp are the POSIX ones (the suite runs where it runs); the Windows ones are in the S20 handoff for the
 // owner's machines. Nothing here throws.
