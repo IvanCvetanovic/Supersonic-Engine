@@ -195,6 +195,15 @@ struct LaunchOptions {
     // assets/fonts/fonts.json (GameRuntime::ResolveFontTable). Empty is not given. A headless run draws nothing, so it has no font to load and ignores it.
     std::string fontTable;
 
+    // --user-data <dir>: where the player's files (settings, controls, saves) live for this run INSTEAD of the platform's folder, with the game's own folder name still
+    // appended (platform/ExecutablePath.hpp, SetUserDataRoot). Made absolute against the working directory at the moment of parsing, which is before anything moves it.
+    // For a test or a second profile; the environment variable SUPERSONIC_USER_DATA is the same setting without a flag. Empty is not given. A headless run accepts it.
+    std::string userDataRoot;
+
+    // Hands userDataRoot to SetUserDataRoot when one was given, and does nothing otherwise (it never clears what another caller set). Both mains, the SupersonicApp
+    // constructor and RunHeadless call it, each idempotent; a game that resolves its own folder in main() before building the app calls it first.
+    void ApplyUserDataRoot() const;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

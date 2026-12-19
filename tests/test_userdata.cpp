@@ -832,6 +832,141 @@ void testAWriteSyncsTheFileAndTheFolderAndAnExistingFilesModeSurvives() {
 #endif
 }
 
+
+// --- Where it goes, and which names a game may give a file (S20) --------------------------------------------------------
+
+// The override is process-global: a case that sets it puts it back.
+struct OverrideGuard {
+    ~OverrideGuard() {
+        SetUserDataRoot({});
+#if !defined(_WIN32)
+        ::unsetenv("SUPERSONIC_USER_DATA");
+#endif
+    }
+};
+
+void testTheGuardAcceptsOnlyANameThatIsSafeToJoinToThePlayersFolder() {
+    const char* accepted[] = {"settings.json", "controls.inputmap", "saves/slot1.sav", "a/b/c/d.txt", "My Settings.json", "profile-2_v3.dat",
+                              "x", "a.b.c", "slot.1", "saves/autosave"};
+    for (const char* name : accepted) {
+        std::string why;
+        CHECK_MSG(IsSafeUserRelativePath(name, &why), std::string("accepted: ") + name + " (" + why + ")");
+    }
+    // Each refusal is one rule, and says which: a game that is told "no" has to be able to read why.
+    struct Refused { std::string name; const char* word; };
+    const Refused refused[] = {
+        {"", "empty"},
+        {"/etc/passwd", "empty"},
+        {"a//b", "empty"},
+        {"a/", "empty"},
+        {"..", "dot"},
+        {"../x", "dot"},
+        {"a/../b", "dot"},
+        {".", "dot"},
+        {".hidden", "dot"},
+        {"a/.b", "dot"},
+        {"ends.", "dot"},
+        {"ends ", "space"},
+        {" starts", "space"},
+        {"back\\slash", "character"},
+        {"C:x", "character"},
+        {"a:b", "character"},
+        {"tab\tname", "character"},
+        {"naïve.json", "character"},
+        {"star*.json", "character"},
+        {"CON", "device"},
+        {"con.txt", "device"},
+        {"a/NUL", "device"},
+        {"aux", "device"},
+        {"COM1.json", "device"},
+        {"lpt9", "device"},
+        {"settings.json.bak", "reserved"},
+        {"settings.json.bad-1", "reserved"},
+        {"settings.json.tmp-ab12", "reserved"},
+        {"a/b/c/d/e/f/g/h/i.json", "deep"},
+        {std::string(101, 'n'), "long"},
+        {std::string("a\0b", 3), "character"},
+    };
+    for (const Refused& item : refused) {
+        std::string why;
+        CHECK_MSG(!IsSafeUserRelativePath(item.name, &why), "refused: '" + item.name + "'");
+        CHECK_MSG(why.find(item.word) != std::string::npos, "'" + item.name + "' says why in the rule's own word '" + item.word + "': " + why);
+    }
+    // The boundary: 100 characters is a name, 101 is not; eight parts, not nine.
+    CHECK(IsSafeUserRelativePath(std::string(100, 'n')));
+    CHECK(IsSafeUserRelativePath("a/b/c/d/e/f/g/h"));
+    // Windows devices are named whatever the case, and "console" is not one.
+    CHECK(!IsSafeUserRelativePath("Com3") && !IsSafeUserRelativePath("nUl.txt"));
+    CHECK(IsSafeUserRelativePath("console.json") && IsSafeUserRelativePath("com10") && IsSafeUserRelativePath("com") && IsSafeUserRelativePath("lpt"));
+}
+
+void testAFileNameIsJoinedToTheGamesFolderAndNothingElseIsMade() {
+    OverrideGuard guard;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("ss_userroot_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    SetUserDataRoot(root);
+
+    std::string why;
+    const std::filesystem::path file = UserDataFile("Supersonic Test Suite", "saves/slot1.sav", &why);
+    CHECK_MSG(file == root / "Supersonic Test Suite" / "saves" / "slot1.sav", why + " " + file.string());
+    CHECK_MSG(std::filesystem::is_directory(root / "Supersonic Test Suite", ec), "the game's folder is made");
+    CHECK_MSG(!std::filesystem::exists(root / "Supersonic Test Suite" / "saves", ec), "and nothing below it: the writer makes that");
+
+    why.clear();
+    CHECK_MSG(UserDataFile("Supersonic Test Suite", "../escape.json", &why).empty() && !why.empty(), "an unsafe name is refused with a reason: " + why);
+    why.clear();
+    CHECK_MSG(UserDataFile("...", "settings.json", &why).empty() && !why.empty(), "a game with no usable name has no folder: " + why);
+
+    std::filesystem::remove_all(root, ec);
+}
+
+void testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows() {
+    OverrideGuard guard;
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("ss_userroot2_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+
+    const std::filesystem::path platformDirectory = UserDataDirectory("Supersonic Override Test");
+    SetUserDataRoot(root);
+    CHECK(UserDataRoot() == root);
+    const std::filesystem::path overridden = UserDataDirectory("Supersonic Override Test");
+    CHECK_MSG(overridden == root / "Supersonic Override Test", "the root is replaced and the game's name still follows: " + overridden.string());
+    CHECK_MSG(std::filesystem::is_directory(overridden, ec), "and the folder is made");
+    CHECK_MSG(overridden != platformDirectory || platformDirectory.empty(), "it is not the platform's");
+    CHECK_MSG(UserDataDirectory("Other Game") == root / "Other Game", "two games under one override have two folders");
+    CHECK_MSG(UserDataDirectory("a/b") == root / "a_b", "and the name is sanitised as ever");
+
+    // A relative override is refused, not guessed at, and the real folder is not the fallback.
+    SetUserDataRoot("relative/folder");
+    CHECK_MSG(UserDataDirectory("Supersonic Override Test").empty(), "a relative override gives no folder at all");
+    CHECK(!std::filesystem::exists(std::filesystem::path("relative/folder"), ec));
+    std::string why;
+    CHECK(UserDataFile("Supersonic Override Test", "settings.json", &why).empty());
+
+    // Cleared, the platform's folder is back.
+    SetUserDataRoot({});
+    CHECK(UserDataRoot().empty());
+    CHECK_MSG(UserDataDirectory("Supersonic Override Test") == platformDirectory, "cleared, it is the platform's again");
+
+#if !defined(_WIN32)
+    // The environment variable is the same setting without a flag; SetUserDataRoot wins over it; a relative one is refused the same way.
+    ::setenv("SUPERSONIC_USER_DATA", root.c_str(), 1);
+    CHECK(UserDataRoot() == root);
+    CHECK(UserDataDirectory("Supersonic Override Test") == root / "Supersonic Override Test");
+    const std::filesystem::path second = root / "second";
+    std::filesystem::create_directories(second, ec);
+    SetUserDataRoot(second);
+    CHECK_MSG(UserDataDirectory("Supersonic Override Test") == second / "Supersonic Override Test", "the call wins over the variable");
+    SetUserDataRoot({});
+    ::setenv("SUPERSONIC_USER_DATA", "not/absolute", 1);
+    CHECK_MSG(UserDataDirectory("Supersonic Override Test").empty(), "a relative variable is refused like a relative call");
+    ::setenv("SUPERSONIC_USER_DATA", "", 1);
+    CHECK_MSG(UserDataDirectory("Supersonic Override Test") == platformDirectory, "an empty variable is not set");
+#endif
+    std::filesystem::remove_all(root, ec);
+}
+
 } // namespace
 
 static void runTests() {
@@ -861,8 +996,12 @@ static void runTests() {
     testRecoveryTakesThePrimaryThenTheBackupAndMovesAsideWhatItRefused();
     testAWriteKilledHalfWayLeavesTheOldFileAndALaterWriteSucceeds();
     testAWriteSyncsTheFileAndTheFolderAndAnExistingFilesModeSurvives();
+
+    testTheGuardAcceptsOnlyANameThatIsSafeToJoinToThePlayersFolder();
+    testAFileNameIsJoinedToTheGamesFolderAndNothingElseIsMade();
+    testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows();
 }
 
-// 169 measured on Linux (GCC 13.3, as root: a read-only folder is made by dropping to nobody). Windows runs the pure cases and says NOT CHECKED for the POSIX ones, which leaves it
+// 266 measured on Linux (GCC 13.3, as root: a read-only folder is made by dropping to nobody). Windows runs the pure cases and says NOT CHECKED for the POSIX ones, which leaves it
 // Skipped (exit 77), never green; the floor is below what that leaves it with, so a lost case still fails.
 TEST_MAIN("test_userdata", 120)

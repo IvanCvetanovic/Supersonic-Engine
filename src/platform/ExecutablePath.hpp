@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <string>
 
 namespace Supersonic {
 
@@ -169,5 +170,35 @@ std::filesystem::path UserDataDirectory(const std::string& application);
 // around it touches the real filesystem and the real environment, and the
 // question "what does this name become" is pure.
 std::string SanitiseForPathComponent(const std::string& name);
+
+// ---- Where a player's files go, and which names a game may give them (S20) ------------------------------------------------
+
+// Where the player's data lives for THIS run when it is not the platform's folder: a test, a replay on a build machine, a
+// second profile, a game run from a USB stick. The folder given REPLACES the platform's root (%APPDATA%, Application Support,
+// $XDG_DATA_HOME), and the game's own sanitised folder name is still appended: two games run with one override do not share a
+// folder, and a game does not have to know it was given one.
+//
+// Where it comes from, first match: SetUserDataRoot (what `--user-data <dir>` calls), then the environment variable
+// SUPERSONIC_USER_DATA. An override that is not an absolute path is REFUSED, not guessed at and not ignored: UserDataDirectory
+// returns empty for it, because a relative one would put a player's files wherever the game happened to be started, and falling
+// back to the real folder would make a test that asked for a scratch one write to the player's own. Empty clears the setting.
+// Process-global and not thread safe against a concurrent UserDataDirectory call: it is set once, at startup, by the code that
+// parses the command line.
+void SetUserDataRoot(const std::filesystem::path& root);
+
+// The override in force (SetUserDataRoot's, else the environment variable's), made no more absolute than it was given: empty
+// when there is none. Not the folder UserDataDirectory returns, which also carries the game's name.
+std::filesystem::path UserDataRoot();
+
+// Whether `relative` is a name a game may give a file under its user-data folder: one to eight parts separated by '/', each
+// of one to 100 characters from [A-Za-z0-9 ._-], not beginning with a dot, not ending in a dot or a space, not a Windows
+// device name (CON, PRN, AUX, NUL, COM1 to 9, LPT1 to 9, with or without an extension), and not ending in what UserFile
+// makes beside a file (".bak", ".bad-N", ".tmp-token"). The names a game uses are its own and the folder is the player's:
+// a '..', a drive letter, a backslash or an absolute path never reaches the join. `why` says which rule a refusal broke.
+bool IsSafeUserRelativePath(const std::string& relative, std::string* why = nullptr);
+
+// <UserDataDirectory(application)>/<relative>, or empty (with `why`) when the folder is not available or the name is not
+// safe. Creates the game's folder, as UserDataDirectory does, and nothing below it: UserFile::WriteAtomic makes the rest.
+std::filesystem::path UserDataFile(const std::string& application, const std::string& relative, std::string* why = nullptr);
 
 } // namespace Supersonic

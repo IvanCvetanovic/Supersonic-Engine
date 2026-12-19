@@ -10,9 +10,11 @@
 #include "core/HeadlessRun.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "platform/ExecutablePath.hpp"
 
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 
 #include <initializer_list>
 #include <locale>
@@ -1355,6 +1357,40 @@ static void testTheLineAndTheNoteAreTheSameInEveryLocale() {
               "and so is the note: " + note);
 }
 
+
+static void testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing() {
+    // --user-data <dir> (S20): where the player's files live for this run, over the platform's folder. Made absolute when parsed (before anything moves the working
+    // directory), accepted beside --headless, and handed on by ApplyUserDataRoot - which never clears what somebody else set.
+    const auto none = parse({"--frames", "2"});
+    CHECK(none.ok && none.userDataRoot.empty());
+    const auto absolute = parse({"--user-data", "/tmp/ss_player"});
+    CHECK_MSG(absolute.ok && absolute.userDataRoot == "/tmp/ss_player", "an absolute path is kept as written: " + absolute.error + " " + absolute.userDataRoot);
+    const auto relative = parse({"--user-data", "profile_two"});
+    CHECK_MSG(relative.ok && std::filesystem::path(relative.userDataRoot).is_absolute(), "a relative one is made absolute: " + relative.userDataRoot);
+    CHECK_MSG(std::filesystem::path(relative.userDataRoot).filename() == "profile_two", "against the working directory: " + relative.userDataRoot);
+
+    const auto bare = parse({"--user-data"});
+    CHECK_MSG(!bare.ok && bare.error.find("--user-data needs a folder") != std::string::npos, "a trailing --user-data is refused by name: " + bare.error);
+    const auto empty = parse({"--user-data", ""});
+    CHECK_MSG(!empty.ok && empty.error.find("--user-data needs a folder") != std::string::npos, "so is an empty one: " + empty.error);
+
+    const auto headless = parse({"--headless", "--frames", "3", "--user-data", "/tmp/ss_player"});
+    CHECK_MSG(headless.ok && headless.userDataRoot == "/tmp/ss_player", "a headless run takes it: " + headless.error);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--user-data <dir>") != std::string::npos, "the usage text names the flag");
+
+    SetUserDataRoot({});
+    none.ApplyUserDataRoot();
+    CHECK_MSG(UserDataRoot().empty(), "nothing given, nothing set");
+    SetUserDataRoot("/tmp/ss_other");
+    none.ApplyUserDataRoot();
+    CHECK_MSG(UserDataRoot() == "/tmp/ss_other", "and what another caller set is not cleared");
+    absolute.ApplyUserDataRoot();
+    CHECK_MSG(UserDataRoot() == "/tmp/ss_player", "given, it is the one in force");
+    absolute.ApplyUserDataRoot();
+    CHECK(UserDataRoot() == "/tmp/ss_player");
+    SetUserDataRoot({});
+}
+
 static void runTests() {
     testRecordAndReplayTakePaths();
     testRecordingAReplayIsRefused();
@@ -1424,8 +1460,9 @@ static void runTests() {
     testAReplayCutShortByFramesSaysWhichTicksItDidNotRun();
     testTheResultLineHasOneGrammarAScriptCanGrep();
     testTheLineAndTheNoteAreTheSameInEveryLocale();
+    testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing();
 }
 
 // The floor is the count (6539 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6539)
+TEST_MAIN("test_launchoptions", 6551)

@@ -110,6 +110,8 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
             return 2;
         }
 
+        // The player's folder for this run, before the first layer attaches and resolves it. Idempotent.
+        options.ApplyUserDataRoot();
         SimulationHost host(options, manifest);
         if (attach) attach(host);
 

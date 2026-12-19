@@ -58,6 +58,8 @@ void reportFatal(const std::string& what, bool dialog) {
 
 int main(int argc, char** argv) {
     const auto options = Supersonic::LaunchOptions::Parse(argc, argv);
+    // --user-data, before anything resolves a player's folder (a refused command line applies nothing).
+    options.ApplyUserDataRoot();
 
     // Program output, not diagnostics: usage text is what the program was asked
     // to produce, so it goes to stdout whether or not anyone is filtering logs.

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -191,49 +192,56 @@ std::filesystem::path UserDataDirectory(const std::string& application) {
     const std::string folder = SanitiseForPathComponent(application);
     if (folder.empty()) return {};
 
-    std::filesystem::path base;
+    // An override (--user-data, SUPERSONIC_USER_DATA) REPLACES the platform's root; the game's own folder name still follows it. One that is not an absolute path is
+    // refused, and the platform's folder is never the fallback: a test that asked for a scratch folder must not write to the player's own.
+    std::filesystem::path base = UserDataRoot();
+    const bool overridden = !base.empty();
+    if (overridden && !base.is_absolute()) return {};
 
-#if defined(_WIN32)
-    // Read wide, not through getenv. The narrow environment is the wide one
-    // converted to the ANSI code page, so a profile folder with a character
-    // that page lacks - the c-acute of a Serbian surname on a Western European
-    // system - comes back best-fitted or as '?', and the save goes to a folder
-    // that is not the player's.
-    const DWORD needed = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
-    if (needed > 1) {
-        std::wstring appData(needed, L'\0');
-        const DWORD written = GetEnvironmentVariableW(L"APPDATA", appData.data(), needed);
-        if (written > 0 && written < needed) {
-            appData.resize(written);
-            base = std::filesystem::path(appData);
+    if (!overridden) {
+    #if defined(_WIN32)
+        // Read wide, not through getenv. The narrow environment is the wide one
+        // converted to the ANSI code page, so a profile folder with a character
+        // that page lacks - the c-acute of a Serbian surname on a Western European
+        // system - comes back best-fitted or as '?', and the save goes to a folder
+        // that is not the player's.
+        const DWORD needed = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
+        if (needed > 1) {
+            std::wstring appData(needed, L'\0');
+            const DWORD written = GetEnvironmentVariableW(L"APPDATA", appData.data(), needed);
+            if (written > 0 && written < needed) {
+                appData.resize(written);
+                base = std::filesystem::path(appData);
+            }
         }
-    }
-#elif defined(__APPLE__)
-    if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
-        base = std::filesystem::path(home) / "Library" / "Application Support";
-    }
-#elif defined(__ANDROID__)
-    // The app's private internal storage (Context.getFilesDir()), which is
-    // what an Android app has instead of a home directory: nobody else can
-    // read it, it needs no permission, and uninstalling removes it. Before the
-    // Linux branch below, which __ANDROID__ would otherwise fall into - and
-    // there HOME is unset or "/" for an app process.
-    base = std::filesystem::path(Android::InternalDataPath());
-#else
-    // XDG first, and only when it is ABSOLUTE. The specification says a
-    // relative value is invalid and must be ignored, and honouring one would
-    // put the save wherever the game happened to be started from - which is
-    // the failure this whole function exists to avoid.
-    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg != nullptr && *xdg != '\0') {
-        const std::filesystem::path candidate(xdg);
-        if (candidate.is_absolute()) base = candidate;
-    }
-    if (base.empty()) {
+    #elif defined(__APPLE__)
         if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
-            base = std::filesystem::path(home) / ".local" / "share";
+            base = std::filesystem::path(home) / "Library" / "Application Support";
         }
+    #elif defined(__ANDROID__)
+        // The app's private internal storage (Context.getFilesDir()), which is
+        // what an Android app has instead of a home directory: nobody else can
+        // read it, it needs no permission, and uninstalling removes it. Before the
+        // Linux branch below, which __ANDROID__ would otherwise fall into - and
+        // there HOME is unset or "/" for an app process.
+        base = std::filesystem::path(Android::InternalDataPath());
+    #else
+        // XDG first, and only when it is ABSOLUTE. The specification says a
+        // relative value is invalid and must be ignored, and honouring one would
+        // put the save wherever the game happened to be started from - which is
+        // the failure this whole function exists to avoid.
+        if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg != nullptr && *xdg != '\0') {
+            const std::filesystem::path candidate(xdg);
+            if (candidate.is_absolute()) base = candidate;
+        }
+        if (base.empty()) {
+            if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+                base = std::filesystem::path(home) / ".local" / "share";
+            }
+        }
+    #endif
+
     }
-#endif
 
     if (base.empty()) return {};
 
@@ -249,6 +257,118 @@ std::filesystem::path UserDataDirectory(const std::string& application) {
     if (!std::filesystem::is_directory(directory, ec)) return {};
 
     return directory;
+}
+
+namespace {
+
+std::mutex g_userRootMutex;
+std::filesystem::path g_userRoot;
+
+// SUPERSONIC_USER_DATA, read wide on Windows for the reason UserDataDirectory reads %APPDATA% wide.
+std::filesystem::path userRootFromEnvironment() {
+#if defined(_WIN32)
+    const DWORD needed = GetEnvironmentVariableW(L"SUPERSONIC_USER_DATA", nullptr, 0);
+    if (needed > 1) {
+        std::wstring value(needed, L'\0');
+        const DWORD written = GetEnvironmentVariableW(L"SUPERSONIC_USER_DATA", value.data(), needed);
+        if (written > 0 && written < needed) {
+            value.resize(written);
+            return std::filesystem::path(value);
+        }
+    }
+    return {};
+#else
+    const char* value = std::getenv("SUPERSONIC_USER_DATA");
+    return (value != nullptr && *value != '\0') ? std::filesystem::path(value) : std::filesystem::path{};
+#endif
+}
+
+bool isDeviceName(std::string part) {
+    // The name before the first dot, in lower case: Windows reserves "con.txt" as it reserves "con".
+    const std::size_t dot = part.find('.');
+    if (dot != std::string::npos) part.resize(dot);
+    for (char& c : part) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    if (part == "con" || part == "prn" || part == "aux" || part == "nul") return true;
+    return part.size() == 4 && (part.compare(0, 3, "com") == 0 || part.compare(0, 3, "lpt") == 0) && part[3] >= '1' && part[3] <= '9';
+}
+
+// What UserFile makes beside a file: ".bak", ".bad-<digits>" and ".tmp-<letters or digits>", at the END of a part.
+bool endsLikeAFileLayerArtifact(const std::string& part) {
+    const auto endsWith = [&](const char* suffix) {
+        const std::size_t n = std::char_traits<char>::length(suffix);
+        return part.size() >= n && part.compare(part.size() - n, n, suffix) == 0;
+    };
+    if (endsWith(".bak")) return true;
+    for (const char* marker : {".bad-", ".tmp-"}) {
+        const std::size_t at = part.rfind(marker);
+        if (at == std::string::npos || at == 0) continue;
+        const bool digitsOnly = marker[1] == 'b';
+        bool token = at + 5 < part.size();
+        for (std::size_t i = at + 5; token && i < part.size(); ++i) {
+            const char c = part[i];
+            token = digitsOnly ? (c >= '0' && c <= '9') : ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+        }
+        if (token) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void SetUserDataRoot(const std::filesystem::path& root) {
+    std::lock_guard<std::mutex> lock(g_userRootMutex);
+    g_userRoot = root;
+}
+
+std::filesystem::path UserDataRoot() {
+    {
+        std::lock_guard<std::mutex> lock(g_userRootMutex);
+        if (!g_userRoot.empty()) return g_userRoot;
+    }
+    return userRootFromEnvironment();
+}
+
+bool IsSafeUserRelativePath(const std::string& relative, std::string* why) {
+    const auto refuse = [&](const std::string& reason) {
+        if (why != nullptr) *why = reason;
+        return false;
+    };
+    if (relative.empty()) return refuse("the name is empty");
+
+    std::size_t parts = 0;
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t slash = relative.find('/', start);
+        const std::string part = relative.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+        ++parts;
+        if (parts > 8) return refuse("the name is too deep: more than 8 parts");
+        if (part.empty()) return refuse("a part of the name is empty (a leading, a doubled or a trailing '/')");
+        if (part.front() == '.') return refuse("a part of the name begins with a dot ('.', '..' and hidden names are refused): '" + part + "'");
+        if (part.back() == '.') return refuse("a part of the name ends with a dot (Windows drops it): '" + part + "'");
+        if (part.front() == ' ' || part.back() == ' ') return refuse("a part of the name begins or ends with a space: '" + part + "'");
+        if (part.size() > 100) return refuse("a part of the name is longer than 100 characters");
+        for (const char c : part) {
+            const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' || c == '-' || c == '_';
+            if (!keep) return refuse("a part of the name has a character outside letters, digits, space, '.', '-' and '_': '" + part + "'");
+        }
+        if (isDeviceName(part)) return refuse("a part of the name is a Windows device name (con, prn, aux, nul, com1 to 9, lpt1 to 9): '" + part + "'");
+        if (endsLikeAFileLayerArtifact(part)) return refuse("a part of the name ends in what the user-file layer makes beside a file (.bak, .bad-N, .tmp-token), which is reserved: '" + part + "'");
+        if (slash == std::string::npos) break;
+        start = slash + 1;
+    }
+    return true;
+}
+
+std::filesystem::path UserDataFile(const std::string& application, const std::string& relative, std::string* why) {
+    if (!IsSafeUserRelativePath(relative, why)) return {};
+    const std::filesystem::path directory = UserDataDirectory(application);
+    if (directory.empty()) {
+        if (why != nullptr) {
+            *why = "there is no folder for the player's data: the game's name has nothing usable in it, the platform names no home, or the override is not an absolute path";
+        }
+        return {};
+    }
+    return directory / std::filesystem::path(relative);
 }
 
 } // namespace Supersonic
