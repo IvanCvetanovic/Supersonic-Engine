@@ -617,25 +617,17 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         reloadAsset(path);
         if (m_manifest.isGame) return;
         const std::string& open = m_sceneManager.CurrentPath();
-        switch (DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing())) {
-            case OpenSceneChange::Ignore:
-                break;
-            case OpenSceneChange::Reload:
-                // The load is queued and runs where every load runs (SimulationDriver::ApplyPendingSceneLoad), with the selection and the undo stack
-                // reset as for any other load: they describe the scene that was open.
-                SUPERSONIC_LOG_INFO("AssetWatcher") << open << " changed on disk and has no unsaved edits here; opening it again.";
-                m_sceneManager.RequestLoad(open);
-                if (m_editorLayer) m_editorLayer->SetStatus(open + " changed on disk: opened again.");
-                break;
-            case OpenSceneChange::KeptBecauseEdited:
-                SUPERSONIC_LOG_WARN("AssetWatcher") << open << " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.";
-                if (m_editorLayer) m_editorLayer->SetStatus(open + " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.", true);
-                break;
-            case OpenSceneChange::KeptBecausePlaying:
-                SUPERSONIC_LOG_WARN("AssetWatcher") << open << " changed on disk while it is playing; the playing scene is left alone. Stop, then open it again.";
-                if (m_editorLayer) m_editorLayer->SetStatus(open + " changed on disk while playing: the playing scene is left alone. Stop, then open it again.", true);
-                break;
-        }
+        const OpenSceneChange change = DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing());
+        if (change == OpenSceneChange::Ignore) return;
+        // The words, and whether the editor's status line may carry them, are AnnounceOpenSceneChange's: a playing scene's answer is the log's alone, because
+        // the line moves the viewport and this is a wall-clock event (see its comment).
+        const OpenSceneAnnouncement said = AnnounceOpenSceneChange(change, open);
+        if (said.warn) SUPERSONIC_LOG_WARN("AssetWatcher") << said.log;
+        else SUPERSONIC_LOG_INFO("AssetWatcher") << said.log;
+        // The load is queued and runs where every load runs (SimulationDriver::ApplyPendingSceneLoad), with the selection and the undo stack
+        // reset as for any other load: they describe the scene that was open.
+        if (change == OpenSceneChange::Reload) m_sceneManager.RequestLoad(open);
+        if (m_editorLayer && !said.statusLine.empty()) m_editorLayer->SetStatus(said.statusLine, said.statusIsError);
     });
     // The editor's own saves of the open scene are not somebody else's edits (SceneManager tells whoever asks, once the write succeeded).
     if (!m_manifest.isGame) m_sceneManager.SetSavedHook([this](const std::string& path) { m_assetWatcher.Acknowledge(path); });

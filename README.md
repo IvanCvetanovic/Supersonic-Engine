@@ -927,7 +927,7 @@ work inside that frame, and the renderer logs how many milliseconds), **a textur
 `.meta`** (editor only: a packaged game ships none it reads), **a prefab made while
 the editor runs** (`assets/prefabs` is watched as a folder), and **the open scene's
 own file** (editor only: reloaded when it has no unsaved edits and is not playing;
-kept, with a status line saying so, when it has edits or is playing; the editor's
+kept, with a status line saying so, when it has edits (when it is playing the answer is in the log only: a status line would move the viewport under a running simulation); the editor's
 own saves are acknowledged and not read back). The screen overlay stays unwatched
 unless a game sets `GameManifest::assetWatchOverlays` (a 2D game names hundreds of
 them).

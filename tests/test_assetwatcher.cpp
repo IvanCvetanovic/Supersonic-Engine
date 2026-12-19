@@ -1482,6 +1482,35 @@ static void testTheOpenSceneRule() {
     CHECK_MSG(DecideOpenSceneChange(scene, ".\\assets\\scenes\\Level1.scene", true, false) == Change::KeptBecauseEdited, "on either side, and the rule after it is the same");
 }
 
+static void testTheOpenScenesAnswerNeverWritesTheStatusLineWhileAGameIsPlaying() {
+    // Review of S31: the open scene's file changing is a wall-clock event (the poll runs on the steady clock), and the editor's status line is a row of text drawn
+    // ABOVE the viewport panel, so one line of it is a smaller viewport, which is the per-tick ViewportInfo a scene that reads the view (CameraFollowDemo's rig)
+    // hashes. Two live editor runs of one scene then diverged by when somebody saved its file. While a game is playing the answer is the log's alone.
+    using Change = OpenSceneChange;
+    const std::string scene = "assets/scenes/Level1.scene";
+
+    const OpenSceneAnnouncement playing = AnnounceOpenSceneChange(Change::KeptBecausePlaying, scene);
+    CHECK_MSG(playing.log.find(scene) != std::string::npos && playing.warn, "the log says which file changed and that the playing scene was left alone, as a warning");
+    CHECK_MSG(playing.statusLine.empty(), "and the status line is not touched: it would move the viewport under a running simulation, at a wall-clock moment");
+    CHECK_MSG(playing.log.find("playing") != std::string::npos, "the log names the reason");
+
+    // The other answers happen with the editor editing, where no tick runs and the line is what a person is told.
+    const OpenSceneAnnouncement reloaded = AnnounceOpenSceneChange(Change::Reload, scene);
+    CHECK_MSG(reloaded.log.find(scene) != std::string::npos && !reloaded.warn && reloaded.statusLine.find(scene) != std::string::npos && !reloaded.statusIsError,
+              "a clean scene read again is said in the log and on the status line, as information");
+    const OpenSceneAnnouncement kept = AnnounceOpenSceneChange(Change::KeptBecauseEdited, scene);
+    CHECK_MSG(kept.log.find(scene) != std::string::npos && kept.warn && kept.statusLine.find(scene) != std::string::npos && kept.statusIsError &&
+                  kept.statusLine.find("unsaved edits") != std::string::npos,
+              "edits kept are said in the log as a warning and on the status line as an error, naming the unsaved edits");
+
+    const OpenSceneAnnouncement ignored = AnnounceOpenSceneChange(Change::Ignore, scene);
+    CHECK_MSG(ignored.log.empty() && ignored.statusLine.empty() && !ignored.warn && !ignored.statusIsError, "another file's change says nothing at all");
+
+    // Whichever the scene is, the text is about THAT scene.
+    const OpenSceneAnnouncement other = AnnounceOpenSceneChange(Change::KeptBecausePlaying, "assets/scenes/Other.scene");
+    CHECK_MSG(other.log.find("Other.scene") != std::string::npos && other.log.find("Level1") == std::string::npos, "the path is the one it was given");
+}
+
 // ---- The gaps the sweep left (S31 step 4) ---------------------------------------------------------------------------------------------------------------
 
 static void testAnEnginesOwnMetaWriteIsNotReadBackAsAnEdit() {
@@ -1858,6 +1887,7 @@ static void runTests() {
     testAFileKindReachesTheRegistryThatOwnsIt();
     testAMetaFileReloadsOnlyItsTexture();
     testTheOpenSceneRule();
+    testTheOpenScenesAnswerNeverWritesTheStatusLineWhileAGameIsPlaying();
     testAnEnginesOwnMetaWriteIsNotReadBackAsAnEdit();
     testASceneSaveIsNotReadBackAsAnEdit();
     testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnRequest();
@@ -1872,4 +1902,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 462)
+TEST_MAIN("test_assetwatcher", 469)

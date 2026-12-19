@@ -53,4 +53,30 @@ OpenSceneChange DecideOpenSceneChange(const std::string& changedPath, const std:
     return OpenSceneChange::Reload;
 }
 
+OpenSceneAnnouncement AnnounceOpenSceneChange(OpenSceneChange change, const std::string& openPath) {
+    OpenSceneAnnouncement said;
+    switch (change) {
+        case OpenSceneChange::Ignore:
+            break;
+        case OpenSceneChange::Reload:
+            said.log = openPath + " changed on disk and has no unsaved edits here; opening it again.";
+            said.statusLine = openPath + " changed on disk: opened again.";
+            break;
+        case OpenSceneChange::KeptBecauseEdited:
+            said.log = openPath + " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.";
+            said.warn = true;
+            said.statusLine = openPath + " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.";
+            said.statusIsError = true;
+            break;
+        case OpenSceneChange::KeptBecausePlaying:
+            // The log only. The editor's status line is a line of text above the viewport panel: drawing it shrinks the viewport by a row, which is the ViewportInfo
+            // every tick records and a scene that reads the view hashes, and this answer comes from a wall-clock event (the poll runs on the steady clock). Two live
+            // runs of one scene would diverge by when somebody saved its file. A scene that is not playing has no tick to move, so the other answers keep the line.
+            said.log = openPath + " changed on disk while it is playing; the playing scene is left alone. Stop, then open it again.";
+            said.warn = true;
+            break;
+    }
+    return said;
+}
+
 } // namespace Supersonic

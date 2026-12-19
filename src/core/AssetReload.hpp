@@ -78,4 +78,15 @@ enum class OpenSceneChange {
 // player, whether or not the scene was edited; an empty current path (an untitled scene) is nobody's file.
 OpenSceneChange DecideOpenSceneChange(const std::string& changedPath, const std::string& currentPath, bool dirty, bool playing);
 
+// What is said about an open-scene answer: the log line, and the editor's status line. Pure. The status line is EMPTY for a scene that is playing: the line takes a
+// row of the viewport's layout, and the viewport's rectangle is recorded every tick and read by scenes that follow the view, so a line written at a wall-clock moment
+// (a file saved in another program) would make two live runs of one scene differ. The answer for a playing scene is the log's alone.
+struct OpenSceneAnnouncement {
+    std::string log;              // always said; empty only for Ignore
+    bool warn{false};             // the log line is a warning (the scene was NOT reloaded)
+    std::string statusLine;       // the editor's status line; empty when the answer must not touch it
+    bool statusIsError{false};
+};
+OpenSceneAnnouncement AnnounceOpenSceneChange(OpenSceneChange change, const std::string& openPath);
+
 } // namespace Supersonic
