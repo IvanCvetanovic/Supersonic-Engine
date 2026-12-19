@@ -3714,4 +3714,5 @@ static void runTests() {
 // S19, step 6: the mutation pass's three cases (a load noticed at the tick it is due and not a tick later, a load made after the tick the file lists it with no step between, and a load
 // listed at the run's last tick that the run never made) record three more runs of a hundred ticks and make it 2503 (GCC 13.3, Release); the statement sweep's case (a load that does not match the file's,
 // found at once and said nothing more about) makes it 2638.
-TEST_MAIN("test_replay", 2638)
+// S19 review pass: a load line whose path is only spaces is refused (three lines) and the writer says a path that has a line break, a blank or none as one that reads back (an awkward-path round trip): 2647. Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 2647)

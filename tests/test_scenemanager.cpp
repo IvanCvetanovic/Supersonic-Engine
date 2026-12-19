@@ -1874,4 +1874,7 @@ static void runTests() {
 // make 273; step 6's (the mutation pass: two more name rules, a Parent ring in the plan, and a Switch of a world with nothing tagged being a Replace bit for bit) make 287
 // (GCC 13.3, Release); the statement sweep's (a full store replaces a string, a New scene after a failed load, a kept root and a kept joint with no other end that say nothing, an entity named by its id or its slot,
 // and a file that only names the counter) make it 307. Nothing in this suite is conditional on the machine, so the floor is the count.
-TEST_MAIN("test_scenemanager", 307)
+// S19's review pass: a Switch re-roots at the simulation's pose at any alpha (four worlds drawn at five alphas), a failed load is forgotten by Play and Stop, the shear a re-root cannot keep is warned about
+// (and the three that it can are silent), the id check that says what a Switch reserves, and the seven interaction cases (lookups, a kept prefab tree, an effect's remaining life, a camera rig, the time dial,
+// a socket, a kept audio source and the ledger) make it 512 (GCC 13.3, Release). Nothing in this suite is conditional on the machine or on a plugin: the audio case runs on a headless engine and writes its own clip.
+TEST_MAIN("test_scenemanager", 512)

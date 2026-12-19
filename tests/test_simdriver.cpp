@@ -8761,4 +8761,6 @@ static void runTests() {
 // and 2001 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
 // And S19's step 2 (a run that crosses a load is recorded and replayed by the run's tick, through the real driver: seventeen checks, none of them needing the plugin, and the clock step's statement order in the
 // source-text window): eighteen more, so 2005 with no plugin beside the binary and 2019 where there is one, and the floor is the first.
-TEST_MAIN("test_simdriver", 2005)
+// And the S19 review pass's one case (a Switch that re-roots a kept entity under an interpolated platform leaves the same world at any frame step: seven frame steps, two kinds of kept entity, the hash of every
+// tick compared, 41 checks and none of them needing the plugin): 2046 with no plugin beside the binary and 2060 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 2046)
