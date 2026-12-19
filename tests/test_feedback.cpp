@@ -30,6 +30,7 @@
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/StateHash.hpp"
+#include "editor/InspectorPanel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 using namespace Supersonic;
 
@@ -1727,6 +1731,174 @@ void testAClockWithNoUsableStepIsReadAsTheDefaultTickByPlayAndStop() {
     }
 }
 
+// ---- the inspector's Cue field, through a headless ImGui frame ----------------------------------------------------------
+//
+// A frame of the real InspectorPanel over an audio source with a cue, a pointer and a keyboard fed to ImGui by hand (no window, no device). The widget is found by
+// its ImGui id (the panel pushes the entity under the window's own id, and every widget's id is the label hashed under that), and the pointer is swept down the panel
+// until ImGui says it hovers it, so the check does not depend on where the layout puts a row.
+struct InspectorRig {
+    InspectorRig() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+        entity = registry.create();
+        registry.emplace<TagComponent>(entity, "Source");
+        registry.emplace<TransformComponent>(entity);
+    }
+    ~InspectorRig() { ImGui::DestroyContext(); }
+    InspectorRig(const InspectorRig&) = delete;
+    InspectorRig& operator=(const InspectorRig&) = delete;
+
+    entt::registry registry;
+    entt::entity entity{entt::null};
+    InspectorPanel panel;
+    ImGuiID hovered{0};   // what ImGui said the pointer was over at the end of the last frame's panel
+
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    void frames(int n) {
+        for (int i = 0; i < n; ++i) frame();
+    }
+    // The id the panel gives a widget with this label.
+    ImGuiID idOf(const char* label) const {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID seed = ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0);
+        return ImHashStr(label, 0, seed);
+    }
+    ImGuiID active() const { return ImGui::GetCurrentContext()->ActiveId; }
+    // The pointer over the widget `id`, found by sweeping it down the panel; false when no row of the panel is it.
+    bool pointAt(ImGuiID id, float x = 330.0f) {
+        ImGuiIO& io = ImGui::GetIO();
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            io.AddMousePosEvent(x, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+    }
+    void key(ImGuiKey which) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(which, true);
+        frame();
+        io.AddKeyEvent(which, false);
+        frame();
+    }
+    void type(const char* text) {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        frame();
+    }
+};
+
+void testTheInspectorsCueFieldIsAppliedOnEnterOrWhenLeftAndNotAtEveryKey() {
+    InspectorRig rig;
+    auto& audio = rig.registry.emplace<AudioSourceComponent>(rig.entity);
+    audio.cue = "tests/audio/step.cue";
+    audio.failedToLoad = true;   // a failed source: the first edit that APPLIES clears it, a keystroke that does not apply leaves it
+    SoundCueLibrary& library = SoundCueLibrary::For(rig.registry);
+    rig.frames(3);
+    const ImGuiID cueId = rig.idOf("Cue");
+    CHECK_MSG(rig.pointAt(cueId), "the sweep found the Cue field (the panel's ids are the window's, the entity's, then the label's)");
+    if (rig.hovered != cueId) return;
+
+    // Typing into the box: no key reaches the component, so no prefix of a path is a path the audio system could be asked for (every prefix of a cue's path would be
+    // an Acquire in Play, a log line, a slot kept for the session and a path the asset watcher stats every frame).
+    rig.click();
+    CHECK_MSG(rig.active() == cueId, "a click makes the box the active widget");
+    rig.type("x");
+    rig.type("y");
+    CHECK_MSG(audio.cue == "tests/audio/step.cue", "two keys typed: the component's cue is still the one it had (it is applied on Enter or when the box is left)");
+    CHECK_MSG(audio.failedToLoad, "and a source that failed is not told to try again for a key");
+    CHECK_MSG(rig.active() == cueId, "the box is still being edited");
+
+    // Enter applies it, once.
+    rig.key(ImGuiKey_Enter);
+    CHECK_MSG(audio.cue == "tests/audio/step.cuexy", "Enter applies what was typed (it was typed at the end of the text the click ended in)");
+    CHECK_MSG(!audio.failedToLoad, "and a changed cue is a chance to load again");
+
+    // Leaving the box applies it too: a click on empty space outside the panel.
+    audio.failedToLoad = true;
+    CHECK_MSG(rig.pointAt(cueId), "the box again");
+    rig.click();
+    CHECK_MSG(rig.active() == cueId, "(active again)");
+    rig.type("z");
+    CHECK_MSG(audio.cue == "tests/audio/step.cuexy", "a third key: still not applied");
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(1250.0f, 3990.0f);
+    rig.frame();
+    io.AddMouseButtonEvent(0, true);
+    rig.frame();
+    io.AddMouseButtonEvent(0, false);
+    rig.frames(2);
+    CHECK_MSG(audio.cue == "tests/audio/step.cuexyz" && !audio.failedToLoad, "leaving the box with a click elsewhere applies it");
+
+    // Escape gives the edit up: the component keeps what it had.
+    CHECK_MSG(rig.pointAt(cueId), "the box a third time");
+    rig.click();
+    rig.type("q");
+    rig.key(ImGuiKey_Escape);
+    rig.frames(2);
+    CHECK_MSG(audio.cue == "tests/audio/step.cuexyz", "Escape drops what was typed and keeps the cue");
+
+    // And nothing was asked of the library for any of the prefixes: the box never put a half-typed path where the audio system or the watcher reads it.
+    CHECK_MSG(library.Count() == 0u, "no half-typed path reached the cue library");
+
+    // A path longer than a fixed buffer would hold is shown and edited whole: the box grows with the text, and editing it cuts nothing.
+    const std::string longPath = std::string(700, 'a') + ".cue";
+    audio.cue = longPath;
+    rig.frames(2);
+    CHECK_MSG(rig.pointAt(cueId), "the box with a long path");
+    rig.click();
+    rig.key(ImGuiKey_End);
+    rig.type("x");
+    rig.key(ImGuiKey_Enter);
+    CHECK_MSG(audio.cue == longPath + "x", "a 704-byte path keeps every byte of it when a letter is added at its end (" + std::to_string(audio.cue.size()) + " bytes)");
+}
+
+void testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain() {
+    InspectorRig rig;
+    auto& audio = rig.registry.emplace<AudioSourceComponent>(rig.entity);
+    audio.cue = "tests/audio/retry.cue";
+    SoundCueLibrary& library = SoundCueLibrary::For(rig.registry);
+    // The failure the library remembers (a path it could not read is not read again until something forgets it).
+    CHECK(library.Acquire(audio.cue) == nullptr);
+    CHECK_MSG(library.Count() == 1u, "(premise: the failure is kept)");
+    audio.failedToLoad = true;
+    rig.frames(3);
+    const ImGuiID retryId = rig.idOf("Retry Load");
+    CHECK_MSG(rig.pointAt(retryId, 30.0f), "a failed source offers Retry Load");
+    if (rig.hovered != retryId) return;
+    rig.click();
+    CHECK_MSG(!audio.failedToLoad, "Retry Load clears the failure");
+    CHECK_MSG(library.Count() == 0u, "and makes the library forget the cue it remembered as missing, so the next start reads the file again");
+
+    // A source with no cue that failed on its CLIP: Retry only clears the flag, and touches no library.
+    audio.cue.clear();
+    audio.failedToLoad = true;
+    SoundCueLibrary::For(rig.registry).Insert("tests/audio/other.cue", R"({"Clips": ["generated:a"]})");
+    rig.frames(2);
+    CHECK_MSG(rig.pointAt(retryId, 30.0f), "a clip that failed offers it too");
+    rig.click();
+    CHECK_MSG(!audio.failedToLoad && SoundCueLibrary::For(rig.registry).Count() == 1u, "Retry on a clip clears the flag and leaves the cue library alone");
+}
+
 void testTheQueuedPlayMakesTheEffectAtTheEndOfTheTickAndItsTokenNamesIt() {
     TempFile file("test_feedback_queued.prefab");
     writeSparkPrefab(file.path, RootScript::None);
@@ -2725,6 +2897,8 @@ void runTests() {
     testACueSourceIsHeardAtTheCuesVolumeAndPitchTimesItsOwn();
     testACueSourceNeverTouchesTheHashTheLedgerOrASimulationStream();
     testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared();
+    testTheInspectorsCueFieldIsAppliedOnEnterOrWhenLeftAndNotAtEveryKey();
+    testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain();
     testARenamedCueFileIsFollowedByTheSourcesThatNameIt();
     testScaleCountRoundsHalfUpHasAFloorOfOneAndReadsNonsenseAsNoScale();
     testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks();
@@ -2774,4 +2948,4 @@ void runTests() {
     testTheCountIsHashedStateSoAReplayAndACorruptionAreSeen();
 }
 
-TEST_MAIN("test_feedback", 20681)
+TEST_MAIN("test_feedback", 20704)
