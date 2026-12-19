@@ -7,8 +7,8 @@ It says what S20 changed, what the cloud session has and has not checked, what i
 here unchanged and are not repeated: a failing check is a finding and never a number to re-pin; run each executable once (Smart App Control); absolute paths for anything you keep; record each
 machine's OS, CPU, GPU, driver, compiler, CMake and SDK versions; report on a branch, not `main`.
 
-The work is [card S20](2026-11-27-plan/cards/S20.md) of the [detailed plan](2026-11-27-detailed-plan.md), Wave 4 lane C, on branch `wave4/c`, on top of `9be84c5`. **Steps 1 to 3 only.** Steps 4 to 6 (the save
-envelope and slots, the checkpoint contract, the close-out of slots) are planned for round 2, on the merged tree after S19, and nothing of them exists: this file does not cover them.
+The work is [card S20](2026-11-27-plan/cards/S20.md) of the [detailed plan](2026-11-27-detailed-plan.md), Wave 4 lane C, on branch `wave4/c`, on top of `9be84c5`. **Steps 1 to 3 are round 1 (V1 to V13); round 2 (lane D, `wave4/d`, on `976be35`) is steps 4 and 6 and the MEASUREMENT half of step 5: the save envelope and slots, and a table of what a slot does not bring back (V14 to V20 below, and the section "Round 2" after the review pass's).
+The checkpoint contract itself, a runtime snapshot that brings the hidden state back, is NOT built and waits for the owner's word (card S20, open question 4).**
 **The code to verify** is the tip of that branch at which this file exists. **Nobody has run any of it on Windows, macOS or a real monitor: the cloud box is Linux, runs as root, has a software
 Vulkan device and no display but Xvfb's, and everything below that says "Windows" or "on each laptop" is the part that is yours.**
 
@@ -87,6 +87,23 @@ the rest are rejected with the evidence in the tip commit's report. What changes
 - **The determinism claim is narrower and is held by cases.** "A replay gives the same result under any settings file" holds for a game whose ticks do not read one; they do through the UI scale (`widgets.uiScale`), the window's shape (a camera rig) and the frame cadence (H1, H3). Nothing for
   the machines to do: V10 stays the check that the tick did not move.
 
+## Round 2 (steps 4 to 6): what changed for the machines
+
+[UPGRADING.md](../../UPGRADING.md) has the entry "S20, steps 4 to 6". In short, what a game sees (all of it opt-in: the engine never writes a slot, and a run that uses none records, hashes and replays as before):
+
+- **`SaveGame`** (`src/core/SaveGame.hpp`): `Write`, `Read`, `List`, `Delete` and `Restore` for save slots, files `<folder>/<name>.sav` holding `{Version, Slot{Name, PlayTime, Scene, EngineVersion, SavedAt}, Globals, Snapshot}`; the game gives `PlayTime` and `SavedAt` and the
+  engine reads no clock for either; a name cannot leave the folder; N generations (default 3: `x.sav`, `.bak`, `.bak2`) rotate so that a writer killed at any step leaves a whole slot; `List` reads the head and the last bytes of each file and never a snapshot; a slot from a newer build is refused and never moved; a table of migration hops, empty at version 1.
+- **`Restore` is a Replace through the scene manager** (`SceneManager::RequestRestore`, `SceneSerializer::DeserializeSnapshot`), applied at the frame boundary; a recording of a run that restored holds `load <tick> replace saves/<slot>.sav` and the next checkpoint, and NOT the slot's bytes, so a replay needs the same slot. A different slot diverges at the checkpoint on or after the load, at most 59 ticks later (the `load` line has no hash: adding one would change the replay format, card S20 open question 5).
+- **What a slot does not bring back** (measured, ARCHITECTURE.md 8j has the table): a body's sleep state, a script's `state`, the clock inside the scene and the random streams. A restore alone continues differently from the original from its first hash; with the four put back by hand the 61 hashes are identical. **`SnapshotMode::Runtime`, the step that would bring them back, is not built.**
+- **`UserFile::ReadRange` and `WriteOptions::beforeCommit`**, two additions to the file layer, and **`tests/settings_host.cpp`** with two modes more (`slot-write`, `slot-check`) for the steps below.
+- **No script ABI change** (no 14.17: 14.16 stays, the context stays 208 bytes), no scene key, component, hash, replay format, shader or CMake option.
+
+**Values that moved on purpose: none.** Every pin of round 1's list above is unchanged, and the cloud's `replay` and corpus runs of this round say so (the card's As built, round 2, has them).
+
+What the cloud ran for round 2, on Linux, GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, as root and (for `test_savegame`) as `nobody`: every case of `test_savegame` (1729 checks in the minimal configuration, 1734 with the plugin, 1747 with a `de_DE.UTF-8` as well; 76 of them exist only where a process can fork), including a forked writer killed with `SIGKILL` at six steps of a three-generation rotation, a read-only folder by dropping to `nobody`, and the whole measurement. `settings_host`'s two new modes were run once by hand: four writes, a fifth killed at `commit`, and a check that read generation 4 whole.
+
+**What it could not run, and who can** (the steps are V14 to V20): Windows and MSVC (the rename over a scanner-held slot, `TerminateProcess` in the middle of a rotation, a slot folder with a non-ANSI name, the Windows branch of the floor); the same bytes and the same hash of a slot on every machine's CPU and compiler; what the extra copy per save and the rotation cost on a real disk; a game that adopts slots. **Neither game is on the cloud box**, so nothing here was run against Penumbra (pin `1a05128`) or Magic Portals (pin `1fc77be`).
+
 ## The expectations, written down first
 
 | What | Expected | Why |
@@ -99,6 +116,11 @@ the rest are rejected with the evidence in the tip commit's report. What changes
 | A write while it is held for 3 s | fails with a sentence that names `could not replace` and the system's reason; the old file reads whole; no `.tmp-` file is left | V3 |
 | A write whose process is ended by `Stop-Process -Force` after `HALF` | `check` reads the PREVIOUS generation from the primary; the folder holds a `.tmp-` file of about half the bytes; the next write succeeds | V4 |
 | `apply` of a mode this monitor lists | `Video.FullscreenMode: WxH at N Hz` asked, the monitor visibly changes mode, verdict PASS | V7 |
+| `test_savegame` on MSVC (round 2) | 0 failures; the killed-writer and read-only-folder cases say `NOT CHECKED`, so the suite ends Skipped (exit 77) there as `test_userdata` does; the checks it makes are 1653 or more (1729 on Linux minus the 76 that need `fork`), `[S20] checks that exist only where a process can fork ...: 0`, and the `[S20 measured]` table the same as Linux's | V14 |
+| A slot write while its file is held open for 150 ms / for the whole write / while its `.bak` is held | succeeds / fails naming `could not replace` and the old slot reads whole / succeeds with a warning that the older generations were not moved up | V15 |
+| A slot write ended by `Stop-Process -Force` at `temp-half`, `rotate-1-2`, `rotated` or `commit` | `slot-check` reads the last finished generation (4) from the primary, `recovered=no`, with a `.tmp-` leftover and the older generations as V16 lists them for that step; the next write succeeds | V16 |
+| A slot folder with a non-ANSI name | `slot-write`, `slot-check` and `List` work through it | V17 |
+| The slot written with `GENERATION=1 GENERATIONS=1` | 1,314 bytes, md5 `a66cb434b551d5f217c49fa7f0c45a78`, `restored hash=0c4791ef5ea25171` on every machine (the Linux value) | V18 |
 
 ## The checklist
 
@@ -258,7 +280,7 @@ Expect the checkpoints unchanged and every corrupted-checkpoint control caught a
 ctest --test-dir build -C Release -R "test_json|test_savegame|test_inputmap" --output-on-failure -V
 ```
 
-Expect all three to RUN their comma-locale legs (the PC's `German_Germany.1252` or `German`, a Mac's `de_DE`): `test_json` 627 checks and exit 0, `test_savegame` 1145 checks and exit 0 with the plugin beside it, `test_inputmap` its full count and exit 0, and no `NOT CHECKED` line that
+Expect all three to RUN their comma-locale legs (the PC's `German_Germany.1252` or `German`, a Mac's `de_DE`): `test_json` 627 checks and exit 0, `test_savegame` 1747 checks at round 2 (1145 at round 1) and exit 0 with the plugin beside it, `test_inputmap` its full count and exit 0, and no `NOT CHECKED` line that
 names a locale. A suite that ends Skipped here means the locale list of the test (`de_DE.UTF-8`, `de_DE`, `German_Germany.1252`, `German`, `fr_FR.UTF-8`) found nothing on this machine: write down which locales are installed (`Get-WinSystemLocale`, `locale -a`) and the suite is not checked here, which is a
 finding about the machine and not a pass. A failure inside a leg is a finding: it is the reader, the writer or the printf route reading a decimal comma.
 
@@ -284,6 +306,117 @@ hold produces a `.bad-1`, that is the defect the review's mutant M10 stands for,
 No tool for it is committed. With a throwaway program (not committed) call `UserFile::WriteAtomic` 1,000 times on a 4 KB document into a folder on each drive that matters (the NVMe system drive, the laptops' drives, a network or synced folder if a game would save there), once with `WriteOptions::sync = true` and once with it false,
 and write down the milliseconds per write for each, with the drive's model. The cloud's one number (0.33 against 0.01 ms on a VM's `/tmp`) says nothing about a spinning disk or a synced folder. A game saving on every checkpoint, not on every frame, can afford a few milliseconds; a number past 20 ms for a small file is worth saying.
 
+### V14: Round 2's suite on MSVC, Debug and Release, and its floor (the PC)
+
+```
+cmake --build build --config Release --target test_savegame settings_host GameScripts
+ctest --test-dir build -C Release -R test_savegame --output-on-failure -V
+cmake --build build --config Debug --target test_savegame
+ctest --test-dir build -C Debug -R test_savegame --output-on-failure -V
+```
+
+Expect `0 failures` in both, and the suite to END Skipped (exit 77, reported as Skipped by ctest) on Windows even with the plugin and a comma locale present, because the killed-writer case and the read-only-folder case
+say `NOT CHECKED` there (they need `fork` and POSIX permission bits; V15 and V16 are their Windows form). The line `[S20] checks that exist only where a process can fork or drop its privileges: 0` must say 0. The count must be
+at least 1653 (the Linux minimal configuration's 1729 minus the 76 that are POSIX-only: a DERIVED number, never measured on Windows), with the plugin 5 more and with a German locale 13 more. **Write down the real count
+and put it in the Windows branch of `kMinChecks` at the foot of `tests/test_savegame.cpp`** (and the comment above it). Read the `[S20 measured]` lines: they must be the Linux table, row for row (`restore only` 0 and 61; each of
+the single facets 0 and 61; `+ all four` -1 and 0). **A different row is a finding about floating point and not a number to adjust**: write down the row, the compiler flags (`/fp:precise` or `/fp:fast`) and which hash first differed; the measurement says the
+hidden state is these four facts, and another machine disagreeing would say there is a fifth. A failure in a rotation, recovery or List case is a finding in `SaveGame.cpp`: the first failing line names the case.
+
+### V15: A slot's rename over a file somebody holds open (the virus scanner), and a held `.bak`
+
+```
+$S = "$env:TEMP\s20r2"; Remove-Item -Recurse -Force $S -ErrorAction SilentlyContinue; New-Item -ItemType Directory $S | Out-Null
+$env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\saves"; $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"
+1..3 | ForEach-Object { $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "$_"; .\build\tests\Release\settings_host.exe }
+# (a) the slot held for 150 ms, others may read it
+$env:SUPERSONIC_SETTINGS_HOST_GENERATION = "4"
+$hold = [System.IO.File]::Open("$S\saves\host.sav", 'Open', 'Read', 'Read')
+$p = Start-Process .\build\tests\Release\settings_host.exe -NoNewWindow -PassThru -RedirectStandardOutput "$S\v15a.txt"
+Start-Sleep -Milliseconds 150; $hold.Close(); $p.WaitForExit(); Get-Content "$S\v15a.txt"; $p.ExitCode
+# (b) held for the whole write
+$env:SUPERSONIC_SETTINGS_HOST_GENERATION = "5"
+$hold = [System.IO.File]::Open("$S\saves\host.sav", 'Open', 'Read', 'Read')
+$p = Start-Process .\build\tests\Release\settings_host.exe -NoNewWindow -PassThru -RedirectStandardOutput "$S\v15b.txt"
+$p.WaitForExit(); $hold.Close(); Get-Content "$S\v15b.txt"; $p.ExitCode
+$env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; .\build\tests\Release\settings_host.exe
+# (c) the .bak held, so the rotation cannot move it up
+$env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "6"
+$hold = [System.IO.File]::Open("$S\saves\host.sav.bak", 'Open', 'Read', 'Read')
+$p = Start-Process .\build\tests\Release\settings_host.exe -NoNewWindow -PassThru -RedirectStandardOutput "$S\v15c.txt"
+$p.WaitForExit(); $hold.Close(); Get-Content "$S\v15c.txt"; $p.ExitCode
+$env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; .\build\tests\Release\settings_host.exe
+```
+
+Expect (a) `wrote slot generation 4 ... rotated yes` and exit 0 (the renames retry six times over 420 ms on Windows). Expect (b) `slot write failed: ...` with the system's reason, exit 1, and the check after it to read `generation-global=4` from the primary
+with no `.tmp-` file in the folder. Expect (c) exit 0 with a `slot write warning: the older generations of ... could not be moved up (...); the new save was written without a backup`, and the check to read `generation-global=6`. **If (b) SUCCEEDS**,
+`fs::rename` replaced a file that was open without delete sharing (POSIX rename semantics on a recent Windows 10 or 11 when the other handle has `FILE_SHARE_DELETE`): write down the Windows build; it is not a failure. If (a) fails, 420 ms is too
+short for this machine's scanner: write down what held the file and for how long and the retry count in `renameReplace` (`SaveGame.cpp`) is the thing to change. If (c) fails the save instead of warning, the rotation's failure is not being turned into "no backup".
+Git Bash: the same with `exec 3< file`-style holds does not hold a Windows share mode; use the PowerShell form.
+
+### V16: A writer ended by `TerminateProcess` at each step of a rotation
+
+```
+$S = "$env:TEMP\s20r2"; $env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\saves"
+foreach ($step in 'temp-half','rotate-1-2','rotated','commit') {
+  Remove-Item -Recurse -Force "$S\saves" -ErrorAction SilentlyContinue
+  $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"; Remove-Item Env:SUPERSONIC_SETTINGS_HOST_STALL_STEP -ErrorAction SilentlyContinue
+  1..4 | ForEach-Object { $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "$_"; .\build\tests\Release\settings_host.exe | Out-Null }
+  $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "5"; $env:SUPERSONIC_SETTINGS_HOST_STALL_STEP = $step; $env:SUPERSONIC_SETTINGS_HOST_STALL_MS = "60000"
+  $p = Start-Process .\build\tests\Release\settings_host.exe -NoNewWindow -PassThru -RedirectStandardOutput "$S\v16-$step.txt"
+  while (-not (Select-String -Path "$S\v16-$step.txt" -Pattern 'STEP' -Quiet -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 100 }
+  Stop-Process -Id $p.Id -Force; Start-Sleep -Milliseconds 300
+  Remove-Item Env:SUPERSONIC_SETTINGS_HOST_STALL_STEP; Remove-Item Env:SUPERSONIC_SETTINGS_HOST_STALL_MS
+  "== killed at $step"; $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; .\build\tests\Release\settings_host.exe
+  $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "6"; .\build\tests\Release\settings_host.exe
+}
+```
+
+Git Bash form of the loop body: start the host with `&`, wait for `STEP` in its output file, `kill -9 $!` (which is `TerminateProcess` under MSYS), and run the same checks. Expect, for every step: `read: Ok generation=0 recovered=no generation-global=4` (the kill is before
+the rename over the primary, so the slot is the last write that finished), `list: host readable=yes`, one `host.sav.tmp-<12 hex digits>` left over, and the next write succeeding (`wrote slot generation 6`). What else the folder holds depends on the step, and is the rotation's own order
+(older generations are moved up first, then the primary is copied to `.bak`, then the new file replaces the primary): at `temp-half` and `rotate-1-2` the primary (generation 4), `.bak` (3) and `.bak2` (2); at `rotated` the primary (4) and `.bak2` (3) and NO `.bak` (it has just
+been moved up and the new one is not made yet); at `commit` the primary (4), `.bak` (4, the copy) and `.bak2` (3). Every file named is whole, and `read` is of the primary in all four. (The cloud's run of `commit` on Linux read generation 4 with the three files whole, 1,314 bytes each.)
+**If `read` says Damaged or Missing, or the primary is half a file**, the rename is not atomic on this file system (`fsutil fsinfo volumeinfo`) or the rotation lost the slot: stop and report which step.
+
+### V17: A slot folder with a name that is not ANSI
+
+```
+$S = "$env:TEMP\s20r2"; $odd = "$S\Zo$([char]0x00EB) $([char]0x00DC)nal $([char]0x65E5)\saves"
+$env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = $odd; $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"
+1..3 | ForEach-Object { $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "$_"; .\build\tests\Release\settings_host.exe }
+$env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; .\build\tests\Release\settings_host.exe
+```
+
+Expect three writes and a check that lists `host readable=yes older=2`, reads generation 3 and shows the three files. The folder's name is passed as a path (the code reads it wide), the SLOT's name is cleaned to ASCII (`CleanSlotName`), so a non-ANSI slot NAME becomes underscores by design, and a game that wants one shows its own `Slot.Name` (any UTF-8, up to 128 bytes).
+`UserDataDirectory` itself reads `%APPDATA%` wide, so a profile with a non-ANSI name is V5's. A failure here (the write succeeds and `List` or `Read` cannot find the file, or the reverse) is `UserFile::ReadRange` or `ReadWhole` opening a narrow path: write down the name and the error text.
+
+### V18: The same bytes and the same hash on every machine
+
+```
+$S = "$env:TEMP\s20r2"; Remove-Item -Recurse -Force "$S\one" -ErrorAction SilentlyContinue
+$env:SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER = "$S\one"; $env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-write"; $env:SUPERSONIC_SETTINGS_HOST_GENERATION = "1"; $env:SUPERSONIC_SETTINGS_HOST_GENERATIONS = "1"
+.\build\tests\Release\settings_host.exe
+(Get-Item "$S\one\host.sav").Length; (Get-FileHash -Algorithm MD5 "$S\one\host.sav").Hash
+$env:SUPERSONIC_SETTINGS_HOST_MODE = "slot-check"; .\build\tests\Release\settings_host.exe
+```
+
+Run it on the PC and on each laptop (and in Debug and Release). Expect `1314` bytes, MD5 `a66cb434b551d5f217c49fa7f0c45a78` and `restored hash=0c4791ef5ea25171`: the values the cloud measured on Linux (GCC 13.3), and a slot carries no machine, clock or path. The file is the writer's text, so a Windows
+build that wrote CRLF or another float text would change the length and the MD5 (the temp is opened `wb`, and `Json::Writer` prints the shortest text that reads back, with a point); the hash is what a registry makes of the same bytes. **If the MD5 differs and the hash does not**, the text differs and the world is
+the same: diff the two files and report the first differing line (it is a float's text or a line ending). **If the hash differs**, `StateHash` or the codec reads the same bytes into another world on this machine: that is a determinism finding of the first order, so keep the file and report it with the compiler, CPU and flags.
+Copy the file the PC wrote to a laptop and run `slot-check` there with `SUPERSONIC_SETTINGS_HOST_SLOT_FOLDER` pointing at it: the same hash from the PC's bytes is the claim that a slot moves between machines.
+
+### V19: What the rotation and the extra copy cost on the owner's disks
+
+No tool for it is committed. With a throwaway program (not committed) call `SaveGame::Write` 200 times on a world whose snapshot is about 2 MB (a few thousand entities), into a folder on each drive that matters (the NVMe system drive, the laptops' drives, a synced or network
+folder if a game would save there), with `generations = 1` and `generations = 3` and with `sync = true` and `false`, and write down the milliseconds per save for each, with the drive's model. A save writes the new file, copies the old primary to `.bak` (one more full write of the file through its own temp),
+renames each older generation once and syncs the file and the folder: so a save costs about two writes of the slot's size where V13's settings file cost one, and the cloud measured NOTHING for it. A game saving at a checkpoint can afford tens of milliseconds; a number past 100 ms for 2 MB is worth saying, and the answer
+for such a game is `generations = 1` or a smaller snapshot, not a change here.
+
+### V20: A real game's restore, recorded and replayed (an agent with the games' checkouts)
+
+Neither game is on the cloud box and neither uses slots, so this is the first run of `SaveGame` inside a game. If a game adopts them: write a slot from a layer's `OnFixedUpdate` with the game's own `PlayTime` and `SavedAt`, restore it with `SaveGame::Restore(registry, folder, "<slot>")`
+at a menu action, record a run that does so (`--record`), and replay it with `--replay` and `--user-data` pointing at a folder that holds THE SAME slot: expect `Replay reproduced N of N`, and in the recording one `load <tick> replace saves/<slot>.sav` line. Replay it against a folder whose slot differs: expect `Replay diverged` at the checkpoint on or after the load.
+A game whose recording holds a restore but ships no slot fails its replay by design: keep the slot with the recording. Record which engine pin the game was on and what its own suites said; a game's test that read `SceneManager::HasPending()` is unchanged (a queued restore is pending, as a queued load is).
+
 ## Outcome
 
-(empty: append the results of V1 to V13 here, on a branch, with each machine's versions.)
+(empty: append the results of V1 to V20 here, on a branch, with each machine's versions.)
