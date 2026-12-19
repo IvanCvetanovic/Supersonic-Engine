@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <vector>
 
 #include "core/Activation.hpp"
 #include "core/EntityIds.hpp"
@@ -144,22 +145,32 @@ bool WorldBounds(const entt::registry& registry, entt::entity entity, glm::vec3&
 }
 
 bool SceneBounds(const entt::registry& registry, glm::vec3& outMin, glm::vec3& outMax) {
-    bool any = false;
-    glm::vec3 lo(std::numeric_limits<float>::max());
-    glm::vec3 hi(std::numeric_limits<float>::lowest());
-    for (const entt::entity entity : registry.view<TransformComponent>()) {
-        if (!Activation::IsActive(registry, entity)) continue;
-        glm::vec3 entityLo(0.0f);
-        glm::vec3 entityHi(0.0f);
-        if (!WorldBounds(registry, entity, entityLo, entityHi)) continue;
-        lo = glm::min(lo, entityLo);
-        hi = glm::max(hi, entityHi);
-        any = true;
+    // Two passes over the same rule: what is DRAWN (a visible renderable, active in the hierarchy) is the picture a view is fitted to; a scene
+    // that draws nothing (a level of trigger volumes and colliders) has no picture, and its solids are what there is to frame.
+    for (const bool drawnOnly : {true, false}) {
+        bool any = false;
+        glm::vec3 lo(std::numeric_limits<float>::max());
+        glm::vec3 hi(std::numeric_limits<float>::lowest());
+        for (const entt::entity entity : registry.view<TransformComponent>()) {
+            if (drawnOnly) {
+                const auto* renderable = registry.try_get<RenderableComponent>(entity);
+                if (renderable == nullptr || !renderable->isVisible) continue;
+            }
+            if (!Activation::IsActive(registry, entity)) continue;
+            glm::vec3 entityLo(0.0f);
+            glm::vec3 entityHi(0.0f);
+            if (!WorldBounds(registry, entity, entityLo, entityHi)) continue;
+            lo = glm::min(lo, entityLo);
+            hi = glm::max(hi, entityHi);
+            any = true;
+        }
+        if (any) {
+            outMin = lo;
+            outMax = hi;
+            return true;
+        }
     }
-    if (!any) return false;
-    outMin = lo;
-    outMax = hi;
-    return true;
+    return false;
 }
 
 bool SelectionCentre(const entt::registry& registry, entt::entity entity, glm::vec3& outCentre) {
@@ -185,7 +196,13 @@ DropPoint DropPointUnderRay(entt::registry& registry, const CameraComponent& cam
     if (!IsPlaneView2D(camera) && std::isfinite(length) && length > 1e-6f && isFinite3(ray.origin)) {
         const glm::vec3 direction = ray.direction / length;
 
-        const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, ray.origin, direction, kQueryRange, ignore, false);
+        // Not from inside: an eye inside a room's volume (or any solid a collider surrounds) would otherwise "hit" it at distance 0, the eye itself,
+        // and every drop would land on the camera.
+        QueryFilter filter;
+        filter.ignore = ignore;
+        filter.includeTriggers = false;
+        filter.hitFromInside = false;
+        const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, ray.origin, direction, kQueryRange, filter);
         if (hit.hit) {
             collider.hit = true;
             collider.point = hit.point;
@@ -217,15 +234,45 @@ bool DropToGround(entt::registry& registry, entt::entity entity) {
     // The queries below read the resolved world matrices; this is one command, not a per-frame cost.
     TransformSystem::UpdateWorldTransforms(registry);
 
-    glm::vec3 lo(0.0f);
-    glm::vec3 hi(0.0f);
-    if (!WorldBounds(registry, entity, lo, hi)) return false;
+    // What falls is the entity and everything that hangs from it (a prefab is a root with children, and a group has no box of its own): the
+    // box round all of it, less any child that is switched off (it is not in the picture, and a hidden one far below would pull the rest through
+    // the floor). The root's own state is not asked: an entity the author switched off can still be put on the ground.
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    bool any = false;
+    for (const entt::entity member : registry.view<TransformComponent>()) {
+        if (!TransformSystem::IsDescendantOf(registry, member, entity)) continue;
+        bool off = false;
+        for (entt::entity up = member; up != entity && up != entt::null; ) {
+            if (registry.all_of<InactiveComponent>(up)) { off = true; break; }
+            const auto* hierarchy = registry.try_get<HierarchyComponent>(up);
+            up = hierarchy != nullptr ? hierarchy->parent : entt::null;
+        }
+        if (off) continue;
+        glm::vec3 memberLo(0.0f);
+        glm::vec3 memberHi(0.0f);
+        if (!WorldBounds(registry, member, memberLo, memberHi)) continue;
+        lo = glm::min(lo, memberLo);
+        hi = glm::max(hi, memberHi);
+        any = true;
+    }
+    if (!any) return false;
     const glm::vec3 bottom((lo.x + hi.x) * 0.5f, lo.y, (lo.z + hi.z) * 0.5f);
 
-    // The first collider below the bottom centre, the entity's own ignored; the ground plane when there is none.
+    // The first collider below the bottom centre that is NOT part of what falls (its own colliders are not the ground it lands on, or the
+    // second press would sink it onto its own foot); the ground plane when there is none. Every hit is read, nearest first, and the subtree's
+    // are skipped, so nothing is switched off and on again to hide it. A ray that starts inside a solid hits it at distance 0 and leaves the
+    // entity where it is, as it must for one already sunk into a floor.
     float restY = 0.0f;
-    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, bottom, glm::vec3(0.0f, -1.0f, 0.0f), kQueryRange, entity, false);
-    if (hit.hit) restY = hit.point.y;
+    QueryFilter filter;
+    filter.includeTriggers = false;
+    std::vector<PhysicsSystem::RayHit> hits;
+    PhysicsSystem::RaycastAll(registry, bottom, glm::vec3(0.0f, -1.0f, 0.0f), kQueryRange, filter, hits);
+    for (const PhysicsSystem::RayHit& hit : hits) {
+        if (TransformSystem::IsDescendantOf(registry, hit.entity, entity)) continue;
+        restY = hit.point.y;
+        break;
+    }
 
     // Down only: a thing already resting, or below the surface it would "drop" onto, is left where it is.
     const float delta = restY - bottom.y;

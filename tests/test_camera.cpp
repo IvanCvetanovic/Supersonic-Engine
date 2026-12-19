@@ -1651,15 +1651,15 @@ static void testTheSceneBoundsAreTheUnionOfWhatIsDrawnAndSwitchedOn() {
     CHECK_MSG(lo == glm::vec3(7.0f) && hi == glm::vec3(7.0f), "and the outputs are left alone");
 
     addDrawn(registry, glm::vec3(-10.0f, 0.0f, 0.0f));
-    addBoxCollider(registry, glm::vec3(0.0f, 20.0f, 0.0f), glm::vec3(2.0f));
+    addDrawn(registry, glm::vec3(0.0f, 20.0f, 0.0f));
     const entt::entity bare = registry.create();
     registry.emplace<TransformComponent>(bare).position = glm::vec3(500.0f);
     const entt::entity off = addDrawn(registry, glm::vec3(1000.0f, 0.0f, 0.0f));
     CHECK(Activation::SetActive(registry, off, false));
 
     CHECK(Placement::SceneBounds(registry, lo, hi));
-    CHECK_MSG(near3(lo, glm::vec3(-10.5f, -0.5f, -1.0f), 1e-5f), "the low corner of the drawn thing and the collider");
-    CHECK_MSG(near3(hi, glm::vec3(1.0f, 21.0f, 1.0f), 1e-5f), "the high corner: neither the bare entity at 500 nor the switched-off one at 1000 counts");
+    CHECK_MSG(near3(lo, glm::vec3(-10.5f, -0.5f, -0.5f), 1e-5f), "the low corner of the drawn things");
+    CHECK_MSG(near3(hi, glm::vec3(0.5f, 20.5f, 0.5f), 1e-5f), "the high corner: neither the bare entity at 500 nor the switched-off one at 1000 counts");
 }
 
 static void testTheSelectionCentreIsTheBoundsCentreElseTheOrigin() {
@@ -1766,7 +1766,7 @@ static void testDropToGroundFallsBackToTheGroundPlaneAndNeverLifts() {
     CHECK(registry.get<TransformComponent>(nothing).position.y == 7.0f);
 }
 
-static void testDropToGroundMovesAChildThroughItsWorldMatrix() {
+static void testDropToGroundMovesAChildByTheWorldMoveRunBackThroughItsParent() {
     entt::registry registry;
     addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
     const entt::entity parent = registry.create();
@@ -1988,6 +1988,109 @@ static void testASideViewDropsOnItsOwnPlaneToo() {
     CHECK(Placement::ChooseDropPoint(top, Ray{glm::vec3(1.0f, 20.0f, 2.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, {}, {}).source == Placement::DropSource::Plane);
 }
 
+static void testTheSceneBoundsAreWhatIsDrawnNotWhatIsInvisibleOrOnlySolid() {
+    entt::registry registry;
+    addDrawn(registry, glm::vec3(0.0f));
+    // A hidden mesh, and a trigger volume that is only a collider: neither is in the picture, and a view fitted to them shows empty space.
+    const entt::entity hidden = addDrawn(registry, glm::vec3(300.0f, 0.0f, 0.0f));
+    registry.get<RenderableComponent>(hidden).isVisible = false;
+    addBoxCollider(registry, glm::vec3(0.0f, 0.0f, -800.0f), glm::vec3(10.0f), true);
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    CHECK(Placement::SceneBounds(registry, lo, hi));
+    CHECK_MSG(near3(lo, glm::vec3(-0.5f), 1e-5f) && near3(hi, glm::vec3(0.5f), 1e-5f), "only the visible mesh");
+
+    // A scene of nothing but colliders has no picture to fit to; its solids are what there is, rather than "nothing to frame".
+    entt::registry solids;
+    addBoxCollider(solids, glm::vec3(0.0f, 20.0f, 0.0f), glm::vec3(2.0f));
+    const entt::entity invisible = addDrawn(solids, glm::vec3(0.0f, 0.0f, 50.0f));
+    solids.get<RenderableComponent>(invisible).isVisible = false;
+    CHECK(Placement::SceneBounds(solids, lo, hi));
+    CHECK_MSG(near3(lo, glm::vec3(-1.0f, -0.5f, -1.0f), 1e-5f) && near3(hi, glm::vec3(1.0f, 21.0f, 50.5f), 1e-5f), "nothing is drawn: every box there is");
+}
+
+static void testTheEyeInsideASolidDropsOnTheSurfaceBeyondIt() {
+    entt::registry registry;
+    addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    addBoxCollider(registry, glm::vec3(0.0f), glm::vec3(40.0f));   // a room's volume, around the eye
+    TransformSystem::UpdateWorldTransforms(registry);
+    CameraComponent camera;
+    camera.position = glm::vec3(0.0f, 10.0f, 0.0f);
+    const Placement::DropPoint dropped = Placement::DropPointUnderRay(registry, camera, Ray{glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, false, glm::vec3(1.0f));
+    CHECK(dropped.source == Placement::DropSource::Collider);
+    CHECK_MSG(near3(dropped.point, glm::vec3(0.0f, 0.0f, 0.0f), 1e-4f), "the floor, not the eye (the solid the ray began in is skipped)");
+}
+
+// A child whose LOCAL transform is what it was given (TransformSystem::SetParent keeps the WORLD one and rewrites the local).
+static void adopt(entt::registry& registry, entt::entity child, entt::entity parent) {
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+}
+
+static void testDropToGroundIgnoresItsOwnSubtreeAndCountsItsBounds() {
+    entt::registry registry;
+    addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const entt::entity root = addDrawn(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+    // A child that hangs below the root's own box, with a collider: it is part of what falls, not the ground it falls on.
+    const entt::entity foot = addBoxCollider(registry, glm::vec3(0.0f, -3.0f, 0.0f), glm::vec3(1.0f));
+    adopt(registry, foot, root);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    CHECK(Placement::DropToGround(registry, root));
+    CHECK_MSG(std::fabs(registry.get<TransformComponent>(root).position.y - 3.5f) < 1e-4f, "the lowest thing of the subtree (the foot's bottom, 1.5) rests on the floor: 5 - 1.5");
+    CHECK_MSG(!Placement::DropToGround(registry, root), "a second press is not a sink");
+    CHECK(std::fabs(registry.get<TransformComponent>(root).position.y - 3.5f) < 1e-4f);
+
+    // A group with no box of its own is dropped by what hangs from it.
+    const entt::entity group = registry.create();
+    registry.emplace<TransformComponent>(group).position = glm::vec3(8.0f, 6.0f, 0.0f);
+    const entt::entity member = addDrawn(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+    adopt(registry, member, group);
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK_MSG(Placement::DropToGround(registry, group), "an entity with no bounds of its own but drawn children");
+    CHECK(std::fabs(TransformSystem::GetWorldMatrix(registry, member)[3].y - 0.5f) < 1e-4f);
+    CHECK(registry.get<TransformComponent>(member).position == glm::vec3(0.0f, 1.0f, 0.0f));
+
+    // A switched-off child does not hold the group up.
+    const entt::entity ghost = addDrawn(registry, glm::vec3(0.0f, -100.0f, 0.0f));
+    adopt(registry, ghost, group);
+    CHECK(Activation::SetActive(registry, ghost, false));
+    registry.get<TransformComponent>(group).position.y = 9.0f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(Placement::DropToGround(registry, group));
+    CHECK(std::fabs(TransformSystem::GetWorldMatrix(registry, member)[3].y - 0.5f) < 1e-4f);
+
+    // And whatever it did to find the floor, the subtree is switched on as it was.
+    CHECK(Activation::IsActive(registry, root) && Activation::IsActive(registry, foot) && Activation::IsActive(registry, group));
+    CHECK(!Activation::IsActive(registry, ghost));
+}
+
+static void testDropToGroundThroughATurnedAndStretchedParent() {
+    entt::registry registry;
+    addBoxCollider(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    const entt::entity parent = registry.create();
+    auto& parentTransform = registry.emplace<TransformComponent>(parent);
+    parentTransform.position = glm::vec3(1.0f, 12.0f, -2.0f);
+    parentTransform.rotation = glm::vec3(0.4f, 0.7f, -0.3f);
+    parentTransform.scale = glm::vec3(1.0f, 2.5f, 0.5f);
+    const entt::entity child = addDrawn(registry, glm::vec3(0.5f, 1.0f, -0.25f), glm::vec3(1.0f, 2.0f, 3.0f));
+    registry.get<TransformComponent>(child).rotation = glm::vec3(0.2f, -0.6f, 0.9f);
+    adopt(registry, child, parent);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const glm::vec3 rotationBefore = registry.get<TransformComponent>(child).rotation;
+    const glm::vec3 scaleBefore = registry.get<TransformComponent>(child).scale;
+    const TransformComponent parentBefore = registry.get<TransformComponent>(parent);
+    CHECK(Placement::DropToGround(registry, child));
+    TransformSystem::UpdateWorldTransforms(registry);
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    CHECK(Placement::WorldBounds(registry, child, lo, hi));
+    CHECK_MSG(std::fabs(lo.y) < 1e-3f, "the world bottom of the child is on the floor, whatever its parent's axes do to a local move");
+    CHECK_MSG(sameBits3(registry.get<TransformComponent>(child).rotation, rotationBefore) && sameBits3(registry.get<TransformComponent>(child).scale, scaleBefore), "its rotation and scale are not touched");
+    CHECK(sameBits3(registry.get<TransformComponent>(parent).position, parentBefore.position) && sameBits3(registry.get<TransformComponent>(parent).rotation, parentBefore.rotation));
+    CHECK_MSG(!Placement::DropToGround(registry, child), "and it rests there");
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2077,7 +2180,7 @@ static void runTests() {
     testAPlaneViewNeverAsksTheWorldWhatIsUnderTheCursor();
     testDropToGroundRestsTheBottomOnTheFirstColliderBelow();
     testDropToGroundFallsBackToTheGroundPlaneAndNeverLifts();
-    testDropToGroundMovesAChildThroughItsWorldMatrix();
+    testDropToGroundMovesAChildByTheWorldMoveRunBackThroughItsParent();
 
     // S23, the review pass.
     testSnapValueNeverTurnsAFiniteValueIntoAnInfinity();
@@ -2088,6 +2191,10 @@ static void runTests() {
     testTheFarPlaneFollowsTheBoxItFramesAndComesBack();
     testAGrazingRayDoesNotThrowADropBeyondTheFarPlane();
     testASideViewDropsOnItsOwnPlaneToo();
+    testTheSceneBoundsAreWhatIsDrawnNotWhatIsInvisibleOrOnlySolid();
+    testTheEyeInsideASolidDropsOnTheSurfaceBeyondIt();
+    testDropToGroundIgnoresItsOwnSubtreeAndCountsItsBounds();
+    testDropToGroundThroughATurnedAndStretchedParent();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
