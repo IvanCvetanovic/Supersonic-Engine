@@ -1897,7 +1897,9 @@ void EditorLayer::frameAll(entt::registry& registry) {
         SetStatus("Nothing to frame: no entity in the scene has a size.");
         return;
     }
-    m_editorCamera.FrameBounds(lo, hi);
+    if (!m_editorCamera.FrameBounds(lo, hi)) {
+        SetStatus("Nothing to frame: the scene reaches further from the origin than a view can show (10 million metres).", true);
+    }
 }
 
 entt::entity EditorLayer::duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount) {

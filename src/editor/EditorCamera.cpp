@@ -41,11 +41,24 @@ constexpr float kPolePitch = 89.99f;
 constexpr float kFramingMargin = 1.1f;
 constexpr float kFarPlaneMargin = 1.25f;
 
+// The editor camera's own far plane, and the one a frame of a small scene brings it back to: CameraComponent's default, which is what the editor
+// camera starts with. Nothing else writes it (the inspector's far field is the scene cameras'), so a frame that only ever grew it left one stray
+// entity's distance in the cluster slices and the shadow far for good.
+constexpr float kBaseFarPlane = 100.0f;
+
+// How far from the origin a box can be and still be framed. Past it the half diagonal of a box of +-2e19 overflows a float (the eye and the far
+// plane went infinite and the projection NaN), and a metre is below the spacing of the floats anyway.
+constexpr float kMaxFrameCoordinate = 1.0e7f;
+
 bool isFinite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-// A box a camera can be framed on: finite and not inverted (a box of no size is allowed, it is a point).
+// A box a camera can be framed on: finite, not inverted (a box of no size is allowed, it is a point) and no further out than a float can frame.
 bool usableBox(const glm::vec3& lo, const glm::vec3& hi) {
-    return isFinite3(lo) && isFinite3(hi) && lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z;
+    if (!isFinite3(lo) || !isFinite3(hi) || lo.x > hi.x || lo.y > hi.y || lo.z > hi.z) return false;
+    const auto inRange = [](const glm::vec3& v) {
+        return std::fabs(v.x) <= kMaxFrameCoordinate && std::fabs(v.y) <= kMaxFrameCoordinate && std::fabs(v.z) <= kMaxFrameCoordinate;
+    };
+    return inRange(lo) && inRange(hi);
 }
 
 // The camera's own vectors for an orientation, through the one function that makes them.
@@ -415,7 +428,13 @@ EditorCamera::Pose EditorCamera::Orbit(const glm::vec3& position, float yaw, flo
 
 float EditorCamera::DollyDepth(const glm::vec3& eye, const glm::vec3& front, const glm::vec3& pivot) {
     if (!isFinite3(eye) || !isFinite3(front) || !isFinite3(pivot)) return kDollyDepthWhenUnknown;
-    return std::clamp(glm::dot(pivot - eye, front), kMinDollyDepth, kMaxDollyDepth);
+    const float ahead = glm::dot(pivot - eye, front);
+    if (ahead >= kMinDollyDepth) return std::min(ahead, kMaxDollyDepth);
+    // The pivot is behind the eye, abeam of it or on it (the selection, flown past). Its depth along the view is no scale to move by there:
+    // the floor made a dolly of 0 and a pan of 7 mm. How far away it is IS a scale, and 10 is the answer when it has none.
+    const float distance = glm::length(pivot - eye);
+    if (distance >= kMinDollyDepth) return std::min(distance, kMaxDollyDepth);
+    return kDollyDepthWhenUnknown;
 }
 
 float EditorCamera::DollyOffset(float depth, float scroll) {
@@ -474,7 +493,8 @@ EditorCamera::Framing EditorCamera::FrameBoundsFor(const CameraComponent& camera
     }
 
     framing.position = centre - camera.front * distance;
-    framing.farPlane = std::max(camera.farPlane, (distance + radius) * kFarPlaneMargin);
+    // The far plane is what THIS box needs, down to the editor camera's own and no lower: it follows the scene both ways.
+    framing.farPlane = std::max(kBaseFarPlane, (distance + radius) * kFarPlaneMargin);
     return framing;
 }
 
@@ -489,6 +509,8 @@ void EditorCamera::SetFlySpeed(float speed) {
 
 void EditorCamera::SetAxisView(AxisView view) {
     const glm::vec3 pivot = Pivot();
+    // A pivot that is not a number (a selection whose centre overflowed) would put the eye at NaN, and a view cannot be turned about nothing.
+    if (!isFinite3(pivot)) return;
     float distance = glm::length(pivot - m_camera.position);
     if (!std::isfinite(distance) || distance < kMinDollyDepth) distance = m_orbitDistance;
     distance = std::clamp(distance, kMinDollyDepth, kMaxDollyDepth);
@@ -532,14 +554,15 @@ void EditorCamera::DollyBy(float scroll) {
     if (!m_hasPivotHint) m_orbitDistance = std::clamp(depth - offset, kMinDollyDepth, kMaxDollyDepth);
 }
 
-void EditorCamera::FrameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax) {
-    if (!usableBox(boundsMin, boundsMax)) return;
+bool EditorCamera::FrameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax) {
+    if (!usableBox(boundsMin, boundsMax)) return false;
     const Framing framing = FrameBoundsFor(m_camera, boundsMin, boundsMax);
     m_camera.position = framing.position;
     m_camera.orthoHeight = framing.orthoHeight;
     m_camera.farPlane = framing.farPlane;
     const float distance = glm::length((boundsMin + boundsMax) * 0.5f - framing.position);
     if (std::isfinite(distance)) m_orbitDistance = std::clamp(distance, kMinDollyDepth, kMaxDollyDepth);
+    return true;
 }
 
 } // namespace Supersonic

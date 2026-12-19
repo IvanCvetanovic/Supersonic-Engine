@@ -101,8 +101,9 @@ public:
     // the look's: a positive yaw turns the view to the right, a positive pitch up. A zero delta returns the pose it was given.
     static Pose Orbit(const glm::vec3& position, float yaw, float pitch, const glm::vec3& pivot, float deltaYaw, float deltaPitch);
 
-    // How far ahead of the eye the pivot is along the view axis, in [0.05, 5000]; a pivot behind the eye or not a number is the floor
-    // or 10 respectively (a dolly never stalls at zero and never runs away).
+    // The scale a dolly and a pan work at, in [0.05, 5000]: how far ahead of the eye the pivot is along the view axis; when it is not ahead (behind
+    // the eye, abeam of it, or within 5 cm of it) its distance from the eye, and 10 when that is under 5 cm too; 10 for a pivot that is not a
+    // number. (A pivot behind the eye used to be the 0.05 floor, which is a dolly that goes nowhere: it never stalls at zero and never runs away.)
     static float DollyDepth(const glm::vec3& eye, const glm::vec3& front, const glm::vec3& pivot);
 
     // How far to move along the view axis for `scroll` wheel notches at `depth` ahead: positive (forward) for a positive scroll. The
@@ -131,16 +132,18 @@ public:
     };
 
     // The pose that fits a world box in the view, looking the way the camera already looks. Perspective: the eye backs off along the
-    // view axis to FramingDistance of the box's bounding sphere (x 1.1), and the far plane grows to hold the box (it never shrinks).
+    // view axis to FramingDistance of the box's bounding sphere (x 1.1), and the far plane is what holds the box.
     // Orthographic: the height is the box's extent along the view's own up and right axes (the wider of the two, at the aspect) x 1.1,
-    // and the eye stands the same distance back with the far plane grown to match. An empty or non-finite box returns the camera as it is.
+    // and the eye stands the same distance back. The far plane is what the box needs and never under the editor camera's own 100 metres, so
+    // it follows the scene down as well as up. An empty or non-finite box, or one further than 1e7 metres from the origin on any axis
+    // (the half diagonal of a box of +-2e19 overflows a float), returns the camera as it is.
     static Framing FrameBoundsFor(const CameraComponent& camera, const glm::vec3& boundsMin, const glm::vec3& boundsMax);
 
     void SetAxisView(AxisView view);                // keeps the distance to the pivot; looks at the pivot
     void OrbitBy(float dxPixels, float dyPixels);   // perspective only: a 2D view stays square
     void PanBy(float dxPixels, float dyPixels);     // both projections, at the pivot's depth
     void DollyBy(float scroll);                     // perspective: toward the pivot; orthographic: the zoom
-    void FrameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax);
+    bool FrameBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax); // false (the camera untouched) for a box FrameBoundsFor cannot use
 
     // The point a view turns about and a dolly runs toward: the selection's centre when the editor hands one in (every frame, from the
     // selection), else the point `OrbitDistance()` ahead of the eye.

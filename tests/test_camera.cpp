@@ -1028,8 +1028,13 @@ static void testTheDollyDepthIsAlongTheViewAxisAndBounded() {
     const glm::vec3 front(0.0f, 0.0f, -1.0f);
     CHECK_NEAR(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, -10.0f)), 10.0f);
     CHECK_MSG(std::fabs(EditorCamera::DollyDepth(eye, front, glm::vec3(3.0f, 0.0f, -10.0f)) - 10.0f) < 1e-4f, "depth along the axis, not the distance");
-    CHECK_MSG(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, 10.0f)) == 0.05f, "a pivot behind the eye is the floor");
-    CHECK(EditorCamera::DollyDepth(eye, front, eye) == 0.05f);
+    // A pivot that is not ahead (behind the eye, abeam of it, or on it) used to be the 0.05 floor, and a dolly at the floor goes nowhere:
+    // the selection flown past stalled the wheel and the middle-button pan. Its DISTANCE is the scale there, and 10 when it has none.
+    CHECK_NEAR(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, 10.0f)), 10.0f);
+    CHECK_NEAR(EditorCamera::DollyDepth(eye, front, glm::vec3(5.0f, 0.0f, 0.0f)), 5.0f);
+    CHECK(EditorCamera::DollyDepth(eye, front, eye) == 10.0f);
+    CHECK_MSG(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, -0.01f)) == 10.0f, "a pivot a centimetre ahead is on the eye");
+    CHECK(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, 1.0e7f)) == 5000.0f);
     CHECK(EditorCamera::DollyDepth(eye, front, glm::vec3(0.0f, 0.0f, -1.0e7f)) == 5000.0f);
     CHECK(EditorCamera::DollyDepth(eye, front, glm::vec3(std::numeric_limits<float>::quiet_NaN())) == 10.0f);
 }
@@ -1162,7 +1167,7 @@ static void testFrameBoundsFitsThePerspectiveViewAndGrowsTheFarPlane() {
     }
 
     const EditorCamera::Framing kept = EditorCamera::FrameBoundsFor(camera, glm::vec3(-1.0f, -1.0f, -11.0f), glm::vec3(1.0f, 1.0f, -9.0f));
-    CHECK_MSG(kept.farPlane == camera.farPlane, "a box that fits inside the far plane leaves it alone: it never shrinks");
+    CHECK_MSG(kept.farPlane == camera.farPlane, "a box that fits inside the far plane leaves it at the editor camera's own 100 metres");
 
     const EditorCamera::Framing far = EditorCamera::FrameBoundsFor(camera, glm::vec3(-100.0f, -100.0f, -1100.0f), glm::vec3(100.0f, 100.0f, -900.0f));
     CHECK_MSG(far.farPlane > camera.farPlane, "a wide scene is not clipped by the 100 metres the editor camera starts with");
@@ -1847,6 +1852,83 @@ static void testAGridFarPastWhatAnIntegerCountsIsNotDrawnAndNotCounted() {
     CHECK_MSG(Placement::EmitXYGrid(far, planeCamera(false, 10.0f, 1.0f, glm::vec2(4.0e6f, 0.0f)), glm::vec2(1.0f)) > 0, "a countable lattice is a grid");
 }
 
+static void testADollyAndAPanStillMoveTheCameraWhenThePivotIsNotAhead() {
+    // The selection is the pivot, every frame: select something, fly past it, and the wheel and the middle-button pan must still move the
+    // view. (With the pivot 10 m behind the eye, ten notches moved the camera 0 m forward and 0.068 m back, and a 500 px pan 0.03 m.)
+    const CameraComponent start = EditorCamera().Get();
+    const glm::vec3 pivots[] = {start.position - start.front * 10.0f, start.position + start.right * 10.0f, start.position};
+    for (const glm::vec3& pivot : pivots) {
+        EditorCamera forward;
+        forward.SetViewportHeight(720.0f);
+        forward.SetPivotHint(pivot);
+        for (int notch = 0; notch < 10; ++notch) forward.DollyBy(1.0f);
+        CHECK_MSG(glm::length(forward.Get().position - start.position) > 1.0f, "ten notches forward move the camera");
+
+        EditorCamera backward;
+        backward.SetPivotHint(pivot);
+        for (int notch = 0; notch < 10; ++notch) backward.DollyBy(-1.0f);
+        CHECK_MSG(glm::length(backward.Get().position - start.position) > 1.0f, "and ten backward");
+
+        EditorCamera panned;
+        panned.SetViewportHeight(720.0f);
+        panned.SetPivotHint(pivot);
+        panned.PanBy(500.0f, 0.0f);
+        CHECK_MSG(glm::length(panned.Get().position - start.position) > 1.0f, "and a 500 pixel pan");
+    }
+}
+
+static void testAFrameOfABoxNoFloatCanFrameLeavesTheCameraAlone() {
+    // The half diagonal of a box of +-2e19 overflows a float (length of (2e19, 2e19, 2e19)), so the eye and the far plane became infinite and
+    // the projection NaN; nothing recovered the far plane. Past 1e7 metres of coordinate there is nothing to frame in a float.
+    const CameraComponent perspective = poseCamera(glm::vec3(1.0f, 2.0f, 3.0f), -90.0f, 0.0f);
+    CameraComponent ortho = planeCamera(false, 10.0f, 1.0f, glm::vec2(1.0f, 2.0f));
+    for (const float extent : {2.0e7f, 2.0e19f, 1.0e30f, 3.0e38f, std::numeric_limits<float>::max()}) {
+        for (const CameraComponent& camera : {perspective, ortho}) {
+            const EditorCamera::Framing framing = EditorCamera::FrameBoundsFor(camera, glm::vec3(-extent), glm::vec3(extent));
+            CHECK_MSG(framing.position == camera.position && framing.orthoHeight == camera.orthoHeight && framing.farPlane == camera.farPlane,
+                      "a box that big is not framed");
+        }
+    }
+    // One stray entity far away, then Home, then a view change: nothing may go infinite on the way.
+    EditorCamera editor;
+    CHECK_MSG(!editor.FrameBounds(glm::vec3(-1.0e20f), glm::vec3(1.0e20f)), "and the camera says it did not");
+    CHECK(editor.FrameBounds(glm::vec3(-1.0f), glm::vec3(1.0f)));
+    editor.FrameBounds(glm::vec3(-1.0e20f), glm::vec3(1.0e20f));
+    editor.SetAxisView(EditorCamera::AxisView::Top);
+    editor.SetOrthographic(true);
+    const CameraComponent& framed = editor.Get();
+    CHECK(std::isfinite(framed.position.x) && std::isfinite(framed.position.y) && std::isfinite(framed.position.z));
+    CHECK(std::isfinite(framed.farPlane) && std::isfinite(framed.orthoHeight));
+    const glm::mat4 projection = framed.getProjectionMatrix();
+    CHECK(std::isfinite(projection[2][2]) && std::isfinite(projection[3][2]));
+
+    // The edge of what is framed still is: a box 1e7 out frames, with finite numbers.
+    const EditorCamera::Framing wide = EditorCamera::FrameBoundsFor(perspective, glm::vec3(-1.0e7f), glm::vec3(1.0e7f));
+    CHECK(std::isfinite(wide.position.x) && std::isfinite(wide.farPlane) && wide.farPlane > 1.0e7f);
+
+    // A pivot that is not a number does not move the camera to NaN either.
+    EditorCamera lost;
+    lost.SetPivotHint(glm::vec3(std::numeric_limits<float>::quiet_NaN()));
+    const CameraComponent before = lost.Get();
+    lost.SetAxisView(EditorCamera::AxisView::Top);
+    CHECK_MSG(std::isfinite(lost.Get().position.x) && std::isfinite(lost.Get().position.y) && std::isfinite(lost.Get().position.z), "an axis view about nothing is no NaN");
+    CHECK_MSG(lost.Get().position == before.position && lost.Get().yaw == before.yaw, "it is no view at all: the camera stays as it was");
+}
+
+static void testTheFarPlaneFollowsTheBoxItFramesAndComesBack() {
+    // One stray entity far from the rest left the far plane huge for good (it only ever grew, and nothing else writes the editor camera's):
+    // the cluster slices and the shadow far follow it, so the depth precision of a small scene was spent on the stray's distance.
+    EditorCamera editor;
+    editor.FrameBounds(glm::vec3(-1000.0f, -1.0f, -1000.0f), glm::vec3(1000000.0f, 1.0f, 1000.0f));
+    CHECK_MSG(editor.Get().farPlane > 1.0e6f, "a wide scene is not clipped");
+    editor.FrameBounds(glm::vec3(-1.0f), glm::vec3(1.0f));
+    CHECK_MSG(editor.Get().farPlane == CameraComponent{}.farPlane, "framed on a small scene again, it is the editor camera's own 100 metres");
+
+    CameraComponent camera = poseCamera(glm::vec3(0.0f), -90.0f, 0.0f);
+    camera.farPlane = 5.0e6f;
+    CHECK(EditorCamera::FrameBoundsFor(camera, glm::vec3(-1.0f), glm::vec3(1.0f)).farPlane == CameraComponent{}.farPlane);
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -1942,6 +2024,9 @@ static void runTests() {
     testSnapValueNeverTurnsAFiniteValueIntoAnInfinity();
     testAMoveIsJudgedAgainstTheRoundingOfTheCoordinatesItIsMadeAt();
     testAGridFarPastWhatAnIntegerCountsIsNotDrawnAndNotCounted();
+    testADollyAndAPanStillMoveTheCameraWhenThePivotIsNotAhead();
+    testAFrameOfABoxNoFloatCanFrameLeavesTheCameraAlone();
+    testTheFarPlaneFollowsTheBoxItFramesAndComesBack();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
