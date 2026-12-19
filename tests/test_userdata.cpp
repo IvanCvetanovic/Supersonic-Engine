@@ -997,6 +997,8 @@ void testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows() {
 } // namespace
 
 static void runTests() {
+    // The platform's own root is what half of these cases ask about: an ambient override (a developer's export, a CI job's) is taken away for the run and put back.
+    ::test::ScopedUnsetEnv ambientOverride("SUPERSONIC_USER_DATA");
     testAnOrdinaryNameIsLeftAlone();
     testASeparatorCannotEscapeTheFolderItNames();
     testTrailingDotsAndSpacesAreStrippedRatherThanReplaced();
@@ -1029,6 +1031,14 @@ static void runTests() {
     testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows();
 }
 
-// 266 measured on Linux (GCC 13.3, as root: a read-only folder is made by dropping to nobody). Windows runs the pure cases and says NOT CHECKED for the POSIX ones, which leaves it
-// Skipped (exit 77), never green; the floor is below what that leaves it with, so a lost case still fails.
-TEST_MAIN("test_userdata", 120)
+// THE FLOOR, per platform, because the cases that run differ. POSIX (Linux, macOS): 270 checks measured on Linux (GCC 13.3, Release), as root and as `nobody`, which is every
+// case running; when every fault-injection leg says NOT CHECKED (a container that can neither drop to nobody nor chmod: the read-only folder, the full disk, the two unreadable-file
+// legs) the per-case counts leave 257, so the floor is 255 - tight enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not
+// measured (no MSVC here): the pure cases and the replace-over-a-file cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor
+// stays at the old conservative 120 until the first MSVC run records the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
+#if defined(_WIN32)
+constexpr int kMinChecks = 120;
+#else
+constexpr int kMinChecks = 255;
+#endif
+TEST_MAIN("test_userdata", kMinChecks)

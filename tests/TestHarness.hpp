@@ -92,6 +92,35 @@ inline std::vector<std::string> tempFilesBeside(const std::string& path) {
     return found;
 }
 
+// Unsets an environment variable for the life of the object and puts back what it held. SUPERSONIC_USER_DATA moves every player folder (S20), so a developer who exports it
+// for portable runs made two suites that assume the platform's own root fail with nothing to say why; a suite that asks "where does it go with nothing set" scrubs it first.
+class ScopedUnsetEnv {
+public:
+    explicit ScopedUnsetEnv(const char* name) : m_name(name) {
+        if (const char* value = std::getenv(name)) {
+            m_had = true;
+            m_value = value;
+        }
+        set(nullptr);
+    }
+    ~ScopedUnsetEnv() { set(m_had ? m_value.c_str() : nullptr); }
+    ScopedUnsetEnv(const ScopedUnsetEnv&) = delete;
+    ScopedUnsetEnv& operator=(const ScopedUnsetEnv&) = delete;
+
+private:
+    void set(const char* value) const {
+#if defined(_WIN32)
+        _putenv_s(m_name.c_str(), value != nullptr ? value : "");
+#else
+        if (value != nullptr) ::setenv(m_name.c_str(), value, 1);
+        else ::unsetenv(m_name.c_str());
+#endif
+    }
+    std::string m_name;
+    std::string m_value;
+    bool m_had{false};
+};
+
 inline bool nearly(float a, float b, float eps = 1e-4f) {
     return std::fabs(a - b) <= eps;
 }

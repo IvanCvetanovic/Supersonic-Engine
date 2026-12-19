@@ -1392,6 +1392,8 @@ static void testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing() {
 }
 
 static void runTests() {
+    // "Nothing given, nothing set" is a statement about a process with no SUPERSONIC_USER_DATA: an ambient one is taken away for the run and put back.
+    ::test::ScopedUnsetEnv ambientOverride("SUPERSONIC_USER_DATA");
     testRecordAndReplayTakePaths();
     testRecordingAReplayIsRefused();
     testAReplayCanBePinnedAndFramed();
