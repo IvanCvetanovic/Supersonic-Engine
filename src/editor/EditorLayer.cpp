@@ -107,6 +107,21 @@ void EditorLayer::SetScriptHostInfo(bool pluginLoaded, const std::string& status
     m_scriptReloadCount = reloadCount;
 }
 
+bool EditorLayer::HasUnsavedEdits(entt::registry& registry) {
+    if (m_sceneManager && m_sceneManager->IsDirty()) return true;
+    // The same three conditions under which handleUndoRedo does not look: an edit is being made, and the scene is changing every frame. Not committed from here either:
+    // that is the step a frame the check's own rule exists to avoid. Without an ImGui context there is no pointer and no item, so nothing is in flight.
+    if (ImGui::GetCurrentContext() &&
+        (ImGuizmo::IsUsing() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+        return true;
+    }
+    if (m_history.CommitIfChanged(registry)) {
+        if (m_sceneManager) m_sceneManager->MarkDirty();
+        return true;
+    }
+    return false;
+}
+
 void EditorLayer::ApplyPendingResize() {
     if (!m_offscreenPass) return;
     if (m_desiredViewportWidth == 0 || m_desiredViewportHeight == 0) return;

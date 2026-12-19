@@ -617,7 +617,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         reloadAsset(path);
         if (m_manifest.isGame) return;
         const std::string& open = m_sceneManager.CurrentPath();
-        const OpenSceneChange change = DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing());
+        OpenSceneChange change = DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing());
+        // The dirty flag lags the edits (the undo check runs every eighth frame and not while a drag is in flight), so a clean answer is asked of the editor before the file is
+        // read over the scene. Only here, where the answer decides something: the question serialises the scene.
+        if (change == OpenSceneChange::Reload && m_editorLayer && m_editorLayer->HasUnsavedEdits(m_registry)) change = OpenSceneChange::KeptBecauseEdited;
         if (change == OpenSceneChange::Ignore) return;
         // The words, and whether the editor's status line may carry them, are AnnounceOpenSceneChange's: a playing scene's answer is the log's alone, because
         // the line moves the viewport and this is a wall-clock event (see its comment).

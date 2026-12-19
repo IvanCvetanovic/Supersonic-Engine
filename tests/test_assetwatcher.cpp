@@ -23,8 +23,12 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/SoundCue.hpp"
+#include "editor/EditorLayer.hpp"
 #include "renderer/EnvironmentSlots.hpp"
+
+#include "imgui.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1635,6 +1639,79 @@ static void testTheOpenSceneRule() {
     CHECK_MSG(DecideOpenSceneChange(scene, ".\\assets\\scenes\\Level1.scene", true, false) == Change::KeptBecauseEdited, "on either side, and the rule after it is the same");
 }
 
+namespace {
+// A context with nothing drawn and nothing to build (the renderer is said to own the textures), so that what ImGui answers about the mouse can be driven by events.
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.ConfigInputTrickleEventQueue = false;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+} // namespace
+
+static void testAnEditTheDirtyFlagHasNotHeardOfIsStillAnUnsavedEdit() {
+    // Review of S31: the watcher decides to read the open scene's file again when the scene is "clean", and the flag it read lags the edits (the undo check runs every eighth
+    // frame, and not while a gizmo is dragged or a field is edited), so a scene file that settled in that window was read over the edit in flight.
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    SceneManager scenes;
+    EditorLayer layer;
+    layer.SetSceneManager(&scenes);
+    SerializationResult loaded;
+    loaded.ok = true;
+    layer.OnSceneLoaded(registry, loaded);   // what a load does: the history's present is this scene
+
+    CHECK_MSG(!layer.HasUnsavedEdits(registry) && !scenes.IsDirty(), "a scene nobody touched has no unsaved edits, and asking changes nothing");
+
+    registry.get<TransformComponent>(entity).position.x = 5.0f;   // an edit through a reference, as every inspector widget and the gizmo make it
+    CHECK_MSG(!scenes.IsDirty(), "the flag has not heard of it (the precondition of the case: it lags)");
+    CHECK_MSG(layer.HasUnsavedEdits(registry), "asked now, the editor looks, and the scene has an unsaved edit");
+    CHECK_MSG(scenes.IsDirty(), "and flags it, as the undo check would have a few frames later");
+    CHECK_MSG(layer.HasUnsavedEdits(registry), "asked again, it is the flag's answer");
+
+    // What a load makes of it: the flag is cleared and the history's present is the loaded scene, so nothing is an edit.
+    scenes.AdoptLoaded("assets/scenes/Level.scene");
+    layer.OnSceneLoaded(registry, loaded);
+    CHECK_MSG(!layer.HasUnsavedEdits(registry) && !scenes.IsDirty(), "a scene that was just opened has none, whatever it held before");
+
+    // An edit in flight is an unsaved edit and is NOT committed from here: the left button is down, as it is for a gizmo drag or a slider, and a step recorded now would be one
+    // of a hundred per drag.
+    {
+        HeadlessImGui imgui;
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        ImGui::NewFrame();
+        registry.get<TransformComponent>(entity).position.x = 9.0f;
+        CHECK_MSG(layer.HasUnsavedEdits(registry), "with the left button down the scene is being edited");
+        CHECK_MSG(!scenes.IsDirty(), "and the answer touched neither the history nor the flag");
+        ImGui::EndFrame();
+
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        ImGui::NewFrame();
+        ImGui::EndFrame();
+        CHECK_MSG(layer.HasUnsavedEdits(registry) && scenes.IsDirty(), "released, the same edit is looked at, recorded and flagged");
+    }
+
+    // Control: with a context and nothing in flight a clean scene is still clean.
+    {
+        scenes.AdoptLoaded("assets/scenes/Level.scene");
+        layer.OnSceneLoaded(registry, loaded);
+        HeadlessImGui imgui;
+        ImGui::NewFrame();
+        CHECK_MSG(!layer.HasUnsavedEdits(registry) && !scenes.IsDirty(), "nothing in flight and nothing changed: clean");
+        ImGui::EndFrame();
+    }
+}
+
 static void testTheOpenScenesAnswerNeverWritesTheStatusLineWhileAGameIsPlaying() {
     // Review of S31: the open scene's file changing is a wall-clock event (the poll runs on the steady clock), and the editor's status line is a row of text drawn
     // ABOVE the viewport panel, so one line of it is a smaller viewport, which is the per-tick ViewportInfo a scene that reads the view (CameraFollowDemo's rig)
@@ -2094,6 +2171,7 @@ static void runTests() {
     testAMetaFileReloadsOnlyItsTexture();
     testTheOpenSceneRule();
     testTheOpenScenesAnswerNeverWritesTheStatusLineWhileAGameIsPlaying();
+    testAnEditTheDirtyFlagHasNotHeardOfIsStillAnUnsavedEdit();
     testAnEnginesOwnMetaWriteIsNotReadBackAsAnEdit();
     testASceneSaveIsNotReadBackAsAnEdit();
     testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnRequest();
@@ -2109,4 +2187,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 524)
+TEST_MAIN("test_assetwatcher", 534)
