@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -297,7 +297,7 @@
+     ++m_epoch;
+     for (auto it = m_entries.begin(); it != m_entries.end();) {
+         // Requested before the load that has just finished began, and not in the one before it: two loads old.
+-        if (it->second->epoch + 1 < m_epoch) {
++        if (it->second->epoch < m_epoch) {
+             auto next = std::next(it);
+             releaseLocked(it);
+             it = next;

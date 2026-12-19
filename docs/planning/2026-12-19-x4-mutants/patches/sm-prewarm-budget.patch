@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -82,7 +82,7 @@
+ }
+ 
+ size_t SceneManager::PrewarmStep(size_t maxUploads) {
+-    return AssetPrefetch::Get().InstallReady(maxUploads);
++    return AssetPrefetch::Get().InstallReady(maxUploads + 1);
+ }
+ 
+ SceneManager::~SceneManager() {

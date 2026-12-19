@@ -1,0 +1,11 @@
+--- a/src/renderer/TextureRegistry.cpp
++++ b/src/renderer/TextureRegistry.cpp
+@@ -288,7 +288,7 @@
+     // failed - a failed or absent one falls through to the decode below, which logs and caches the caller's fallback exactly as it always did. The pixels
+     // are ours once taken, so FixAlphaBorder may rewrite them in place as it does the stb_image buffer.
+     DecodedImage prefetched;
+-    const bool prefetchHit = AssetPrefetch::Get().TakeImage(key, prefetched);
++    const bool prefetchHit = false;
+     // Forced to 4 channels so the upload path only ever deals with RGBA8.
+     //
+     // Owned by a unique_ptr from the moment it exists: everything below can throw

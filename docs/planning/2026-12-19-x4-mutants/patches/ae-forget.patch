@@ -1,0 +1,11 @@
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1178,7 +1178,7 @@
+ }
+ 
+ bool AudioEngine::UnloadClip(const std::string& path) {
+-    AssetPrefetch::Get().Forget(PrefetchKind::Clip, AssetPrefetch::ClipKey(path));   // a decode of the old bytes is stale once the file is reloaded
++    (void)path;   // a decode of the old bytes is stale once the file is reloaded
+     const auto clip = m_clips.find(path);
+     if (clip == m_clips.end()) return false;
+     // The same, for a caller that unloads without stopping first (the contract says it must, and the fading voice is the

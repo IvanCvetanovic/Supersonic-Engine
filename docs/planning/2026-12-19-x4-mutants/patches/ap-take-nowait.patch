@@ -1,0 +1,10 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -193,7 +193,6 @@
+         // The decoder has this one. Waiting on its own job (and running others while it does) is what keeps a main-thread consumer from decoding the same
+         // file again, and from extracting a glTF's embedded images under cache/gltf/ beside the worker that is doing it.
+         waited = true;
+-        handle.Wait();
+     }
+ 
+     std::lock_guard<std::mutex> lock(m_mutex);

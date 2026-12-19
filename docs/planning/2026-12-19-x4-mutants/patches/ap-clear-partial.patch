@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -289,7 +289,7 @@
+ 
+ void AssetPrefetch::Clear() {
+     std::lock_guard<std::mutex> lock(m_mutex);
+-    while (!m_entries.empty()) releaseLocked(m_entries.begin());
++    if (!m_entries.empty()) releaseLocked(m_entries.begin());
+ }
+ 
+ void AssetPrefetch::EndOfLoad() {

@@ -1,0 +1,10 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -99,7 +99,6 @@
+ }
+ 
+ bool AssetPrefetch::RequestTexture(const std::string& path, bool srgb) {
+-    if (path.empty()) return false;
+     return request(PrefetchKind::Texture, TextureKey(path, srgb), path, srgb);
+ }
+ 

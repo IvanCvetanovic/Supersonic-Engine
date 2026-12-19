@@ -1,0 +1,10 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -178,7 +178,6 @@
+     JobHandle handle;
+     {
+         std::lock_guard<std::mutex> lock(m_mutex);
+-        if (!m_enabled) return false;   // not a miss: a cache that is off was never asked
+         const auto found = m_entries.find(MapKey{kind, key});
+         if (found == m_entries.end()) {
+             ++m_counts.misses;

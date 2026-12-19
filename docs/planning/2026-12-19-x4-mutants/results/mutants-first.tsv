@@ -1,0 +1,79 @@
+ap-dedupe-off	KILLED	test_assetprefetch	a second request of a key in flight or ready decodes it again | test_assetprefetch: and decodes nothing: the key is Ready | at test_assetprefetch@246,248,252,584,585 | 3s
+ap-dedupe-ready-only	KILLED	test_assetprefetch	a second request of a key still being decoded starts another decode | test_assetprefetch: and every key was decoded exactly once however many threads asked | at test_assetprefetch@584,585 | 4s
+ap-failed-sticky	KILLED	test_assetprefetch	a failed decode is never asked for again (a file that was not there, and is now) | test_assetprefetch: a request after a failure decodes again (the file may be there now) | at test_assetprefetch@298,299 | 3s
+ap-installed-sticky	KILLED	test_assetprefetch	an entry already taken is never decoded again for a registry that dropped its texture | test_assetprefetch: a key that was taken is decoded again when it is asked for again (the registry may have dropped the picture) | at test_assetprefetch@252 | 4s
+ap-dedupe-count	KILLED	test_assetprefetch	the cache does not count the requests it shared | test_assetprefetch: and decodes nothing: the key is Ready | at test_assetprefetch@246,585 | 3s
+ap-take-nowait	KILLED	test_assetprefetch	a take of an entry still being decoded does not wait: a miss, and the consumer decodes the same file again | test_assetprefetch: the take waited for the worker and got its decode | at test_assetprefetch@277,278,280,318,319,523,524,527 | 4s
+ap-take-waited-count	BUILD-ERROR		every hit counts as a wait | w4-mut-x4/src/core/AssetPrefetch.cpp:191:10: error: variable ‘waited’ set but not used [-Werror=unused-but-set-variable]
+ap-take-no-installed	KILLED	test_assetprefetch	a taken entry stays Ready, so it can be taken twice | test_assetprefetch: FAIL /tmp/w4-mut-x4/tests/test_assetprefetch.cpp:231 | at test_assetprefetch@229,231,233,252,344,416,477,620 | 4s
+ap-failed-installed	BUILD-ERROR		a decode that failed is Ready, so a registry would install its empty picture | tmp/w4-mut-x4/src/core/AssetPrefetch.cpp:146:14: error: variable ‘ok’ set but not used [-Werror=unused-but-set-variable]
+ap-throw-ok	KILLED	test_assetprefetch	a decoder that throws is a decode that worked | test_assetprefetch: an inline exception is a failed decode | at test_assetprefetch@316,318 | 4s
+ap-disabled-take	KILLED	test_assetprefetch	a cache that is off counts a miss for every take (and would hand over what a test left in it) | test_assetprefetch: which is not counted: a cache that is off was never asked | at test_assetprefetch@211 | 4s
+ap-disabled-request	KILLED	test_assetprefetch,test_sceneload	a cache that is off decodes what it is asked for | test_assetprefetch: so a request starts nothing | at test_assetprefetch@206,207,208,211 test_sceneload@1085,1086 | 4s
+ap-pending-orphan	SURVIVED		an entry whose job ended without a verdict stays Pending for ever (cannot happen today) |  | at  | 3s
+ap-waitfor-nowait	KILLED	test_sceneload	WaitFor returns at once, so a swap does not wait for the batch it was told to wait for | test_sceneload: the batch is spent and over | at test_sceneload@1070 | 3s
+ap-key-srgb	BUILD-ERROR		a data texture is keyed as a colour one: the registry would never find it | /tmp/w4-mut-x4/src/core/AssetPrefetch.cpp:83:69: error: unused parameter ‘srgb’ [-Werror=unused-parameter]
+ap-gltf-ext	KILLED	test_assetprefetch,test_sceneload	a .glb is not a model to read ahead | test_assetprefetch: [JobSystem] 2 worker thread(s) started (4 hardware threads reported). | at test_assetprefetch@193,340,342,343,518,537,539,734 test_sceneload@794,795,796,800,802,881,899,942 | 4s
+ap-gltf-case	KILLED	test_assetprefetch	a .GLB in capitals is not a model | test_assetprefetch: [JobSystem] 2 worker thread(s) started (4 hardware threads reported). | at test_assetprefetch@193 | 4s
+ap-decode-height	SURVIVED		a decoded picture is as tall as it is wide |  | at  | 4s
+ap-decode-fail	SURVIVED		a file stb_image cannot read is a decode that worked |  | at  | 4s
+ap-request-empty	KILLED	test_assetprefetch	an empty texture path is asked for | test_assetprefetch: no path, no request | at test_assetprefetch@254 | 3s
+ap-epoch-early	KILLED	test_assetprefetch,test_sceneload	an entry is released one load after its request, before the load it was read for has finished | test_assetprefetch: an entry the level just entered has not taken yet survives: its installer runs after the swap | at test_assetprefetch@409,415,416,432,825 test_sceneload@899,936,937,942,945 | 4s
+ap-epoch-late	KILLED	test_assetprefetch,test_sceneload	an entry is kept three loads | test_assetprefetch: what level 2 never took is released at the next load | at test_assetprefetch@413,414,416,433,435,828 test_sceneload@949 | 3s
+ap-request-epoch	KILLED	test_assetprefetch	every entry is as old as the first load | test_assetprefetch: level 3's own are still there | at test_assetprefetch@415,416 | 3s
+ap-keep-noop	KILLED	test_assetprefetch,test_sceneload	Keep stamps nothing: a decode asked for before another load goes with that load | test_assetprefetch: the entry that was kept is still there after the load that wanted it | at test_assetprefetch@432 test_sceneload@945 | 3s
+ap-keep-future	KILLED	test_assetprefetch,test_sceneload	Keep stamps an entry as wanted by the load AFTER this one | test_assetprefetch: a kept entry goes at the next load, as one requested for the level just entered does | at test_assetprefetch@435 test_sceneload@949 | 3s
+ap-forgetpath-noop	BUILD-ERROR		a changed file leaves its stale decode in the cache | /tmp/w4-mut-x4/src/core/AssetPrefetch.cpp:272:51: error: unused parameter ‘path’ [-Werror=unused-parameter]
+ap-clear-partial	SURVIVED		Clear drops one entry |  | at  | 3s
+ap-released-count	BUILD-ERROR		an entry that was used and is dropped counts as waste | /tmp/w4-mut-x4/src/core/AssetPrefetch.cpp:267:25: error: unused variable ‘state’ [-Werror=unused-variable]
+ap-order-swap	KILLED	test_assetprefetch	pictures are offered before models | test_assetprefetch: models first, in the order they were requested | at test_assetprefetch@742,744 | 3s
+ap-offered-ignored	KILLED	test_assetprefetch	an entry whose installer did not take it is offered again every frame | test_assetprefetch: and it is not offered again | at test_assetprefetch@769,776 | 3s
+ap-count-offers	KILLED	test_assetprefetch	the budget counts offers and not uploads | test_assetprefetch: once Ready it is offered; the installer took nothing, so nothing was uploaded | at test_assetprefetch@768 | 4s
+ap-budget-over	KILLED	test_assetprefetch	a frame does one upload more than it was given | test_assetprefetch: got 4, expected 3 | at test_assetprefetch@743,744,746,809,810,825 | 4s
+ap-sequence	KILLED	test_assetprefetch	the uploads are not in the order of the requests | test_assetprefetch: request order, not name order | at test_assetprefetch@475,476,477,478,742,744,747 | 4s
+sm-progress-guard	KILLED	test_sceneload,test_simdriver	Progress answers from inside a tick | test_sceneload: Progress is unavailable, and says nothing else | at test_sceneload@1026,1027,1031,1035 test_simdriver@7698 | 7s
+sm-progress-said	KILLED	test_sceneload	the refusal is logged on every call and not once | test_sceneload: the refusal is logged once however many times it was asked | at test_sceneload@1035 | 4s
+sm-progress-failed-done	SURVIVED		a failed decode is not finished, so a loading bar never fills |  | at  | 4s
+sm-progress-failed-count	SURVIVED		Progress does not say how many decodes failed |  | at  | 4s
+sm-isprepared-known	KILLED	test_sceneload	a path nobody prepared is prepared (nothing of nothing is done) | test_sceneload: a scene nobody prepared is unknown and not prepared | at test_sceneload@803 | 3s
+sm-isprepared-available	SURVIVED		IsPrepared inside a tick answers |  | at  | 5s
+sm-prepare-badfile	KILLED	test_sceneload	a file that does not load is prepared (from the half a failed parse left in the staging registry) | test_sceneload: a file that is not there is refused with the loader's sentence: Preparing test_sceneload_no_such_prepared_leve | at test_sceneload@847,848,860,1087 | 3s
+sm-prepare-twice	KILLED	test_sceneload	a second Prepare of a path replaces its batch and loses what the first asked for | test_sceneload: the second call says so: Preparing test_sceneload_twice_tmp.scene: 4 decode(s) asked for. | at test_sceneload@828 | 3s
+sm-prepare-quiet	SURVIVED		the rehearsal writes the asset database's counts and warnings that belong to the real load |  | at  | 4s
+sm-prepare-colour	BUILD-ERROR		a scene that reads its pictures as data has them decoded under the colour key | /tmp/w4-mut-x4/src/core/SceneManager.cpp:110:27: error: unused variable ‘settings’ [-Werror=unused-variable]
+sm-prepare-space	KILLED	test_sceneload	a normal map is decoded under the colour key | test_sceneload: the normal map as data | at test_sceneload@799 | 3s
+sm-prepare-dedupe	SURVIVED		a texture named by two entities is two entries of the batch (and counted twice by Progress) |  | at  | 4s
+sm-prepare-asked	BUILD-ERROR		with the cache off the batch lists decodes nobody asked for (Progress never fills) | /tmp/w4-mut-x4/src/core/SceneManager.cpp:116:75: error: unused parameter ‘asked’ [-Werror=unused-parameter]
+sm-prepare-derived	SURVIVED		the clips a sound cue names are not read ahead |  | at  | 4s
+sm-prepare-bulk	SURVIVED		the pictures and models of bulk rows (tile maps, terrain layers) are not read ahead |  | at  | 4s
+sm-prepare-empty	SURVIVED		an empty path is dereferenced as a file to read |  | at  | 4s
+sm-wait-primary	SURVIVED		a swap of a scene whose decodes are not done goes ahead: the registries decode the same files again on the main thread |  | at  | 3s
+sm-wait-additive	KILLED	test_sceneload	an additive load does not wait for the batch | test_sceneload: the batch is spent and over | at test_sceneload@1070 | 3s
+sm-wait-entries	SURVIVED		waitForBatch waits for nothing |  | at  | 3s
+sm-keep-primary	KILLED	test_sceneload	the swap drops the decodes the registries were about to take | test_sceneload: while its decodes stay in the cache for the registries to take | at test_sceneload@899,945 | 3s
+sm-keep-leak	KILLED	test_sceneload	the batch of a loaded scene is never let go of (a second load of the path finds it prepared) | test_sceneload: the batch is spent by the swap | at test_sceneload@898,944,945 | 4s
+sm-keep-additive	SURVIVED		an additive load that failed spends the batch (the retry has nothing prepared) |  | at  | 3s
+sm-keep-entries	KILLED	test_sceneload	the swap stamps no decode as wanted by the load it just made | test_sceneload: its decodes are still there, for the registries to take after the swap, although another load came between the | at test_sceneload@945 | 3s
+sm-endofload-primary	KILLED	test_sceneload,test_assetprefetch	a loaded scene ages nothing out of the cache | test_sceneload: and the load after that releases them | at test_sceneload@949 test_assetprefetch@828 | 4s
+sm-endofload-new	SURVIVED		a New scene ages nothing out of the cache |  | at  | 4s
+sm-endofload-failed	KILLED	test_sceneload,test_assetprefetch	a load that failed ages the cache (and the one that worked does not) | test_sceneload: and the load after that releases them | at test_sceneload@949 test_assetprefetch@828 | 4s
+sm-forget-shared	KILLED	test_sceneload	unpreparing one scene drops a decode another prepared scene asked for | test_sceneload: the picture the second still wants is kept | at test_sceneload@975 | 4s
+sm-unprepare-noop	KILLED	test_sceneload	Unprepare leaves the batch and its decodes | test_sceneload: the first batch is gone and the second stays | at test_sceneload@974,976 | 4s
+sm-dtor-forget	KILLED	test_sceneload	a manager that goes leaves its decodes in the process-wide cache | test_sceneload: the manager's end forgets its batches, the unfinished decode included | at test_sceneload@980,984 | 4s
+sm-prewarm-noop	BUILD-ERROR		PrewarmStep uploads nothing | /tmp/w4-mut-x4/src/core/SceneManager.cpp:84:41: error: unused parameter ‘maxUploads’ [-Werror=unused-parameter]
+sm-prewarm-budget	KILLED	test_assetprefetch	PrewarmStep does one more upload than it was given | test_assetprefetch: got 2, expected 1 | at test_assetprefetch@809,810,825 | 4s
+sd-tickscope	KILLED	test_simdriver	a tick does not hold the scope: Progress answers from a layer | test_simdriver: and in none of the runs was the layer told a number from inside a tick (639 answers) | at test_simdriver@7698 | 5s
+ts-depth-reset	KILLED	test_sceneload	a tick that runs a tick leaves the scope when the inner one ends | test_sceneload: a nested scope's end leaves the outer one | at test_sceneload@1031 | 18s
+ts-global	SURVIVED		the scope is the process's and not the thread's: a worker thread reads it as inside a tick |  | at  | 22s
+lo-hidden	KILLED	test_launchoptions	a --hidden capture switches the cache on | test_launchoptions: a --hidden capture does not | at test_launchoptions@1183 | 30s
+lo-headless	KILLED	test_launchoptions	a --headless run switches the cache on | test_launchoptions: and a --headless run does not | at test_launchoptions@1188 | 26s
+lo-replay	KILLED	test_launchoptions	a --replay run switches the cache on | test_launchoptions: a --replay does not | at test_launchoptions@1184 | 28s
+js-handle-early	KILLED	test_jobs	a dispatch is done when its first group is | test_jobs: got 50, expected 400 | at test_jobs@458,484 | 27s
+js-handle-never	KILLED	test_jobs	a dispatch's handle is never done: every wait on it hangs | test_jobs: (over 120 seconds: a hang) | at  | 122s
+md-wait-global	KILLED	test_assetprefetch	computeTangents waits for the whole pool: a glTF decoded on a worker waits for itself | test_assetprefetch: (over 120 seconds: a hang) | at  | 195s
+tr-take-skip	KILLED	test_device	the texture registry decodes what a worker already decoded | test_device: the entry was the one the registry took | at test_device@1189,1233,1234,1236 | 100s
+tr-forgetpath	KILLED	test_device	a reloaded texture file keeps its stale decode in the cache | test_device: and drops the decode of the old bytes | at test_device@1210,1212 | 15s
+mr-take-skip	KILLED	test_device	the mesh registry parses what a worker already parsed | test_device: from the cache | at test_device@1194,1234,1236 | 16s
+mr-forget	SURVIVED		a model that was reloaded keeps its stale parse in the cache |  | at  | 14s
+ae-take-skip	KILLED	test_assetprefetch	the audio engine decodes what a worker already decoded | test_assetprefetch: and the entry was the one taken | at test_assetprefetch@620,635 | 17s
+ae-forget	KILLED	test_assetprefetch	a clip that was reloaded keeps its stale decode in the cache | test_assetprefetch: UnloadClip drops the entry for the path even when the engine holds no clip of it | at test_assetprefetch@644,646 | 4s

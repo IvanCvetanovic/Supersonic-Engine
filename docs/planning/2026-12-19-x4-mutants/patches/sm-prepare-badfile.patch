@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -104,7 +104,6 @@
+         AssetDatabase::ScopedLoadContext rehearsal(true);
+         parsed = SceneSerializer::Deserialize(staging, path);
+     }
+-    if (!parsed.ok) return parsed;   // prepares nothing, and LastLoadFailed is the primary scene's loads' answer, not this one's
+ 
+     // Whether a colour picture is read as sRGB is a setting of the scene (RenderSettings::SceneEncoding), which is the other half of the registry's key.
+     const RenderSettings* settings = staging.ctx().find<RenderSettings>();

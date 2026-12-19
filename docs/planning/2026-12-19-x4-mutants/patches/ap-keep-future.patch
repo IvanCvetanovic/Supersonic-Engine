@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -310,7 +310,7 @@
+ void AssetPrefetch::Keep(PrefetchKind kind, const std::string& key) {
+     std::lock_guard<std::mutex> lock(m_mutex);
+     const auto found = m_entries.find(MapKey{kind, key});
+-    if (found != m_entries.end()) found->second->epoch = m_epoch;
++    if (found != m_entries.end()) found->second->epoch = m_epoch + 1;
+ }
+ 
+ void AssetPrefetch::SetInstaller(PrefetchKind kind, Installer installer) {

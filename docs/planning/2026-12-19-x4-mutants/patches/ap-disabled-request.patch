@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -117,8 +117,6 @@
+     // The lock is held through Submit: with no worker pool the decode runs inside it (there is one thread then, and a decoder never calls back here), and
+     // with one Submit returns at once. What it buys is that an entry in the map always has its handle, so a Take that finds it can wait on it.
+     std::lock_guard<std::mutex> lock(m_mutex);
+-    if (!m_enabled) return false;
+-
+     const MapKey mapKey{kind, key};
+     if (const auto found = m_entries.find(mapKey); found != m_entries.end()) {
+         const PrefetchState state = found->second->state.load(std::memory_order_acquire);

@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -198,7 +198,7 @@
+ 
+     std::lock_guard<std::mutex> lock(m_mutex);
+     PrefetchState state = entry->state.load(std::memory_order_acquire);
+-    if (state == PrefetchState::Pending && handle.IsDone()) {
++    if (false) {
+         // The job ended without reaching its store (it cannot, today: the decoder's exceptions are caught inside it). Never leave an entry Pending for ever.
+         entry->state.store(PrefetchState::Failed, std::memory_order_release);
+         state = PrefetchState::Failed;

@@ -1,0 +1,12 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -123,8 +123,7 @@
+     if (const auto found = m_entries.find(mapKey); found != m_entries.end()) {
+         const PrefetchState state = found->second->state.load(std::memory_order_acquire);
+         if (state == PrefetchState::Pending || state == PrefetchState::Ready) {
+-            ++m_counts.deduplicated;
+-            return true;
++                        return true;
+         }
+         // Failed or Installed: a new decode (a file that was not there may be now; a registry that dropped its texture wants it again).
+         releaseLocked(found);

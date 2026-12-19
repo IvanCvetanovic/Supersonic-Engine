@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -164,7 +164,7 @@
+                 }
+             }
+         } catch (const std::exception&) {
+-            ok = false;
++            ok = true;
+         } catch (...) {
+             ok = false;
+         }

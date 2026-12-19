@@ -1,0 +1,10 @@
+--- a/src/renderer/TextureRegistry.cpp
++++ b/src/renderer/TextureRegistry.cpp
+@@ -477,7 +477,6 @@
+     std::vector<uint32_t> deadIds;
+ 
+     // A decode a worker made of the old bytes is stale the moment the file changed: the next Acquire reads the new ones.
+-    AssetPrefetch::Get().ForgetPath(path);
+ 
+     for (const bool srgb : { true, false }) {
+         const std::string key = (srgb ? "srgb:" : "data:") + path;

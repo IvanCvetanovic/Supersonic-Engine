@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -94,7 +94,7 @@
+ 
+ bool AssetPrefetch::IsGltfPath(const std::string& path) {
+     std::string extension = std::filesystem::path(path).extension().string();
+-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++    (void)0;
+     return extension == ".gltf" || extension == ".glb";
+ }
+ 

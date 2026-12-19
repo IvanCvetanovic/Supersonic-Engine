@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -81,7 +81,7 @@
+ }
+ 
+ std::string AssetPrefetch::TextureKey(const std::string& path, bool srgb) {
+-    return (srgb ? "srgb:" : "data:") + path;
++    (void)srgb; return "srgb:" + path;
+ }
+ 
+ std::string AssetPrefetch::MeshKey(const std::string& path) {

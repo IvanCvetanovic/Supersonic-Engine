@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -182,7 +182,7 @@
+ 
+ SceneManager::PrepareProgress SceneManager::Progress(const std::string& path) const {
+     PrepareProgress progress;
+-    if (TickScope::Active()) {
++    if (false) {
+         if (!m_saidProgressIsUnavailable) {
+             m_saidProgressIsUnavailable = true;
+             SUPERSONIC_LOG_WARN("SceneManager") << "Progress and IsPrepared were asked inside a tick and answer 'unavailable': what they say moves with the speed of a worker, and the simulation "

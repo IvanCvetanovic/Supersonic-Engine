@@ -1210,6 +1210,13 @@ static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThread
         CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(picture, true)) == PrefetchState::None, "and drops the decode of the old bytes");
         const uint32_t again = textures.Acquire(picture, true, fallback);
         CHECK_MSG(textures.PixelSize(again, width, height) && width == 6 && height == 2, "so the next ask reads the file as it is now");
+
+        // The same for a model: the registry's Invalidate drops the parse of the old bytes from the cache, whether or not it holds the model.
+        CHECK(cache.RequestMesh(model));   // Installed -> a new parse
+        JobSystem::Wait();
+        CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, AssetPrefetch::MeshKey(model)) == PrefetchState::Ready, "a model asked for again is parsed again");
+        CHECK_MSG(meshes.Invalidate(AssetPrefetch::MeshKey(model)), "the watcher's call reaches the model");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, AssetPrefetch::MeshKey(model)) == PrefetchState::None, "and drops the parse of the old bytes");
     }
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
@@ -1287,6 +1294,7 @@ int main() {
     // is not a floor. The same holds for the compact scene set: its legs make no colour check where no sky is drawn (the HDRI case's, S31), so the floor is the
     // count of the validation tree on the compact set. Measured at the review pass of S31 (GCC 13.3, Release, lavapipe): 164 with no layers, 159 with no layers
     // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which was the floor. X4 step 3's prefetch case adds 26 checks to every leg
-    // (measured with no layers, GCC 13.3, Release, lavapipe: 190 plain and 185 with SUPERSONIC_TEST_COMPACT_SCENE=1); the layers take one off the compact one, 184, which is the floor.
-    return ::test::summary("test_device", 184);
+    // and its closing pass four more, the mesh cache's Invalidate (measured with no layers, GCC 13.3, Release, lavapipe: 194 plain and 189 with
+    // SUPERSONIC_TEST_COMPACT_SCENE=1, 194 with SUPERSONIC_TEST_VULKAN_1_0=1); the layers take one off the compact one, 188, which is the floor.
+    return ::test::summary("test_device", 188);
 }

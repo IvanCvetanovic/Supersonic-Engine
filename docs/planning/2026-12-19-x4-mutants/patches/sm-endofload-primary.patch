@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -274,7 +274,6 @@
+         m_dirty = false;
+         publishLoad(registry, left, m_currentPath, mode, false, outResult);
+         forgetBatchKeepingDecodes(path);   // the batch is spent; its decodes are the registries' to take after the swap, and age out two loads on
+-        AssetPrefetch::Get().EndOfLoad();
+     }
+     return true;
+ }

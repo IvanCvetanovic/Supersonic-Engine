@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -114,7 +114,7 @@
+     PreparedBatch batch;
+     std::set<std::pair<int, std::string>> seen;
+     const auto note = [&](PrefetchKind kind, const std::string& key, bool asked) {
+-        if (asked && seen.insert({static_cast<int>(kind), key}).second) batch.entries.push_back({static_cast<int>(kind), key});
++        if (asked) batch.entries.push_back({static_cast<int>(kind), key});
+     };
+     for (const CollectedAssetRef& ref : AssetRefs::Collect(staging, {.bulk = true, .derived = true})) {
+         if (ref.row == nullptr || ref.path.empty()) continue;

@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -122,7 +122,7 @@
+     const MapKey mapKey{kind, key};
+     if (const auto found = m_entries.find(mapKey); found != m_entries.end()) {
+         const PrefetchState state = found->second->state.load(std::memory_order_acquire);
+-        if (state == PrefetchState::Pending || state == PrefetchState::Ready) {
++        if (state != PrefetchState::Installed) {
+             ++m_counts.deduplicated;
+             return true;
+         }

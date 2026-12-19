@@ -373,6 +373,25 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: a host that runs the real SupersonicApp through ONE LEVEL CHANGE, with the next level read ahead (SceneManager::Prepare) or not, and prints the frame times around
+# the change (card X4, step 6). The suites hold that a prepared level loads at the tick that asked for it and that the registries take a finished decode; whether the change
+# HITCHES on a real window is something a software device and a suite cannot say. Run by hand and by the hand-off (docs/planning/2026-12-19-x4-local-handoff.md); needs a window and
+# a device like the hosts above, and is built with the suites and run by none.
+add_executable(level_change_host level_change_host.cpp)
+target_link_libraries(level_change_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(level_change_host PRIVATE /W4)
+else()
+    target_compile_options(level_change_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(level_change_host PRIVATE /WX)
+    else()
+        target_compile_options(level_change_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: the host of S20's checks that only a real machine can make (docs/planning/2026-12-19-s20-local-handoff.md). In its `write` and `check`
 # modes it needs no window: it writes and reads a settings file through PlayerSettings and the user-file layer (and, with a pause, through WriteAtomic's
 # half-written seam, so that a script can kill it there: Windows' TerminateProcess is the leg the cloud box cannot run). In its `apply` mode it runs the

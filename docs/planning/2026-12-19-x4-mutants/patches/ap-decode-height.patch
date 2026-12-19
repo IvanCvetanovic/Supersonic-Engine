@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -26,7 +26,7 @@
+         return false;
+     }
+     out.width = width;
+-    out.height = height;
++    out.height = width;
+     out.channels = channels;
+     out.rgba.assign(decoded.get(), decoded.get() + static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+     return true;

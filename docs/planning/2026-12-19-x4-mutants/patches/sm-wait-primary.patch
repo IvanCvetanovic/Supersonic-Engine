@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -259,7 +259,6 @@
+     m_pendingPath.clear();
+     m_pendingMode = LoadMode::Replace;
+ 
+-    waitForBatch(path);   // a scene prepared and not finished is waited for here, never deferred: the swap's tick is the request's (Prepare)
+     outResult = SceneSerializer::Deserialize(registry, path, mode);
+ 
+     // Only adopt the path on success. Deserialize is deliberately

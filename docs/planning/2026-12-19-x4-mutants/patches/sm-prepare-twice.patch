@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -94,7 +94,6 @@
+ }
+ 
+ SerializationResult SceneManager::Prepare(const std::string& path) {
+-    if (m_prepared.count(path) != 0) return { true, "'" + path + "' is already prepared." };
+ 
+     // The real loader, into a registry of its own and under a quiet load context (core/AssetDatabase.hpp): the asset database's counts and its warnings about identities that do not
+     // resolve belong to the load that is real, and this one is a rehearsal of it. Anything else the loader says (a clamped solver setting) it says again when the scene is loaded.

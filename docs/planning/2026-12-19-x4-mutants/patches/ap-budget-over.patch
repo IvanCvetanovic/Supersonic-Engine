@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -332,7 +332,7 @@
+         }
+         if (!installer) continue;
+         for (const PrefetchEntryInfo& info : Entries(kind)) {
+-            if (installed >= maxInstalls) break;
++            if (installed > maxInstalls) break;
+             if (info.state != PrefetchState::Ready) continue;
+             std::shared_ptr<Entry> entry;
+             {

@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -220,7 +220,6 @@
+         outResult.result = SceneMembership::Unload(registry, operation.id);
+     } else {
+         outResult.kind = SceneOperation::Kind::Additive;
+-        waitForBatch(operation.path);   // a scene prepared and not finished is waited for here, never deferred (Prepare)
+         outResult.result = SceneSerializer::DeserializeAdditive(registry, operation.path, operation.id);
+         if (outResult.result.ok) forgetBatchKeepingDecodes(operation.path);
+     }

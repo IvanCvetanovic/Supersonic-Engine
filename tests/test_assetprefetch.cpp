@@ -175,6 +175,30 @@ void writeBmp(const fs::path& path) {
     for (const auto& row : rows) f.write(reinterpret_cast<const char*>(row), 8);
 }
 
+// A 4 x 2, 24-bit BMP, wider than it is tall: the bottom row (stored first) is red, the top row is green. 78 bytes.
+void writeWideBmp(const fs::path& path) {
+    std::ofstream f(path, std::ios::binary);
+    f.write("BM", 2);
+    put32(f, 78);
+    put32(f, 0);
+    put32(f, 54);
+    put32(f, 40);
+    put32(f, 4);
+    put32(f, 2);
+    put16(f, 1);
+    put16(f, 24);
+    put32(f, 0);
+    put32(f, 24);
+    put32(f, 2835);
+    put32(f, 2835);
+    put32(f, 0);
+    put32(f, 0);
+    const uint8_t red[3] = {0, 0, 255};
+    const uint8_t green[3] = {0, 255, 0};
+    for (int i = 0; i < 4; ++i) f.write(reinterpret_cast<const char*>(red), 3);
+    for (int i = 0; i < 4; ++i) f.write(reinterpret_cast<const char*>(green), 3);
+}
+
 int linesContaining(const std::string& needle) {
     int count = 0;
     for (const Log::Entry& entry : Log::Snapshot()) {
@@ -230,7 +254,7 @@ static void testARequestedTextureIsDecodedOnceAndTakenOnce() {
     DecodedImage again;
     CHECK_MSG(!cache.TakeImage("srgb:tex/floor.png", again) && again.rgba.empty(), "a second take finds it taken and leaves the argument alone");
     const AssetPrefetch::Counts counts = cache.GetCounts();
-    CHECK_MSG(counts.requested == 1 && counts.hits == 1 && counts.misses == 1 && counts.installed == 1 && counts.ready == 0, "one decode, one hit, the second take a miss");
+    CHECK_MSG(counts.requested == 1 && counts.hits == 1 && counts.misses == 1 && counts.installed == 1 && counts.ready == 0 && counts.waited == 0, "one decode, one hit (that did not wait: it was Ready), the second take a miss");
     CHECK_EQ(calls.total.load(), 1);
     cache.ResetForTest();
 }
@@ -458,6 +482,25 @@ static void testClearOrphansAPendingDecodeWithoutHarm() {
     cache.ResetForTest();
 }
 
+static void testClearDropsEveryEntryAndCountsEachOfThemReleased() {
+    JobSystem::Shutdown();
+    freshPrefetch();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    Calls calls;
+    cache.SetDecoders(countingImages(calls));
+    CHECK(cache.RequestTexture("tex/clear_a.png", true) && cache.RequestTexture("tex/clear_b.png", true) && cache.RequestTexture("tex/clear_c.png", false));
+    DecodedImage image;
+    CHECK(cache.TakeImage("srgb:tex/clear_a.png", image));   // one of the three is Installed, which is dropped as housekeeping and not counted as waste
+    CHECK_EQ(cache.GetCounts().ready + cache.GetCounts().installed, size_t{3});
+    cache.Clear();
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:tex/clear_a.png") == PrefetchState::None && cache.StateOf(PrefetchKind::Texture, "srgb:tex/clear_b.png") == PrefetchState::None
+                  && cache.StateOf(PrefetchKind::Texture, "data:tex/clear_c.png") == PrefetchState::None,
+              "every entry is gone, not the first one");
+    CHECK_EQ(cache.GetCounts().ready + cache.GetCounts().installed + cache.GetCounts().pending, size_t{0});
+    CHECK_MSG(cache.GetCounts().released == 2, "two were dropped unused (one had been taken)");
+    cache.ResetForTest();
+}
+
 static void testEntriesListInRequestOrderWithTheirState() {
     JobSystem::Shutdown();
     freshPrefetch();
@@ -525,6 +568,14 @@ static void testTheDefaultDecodersReadRealFilesAndRefuseMissingOnes() {
     // The BMP stores the bottom row first (red, green) and the top row last (blue, white); stb_image returns the top row first.
     const std::vector<uint8_t> expected = {0, 0, 255, 255, 255, 255, 255, 255, 255, 0, 0, 255, 0, 255, 0, 255};
     CHECK_MSG(image.rgba == expected, "the pixels are the file's, top row first, alpha filled");
+    // A picture that is not square keeps its shape (four wide, two tall: the top row green, the bottom red).
+    writeWideBmp(root / "wide.bmp");
+    const std::string wide = (root / "wide.bmp").generic_string();
+    CHECK(cache.RequestTexture(wide, true));
+    DecodedImage wideImage;
+    CHECK(cache.TakeImage(AssetPrefetch::TextureKey(wide, true), wideImage));
+    CHECK_MSG(wideImage.width == 4 && wideImage.height == 2 && wideImage.rgba.size() == 32, "a picture wider than it is tall keeps its width and its height");
+    CHECK_MSG(wideImage.rgba[0] == 0 && wideImage.rgba[1] == 255 && wideImage.rgba[2] == 0 && wideImage.rgba[16] == 255 && wideImage.rgba[17] == 0, "top row green, bottom row red");
 
     AudioClip clip;
     CHECK(cache.TakeClip(sound, clip));
@@ -847,6 +898,7 @@ static void runTests() {
     testEntriesAreReleasedTwoLoadsAfterTheyWereRequested();
     testKeepStampsAnEntryAsWantedByTheLoadBeingEntered();
     testClearOrphansAPendingDecodeWithoutHarm();
+    testClearDropsEveryEntryAndCountsEachOfThemReleased();
     testEntriesListInRequestOrderWithTheirState();
     testDecodersAreReplacedPerKindAndReset();
     testTheDefaultDecodersReadRealFilesAndRefuseMissingOnes();
@@ -858,4 +910,4 @@ static void runTests() {
     testTheSceneManagerPrewarmsAndAgesTheCacheAtEachSuccessfulLoad();
 }
 
-TEST_MAIN("test_assetprefetch", 193)
+TEST_MAIN("test_assetprefetch", 203)

@@ -34,6 +34,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <functional>
@@ -700,6 +702,10 @@ public:
         std::unique_lock<std::mutex> lock(m_mutex);
         return m_changed.wait_for(lock, std::chrono::seconds(20), [this] { return m_entered; });
     }
+    bool isOpen() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_open;
+    }
 
 private:
     std::mutex m_mutex;
@@ -890,7 +896,9 @@ static void testALoadOfAPreparedSceneSwapsAtOnceAndOfAnUnfinishedOneWaitsAndNeve
     });
     SerializationResult applied;
     const bool ran = scenes.ApplyPending(registry, applied);
+    const bool openedBeforeItReturned = door.isOpen();   // read before the opener is joined: joining it would wait for the door whatever the call did
     opener.join();
+    CHECK_MSG(openedBeforeItReturned, "the call did not return before the decoders were let go: it waited for the batch (it would have come back inside the opener's 60 ms)");
     CHECK_MSG(ran && applied.ok && scenes.CurrentPath() == level, "the load was applied by the call that was asked to apply it, not deferred to a later one");
     CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/e/wall.png") != PrefetchState::Pending && cache.StateOf(PrefetchKind::Texture, "data:x4/e/wall_n.png") != PrefetchState::Pending,
               "by then the batch was over: the swap waited for it");
@@ -1034,13 +1042,33 @@ static void testProgressIsRefusedInsideATickAndSaysSoOnce() {
     for (const Log::Entry& entry : Log::Snapshot()) said += entry.category == "SceneManager" && entry.message.find("inside a tick") != std::string::npos ? 1 : 0;
     CHECK_MSG(said == 1, "the refusal is logged once however many times it was asked");
     CHECK_MSG(!TickScope::Active() && scenes.Progress(level).available && scenes.IsPrepared(level), "outside the tick the answers are back");
-    bool onAnotherThread = true;
+    // A tick on another thread is that thread's: held open while this one looks (a scope that had ended by the time this thread read it would show nothing).
+    std::mutex gate;
+    std::condition_variable changed;
+    bool otherInside = false, mainChecked = false, otherSaw = false;
     std::thread other([&] {
         const TickScope tick;
-        onAnotherThread = TickScope::Active();
+        otherSaw = TickScope::Active();
+        {
+            std::lock_guard<std::mutex> lock(gate);
+            otherInside = true;
+        }
+        changed.notify_all();
+        std::unique_lock<std::mutex> lock(gate);
+        changed.wait_for(lock, std::chrono::seconds(20), [&] { return mainChecked; });
     });
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        changed.wait_for(lock, std::chrono::seconds(20), [&] { return otherInside; });
+    }
+    const bool mainInsideWhileOtherIs = TickScope::Active();
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        mainChecked = true;
+    }
+    changed.notify_all();
     other.join();
-    CHECK_MSG(onAnotherThread && !TickScope::Active(), "a tick on another thread is that thread's: this one is not inside it");
+    CHECK_MSG(otherSaw && !mainInsideWhileOtherIs, "a tick on another thread is that thread's: this one is not inside it while the other is");
     std::remove(level.c_str());
     AssetPrefetch::Get().ResetForTest();
 }
@@ -1065,7 +1093,9 @@ static void testAnAdditiveLoadOfAPreparedSceneWaitsForItsBatchToo() {
     });
     SceneOperationResult operation;
     const bool ran = scenes.ApplyPendingOperation(registry, operation);
+    const bool openedBeforeItReturned = door.isOpen();
     opener.join();
+    CHECK_MSG(openedBeforeItReturned, "the additive call did not return before the decoders were let go: it waited for the batch");
     CHECK_MSG(ran && operation.result.ok && operation.id == 1 && countAll(registry) == 5, "the additive load is applied in the call that was asked, after waiting for the batch");
     CHECK_MSG(!scenes.Progress(level).known && AssetPrefetch::Get().GetCounts().pending == 0, "the batch is spent and over");
     JobSystem::Shutdown();
@@ -1085,6 +1115,160 @@ static void testWithTheCacheOffAPrepareIsADryRunOfTheLoad() {
     CHECK_MSG(dry.ok && dry.message.find("0 decode(s)") != std::string::npos && log.size() == 0, "the scene is read and checked and nothing is decoded: " + dry.message);
     CHECK_MSG(scenes.IsPrepared(level) && scenes.Progress(level).total == 0, "a batch with nothing to wait for is prepared");
     CHECK_MSG(!scenes.Prepare("test_sceneload_dry_missing.scene").ok, "and a file that is not there is refused all the same");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testABatchHoldsEachAssetOnceAndReadsTheBulkTierAndACuesClips() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string cue = "test_sceneload_cue_tmp.cue";
+    {
+        std::FILE* file = std::fopen(cue.c_str(), "w");
+        CHECK_MSG(file != nullptr, "the cue file is written");
+        if (file != nullptr) {
+            std::fputs("{\"Version\": 1, \"Mode\": \"Random\", \"Clips\": [\"x4/q/cue_a.wav\", \"x4/q/cue_b.wav\"]}", file);
+            std::fclose(file);
+        }
+    }
+    const std::string level = "test_sceneload_batch_tmp.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        // Two entities name one picture; a third names it as its additive overlay (the Bulk tier, read as colour too) beside another picture of its own.
+        for (const char* name : {"q_first", "q_second"}) {
+            const entt::entity entity = make(source, name);
+            source.emplace<MeshComponent>(entity);
+            source.emplace<MaterialComponent>(entity).albedoTexturePath = "x4/q/shared.png";
+        }
+        const entt::entity third = make(source, "q_third");
+        source.emplace<MeshComponent>(third);
+        MaterialComponent& material = source.emplace<MaterialComponent>(third);
+        material.overlayTexturePath = "x4/q/overlay.png";
+        const entt::entity speaker = make(source, "q_speaker");
+        AudioSourceComponent& audio = source.emplace<AudioSourceComponent>(speaker);
+        audio.soundFile = "x4/q/own.wav";
+        audio.cue = cue;
+        CHECK_MSG(SceneSerializer::Serialize(source, level).ok, "the level is written");
+    }
+    SceneManager scenes;
+    const SerializationResult prepared = scenes.Prepare(level);
+    CHECK_MSG(prepared.ok && prepared.message.find("5 decode(s)") != std::string::npos, "a picture two entities name is ONE decode, with the overlay (Bulk), the clip and the cue's two clips: " + prepared.message);
+    const SceneManager::PrepareProgress progress = scenes.Progress(level);
+    CHECK_MSG(progress.known && progress.total == 5 && progress.done == 5, "five entries in the batch, however many components name them");
+    CHECK_MSG(log.size() == 5 && log.has("image x4/q/shared.png") && log.has("image x4/q/overlay.png") && log.has("clip x4/q/own.wav"), "each decoded once");
+    CHECK_MSG(log.has("clip x4/q/cue_a.wav") && log.has("clip x4/q/cue_b.wav"), "the clips a sound cue plays are read ahead too");
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/q/overlay.png") == PrefetchState::Ready, "the overlay is a colour picture");
+    std::remove(level.c_str());
+    std::remove(cue.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testAFailedDecodeIsFinishedForTheLoadingBarAndCountedAsFailed() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    PrefetchDecoders failing;
+    failing.image = [](const std::string&, DecodedImage&) { return false; };
+    AssetPrefetch::Get().SetDecoders(failing);
+    const std::string level = "test_sceneload_failed_decode_tmp.scene";
+    writeLevel(level, "p", "x4/p/wall.png");
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    const SceneManager::PrepareProgress progress = scenes.Progress(level);
+    CHECK_MSG(progress.known && progress.total == 4 && progress.done == 4, "a decode that failed is over: the bar fills");
+    CHECK_MSG(progress.failed == 2, "and it says how many of the four did not decode (both pictures)");
+    CHECK_MSG(scenes.IsPrepared(level), "the scene is prepared: its failed pictures are the registry's to read on the main thread, as they were");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testARefusedAdditiveLoadKeepsTheBatchForTheRetry() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_retry_tmp.scene";
+    writeLevel(level, "r", "x4/r/wall.png");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    scenes.RequestAdditive(level, kPrimaryScene);   // refused: 0 is the primary scene's
+    SceneOperationResult refused;
+    CHECK_MSG(scenes.ApplyPendingOperation(registry, refused) && !refused.result.ok, "scene 0 is refused");
+    CHECK_MSG(scenes.Progress(level).known && scenes.IsPrepared(level), "and the batch the failed load did not use is still there for the retry");
+    scenes.RequestAdditive(level, 1);
+    SceneOperationResult opened;
+    CHECK_MSG(scenes.ApplyPendingOperation(registry, opened) && opened.result.ok, "the retry loads");
+    CHECK_MSG(!scenes.Progress(level).known, "and spends it");
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testANewSceneAgesTheCacheAsALoadDoes() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    CHECK(cache.RequestTexture("x4/new/orphan.png", true));
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    SerializationResult applied;
+    scenes.RequestNew();
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok);
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/new/orphan.png") == PrefetchState::Ready, "a decode nobody claimed is kept through the first scene after its request");
+    scenes.RequestNew();
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok);
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, "srgb:x4/new/orphan.png") == PrefetchState::None, "and released by the second: a New scene ends a load as any other");
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testThePrepareRehearsalSaysNothingAboutIdentitiesNoAssetAnswersTo() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_quiet_tmp.scene";
+    writeLevel(level, "u", "x4/u/wall.png");
+    {
+        // The picture's reference carries an identity nothing answers to, which the loader reports once when a load is over.
+        std::ifstream in(level, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string key = "\"AlbedoTexture\": \"x4/u/wall.png\"";
+        const size_t at = text.find(key);
+        CHECK_MSG(at != std::string::npos, "the picture's reference is in the file");
+        if (at != std::string::npos) {
+            text.insert(at + key.size(), ",\n        \"AlbedoTextureGuid\": \"00000000000000000000000000000001\"");
+            std::ofstream(level, std::ios::binary | std::ios::trunc) << text;
+        }
+    }
+    const auto unresolvedLines = [] {
+        int lines = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) lines += entry.category == "AssetDatabase" && entry.message.find("carry an identity") != std::string::npos ? 1 : 0;
+        return lines;
+    };
+    // The control: the real load says it.
+    Log::Clear();
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager loader;
+    loader.RequestLoad(level);
+    SerializationResult applied;
+    CHECK(loader.ApplyPending(registry, applied) && applied.ok);
+    CHECK_MSG(unresolvedLines() == 1, "the load that is real reports the identity that resolves to nothing");
+    // The rehearsal does not: it would say it twice, and the second time with nothing to do about it.
+    Log::Clear();
+    SceneManager rehearsal;
+    CHECK(rehearsal.Prepare(level).ok);
+    CHECK_MSG(unresolvedLines() == 0, "the Prepare rehearsal of the same file says nothing about it");
     std::remove(level.c_str());
     AssetPrefetch::Get().ResetForTest();
 }
@@ -1120,7 +1304,12 @@ static void runTests() {
     testProgressIsRefusedInsideATickAndSaysSoOnce();
     testAnAdditiveLoadOfAPreparedSceneWaitsForItsBatchToo();
     testWithTheCacheOffAPrepareIsADryRunOfTheLoad();
+    testABatchHoldsEachAssetOnceAndReadsTheBulkTierAndACuesClips();
+    testAFailedDecodeIsFinishedForTheLoadingBarAndCountedAsFailed();
+    testARefusedAdditiveLoadKeepsTheBatchForTheRetry();
+    testANewSceneAgesTheCacheAsALoadDoes();
+    testThePrepareRehearsalSaysNothingAboutIdentitiesNoAssetAnswersTo();
 }
 
 // The floor is the count, 274 checks (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make the rest): nothing here depends on a device, a plugin or the machine, so every configuration reaches it.
-TEST_MAIN("test_sceneload", 274)
+TEST_MAIN("test_sceneload", 305)

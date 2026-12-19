@@ -394,6 +394,16 @@ SUPERSONIC_INPUTMAP_HOST_LISTEN=1 xvfb-run -a -s "-screen 0 1600x900x24" build/t
 the host is for the one thing that suite cannot say, that the panel draws on the real window. Delete `imgui.ini` (git-ignored) first: a panel's first position is remembered there.
 
 ```bash
+# A level change on the REAL window with nobody at the controls (X4, step 6): MainScene, then a second level of 24 cubes with a 1024 x 1024 picture each, asked for at tick 240,
+# read ahead by SceneManager::Prepare at tick 60 or not (SUPERSONIC_LEVEL_HOST_PREPARE=1 or 0). One `[LevelHost]` block at the end: the frame times, the frame the level appeared in and the three after it, the decode cache's counts.
+SUPERSONIC_LEVEL_HOST_PREPARE=1 xvfb-run -a -s "-screen 0 1600x900x24" build/tests/level_change_host \
+    --scene assets/scenes/MainScene.scene --frames 420 --fixed-step --window 1280x720
+# SUPERSONIC_LEVEL_HOST_PICTURES=24, _SIZE=1024, _CLIP=<a .mp3, .ogg or .flac>, _PREPARE_AT=60, _LOAD_AT=240, _DIR=level_host_assets (written under the working directory and removed when it ends)
+```
+
+`tests/level_change_host.cpp` is built with the suites and is not one, and asserts no time: the suites hold that a prepared level loads at the tick that asked for it, that the registries take a finished decode and that the upload budget is counted (`tests/test_sceneload.cpp`, `tests/test_assetprefetch.cpp`); the host is for the one thing they cannot say, whether the change hitches on a real GPU, which a person looks at with the two runs side by side. The cache is off under `--hidden`, `--headless` and `--replay`, so `Prepare` is a dry run there. Lavapipe's frames are 150 to 250 ms: it shows that the host works, never a hitch.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60

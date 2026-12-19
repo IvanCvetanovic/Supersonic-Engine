@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -240,7 +240,7 @@
+         if (found == m_entries.end() || found->second->state.load(std::memory_order_acquire) != PrefetchState::Pending) return;
+         handle = found->second->handle;
+     }
+-    handle.Wait();
++    (void)handle;
+ }
+ 
+ std::vector<PrefetchEntryInfo> AssetPrefetch::Entries(PrefetchKind kind) const {

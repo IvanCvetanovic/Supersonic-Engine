@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -338,7 +338,7 @@
+             {
+                 std::lock_guard<std::mutex> lock(m_mutex);
+                 const auto found = m_entries.find(MapKey{kind, info.key});
+-                if (found == m_entries.end() || found->second->offered) continue;
++                if (found == m_entries.end()) continue;
+                 found->second->offered = true;
+                 entry = found->second;
+             }

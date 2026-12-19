@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -210,7 +210,7 @@
+     moveOut(*entry);
+     entry->state.store(PrefetchState::Installed, std::memory_order_release);
+     ++m_counts.hits;
+-    if (waited) ++m_counts.waited;
++    (void)waited; ++m_counts.waited;
+     return true;
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -168,7 +168,7 @@
+         } catch (...) {
+             ok = false;
+         }
+-        entry->state.store(ok ? PrefetchState::Ready : PrefetchState::Failed, std::memory_order_release);
++        (void)ok; entry->state.store(PrefetchState::Ready, std::memory_order_release);
+     });
+     return true;
+ }
