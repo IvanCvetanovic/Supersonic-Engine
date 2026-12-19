@@ -1,5 +1,6 @@
 #include "core/AudioClip.hpp"
 
+#include "core/DecoderOpenLock.hpp"
 #include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
 
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 
 // Declarations only. The implementation is compiled once, with its warnings
 // silenced, in StbVorbisImplementation.cpp; this file stays at /W4.
@@ -157,11 +159,13 @@ std::string vorbisRefusal(const std::string& path, int code, const std::vector<u
 // library. The cost of leaving it up is a handful of pages for the lifetime of
 // a process that has already loaded a GPU driver.
 bool startMediaFoundation(std::string& error) {
+    // Once, by call_once (card X4, step 2): these were three function-local statics read and written with no lock (`tried`, `started`, `failure`), which is a race the day a clip
+    // decodes on a worker while another decodes on the main thread. call_once makes every caller wait for the first to finish and then read what it left. Not compiled on the cloud
+    // box (it is the Windows branch): the hand-off asks for the MSVC build and a clip decoded on a worker.
+    static std::once_flag once;
     static bool started = false;
     static std::string failure;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
+    std::call_once(once, [] {
         // COINIT_MULTITHREADED: the engine's own threads may decode, and MF is
         // happy either way. CoInitializeEx returning S_FALSE means this thread
         // was already initialised, which is not a failure.
@@ -173,7 +177,7 @@ bool startMediaFoundation(std::string& error) {
         } else {
             started = true;
         }
-    }
+    });
     if (!started) error = failure;
     return started;
 }
@@ -233,8 +237,12 @@ bool AudioClip::LoadOgg(const std::string& path, AudioClip& out, std::string& er
     // with fopen: this way a missing file and a file that is not Vorbis give
     // different answers, and the path is opened the way LoadWav opens it.
     int code = 0;
-    std::unique_ptr<stb_vorbis, VorbisCloser> decoder(
-        stb_vorbis_open_memory(bytes.data(), static_cast<int>(bytes.size()), &code, nullptr));
+    std::unique_ptr<stb_vorbis, VorbisCloser> decoder;
+    {
+        // stb_vorbis writes its CRC table on every open: one open at a time (core/DecoderOpenLock.hpp).
+        std::lock_guard<std::mutex> opening(DecoderOpenLock());
+        decoder.reset(stb_vorbis_open_memory(bytes.data(), static_cast<int>(bytes.size()), &code, nullptr));
+    }
     if (!decoder) {
         error = vorbisRefusal(path, code, bytes);
         return false;

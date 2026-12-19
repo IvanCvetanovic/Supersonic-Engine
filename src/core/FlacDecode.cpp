@@ -1,9 +1,12 @@
 #include "core/FlacDecode.hpp"
 
+#include "core/DecoderOpenLock.hpp"
+
 #include <algorithm>
 #include <climits>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <vector>
 
@@ -80,7 +83,12 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
         return false;
     }
 
-    std::unique_ptr<drflac, FlacCloser> flac(drflac_open_memory(data + skipped, size - skipped, nullptr));
+    std::unique_ptr<drflac, FlacCloser> flac;
+    {
+        // dr_flac sets its CPU capability flags on its first open (a race the library itself marks harmless): one open at a time (core/DecoderOpenLock.hpp).
+        std::lock_guard<std::mutex> opening(DecoderOpenLock());
+        flac.reset(drflac_open_memory(data + skipped, size - skipped, nullptr));
+    }
     if (!flac) {
         // dr_flac reports one failure for all of: no "fLaC" marker, a STREAMINFO block that is missing or cut short, and a
         // stream whose first frame does not parse. They are not told apart because the person reading this does the same

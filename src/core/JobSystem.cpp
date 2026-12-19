@@ -134,6 +134,59 @@ void JobSystem::Shutdown() {
     SUPERSONIC_LOG_INFO("JobSystem") << "Workers joined." << std::endl;
 }
 
+bool JobHandle::IsDone() const {
+    return m_state == nullptr || m_state->done.load(std::memory_order_acquire);
+}
+
+void JobHandle::Wait() const {
+    // Runs queued jobs while this one is not done, as JobSystem::Wait does for all of them. The job this handle names is either still queued (and the first thing a thread that helps may pop),
+    // running on a worker (a yield and a look again), or done.
+    while (!IsDone()) {
+        if (!JobSystem::tryRunOneJob()) std::this_thread::yield();
+    }
+}
+
+bool JobHandle::Failed() const {
+    return m_state != nullptr && IsDone() && m_state->failed;
+}
+
+const std::string& JobHandle::Error() const {
+    static const std::string none;
+    return (m_state != nullptr && IsDone()) ? m_state->error : none;
+}
+
+JobHandle JobSystem::Submit(std::function<void()> task) {
+    JobHandle handle;
+    handle.m_state = std::make_shared<JobHandle::State>();
+    std::shared_ptr<JobHandle::State> state = handle.m_state;
+
+    if (!task) {
+        state->failed = true;
+        state->error = "no task";
+        state->done.store(true, std::memory_order_release);
+        return handle;
+    }
+
+    // The task's own wrapper: whatever it does, the handle is finished when it returns, and an exception is the handle's and not the worker loop's.
+    std::function<void()> wrapped = [task = std::move(task), state] {
+        try {
+            task();
+        } catch (const std::exception& e) {
+            state->failed = true;
+            state->error = e.what();
+            SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw: " << e.what() << std::endl;
+        } catch (...) {
+            state->failed = true;
+            state->error = "a non-std exception";
+            SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw a non-std exception." << std::endl;
+        }
+        state->done.store(true, std::memory_order_release);
+    };
+
+    Execute(wrapped);   // inline, here, when the pool is not running
+    return handle;
+}
+
 void JobSystem::Execute(const std::function<void()>& task) {
     if (!task) return;
 

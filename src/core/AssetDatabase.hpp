@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -212,8 +213,12 @@ public:
     // identity, which is not an error - it is an asset nobody has imported.
     std::string GuidForPath(const std::string& path) const;
 
-    // Null when nothing carries that identity.
+    // Null when nothing carries that identity. The pointer is into the database's own map: it is good until the next Scan, Import or Clear, and a thread that can meet one of those
+    // (anything that is not the main thread) uses the copying form below.
     const std::string* PathForGuid(const std::string& guid) const;
+
+    // The same answer by value, under the lock: false (and `out` untouched) when nothing carries that identity.
+    bool PathForGuid(const std::string& guid, std::string& out) const;
 
     // How the last run of resolutions went. Exposed so a test can assert which
     // ROUTE was taken rather than only that the answer came out right: a test
@@ -224,8 +229,36 @@ public:
         size_t byPath{0};
         size_t unresolved{0};
     };
-    const Stats& stats() const { return m_stats; }
-    void ResetStats() { m_stats = Stats{}; m_firstUnresolved.clear(); }
+
+    // THE COUNTS OF ONE LOAD, bound to ONE THREAD (card X4, step 2). A load that runs on a worker (a staging parse for SceneManager::Prepare, a prefetch) resolves references through
+    // this same database while the main thread may be in the middle of its own load, and one set of counts shared by both would be reset by whichever started last and read by whichever
+    // asked first. While a context is alive on a thread, every Resolve, ResetStats, stats() and ReportUnresolved that THREAD makes goes to the context and to nothing else: the shared
+    // counts (below) are not read, written or reset, so a worker's load never changes a number the main thread is about to look at. A QUIET context also says nothing from
+    // ReportUnresolved (its parse is a trial, and the warning belongs to the load that is real). Contexts nest on a thread: the inner one is bound until it is destroyed.
+    //
+    // A thread with no context (every thread today that loads a scene: the main thread's own loads) counts into the shared counts, as it always has, under the database's lock.
+    class ScopedLoadContext {
+    public:
+        explicit ScopedLoadContext(bool quiet = false);
+        ~ScopedLoadContext();
+        ScopedLoadContext(const ScopedLoadContext&) = delete;
+        ScopedLoadContext& operator=(const ScopedLoadContext&) = delete;
+
+        // What this context has counted so far.
+        Stats stats() const { return m_stats; }
+        bool quiet() const { return m_quiet; }
+
+    private:
+        friend class AssetDatabase;
+        Stats m_stats;
+        std::string m_firstUnresolved;
+        bool m_quiet{false};
+        ScopedLoadContext* m_previous{nullptr};
+    };
+
+    // By VALUE: a reference to counts another thread may be changing is a reference to nothing in particular. The calling thread's context when it has one, otherwise the shared counts.
+    Stats stats() const;
+    void ResetStats();
 
     // Says once what Resolve deliberately did not say twenty times.
     //
@@ -235,7 +268,7 @@ public:
     // and by a test, which is the only thing that can prove the count is right.
     void ReportUnresolved();
 
-    size_t size() const { return m_byGuid.size(); }
+    size_t size() const;
     void Clear();
 
     // The process-wide database.
@@ -281,8 +314,13 @@ private:
     static bool ReadMeta(const std::string& metaPath, Entry& out);
     static bool WriteMeta(const std::string& metaPath, const Entry& entry);
 
-    void Remember(const Entry& entry);
+    // The maps and the counts are guarded by `m_mutex` (card X4, step 2): Resolve, GuidForPath and PathForGuid are called from a worker's load as from the main thread's, and Scan,
+    // Import and Clear replace the maps. The `...Locked` functions are the bodies that run with it held. Nothing holds it across a call out of this class (a log line, a file
+    // read in Resolve): Scan reads the files first and publishes under the lock, and Import, an explicit editor action or a startup step, holds it for its whole walk.
+    void rememberLocked(const Entry& entry);
+    void clearLocked();
 
+    mutable std::mutex m_mutex;
     std::map<std::string, Entry> m_byGuid;
     std::map<std::string, std::string> m_guidByPath;
     Stats m_stats;

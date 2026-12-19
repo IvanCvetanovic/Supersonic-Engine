@@ -17,6 +17,7 @@
 #include <functional>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -241,6 +242,183 @@ static void testAHugeGroupSizeStillRunsTheTask() {
     CHECK_MSG(counter.load() == 1000, "and with a group size of two to the thirty-first");
 }
 
+// ---- X4, step 2: Submit and the handle it returns --------------------------------------------------------------------------------
+
+static void testADefaultHandleNamesNoJobAndANullTaskIsAFailedOne() {
+    const JobHandle none;
+    CHECK_MSG(!none.Valid() && none.IsDone() && !none.Failed() && none.Error().empty(), "a default handle names no job: not valid, done, not failed, no error");
+    none.Wait();   // returns at once
+    CHECK(true);
+
+    JobSystem::Shutdown();
+    const JobHandle null = JobSystem::Submit(nullptr);
+    CHECK_MSG(null.Valid() && null.IsDone() && null.Failed() && !null.Error().empty(), "a null task is a handle that is done and failed, with a reason");
+}
+
+static void testSubmitRunsInlineWithoutAPoolAndTheHandleIsAlreadyDone() {
+    JobSystem::Shutdown();
+    CHECK(!JobSystem::IsInitialized());
+    const std::thread::id caller = std::this_thread::get_id();
+    std::thread::id ranOn;
+    int produced = 0;
+    const JobHandle handle = JobSystem::Submit([&] { ranOn = std::this_thread::get_id(); produced = 7; });
+    CHECK_MSG(handle.Valid() && handle.IsDone() && !handle.Failed(), "with no pool the task has run before Submit returns");
+    CHECK_MSG(ranOn == caller && produced == 7, "on the calling thread, with its result visible");
+    handle.Wait();   // done already
+    CHECK(!JobSystem::IsBusy());
+}
+
+static void testSubmitRunsOnAWorkerAndTheHandleSaysWhenItIsDone() {
+    JobSystem::Initialize(2);
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    int produced = 0;   // a plain int: the handle's release and acquire are what make it readable (ThreadSanitizer holds the claim)
+    const std::thread::id caller = std::this_thread::get_id();
+    std::thread::id ranOn;
+    const JobHandle handle = JobSystem::Submit([&] {
+        ranOn = std::this_thread::get_id();
+        started.store(true);
+        while (!release.load()) std::this_thread::yield();
+        produced = 99;
+    });
+    while (!started.load()) std::this_thread::yield();
+    CHECK_MSG(!handle.IsDone(), "a job that is still running is not done");
+    release.store(true);
+    handle.Wait();
+    CHECK_MSG(handle.IsDone() && !handle.Failed(), "and is once its Wait returns");
+    CHECK_MSG(produced == 99, "with what the job wrote visible to the thread that waited");
+    CHECK_MSG(ranOn != caller, "on a worker, not on the caller");
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testAHandlesWaitDoesNotWaitForEveryOtherJob() {
+    // THE POINT OF A HANDLE. JobSystem::Wait is "everything"; a handle's Wait is one job. One worker, held by a job that does not finish until the test lets it: a job queued behind it
+    // is run by the thread that waits for it, and the wait returns while the first is still in the pool.
+    JobSystem::Initialize(1);
+    std::atomic<bool> blockerStarted{false};
+    std::atomic<bool> release{false};
+    const JobHandle blocker = JobSystem::Submit([&] {
+        blockerStarted.store(true);
+        while (!release.load()) std::this_thread::yield();
+    });
+    while (!blockerStarted.load()) std::this_thread::yield();   // the worker has it: what is submitted next waits in the queue
+    int quick = 0;
+    const JobHandle second = JobSystem::Submit([&] { quick = 5; });
+    second.Wait();
+    CHECK_MSG(second.IsDone() && quick == 5, "the waiter ran the queued job itself");
+    CHECK_MSG(!blocker.IsDone() && JobSystem::IsBusy(), "and returned while the other job was still running (JobSystem::Wait would still be waiting)");
+    release.store(true);
+    blocker.Wait();
+    CHECK(blocker.IsDone());
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testAThrowingSubmittedJobIsTheHandlesAndTheFenceStillOpens() {
+    for (const bool pool : {false, true}) {
+        JobSystem::Shutdown();
+        if (pool) JobSystem::Initialize(2);
+        const JobHandle thrower = JobSystem::Submit([] { throw std::runtime_error("boom"); });
+        const JobHandle odd = JobSystem::Submit([] { throw 42; });
+        const JobHandle fine = JobSystem::Submit([] {});
+        thrower.Wait();
+        odd.Wait();
+        fine.Wait();
+        const std::string where = pool ? " (pool)" : " (inline)";
+        CHECK_MSG(thrower.IsDone() && thrower.Failed() && thrower.Error() == "boom", "a std exception is kept, with its message" + where);
+        CHECK_MSG(odd.IsDone() && odd.Failed() && !odd.Error().empty(), "anything else is a failure with a message" + where);
+        CHECK_MSG(fine.IsDone() && !fine.Failed() && fine.Error().empty(), "and a job that did not throw is not failed" + where);
+        JobSystem::Wait();   // the counter came down for every one of them: this returns
+        CHECK_MSG(!JobSystem::IsBusy(), "so the pool is idle" + where);
+    }
+    JobSystem::Shutdown();
+}
+
+static void testSubmitValueReturnsTheResultOfTheJob() {
+    for (const bool pool : {false, true}) {
+        JobSystem::Shutdown();
+        if (pool) JobSystem::Initialize(2);
+        auto number = JobSystem::SubmitValue<int>([] { return 42; });
+        auto text = JobSystem::SubmitValue<std::string>([] { return std::string("decoded"); });
+        auto failing = JobSystem::SubmitValue<int>([]() -> int { throw std::runtime_error("no value"); });
+        number.handle.Wait();
+        text.handle.Wait();
+        failing.handle.Wait();
+        const std::string where = pool ? " (pool)" : " (inline)";
+        CHECK_MSG(!number.handle.Failed() && number.Value() == 42, "an int comes back" + where);
+        CHECK_MSG(!text.handle.Failed() && text.Value() == "decoded", "and a string" + where);
+        CHECK_MSG(failing.handle.Failed() && failing.handle.Error() == "no value", "a job that throws has an error and no value to read" + where);
+    }
+    JobSystem::Shutdown();
+}
+
+static void testAJobCanSubmitAndWaitForAJobOfItsOwnWithoutStarvingThePool() {
+    // Sixteen outer jobs on two workers, each submitting an inner job and waiting for it. A wait that blocked would leave both workers waiting for inner jobs that sit behind the
+    // other outer jobs: a deadlock. A handle's Wait helps (it runs queued jobs), so this finishes.
+    JobSystem::Initialize(2);
+    constexpr int kOuter = 16;
+    std::atomic<int> inner{0};
+    std::vector<JobHandle> outer;
+    for (int i = 0; i < kOuter; ++i) {
+        outer.push_back(JobSystem::Submit([&inner] {
+            const JobHandle child = JobSystem::Submit([&inner] { inner.fetch_add(1); });
+            child.Wait();
+        }));
+    }
+    for (const JobHandle& handle : outer) handle.Wait();
+    CHECK_EQ(inner.load(), kOuter);
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testManyThreadsSubmitAndWaitAtOnce() {
+    JobSystem::Initialize(3);
+    constexpr int kThreads = 4;
+    constexpr int kEach = 300;
+    std::atomic<int> ran{0};
+    std::atomic<int> notDone{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&] {
+            std::vector<JobHandle> mine;
+            for (int i = 0; i < kEach; ++i) mine.push_back(JobSystem::Submit([&ran] { ran.fetch_add(1); }));
+            for (const JobHandle& handle : mine) {
+                handle.Wait();
+                if (!handle.IsDone()) notDone.fetch_add(1);
+            }
+        });
+    }
+    for (std::thread& thread : threads) thread.join();
+    CHECK_EQ(ran.load(), kThreads * kEach);
+    CHECK_EQ(notDone.load(), 0);
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testAHandleOutlivesTheJobsTaskAndThePool() {
+    JobSystem::Initialize(2);
+    JobHandle kept;
+    {
+        std::atomic<int> value{0};
+        kept = JobSystem::Submit([&value] { value.store(3); });
+        kept.Wait();
+        CHECK_EQ(value.load(), 3);
+    }
+    JobSystem::Shutdown();   // drains and joins
+    CHECK_MSG(kept.Valid() && kept.IsDone() && !kept.Failed(), "a handle kept past the pool's Shutdown still reads done");
+    kept.Wait();
+    // A job that is queued when the pool shuts down has run by the time Shutdown returns, and its handle says so.
+    JobSystem::Initialize(1);
+    std::atomic<int> count{0};
+    std::vector<JobHandle> queued;
+    for (int i = 0; i < 50; ++i) queued.push_back(JobSystem::Submit([&count] { count.fetch_add(1); }));
+    JobSystem::Shutdown();
+    bool all = true;
+    for (const JobHandle& handle : queued) all = all && handle.IsDone();
+    CHECK_MSG(all && count.load() == 50, "fifty queued jobs have all run when Shutdown returns, and every handle is done");
+}
+
 static void runTests() {
     testDispatchRunsInlineWithoutAPool();
     testEveryItemRunsExactlyOnce();
@@ -252,6 +430,19 @@ static void runTests() {
     testDegenerateArgumentsAreHarmless();
     testAHugeGroupSizeStillRunsTheTask();
     testInitializeIsIdempotentAndShutdownIsSafe();
+
+    // X4, step 2: Submit and its handle.
+    testADefaultHandleNamesNoJobAndANullTaskIsAFailedOne();
+    testSubmitRunsInlineWithoutAPoolAndTheHandleIsAlreadyDone();
+    testSubmitRunsOnAWorkerAndTheHandleSaysWhenItIsDone();
+    testAHandlesWaitDoesNotWaitForEveryOtherJob();
+    testAThrowingSubmittedJobIsTheHandlesAndTheFenceStillOpens();
+    testSubmitValueReturnsTheResultOfTheJob();
+    testAJobCanSubmitAndWaitForAJobOfItsOwnWithoutStarvingThePool();
+    testManyThreadsSubmitAndWaitAtOnce();
+    testAHandleOutlivesTheJobsTaskAndThePool();
 }
 
-TEST_MAIN("test_jobs", 27)
+// X4, step 2: nine cases of Submit and its handle (inline and on a worker, a wait that is one job's and not the pool's, an exception kept on the handle, a value, a job that waits for its own
+// job on a pool smaller than the jobs, four threads submitting at once, a handle that outlives Shutdown) make it 75 (GCC 13.3, Release; nothing here depends on the machine).
+TEST_MAIN("test_jobs", 75)

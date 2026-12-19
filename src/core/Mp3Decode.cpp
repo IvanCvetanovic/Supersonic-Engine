@@ -1,9 +1,12 @@
 #include "core/Mp3Decode.hpp"
 
+#include "core/DecoderOpenLock.hpp"
+
 #include <algorithm>
 #include <array>
 #include <climits>
 #include <memory>
+#include <mutex>
 #include <new>
 
 // Declarations only. The implementation is compiled once, with its warnings
@@ -61,6 +64,8 @@ public:
     Mp3Stream& operator=(const Mp3Stream&) = delete;
 
     bool Open(const uint8_t* data, std::size_t size) {
+        // dr_mp3 sets a file-scope SIMD flag on its first init: one open at a time (core/DecoderOpenLock.hpp).
+        std::lock_guard<std::mutex> opening(DecoderOpenLock());
         m_open = drmp3_init_memory(m_mp3.get(), data, size, nullptr) == DRMP3_TRUE;
         return m_open;
     }
