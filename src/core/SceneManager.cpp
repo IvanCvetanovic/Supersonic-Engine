@@ -2,6 +2,8 @@
 
 #include "core/EntityIds.hpp"
 
+#include <algorithm>
+
 namespace Supersonic {
 
 namespace {
@@ -61,6 +63,37 @@ void SceneManager::RequestNew() {
     m_pendingLoad = false;
     m_pendingPath.clear();
     m_pendingMode = LoadMode::Replace;
+}
+
+void SceneManager::RequestAdditive(const std::string& path, SceneId id) {
+    m_pendingOperations.push_back(PendingOperation{false, id, path});
+}
+
+void SceneManager::RequestUnload(SceneId id) {
+    m_pendingOperations.push_back(PendingOperation{true, id, std::string{}});
+}
+
+bool SceneManager::ApplyPendingOperation(entt::registry& registry, SceneOperationResult& outResult) {
+    if (m_pendingOperations.empty()) return false;
+
+    // Every unload before any additive load, each group in the order it was asked: "unload scene 1, load this as scene 1" is one reload whichever was asked first.
+    auto next = std::find_if(m_pendingOperations.begin(), m_pendingOperations.end(), [](const PendingOperation& operation) { return operation.unload; });
+    if (next == m_pendingOperations.end()) next = m_pendingOperations.begin();
+    const PendingOperation operation = *next;
+    m_pendingOperations.erase(next);
+
+    outResult = SceneOperationResult{};
+    outResult.id = operation.id;
+    if (operation.unload) {
+        outResult.kind = SceneOperation::Kind::Unload;
+        outResult.result = SceneMembership::Unload(registry, operation.id);
+    } else {
+        outResult.kind = SceneOperation::Kind::Additive;
+        outResult.result = SceneSerializer::DeserializeAdditive(registry, operation.path, operation.id);
+    }
+    m_lastOperationFailed = !outResult.result.ok;
+    m_lastOperationMessage = outResult.result.message;
+    return true;
 }
 
 bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& outResult) {

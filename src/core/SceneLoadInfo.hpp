@@ -14,6 +14,11 @@ namespace Supersonic {
 //            Redo, New and Play restore a whole world and always clear everything.
 enum class LoadMode { Replace, Switch };
 
+// Which additive scene an entity belongs to (card X4, core/SceneMembership.hpp). 0 is the PRIMARY scene: the one a Replace or a Switch loads, which owns the world's
+// settings, and which carries no SceneMember at all. An additive scene is loaded under an id the caller chooses, 1 and up.
+using SceneId = uint32_t;
+inline constexpr SceneId kPrimaryScene = 0;
+
 // What the last SUCCESSFUL scene load was, published in the registry's context beside SceneGeneration by SceneManager::ApplyPending
 // (card S19, step 1). One notification of a replaced scene exists and stays the one: EngineLayer::OnSceneChanged, driven by
 // SceneGeneration through LayerStack::SyncScene. This is what a layer reads inside it to learn WHICH replacement it was told about.

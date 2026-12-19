@@ -31,6 +31,8 @@ add_engine_test(test_json)
 # with none says NOT CHECKED (tests/TestHarness.hpp notChecked) instead of passing a check of `true`. localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8 and LOCPATH=<dir> make one.
 set_tests_properties(test_json PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_scenemanager)
+# Additive scene loading and unloading, thread-safe loaders, prefetch and the Prepare contract (X4). CPU only, no device.
+add_engine_test(test_sceneload)
 add_engine_test(test_assetwatcher)
 # WORKING_DIRECTORY (S31): the lint reads src/core/Components.hpp and src/core/EnvironmentSettings.hpp, which resolve against the repository root.
 set_tests_properties(test_assetwatcher PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

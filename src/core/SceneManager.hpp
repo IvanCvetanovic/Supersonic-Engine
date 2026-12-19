@@ -2,10 +2,12 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <entt/entt.hpp>
 
 #include "core/SceneLoadInfo.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SceneSerializer.hpp"
 
 namespace Supersonic {
@@ -71,7 +73,24 @@ public:
     void RequestLoad(const std::string& path, LoadMode mode = LoadMode::Replace);
     void RequestNew();
 
-    bool HasPending() const { return m_pendingLoad || m_pendingNew; }
+    // ADDITIVE SCENES (card X4, core/SceneMembership.hpp). RequestAdditive queues the load of `path` BESIDE the open scene, as scene `id` (1 and up; 0 is the primary scene's); RequestUnload
+    // queues the removal of the entities of scene `id`. Both wait for ApplyPendingOperation, as a load waits for ApplyPending. A request is not checked here: a scene id that is already
+    // loaded, one that is not, an id of 0 and a file that does not load are each refused when the request is applied, with a sentence, and change nothing.
+    void RequestAdditive(const std::string& path, SceneId id);
+    void RequestUnload(SceneId id);
+
+    // True while a load, a New scene, an additive load or an unload is queued: it is what ends a tick (the `load-break` step) so that none of them is applied in the middle of one.
+    bool HasPending() const { return m_pendingLoad || m_pendingNew || !m_pendingOperations.empty(); }
+
+    // Applies ONE queued additive load or unload and reports it; false when none is queued. The order is fixed whatever order they were asked in: every unload, then every additive load,
+    // each group in request order, so that "unload 2, then load b as 2" is one reload in either order. The caller (SimulationDriver::ApplyPendingSceneLoad) runs ApplyPending first,
+    // so a Replace or a Switch that was queued in the same frame has emptied the additive scenes before these run, and then calls this until it says false.
+    bool ApplyPendingOperation(entt::registry& registry, SceneOperationResult& outResult);
+
+    // Whether the last additive load or unload that was APPLIED was refused or failed, and its message. False before any was applied and after a success. Not the answer of
+    // LastLoadFailed, which belongs to the primary scene's loads and is what a script's loadScene reads.
+    bool LastOperationFailed() const { return m_lastOperationFailed; }
+    const std::string& LastOperationMessage() const { return m_lastOperationMessage; }
 
     // Performs a queued load or new-scene, and reports what happened. Returns
     // false when there was nothing to do, so a caller can skip the rest.
@@ -106,8 +125,17 @@ private:
     std::string m_pendingPath;
     LoadMode m_pendingMode{LoadMode::Replace};
 
+    struct PendingOperation {
+        bool unload{false};
+        SceneId id{kPrimaryScene};
+        std::string path;
+    };
+    std::vector<PendingOperation> m_pendingOperations;
+
     bool m_lastLoadFailed{false};
     std::string m_lastLoadMessage;
+    bool m_lastOperationFailed{false};
+    std::string m_lastOperationMessage;
 
     SavedHook m_savedHook;
 };

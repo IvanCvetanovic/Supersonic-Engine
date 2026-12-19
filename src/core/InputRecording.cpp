@@ -343,7 +343,16 @@ std::string InputRecording::Write(const InputRecording& recording) {
     // The scene loads the run made, in the order it made them, each at the RUN tick it was applied at (the number of ticks that had run,
     // which is the index of the next recorded tick). `new` is a New scene and names no path; the path of the others is the rest of the line,
     // as `scene`'s is. Present only when the run loaded after it started, and then the file is version 3 (versionNeededBy).
+    // X4: an additive scene is `load <tick> additive <id> <path>` and the removal of one is `unload <tick> <id>`, in the same order and by the same tick rule; only a run that made one writes one.
     for (const ReplaySceneLoad& load : recording.sceneLoads) {
+        if (load.op == ReplaySceneLoad::Op::Unload) {
+            out << "unload " << load.tick << ' ' << load.sceneId << '\n';
+            continue;
+        }
+        if (load.op == ReplaySceneLoad::Op::Additive) {
+            out << "load " << load.tick << " additive " << load.sceneId << ' ' << pathTheFileCanCarry(load.path) << '\n';
+            continue;
+        }
         out << "load " << load.tick << ' ' << (load.isNew ? "new" : load.mode == LoadMode::Switch ? "switch" : "replace");
         if (!load.isNew) out << ' ' << pathTheFileCanCarry(load.path);
         out << '\n';
@@ -1023,7 +1032,22 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             std::getline(line, path);
             if (!path.empty() && path.front() == ' ') path.erase(0, 1);
             ReplaySceneLoad load{tick, LoadMode::Replace, false, path};
-            if (modeToken == "new") {
+            if (modeToken == "additive") {
+                // X4: `load <tick> additive <id> <path>`: the scene id is the first word of what is left, the path the rest of the line.
+                std::istringstream rest(path);
+                std::string idToken;
+                uint64_t id = 0;
+                if (!(rest >> idToken) || !parseIndex(idToken, id) || id == 0 || id > 0xFFFFFFFFull) {
+                    return fail(lineNumber, "an additive load names the scene id it was loaded as (1 or more) and then a path");
+                }
+                std::string scenePath;
+                std::getline(rest, scenePath);
+                if (!scenePath.empty() && scenePath.front() == ' ') scenePath.erase(0, 1);
+                if (scenePath.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "an additive load needs the path of the scene it opened");
+                load.op = ReplaySceneLoad::Op::Additive;
+                load.sceneId = static_cast<uint32_t>(id);
+                load.path = scenePath;
+            } else if (modeToken == "new") {
                 if (!path.empty()) return fail(lineNumber, "a new scene names no path");
                 load.isNew = true;
             } else if (modeToken == "replace" || modeToken == "switch") {
@@ -1031,13 +1055,35 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                 if (path.find_first_not_of(" \t") == std::string::npos) return fail(lineNumber, "a load needs the path of the scene it opened");
                 if (modeToken == "switch") load.mode = LoadMode::Switch;
             } else {
-                return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch or new)");
+                return fail(lineNumber, "'" + modeToken + "' is not a load mode (replace, switch, new or additive)");
             }
             if (!recording.sceneLoads.empty() && tick < recording.sceneLoads.back().tick) {
                 return fail(lineNumber, "a load at tick " + std::to_string(tick) + " follows one at tick " +
                                             std::to_string(recording.sceneLoads.back().tick) + ": the loads are in order");
             }
             recording.sceneLoads.push_back(std::move(load));
+        } else if (keyword == "unload") {
+            // X4: `unload <tick> <id>`, the removal of an additive scene, a line of the same list as `load` and held to the same rules.
+            if (fileVersion < 3) {
+                return fail(lineNumber, "an 'unload' line belongs to version 3 and this file says version " + std::to_string(fileVersion));
+            }
+            std::string tickToken;
+            std::string idToken;
+            std::string extra;
+            uint64_t tick = 0;
+            uint64_t id = 0;
+            if (!(line >> tickToken >> idToken) || (line >> extra) || !parseIndex(tickToken, tick) || !parseIndex(idToken, id) || id == 0 || id > 0xFFFFFFFFull) {
+                return fail(lineNumber, "an unload is a tick and the scene id (1 or more) it removed");
+            }
+            if (!recording.sceneLoads.empty() && tick < recording.sceneLoads.back().tick) {
+                return fail(lineNumber, "an unload at tick " + std::to_string(tick) + " follows a line at tick " +
+                                            std::to_string(recording.sceneLoads.back().tick) + ": the loads are in order");
+            }
+            ReplaySceneLoad unload;
+            unload.tick = tick;
+            unload.op = ReplaySceneLoad::Op::Unload;
+            unload.sceneId = static_cast<uint32_t>(id);
+            recording.sceneLoads.push_back(std::move(unload));
         } else if (keyword == "checkpoint") {
             std::string tickToken;
             std::string hashToken;
@@ -1092,7 +1138,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     // never made.
     for (const ReplaySceneLoad& load : recording.sceneLoads) {
         if (load.tick > declaredTicks) {
-            return fail(lineNumber, "a load names tick " + std::to_string(load.tick) + ", which the run never reached");
+            return fail(lineNumber, std::string(load.op == ReplaySceneLoad::Op::Unload ? "an unload" : "a load") + " names tick " + std::to_string(load.tick) + ", which the run never reached");
         }
     }
 

@@ -44,6 +44,16 @@ public:
     // session set and an undo step forgets what came after it. Without it the store is left as it is: the New scene, which loads text
     // that is no snapshot of anything and must not take a game's score with it.
     static SerializationResult DeserializeFromString(entt::registry& registry, const std::string& text, bool restoreGlobals = true);
+
+    // ADDITIVE LOAD (card X4, core/SceneMembership.hpp): the file's entities are created BESIDE the ones that exist, each with SceneMember{sceneId}, and nothing else of the world is
+    // touched: no clear, no world settings (Physics, Environment, Rendering), no clock, no event queue, no SceneGeneration bump, no SceneLoadInfo. Everything is checked before the
+    // registry is: a file that is missing, does not parse, is structurally invalid or is too new, a sceneId of 0 and a sceneId that is already loaded are each refused with a sentence and
+    // leave the registry as it was, byte for byte. Ids: a file that carries ids keeps each unless a live entity holds it or an entity still names it, in which case the entity is
+    // renumbered and the file's own references follow; Parent and JointConnectedBody resolve inside the file alone.
+    static SerializationResult DeserializeAdditive(entt::registry& registry, const std::string& filepath, SceneId sceneId);
+
+    // The same, from text (what a test loads, and what DeserializeAdditive reads the file into). `source` is the name the messages use.
+    static SerializationResult DeserializeAdditiveFromString(entt::registry& registry, const std::string& text, SceneId sceneId, const std::string& source);
 };
 
 } // namespace Supersonic

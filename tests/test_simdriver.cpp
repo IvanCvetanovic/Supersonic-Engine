@@ -6329,11 +6329,11 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     const std::string load = functionText("void SimulationDriver::ApplyPendingSceneLoad() {");
     CHECK_MSG(!load.empty(), "SimulationDriver::ApplyPendingSceneLoad is found");
     has(load,
-        "if (!m_p.sceneManager.HasPending()) return; SerializationResult result{}; if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return; "
+        "if (!m_p.sceneManager.HasPending()) return; SerializationResult result{}; if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) { applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording); return; } "
         "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); UIInput::ResetNavigation(m_p.registry); m_p.recording.NoteSceneLoaded(m_p.registry); } else { "
-        "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); }",
+        "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording); }",
         "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list and forgets the navigation focus "
-        "(S14, stage 4: a deliberate edit of this marker) and tells the recording session of the load, last of the success branch (S19, step 2: the same), a failure only logs, the hook is called once with the result either way, and the pacer is reset last (X46, M19)");
+        "(S14, stage 4: a deliberate edit of this marker) and tells the recording session of the load, last of the success branch (S19, step 2: the same), a failure only logs, the hook is called once with the result either way, and the pacer is reset (X46, M19), with the additive loads and unloads asked for beside it applied after it, and alone when no load was due (X4, step 1: a deliberate edit of this marker, neither of them resets anything)");
     const std::string close = functionText("void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {");
     has(close,
         "if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_p.registry); } "
@@ -7409,6 +7409,129 @@ void testARunThatLoadsASceneIsRecordedAndReplayedByTheRunsTick() {
         CHECK_MSG(unlisted.code == 1 && unlisted.out.find("Replay diverged at tick 40: the run loaded a Replace of ") != std::string::npos &&
                       unlisted.out.find("the recording lists no more loads") != std::string::npos,
                   "and a recording that lists no load, replayed by a world that makes one, diverges at the load: " + unlisted.out + unlisted.err);
+    }
+    restHeadlessProcess();
+}
+
+// =============================================================================================================================
+// X4, STEP 1: A RUN THAT OPENS A SCENE BESIDE ITS OWN AND CLOSES IT AGAIN, recorded and replayed through the real driver, with no window
+// =============================================================================================================================
+//
+// A layer of this suite's own (Trace::LoadExtra is frozen and asks only for a primary load): when the clock reads `loadAt` it asks the scene manager for a small scene of its own (below) as
+// scene 1, and when it reads `unloadAt` for scene 1 to go. The driver applies each at the end of the frame the request was made in, as it does a Replace, so the recording carries
+// `load 40 additive 1 <path>` and `unload 70 1` and the checkpoint at 60 is taken with the scene's entities in the world.
+class AdditiveExtra final : public EngineLayer {
+public:
+    AdditiveExtra(std::string path, uint64_t loadAt, uint64_t unloadAt) : m_path(std::move(path)), m_loadAt(loadAt), m_unloadAt(unloadAt) {}
+    const char* Name() const override { return "AdditiveExtra"; }
+
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        const auto* manager = registry.ctx().find<SceneManager*>();
+        if (clock == nullptr || manager == nullptr || *manager == nullptr) return;
+        if (!m_loaded && clock->tick >= m_loadAt) {
+            (*manager)->RequestAdditive(m_path, 1);
+            m_loaded = true;
+        }
+        if (m_loaded && !m_unloaded && m_unloadAt != 0 && clock->tick >= m_unloadAt) {
+            (*manager)->RequestUnload(1);
+            m_unloaded = true;
+        }
+    }
+
+private:
+    std::string m_path;
+    uint64_t m_loadAt;
+    uint64_t m_unloadAt;
+    bool m_loaded{false};
+    bool m_unloaded{false};
+};
+
+// A scene to open beside MainScene: a static floor and a ball that falls onto it, no parent anywhere, so what it does does not depend on how the frames are cut (a PARENTED collider does,
+// by the cache physics reads: H1 of the card HU17, and why this is not tests/smoke/driver_parented.scene).
+const std::string& extrasScene() {
+    static const std::string path = [] {
+        entt::registry source;
+        const auto floor = source.create();
+        source.emplace<TagComponent>(floor, "x4_floor");
+        source.emplace<TransformComponent>(floor, glm::vec3(30.0f, -1.0f, 0.0f));
+        source.emplace<BoxColliderComponent>(floor);
+        const auto ball = source.create();
+        source.emplace<TagComponent>(ball, "x4_ball");
+        source.emplace<TransformComponent>(ball, glm::vec3(30.0f, 6.0f, 0.0f));
+        source.emplace<RigidBodyComponent>(ball);
+        source.emplace<SphereColliderComponent>(ball);
+        fs::create_directories(scratchDirectory());
+        const fs::path file = scratchDirectory() / "x4_extras.scene";
+        CHECK_MSG(SceneSerializer::Serialize(source, file.string()).ok, "the extras scene is written");
+        return file.string();
+    }();
+    return path;
+}
+
+HeadlessAttach additiveLoader(uint64_t loadAt, uint64_t unloadAt) {
+    return [loadAt, unloadAt](SimulationHost& host) { host.PushLayer(std::make_unique<AdditiveExtra>(extrasScene(), loadAt, unloadAt)); };
+}
+
+void testARunThatOpensAndClosesASceneBesideItsOwnIsRecordedAndReplayedByTheRunsTick() {
+    restHeadlessProcess();
+    HeadlessOutcome run;
+    const fs::path file = recordHeadless(kMainScene, 100, "headless_additive", 1.0f / 60.0f, additiveLoader(40, 70), &run);
+    if (file.empty()) return;
+    const std::string text = readTextFile(file);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0 && text.find(std::string("\nload 40 additive 1 ") + extrasScene() + "\n") != std::string::npos &&
+                  text.find("\nunload 70 1\n") != std::string::npos && text.find("\nload 40 replace") == std::string::npos,
+              "the recording is version 3 and holds the additive load at the run's tick 40 and the unload at 70, and no Replace:\n" + text.substr(0, 400));
+    CHECK_MSG(headlessField(run.out, "frames") == "100" && headlessField(run.out, "ticks") == "100" && headlessField(run.out, "recorded") == "100" && headlessField(run.out, "result") == "ok",
+              "the result line counts the run's ticks, which an additive load does not start over: " + run.out);
+    const std::string finalHash = headlessField(run.out, "hash");
+    CHECK_MSG(checkpointsOfFile(file).rfind("0:4b4f6070b2b09b25,60:", 0) == 0, "the checkpoint at tick 0 is MainScene's own (the layer has asked for nothing yet): " + checkpointsOfFile(file));
+    CHECK_MSG(!finalHash.empty() && checkpointsOfFile(file).size() >= finalHash.size() &&
+                  checkpointsOfFile(file).compare(checkpointsOfFile(file).size() - finalHash.size(), finalHash.size(), finalHash) == 0,
+              "and the last is the hash the run ended on: " + finalHash);
+    // The two hashes of MainScene's run at ticks 60 and 100 are not the ones this run recorded: the scene beside it was in the world at 60, and its ids are burned at 100.
+    const std::string flatPin = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341";
+    CHECK_MSG(checkpointsOfFile(file).rfind(flatPin, 0) != 0, "the run beside a second scene is not MainScene's run: " + checkpointsOfFile(file));
+
+    // THE REPLAY reproduces it, through the same layer, at the same pacing and at another: the loads are keyed by the run's tick, so two ticks a frame meet them at the same tick.
+    const HeadlessOutcome replay = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, additiveLoader(40, 70));
+    CHECK_MSG(replay.code == 0 && headlessField(replay.out, "result") == "ok" && headlessField(replay.out, "ticks") == "100" && headlessField(replay.out, "hash") == finalHash &&
+                  replay.out.find("Replay reproduced 100 of 100 recorded tick(s) across 3 checkpoint(s)") != std::string::npos,
+              "a replay reproduces it on the same hash: " + replay.out + replay.err);
+    const HeadlessOutcome slower = replayHeadless(kMainScene, file, 0, 1.0f / 30.0f, additiveLoader(40, 70));
+    CHECK_MSG(slower.code == 0 && headlessField(slower.out, "result") == "ok" && headlessField(slower.out, "ticks") == "100" && headlessField(slower.out, "hash") == finalHash,
+              "and at two ticks a frame, since the lines are the run's ticks and not the frame's: " + slower.out + slower.err);
+
+    // THE CONTROLS THAT MATTER: the checkpoint at 60 is taken with the scene loaded, the last one after its unload, the first before either.
+    const HeadlessOutcome mid = replayHeadless(kMainScene, corruptedCopy(file, {"60"}, "headless_additive_mid.replay"), 100, 1.0f / 60.0f, additiveLoader(40, 70));
+    CHECK_MSG(mid.code == 1 && mid.out.find("Replay diverged at tick 60: expected ") != std::string::npos && headlessField(mid.out, "result") == "diverged",
+              "a corrupted checkpoint with the scene in the world fails at tick 60: " + mid.out);
+    const HeadlessOutcome last = replayHeadless(kMainScene, corruptedCopy(file, {"100"}, "headless_additive_last.replay"), 100, 1.0f / 60.0f, additiveLoader(40, 70));
+    CHECK_MSG(last.code == 1 && last.out.find("Replay diverged at tick 100: expected ") != std::string::npos, "the final one, after the unload, at 100: " + last.out);
+
+    // THE OPERATIONS ARE PART OF WHAT IS REPLAYED, in words and with no pair of hashes: a world that never opens the scene, one that opens it ten ticks early, one that never closes it.
+    const HeadlessOutcome never = replayHeadless(kMainScene, file, 100);
+    CHECK_MSG(never.code == 1 && never.out.find(std::string("Replay diverged at tick 40: the recording lists an additive scene ") + extrasScene() + " as scene 1 at tick 40 and the run made none by then") != std::string::npos &&
+                  never.out.find("expected") == std::string::npos,
+              "a replay in a world that never opens the scene: " + never.out + never.err);
+    const HeadlessOutcome early = replayHeadless(kMainScene, file, 100, 1.0f / 60.0f, additiveLoader(30, 70));
+    CHECK_MSG(early.code == 1 && early.out.find("Replay diverged at tick 30: the run loaded an additive scene ") != std::string::npos, "an additive load ten ticks early diverges at tick 30: " + early.out + early.err);
+    const HeadlessOutcome stays = replayHeadless(kMainScene, file, 100, 1.0f / 60.0f, additiveLoader(40, 0));
+    CHECK_MSG(stays.code == 1 && stays.out.find("Replay diverged at tick 70: the recording lists an unload of scene 1 at tick 70 and the run made none by then") != std::string::npos,
+              "a scene that is never closed diverges at the tick the unload was due: " + stays.out + stays.err);
+
+    // A prefix that ends between the two is a prefix, and so is one that ends before the first.
+    const HeadlessOutcome between = replayHeadless(kMainScene, file, 55, 1.0f / 60.0f, additiveLoader(40, 70));
+    CHECK_MSG(between.code == 0 && headlessField(between.out, "result") == "ok" && headlessField(between.out, "ticks") == "55", "a --frames prefix between the two: " + between.out + between.err);
+
+    // A run that opens nothing is the version 2 file it always was, with MainScene's own checkpoints; a layer that asks for a scene that is not there leaves no line behind it.
+    const fs::path flat = recordHeadless(kMainScene, 100, "headless_additive_flat");
+    if (!flat.empty()) {
+        CHECK_MSG(readTextFile(flat).rfind("SUPERSONICREPLAY 2\n", 0) == 0 && checkpointsOfFile(flat).rfind(flatPin, 0) == 0, "the same run that opens nothing is MainScene's version 2 file: " + checkpointsOfFile(flat));
+        const HeadlessOutcome unlisted = replayHeadless(kMainScene, flat, 100, 1.0f / 60.0f, additiveLoader(40, 70));
+        CHECK_MSG(unlisted.code == 1 && unlisted.out.find("Replay diverged at tick 40: the run loaded an additive scene ") != std::string::npos &&
+                      unlisted.out.find("the recording lists no more loads") != std::string::npos,
+                  "and a recording that lists none, replayed by a world that opens one, diverges at the load: " + unlisted.out + unlisted.err);
     }
     restHeadlessProcess();
 }
@@ -8805,6 +8928,7 @@ static void runTests() {
     testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds();
     testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun();
     testARunThatLoadsASceneIsRecordedAndReplayedByTheRunsTick();
+    testARunThatOpensAndClosesASceneBesideItsOwnIsRecordedAndReplayedByTheRunsTick();   // X4, step 1
     testHeadlessRefusesWhatItCannotRun();
     testHeadlessInputIsAwayAndTheWindowIsUnfocused();
     testTheCtxContractOfAHeadlessHost();
@@ -8874,4 +8998,6 @@ static void runTests() {
 // and saved hook, the open scene's callback in its order; nineteen checks): 2001 with no plugin beside the binary and 2015 where there is one (measured both ways, by copying the binary
 // to a folder of its own), and the floor is the first.
 // (Wave 4 integration: S19's floor 2046 plus the 19 checks of S31's review pass that need no plugin, measured on the merged tree: 2067 with no plugin beside the binary, 2081 where there is one.)
-TEST_MAIN("test_simdriver", 2067)
+// X4, step 1 (an additive load and an unload through the real driver: the recording, the replay at one and two ticks a frame, the corrupted checkpoints, four ways a replay makes another run; eighteen
+// checks): 2085 with no plugin beside the binary and 2099 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 2085)

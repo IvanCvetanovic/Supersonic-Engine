@@ -3272,6 +3272,22 @@ struct CrossingWorld {
         session.NoteSceneLoaded(registry);
         return true;
     }
+
+    // X4: an additive load and an unload, as SimulationDriver::ApplyPendingSceneLoad applies them: one operation, then told to the session.
+    bool loadAdditive(RecordingSession& session, const std::string& path, SceneId id) {
+        scenes.RequestAdditive(path, id);
+        SceneOperationResult done{};
+        if (!scenes.ApplyPendingOperation(registry, done) || !done.result.ok) return false;
+        session.NoteSceneOperation(registry);
+        return true;
+    }
+    bool unload(RecordingSession& session, SceneId id) {
+        scenes.RequestUnload(id);
+        SceneOperationResult done{};
+        if (!scenes.ApplyPendingOperation(registry, done) || !done.result.ok) return false;
+        session.NoteSceneOperation(registry);
+        return true;
+    }
 };
 
 struct Crossing {
@@ -3623,6 +3639,253 @@ static void testALoadListedAtTheTickTheRunEndsOnThatTheRunNeverMadeIsFoundWhenTh
     CHECK_MSG(missed.verdict.find("the run made none by then") != std::string::npos, "in words, since every checkpoint agreed: " + missed.verdict);
 }
 
+// ---- X4, step 1: a recording that crosses an additive load and an unload ------------------------------------------------------------
+
+namespace {
+
+// A scene of two props, to be opened BESIDE the first one's world: other tags than the Crossing scenes use, so that the body the tick moves is the primary scene's own.
+std::string writePropsFile(const std::string& name, float x) {
+    entt::registry source;
+    const auto prop = source.create();
+    source.emplace<TagComponent>(prop, "Prop");
+    source.emplace<TransformComponent>(prop, glm::vec3(x, 1.0f, 0.0f));
+    const auto lamp = source.create();
+    source.emplace<TagComponent>(lamp, "Lamp");
+    source.emplace<TransformComponent>(lamp, glm::vec3(x, 3.0f, 0.0f));
+    fs::create_directories(scratchDirectory());
+    const fs::path file = scratchDirectory() / (name + ".scene");
+    CHECK_MSG(SceneSerializer::Serialize(source, file.string()).ok, "the props scene file is written");
+    return file.string();
+}
+
+struct SceneOp {
+    uint64_t tick;
+    ReplaySceneLoad::Op op;   // Primary is a Replace load of `path`
+    SceneId id;
+    std::string path;
+};
+
+void doOps(CrossingWorld& world, RecordingSession& session, const std::vector<SceneOp>& ops) {
+    const uint64_t at = world.clock().runTick;
+    for (const SceneOp& op : ops) {
+        if (op.tick != at) continue;
+        if (op.op == ReplaySceneLoad::Op::Primary) world.load(session, op.path);
+        else if (op.op == ReplaySceneLoad::Op::Additive) world.loadAdditive(session, op.path, op.id);
+        else world.unload(session, op.id);
+    }
+}
+
+CrossingRecorded recordWithOps(const Crossing& scenes, const std::string& name, uint64_t ticks, const std::vector<SceneOp>& ops) {
+    CrossingRecorded out;
+    restDevices();
+    CrossingWorld world(scenes.a);
+    RecordingSession session;
+    const fs::path file = sessionFile(name);
+    std::error_code ec;
+    fs::remove(file, ec);
+    CHECK_MSG(session.SetUp(world.registry, {"", file.string()}, scenes.a), "a recording starts");
+    for (uint64_t i = 0; i < ticks; ++i) {
+        doOps(world, session, ops);
+        CHECK_MSG(world.tick(session, true), "a recording never ends the run");
+    }
+    std::ostringstream said;
+    CHECK_MSG(session.Finish(world.registry, file.string(), said), "the recording was written");
+    out.finalHash = StateHash::Compute(world.registry);
+    out.file = InputRecording::Load(file.string());
+    CHECK_MSG(out.file.ok, "what the session wrote reads back: " + out.file.error);
+    out.text = textOf(file);
+    restDevices();
+    return out;
+}
+
+CrossingReplayed replayWithOps(const Crossing& scenes, const InputRecording& file, const std::string& name, const std::vector<SceneOp>& ops) {
+    CrossingReplayed out;
+    restDevices();
+    CrossingWorld world(scenes.a);
+    RecordingSession session;
+    const fs::path path = sessionFile(name);
+    std::string error;
+    CHECK_MSG(InputRecording::Save(file, path.string(), error), "the replay file is written: " + error);
+    CHECK_MSG(session.SetUp(world.registry, {path.string(), ""}, scenes.a), "the replay starts");
+    for (uint64_t guard = 0; guard < 100000; ++guard) {
+        doOps(world, session, ops);
+        if (!world.tick(session, false)) break;
+    }
+    std::ostringstream said;
+    CHECK(session.Finish(world.registry, "", said));
+    out.diverged = session.Diverged();
+    out.at = session.DivergedAtTick();
+    out.verdict = said.str();
+    out.runTick = world.clock().runTick;
+    out.finalHash = StateHash::Compute(world.registry);
+    restDevices();
+    return out;
+}
+
+} // namespace
+
+static void testAnAdditiveLoadLineAndAnUnloadLineRoundTripAndOnlyThenIsTheFileVersionThree() {
+    // A recording of a run that opened nothing beside its scene says neither word, and is the file it was.
+    InputRecording plain = emptyRun(5);
+    plain.sceneLoads.push_back({2, LoadMode::Replace, false, "assets/scenes/Second.scene"});
+    const std::string plainText = InputRecording::Write(plain);
+    CHECK_MSG(plainText.find("additive") == std::string::npos && plainText.find("\nunload ") == std::string::npos,
+              "a recording with only a Replace says neither `additive` nor `unload`");
+
+    InputRecording run = emptyRun(8);
+    run.sceneLoads.push_back({1, LoadMode::Replace, false, "assets/scenes/First.scene"});
+    run.sceneLoads.push_back({2, LoadMode::Replace, false, "assets/scenes/Extras One.scene", ReplaySceneLoad::Op::Additive, 1});
+    run.sceneLoads.push_back({2, LoadMode::Replace, false, "assets/scenes/Extras Two.scene", ReplaySceneLoad::Op::Additive, 4294967295u});
+    run.sceneLoads.push_back({6, LoadMode::Replace, false, "", ReplaySceneLoad::Op::Unload, 1});
+    run.sceneLoads.push_back({8, LoadMode::Replace, false, "", ReplaySceneLoad::Op::Unload, 4294967295u});
+    const std::string text = InputRecording::Write(run);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a recording with an additive load or an unload is version 3");
+    CHECK_MSG(text.find("\nload 2 additive 1 assets/scenes/Extras One.scene\n") != std::string::npos,
+              "an additive load is `load <tick> additive <id> <path>`, the path the rest of the line (a space is fine)");
+    CHECK_MSG(text.find("\nunload 6 1\n") != std::string::npos, "an unload is `unload <tick> <id>`");
+    CHECK_MSG(text.find("\nload 2 additive 4294967295 assets/scenes/Extras Two.scene\n") != std::string::npos, "the largest id is written whole");
+    const size_t firstTick = text.find("\nt ");
+    CHECK_MSG(firstTick == std::string::npos || text.find("\nunload 8 4294967295\n") < firstTick, "the lines are in the header, in the order the list had");
+
+    const InputRecording back = InputRecording::Parse(text, "additive");
+    CHECK_MSG(back.ok, "and it parses: " + back.error);
+    CHECK_MSG(back.sceneLoads == run.sceneLoads, "with every line as it was written, in order, the primary load among them");
+    CHECK_MSG(InputRecording::Write(back) == text, "and writes back byte for byte");
+
+    const std::string head = "SUPERSONICREPLAY 3\nstep 3c888889\nticks 5\n";
+    CHECK_MSG(InputRecording::Parse(head + "load 5 additive 2 a.scene\nunload 5 2\nend 5\n", "at-end").ok, "both at the declared tick count are read");
+    struct Bad { const char* line; const char* why; };
+    const Bad refused[] = {
+        {"load 3 additive\n", "an additive load needs an id and a path"},
+        {"load 3 additive 1\n", "an additive load needs a path"},
+        {"load 3 additive 1   \n", "an additive load whose path is nothing but spaces"},
+        {"load 3 additive 0 a.scene\n", "scene 0 is the primary scene's"},
+        {"load 3 additive x a.scene\n", "an id that is not a number"},
+        {"load 3 additive -1 a.scene\n", "a negative id"},
+        {"load 3 additive 4294967296 a.scene\n", "an id one past the largest"},
+        {"load 3 additive a.scene\n", "a path where the id goes"},
+        {"unload 3\n", "an unload needs an id"},
+        {"unload 3 0\n", "the primary scene is not unloaded"},
+        {"unload 3 x\n", "an id that is not a number"},
+        {"unload 3 1 a.scene\n", "an unload names no path"},
+        {"unload 3 1 2\n", "nor a second id"},
+        {"unload x 1\n", "a tick that is not a number"},
+        {"unload\n", "nothing at all"},
+        {"load 4 additive 1 a.scene\nunload 3 1\n", "ticks that go backwards, an unload after a load"},
+        {"unload 4 1\nload 3 additive 1 a.scene\n", "ticks that go backwards, a load after an unload"},
+    };
+    for (const Bad& bad : refused) {
+        const InputRecording read = InputRecording::Parse(head + bad.line + "end 5\n", "bad");
+        CHECK_MSG(!read.ok, std::string("refused: ") + bad.why);
+    }
+    const InputRecording past = InputRecording::Parse(head + "unload 6 1\nend 5\n", "past");
+    CHECK_MSG(!past.ok && past.error.find("unload") != std::string::npos, "an unload past the run is refused, naming the line: " + past.error);
+    const InputRecording pastLoad = InputRecording::Parse(head + "load 6 additive 1 a.scene\nend 5\n", "past-load");
+    CHECK_MSG(!pastLoad.ok && pastLoad.error.find("load") != std::string::npos, "and so is an additive load: " + pastLoad.error);
+
+    // The two belong to version 3: a file that says version 2 and carries either has claimed a grammar without it.
+    const InputRecording oldLoad = InputRecording::Parse("SUPERSONICREPLAY 2\nstep 3c888889\nticks 5\nload 3 additive 1 a.scene\nend 5\n", "old");
+    CHECK_MSG(!oldLoad.ok && oldLoad.error.find("version 3") != std::string::npos, "a version 2 file with an additive load is refused, naming version 3: " + oldLoad.error);
+    const InputRecording oldUnload = InputRecording::Parse("SUPERSONICREPLAY 2\nstep 3c888889\nticks 5\nunload 3 1\nend 5\n", "old");
+    CHECK_MSG(!oldUnload.ok && oldUnload.error.find("version 3") != std::string::npos, "and one with an unload: " + oldUnload.error);
+    // And after the first tick each is a header keyword out of place, like every other.
+    CHECK_MSG(!InputRecording::Parse(head + "t 0\nunload 3 1\nend 5\n", "late").ok, "an unload after the first tick is refused");
+    CHECK_MSG(!InputRecording::Parse(head + "t 0\nload 3 additive 1 a.scene\nend 5\n", "late").ok, "and so is an additive load");
+}
+
+static void testARecordingThatOpenedAndClosedAnAdditiveSceneReplaysThroughBothAndSaysWhereItDoesNot() {
+    const Crossing scenes;
+    const std::string props = writePropsFile("x4_props", 20.0f);
+    const std::string more = writePropsFile("x4_more", 40.0f);
+    using Op = ReplaySceneLoad::Op;
+    const std::vector<SceneOp> ops = {{30, Op::Additive, 1, props}, {50, Op::Additive, 2, more}, {70, Op::Unload, 1, ""}};
+
+    const CrossingRecorded run = recordWithOps(scenes, "additive_run", 100, ops);
+    CHECK_MSG(run.text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a recording that opened a scene beside its own is version 3");
+    const std::vector<ReplaySceneLoad> expected = {{30, LoadMode::Replace, false, props, Op::Additive, 1}, {50, LoadMode::Replace, false, more, Op::Additive, 2},
+                                                   {70, LoadMode::Replace, false, "", Op::Unload, 1}};
+    CHECK_MSG(run.file.sceneLoads == expected, "it holds the three lines, at the run ticks they were applied at, with the ids and the path that was opened");
+    std::vector<uint64_t> at;
+    for (const ReplayCheckpoint& checkpoint : run.file.checkpoints) at.push_back(checkpoint.tick);
+    CHECK_MSG((at == std::vector<uint64_t>{0, 60, 100}), "the checkpoints are at run ticks 0, 60 and the final 100: the additive scenes did not start the scene's clock over");
+
+    const CrossingReplayed replay = replayWithOps(scenes, run.file, "additive_replay", ops);
+    CHECK_MSG(!replay.diverged, "the replay reproduces: " + replay.verdict);
+    CHECK_MSG(replay.verdict.rfind("Replay reproduced 100 of 100 recorded tick(s) across 3 checkpoint(s).", 0) == 0, "and says so: " + replay.verdict);
+    CHECK_MSG(replay.finalHash == run.finalHash, "on the hash the recording ended on");
+
+    // The checkpoint at 60 is taken with both additive scenes loaded, and the final one with scene 1 gone: each is a check on what the lines did.
+    InputRecording midway = run.file;
+    checkpointOf(midway, 60).hash ^= 1ull;
+    const CrossingReplayed caughtMid = replayWithOps(scenes, midway, "additive_mid", ops);
+    CHECK_MSG(caughtMid.diverged && caughtMid.at == 60, "a corrupted checkpoint after the loads is caught at tick 60 (found " + std::to_string(caughtMid.at) + ")");
+    InputRecording last = run.file;
+    checkpointOf(last, 100).hash ^= 1ull;
+    const CrossingReplayed caughtLast = replayWithOps(scenes, last, "additive_last", ops);
+    CHECK_MSG(caughtLast.diverged && caughtLast.at == 100, "and the final one, after the unload, at tick 100 (found " + std::to_string(caughtLast.at) + ")");
+
+    // A replay in a world that never opens the scene: the load is due at 30 and is not there.
+    const CrossingReplayed never = replayWithOps(scenes, run.file, "additive_never", {});
+    CHECK_MSG(never.diverged && never.at == 30 && never.verdict.find("the run made none by then") != std::string::npos,
+              "a run that never opens the scene is found at the tick the load was due, in words (found tick " + std::to_string(never.at) + "): " + never.verdict);
+    CHECK_MSG(never.verdict.find("an additive scene " + props + " as scene 1") != std::string::npos, "naming the load and its id: " + never.verdict);
+    // The right scene under another id, a tick late, and as the wrong kind of operation.
+    const CrossingReplayed otherId = replayWithOps(scenes, run.file, "additive_id", {{30, Op::Additive, 7, props}, {50, Op::Additive, 2, more}, {70, Op::Unload, 1, ""}});
+    CHECK_MSG(otherId.diverged && otherId.at == 30 && otherId.verdict.find("as scene 7 and the recording lists an additive scene") != std::string::npos,
+              "the same scene under another id is a divergence at the load: " + otherId.verdict);
+    const CrossingReplayed late = replayWithOps(scenes, run.file, "additive_late", {{31, Op::Additive, 1, props}, {50, Op::Additive, 2, more}, {70, Op::Unload, 1, ""}});
+    CHECK_MSG(late.diverged && late.at == 30, "a load one tick late is found at the tick it was due (found " + std::to_string(late.at) + ")");
+    const CrossingReplayed noUnload = replayWithOps(scenes, run.file, "additive_nounload", {{30, Op::Additive, 1, props}, {50, Op::Additive, 2, more}});
+    CHECK_MSG(noUnload.diverged && noUnload.at == 70 && noUnload.verdict.find("an unload of scene 1 at tick 70 and the run made none by then") != std::string::npos,
+              "a run that never unloads is found at the unload's tick, in words (found tick " + std::to_string(noUnload.at) + "): " + noUnload.verdict);
+    const CrossingReplayed wrongKind = replayWithOps(scenes, run.file, "additive_kind", {{30, Op::Additive, 1, props}, {50, Op::Additive, 2, more}, {70, Op::Unload, 2, ""}});
+    CHECK_MSG(wrongKind.diverged && wrongKind.at == 70 && wrongKind.verdict.find("the run made an unload of scene 2 and the recording lists an unload of scene 1") != std::string::npos,
+              "an unload of another scene is found at the unload: " + wrongKind.verdict);
+    const CrossingReplayed extra = replayWithOps(scenes, run.file, "additive_extra", {{30, Op::Additive, 1, props}, {50, Op::Additive, 2, more}, {70, Op::Unload, 1, ""}, {80, Op::Unload, 2, ""}});
+    CHECK_MSG(extra.diverged && extra.at == 80 && extra.verdict.find("the recording lists no more loads") != std::string::npos,
+              "an operation the file does not list is found when the run makes it: " + extra.verdict);
+
+    // A Replace of the primary scene between the two (the additive scene goes with the world) is its own line, in the order the run made them.
+    const std::vector<SceneOp> mixed = {{20, Op::Additive, 1, props}, {40, Op::Primary, 0, scenes.b}};
+    const CrossingRecorded crossing = recordWithOps(scenes, "additive_mixed", 80, mixed);
+    CHECK_MSG(crossing.file.sceneLoads.size() == 2 && crossing.file.sceneLoads[0].op == Op::Additive && crossing.file.sceneLoads[1].op == Op::Primary,
+              "an additive load and a Replace are two lines, in the order they were made");
+    const CrossingReplayed mixedReplay = replayWithOps(scenes, crossing.file, "additive_mixed_replay", mixed);
+    CHECK_MSG(!mixedReplay.diverged && mixedReplay.finalHash == crossing.finalHash, "and the run reproduces: " + mixedReplay.verdict);
+}
+
+static void testARunThatMadeNoAdditiveLoadIsTheRecordingItWasBeforeAndAReplayOfItIgnoresTheNewCalls() {
+    const Crossing scenes;
+    // Version 2 stays version 2: nothing a run that never opened a scene beside its own did is different in the file.
+    const CrossingRecorded flat = recordWithOps(scenes, "x4_flat", 70, {});
+    CHECK_MSG(flat.text.rfind("SUPERSONICREPLAY 2\n", 0) == 0 && flat.text.find("additive") == std::string::npos && flat.text.find("unload") == std::string::npos,
+              "a recording with no additive load and no unload is the version 2 file it always was");
+    const CrossingRecorded replaced = recordWithOps(scenes, "x4_replaced", 70, {{30, ReplaySceneLoad::Op::Primary, 0, scenes.b}});
+    CHECK_MSG(replaced.text.rfind("SUPERSONICREPLAY 3\n", 0) == 0 && replaced.text.find("additive") == std::string::npos && replaced.text.find("unload") == std::string::npos,
+              "one with only a Replace is version 3 for that line, and has neither of the new ones");
+    const CrossingReplayed replayed = replayWithOps(scenes, replaced.file, "x4_replaced_replay", {{30, ReplaySceneLoad::Op::Primary, 0, scenes.b}});
+    CHECK_MSG(!replayed.diverged && replayed.finalHash == replaced.finalHash, "and a replay of it is as it was: " + replayed.verdict);
+    // A refused additive load is not a line: nothing was done, so there is nothing to replay.
+    {
+        restDevices();
+        CrossingWorld world(scenes.a);
+        RecordingSession session;
+        const fs::path file = sessionFile("x4_refused");
+        std::error_code ec;
+        fs::remove(file, ec);
+        CHECK(session.SetUp(world.registry, {"", file.string()}, scenes.a));
+        CHECK_MSG(!world.loadAdditive(session, (scratchDirectory() / "there_is_no_such_scene.scene").string(), 1), "an additive load of a file that is not there is refused");
+        CHECK_MSG(!world.loadAdditive(session, scenes.b, 0), "and one into scene 0");
+        CHECK_MSG(!world.unload(session, 3), "and an unload of a scene that is not loaded");
+        for (int i = 0; i < 3; ++i) CHECK(world.tick(session, true));
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+        const InputRecording read = InputRecording::Load(file.string());
+        CHECK_MSG(read.ok && read.sceneLoads.empty(), "none of the three refusals is a line of the recording");
+        restDevices();
+    }
+}
+
 static void runTests() {
     testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
     testThePadMaskIsALevelAndComesBackExactly();
@@ -3708,6 +3971,11 @@ static void runTests() {
     testALoadThatDoesNotMatchTheFilesIsFoundAtOnceAndSaysNothingMoreAboutItsPath();
     testALoadTheRunMadeAfterTheTickTheFileListsItIsAFindingEvenWithoutAStepBetween();
     testALoadListedAtTheTickTheRunEndsOnThatTheRunNeverMadeIsFoundWhenTheReplayEnds();
+
+    // X4, step 1: an additive load and an unload in a recording.
+    testAnAdditiveLoadLineAndAnUnloadLineRoundTripAndOnlyThenIsTheFileVersionThree();
+    testARecordingThatOpenedAndClosedAnAdditiveSceneReplaysThroughBothAndSaysWhereItDoesNot();
+    testARunThatMadeNoAdditiveLoadIsTheRecordingItWasBeforeAndAReplayOfItIgnoresTheNewCalls();
 }
 
 // The floor is the count: it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
@@ -3717,4 +3985,6 @@ static void runTests() {
 // listed at the run's last tick that the run never made) record three more runs of a hundred ticks and make it 2503 (GCC 13.3, Release); the statement sweep's case (a load that does not match the file's,
 // found at once and said nothing more about) makes it 2638.
 // S19 review pass: a load line whose path is only spaces is refused (three lines) and the writer says a path that has a line break, a blank or none as one that reads back (an awkward-path round trip): 2647. Nothing in the suite depends on the machine.
-TEST_MAIN("test_replay", 2647)
+// X4, step 1: the three cases of an additive load and an unload in a recording (the lines' grammar and refusals; a run that opened and closed scenes beside its own, replayed, with its corrupted
+// checkpoints and the six ways a replay can make another run of it; and a run that made none, which is the file it always was) make it 3098 (GCC 13.3, Release). Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 3098)

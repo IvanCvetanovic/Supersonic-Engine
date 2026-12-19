@@ -466,11 +466,35 @@ void SimulationDriver::ResolveWorldTransforms() {
     { SUPERSONIC_PROFILE(Transform); TransformSystem::UpdateWorldTransforms(m_p.registry); }
 }
 
+namespace {
+
+// The additive loads and unloads that were asked for (card X4), one at a time, after the primary scene's own load has been applied. The world that was running goes on: none of them
+// clears the contact tracker, resets the pacer or tells the editor (a replacement does each; see SceneMembership.hpp for what an additive scene leaves alone), and each is a line of a
+// recording, written or compared the way a load is, at the run tick it was applied at.
+void applyPendingSceneOperations(SceneManager& sceneManager, entt::registry& registry, RecordingSession& recording) {
+    SceneOperationResult operation;
+    // A bound, as the tick loop has: an operation cannot queue another, but a loop that cannot end is not one to leave for the next change to find.
+    for (int applied = 0; applied < 4096 && sceneManager.ApplyPendingOperation(registry, operation); ++applied) {
+        if (operation.result.ok) {
+            SUPERSONIC_LOG_INFO("SupersonicApp") << operation.result.message;
+            recording.NoteSceneOperation(registry);
+        } else {
+            // Refused: a scene id that is taken or not loaded, a file that does not load. The world is as it was.
+            SUPERSONIC_LOG_ERROR("SupersonicApp") << operation.result.message;
+        }
+    }
+}
+
+} // namespace
+
 void SimulationDriver::ApplyPendingSceneLoad() {
     if (!m_p.sceneManager.HasPending()) return;
 
     SerializationResult result{};
-    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return;
+    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) {
+        applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording);
+        return;
+    }
 
     if (result.ok) {
         SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;
@@ -515,6 +539,9 @@ void SimulationDriver::ApplyPendingSceneLoad() {
     // change is not that, and folding it in would make every level transition
     // look like a performance problem.
     m_p.pacer.Reset();
+
+    // What was asked beside the load, in the same frame: it runs in the world the load made.
+    applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording);
 }
 
 void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
