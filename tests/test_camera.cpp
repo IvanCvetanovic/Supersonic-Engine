@@ -1929,6 +1929,65 @@ static void testTheFarPlaneFollowsTheBoxItFramesAndComesBack() {
     CHECK(EditorCamera::FrameBoundsFor(camera, glm::vec3(-1.0f), glm::vec3(1.0f)).farPlane == CameraComponent{}.farPlane);
 }
 
+static void testAGrazingRayDoesNotThrowADropBeyondTheFarPlane() {
+    // A drag released near the horizon met the ground plane hundreds of kilometres away: past the far plane, so the asset was invisible and
+    // nobody could tell where it went. (Slope 1e-3 gave 1,700 m, 1e-5 170 km, 1e-7 1.7e7 m.)
+    CameraComponent camera;
+    camera.position = glm::vec3(0.0f, 5.0f, 0.0f);
+    for (const float slope : {1.0e-2f, 1.0e-3f, 1.0e-5f, 1.0e-7f}) {
+        const Ray grazing = rayFrom(camera.position, glm::vec3(0.0f, -slope, -1.0f));
+        const Placement::DropPoint chosen = Placement::ChooseDropPoint(camera, grazing, Placement::DropSurface{}, Placement::DropSurface{});
+        CHECK_MSG(chosen.source == Placement::DropSource::Ahead, "the ground beyond the far plane is not a place to drop");
+        CHECK_MSG(glm::length(chosen.point - camera.position) < 6.5f, "six units along the ray, where the author can see it");
+    }
+    // The ground inside the far plane is still the ground, up to the plane itself.
+    const Placement::DropPoint near = Placement::ChooseDropPoint(camera, rayFrom(camera.position, glm::vec3(0.0f, -0.1f, -1.0f)), {}, {});
+    CHECK(near.source == Placement::DropSource::Plane);
+    camera.farPlane = 1.0e6f;
+    const Placement::DropPoint longer = Placement::ChooseDropPoint(camera, rayFrom(camera.position, glm::vec3(0.0f, -1.0e-3f, -1.0f)), {}, {});
+    CHECK_MSG(longer.source == Placement::DropSource::Plane, "the limit is THIS camera's far plane (Home grows it)");
+}
+
+static void testASideViewDropsOnItsOwnPlaneToo() {
+    // The Left and Right views are not plane views (X is the one axis a 3D author turns to look along), and the ground is edge-on there, so a
+    // drop with nothing under it fell to "six ahead": a depth that was wherever the orthographic eye happened to stand.
+    CameraComponent left = poseCamera(glm::vec3(-10.0f, 2.0f, 3.0f), 0.0f, 0.0f);
+    left.projection = CameraComponent::Projection::Orthographic;
+    left.orthoHeight = 10.0f;
+    const Placement::DropPoint fromLeft = Placement::ChooseDropPoint(left, Ray{glm::vec3(-10.0f, 2.5f, 3.5f), glm::vec3(1.0f, 0.0f, 0.0f)}, {}, {});
+    CHECK_MSG(fromLeft.source == Placement::DropSource::Plane && near3(fromLeft.point, glm::vec3(0.0f, 2.5f, 3.5f), 1e-5f), "x = 0, the ray's own y and z");
+    CHECK(near3(fromLeft.normal, glm::vec3(-1.0f, 0.0f, 0.0f), 1e-6f));
+
+    CameraComponent right = poseCamera(glm::vec3(10.0f, 2.0f, 3.0f), 180.0f, 0.0f);
+    right.projection = CameraComponent::Projection::Orthographic;
+    right.orthoHeight = 10.0f;
+    const Placement::DropPoint fromRight = Placement::ChooseDropPoint(right, Ray{glm::vec3(10.0f, -1.5f, 0.25f), glm::vec3(-1.0f, 0.0f, 0.0f)}, {}, {});
+    CHECK_MSG(fromRight.source == Placement::DropSource::Plane && near3(fromRight.point, glm::vec3(0.0f, -1.5f, 0.25f), 1e-5f), "from the other side");
+    CHECK(near3(fromRight.normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-6f));
+
+    // The plane is behind the eye (flown past it): the ray's own y and z, whichever side of it the eye is.
+    const Placement::DropPoint past = Placement::ChooseDropPoint(left, Ray{glm::vec3(5.0f, 2.5f, 3.5f), glm::vec3(1.0f, 0.0f, 0.0f)}, {}, {});
+    CHECK(past.source == Placement::DropSource::Plane && near3(past.point, glm::vec3(0.0f, 2.5f, 3.5f), 1e-5f));
+
+    // A collider under the cursor still wins, as in any 3D view; and a snapped drop keeps the plane's own x.
+    Placement::DropSurface wall;
+    wall.hit = true;
+    wall.point = glm::vec3(-3.0f, 2.5f, 3.5f);
+    wall.normal = glm::vec3(-1.0f, 0.0f, 0.0f);
+    CHECK(Placement::ChooseDropPoint(left, Ray{glm::vec3(-10.0f, 2.5f, 3.5f), glm::vec3(1.0f, 0.0f, 0.0f)}, wall, {}).source == Placement::DropSource::Collider);
+    const glm::vec3 snapped = Placement::SnapDrop(fromLeft.point + glm::vec3(0.0f, 0.2f, 0.3f), fromLeft.normal, glm::vec3(1.0f));
+    CHECK(snapped.x == 0.0f && std::fabs(snapped.y - 3.0f) < 1e-5f && std::fabs(snapped.z - 4.0f) < 1e-5f);
+
+    // A perspective camera looking along X has no such plane: the horizon is the sky.
+    CameraComponent looking = poseCamera(glm::vec3(-10.0f, 2.0f, 3.0f), 0.0f, 0.0f);
+    CHECK(Placement::ChooseDropPoint(looking, Ray{glm::vec3(-10.0f, 2.0f, 3.0f), glm::vec3(1.0f, 0.0f, 0.0f)}, {}, {}).source == Placement::DropSource::Ahead);
+    // And the Top view still drops on the ground.
+    CameraComponent top = poseCamera(glm::vec3(0.0f, 20.0f, 0.0f), -90.0f, -89.99f);
+    top.projection = CameraComponent::Projection::Orthographic;
+    top.orthoHeight = 10.0f;
+    CHECK(Placement::ChooseDropPoint(top, Ray{glm::vec3(1.0f, 20.0f, 2.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, {}, {}).source == Placement::DropSource::Plane);
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2027,6 +2086,8 @@ static void runTests() {
     testADollyAndAPanStillMoveTheCameraWhenThePivotIsNotAhead();
     testAFrameOfABoxNoFloatCanFrameLeavesTheCameraAlone();
     testTheFarPlaneFollowsTheBoxItFramesAndComesBack();
+    testAGrazingRayDoesNotThrowADropBeyondTheFarPlane();
+    testASideViewDropsOnItsOwnPlaneToo();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).

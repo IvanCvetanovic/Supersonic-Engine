@@ -134,8 +134,10 @@ struct DropPoint {
 // The point a thing dropped under the cursor lands on. In a plane view ONLY the plane square to the view (z = 0) counts, whatever a
 // collider's face or a sprite's bounds say: the author is in one plane (the point is the ray's own x and y on that plane, even when
 // the plane is behind the eye). Otherwise, in order: the NEARER of the collider hit and the bounds hit along the ray (a plain mesh
-// standing on a floor is hit before the floor; a tie goes to the collider), the ground y = 0 where the ray meets it ahead of the eye,
-// and `aheadDistance` units along the ray. A ray that is not finite lands that far in front of the camera.
+// standing on a floor is hit before the floor; a tie goes to the collider), the ground y = 0 where the ray meets it ahead of the eye AND
+// within the camera's far plane (a ray near the horizon does not land hundreds of kilometres away), in an orthographic Left or Right view
+// (square to X, where the ground is edge-on) the plane x = 0 as a plane view's is z = 0, and `aheadDistance` units along the ray. A ray
+// that is not finite lands that far in front of the camera.
 DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const DropSurface& collider, const DropSurface& bounds,
                           float aheadDistance = 6.0f);
 

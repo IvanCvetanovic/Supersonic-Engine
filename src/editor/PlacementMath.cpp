@@ -45,6 +45,9 @@ float maxAbs(const glm::vec3& v) { return std::max(std::fabs(v.x), std::max(std:
 // never under a hundred-thousandth of a metre. What a matrix round trip leaves on an axis nobody touched is a few spacings of the coordinates it
 // went through, so the threshold grows with them: a fixed fraction of the LOCAL value (1e-5 of it) made a 8 cm pointer move at x = 10000 "no
 // move", and the object was left off the lattice, while the same move at x = 0 snapped.
+// Within half a degree of square to an axis: cos(0.5 degree).
+constexpr float kPlaneViewCos = 0.99996192f;
+
 constexpr float kMovedFloor = 1e-5f;
 constexpr float kMovedSpacings = 8.0f;
 
@@ -144,7 +147,7 @@ bool IsPlaneView2D(const CameraComponent& camera) {
     if (!camera.isOrthographic()) return false;
     if (!std::isfinite(camera.front.x) || !std::isfinite(camera.front.y) || !std::isfinite(camera.front.z)) return false;
     // Within half a degree of square: cos(0.5 degree).
-    return std::fabs(camera.front.z) >= 0.99996192f;
+    return std::fabs(camera.front.z) >= kPlaneViewCos;
 }
 
 glm::bvec3 GizmoAxisMask(const CameraComponent& camera) {
@@ -281,10 +284,28 @@ DropPoint ChooseDropPoint(const CameraComponent& camera, const Ray& ray, const D
         return result;
     }
 
+    // The ground, where the camera can see it: a ray near the horizon meets y = 0 hundreds of kilometres away, past the far plane, where an asset
+    // cannot be seen and cannot be found again. (The editor camera's far plane grows with a framed scene, so the limit is this camera's.)
+    const float farLimit = (std::isfinite(camera.farPlane) && camera.farPlane > 0.0f) ? camera.farPlane : 1000.0f;
     float t = 0.0f;
-    if (RayPlane(ray.origin, direction, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t)) {
+    if (RayPlane(ray.origin, direction, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), t) && t <= farLimit) {
         result.point = ray.origin + direction * t;
         result.point.y = 0.0f;
+        result.source = DropSource::Plane;
+        return result;
+    }
+
+    // The Left and Right views look along X with the ground edge-on: the plane square to the view (x = 0) is the one such an author means,
+    // as z = 0 is a 2D author's. It is not asked for before the colliders and bounds above, because a 3D author in a side view drops on things.
+    if (camera.isOrthographic() && std::isfinite(camera.front.x) && std::fabs(camera.front.x) >= kPlaneViewCos) {
+        const glm::vec3 normal(camera.front.x < 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+        if (RayPlane(ray.origin, direction, glm::vec3(0.0f), normal, t)) {
+            result.point = ray.origin + direction * t;
+        } else {
+            result.point = glm::vec3(0.0f, ray.origin.y, ray.origin.z);
+        }
+        result.point.x = 0.0f;
+        result.normal = normal;
         result.source = DropSource::Plane;
         return result;
     }
