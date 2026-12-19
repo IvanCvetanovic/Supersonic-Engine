@@ -17,9 +17,15 @@
 //   - Take() returns the document only when Ok() and complete (one value, everything closed); otherwise it returns an empty
 //     string and Error() says why, and the writer stays failed. A document taken clears the writer for the next.
 //   - A number is the shortest text that reads back as exactly the same double (a float from Float(): the same float), and
-//     always uses '.', whatever LC_NUMERIC says. A non-finite number is written as null, because the parser has no literal for
+//     always uses '.', whatever LC_NUMERIC says. The reader reads a number as a double and a float is that double cast down, which rounds twice:
+//     for the few floats where the shortest text of the float is a double that sits on the wrong side of the cast, Float() writes the
+//     text of enough digits that the reader's own route gives the float back (checked per call, not assumed). A non-finite number is written as null, because the parser has no literal for
 //     it and a document that does not parse is worse than a missing value. A whole number below 1e15 is written without an
 //     exponent ("100000", not "1e+05"). -0 stays "-0".
+//   - A string or a key is written as valid UTF-8 whatever it is handed: a byte that does not begin or continue a character (a lone
+//     continuation byte, an overlong form, a surrogate half written as three bytes, a character cut short, anything past U+10FFFF)
+//     becomes U+FFFD, one for each such byte, and every valid character is untouched. Two keys that are the same once cleaned are
+//     one key written twice. (The reader decodes \uD83D\uDE00 to the one four-byte character, so what it hands back is UTF-8 too.)
 //   - Nesting is held to Json::Parser::kMaxDepth, counted as the parser counts it (a value inside k open containers is at
 //     depth k + 1), so anything written here parses.
 //   - Tree() writes a parsed Json::Value in its OrderedKeys order, so a file read and written back keeps the order its
@@ -52,19 +58,10 @@ inline std::string WholeNumberText(long long whole, bool negativeZero) {
     return std::to_string(whole);
 }
 
-// The shortest text of `value` that strtod reads back as exactly `value`, found by printf with a rising precision, for a standard
-// library without std::to_chars for floating point (libc++ before 14, Apple's before macOS 13.3). printf writes the locale's
-// decimal point, so the point is put back to '.', and strtod reads in the same locale, so the round trip is checked in it.
-// Compiled everywhere and held by test_json on the machine that has to_chars too.
-template <typename Float>
-std::string PrintfNumberText(Float value, int maxDigits) {
+// `value` printed with `digits` significant digits, with the decimal point put back to '.' (printf writes the locale's).
+inline std::string PrintfDigits(double value, int digits) {
     char text[48];
-    for (int digits = 1; digits <= maxDigits; ++digits) {
-        std::snprintf(text, sizeof text, "%.*g", digits, static_cast<double>(value));
-        const Float back = sizeof(Float) == sizeof(float) ? static_cast<Float>(std::strtof(text, nullptr))
-                                                          : static_cast<Float>(std::strtod(text, nullptr));
-        if (back == value) break;
-    }
+    std::snprintf(text, sizeof text, "%.*g", digits, value);
     std::string result = text;
     const char* point = std::localeconv()->decimal_point;
     if (point != nullptr && point[0] != '\0' && !(point[0] == '.' && point[1] == '\0')) {
@@ -72,6 +69,65 @@ std::string PrintfNumberText(Float value, int maxDigits) {
         if (at != std::string::npos) result.replace(at, std::char_traits<char>::length(point), ".");
     }
     return result;
+}
+
+// What Json::Parser makes of a number token: strtod in the locale's own point, to a double.
+inline double ReaderValue(const std::string& text) {
+    return std::strtod(NumberTextForStrtod(text, std::localeconv()->decimal_point).c_str(), nullptr);
+}
+
+// The shortest text of `value` that strtod reads back as exactly `value`, found by printf with a rising precision, for a standard
+// library without std::to_chars for floating point (libc++ before 14, Apple's before macOS 13.3). printf writes the locale's
+// decimal point, so the point is put back to '.', and strtod reads in the same locale, so the round trip is checked in it.
+// Compiled everywhere and held by test_json on the machine that has to_chars too.
+template <typename Float>
+std::string PrintfNumberText(Float value, int maxDigits) {
+    std::string result;
+    for (int digits = 1; digits <= maxDigits; ++digits) {
+        result = PrintfDigits(static_cast<double>(value), digits);
+        const Float back = sizeof(Float) == sizeof(float) ? static_cast<Float>(std::strtof(NumberTextForStrtod(result, std::localeconv()->decimal_point).c_str(), nullptr))
+                                                          : static_cast<Float>(ReaderValue(result));
+        if (back == value) break;
+    }
+    return result;
+}
+
+// `text` with every byte that is not part of a valid UTF-8 character replaced by U+FFFD (EF BF BD), one for each. Valid is the shortest
+// form, no surrogate half and nothing past U+10FFFF.
+inline std::string CleanUtf8(const std::string& text) {
+    bool ascii = true;
+    for (const char c : text) {
+        if (static_cast<unsigned char>(c) >= 0x80) { ascii = false; break; }
+    }
+    if (ascii) return text;
+
+    std::string out;
+    out.reserve(text.size() + 8);
+    size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char lead = static_cast<unsigned char>(text[i]);
+        size_t length = 0;
+        unsigned code = 0;
+        if (lead < 0x80) { out += text[i++]; continue; }
+        if (lead >= 0xC2 && lead <= 0xDF) { length = 2; code = lead & 0x1Fu; }
+        else if (lead >= 0xE0 && lead <= 0xEF) { length = 3; code = lead & 0x0Fu; }
+        else if (lead >= 0xF0 && lead <= 0xF4) { length = 4; code = lead & 0x07u; }
+        bool valid = length != 0 && i + length <= text.size();
+        for (size_t k = 1; valid && k < length; ++k) {
+            const unsigned char next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0u) != 0x80u) valid = false;
+            code = (code << 6) | (next & 0x3Fu);
+        }
+        if (valid && ((length == 3 && code < 0x800) || (length == 4 && code < 0x10000) || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))) valid = false;
+        if (valid) {
+            out.append(text, i, length);
+            i += length;
+        } else {
+            out += "\xEF\xBF\xBD";
+            ++i;
+        }
+    }
+    return out;
 }
 
 template <typename Float>
@@ -99,7 +155,18 @@ std::string NumberTextOf(Float value, int maxDigits) {
 
 // The text Number() writes for `value`; public for a caller that builds a line by hand and wants the same digits.
 inline std::string NumberText(double value) { return detail::NumberTextOf<double>(value, 17); }
-inline std::string FloatText(float value) { return detail::NumberTextOf<float>(value, 9); }
+inline std::string FloatText(float value) {
+    std::string text = detail::NumberTextOf<float>(value, 9);
+    if (text == "null") return text;
+    // The reader makes a double of the text and casts it: check that route, and where it misses (2 floats of the 2^32, 0x15ae43fd and its negative among them)
+    // take the first number of digits it does not. Nine always do: a float is 6e-8 from the midpoint where the cast would turn, and nine digits are within 5e-10 of it.
+    if (static_cast<float>(detail::ReaderValue(text)) == value) return text;
+    for (int digits = 1; digits <= 9; ++digits) {
+        text = detail::PrintfDigits(static_cast<double>(value), digits);
+        if (static_cast<float>(detail::ReaderValue(text)) == value) break;
+    }
+    return text;
+}
 
 class Writer {
 public:
@@ -115,8 +182,9 @@ public:
     Writer& EndArray() { return close(false); }
 
     // The name of the next member of the enclosing object. A name already written in that object is refused.
-    Writer& Key(const std::string& name) {
+    Writer& Key(const std::string& rawName) {
         if (!m_error.empty()) return *this;
+        const std::string name = detail::CleanUtf8(rawName);
         if (m_frames.empty() || !m_frames.back().object) return fail("a key outside an object");
         Frame& frame = m_frames.back();
         if (frame.keyPending) return fail("a key written where the value of \"" + frame.pendingName + "\" is due");
@@ -134,7 +202,7 @@ public:
     Writer& String(const std::string& value) {
         if (!beginValue(false)) return *this;
         m_text += '"';
-        m_text += Escape(value);
+        m_text += Escape(detail::CleanUtf8(value));
         m_text += '"';
         return endValue();
     }

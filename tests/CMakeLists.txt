@@ -27,6 +27,9 @@ endfunction()
 add_engine_test(test_transform)
 add_engine_test(test_launchoptions)
 add_engine_test(test_json)
+# SKIP_RETURN_CODE 77: the reader's and the writer's decimal point are shown under a locale whose decimal point is a comma only where the machine has one, and a machine
+# with none says NOT CHECKED (tests/TestHarness.hpp notChecked) instead of passing a check of `true`. localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8 and LOCPATH=<dir> make one.
+set_tests_properties(test_json PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_scenemanager)
 add_engine_test(test_assetwatcher)
 add_engine_test(test_contacts)
