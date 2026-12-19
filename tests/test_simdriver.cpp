@@ -8388,8 +8388,94 @@ void testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk() {
     }
 }
 
+// S31's review pass: the editor's half of the asset watching, which only the real app runs. test_assetwatcher holds what each piece DECIDES (the table, the overlay
+// policy, the seam, the open scene's rule); nothing a suite can construct holds that the app asks for it: `.bulk` and `.meta` of the policy are the manifest's own
+// answers (a swap, or a literal `true`, makes a packaged game watch a `.meta` per picture or an overlay of hundreds of lightmaps, and changes nothing a suite sees), the
+// scene file is watched and its saves acknowledged in the editor only, the sweep is asked for on a drag-drop's end and a scene load and nowhere else, the prefab folder
+// is watched, and the open scene's answer goes through the editor's own question, the pure announcement, and the status line only when the announcement has words. Spelling,
+// never meaning; each statement once, in the order the callback runs them.
+void testTheEditorsAssetWatchingIsWiredTheWayTheCardSays() {
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+    const size_t begin = source.find("SupersonicApp::SupersonicApp(");
+    const size_t end = source.find("\nvoid SupersonicApp::PushLayer(", begin == std::string::npos ? 0 : begin);
+    CHECK_MSG(begin != std::string::npos && end != std::string::npos, "the constructor is found");
+    if (run.empty() || begin == std::string::npos || end == std::string::npos) return;
+    const std::string ctor = withoutComments(source.substr(begin, end - begin));
+
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+    const auto once = [&](const std::string& text, const std::string& statement) { return countOf(text, squeezed(statement)) == 1; };
+
+    // The sweep: the policy is the manifest's two answers, the table is read through the one call, and the sweep is asked for in two places beside its first frame and its
+    // cadence (a scene load, which every load bumps, and a drag-drop's end).
+    const std::string watchAll =
+        "AssetRefs::WatchAll(m_registry, m_assetWatcher, AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});";
+    CHECK_MSG(once(run, watchAll), "the sweep's policy is the manifest's: the overlay when the game asks, the .meta sidecars in the editor only");
+    CHECK_MSG(once(run, "if (m_manifest.assetWatching && m_assetSweepPacer.Due()) { SUPERSONIC_PROFILE(AssetWatch);"),
+              "the sweep runs when the game watches assets and the pacer says it is due, inside the AssetWatch zone");
+    CHECK_MSG(once(run, "if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();"), "a drag-drop's end asks for a sweep");
+    CHECK_MSG(once(run, "if (sceneNow != m_sweptSceneGeneration) { m_sweptSceneGeneration = sceneNow; m_assetSweepPacer.Request(); }"), "a scene load (a new SceneGeneration) asks for a sweep");
+    CHECK_MSG(countOf(run, "m_assetSweepPacer.Request(") == 2 && countOf(run, "m_assetSweepPacer.Due(") == 1, "and those are the only two requests, and the pacer is asked once");
+    CHECK_MSG(once(run, "if (m_manifest.assetWatching) { SUPERSONIC_PROFILE(AssetWatch); m_assetWatcher.Poll(); }"), "the poll is one call a frame, inside the AssetWatch zone, for a game that watches");
+    CHECK_MSG(once(run, "if (!m_manifest.isGame) { const std::string& open = m_sceneManager.CurrentPath(); if (open != m_watchedScenePath) { if (!m_watchedScenePath.empty()) "
+                        "m_assetWatcher.Forget(m_watchedScenePath); m_watchedScenePath = open; } if (!open.empty()) m_assetWatcher.Watch(open); }"),
+              "the open scene's file is watched in the editor only, the previous one forgotten when another is opened");
+    {
+        const size_t due = run.find(squeezed("m_assetSweepPacer.Due()"));
+        const size_t sweep = run.find(squeezed(watchAll));
+        const size_t scene = run.find(squeezed("const std::string& open = m_sceneManager.CurrentPath();"));
+        const size_t sync = run.find(squeezed("RenderSystem::SyncResources(m_registry,"));
+        CHECK_MSG(due != std::string::npos && sweep != std::string::npos && scene != std::string::npos && sync != std::string::npos && due < sweep && sweep < scene && scene < sync,
+                  "the sweep and the scene's watch are inside the due block and before the resources are synced");
+    }
+
+    // The constructor: the prefab folder, the callback and what it asks in order, the acknowledged saves and the import panel's hook.
+    CHECK_MSG(once(ctor, "m_assetWatcher.WatchDirectory(\"assets/prefabs\", \".prefab\");"), "the prefab folder is watched, for the extension its files have");
+    CHECK_MSG(once(ctor, "if (!m_manifest.isGame) m_sceneManager.SetSavedHook([this](const std::string& path) { m_assetWatcher.Acknowledge(path); });"),
+              "the editor's own scene saves are acknowledged, in the editor only");
+    CHECK_MSG(once(ctor, "if (m_editorLayer) m_editorLayer->SetAssetReloadHook(AssetReload::AfterTheEnginesOwnMetaWrite(m_assetWatcher, reloadAsset));"),
+              "the Texture Import panel's own .meta write is acknowledged through the seam's function");
+    static const Phase callback[] = {
+        {"m_assetWatcher.SetCallback([this, reloadAsset](const std::string& path) { reloadAsset(path); if (m_manifest.isGame) return;", "the callback reloads the path, then a game stops"},
+        {"OpenSceneChange change = DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing());", "the pure rule decides from the flag and the play state"},
+        {"if (change == OpenSceneChange::Reload && m_editorLayer && m_editorLayer->HasUnsavedEdits(m_registry)) change = OpenSceneChange::KeptBecauseEdited;",
+         "a reload is asked of the editor first: an edit the flag has not heard of keeps the scene"},
+        {"if (change == OpenSceneChange::Ignore) return;", "another file is none of its business"},
+        {"const OpenSceneAnnouncement said = AnnounceOpenSceneChange(change, open);", "the words are the pure function's"},
+        {"if (change == OpenSceneChange::Reload) m_sceneManager.RequestLoad(open);", "the load is queued, not made here"},
+        {"if (m_editorLayer && !said.statusLine.empty()) m_editorLayer->SetStatus(said.statusLine, said.statusIsError);",
+         "the status line is written only when the announcement has words (a playing scene's has none: the line moves the viewport)"},
+    };
+    std::string found;
+    CHECK_MSG(phasesInOrder(ctor, 0, std::vector<Phase>(std::begin(callback), std::end(callback)), found), "the open scene's callback asks in its order\n" + found);
+    CHECK_MSG(countOf(ctor, "SetStatus(") == 1 && countOf(ctor, "HasUnsavedEdits(") == 1 && countOf(ctor, "DecideOpenSceneChange(") == 1 && countOf(ctor, "RequestLoad(") == 1,
+              "the status line, the editor's question, the rule and the load are each asked in this one place");
+
+    // The controls: each statement is found by its spelling, so a changed one is not found. A policy with a literal, a second request for a sweep, and a status line written
+    // unconditionally must each read as a failed hold, or the holds above could not fail.
+    std::string literalMeta = run;
+    const size_t metaAt = literalMeta.find(".meta = !m_manifest.isGame");
+    if (metaAt != std::string::npos) literalMeta.replace(metaAt, std::string(".meta = !m_manifest.isGame").size(), ".meta = true");
+    CHECK_MSG(metaAt != std::string::npos && !once(literalMeta, watchAll), "control: a `.meta = true` is not the policy");
+    CHECK_MSG(countOf(run + run, squeezed("m_assetSweepPacer.Request(")) == 4 && !once(run + run, "if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();"),
+              "control: a statement present twice is not `once`");
+    std::string unconditional = ctor;
+    const size_t statusAt = unconditional.find("if (m_editorLayer && !said.statusLine.empty()) ");
+    if (statusAt != std::string::npos) unconditional.erase(statusAt, std::string("if (m_editorLayer && !said.statusLine.empty()) ").size());
+    std::string controlFound;
+    CHECK_MSG(statusAt != std::string::npos && !phasesInOrder(unconditional, 0, std::vector<Phase>(std::begin(callback), std::end(callback)), controlFound),
+              "control: a status line written without the announcement's say is not the callback");
+}
+
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 277;
+    constexpr int kSourceTextChecks = 296;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -8511,6 +8597,7 @@ static void runTests() {
     testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
     testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass();
     testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk();
+    testTheEditorsAssetWatchingIsWiredTheWayTheCardSays();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
@@ -8531,4 +8618,7 @@ static void runTests() {
 // And the Wave 3 merge (S15, S16, S17 and X6 on top of S18): 1966 with no plugin beside the binary and 1980 where there is one (measured both ways at the merge, by copying the binary to a folder of its own), and the floor was the first.
 // And S27's step 4 (a sprite event named `fx:` makes its effect in the tick's `commands` step and a held tick makes none; the glue statement's place in the sprites block): fourteen checks, so 1980 with no plugin beside the binary
 // and 1994 where there is one (measured both ways at the review pass of S27, by copying the binary to a folder of its own), and the floor is the first, as it was before: 1980, which is the count with no plugin.
-TEST_MAIN("test_simdriver", 1980)
+// And the review pass of S31 (the editor's asset-watching wiring held to its spelling: the policy's two answers, the sweep's two requests, the prefab folder, the editor-only scene watch
+// and saved hook, the open scene's callback in its order; nineteen checks): 2001 with no plugin beside the binary and 2015 where there is one (measured both ways, by copying the binary
+// to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 2001)
