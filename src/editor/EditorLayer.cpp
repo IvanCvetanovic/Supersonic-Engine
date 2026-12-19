@@ -1022,8 +1022,11 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             axisKey(ImGuiKey_Keypad3, EditorCamera::AxisView::Right, EditorCamera::AxisView::Left);
             axisKey(ImGuiKey_Keypad7, EditorCamera::AxisView::Top, EditorCamera::AxisView::Bottom);
             if (ImGui::IsKeyPressed(ImGuiKey_Keypad5, false)) m_editorCamera.SetOrthographic(!m_editorCamera.IsOrthographic());
-            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
-            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_End, false)) dropSelectedToGround(registry);
+            // Home and End are ImGui's navigation keys too (the hierarchy's first and last row), so the scene takes them only where the viewport is
+            // being worked in; the keypad's keys above are nobody else's.
+            const bool sceneKeys = Placement::SceneKeysApply(m_viewportHovered, m_viewportFocused);
+            if (sceneKeys && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Home, false)) frameAll(registry);
+            if (sceneKeys && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_End, false)) dropSelectedToGround(registry);
         }
     }
 

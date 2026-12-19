@@ -79,6 +79,14 @@ private:
     float m_pressY{0.0f};
 };
 
+// ---- The scene's keys ----------------------------------------------------------------------------------------------------
+
+// Whether Home (frame all) and End (drop to the ground) act on the SCENE this frame. They are also ImGui's keyboard-navigation keys (the
+// first and last item of a list, a tree or a panel; NavEnableKeyboard is on), so a person who presses Home in the hierarchy to reach its
+// first row would also move the camera. The scene takes them when the viewport is what is being worked in: the pointer is over it or it
+// has the focus (the values of the frame before, which is what the layer has when it reads the keys).
+bool SceneKeysApply(bool viewportHovered, bool viewportFocused);
+
 // ---- Pivot ---------------------------------------------------------------------------------------------------------------
 
 enum class PivotMode { Origin, Center };

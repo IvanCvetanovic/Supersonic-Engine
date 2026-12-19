@@ -128,6 +128,8 @@ bool DragSnapGate::Frame(bool wasUsing, float pointerX, float pointerY) {
     return m_moved;
 }
 
+bool SceneKeysApply(bool viewportHovered, bool viewportFocused) { return viewportHovered || viewportFocused; }
+
 // ---- Pivot -------------------------------------------------------------------------------------------------------------
 
 glm::vec3 PivotPoint(PivotMode mode, const glm::mat4& entityWorld, bool hasBounds, const glm::vec3& localBoundsMin,

@@ -2203,6 +2203,14 @@ static void testTheRelativeSnapWaitsForThePointerToMove() {
     CHECK(odd.Frame(true, 6.0f, 5.0f));
 }
 
+static void testHomeAndEndAreTheScenesOnlyWhereTheViewportIsBeingWorkedIn() {
+    // The hierarchy has the focus and the pointer is on it: Home goes to its first row, and the camera stays where it is.
+    CHECK_MSG(!Placement::SceneKeysApply(false, false), "neither hovered nor focused");
+    CHECK_MSG(Placement::SceneKeysApply(true, false), "the pointer is over the viewport");
+    CHECK_MSG(Placement::SceneKeysApply(false, true), "the viewport has the focus (a click in it, the pointer since gone to a menu)");
+    CHECK(Placement::SceneKeysApply(true, true));
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2310,6 +2318,7 @@ static void runTests() {
     testTheOrbitStartsOnTheClickAndNotOnAnAltPressedMidDrag();
     testTheGizmoMasksTheAxisThatPointsIntoTheScreen();
     testTheRelativeSnapWaitsForThePointerToMove();
+    testHomeAndEndAreTheScenesOnlyWhereTheViewportIsBeingWorkedIn();
 }
 
 // The floor is the measured count: 732 checks (S23), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux (MSVC has not run it).
