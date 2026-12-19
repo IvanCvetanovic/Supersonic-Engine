@@ -1278,7 +1278,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         }
 
         // The XY grid of the 2D view (card S23), through WorldShapes like every other line the world shows: the depth-tested list, cleared by the renderer
-        // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (buildGameView returns before this half) and
+        // in the frame it draws. Only here, in the editor's viewport while editing: Play, a packaged game (BuildUI hands a game to its own view and returns before this half) and
         // the --screenshot of a game never see it. Its step is the snap step's X and Y, so the lines are the lattice a snapped move lands on.
         m_gridLinesLastFrame = 0;
         if (Placement::GridVisible(editingForCamera, m_gameMode, m_viewGrid, m_editorCamera.Get())) {
