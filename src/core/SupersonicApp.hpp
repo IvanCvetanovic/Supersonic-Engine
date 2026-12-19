@@ -169,6 +169,7 @@ private:
     // and when a drag-drop ends.
     AssetSweepPacer m_assetSweepPacer;
     uint64_t m_sweptSceneGeneration{0};
+    std::string m_watchedScenePath;   // the open scene's file, as the sweep last told the watcher (the editor only; S31)
     bool m_dragDropWasActive{false};
     LaunchOptions m_options;
 

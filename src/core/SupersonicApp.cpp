@@ -522,36 +522,14 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // the editor's ground grid into a shipped game.
     m_renderer->SetEditorOverlaysVisible(!m_manifest.isGame);
 
-    // Prefabs, watched once at startup.
-    //
-    // Meshes and textures are watched from the components that name them, once
-    // per frame; a prefab is named by nobody - it is dragged in from the
-    // content browser - so there is no component to sweep. Scanned here
-    // instead. A prefab created DURING the session is not picked up, which is
-    // a smaller gap than the one it closes and is not worth a directory scan
-    // every frame to fix.
+    // Prefabs. Meshes and textures are watched from the components that name them (the sweep); a prefab is named by nobody - it is dragged in from the
+    // content browser - so there is no component to sweep, and the folder is watched instead (S31): every prefab in it now, and every one made or
+    // copied in while the editor runs, which the scan at startup this replaces could not see. The folder is one look every interval and is listed only
+    // when its time or size moves (core/AssetWatcher.hpp). A prefab found this way fires nothing: nothing has cached it.
     {
-        std::error_code prefabScanError;
-        const auto prefabRoot = std::filesystem::path("assets") / "prefabs";
-        if (std::filesystem::is_directory(prefabRoot, prefabScanError)) {
-            size_t watched = 0;
-            // Stepped with the error_code overload. The range-for increments
-            // through the throwing one, and this runs at start-up: a prefab
-            // folder with one entry the process may not stat took the engine
-            // down before its first frame.
-            for (auto it = std::filesystem::directory_iterator(prefabRoot, prefabScanError);
-                 it != std::filesystem::directory_iterator() && !prefabScanError;
-                 it.increment(prefabScanError)) {
-                const auto& entry = *it;
-                if (entry.is_regular_file(prefabScanError) && entry.path().extension() == ".prefab") {
-                    m_assetWatcher.Watch(entry.path().generic_string());
-                    ++watched;
-                }
-            }
-            if (watched > 0) {
-                SUPERSONIC_LOG_INFO("AssetWatcher")
-                    << "Watching " << watched << " prefab(s) for changes.";
-            }
+        const size_t watched = m_assetWatcher.WatchDirectory("assets/prefabs", ".prefab");
+        if (watched > 0) {
+            SUPERSONIC_LOG_INFO("AssetWatcher") << "Watching " << watched << " prefab(s) for changes.";
         }
     }
 
@@ -580,6 +558,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
         bool InvalidateUIImage(const std::string& path) override {
             return m_app.m_renderer && m_app.m_renderer->GetUIImageStore().Invalidate(path);
+        }
+        // The scene's HDRI and the probes' (S31): a slot built from the file is built again by the next frame that draws. The convolution is seconds
+        // of work and is timed in the log by the renderer.
+        bool InvalidateEnvironment(const std::string& path) override {
+            return m_app.m_renderer && m_app.m_renderer->InvalidateEnvironment(path);
         }
         // Materials re-read in place, keeping their id. MaterialSystem::Sync
         // copies the asset onto every component that names it EVERY frame, so
@@ -629,8 +612,35 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             SUPERSONIC_LOG_INFO("AssetWatcher") << path << " changed on disk; reloading.";
         }
     };
-    m_assetWatcher.SetCallback(reloadAsset);
-    if (m_editorLayer) m_editorLayer->SetAssetReloadHook(reloadAsset);
+    // What the watcher calls: the same reload, and in the editor what the open scene's own file changing means. A game watches no scene file.
+    m_assetWatcher.SetCallback([this, reloadAsset](const std::string& path) {
+        reloadAsset(path);
+        if (m_manifest.isGame) return;
+        const std::string& open = m_sceneManager.CurrentPath();
+        switch (DecideOpenSceneChange(path, open, m_sceneManager.IsDirty(), !m_playMode.IsEditing())) {
+            case OpenSceneChange::Ignore:
+                break;
+            case OpenSceneChange::Reload:
+                // The load is queued and runs where every load runs (SimulationDriver::ApplyPendingSceneLoad), with the selection and the undo stack
+                // reset as for any other load: they describe the scene that was open.
+                SUPERSONIC_LOG_INFO("AssetWatcher") << open << " changed on disk and has no unsaved edits here; opening it again.";
+                m_sceneManager.RequestLoad(open);
+                if (m_editorLayer) m_editorLayer->SetStatus(open + " changed on disk: opened again.");
+                break;
+            case OpenSceneChange::KeptBecauseEdited:
+                SUPERSONIC_LOG_WARN("AssetWatcher") << open << " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.";
+                if (m_editorLayer) m_editorLayer->SetStatus(open + " changed on disk, and this scene has unsaved edits: they are kept. Save to overwrite the file, or open it again to take it.", true);
+                break;
+            case OpenSceneChange::KeptBecausePlaying:
+                SUPERSONIC_LOG_WARN("AssetWatcher") << open << " changed on disk while it is playing; the playing scene is left alone. Stop, then open it again.";
+                if (m_editorLayer) m_editorLayer->SetStatus(open + " changed on disk while playing: the playing scene is left alone. Stop, then open it again.", true);
+                break;
+        }
+    });
+    // The editor's own saves of the open scene are not somebody else's edits (SceneManager tells whoever asks, once the write succeeded).
+    if (!m_manifest.isGame) m_sceneManager.SetSavedHook([this](const std::string& path) { m_assetWatcher.Acknowledge(path); });
+    // The Texture Import panel rewrites a picture's .meta, which the editor watches: its own write is acknowledged after the reload it asks for.
+    if (m_editorLayer) m_editorLayer->SetAssetReloadHook(AssetReload::AfterTheEnginesOwnMetaWrite(m_assetWatcher, reloadAsset));
 
     // The contact tracker and the scene manager, published through the registry
     // context for the layers and the script ABI (SimulationDriver::PublishContext,
@@ -2076,7 +2086,22 @@ void SupersonicApp::Run() {
             // is why the overlay is a tier of its own and stays out until a game asks for it. The table has the cue's clips as well, the way the
             // sweep did, and the material's `materialPath` beside the three paths MaterialSystem::Sync copies out of it (editing a .material changes
             // nothing without it, and editing one to name ANOTHER texture would leave the old one watched and the new one not).
-            AssetRefs::WatchAll(m_registry, m_assetWatcher, AssetRefs::WatchPolicy{});
+            //
+            // The overlay is a game's to ask for (`assetWatchOverlays`), and the pictures' `.meta` sidecars are watched in the editor only: a
+            // packaged game's players do not re-import a texture while it runs, and each sidecar is one more look every interval.
+            AssetRefs::WatchAll(m_registry, m_assetWatcher,
+                                AssetRefs::WatchPolicy{.bulk = m_manifest.assetWatchOverlays, .meta = !m_manifest.isGame});
+
+            // And, in the editor, the file of the open scene (S31): an edit made to it in another program. Moved with the scene: the one it was
+            // watching is forgotten when another is opened or the scene is saved under another name.
+            if (!m_manifest.isGame) {
+                const std::string& open = m_sceneManager.CurrentPath();
+                if (open != m_watchedScenePath) {
+                    if (!m_watchedScenePath.empty()) m_assetWatcher.Forget(m_watchedScenePath);
+                    m_watchedScenePath = open;
+                }
+                if (!open.empty()) m_assetWatcher.Watch(open);
+            }
         }
 
         {

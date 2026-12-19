@@ -3157,16 +3157,18 @@ static void testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestTex
 static void testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText() {
     GameManifest plain;
     CHECK_MSG(!plain.perfOverlay && plain.perfLogSeconds == 0.0f && plain.assetWatching, "a game that never heard of them is unchanged");
+    CHECK_MSG(!plain.assetWatchOverlays, "the overlay's hundreds of files are watched only when a game asks (S31)");
     GameManifest asking;
     asking.isGame = true;
     asking.perfOverlay = true;
     asking.perfLogSeconds = 5.0f;
     asking.assetWatching = false;
+    asking.assetWatchOverlays = true;
     GameManifest quiet;
     quiet.isGame = true;
     CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries none of them");
     const GameManifest reparsed = GameRuntime::Parse(GameRuntime::Serialize(asking));
-    CHECK_MSG(!reparsed.perfOverlay && reparsed.perfLogSeconds == 0.0f && reparsed.assetWatching, "nor reads them back");
+    CHECK_MSG(!reparsed.perfOverlay && reparsed.perfLogSeconds == 0.0f && reparsed.assetWatching && !reparsed.assetWatchOverlays, "nor reads them back");
 }
 
 static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo() {

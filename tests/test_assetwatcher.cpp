@@ -21,7 +21,9 @@
 #include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/SceneManager.hpp"
 #include "core/SoundCue.hpp"
+#include "renderer/EnvironmentSlots.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -947,6 +949,115 @@ static void testTheOpenSceneRule() {
     CHECK_MSG(DecideOpenSceneChange(scene, ".\\assets\\scenes\\Level1.scene", true, false) == Change::KeptBecauseEdited, "on either side, and the rule after it is the same");
 }
 
+// ---- The gaps the sweep left (S31 step 4) ---------------------------------------------------------------------------------------------------------------
+
+static void testAnEnginesOwnMetaWriteIsNotReadBackAsAnEdit() {
+    // The Texture Import panel rewrites a picture's .meta and calls the reload hook; the editor now watches that .meta (a person edits it in another
+    // program as well), so without the acknowledgement the watcher would read the panel's own write back a moment later as a second change and reload
+    // the picture again.
+    const fs::path folder = scratchFolder("ownmeta");
+    const std::string picture = (folder / "pic.png").generic_string();
+    const std::string meta = picture + ".meta";
+    write(picture, "pixels");
+    write(meta, "{ \"Filter\": \"linear\" }");
+
+    Rig rig(true);
+    rig.watcher.Watch(meta);
+    std::vector<std::string> reloaded;
+    const AssetReload::ReloadFunction hook =
+        AssetReload::AfterTheEnginesOwnMetaWrite(rig.watcher, [&](const std::string& path) { reloaded.push_back(path); });
+
+    writeAsALaterEdit(meta, "{ \"Filter\": \"nearest\" }");   // what the panel did
+    hook(picture);
+    CHECK_MSG(reloaded.size() == size_t{1} && reloaded[0] == picture, "the hook reloads the picture the panel changed, once");
+    CHECK_MSG(rig.runFor(1.0) == size_t{0}, "and the sidecar it wrote is not read back as somebody else's edit");
+
+    writeAsALaterEdit(meta, "{ \"Filter\": \"linear\" }");   // somebody else, in another program
+    CHECK_MSG(rig.runFor(1.0) == size_t{1} && rig.fired[0] == meta, "while an edit made by somebody else still fires");
+
+    // A sidecar nobody watched yet is the same call: the panel can be opened on a picture the scene does not name.
+    Rig other(true);
+    const AssetReload::ReloadFunction otherHook = AssetReload::AfterTheEnginesOwnMetaWrite(other.watcher, [](const std::string&) {});
+    otherHook(picture);
+    CHECK_MSG(other.watcher.WatchedCount() == size_t{1}, "and a sidecar that was not watched is now, from the state the engine left it in");
+    CHECK_MSG(other.runFor(1.0) == size_t{0}, "without firing for the write that was acknowledged");
+}
+
+static void testASceneSaveIsNotReadBackAsAnEdit() {
+    const fs::path folder = scratchFolder("scenesave");
+    const std::string path = (folder / "Level.scene").generic_string();
+    entt::registry registry;
+    SceneManager scenes;
+    scenes.AdoptLoaded(path);
+    CHECK(scenes.Save(registry).ok);
+
+    // The file looks a minute old, so that the save below is a change the watcher can see whatever the file system's clock is like.
+    std::error_code ec;
+    fs::last_write_time(path, fs::last_write_time(path, ec) - std::chrono::seconds(60), ec);
+
+    Rig rig(true);
+    rig.watcher.Watch(path);
+    std::vector<std::string> saved;
+    scenes.SetSavedHook([&](const std::string& writtenPath) {
+        saved.push_back(writtenPath);
+        rig.watcher.Acknowledge(writtenPath);
+    });
+
+    scenes.MarkDirty();
+    CHECK(scenes.Save(registry).ok);
+    CHECK_MSG(saved.size() == size_t{1} && saved[0] == path, "a save tells the hook the path it wrote");
+    CHECK_MSG(rig.runFor(1.0) == size_t{0}, "and the editor's own save is not read back as a change to reload over its undo history");
+
+    // Save As names the new file, and a refused save names nothing: the file is not written, so there is nothing to say was the engine's.
+    const std::string other = (folder / "Other.scene").generic_string();
+    CHECK(scenes.SaveAs(registry, other).ok);
+    CHECK_MSG(saved.size() == size_t{2} && saved[1] == other, "Save As tells it the path it was given");
+    const std::string impossible = (folder / "Level.scene" / "inside.scene").generic_string();   // under a FILE
+    CHECK(!scenes.SaveAs(registry, impossible).ok);
+    CHECK_MSG(saved.size() == size_t{2}, "a save that failed tells nobody");
+
+    // Control: a write by somebody else to the file the watcher holds is still a change.
+    writeAsALaterEdit(path, "{\"Entities\": []}");
+    CHECK_MSG(rig.runFor(1.0) == size_t{1}, "an edit made in another program still fires");
+}
+
+static void testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnRequest() {
+    EnvironmentSlots<3> slots;
+    CHECK_MSG(slots.Wants(0, "", 1.0f), "a fresh set builds slot 0 on the first frame (the constant cube a scene with no HDRI is lit by), as it always did");
+    CHECK_MSG(slots.Wants(1, "a.hdr", 1.0f), "and any slot that is asked for a file");
+    CHECK_MSG(slots.Mask() == 0u && !slots.NeedsClearing(1), "holding nothing");
+
+    slots.Record(0, "", 1.0f, false);
+    CHECK_MSG(!slots.Wants(0, "", 1.0f), "a slot built from what is asked is not built again");
+    CHECK_MSG(slots.Wants(0, "", 2.0f) && slots.Wants(0, "b.hdr", 1.0f), "a different intensity or a different file is");
+
+    slots.Record(0, "a.hdr", 1.0f, true);
+    slots.Record(1, "b.hdr", 0.5f, true);
+    slots.Record(2, "a.hdr", 1.0f, false);   // asked for, and the read failed: it holds the name and no map
+    CHECK_MSG(slots.Mask() == 0b011u, "the mask is one bit a slot holding a map");
+    CHECK_MSG(slots.HasMap(1) && !slots.HasMap(2) && slots.Path(1) == "b.hdr" && slots.Intensity(1) == 0.5f, "and each slot answers what it holds");
+    CHECK_MSG(slots.NeedsClearing(2), "a slot that holds a name needs clearing though it holds no map");
+
+    // The file changed: the slots built from it want building again, and no others.
+    CHECK_MSG(slots.Invalidate("a.hdr") == size_t{2}, "two slots were built from a.hdr");
+    CHECK_MSG(slots.Wants(0, "a.hdr", 1.0f) && !slots.Wants(1, "b.hdr", 0.5f) && slots.Wants(2, "a.hdr", 1.0f), "exactly those want it, for the same path and intensity as before");
+    CHECK_MSG(slots.Stale(0) && !slots.Stale(1), "that is what stale says");
+    CHECK_MSG(slots.Mask() == 0b011u, "the old cubes go on lighting until the new ones are ready: the mask does not move");
+    CHECK_MSG(slots.Wants(0, "", 1.0f), "and a stale slot is built again whatever is asked of it next, so a scene that dropped the file meanwhile still lets go of it");
+
+    slots.Record(0, "a.hdr", 1.0f, true);
+    CHECK_MSG(!slots.Stale(0) && !slots.Wants(0, "a.hdr", 1.0f), "building it again ends the question");
+    CHECK_MSG(slots.Wants(2, "a.hdr", 1.0f), "the other slot's own build is its own");
+    slots.Clear(2);
+    CHECK_MSG(!slots.Stale(2) && !slots.NeedsClearing(2) && slots.Path(2).empty() && slots.Intensity(2) == 1.0f, "a slot given back holds nothing, stale or not");
+
+    CHECK_MSG(slots.Invalidate("") == size_t{0}, "an empty path names no file: a slot holding no HDRI is not stale");
+    CHECK_MSG(slots.Invalidate("never_loaded.hdr") == size_t{0} && !slots.Wants(1, "b.hdr", 0.5f), "nor does a file no slot was built from");
+    CHECK_MSG(slots.Invalidate("b.hdr") == size_t{1} && slots.Invalidate("b.hdr") == size_t{1}, "asking twice before it is built is still one slot, twice");
+    slots.Record(1, "b.hdr", 0.5f, false);
+    CHECK_MSG(!slots.Stale(1) && !slots.HasMap(1) && slots.Mask() == 0b001u, "a build that failed holds no map, and is no longer stale");
+}
+
 // ---- What this suite has always held: on real files, with the clock faked ------------------------------------------------------------------------------
 
 static void testAnUnchangedFileNeverFires() {
@@ -1165,6 +1276,9 @@ static void runTests() {
     testAFileKindReachesTheRegistryThatOwnsIt();
     testAMetaFileReloadsOnlyItsTexture();
     testTheOpenSceneRule();
+    testAnEnginesOwnMetaWriteIsNotReadBackAsAnEdit();
+    testASceneSaveIsNotReadBackAsAnEdit();
+    testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnRequest();
     testAnUnchangedFileNeverFires();
     testAChangedFileFiresOnceWithItsPath();
     testADeletedFileDoesNotFire();

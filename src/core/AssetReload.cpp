@@ -1,6 +1,7 @@
 #include "core/AssetReload.hpp"
 
 #include "core/AssetDatabase.hpp"
+#include "core/AssetWatcher.hpp"
 
 namespace Supersonic {
 
@@ -31,6 +32,15 @@ Outcome Dispatch(const std::string& path, Targets& targets) {
     outcome.reloaded |= targets.InvalidateHull(path);
     targets.ClearPrefabCache();
     return outcome;
+}
+
+ReloadFunction AfterTheEnginesOwnMetaWrite(AssetWatcher& watcher, ReloadFunction reload) {
+    // The reload is the picture's (the panel names the picture, not the sidecar); the sidecar is `MetaPathFor` of it. Acknowledged after the reload so that
+    // a reload that reads the sidecar back has read what the panel wrote, and a state recorded afterwards is that same file's.
+    return [&watcher, reload = std::move(reload)](const std::string& picture) {
+        if (reload) reload(picture);
+        watcher.Acknowledge(AssetDatabase::MetaPathFor(picture));
+    };
 }
 
 } // namespace AssetReload

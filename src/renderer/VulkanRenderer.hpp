@@ -28,6 +28,7 @@
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/ShadowMap.hpp"
 #include "renderer/EnvironmentProbe.hpp"
+#include "renderer/EnvironmentSlots.hpp"
 #include "renderer/PointShadowMap.hpp"
 #include "renderer/SpotLight.hpp"
 #include "renderer/PipelineCache.hpp"
@@ -238,6 +239,11 @@ public:
     MeshRegistry& GetMeshRegistry() { return *m_meshRegistry; }
     TextureRegistry& GetTextureRegistry() { return *m_textureRegistry; }
 
+    // A Radiance file changed on disk (S31): every environment slot built from it is built again by the next frame that draws, from the file as it is
+    // then; the scene goes on being lit by the old cubes until the new ones are ready, and keeps them if the file will not read. Answers whether a slot held
+    // the file. Cheap, and safe to call from the asset watcher's callback at the top of a frame: it reads no file and touches no GPU object.
+    bool InvalidateEnvironment(const std::string& path);
+
 private:
     void createRenderPass();
     void createFramebuffers();
@@ -270,6 +276,8 @@ private:
     // a renderable's bounds. Choosing a probe from bounds that a later system
     // is going to rewrite is a frame-late answer that looks like a flicker.
     void syncProbes(entt::registry& registry);
+    // Reads a Radiance file into one environment slot; the time it takes is logged when the slot was marked stale (InvalidateEnvironment).
+    bool loadEnvironmentSlot(size_t slot, const std::string& path, float intensity);
     void initImGui();
 
     UiStyleCallback m_styleUi;
@@ -414,12 +422,11 @@ private:
     std::array<std::unique_ptr<EnvironmentProbe>, VulkanPipeline::kMaxEnvironmentProbes>
         m_environments;
 
-    // What the probe was last asked for, so a scene that names the same HDRI
+    // What each slot was last asked for, so a scene that names the same HDRI
     // every frame is not reconvolved every frame - that integral is the
-    // expensive part of the whole feature.
-    std::array<std::string, VulkanPipeline::kMaxEnvironmentProbes> m_environmentPaths;
-    std::array<float, VulkanPipeline::kMaxEnvironmentProbes> m_environmentIntensities{};
-    std::array<bool, VulkanPipeline::kMaxEnvironmentProbes> m_environmentHasMap{};
+    // expensive part of the whole feature - and what InvalidateEnvironment marks
+    // for building again (S31). Three parallel arrays until then; see EnvironmentSlots.hpp.
+    EnvironmentSlots<VulkanPipeline::kMaxEnvironmentProbes> m_environmentSlots;
 
     // One array image, a layer per shadow-casting spot light.
     std::unique_ptr<ShadowMap> m_spotShadowMap;

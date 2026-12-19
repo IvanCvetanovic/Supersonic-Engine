@@ -6,7 +6,10 @@ SerializationResult SceneManager::Save(entt::registry& registry) {
     const auto result = SceneSerializer::Serialize(registry, m_currentPath);
     // Only a successful write clears the flag. A failed save that reported the
     // scene clean would lose the work at the next Open without a warning.
-    if (result.ok) m_dirty = false;
+    if (result.ok) {
+        m_dirty = false;
+        if (m_savedHook) m_savedHook(m_currentPath);
+    }
     return result;
 }
 
@@ -15,6 +18,7 @@ SerializationResult SceneManager::SaveAs(entt::registry& registry, const std::st
     if (result.ok) {
         m_currentPath = path;
         m_dirty = false;
+        if (m_savedHook) m_savedHook(path);
     }
     return result;
 }

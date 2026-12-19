@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include <entt/entt.hpp>
@@ -53,6 +54,12 @@ public:
         m_dirty = false;
     }
 
+    // Told the path of every scene file this manager WROTE (Save and SaveAs, once the write succeeded), so that whatever watches files for changes can
+    // say the write was the engine's own (S31: the editor watches the open scene, and a save is not somebody else's edit to be reloaded over the
+    // editor's own undo history). Unset, nothing is told.
+    using SavedHook = std::function<void(const std::string& path)>;
+    void SetSavedHook(SavedHook hook) { m_savedHook = std::move(hook); }
+
     SerializationResult Save(entt::registry& registry);
     SerializationResult SaveAs(entt::registry& registry, const std::string& path);
 
@@ -73,6 +80,8 @@ private:
     bool m_pendingLoad{false};
     bool m_pendingNew{false};
     std::string m_pendingPath;
+
+    SavedHook m_savedHook;
 };
 
 } // namespace Supersonic

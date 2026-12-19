@@ -1,8 +1,11 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 namespace Supersonic {
+
+class AssetWatcher;
 
 // What the engine does when the asset watcher says a file changed on disk, split from the owners it does it to (S31).
 //
@@ -54,6 +57,12 @@ bool IsMetaPath(const std::string& path);
 // A `.meta` path tells only the texture and the UI image, of the asset it sits beside, and nobody else (not the editor, and not the prefab cache). Every owner
 // is asked whatever the others answered: an `||` here would be a reload that stopped at the first owner to say yes.
 Outcome Dispatch(const std::string& path, Targets& targets);
+
+// What the editor's Texture Import panel is given to call after it rewrote a picture's `.meta`: `reload` (the engine's reload of the picture), and then the
+// watcher is told that sidecar's new state is the engine's own, so the next look at it does not read the write back as somebody else's edit and reload
+// the picture a second time. The sidecar is watched in the editor (S31), which is what makes this the engine's to say.
+using ReloadFunction = std::function<void(const std::string&)>;
+ReloadFunction AfterTheEnginesOwnMetaWrite(AssetWatcher& watcher, ReloadFunction reload);
 
 } // namespace AssetReload
 
