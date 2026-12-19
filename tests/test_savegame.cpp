@@ -1979,6 +1979,10 @@ static void testASlotNameNeverLeavesTheFolder() {
         if (row.expected.empty()) CHECK_MSG(!why.empty(), "a refusal says why: '" + row.requested + "'");
     }
 
+    // Case is kept, so "Save" and "save" are two slots here and ONE on a file system that ignores case (Windows, the default macOS volume): the engine does not fold the name, because
+    // folding would rename a slot a game already shipped. A game's menu names its slots with names that are clean in either reading (the handoff has the step that shows the collision).
+    CHECK_MSG(sg::CleanSlotName("Save") == "Save" && sg::CleanSlotName("save") == "save" && sg::CleanSlotName("Save") != sg::CleanSlotName("save"), "case is kept, so two names may be one slot on a file system that ignores it");
+
     // The property, over a spread of generated names: whatever comes out is a name the user-data guard accepts, in the folder and nowhere else, and cleaning it again changes nothing.
     const fs::path folder = scratch("names") / "saves";
     std::uint64_t state = 0x9E3779B97F4A7C15ull;
@@ -3139,6 +3143,18 @@ static void testASlotFromAnotherBuildIsRefusedAndLeftWhereItIs() {
     CHECK_MSG(!read.recovered && read.envelope.snapshot.GetType() == Json::Type::Null, "the older generation was NOT read in its place, and nothing of the future file is handed out");
     const sg::ListResult listed = sg::List(folder);
     CHECK_MSG(listed.entries.size() == 1 && !listed.entries[0].readable && listed.entries[0].tooNew && !listed.entries[0].reason.empty(), "List shows it as a slot from the future, not as damaged");
+
+    // A DECISION, held: a flipped digit in Version (1 to 9) is the same file as a newer build's, and the engine does not put a player back in time on a guess. A game that wants the
+    // older save (after a downgrade, say) asks for it by name: ReadFile of the generation, then Queue, which restores the older world and leaves the newest file where it is.
+    const sg::ReadResult older = sg::ReadFile(sg::GenerationPath(primary, 1));
+    CHECK_MSG(older.ok(), "the older generation reads by its path: " + older.error);
+    entt::registry world;
+    buildWorld(world, 1);
+    SceneManager manager;
+    world.ctx().emplace<SceneManager*>(&manager);
+    std::string why;
+    CHECK_MSG(sg::Queue(manager, older.envelope, "saves/f.sav.bak", &why), "and queues: " + why);
+    CHECK_MSG(filesIn(folder) == (std::vector<std::string>{"f.sav", "f.sav.bak"}) && sg::ReadFile(primary).status == sg::ReadStatus::TooNew, "while the newest file is still where it was, still refused");
     drop(folder.parent_path());
 }
 

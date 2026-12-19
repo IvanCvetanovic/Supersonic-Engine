@@ -15,7 +15,10 @@
 // and is information; it gates nothing. Entity references inside a slot are the stable ids of X2, never handles or indices.
 //
 // What it guarantees, each held by tests/test_savegame.cpp:
-//   - A write is UserFile::WriteAtomic's: a killed writer leaves the previous slot whole, and the next write succeeds. A slot over kMaxSlotBytes is refused and the old file stays.
+//   - A write is UserFile::WriteAtomic's: a killed writer leaves the previous slot whole, and the next write succeeds. A slot is held to what Read accepts BEFORE anything is
+//     written: over kMaxSlotBytes or over kMaxValues it is refused and the old file stays (a larger WriteOptions::maxBytes only warns that Read would refuse it); a slot file that is a
+//     symlink is refused (the generations would split over two folders; a symlinked FOLDER is fine); a primary from a newer build is refused (an older build must not rotate a
+//     newer build's save out of its window).
 //   - ROTATION keeps `generations` files (default 3, at most 8): `x.sav` is the newest, `x.sav.bak` the one before, `x.sav.bak2` the one before that. The shift happens before the
 //     new file is put in place, oldest first, one rename each, and EVERY older generation moves up a name, the oldest onto the SPARE name `.bak<generations>` that holds nothing in
 //     a slot at rest: nothing is overwritten until the new file is in place, and the prune at the end of a save drops the spare. A kill between any two steps leaves every
@@ -24,9 +27,15 @@
 //     must not push a good generation out).
 //   - A slot NAME never leaves the folder: CleanSlotName keeps `[A-Za-z0-9 ._-]`, turns anything else into '_', and ends in a name IsSafeUserRelativePath accepts, or is refused.
 //   - Read never throws and answers Ok, Missing, Damaged, TooLarge, TooNew or Unreadable. A slot from a newer build is TooNew: refused with a sentence, never loaded and never
-//     moved aside (a newer build's file is not damaged). A missing primary is Missing and is NOT answered from a backup (a slot a player deleted must not come back). With
-//     `recover` a damaged primary is moved to `<name>.sav.bad-N` and the newest whole older generation is read and put back as the primary.
-//   - List never throws, reads at most the first 16 KiB and the last 64 bytes of a file, reports a hostile or truncated file as unreadable with its reason, and moves nothing.
+//     moved aside (a newer build's file is not damaged), and never answered from an older generation: a flipped digit in Version is the same file as a newer build's, and the
+//     engine does not put a player back in time on a guess (a game that wants the older one reads it by name, ReadFile(GenerationPath(...)), and Queues it).
+//     A missing primary is Missing and is NOT answered from a backup (a slot a player deleted must not come back). With
+//     `recover` a DAMAGED primary is replaced by the newest whole older generation: that one is read first, the damaged file is COPIED aside to `<name>.sav.bad-N` (evidence), and the
+//     older text is written over the primary in one atomic rename, so the slot's name holds a file at every instant. A file over a LIMIT (size, values, entities: kMaxSlotBytes or the
+//     caller's maxBytes) is TooLarge, never moved, cut or replaced, and the older generation is read in its place.
+//   - List never throws, reads at most the first 16 KiB and the last 64 bytes of a file, reports a hostile or truncated file as unreadable with its reason, and moves nothing. Past
+//     kMaxListEntries files it lists the first names in order (not the file system's), and says truncated. It is a HINT: Read is the verdict (a snapshot damaged in its middle lists
+//     as readable).
 //   - Delete removes the oldest generation first and the slot itself last, so an interrupted delete leaves a slot that is still whole and listed.
 //   - Restore is a REPLACE through the S19 load path (SceneManager::RequestRestore): at the frame boundary and never inside a tick; the persistent entities are replaced with
 //     everything else (a slot already holds them: a Switch would restore each twice); a failed restore destroys nothing and is SceneManager::LastLoadFailed. A recording of a run
