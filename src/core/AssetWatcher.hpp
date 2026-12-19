@@ -29,8 +29,11 @@ struct AssetStat {
 // destruction landed.
 //
 // Deliberately a poll rather than a platform watch API: no per-platform backend, and a poll can be made cheap. THE COST MODEL (S31):
-//   - Every path has its own next time to be looked at. A poll looks only at the paths whose time has come, so a path is stat'ed
-//     once an `interval` (a quarter of a second by default), not once a frame.
+//   - Every path has its own next time to be looked at. A poll SCANS the whole table (one comparison of the clock with each path's next time: an O(N)
+//     walk, measured at the review pass of S31, nothing due, g++ -O2 on the cloud box: 5 microseconds at 1,000 paths, 95 at 10,000 and 3.5 milliseconds at 100,000) and stats only the paths whose time has
+//     come, so a path is stat'ed once an `interval` (a quarter of a second by default), not once a frame. A schedule that touched only the due paths would
+//     need an ordered index kept up to date by every `Watch` and `Forget`; it is not done, and at the counts a game reaches (hundreds to a few thousand) the
+//     walk is the smaller part of the cost; a game that watches a hundred thousand paths (the overlay of a very large 2D level) is the case it would pay for.
 //   - The n-th path ever watched has its own place in the interval, by the golden-ratio sequence, so a thousand paths are looked at about
 //     one in fifteen of them a frame at 60 Hz and not all on one frame (and a hitch does not put them back in step: a path that was
 //     late goes back to its own place, never to the frame that was late).
@@ -110,7 +113,11 @@ public:
     size_t WatchedCount() const { return m_watched.size(); }
     size_t WatchedDirectoryCount() const { return m_directories.size(); }
 
-    // What the last Poll did and what all of them did, in stats (a stat that failed counts): the numbers the cost model is held to.
+    // What the last Poll did and what all of them did, in stats (a stat that failed counts): the numbers the cost model is held to. A "stat" is one LOOK, one call of
+    // the StatFunction: the default makes two file system calls for it (`last_write_time` and `file_size`: libstdc++ and the MSVC library offer no single call that
+    // answers both), so the system calls are twice the count on a real disk. `Watch`, `Acknowledge` and a folder's listing look at a path at the moment they are called,
+    // outside any poll: those looks are in `TotalStats` and not in `LastPollStats`, so a scene load that registers a thousand new paths shows as a burst of a thousand
+    // in `TotalStats` (and in the frame that asked) and not in the per-poll number the cost model is held to.
     size_t LastPollStats() const { return m_lastPollStats; }
     uint64_t TotalStats() const { return m_totalStats; }
 

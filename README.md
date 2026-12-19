@@ -913,11 +913,11 @@ reflection probe and no HDRI. It now has a cost model and a coverage table.
 
 | | |
 |---|---|
-| **A path is looked at once a quarter second** | Each path has a place in the interval of its own (the golden-ratio sequence), so 1,000 watched paths are 61 to 64 stats a frame at 64 frames a second, not 1,000 and not a burst once an interval; `AssetWatcher::LastPollStats` and `TotalStats` count what it did, and `test_assetwatcher` asserts the number on a fake clock and a fake disk. |
+| **A path is looked at once a quarter second** | Each path has a place in the interval of its own (the golden-ratio sequence), so 1,000 watched paths are 61 to 64 stats a frame at 64 frames a second, not 1,000 and not a burst once an interval; `AssetWatcher::LastPollStats` and `TotalStats` count what it did (a "stat" is one look, which the default makes with two file system calls, `last_write_time` and `file_size`; the looks `Watch` and `Acknowledge` make when they are called are in `TotalStats` and not in a poll's number, so a scene load that names a thousand new paths is a burst of a thousand looks in that frame), and `test_assetwatcher` asserts the number on a fake clock and a fake disk. A poll still SCANS the whole table, one clock comparison a path: 5 microseconds at 1,000 paths, 95 at 10,000 and 3.5 milliseconds at 100,000 (g++ -O2, cloud box, nothing due), which is why a game that watches the overlay of a very large level pays for the scan and not for the stats. |
 | **A path that is not a file backs off** | A texture KEY that names no file (a phone game's virtual keys) fails its stat, and its next look is twice as far off, up to four seconds. A file that comes back is found within that interval. |
-| **A file is reported when it holds still** | A changed file fires when two looks a tenth of a second apart saw the same write time and size. Still growing: nothing; changed back: nothing; a size of zero never settles (the rule the script plugin's reload already had), and a change still undecided after eight looks is looked at once an interval (still moving) or with the back-off of a path that cannot be stat'ed (held, empty), logged once. The callbacks run after the scan, in path order. |
+| **A file is reported when it holds still** | A changed file fires when two looks a tenth of a second apart saw the same write time and size. Still growing: nothing; changed back: nothing; a size of zero never settles (the rule the script plugin's reload already had), and a change still undecided after eight looks is looked at once an interval (still moving) or with the back-off of a path that cannot be stat'ed (held, empty), logged once; a file that gets its bytes after that is noticed within four seconds and an interval. The callbacks run after the scan, in path order. |
 | **The sweep is every eighth frame, and on a scene load or a finished drag-drop** | Not every frame: the registry walk was the other half of the per-frame cost. |
-| **One table of every path a scene holds** | `core/AssetRefs.hpp`: the frame's sweep, the rename repointer and X4's prefetch read the same rows, each with its kind and its colour space, and `AssetRefs::FindDrift` fails `test_assetwatcher` when a path-looking member is added to `Components.hpp` or `EnvironmentSettings.hpp` and is neither a row nor on the exemption list with a reason. |
+| **One table of every path a scene's components and settings hold** | `core/AssetRefs.hpp`: the frame's sweep and the rename repointer read the same rows, each with its kind and its colour space (`AssetRefs::Collect` is the entry point X4's prefetch is meant to read them through, and nothing reads it yet), and `AssetRefs::FindDrift` fails `test_assetwatcher` when a path-looking string member (several names in one declaration, optionals, arrays, views, aliases) is added to a header that defines a scene's data and is neither a row nor on the exemption list with a reason. It is a text scan, with the blind spots its header lists. The table does NOT hold what a file holds that is itself an asset: **the textures and buffers a glTF refers to** are in the loaded model, not in a component, so an edited texture of a `.glb` is not watched (the scene's own picture of the same texture, if it names one, is), and so are the paths a game's manifest names (`startupScene`, `inputMap`, `fontTable`); X4's prefetch has to read those from the model and the manifest itself. |
 
 What it reaches now that it did not: **the gloss map** (a row of the table), **an
 HDRI** (the scene's and a probe's: `VulkanRenderer::InvalidateEnvironment` marks the
@@ -927,10 +927,21 @@ work inside that frame, and the renderer logs how many milliseconds), **a textur
 `.meta`** (editor only: a packaged game ships none it reads), **a prefab made while
 the editor runs** (`assets/prefabs` is watched as a folder), and **the open scene's
 own file** (editor only: reloaded when it has no unsaved edits and is not playing;
-kept, with a status line saying so, when it has edits (when it is playing the answer is in the log only: a status line would move the viewport under a running simulation); the editor's
+kept, with a status line saying so, when it has edits, which includes an edit the editor's dirty flag has not heard of yet (the flag is set by a look made every eighth frame and not mid-drag, so the editor is asked before the file is read over the scene); when it is playing the answer is in the log only: a status line would move the viewport under a running simulation, and a scene that follows the view would hash differently by when somebody saved a file; the editor's
 own saves are acknowledged and not read back). The screen overlay stays unwatched
 unless a game sets `GameManifest::assetWatchOverlays` (a 2D game names hundreds of
 them).
+
+What a reload does when the new file will not read depends on the owner, and is the
+owners' own rule, not the watcher's: a **texture or a mesh** that fails to decode
+is cached as its fallback (the checkerboard, the unit cube) against its key until the
+next good save, which is a file that is half written or broken showing as the
+fallback; a **material** keeps the values it had; an **HDRI** keeps the cubes the slot
+had and is tried once per save (`the slot keeps the cubes it had` in the log); a
+**prefab** is read again on the next spawn. `AssetDatabase::Import`, which the
+editor's menu calls, rewrites a picture's `.meta` when it refreshes a changed hash,
+adopts a file or mints one, and each of those can make one more reload of the
+picture through the watched `.meta`.
 
 Which owner hears about a changed path, and in what order, is `core/AssetReload`:
 `Dispatch(path, targets)` over a `Targets` interface the app implements with the

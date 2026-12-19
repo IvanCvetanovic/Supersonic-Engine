@@ -366,9 +366,9 @@ Deliberately a poll, and since S31 a poll with a cost model: each path is looked
 ONCE PER INTERVAL (0.25 s) at a place in the interval of its own (path n starts at
 `frac(n * 0.618...)` of it, so 1,000 paths are 61 to 64 stats a frame at 64 frames
 a second and not 1,000, and a hitch does not put them all on one frame again: the
-next look is the next point of the path's own lattice after now), a path that
+next look is the next point of the path's own lattice after now), a poll scans the table (an O(N) walk of one clock comparison a path: 5 microseconds at 1,000 paths, 95 at 10,000) and stats only the paths whose time has come, a path that
 cannot be stat'ed (a texture KEY that is not a file) is looked at after twice as
-long each time up to four seconds, and a changed file is reported when two looks a
+long each time up to four seconds, a change that does not settle after eight looks is looked at at the interval (still moving) or by that back-off (held, or empty), and a changed file is reported when two looks a
 tenth of a second apart saw the same write time and size (a file still being
 written, or of no bytes, is not). The clock and the stat are injected
 (`SetClock`, `SetStatFunction`), so the cost is asserted by `test_assetwatcher` on
@@ -380,9 +380,12 @@ What it is TOLD to watch is `AssetRefs` (`core/AssetRefs.hpp`): one table of eve
 asset path a scene holds (component fields, the scene's HDRI, a cue's clips as a
 derived row), each with its kind and, for a texture, the colour space the renderer
 acquires it in, read by the frame's sweep (every eighth frame, on a scene load and
-when an ImGui drag-drop ends: `AssetSweepPacer`), by the rename repointer and by
-X4's prefetch. `AssetRefs::FindDrift` is the lint that fails a suite when a
-path-looking member is added to a component and is not a row. The screen overlay
+when an ImGui drag-drop ends: `AssetSweepPacer`), by the rename repointer, and is the table X4's
+prefetch is meant to read (`AssetRefs::Collect`; nothing does yet). It holds the paths
+the scene's components and settings hold and NOT what a file holds that is itself an
+asset (the textures and buffers inside a glTF, the paths in `game.manifest`). `AssetRefs::FindDrift` is the lint that fails a suite when a
+path-looking string member is added to a header that defines a scene's data and is not a row (a text
+scan: its header lists what it does not see). The screen overlay
 is a tier of its own, off unless `GameManifest::assetWatchOverlays`; the editor
 also watches each picture's `.meta`, the `assets/prefabs` folder
 (`WatchDirectory`: a prefab made while the editor runs) and the file of the open

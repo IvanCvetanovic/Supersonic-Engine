@@ -95,8 +95,12 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
 // The rewriting visit: every non-empty path of every row but the derived ones, the Bulk tier included, because a renamed overlay has to follow too.
 void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefEdit&)>& fn);
 
-// ForEach into a list. This is what a prefetch calls (X4): `Collect(stagingRegistry, {.bulk = true, .derived = true})` names every file a scene needs, once
-// per field, with its kind and its colour space, so the cache key a load will use is known without loading anything. It needs no renderer and no watcher.
+// ForEach into a list. This is what a prefetch calls (X4): `Collect(stagingRegistry, {.bulk = true, .derived = true})` names every path the scene's components and
+// settings hold, once per field, with its kind and its colour space, so the cache key a load will use is known without loading anything. It needs no renderer and no
+// watcher. It does NOT name what a file holds that is itself an asset: the textures and the `.bin` buffers a glTF refers to (the paths are in the loaded model, `MeshMaterial::albedoTexturePath` and its
+// two siblings, filled by `GltfLoader`; each section re-resolves them through the texture registry when its generation moves), and the paths a game's manifest names (`startupScene`, `inputMap`, `fontTable`).
+// A prefetch that wants those reads them from the loaded model and the manifest, and the table has no row for them (a derived row would need the glTF library in the
+// registry's context, as the cue library is).
 std::vector<CollectedAssetRef> Collect(entt::registry& registry, const AssetRefOptions& options = {});
 
 struct WatchPolicy {
