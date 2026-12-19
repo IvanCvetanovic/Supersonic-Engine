@@ -738,6 +738,30 @@ void testRecoveryTakesThePrimaryThenTheBackupAndMovesAsideWhatItRefused() {
     const uf::RecoverResult dir = uf::ReadRecovering(target, accepts);
     CHECK_MSG(dir.source == uf::RecoverSource::Backup && dir.primary == uf::ReadStatus::NotAFile && fs::is_directory(dir.movedTo), dir.note);
 
+#if !defined(_WIN32)
+    // A primary this process may not read is the machine's trouble and not damage in the file: it is NOT moved aside (a later run, as the right user, reads
+    // it), and the backup answers meanwhile. (The mutant that moved it aside survived every other check: S20's mutation pass, M10.)
+    {
+        Scratch denied("denied");
+        const fs::path file = denied / "settings.json";
+        put(file, "{\"from\":\"primary\"}");
+        put(uf::BackupPath(file), "{\"from\":\"backup\"}");
+        uf::RecoverResult unreadable;
+        // The folder is open to everybody, so that the one who cannot read the file COULD move it aside: a refusal to move it would otherwise hide a layer that tried.
+        std::error_code modeError;
+        fs::permissions(denied.dir, fs::perms::all, modeError);
+        const bool ran = asSomeoneWithoutAccess(file, 0000, [&] { unreadable = uf::ReadRecovering(file, accepts); });
+        if (ran) {
+            CHECK_MSG(unreadable.primary == uf::ReadStatus::Unreadable, "the primary is unreadable, not missing or damaged: " + unreadable.note);
+            CHECK_MSG(unreadable.source == uf::RecoverSource::Backup && unreadable.text == "{\"from\":\"backup\"}", "the backup answers: " + unreadable.note);
+            CHECK_MSG(unreadable.movedTo.empty(), "nothing was moved aside: " + unreadable.movedTo.string());
+            CHECK_MSG(slurp(file) == "{\"from\":\"primary\"}" && listing(denied.dir).size() == 2, "the primary is where it was, as it was: " + joined(listing(denied.dir)));
+        } else {
+            ::test::notChecked("an unreadable primary: this process can neither drop to nobody nor chmod");
+        }
+    }
+#endif
+
     // Aside is bounded: sixteen are kept and the 17th replaces the oldest.
     Scratch many("aside");
     const fs::path file = many / "f.json";
@@ -938,9 +962,12 @@ void testTheOverrideReplacesThePlatformRootAndTheGamesFolderStillFollows() {
     CHECK_MSG(UserDataDirectory("a/b") == root / "a_b", "and the name is sanitised as ever");
 
     // A relative override is refused, not guessed at, and the real folder is not the fallback.
-    SetUserDataRoot("relative/folder");
+    // A name of its own for this run, and removed after: a leftover from a run that made it (a build that used the relative override) would otherwise fail every run after it.
+    const std::string relativeName = "ss_relative_override_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    SetUserDataRoot(std::filesystem::path(relativeName) / "folder");
     CHECK_MSG(UserDataDirectory("Supersonic Override Test").empty(), "a relative override gives no folder at all");
-    CHECK(!std::filesystem::exists(std::filesystem::path("relative/folder"), ec));
+    CHECK(!std::filesystem::exists(std::filesystem::path(relativeName), ec));
+    std::filesystem::remove_all(std::filesystem::path(relativeName), ec);
     std::string why;
     CHECK(UserDataFile("Supersonic Override Test", "settings.json", &why).empty());
 
