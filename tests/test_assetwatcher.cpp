@@ -29,6 +29,7 @@
 #include "renderer/EnvironmentSlots.hpp"
 
 #include "imgui.h"
+#include "imgui_internal.h"   // SetActiveID: an active widget with no button held
 
 #include <algorithm>
 #include <chrono>
@@ -1374,7 +1375,7 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
         "    std::string heroUrlPath = \"http://example.com/a\";\n"
         "    char quote = '\"';\n"
         "    char slash = '/';\n"
-        "    int big = 1'000'000;\n"
+        "    int big = 1'000'000'000;\n"
         "    std::string heroAfterLiteralsFile;\n"
         "    std::string raw = R\"x(// no ; comment \" here)x\";\n"
         "    std::string heroAfterRawPath;\n"
@@ -1401,6 +1402,14 @@ static void testTheLintReadsEveryShapeAStringMemberIsDeclaredIn() {
                   !anyContains(found, "plainName") && !anyContains(found, "::quote") && !anyContains(found, "::slash") && !anyContains(found, "::big") && !anyContains(found, "::raw"),
               "and no ghost, no function, no name that is no path:" + joined(found));
     CHECK_MSG(found.size() == sizeof(heroes) / sizeof(heroes[0]), "nothing else is said: " + std::to_string(found.size()) + joined(found));
+
+    // An alias made in one header is known to the headers after it (in the order the caller gives them), and not to the ones before.
+    const std::vector<std::string> across = AssetRefs::FindDrift(
+        {{"alias.hpp", "using SharedString = std::string;\n"}, {"user.hpp", "struct Uses { SharedString heroSharedPath; };\n"}}, {}, {});
+    CHECK_MSG(across.size() == 1 && anyContains(across, "Uses::heroSharedPath ("), "an alias made in an earlier header is read:" + joined(across));
+    const std::vector<std::string> before = AssetRefs::FindDrift(
+        {{"user.hpp", "struct Uses { SharedString heroSharedPath; };\n"}, {"alias.hpp", "using SharedString = std::string;\n"}}, {}, {});
+    CHECK_MSG(before.empty(), "and one made later is not (the lint says it reads the headers in the order given):" + joined(before));
 }
 
 static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
@@ -1805,6 +1814,22 @@ static void testAnEditTheDirtyFlagHasNotHeardOfIsStillAnUnsavedEdit() {
         ImGui::NewFrame();
         ImGui::EndFrame();
         CHECK_MSG(layer.HasUnsavedEdits(registry) && scenes.IsDirty(), "released, the same edit is looked at, recorded and flagged");
+    }
+
+    // The other half of "in flight": a widget that is active with no button held (a text field being typed in, a slider moved with the keys) is an edit being made as well.
+    {
+        scenes.AdoptLoaded("assets/scenes/Level.scene");
+        layer.OnSceneLoaded(registry, loaded);
+        HeadlessImGui imgui;
+        ImGui::NewFrame();
+        ImGui::Begin("Probe");
+        ImGui::SetActiveID(ImGui::GetID("##probe"), ImGui::GetCurrentWindow());   // what a click or a Tab into a field does; the item is "active" with no button held
+        CHECK_MSG(ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left), "the case's precondition: a field is active and no button is down");
+        registry.get<TransformComponent>(entity).position.x = 11.0f;
+        CHECK_MSG(layer.HasUnsavedEdits(registry), "with a field active the scene is being edited");
+        CHECK_MSG(!scenes.IsDirty(), "and the answer touched neither the history nor the flag");
+        ImGui::End();
+        ImGui::EndFrame();
     }
 
     // Control: with a context and nothing in flight a clean scene is still clean.
@@ -2294,4 +2319,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 566)
+TEST_MAIN("test_assetwatcher", 571)
