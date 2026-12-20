@@ -53,6 +53,14 @@ public:
     // border is fixed. A file with no .meta is uploaded as every file was.
     uint32_t Acquire(const std::string& path, bool srgb, uint32_t fallback);
 
+    // The upload half of Acquire for a decode the prefetch cache already holds (core/AssetPrefetch.hpp, card X4): takes the READY entry for (path, srgb) and uploads it, so that
+    // SceneManager::PrewarmStep spends a loading screen's uploads before the level is drawn. True when it uploaded one. It does nothing, and says false, when the registry already holds the
+    // key, when the cache holds no ready entry for it (it never decodes: that is Acquire's job), and when the DEVICE cannot hold the picture. That last case caches NOTHING and logs
+    // nothing: a failure is cached against the key with the CALLER'S fallback, and a prewarm does not know which caller that will be (a normal map's flat normal, an ORM's neutral, an
+    // albedo's checker; the app's first installer guessed the checker for all of them, and a run with the cache on then drew another picture than one with it off, review pass finding 6).
+    // The consumer's own Acquire decodes the file again, says why it fell back and caches its own fallback, exactly as it does with the cache off.
+    bool Prewarm(const std::string& path, bool srgb);
+
     // Uploads raw RGBA8 pixels under an explicit cache key.
     //
     // `filter` is PASSED IN rather than looked up from the key, and that is not
@@ -230,6 +238,10 @@ public:
     size_t MaterialSetsInPool() const { return m_setPool ? m_setPool->ledger.Live() : 0; }
 
 private:
+    // Acquire's body. With `prewarm` it is Prewarm's: no fallback is cached or logged, nothing is decoded here, and the answer is kNoTexture when nothing was uploaded.
+    static constexpr uint32_t kNoTexture = 0xFFFFFFFFu;
+    uint32_t acquire(const std::string& path, bool srgb, uint32_t fallback, bool prewarm);
+
     struct Texture {
         std::unique_ptr<VulkanImage> image;
         uint32_t width{0};

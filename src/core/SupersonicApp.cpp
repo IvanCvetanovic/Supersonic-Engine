@@ -423,16 +423,13 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // The decode cache (core/AssetPrefetch.hpp, card X4): off in a run that is captured or reproduced, on in one a person plays. Nothing asks it to decode until a game
     // calls SceneManager::Prepare (or AssetPrefetch directly), so switching it on changes no run that does not. The installers are what PrewarmStep calls: each asks the registry
-    // that will hold the asset for it by its own Acquire or LoadClip, which takes the decoded entry. The texture one passes the checker as the fallback, what an unnamed albedo
-    // gets; the entry it names was decoded, so the fallback is used only if the DEVICE refuses the size. Removed in the destructor, before the renderer that owns them goes.
+    // that will hold the asset for it by its own Acquire or LoadClip, which takes the decoded entry. The texture one is TextureRegistry::Prewarm, which uploads a ready decode and, if the DEVICE refuses its size, leaves the picture to the consumer's own
+    // Acquire (a prewarm does not know the consumer's fallback, which differs by slot, and a failure is cached against the key with it). Removed in the destructor, before the renderer that owns them goes.
     if (m_options.wantsPrefetch()) {
         AssetPrefetch& prefetch = AssetPrefetch::Get();
         prefetch.SetEnabled(true);
         prefetch.SetInstaller(PrefetchKind::Mesh, [this](const PrefetchEntryInfo& entry) { m_renderer->GetMeshRegistry().Acquire("", entry.path); });
-        prefetch.SetInstaller(PrefetchKind::Texture, [this](const PrefetchEntryInfo& entry) {
-            TextureRegistry& textures = m_renderer->GetTextureRegistry();
-            textures.Acquire(entry.path, entry.srgb, textures.GetCheckerTexture());
-        });
+        prefetch.SetInstaller(PrefetchKind::Texture, [this](const PrefetchEntryInfo& entry) { m_renderer->GetTextureRegistry().Prewarm(entry.path, entry.srgb); });
         prefetch.SetInstaller(PrefetchKind::Clip, [this](const PrefetchEntryInfo& entry) { m_audioEngine->LoadClip(entry.path); });
     }
 

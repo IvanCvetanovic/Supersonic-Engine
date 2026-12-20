@@ -1228,7 +1228,7 @@ static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThread
         TextureRegistry textures(*f.device, f.pool, layout);
         MeshRegistry meshes(*f.device, f.pool);
         cache.SetInstaller(PrefetchKind::Mesh, [&meshes](const PrefetchEntryInfo& entry) { meshes.Acquire("", entry.path); });
-        cache.SetInstaller(PrefetchKind::Texture, [&textures](const PrefetchEntryInfo& entry) { textures.Acquire(entry.path, entry.srgb, textures.GetCheckerTexture()); });
+        cache.SetInstaller(PrefetchKind::Texture, [&textures](const PrefetchEntryInfo& entry) { textures.Prewarm(entry.path, entry.srgb); });   // the app's installer
         const std::string second = (folder / "floor.png").generic_string();
         writeSolidPng(second, 2, 2, 40);
         CHECK(cache.RequestTexture(picture, true));
@@ -1244,6 +1244,65 @@ static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThread
         CHECK_MSG(textures.Size() == before + 2, "and the third on the next call");
         CHECK_EQ(manager.PrewarmStep(5), size_t{0});
         cache.SetInstaller(PrefetchKind::Mesh, nullptr);
+        cache.SetInstaller(PrefetchKind::Texture, nullptr);
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+    JobSystem::Shutdown();
+    cache.ResetForTest();
+    fs::remove_all(folder, ec);
+}
+
+// X4, review pass finding 6. A prefetched picture the DEVICE refuses (wider than maxImageDimension2D) is a failure, and a failure is cached against the key with the fallback of the
+// consumer that asked: a normal map's flat normal, an ORM's neutral, an albedo's checker. The app's first installer asked for every picture with the checker, so a run with the cache on
+// cached the checker where a run with it off cached the flat normal, and drew another picture. The installer is Prewarm now, which leaves a refused picture to the consumer's own Acquire.
+static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(DeviceFixture& f) {
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_prefetch_refused";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const uint32_t tooWide = f.device->GetPhysicalDevice().getProperties().limits.maxImageDimension2D + 1;
+    const std::string wide = (folder / "wide_normal.png").generic_string();
+    writeSolidPng(wide, static_cast<int>(tooWide), 1, 128);
+    const auto errorsAbout = [](const std::string& needle) {
+        int count = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) count += entry.level == Log::Level::Error && entry.message.find(needle) != std::string::npos ? 1 : 0;
+        return count;
+    };
+
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    int plainErrors = 0;
+    {
+        // The cache is off: the registry reads the file itself, says why it cannot use it and answers with the caller's fallback, which it keeps for the key.
+        TextureRegistry textures(*f.device, f.pool, layout);
+        Log::Clear();
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetFlatNormalTexture()) == textures.GetFlatNormalTexture(), "cache off: a normal map the device cannot hold is the flat normal");
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetCheckerTexture()) == textures.GetFlatNormalTexture(), "and the first asker's fallback is the one kept for the key");
+        plainErrors = errorsAbout(wide);
+        CHECK_EQ(plainErrors, 1);
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+
+    JobSystem::Initialize(2);
+    cache.SetEnabled(true);
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        cache.SetInstaller(PrefetchKind::Texture, [&textures](const PrefetchEntryInfo& entry) { textures.Prewarm(entry.path, entry.srgb); });   // the app's installer
+        CHECK(cache.RequestTexture(wide, false));
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(wide, false));
+        CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(wide, false)) == PrefetchState::Ready, "the worker decoded it: the device's limit is not the decoder's");
+        const size_t before = textures.Size();
+        Log::Clear();
+        SceneManager manager;
+        manager.PrewarmStep(8);
+        CHECK_MSG(textures.Size() == before && errorsAbout(wide) == 0, "the prewarm uploaded nothing for it and said nothing: the consumer's Acquire is the one that decides");
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetFlatNormalTexture()) == textures.GetFlatNormalTexture(), "cache on: the same normal map is the same flat normal, not the checker");
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetCheckerTexture()) == textures.GetFlatNormalTexture(), "and the first asker's fallback is the one kept, as with the cache off");
+        CHECK_MSG(errorsAbout(wide) == plainErrors, "with the same one line in the log: " + std::to_string(errorsAbout(wide)));
         cache.SetInstaller(PrefetchKind::Texture, nullptr);
     }
     f.device->GetDevice().waitIdle();
@@ -1280,6 +1339,7 @@ int main() {
     testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
     testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
+    testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -1295,6 +1355,8 @@ int main() {
     // count of the validation tree on the compact set. Measured at the review pass of S31 (GCC 13.3, Release, lavapipe): 164 with no layers, 159 with no layers
     // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which was the floor. X4 step 3's prefetch case adds 26 checks to every leg
     // and its closing pass four more, the mesh cache's Invalidate (measured with no layers, GCC 13.3, Release, lavapipe: 194 plain and 189 with
-    // SUPERSONIC_TEST_COMPACT_SCENE=1, 194 with SUPERSONIC_TEST_VULKAN_1_0=1); the layers take one off the compact one, 188, which is the floor.
-    return ::test::summary("test_device", 188);
+    // SUPERSONIC_TEST_COMPACT_SCENE=1, 194 with SUPERSONIC_TEST_VULKAN_1_0=1); the layers take one off the compact one, 188, which was the floor. The review pass's case of a picture the device
+    // refuses (finding 6) adds nine to every leg (measured the same way: 203, 198 compact, 203 for Vulkan 1.0), so the floor is 197. That case has no check that depends on the layers or
+    // the scene set, so the one the layers take off is the same one; the validation tree itself was NOT built or run at this pass (it needs a tree of its own).
+    return ::test::summary("test_device", 197);
 }
