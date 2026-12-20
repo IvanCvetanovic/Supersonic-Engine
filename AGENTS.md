@@ -577,7 +577,7 @@ tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
@@ -872,6 +872,23 @@ manifest names MainScene, no `--scene`: exit 0, `[GameRuntime] Running as a pack
 the shared startup's own fallback lines, which are not asserted absent: `LoadStartupWorld` says what it did before the host reads its answer). **Controls that must fail**: a manifest that names another scene
 fails P1's check, a scene that exists given to P2's check fails it (no fallback logged), a stand-in that prints the right lines and exits 1 fails on the status, one that prints nothing and exits 0 fails on the lines.
 It needs a window for P1 to P3 (Xvfb is used when there is no display) and says NOT CHECKED, exit 77, without one.
+
+#### `frames`' decode cache leg: the window switches the cache on, and nothing else runs it that way (X4, review pass)
+
+```bash
+tools/verify-prefetch-host.sh --exe build-check/release/tests/level_change_host    # `tools/check.sh frames` runs it; NOT CHECKED (77) with nowhere to open a window
+```
+
+`SupersonicApp` switches the prefetch cache on for a run that is not `--hidden`, `--replay` or `--headless` (`LaunchOptions::wantsPrefetch()`), registers the texture, mesh and audio
+installers and calls `PrewarmStep` once a frame; every other gate of the repository runs the app with the cache off or the headless host, which has no registries, and no suite can
+construct the app. `tests/level_change_host.cpp` is the real app with a layer that writes a second level of `MainScene`'s world and a field of cubes with a picture each and asks for it at
+tick 120, preparing it at tick 60 or not. The script runs it as a **packaged game** (a copy beside a `game.manifest` saying `"Game": true`, from the repository root: the editor's
+`--screenshot` is its viewport panel, which the editor's layout made 115 x 6 pixels, a 700-byte file that two different scenes would write alike), 240 frames at `--fixed-step`, prepared and
+not, and holds (1) the prepared run's `decode cache:` line to at least four requested and four taken, no failed decode held, and the layer's `Prepare` having asked for at least four decodes;
+(2) the cold run to 0 requested and 0 taken; (3) the two last frames to be the same file byte for byte, and a real picture (over 20,000 bytes; the measured one is about 100 KB). Controls that
+must fail: a level of five pictures against the cold run of four (the comparison can see a difference), a 700-byte file and a missing file as a picture, a log with no packaged-game line,
+and five stand-ins (exits 1, silent, never requests, holds failures, always requests on a cold run). It is about 50 seconds on lavapipe with two jobs. It does not hold that the picture
+is *right*, only that the cache on and off draw the same one; `tests/test_device.cpp` holds the consumers.
 
 ### Checking the determinism claim before a push
 

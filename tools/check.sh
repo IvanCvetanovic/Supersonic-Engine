@@ -44,7 +44,9 @@
 #                                 start that cannot succeed exits 1 with its error, and so does
 #                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host);
 #                                 `--no-audio` read by the app (S10: its log line says the engine has no device, and the same run without it does not: tools/verify-no-audio.sh)
-#                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped)
+#                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped),
+#                                 and the decode cache's windowed path (X4: tools/verify-prefetch-host.sh: a level prepared in the window and a level not prepared, the cache's
+#                                 line, and the same last frame, with controls)
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
@@ -799,6 +801,16 @@ check_frames() {
     case "$code" in
         0)  ;;
         77) echo "frames: the UI fonts are NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
+    # And the decode cache's windowed path (X4, review pass): `SupersonicApp` switches the cache on for a window and every other gate runs it off (--hidden) or without registries
+    # (headless), so level_change_host is run twice as a packaged game (prepared and not), the cache's own line is read, and the two last frames must be the same file.
+    code=0
+    bash tools/verify-prefetch-host.sh --exe "$BUILD_ROOT/release/tests/level_change_host" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "frames: the decode cache's windowed path is NOT CHECKED (above). This is not a pass."
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
         *)  return "$code" ;;
     esac
