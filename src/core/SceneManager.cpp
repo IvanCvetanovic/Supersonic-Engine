@@ -262,7 +262,12 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
         // world setting; this goes through it, with nothing to assign from.
         const SerializationResult cleared =
             SceneSerializer::DeserializeFromString(registry, "{\"Entities\": []}", false);
-        if (!cleared.ok) registry.clear();
+        if (!cleared.ok) {
+            // Not reached while the loader parses an empty list (the string is a constant), but a registry cleared by hand has no scenes either: the record of them goes with the entities,
+            // as a Replace load's does (SceneSerializer), or the next additive load would be refused for an id its dead members hold.
+            registry.clear();
+            SceneMembership::ForgetAll(registry);
+        }
         const std::string left = m_currentPath;
         m_currentPath = kDefaultScene;
         m_dirty = false;
