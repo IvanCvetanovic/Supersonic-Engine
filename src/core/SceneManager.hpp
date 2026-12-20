@@ -101,7 +101,7 @@ public:
     const std::string& LastOperationMessage() const { return m_lastOperationMessage; }
 
     // Uploads a few of the assets the prefetch cache has decoded (core/AssetPrefetch.hpp, card X4 step 4): calls the installers the app registered for each kind
-    // (AssetPrefetch::SetInstaller: the registries' own Acquire and LoadClip, which take the entry) for Ready entries only, models then textures then clips, each in the order they
+    // (AssetPrefetch::SetInstaller: the registries' own Acquire, TextureRegistry::Prewarm for a picture, and LoadClip, which take the entry) for Ready entries only, models then textures then clips, each in the order they
     // were requested, and stops after `maxUploads` have been taken. Returns how many. A game calls it a few at a time from a loading screen or the app calls it once a frame; with the
     // cache off, with no installer, or with nothing Ready it does nothing and returns 0. It is the main thread's, outside a tick, and is in no hash and no recording: what it
     // changes is which frame a GPU upload happens in, never the world. The per-upload wait for the device stays; this bounds how many a frame does.
@@ -112,7 +112,13 @@ public:
     // Prepare(path) parses the scene file into a STAGING registry with the real loader (so it is refused for the reasons a load is, with the loader's own sentence), lists every
     // picture, glTF model and clip the scene names (AssetRefs::Collect, the Bulk tier and the derived cue clips included), asks the decode cache to read them on workers, and keeps the batch under
     // `path`. It costs one parse on the calling thread and touches nothing else: not the open scene, not LastLoadFailed (a Prepare that fails returns its reason and prepares nothing), not a
-    // hash, a recording or a tick. A scene prepared twice is prepared once (the second call says so and does nothing). With the cache off (the library's default, and every --hidden, --replay and
+    // hash, a recording or a tick. A scene prepared twice is prepared once (the second call says so and does nothing) while every decode it asked for is still in the cache; a batch that lost some (two other loads went by,
+    // or a file changed) is asked for again, and what is left of it is found and not decoded twice. A path is one batch however it is spelled ("a/../b.scene" and "b.scene").
+    //
+    // WHAT IT DOES NOT BOUND. It decodes everything the scene names, with no memory cap and no check against what the registries already hold (a picture the world has resident is decoded
+    // again and never taken, and ages out two loads on): a level of many large pictures holds width x height x 4 bytes of each in the cache until it is taken or released. The colour
+    // encoding of a picture (srgb or data) is read from the staged FILE's RenderSettings, which a primary load applies; an ADDITIVE load applies none of the file's rendering settings, so
+    // an additive file whose encoding differs from the world's is decoded under keys its consumers do not ask for and decoded again by them (efficiency only, never the picture). With the cache off (the library's default, and every --hidden, --replay and
     // --headless run) the scene is still parsed, so a Prepare is a dry run of the load, and its batch holds nothing to wait for.
     //
     // THE SWAP DOES NOT DEPEND ON THE WORKERS. RequestLoad (or RequestAdditive) of a scene whose batch has finished swaps at the next apply point, as ever; one whose batch has NOT finished
@@ -124,6 +130,10 @@ public:
     // Whether Prepare(path) has been made and every decode it asked for is over, well or badly (a failed decode is over: the registry that wants the asset reads it for itself and says why).
     // The answer moves with a worker's speed, so it is refused INSIDE A TICK (core/TickScope.hpp): there it logs once, says false, and Progress says `available = false`. Read it from
     // the code that draws a loading screen, which runs outside the tick. A scene that was never prepared, or was swapped to, is not prepared.
+    //
+    // FOR DISPLAY ONLY. Neither this nor Progress is a thing a recorded game may gate a request on: with the cache off (a replay, --hidden, a headless host) a prepared scene has nothing to
+    // wait for and these say so at once, where a live run's say so when its workers are done, so a game that requested its load "when IsPrepared" would load on another tick in the replay
+    // than in the run, and the replay would diverge at that tick. Request the load from simulation state (a tick, a trigger), as without a Prepare; the load itself waits for what is unfinished.
     bool IsPrepared(const std::string& path) const;
 
     struct PrepareProgress {

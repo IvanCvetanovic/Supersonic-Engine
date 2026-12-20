@@ -230,8 +230,8 @@ public:
         size_t unresolved{0};
     };
 
-    // THE COUNTS OF ONE LOAD, bound to ONE THREAD (card X4, step 2). A load that runs on a worker (a staging parse for SceneManager::Prepare, a prefetch) resolves references through
-    // this same database while the main thread may be in the middle of its own load, and one set of counts shared by both would be reset by whichever started last and read by whichever
+    // THE COUNTS OF ONE LOAD, bound to ONE THREAD (card X4, step 2). A load that runs on a worker (a prefetch's decode; SceneManager::Prepare's staging parse runs on the calling thread today, under a quiet context, and
+    // could run on one) resolves references through this same database while the main thread may be in the middle of its own load, and one set of counts shared by both would be reset by whichever started last and read by whichever
     // asked first. While a context is alive on a thread, every Resolve, ResetStats, stats() and ReportUnresolved that THREAD makes goes to the context and to nothing else: the shared
     // counts (below) are not read, written or reset, so a worker's load never changes a number the main thread is about to look at. A QUIET context also says nothing from
     // ReportUnresolved (its parse is a trial, and the warning belongs to the load that is real). Contexts nest on a thread: the inner one is bound until it is destroyed.
@@ -315,8 +315,9 @@ private:
     static bool WriteMeta(const std::string& metaPath, const Entry& entry);
 
     // The maps and the counts are guarded by `m_mutex` (card X4, step 2): Resolve, GuidForPath and PathForGuid are called from a worker's load as from the main thread's, and Scan,
-    // Import and Clear replace the maps. The `...Locked` functions are the bodies that run with it held. Nothing holds it across a call out of this class (a log line, a file
-    // read in Resolve): Scan reads the files first and publishes under the lock, and Import, an explicit editor action or a startup step, holds it for its whole walk.
+    // Import and Clear replace the maps. The `...Locked` functions are the bodies that run with it held. Scan reads the files first and publishes under the lock, and
+    // Resolve, GuidForPath and PathForGuid hold it for a lookup only. IMPORT IS THE EXCEPTION: an explicit editor action or a startup step, it holds the lock for its whole walk, file reads
+    // and log lines included, and a worker's Resolve waits for it. Narrowing that would be a rewrite of Import for an editor-only action (review pass, finding 10).
     void rememberLocked(const Entry& entry);
     void clearLocked();
 

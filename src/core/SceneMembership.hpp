@@ -24,8 +24,11 @@ namespace Supersonic {
 //     audio ledger, the collision exceptions, the animation event lists, the event queue): they belong to the primary scene alone, and the world is running;
 //   - it does not bump SceneGeneration, so a script token or a layer's handle stays valid, and publishes no SceneLoadInfo, which a layer reads as "the world was replaced";
 //   - it is not told to the editor, the contact tracker or the pacer: the world that was running goes on.
-// What it does do is create the file's entities, in the file's order, after the ones that exist, with ids past every id handed out (the X2 rule: an id is never given to two
-// entities), keep the file's own Parent and JointConnectedBody links and nobody else's, and say what it made in LoadedScenes below.
+// What it does do is create the file's entities, in the file's order, after the ones that exist, keep the file's own Parent and JointConnectedBody links and nobody else's, and say
+// what it made in LoadedScenes below. An entity gets the id its file carries unless a live entity holds that number or a live entity's EntityRef still names it (the Switch's rule, S19), in
+// which case it is renumbered and the references of the file follow; an entity the file does not number gets the counter's next number. The COUNTER never hands a number out twice
+// and never goes down. A number the FILE carries is another matter: it is placed whenever nothing alive holds or names it, even if an entity that is gone held it, so reloading a
+// scene gives its entities back the numbers it has in its file (where nobody holds them) and a number kept for an entity of an unloaded scene is not a handle (review pass, finding 1).
 //
 // An unload destroys the entities that carry SceneMember{id}, one at a time in the registry's own order. An entity that is NOT a member and hangs from one (another scene's entity, a
 // spawned effect) is made a root at the world placement it had, as a Switch does for a kept entity whose parent goes, and a joint whose other end goes is released.

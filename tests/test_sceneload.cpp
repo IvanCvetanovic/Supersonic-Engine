@@ -370,7 +370,7 @@ static void testUnloadMakesARootOfAnEntityThatHungFromAMemberAndReleasesAJoint()
     CHECK_MSG(memberOf(registry, crate) == 0xFFFFFFFFu, "a spawned entity is not given the marker, nor is it taken from scene 2's");
 }
 
-static void testAMembersSceneIdsAreNeverHandedOutAgainAndAnEntityThatNamedOneNamesNothing() {
+static void testAnEntityThatNamedAMembersCounterIdNamesNothingAfterItsUnloadAndAReloadIsNumberedAgain() {
     entt::registry registry;
     primaryWorld(registry);
     CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, sceneA(true), 1, "A.scene").ok);
@@ -383,7 +383,7 @@ static void testAMembersSceneIdsAreNeverHandedOutAgainAndAnEntityThatNamedOneNam
     CHECK_MSG(registry.get<CameraFollowComponent>(rig).target.Resolve(registry) == entt::null, "a rig that followed a member of the unloaded scene follows nothing");
 
     CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, sceneA(true), 1, "A.scene").ok);
-    CHECK_MSG(EntityIds::Of(registry, named(registry, "Hub")) != hubId, "loading the same scene again gives it fresh ids: an id is never given to two entities");
+    CHECK_MSG(EntityIds::Of(registry, named(registry, "Hub")) != hubId, "loading the same scene again numbers Hub again from the counter (its first number was the counter's, and the counter does not hand one out twice)");
     CHECK_MSG(registry.get<CameraFollowComponent>(rig).target.Resolve(registry) == entt::null, "so the stale reference does not find the new copy");
 }
 
@@ -664,7 +664,7 @@ static void testTheHashSeesAnAdditiveSceneAndAWorldThatNeverUsedOneHashesAsItAlw
     CHECK_MSG(StateHash::Compute(marked) == StateHash::Compute(flat), "and putting it back puts the hash back");
 
     // And a registry that holds no marker folds nothing of it: once every scene is unloaded the world hashes as the world that never loaded one, except for the id counter, which is
-    // state of its own (the ids the load used are burned and are never given out again).
+    // state of its own (the counter went past the numbers the load used and does not come back).
     CHECK(SceneMembership::Unload(marked, 7).ok);
     entt::registry compare;
     primaryWorld(compare);
@@ -1424,7 +1424,7 @@ static void runTests() {
     testTheFileEntryPointReadsTheFileAndTheLoadedPathIsThePathItWasGiven();
     testUnloadingOneSceneLeavesTheOtherAndItsHierarchyIntact();
     testUnloadMakesARootOfAnEntityThatHungFromAMemberAndReleasesAJoint();
-    testAMembersSceneIdsAreNeverHandedOutAgainAndAnEntityThatNamedOneNamesNothing();
+    testAnEntityThatNamedAMembersCounterIdNamesNothingAfterItsUnloadAndAReloadIsNumberedAgain();
     testAReplaceANewSceneAndASnapshotRestoreForgetEveryAdditiveSceneAndTheMarkerIsInNoFile();
     testASwitchFlattensTheSurvivorsAndAMemberThatCarriesPersistOnLoadIsStillUnloaded();
     testTheManagerAppliesUnloadsBeforeAdditiveLoadsInRequestOrderOneAtATime();

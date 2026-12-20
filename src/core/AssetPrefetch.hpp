@@ -31,8 +31,10 @@ namespace Supersonic {
 //
 // Entries: Pending (a worker is on it), Ready (decoded, waiting to be taken), Failed (the decode said no; the consumer repeats it on the main thread and
 // logs as it always did, so a failure is never installed and never cached against the caller's fallback) and Installed (taken; kept so the cache can say
-// so). A request for a key that is Pending or Ready does nothing (deduplicated: one decode per key, and a glTF is never extracted under cache/gltf/ by
-// two threads at once, because a main-thread miss for a path waits for the worker that has it in flight); one for a Failed or an Installed key starts a new decode.
+// so). A request for a key that is Pending or Ready does nothing (deduplicated: one decode per key, and a main-thread miss for a path waits for the worker that has it in flight, so
+// that the two do not decode the file twice); one for a Failed or an Installed key starts a new decode. A decode that ran twice anyway (an entry released while its worker was still on it,
+// a loader that does not ask the cache, like the animation and hull caches) wastes work and nothing else: the glTF importer writes the images it extracts under cache/gltf/ to a sibling
+// and renames it (core/GltfLoader.cpp, review pass finding 3), so a second loader finds a whole file or none.
 //
 // Not prefetched, on purpose: OBJ models, the textures a glTF refers to (the model's own sections ask the texture registry for them as they always did),
 // UI images, convex hulls, materials, HDR environments. A prefetch is a latency tool for the three loads that are measurably the cost of a level change.
@@ -131,7 +133,8 @@ public:
     // The upload step (X4, step 4). A registry that turns a decode into something the GPU or the mixer holds is not in core, so the app hands the cache an installer per
     // kind: a function that asks that registry for the asset by its own Acquire/LoadClip, which takes the entry. InstallReady calls the installers for Ready entries in a fixed
     // order (models, then textures, then clips; each kind in request order) and stops after `maxInstalls` entries have actually been taken, so a frame's uploads are bounded and
-    // their order is a function of the requests alone. An entry whose installer did not take it (the registry already held the asset, or has no installer) stays Ready and is not
+    // their order among the entries that are Ready is the order of the requests. WHICH entries are Ready at a call follows the workers' speed, so what one call uploads is not the same on two
+    // runs; nothing of it is in a hash or a recording. An entry whose installer did not take it (the registry already held the asset, or has no installer) stays Ready and is not
     // offered again; the consumer's own Take still finds it. Returns how many entries were installed. Counts are asserted by tests; milliseconds are not, anywhere.
     using Installer = std::function<void(const PrefetchEntryInfo&)>;
     void SetInstaller(PrefetchKind kind, Installer installer);

@@ -191,7 +191,7 @@ bool AssetPrefetch::take(PrefetchKind kind, const std::string& key, const std::f
     bool waited = false;
     if (entry->state.load(std::memory_order_acquire) == PrefetchState::Pending) {
         // The decoder has this one. Waiting on its own job (and running others while it does) is what keeps a main-thread consumer from decoding the same
-        // file again, and from extracting a glTF's embedded images under cache/gltf/ beside the worker that is doing it.
+        // file again (the extraction of a glTF's embedded images is atomic either way, so what this saves is the decode and the write).
         waited = true;
         handle.Wait();
     }

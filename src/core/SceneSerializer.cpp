@@ -836,8 +836,9 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
 
 namespace {
 
-// The entities of a registry that an additive file's ids may not take: the ids the live entities hold, and the ones they still name (an EntityRef whose target is gone names an id that is
-// never reissued, and a file that reused it would be found by the stale reference). The Switch's rule, with every live entity kept.
+// The entities of a registry that an additive file's ids may not take: the ids the live entities hold, and the ones they still name (an EntityRef whose target is gone names an id, and a
+// file that placed it on one of its own entities would be found by the stale reference). The Switch's rule, with every live entity kept. An id that a destroyed entity held and nothing
+// names is NOT withheld: the file's own number is placed, as a Switch places it (UPGRADING.md, S19's review pass, and X4's step 1).
 std::unordered_set<EntityIds::Id> idsAnAdditiveFileMustNotTake(entt::registry& registry) {
     std::unordered_set<EntityIds::Id> reserved;
     for (const entt::entity entity : registry.view<entt::entity>()) {
@@ -924,7 +925,7 @@ SerializationResult SceneSerializer::DeserializeAdditiveFromString(entt::registr
         });
 
     if (mint) {
-        // The counter never goes down: an additive load puts ids past every id handed out, and the file's own NextEntityId only ever raises it.
+        // The counter never goes down: what the load has to number itself (an entity the file does not number, one it renumbered) is numbered past every number the counter has handed out, and the file's own NextEntityId only ever raises it.
         EntityIds::RaiseNext(registry, declaredNext);
         for (const entt::entity entity : created) {
             if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
