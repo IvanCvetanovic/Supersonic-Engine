@@ -12,11 +12,16 @@
 #include "core/Skeleton.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -853,6 +858,135 @@ static void testAnImageViewThatWrapsPastItsBufferIsRefused() {
     }
 }
 
+// X4, review pass finding 3. The importer is called from the prefetch cache's workers now (core/AssetPrefetch.hpp) and from the main thread beside them, and an embedded image is written to
+// cache/gltf by whoever gets there first. It was a plain ofstream onto the final name: the file existed, newer than the model, with the first buffer of it in it, for as long as the write took, and a
+// second loader of the same model took that for a finished extraction (the reuse check is "it exists and is not older than the source") and handed the half-written file to a decoder.
+// The image is written to a sibling and renamed now (AtomicFile), so the final name is never seen except whole. A model whose embedded image is a few megabytes is how a write takes long enough to
+// be caught: one thread loads it while another looks at the final name as often as it can, and then several threads load it at once.
+static void testAnEmbeddedImageIsNeverSeenHalfWrittenByAnotherLoader() {
+    namespace fs = std::filesystem;
+    constexpr size_t kImageBytes = size_t{6} * 1024 * 1024;
+    constexpr size_t kHeaderBytes = 44;   // 36 of positions, 6 of indices, 2 of padding: the image starts aligned
+    const fs::path folder = fs::temp_directory_path() / "supersonic_gltf_race";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    {
+        std::vector<char> bin(kHeaderBytes + kImageBytes, 0);
+        const float positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        std::memcpy(bin.data(), positions, sizeof(positions));
+        const uint16_t indices[3] = {0, 1, 2};
+        std::memcpy(bin.data() + 36, indices, sizeof(indices));
+        for (size_t i = 0; i < kImageBytes; ++i) bin[kHeaderBytes + i] = static_cast<char>((i * 31u + 7u) & 0xFFu);
+        std::ofstream out(folder / "race.bin", std::ios::binary);
+        out.write(bin.data(), static_cast<std::streamsize>(bin.size()));
+    }
+    const std::string text = std::string(R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [0] } ],
+  "nodes": [ { "mesh": 0 } ],
+  "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 } ] } ],
+  "materials": [ { "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } } ],
+  "textures": [ { "source": 0 } ],
+  "images": [ { "bufferView": 2, "mimeType": "image/png" } ],
+  "buffers": [ { "byteLength": )") + std::to_string(kHeaderBytes + kImageBytes) + R"(, "uri": "race.bin" } ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0,  "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 6  },
+    { "buffer": 0, "byteOffset": 44, "byteLength": )" + std::to_string(kImageBytes) + R"( }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] },
+    { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ]
+})";
+    const std::string path = (folder / "race.gltf").generic_string();
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << text;
+    }
+    const auto extractionOf = [](const GltfLoader::Scene& scene) {
+        return scene.ok && !scene.submeshes.empty() ? scene.submeshes[0].material.albedoTexturePath : std::string();
+    };
+    const auto isWhole = [&](const std::string& extracted) {
+        std::error_code sizeEc;
+        const auto size = fs::file_size(extracted, sizeEc);
+        return !sizeEc && size == kImageBytes;
+    };
+    const auto clearExtraction = [&](const std::string& extracted) {
+        std::error_code removeEc;
+        if (!extracted.empty()) fs::remove(extracted, removeEc);
+    };
+
+    // The model is old, so that an extraction is never "older than its source" by the clock's grain: only half-written can make it wrong.
+    fs::last_write_time(path, fs::file_time_type::clock::now() - std::chrono::hours(1), ec);
+
+    // First the path the name takes, which a load tells and nothing else does.
+    const std::string extracted = extractionOf(GltfLoader::Load(path));
+    CHECK_MSG(!extracted.empty(), "the model loads and its embedded image is extracted");
+    if (extracted.empty()) { fs::remove_all(folder, ec); return; }
+    CHECK_MSG(isWhole(extracted), "an extraction is the image's every byte");
+
+    // One thread loads while another watches the final name: whenever the file exists it must be whole.
+    int torn = 0;
+    int looks = 0;
+    for (int round = 0; round < 6; ++round) {
+        clearExtraction(extracted);
+        std::atomic<bool> done{false};
+        std::atomic<int> tornThisRound{0};
+        std::atomic<int> looksThisRound{0};
+        std::thread watcher([&] {
+            while (!done.load(std::memory_order_acquire)) {
+                std::error_code watchEc;
+                const auto size = fs::file_size(extracted, watchEc);
+                if (watchEc) continue;   // not there yet
+                looksThisRound.fetch_add(1);
+                if (size != kImageBytes) tornThisRound.fetch_add(1);
+            }
+        });
+        const std::string again = extractionOf(GltfLoader::Load(path));
+        done.store(true, std::memory_order_release);
+        watcher.join();
+        torn += tornThisRound.load();
+        looks += looksThisRound.load();
+        CHECK_MSG(again == extracted && isWhole(extracted), "and the one the load ends with is whole");
+    }
+    CHECK_MSG(looks > 0, "the watcher saw the extraction exist");
+    CHECK_MSG(torn == 0, "the final name was never seen with fewer bytes than the image has: " + std::to_string(torn) + " of " + std::to_string(looks) + " looks");
+
+    // Several loaders of one model at once, none of them finding an extraction: each returns a path whose file is whole at the moment it returns.
+    int shortReads = 0;
+    for (int round = 0; round < 4; ++round) {
+        clearExtraction(extracted);
+        std::atomic<int> ready{0};
+        std::atomic<int> short_{0};
+        std::vector<std::thread> loaders;
+        for (int i = 0; i < 4; ++i) {
+            loaders.emplace_back([&] {
+                ready.fetch_add(1);
+                while (ready.load() < 4) std::this_thread::yield();
+                const std::string got = extractionOf(GltfLoader::Load(path));
+                if (got != extracted || !isWhole(got)) short_.fetch_add(1);
+            });
+        }
+        for (std::thread& loader : loaders) loader.join();
+        shortReads += short_.load();
+    }
+    CHECK_MSG(shortReads == 0, "no loader was handed an extraction that was not whole: " + std::to_string(shortReads));
+
+    // The writer leaves nothing beside the extraction (no temporary a killed or failed save would have left is here, because none was killed).
+    int leftovers = 0;
+    for (const fs::directory_entry& entry : fs::directory_iterator(fs::path(extracted).parent_path(), ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("race-", 0) == 0 && name.find(".tmp") != std::string::npos) ++leftovers;
+    }
+    CHECK_MSG(leftovers == 0, "and no temporary is left beside it");
+
+    clearExtraction(extracted);
+    fs::remove_all(folder, ec);
+}
+
 static void testAZeroNormalIsNotNormalisedIntoNaN() {
     // glm::normalize of a zero vector divides by zero, and a NaN normal is NaN
     // lighting on every pixel of the triangle it belongs to. A zero normal is easy to
@@ -1069,6 +1203,7 @@ static void runTests() {
     testAnAttributeShorterThanThePositionsIsIgnored();
     testAnAttributeOfTheWrongShapeIsIgnored();
     testAnImageViewThatWrapsPastItsBufferIsRefused();
+    testAnEmbeddedImageIsNeverSeenHalfWrittenByAnotherLoader();
     testAZeroNormalIsNotNormalisedIntoNaN();
     testSkinningInfluencesOfTheWrongShapeAreIgnored();
     testAnIndexNoVertexAnswersToDropsItsWholeTriangle();
@@ -1098,4 +1233,6 @@ static void runTests() {
     testWhatTheRedChannelIsAllowedToMean();
 }
 
-TEST_MAIN("test_gltf", 250)
+// 364 checks measured (GCC 13.3, Release; no check depends on the configuration or on a device). The floor was 250, from before the importer's hardening cases; X4's review pass
+// raised it to what the suite does now, so that a case that stops running is a failure.
+TEST_MAIN("test_gltf", 364)

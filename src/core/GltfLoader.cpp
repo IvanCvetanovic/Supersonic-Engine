@@ -1,4 +1,5 @@
 #include "core/GltfLoader.hpp"
+#include "core/AtomicFile.hpp"
 #include "core/SafeNormalize.hpp"
 #include "core/Log.hpp"
 
@@ -171,29 +172,36 @@ std::string extractEmbeddedImage(const tinygltf::Model& model, int imageIndex,
     // Reuse an extraction that is at least as new as the model it came from.
     // Re-exporting the .glb makes it older and the bytes are written again, so
     // hot reload still reaches an embedded texture.
-    if (fs::exists(outPath, ec)) {
-        std::error_code srcEc, dstEc;
+    const auto extractionIsCurrent = [&]() {
+        std::error_code existsEc, srcEc, dstEc;
+        if (!fs::exists(outPath, existsEc)) return false;
         const auto sourceTime = fs::last_write_time(sourcePath, srcEc);
         const auto cachedTime = fs::last_write_time(outPath, dstEc);
-        if (!srcEc && !dstEc && cachedTime >= sourceTime) {
-            return outPath.lexically_normal().string();
-        }
+        return !srcEc && !dstEc && cachedTime >= sourceTime;
+    };
+    if (extractionIsCurrent()) {
+        return outPath.lexically_normal().string();
     }
 
-    std::ofstream file(outPath, std::ios::binary);
-    if (!file.is_open()) {
+    // Written to a sibling and renamed over the name (AtomicFile), so that the name is never seen but whole. The reuse check above is "it exists and is not older than
+    // the model", which a plain ofstream onto the final name satisfies from the moment it opens: the importer runs on the prefetch cache's workers beside the main
+    // thread now (card X4), and a second loader of the same model took the half-written file for an extraction and handed it to a decoder (review pass, finding 3).
+    // Two loaders that both find nothing both write the same bytes and the last rename wins, which costs the work of one of them and nothing else.
+    AtomicFile file(outPath.string(), /*binary*/ true, /*sweepStaleTemps*/ false);
+    if (!file.IsOpen()) {
         SUPERSONIC_LOG_ERROR("GltfLoader")
             << "Could not write " << outPath.string() << std::endl;
         return {};
     }
-    file.write(reinterpret_cast<const char*>(buffer.data.data() + view.byteOffset),
-               static_cast<std::streamsize>(view.byteLength));
-    if (!file) {
+    file.Stream().write(reinterpret_cast<const char*>(buffer.data.data() + view.byteOffset),
+                        static_cast<std::streamsize>(view.byteLength));
+    if (!file.Commit()) {
+        // A rename onto a name another loader's decoder has open can be refused (Windows); the file that is there is whole, by the same rule, and is the answer.
+        if (extractionIsCurrent()) return outPath.lexically_normal().string();
         SUPERSONIC_LOG_ERROR("GltfLoader")
             << "Failed writing " << outPath.string() << std::endl;
         return {};
     }
-    file.close();
 
     SUPERSONIC_LOG_INFO("GltfLoader")
         << "Extracted embedded " << slot << " image to " << outPath.string()
