@@ -1,0 +1,10 @@
+--- a/src/renderer/MeshRegistry.cpp
++++ b/src/renderer/MeshRegistry.cpp
+@@ -318,7 +318,6 @@
+ 
+ 
+ bool MeshRegistry::Invalidate(const std::string& key) {
+-    AssetPrefetch::Get().Forget(PrefetchKind::Mesh, key);
+     const auto it = m_lookup.find(key);
+     if (it == m_lookup.end()) return false;
+ 

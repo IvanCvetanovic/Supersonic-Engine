@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -101,7 +101,7 @@
+     entt::registry staging;
+     SerializationResult parsed;
+     {
+-        AssetDatabase::ScopedLoadContext rehearsal(true);
++        AssetDatabase::ScopedLoadContext rehearsal(false);
+         parsed = SceneSerializer::Deserialize(staging, path);
+     }
+     if (!parsed.ok) return parsed;   // prepares nothing, and LastLoadFailed is the primary scene's loads' answer, not this one's

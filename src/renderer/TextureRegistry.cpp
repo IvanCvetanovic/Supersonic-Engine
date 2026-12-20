@@ -15,6 +15,8 @@
 // core/StbImageImplementation.cpp, where its warnings are not the engine's.
 #include <stb_image.h>
 
+#include "core/AssetPrefetch.hpp"
+
 namespace Supersonic {
 
 namespace {
@@ -272,26 +274,47 @@ uint32_t TextureRegistry::UploadRGBA(const std::string& key, const uint8_t* pixe
 }
 
 uint32_t TextureRegistry::Acquire(const std::string& path, bool srgb, uint32_t fallback) {
+    return acquire(path, srgb, fallback, false);
+}
+
+bool TextureRegistry::Prewarm(const std::string& path, bool srgb) {
+    return acquire(path, srgb, kNoTexture, true) != kNoTexture;
+}
+
+uint32_t TextureRegistry::acquire(const std::string& path, bool srgb, uint32_t fallback, bool prewarm) {
     if (path.empty()) return fallback;
 
     const std::string key = (srgb ? "srgb:" : "data:") + path;
     if (auto it = m_lookup.find(key); it != m_lookup.end()) {
-        return it->second;
+        return prewarm ? kNoTexture : it->second;   // already held: nothing for a prewarm to upload
     }
 
     int width = 0;
     int height = 0;
     int channels = 0;
+    // A decode a worker made ahead of the request (core/AssetPrefetch.hpp, X4): taken, waited for if it is still running, and never installed when it
+    // failed - a failed or absent one falls through to the decode below, which logs and caches the caller's fallback exactly as it always did. The pixels
+    // are ours once taken, so FixAlphaBorder may rewrite them in place as it does the stb_image buffer.
+    DecodedImage prefetched;
+    const bool prefetchHit = AssetPrefetch::Get().TakeImage(key, prefetched);
+    if (prewarm && !prefetchHit) return kNoTexture;   // a prewarm uploads what a worker decoded and never reads a file itself
     // Forced to 4 channels so the upload path only ever deals with RGBA8.
     //
     // Owned by a unique_ptr from the moment it exists: everything below can throw
     // (the upload, the .meta read), and a manual stbi_image_free at the end of the
     // function was skipped by every one of those, leaking the whole decoded image.
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(
-        stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
+        prefetchHit ? nullptr : stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
     stbi_uc* pixels = decoded.get();
+    if (prefetchHit) {
+        pixels = prefetched.rgba.data();
+        width = prefetched.width;
+        height = prefetched.height;
+        channels = prefetched.channels;
+    }
 
     if (!pixels || width <= 0 || height <= 0) {
+        if (prewarm) return kNoTexture;   // not reachable from a ready entry; but a prewarm must never cache kNoTexture as a key's answer
         SUPERSONIC_LOG_ERROR("TextureRegistry") << "Could not load '" << path << "': "
                   << (stbi_failure_reason() ? stbi_failure_reason() : "unknown")
                   << " - using the caller's fallback texture." << std::endl;
@@ -311,6 +334,8 @@ uint32_t TextureRegistry::Acquire(const std::string& path, bool srgb, uint32_t f
     const uint32_t maxDimension =
         m_deviceRef.GetPhysicalDevice().getProperties().limits.maxImageDimension2D;
     if (!FitsTheDevice(static_cast<uint32_t>(width), static_cast<uint32_t>(height), maxDimension)) {
+        // A prewarm leaves it to the consumer's own Acquire, which decodes the file again, logs this and caches ITS fallback: see Prewarm in the header.
+        if (prewarm) return kNoTexture;
         SUPERSONIC_LOG_ERROR("TextureRegistry") << "'" << path << "' is " << width << "x" << height
             << ", larger than the " << maxDimension << " this device can make an image of"
             << " - using the caller's fallback texture." << std::endl;
@@ -462,6 +487,9 @@ bool TextureRegistry::Invalidate(const std::string& path) {
     // caller asked for that path to be re-read, not for one interpretation.
     bool dropped = false;
     std::vector<uint32_t> deadIds;
+
+    // A decode a worker made of the old bytes is stale the moment the file changed: the next Acquire reads the new ones.
+    AssetPrefetch::Get().ForgetPath(path);
 
     for (const bool srgb : { true, false }) {
         const std::string key = (srgb ? "srgb:" : "data:") + path;

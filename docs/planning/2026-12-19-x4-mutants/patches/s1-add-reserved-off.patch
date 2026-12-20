@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -916,7 +916,7 @@
+             registry.emplace_or_replace<SceneMember>(entity, SceneMember{sceneId});
+             if (mint && node.Has("Id")) {
+                 const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+-                if (reserved.count(fileId) != 0) {
++                if (false) {
+                     renumbering.emplace_back(entity, fileId);
+                 } else {
+                     EntityIds::AssignExact(registry, entity, fileId);

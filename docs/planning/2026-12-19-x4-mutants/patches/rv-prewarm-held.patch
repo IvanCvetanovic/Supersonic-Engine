@@ -1,0 +1,11 @@
+--- a/src/renderer/TextureRegistry.cpp
++++ b/src/renderer/TextureRegistry.cpp
+@@ -286,7 +286,7 @@
+ 
+     const std::string key = (srgb ? "srgb:" : "data:") + path;
+     if (auto it = m_lookup.find(key); it != m_lookup.end()) {
+-        return prewarm ? kNoTexture : it->second;   // already held: nothing for a prewarm to upload
++        return it->second;   // already held: nothing for a prewarm to upload
+     }
+ 
+     int width = 0;

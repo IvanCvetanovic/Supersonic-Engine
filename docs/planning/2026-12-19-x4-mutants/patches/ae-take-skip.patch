@@ -1,0 +1,11 @@
+--- a/src/core/AudioEngine.cpp
++++ b/src/core/AudioEngine.cpp
+@@ -1228,7 +1228,7 @@
+     // A clip a worker decoded ahead of the request (core/AssetPrefetch.hpp, X4) is taken, and waited for if it is still running; a failed or absent one is
+     // decoded here and its error logged here, as it always was.
+     // By extension: a WAV and an MP3 are both clips by the time they get here.
+-    if (!AssetPrefetch::Get().TakeClip(AssetPrefetch::ClipKey(path), clip) && !AudioClip::Load(path, clip, error)) {
++    if (!AudioClip::Load(path, clip, error)) {
+         SUPERSONIC_LOG_ERROR("AudioEngine") << error << std::endl;
+         // Cache the failure so a missing file is not re-opened every frame.
+         m_clips.emplace(path, AudioClip{});

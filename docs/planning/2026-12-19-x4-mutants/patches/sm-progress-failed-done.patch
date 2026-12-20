@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -198,7 +198,7 @@
+     progress.total = found->second.entries.size();
+     for (const PreparedEntry& entry : found->second.entries) {
+         const PrefetchState state = cache.StateOf(static_cast<PrefetchKind>(entry.kind), entry.key);
+-        if (state != PrefetchState::Pending) ++progress.done;
++        if (state == PrefetchState::Ready || state == PrefetchState::Installed) ++progress.done;
+         if (state == PrefetchState::Failed) ++progress.failed;
+     }
+     return progress;

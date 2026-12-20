@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -738,7 +738,7 @@
+ 
+     // THE ADDITIVE SCENES THAT ARE LOADED (X4): the ids and how many entities each made, in load order, only while any is loaded, guarded like the terms above. The files' paths are
+     // not folded: a scene renamed on disk is the same world. After the globals and before the game's contributors, the order every card shares.
+-    if (const auto* loaded = SceneMembership::Find(registry); loaded != nullptr && !loaded->scenes.empty()) {
++    if (const auto* loaded = SceneMembership::Find(registry); loaded != nullptr) {
+         Mixer folded(mix(kSeed, &kLoadedScenesDomain, sizeof(kLoadedScenesDomain)));
+         for (const AdditiveScene& scene : loaded->scenes) {
+             folded.U64(scene.id);

@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -167,7 +167,7 @@
+     if (found == m_prepared.end()) return;
+     // The decodes outlive the batch: they are the registries' to take after the swap, so they are stamped as wanted by THIS load (AssetPrefetch::Keep) before the manager lets go of the list.
+     AssetPrefetch& cache = AssetPrefetch::Get();
+-    for (const PreparedEntry& entry : found->second.entries) cache.Keep(static_cast<PrefetchKind>(entry.kind), entry.key);
++    (void)cache;
+     m_prepared.erase(found);
+ }
+ 

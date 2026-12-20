@@ -14,6 +14,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRepointer.hpp"
 #include "core/Components.hpp"
+#include "core/Log.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "core/UIImageFiles.hpp"
 #include "editor/TextureImportPanel.hpp"
@@ -23,11 +24,13 @@
 #include <entt/entt.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <imgui.h>
@@ -1391,6 +1394,238 @@ static void testTheImportPanelDrawsAndSaysNothingUntilSomethingHappens() {
     CHECK_MSG(panel.IsOpen(), "and stays open");
 }
 
+// ---- X4, step 2: the database under threads ------------------------------------------------------------------------------------
+
+namespace {
+
+int warningsAbout(const std::string& needle) {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "AssetDatabase" && entry.message.find(needle) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testALoadContextKeepsTheCountsOfItsThreadAndLeavesTheSharedOnesAlone() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    CHECK_EQ(guid.size(), size_t{32});
+
+    // The main thread's own load, counted into the shared numbers as it always was.
+    database.ResetStats();
+    CHECK(database.Resolve("", asset) == asset);
+    CHECK_EQ(database.stats().byPath, size_t{1});
+
+    AssetDatabase::Stats seen;
+    AssetDatabase::Stats seenByContext;
+    std::thread worker([&] {
+        AssetDatabase::ScopedLoadContext context;
+        database.ResetStats();   // the CONTEXT's counts: the shared ones are not touched
+        database.Resolve(guid, asset);
+        database.Resolve(guid, asset);
+        database.Resolve("ffffffffffffffffffffffffffffffff", asset);
+        database.Resolve("", asset);
+        seen = database.stats();
+        seenByContext = context.stats();
+    });
+    worker.join();
+
+    CHECK_MSG(seen.byGuid == 2 && seen.unresolved == 1 && seen.byPath == 1, "the worker read the counts of its own load");
+    CHECK_MSG(seenByContext.byGuid == 2 && seenByContext.unresolved == 1 && seenByContext.byPath == 1, "which are what its context holds");
+    const AssetDatabase::Stats shared = database.stats();
+    CHECK_MSG(shared.byPath == 1 && shared.byGuid == 0 && shared.unresolved == 0,
+              "and the main thread's numbers are what they were: a worker's load never reset or added to them");
+}
+
+static void testContextsNestAndTheOuterOneComesBack() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    database.ResetStats();
+    {
+        AssetDatabase::ScopedLoadContext outer;
+        database.Resolve("", asset);
+        {
+            AssetDatabase::ScopedLoadContext inner;
+            database.Resolve("", asset);
+            database.Resolve("", asset);
+            CHECK_EQ(database.stats().byPath, size_t{2});
+            CHECK_EQ(inner.stats().byPath, size_t{2});
+        }
+        CHECK_MSG(database.stats().byPath == 1, "the outer context is bound again once the inner one is gone, with its own count");
+        database.Resolve("", asset);
+        CHECK_EQ(outer.stats().byPath, size_t{2});
+        database.ResetStats();
+        CHECK_MSG(outer.stats().byPath == 0, "a reset on the thread resets the bound context");
+    }
+    CHECK_MSG(database.stats().byPath == 0, "and with none bound the shared counts are read, and none of the above reached them");
+}
+
+static void testAQuietContextSaysNothingAboutWhatItCouldNotResolve() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    Log::Clear();
+    {
+        AssetDatabase::ScopedLoadContext quiet(true);
+        database.Resolve("00000000000000000000000000000001", asset);
+        database.ReportUnresolved();
+        CHECK_MSG(quiet.quiet() && quiet.stats().unresolved == 1, "the quiet context counted the one that did not resolve");
+    }
+    CHECK_MSG(warningsAbout("carry an identity no asset answers to") == 0, "and said nothing about it: a trial load's warning belongs to the load that is real");
+    {
+        AssetDatabase::ScopedLoadContext loud;
+        database.Resolve("00000000000000000000000000000002", asset);
+        database.ReportUnresolved();
+    }
+    CHECK_MSG(warningsAbout("1 reference(s) carry an identity no asset answers to - the first was 00000000000000000000000000000002") == 1,
+              "a context that is not quiet says it once, naming ITS first, not another thread's");
+    database.ResetStats();
+    database.Resolve("00000000000000000000000000000003", asset);
+    database.ReportUnresolved();
+    CHECK_MSG(warningsAbout("the first was 00000000000000000000000000000003") == 1, "and with no context the shared counts say it as they always did");
+}
+
+static void testTheCopyingPathForGuidAnswersByValue() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    std::string path = "untouched";
+    CHECK_MSG(database.PathForGuid(guid, path) && path == asset, "a known identity gives its path by value");
+    CHECK_MSG(!database.PathForGuid("ffffffffffffffffffffffffffffffff", path) && path == asset, "an unknown one is false and leaves the string as it was");
+    const std::string* pointer = database.PathForGuid(guid);
+    CHECK_MSG(pointer != nullptr && *pointer == asset, "the pointer form still answers, for the thread that owns the database");
+}
+
+static void testResolvingOnWorkersWhileTheDatabaseIsScannedAgainNeverSeesHalfOfIt() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    const std::string other = write(root / "textures" / "wall.png", "other pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    const std::string otherGuid = database.GuidForPath(other);
+    CHECK_MSG(!guid.empty() && !otherGuid.empty() && guid != otherGuid, "two identities to resolve");
+
+    std::atomic<bool> stop{false};
+    std::atomic<long> wrong{0};
+    std::atomic<long> looked{0};
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 3; ++i) {
+        readers.emplace_back([&, i] {
+            AssetDatabase::ScopedLoadContext context(true);
+            while (!stop.load()) {
+                // A scan replaces both maps in one step under the lock, so an identity that is on disk is never missing from them.
+                if (database.GuidForPath(i % 2 ? asset : other) != (i % 2 ? guid : otherGuid)) wrong.fetch_add(1);
+                std::string path;
+                if (!database.PathForGuid(i % 2 ? guid : otherGuid, path) || path != (i % 2 ? asset : other)) wrong.fetch_add(1);
+                if (database.Resolve(i % 2 ? guid : otherGuid, "fallback") != (i % 2 ? asset : other)) wrong.fetch_add(1);
+                looked.fetch_add(1);
+            }
+            // Each reader's own counts: exactly one resolution per look, all by identity, none unresolved.
+            const AssetDatabase::Stats mine = context.stats();
+            if (mine.unresolved != 0 || mine.byPath != 0) wrong.fetch_add(1);
+        });
+    }
+    // At least forty scans, and then as many more as it takes for the readers to have looked a few hundred times (a busy machine
+    // can start a thread after forty scans are over, and a run in which the readers did not run says nothing); bounded, so a reader
+    // that never ran fails the check below and does not hang the suite.
+    for (int round = 0; round < 40 || (looked.load() < 300 && round < 200000); ++round) {
+        database.Scan(root.generic_string());
+        if (round % 8 == 0) database.Import(root.generic_string());
+    }
+    stop.store(true);
+    for (std::thread& reader : readers) reader.join();
+    CHECK_MSG(looked.load() > 0, "the readers ran");
+    CHECK_MSG(wrong.load() == 0, "no reader saw a missing identity, a wrong path or a count that was not its own (" + std::to_string(wrong.load()) + " of " + std::to_string(looked.load()) + " looks)");
+}
+
+static void testTwoWorkersCountingAtOnceEachGetTheirOwnNumbers() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    AssetDatabase::Stats a;
+    AssetDatabase::Stats b;
+    std::thread first([&] {
+        AssetDatabase::ScopedLoadContext context;
+        for (int i = 0; i < 5000; ++i) database.Resolve(guid, asset);
+        a = context.stats();
+    });
+    std::thread second([&] {
+        AssetDatabase::ScopedLoadContext context;
+        for (int i = 0; i < 3000; ++i) database.Resolve("", asset);
+        b = context.stats();
+    });
+    first.join();
+    second.join();
+    CHECK_MSG(a.byGuid == 5000 && a.byPath == 0 && b.byPath == 3000 && b.byGuid == 0, "two loads at once each counted their own references and none of the other's");
+}
+
+// REVIEW PASS (X4), found by the mutants that took the lock out of stats() and of size(): the two are read from the main thread (the statistics panel, a loading bar) while workers resolve
+// and a scan replaces the maps, and a plain run cannot tell a read under the lock from one without it, because a torn read of a counter is rare and never a failure by itself. Only
+// ThreadSanitizer sees the race, so this case is for `tools/check.sh tsan` (the suite is on its list) and is a consistency check everywhere else: size() is never half of a scan's answer.
+static void testTheSharedCountsAndTheSizeAreReadUnderTheLockWhileOthersCountAndScan() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    const std::string other = write(root / "textures" / "wall.png", "other pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    CHECK_MSG(!guid.empty() && database.size() == 2, "set up: two assets known");
+
+    std::atomic<bool> stop{false};
+    std::atomic<long> wrong{0};
+    std::atomic<long> looked{0};
+    std::vector<std::thread> threads;
+    // Two resolvers with NO load context: their counts are the shared ones, which stats() reads under the lock.
+    for (int i = 0; i < 2; ++i) {
+        threads.emplace_back([&] {
+            while (!stop.load()) {
+                database.Resolve(guid, asset);
+                database.Resolve("", other);
+            }
+        });
+    }
+    // The reader: the shared counts and the size, as the statistics panel reads them.
+    threads.emplace_back([&] {
+        while (!stop.load()) {
+            const AssetDatabase::Stats shared = database.stats();
+            if (shared.byGuid > 100000000 || shared.byPath > 100000000) wrong.fetch_add(1);
+            if (database.size() != 2) wrong.fetch_add(1);   // a scan replaces both maps in one step: never one asset, never none
+            looked.fetch_add(1);
+        }
+    });
+    for (int round = 0; round < 40 || (looked.load() < 300 && round < 200000); ++round) {
+        database.Scan(root.generic_string());
+        if (round % 8 == 0) database.Import(root.generic_string());
+    }
+    // A scan clears the shared counts, and the last one may have been the last thing that ran: a loaded machine may not have scheduled a resolver since. Give them the moment they need
+    // to count again (bounded, so a resolver that never ran is still a failure below) before the case stops them; found at the merge of S20 and X4, where the case failed once under
+    // a parallel ctest and passed on every run alone.
+    for (int waited = 0; waited < 5000; ++waited) {
+        const AssetDatabase::Stats now = database.stats();
+        if (now.byGuid > 0 && now.byPath > 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    stop.store(true);
+    for (std::thread& thread : threads) thread.join();
+    CHECK_MSG(looked.load() > 0, "the reader ran");
+    CHECK_MSG(wrong.load() == 0, "the reader never saw half of a scan or a count out of its range (" + std::to_string(wrong.load()) + " of " + std::to_string(looked.load()) + " looks)");
+    const AssetDatabase::Stats totals = database.stats();
+    CHECK_MSG(totals.byGuid > 0 && totals.byPath > 0, "and the resolvers' counts landed in the shared ones");
+}
+
 void runTests() {
     testWhatCountsAsAnAsset();
     testPathsHaveOneSpelling();
@@ -1455,9 +1690,21 @@ void runTests() {
     testTheImportPanelAppliesRevertsAndRefusesWithASentence();
     testTheImportPanelKeepsUnappliedEditsWhenAnotherTextureIsClicked();
     testTheImportPanelDrawsAndSaysNothingUntilSomethingHappens();
+
+    // X4, step 2: the database under threads.
+    testALoadContextKeepsTheCountsOfItsThreadAndLeavesTheSharedOnesAlone();
+    testContextsNestAndTheOuterOneComesBack();
+    testAQuietContextSaysNothingAboutWhatItCouldNotResolve();
+    testTheCopyingPathForGuidAnswersByValue();
+    testResolvingOnWorkersWhileTheDatabaseIsScannedAgainNeverSeesHalfOfIt();
+    testTwoWorkersCountingAtOnceEachGetTheirOwnNumbers();
+    testTheSharedCountsAndTheSizeAreReadUnderTheLockWhileOthersCountAndScan();
 }
 
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_assetdatabase", 338)
+// X4, step 2: six cases of the database under threads (a load context that keeps its thread's counts, nesting, a quiet context, the copying PathForGuid, readers against rescans, two loads at once)
+// make it 361 (GCC 13.3, Release, Linux x64; nothing in them depends on the machine); the review pass's case of the shared counts and the size read while workers count and a scan runs
+// (for `tools/check.sh tsan`, where it kills the two lock mutants) makes it 365, in Release and under ThreadSanitizer alike.
+TEST_MAIN("test_assetdatabase", 365)

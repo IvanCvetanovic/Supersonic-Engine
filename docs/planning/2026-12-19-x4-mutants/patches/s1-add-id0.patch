@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -874,7 +874,7 @@
+ 
+ SerializationResult SceneSerializer::DeserializeAdditiveFromString(entt::registry& registry, const std::string& text, SceneId sceneId, const std::string& source) {
+     // EVERYTHING that can refuse is decided before the registry is touched, in this order: the scene id, then the text. A refusal changes nothing, not the context either.
+-    if (sceneId == kPrimaryScene) {
++    if (false) {
+         return { false, "Scene id 0 is the primary scene's: an additive load needs an id of 1 or more (" + source + " not loaded; scene untouched)." };
+     }
+     if (const LoadedScenes* loaded = SceneMembership::Find(registry)) {

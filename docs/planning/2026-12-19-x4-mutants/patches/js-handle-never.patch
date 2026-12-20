@@ -1,0 +1,10 @@
+--- a/src/core/JobSystem.cpp
++++ b/src/core/JobSystem.cpp
+@@ -75,7 +75,6 @@
+         SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw a non-std exception." << std::endl;
+     }
+ 
+-    if (job.finished) job.finished();
+ 
+     p.pending.fetch_sub(1, std::memory_order_release);
+     return true;

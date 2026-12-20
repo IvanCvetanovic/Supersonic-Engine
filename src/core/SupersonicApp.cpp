@@ -2,6 +2,7 @@
 #include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
+#include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetReload.hpp"
 #include "core/EntityIds.hpp"
@@ -89,6 +90,10 @@ namespace Supersonic {
 // The script plugin's path is core/ScriptPluginPath.hpp (HU17, C5: it was a function of this file's anonymous namespace, and the headless host needs it too).
 
 namespace {
+
+// How many decoded assets (a model, a picture, a clip) the frame uploads from the prefetch cache (SceneManager::PrewarmStep). Each upload still waits for the device, so a
+// small number: a level's worth arrives over a few dozen frames, none of which holds a hitch's worth of them.
+constexpr size_t kPrewarmUploadsPerFrame = 2;
 
 // Rumble (S12): the one place the policy (Input) and the motors (Gamepads) are both in view. Once a frame, directly after the
 // devices are read, and once more at shutdown. The clock is the steady one, in seconds from its own origin: the rumble
@@ -415,6 +420,18 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Live from here: m_meshRegistry is built in VulkanRenderer's constructor,
     // not in SetOffscreenRenderPass.
     m_registry.ctx().insert_or_assign<MeshRegistry*>(&m_renderer->GetMeshRegistry());
+
+    // The decode cache (core/AssetPrefetch.hpp, card X4): off in a run that is captured or reproduced, on in one a person plays. Nothing asks it to decode until a game
+    // calls SceneManager::Prepare (or AssetPrefetch directly), so switching it on changes no run that does not. The installers are what PrewarmStep calls: each asks the registry
+    // that will hold the asset for it by its own Acquire or LoadClip, which takes the decoded entry. The texture one is TextureRegistry::Prewarm, which uploads a ready decode and, if the DEVICE refuses its size, leaves the picture to the consumer's own
+    // Acquire (a prewarm does not know the consumer's fallback, which differs by slot, and a failure is cached against the key with it). Removed in the destructor, before the renderer that owns them goes.
+    if (m_options.wantsPrefetch()) {
+        AssetPrefetch& prefetch = AssetPrefetch::Get();
+        prefetch.SetEnabled(true);
+        prefetch.SetInstaller(PrefetchKind::Mesh, [this](const PrefetchEntryInfo& entry) { m_renderer->GetMeshRegistry().Acquire("", entry.path); });
+        prefetch.SetInstaller(PrefetchKind::Texture, [this](const PrefetchEntryInfo& entry) { m_renderer->GetTextureRegistry().Prewarm(entry.path, entry.srgb); });
+        prefetch.SetInstaller(PrefetchKind::Clip, [this](const PrefetchEntryInfo& entry) { m_audioEngine->LoadClip(entry.path); });
+    }
 
     // The editor's offscreen target registers a texture with the ImGui Vulkan
     // backend, so it must be created after the renderer has initialised it.
@@ -865,6 +882,17 @@ SupersonicApp::~SupersonicApp() {
     // renderer while still holding a MeshRegistry* is a dangling pointer in a
     // context anything can ask for - worse than the gap this closes.
     m_registry.ctx().erase<MeshRegistry*>();
+
+    // The decode cache's installers hold this app: gone before the renderer and the audio engine they call, and the cache emptied and off, so a second app in this process (a
+    // test, an editor restart) starts from none. A worker still decoding finishes into an entry nobody holds.
+    {
+        AssetPrefetch& prefetch = AssetPrefetch::Get();
+        prefetch.SetInstaller(PrefetchKind::Mesh, nullptr);
+        prefetch.SetInstaller(PrefetchKind::Texture, nullptr);
+        prefetch.SetInstaller(PrefetchKind::Clip, nullptr);
+        prefetch.SetEnabled(false);
+        prefetch.Clear();
+    }
 
     // The same, for the window control and the window it holds a reference
     // to, both of which go below.
@@ -1995,6 +2023,11 @@ void SupersonicApp::Run() {
         // the editor exists. (ApplyPendingSceneLoad is the driver's; the editor's reaction to a
         // load is the hook this app gave it, which reads m_editorLayer when it is called.)
         m_driver.ApplyPendingSceneLoad();
+
+        // A few decoded assets are uploaded a frame (card X4, step 4): the registries' own Acquire, for entries a worker has finished, so the swap that follows finds them in
+        // memory and on the device. Outside the tick, after the load, on the thread that owns the registries; in no hash and no recording. Nothing is Ready unless a game asked for a
+        // prefetch, so a frame that never did costs a lock and an empty listing.
+        if (AssetPrefetch::Get().Enabled()) m_sceneManager.PrewarmStep(kPrewarmUploadsPerFrame);
 
         // A load replaces every entity, so last frame's pairs describe a scene
         // that no longer exists: carrying them would report an Exit for handles

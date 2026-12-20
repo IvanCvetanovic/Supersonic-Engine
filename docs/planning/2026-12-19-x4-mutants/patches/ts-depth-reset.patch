@@ -1,0 +1,11 @@
+--- a/src/core/TickScope.hpp
++++ b/src/core/TickScope.hpp
+@@ -9,7 +9,7 @@
+ class TickScope {
+ public:
+     TickScope() { ++depth(); }
+-    ~TickScope() { --depth(); }
++    ~TickScope() { depth() = 0; }
+     TickScope(const TickScope&) = delete;
+     TickScope& operator=(const TickScope&) = delete;
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -265,7 +265,7 @@
+ 
+ void AssetPrefetch::releaseLocked(const std::map<MapKey, std::shared_ptr<Entry>>::iterator& it) {
+     const PrefetchState state = it->second->state.load(std::memory_order_acquire);
+-    if (state != PrefetchState::Installed) ++m_counts.released;   // an installed entry was used: dropping it is housekeeping, not waste
++    (void)state; ++m_counts.released;   // an installed entry was used: dropping it is housekeeping, not waste
+     m_entries.erase(it);
+ }
+ 

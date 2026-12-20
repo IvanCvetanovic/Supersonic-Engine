@@ -1,0 +1,9 @@
+rv-wait-null-matches	KILLED	test_jobs	a handle's wait also runs the pool's anonymous jobs (Execute) | test_jobs: and neither wait ran the job nobody owns that was queued first (ran 1) | at test_jobs@526 | 2s
+rv-prewarm-decodes	KILLED	test_device	a prewarm that finds nothing ready reads the file on the main thread | test_device: a picture the cache was never asked for is not uploaded by a prewarm, which reads no file itself | at test_device@1312,1315 | 15s
+rv-prewarm-held	KILLED	test_device	a prewarm of a key the registry already holds says it uploaded one | test_device: a key the registry holds is not uploaded twice, though the cache has a ready entry for it | at test_device@1318 | 15s
+rv-gltf-reuse-always	SURVIVED		an extraction older than its model is reused (hot reload of an embedded texture stops working) |  | at  | 5s
+s1-add-reserved-refs	KILLED	test_sceneload	an id a live entity's EntityRef still names is given to a new entity (the stale reference finds it) | test_sceneload: the file's entity 4 is numbered again: a live reference names 4 | at test_sceneload@411,412 | 6s
+s1-add-raise-next	SURVIVED		the file's own NextEntityId never raises the counter |  | at  | 6s
+s1-add-mint-off	KILLED	test_sceneload	a registry already in use that loads a file with no ids numbers nothing | test_sceneload: Hub has a number | at test_sceneload@424,427 | 6s
+s1-members-primary	KILLED	test_sceneload	MembersOf(0) is every entity that carries the marker by hand | test_sceneload: MembersOf(0) is empty by definition, not by the absence of a marker | at test_sceneload@435 | 6s
+s1-hash-member	KILLED	test_sceneload	the hash does not see which scene an entity belongs to | test_sceneload: the scene an entity belongs to is in the hash | at test_sceneload@710 | 3s

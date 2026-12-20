@@ -1,0 +1,7 @@
+# sceneserializer-rerun src/core/SceneSerializer.cpp lines 0-0: 6 candidate statements; suites test_sceneload,test_replay,test_scenemanager,test_serialize
+sceneserializer-rerun:869	SURVIVED		AssetVersion::Migrate(root, version); |  | 6s
+sceneserializer-rerun:906	KILLED	test_sceneload	AssetDatabase::Instance().ResetStats(); | an additive load reports the identity that resolves to nothing, once, and counts it | 7s
+sceneserializer-rerun:907	SURVIVED		if (mint) EntityIds::Attach(registry); |  | 7s
+sceneserializer-rerun:944	KILLED	test_sceneload	AssetDatabase::Instance().ReportUnresolved(); | an additive load reports the identity that resolves to nothing, once, and counts it | 6s
+sceneserializer-rerun:958	KILLED	test_sceneload	return DeserializeAdditiveFromString(registry, std::string{}, sceneId, filepath); | scene id 0 is refused for what it is, before any file is looked for: No scene file at test_sceneload | 6s
+sceneserializer-rerun:962	KILLED	test_sceneload	return { false, "No scene file at " + filepath + "." }; | a file that is not there is named: Could not parse test_sceneload_no_such_file.scene: unexpected end | 6s

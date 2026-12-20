@@ -573,13 +573,19 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
     // several emitters overlap rather than being handled one after another. Each
     // job writes only into its own emitter's vector, which is why this is safe
     // and the ECS iteration above is not.
+    //
+    // The fence is these dispatches' own, one handle each (X4, step 3), and not the pool's: a frame's particles
+    // never wait for a prefetch decode that is running on a worker for the level after this one, and the wait runs only these dispatches' own groups: a decode queued ahead of them is
+    // left to a worker and not run on this thread (JobHandle::Wait; review pass, finding 5).
+    std::vector<JobHandle> integrations;
+    integrations.reserve(moving.size());
     for (ParticleEmitterComponent* emitter : moving) {
         const uint32_t count = static_cast<uint32_t>(emitter->particles.size());
-        JobSystem::Dispatch(count, 512u, [emitter, deltaTime](JobSystem::JobArgs args) {
+        integrations.push_back(JobSystem::Dispatch(count, 512u, [emitter, deltaTime](JobSystem::JobArgs args) {
             IntegrateParticle(*emitter, emitter->particles[args.jobIndex], deltaTime);
-        });
+        }));
     }
-    JobSystem::Wait();
+    for (const JobHandle& integration : integrations) integration.Wait();
 
     // What is alive now that the integration is done, for SimCounts when somebody asked (gauges: assigned, not added). Counted
     // after the wait because the jobs retire particles, and by one pass that exists only for the caller who asked.

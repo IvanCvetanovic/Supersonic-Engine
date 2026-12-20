@@ -16,14 +16,17 @@
 #include "GpuHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AssetPrefetch.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/JobSystem.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/SceneManager.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
@@ -1121,6 +1124,208 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
     fs::remove_all(folder, ec);
 }
 
+// X4, step 3 and 4: what a worker decoded ahead of the request is installed by the registries as what they read on the main thread is, and a failure is the registry's own.
+static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(DeviceFixture& f) {
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_prefetch";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const std::string picture = (folder / "wall.png").generic_string();
+    const std::string absent = (folder / "gone.png").generic_string();
+    const std::string model = "assets/models/embedded_textures.glb";
+    writeSolidPng(picture, 5, 3, 90);
+
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+    const auto loadLine = [](const std::string& path) {
+        std::string line;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "TextureRegistry" && entry.message.find("Loaded " + path) != std::string::npos) line = entry.message;
+        }
+        return line;
+    };
+    const auto errorsAbout = [](const std::string& needle) {
+        int count = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) count += entry.level == Log::Level::Error && entry.message.find(needle) != std::string::npos ? 1 : 0;
+        return count;
+    };
+
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    std::string plainLine;
+    uint32_t plainWidth = 0, plainHeight = 0;
+    uint32_t plainIndexCount = 0;
+    size_t plainSections = 0;
+    {
+        // The registries as they were: the cache is off.
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        Log::Clear();
+        const uint32_t id = textures.Acquire(picture, true, textures.GetCheckerTexture());
+        CHECK(textures.PixelSize(id, plainWidth, plainHeight));
+        plainLine = loadLine(picture);
+        const uint32_t meshId = meshes.Acquire("", model);
+        const GpuMesh* mesh = meshes.Get(meshId);
+        CHECK_MSG(mesh != nullptr && mesh->indexCount > 0, "the model is read by the registry as it always was");
+        if (mesh) { plainIndexCount = mesh->indexCount; plainSections = mesh->sections.size(); }
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    CHECK_MSG(!plainLine.empty(), "the registry says what it loaded");
+
+    JobSystem::Initialize(2);
+    cache.SetEnabled(true);
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        CHECK(cache.RequestTexture(picture, true));
+        CHECK(cache.RequestMesh(model));
+        CHECK(cache.RequestTexture(absent, true));
+        Log::Clear();
+        const size_t before = textures.Size();
+        const uint32_t id = textures.Acquire(picture, true, textures.GetCheckerTexture());
+        uint32_t width = 0, height = 0;
+        CHECK_MSG(textures.PixelSize(id, width, height) && width == plainWidth && height == plainHeight && textures.Size() == before + 1, "the same picture, one upload");
+        CHECK_MSG(loadLine(picture) == plainLine, "and the same line in the log: " + loadLine(picture));
+        CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(picture, true)) == PrefetchState::Installed, "the entry was the one the registry took");
+
+        const uint32_t meshId = meshes.Acquire("", model);
+        const GpuMesh* mesh = meshes.Get(meshId);
+        CHECK_MSG(mesh != nullptr && mesh->indexCount == plainIndexCount && mesh->sections.size() == plainSections, "the model is the same mesh with the same sections");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, AssetPrefetch::MeshKey(model)) == PrefetchState::Installed, "from the cache");
+
+        // A decode that failed on the worker is the registry's own failure: it logs it, caches the CALLER'S fallback against the key, and does not retry.
+        Log::Clear();
+        const uint32_t fallback = textures.GetCheckerTexture();
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(absent, true));   // the worker may still be on it
+        CHECK(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(absent, true)) == PrefetchState::Failed);
+        CHECK_MSG(textures.Acquire(absent, true, fallback) == fallback, "a picture that did not decode is the fallback");
+        CHECK_MSG(textures.Acquire(absent, true, fallback) == fallback && errorsAbout("Could not load") == 1, "said once and cached, as it always was");
+
+        // A decode of bytes that have since changed is dropped by the invalidate that announces the change.
+        writeSolidPng(picture, 4, 4, 10);
+        CHECK(cache.RequestTexture(picture, true));   // Installed -> a new decode, of the edited file
+        JobSystem::Wait();                             // finished reading it, so the next write cannot tear it
+        writeSolidPng(picture, 6, 2, 10);              // edited again before it was taken
+        CHECK_MSG(textures.Invalidate(picture), "the watcher's call reaches the entry");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(picture, true)) == PrefetchState::None, "and drops the decode of the old bytes");
+        const uint32_t again = textures.Acquire(picture, true, fallback);
+        CHECK_MSG(textures.PixelSize(again, width, height) && width == 6 && height == 2, "so the next ask reads the file as it is now");
+
+        // The same for a model: the registry's Invalidate drops the parse of the old bytes from the cache, whether or not it holds the model.
+        CHECK(cache.RequestMesh(model));   // Installed -> a new parse
+        JobSystem::Wait();
+        CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, AssetPrefetch::MeshKey(model)) == PrefetchState::Ready, "a model asked for again is parsed again");
+        CHECK_MSG(meshes.Invalidate(AssetPrefetch::MeshKey(model)), "the watcher's call reaches the model");
+        CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, AssetPrefetch::MeshKey(model)) == PrefetchState::None, "and drops the parse of the old bytes");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+
+    // The budget: PrewarmStep asks the registries (through installers like the app's) for what is Ready, so many uploads a call and no more.
+    cache.ResetForTest();
+    cache.SetEnabled(true);
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        cache.SetInstaller(PrefetchKind::Mesh, [&meshes](const PrefetchEntryInfo& entry) { meshes.Acquire("", entry.path); });
+        cache.SetInstaller(PrefetchKind::Texture, [&textures](const PrefetchEntryInfo& entry) { textures.Prewarm(entry.path, entry.srgb); });   // the app's installer
+        const std::string second = (folder / "floor.png").generic_string();
+        writeSolidPng(second, 2, 2, 40);
+        CHECK(cache.RequestTexture(picture, true));
+        CHECK(cache.RequestTexture(second, false));
+        CHECK(cache.RequestMesh(model));
+        JobSystem::Wait();
+        SceneManager manager;
+        const size_t before = textures.Size();
+        CHECK_EQ(manager.PrewarmStep(2), size_t{2});
+        CHECK_MSG(meshes.Get(meshes.Acquire("", model)) != nullptr && textures.Size() == before + 1,
+                  "two uploads: the model first, then the first picture asked for");
+        CHECK_EQ(manager.PrewarmStep(5), size_t{1});
+        CHECK_MSG(textures.Size() == before + 2, "and the third on the next call");
+        CHECK_EQ(manager.PrewarmStep(5), size_t{0});
+        cache.SetInstaller(PrefetchKind::Mesh, nullptr);
+        cache.SetInstaller(PrefetchKind::Texture, nullptr);
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+    JobSystem::Shutdown();
+    cache.ResetForTest();
+    fs::remove_all(folder, ec);
+}
+
+// X4, review pass finding 6. A prefetched picture the DEVICE refuses (wider than maxImageDimension2D) is a failure, and a failure is cached against the key with the fallback of the
+// consumer that asked: a normal map's flat normal, an ORM's neutral, an albedo's checker. The app's first installer asked for every picture with the checker, so a run with the cache on
+// cached the checker where a run with it off cached the flat normal, and drew another picture. The installer is Prewarm now, which leaves a refused picture to the consumer's own Acquire.
+static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(DeviceFixture& f) {
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_prefetch_refused";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const uint32_t tooWide = f.device->GetPhysicalDevice().getProperties().limits.maxImageDimension2D + 1;
+    const std::string wide = (folder / "wide_normal.png").generic_string();
+    writeSolidPng(wide, static_cast<int>(tooWide), 1, 128);
+    const auto errorsAbout = [](const std::string& needle) {
+        int count = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) count += entry.level == Log::Level::Error && entry.message.find(needle) != std::string::npos ? 1 : 0;
+        return count;
+    };
+
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    int plainErrors = 0;
+    {
+        // The cache is off: the registry reads the file itself, says why it cannot use it and answers with the caller's fallback, which it keeps for the key.
+        TextureRegistry textures(*f.device, f.pool, layout);
+        Log::Clear();
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetFlatNormalTexture()) == textures.GetFlatNormalTexture(), "cache off: a normal map the device cannot hold is the flat normal");
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetCheckerTexture()) == textures.GetFlatNormalTexture(), "and the first asker's fallback is the one kept for the key");
+        plainErrors = errorsAbout(wide);
+        CHECK_EQ(plainErrors, 1);
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+
+    JobSystem::Initialize(2);
+    cache.SetEnabled(true);
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        cache.SetInstaller(PrefetchKind::Texture, [&textures](const PrefetchEntryInfo& entry) { textures.Prewarm(entry.path, entry.srgb); });   // the app's installer
+        CHECK(cache.RequestTexture(wide, false));
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(wide, false));
+        CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(wide, false)) == PrefetchState::Ready, "the worker decoded it: the device's limit is not the decoder's");
+        const size_t before = textures.Size();
+        Log::Clear();
+        SceneManager manager;
+        manager.PrewarmStep(8);
+        CHECK_MSG(textures.Size() == before && errorsAbout(wide) == 0, "the prewarm uploaded nothing for it and said nothing: the consumer's Acquire is the one that decides");
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetFlatNormalTexture()) == textures.GetFlatNormalTexture(), "cache on: the same normal map is the same flat normal, not the checker");
+        CHECK_MSG(textures.Acquire(wide, false, textures.GetCheckerTexture()) == textures.GetFlatNormalTexture(), "and the first asker's fallback is the one kept, as with the cache off");
+        CHECK_MSG(errorsAbout(wide) == plainErrors, "with the same one line in the log: " + std::to_string(errorsAbout(wide)));
+
+        // What Prewarm ANSWERS (the app's installer ignores it, so the answers are held here, by the review pass's mutants): false for a picture nobody asked the cache for (a prewarm
+        // reads no file itself), true for a ready one it uploaded, false for a key the registry already holds although the cache has a ready entry for it.
+        const std::string small = (folder / "small.png").generic_string();
+        writeSolidPng(small, 2, 2, 90);
+        const size_t held = textures.Size();
+        CHECK_MSG(!textures.Prewarm(small, true) && textures.Size() == held, "a picture the cache was never asked for is not uploaded by a prewarm, which reads no file itself");
+        CHECK(cache.RequestTexture(small, true));
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(small, true));
+        CHECK_MSG(textures.Prewarm(small, true) && textures.Size() == held + 1, "a ready one is uploaded and the answer is true");
+        CHECK(cache.RequestTexture(small, true));
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(small, true));
+        CHECK_MSG(!textures.Prewarm(small, true) && textures.Size() == held + 1, "a key the registry holds is not uploaded twice, though the cache has a ready entry for it");
+        cache.SetInstaller(PrefetchKind::Texture, nullptr);
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+    JobSystem::Shutdown();
+    cache.ResetForTest();
+    fs::remove_all(folder, ec);
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -1146,6 +1351,8 @@ int main() {
     testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(*fixture);
     testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
+    testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
+    testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -1159,6 +1366,11 @@ int main() {
     // set 141 from the first and `tools/check.sh validation` failed it as "skipped work" at 140; a floor that one of the two legs cannot reach
     // is not a floor. The same holds for the compact scene set: its legs make no colour check where no sky is drawn (the HDRI case's, S31), so the floor is the
     // count of the validation tree on the compact set. Measured at the review pass of S31 (GCC 13.3, Release, lavapipe): 164 with no layers, 159 with no layers
-    // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which is the floor.
-    return ::test::summary("test_device", 158);
+    // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which was the floor. X4 step 3's prefetch case adds 26 checks to every leg
+    // and its closing pass four more, the mesh cache's Invalidate (measured with no layers, GCC 13.3, Release, lavapipe: 194 plain and 189 with
+    // SUPERSONIC_TEST_COMPACT_SCENE=1, 194 with SUPERSONIC_TEST_VULKAN_1_0=1); the layers take one off the compact one, 188, which was the floor. The review pass's case of a picture the device
+    // refuses (finding 6) adds nine to every leg and the answers of `Prewarm` (what the sweep and the mutants asked for) five more (measured the same way, GCC 13.3, Release, lavapipe:
+    // 208 plain, 203 with SUPERSONIC_TEST_COMPACT_SCENE=1, 208 with SUPERSONIC_TEST_VULKAN_1_0=1), so the floor is 202. Those cases have no check that depend on the layers or
+    // the scene set, so the one the layers take off is the same one; the validation tree itself was NOT built or run at this pass (it needs a tree of its own).
+    return ::test::summary("test_device", 202);
 }

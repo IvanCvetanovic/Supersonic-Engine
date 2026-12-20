@@ -22,6 +22,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SceneSwitch.hpp"
 
 #include <algorithm>
@@ -634,8 +635,12 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
 
     if (switching) {
         SceneSwitch::MakeRoom(registry, plan);
+        // What stays is the new world's: it is no member of any additive scene any more, and none is loaded (card X4).
+        SceneMembership::Flatten(registry);
     } else {
         registry.clear();
+        // Every additive scene went with the registry (card X4): the markers are gone, and the list that named them goes too.
+        SceneMembership::ForgetAll(registry);
     }
 
     // What was emitted about the world that has just gone is not delivered into the one that replaces
@@ -842,6 +847,138 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;
+}
+
+namespace {
+
+// The entities of a registry that an additive file's ids may not take: the ids the live entities hold, and the ones they still name (an EntityRef whose target is gone names an id, and a
+// file that placed it on one of its own entities would be found by the stale reference). The Switch's rule, with every live entity kept. An id that a destroyed entity held and nothing
+// names is NOT withheld: the file's own number is placed, as a Switch places it (UPGRADING.md, S19's review pass, and X4's step 1).
+std::unordered_set<EntityIds::Id> idsAnAdditiveFileMustNotTake(entt::registry& registry) {
+    std::unordered_set<EntityIds::Id> reserved;
+    for (const entt::entity entity : registry.view<entt::entity>()) {
+        if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) reserved.insert(id);
+        SceneSwitch::ForEachReference(registry, entity, [&reserved](EntityRef& reference) {
+            if (reference.id != EntityIds::kNone) reserved.insert(reference.id);
+        });
+    }
+    return reserved;
+}
+
+// Parses and checks `text` as Deserialize does a file, with the words it uses for a refusal, so that one failure reads the same whichever door it came in by.
+bool readSceneText(const std::string& text, const std::string& source, Json::Value& root, std::string& refusal) {
+    std::string error;
+    if (!Json::Parse(text, root, error)) {
+        refusal = "Could not parse " + source + ": " + error + " (scene left untouched).";
+        return false;
+    }
+    if (!root.IsObject() || !root["Entities"].IsArray()) {
+        refusal = source + " is not a scene file (no Entities array); scene left untouched.";
+        return false;
+    }
+    const int version = AssetVersion::Read(root);
+    if (!AssetVersion::IsReadable(version, AssetVersion::kScene)) {
+        refusal = AssetVersion::TooNewMessage(source, version, AssetVersion::kScene) + " (scene left untouched)";
+        return false;
+    }
+    AssetVersion::Migrate(root, version);
+    return true;
+}
+
+} // namespace
+
+SerializationResult SceneSerializer::DeserializeAdditiveFromString(entt::registry& registry, const std::string& text, SceneId sceneId, const std::string& source) {
+    // EVERYTHING that can refuse is decided before the registry is touched, in this order: the scene id, then the text. A refusal changes nothing, not the context either.
+    if (sceneId == kPrimaryScene) {
+        return { false, "Scene id 0 is the primary scene's: an additive load needs an id of 1 or more (" + source + " not loaded; scene untouched)." };
+    }
+    if (const LoadedScenes* loaded = SceneMembership::Find(registry)) {
+        for (const AdditiveScene& scene : loaded->scenes) {
+            if (scene.id == sceneId) {
+                return { false, "Scene " + std::to_string(sceneId) + " is already loaded (from " + scene.path + "): unload it first, or load " + source +
+                                    " under another id (scene untouched)." };
+            }
+        }
+    }
+    Json::Value root;
+    std::string refusal;
+    if (!readSceneText(text, source, root, refusal)) return { false, refusal };
+
+    const Json::Array& entities = root["Entities"].AsArray();
+    std::string error;
+    if (!validateScene(root, entities, error)) {
+        return { false, source + " is structurally invalid: " + error + " (scene left untouched)." };
+    }
+
+    // THE OPT-IN RULE, as applyScene states it: ids are minted when the file carries any or the registry is already in use, so a world that never used them stays as it is.
+    bool carriesIds = root.Has("NextEntityId");
+    for (const auto& node : entities) {
+        if (node.IsObject() && node.Has("Id")) carriesIds = true;
+    }
+    const bool mint = carriesIds || EntityIds::InUse(registry);
+    const uint64_t declaredNext = root.Has("NextEntityId") ? asNextId(root["NextEntityId"].AsNumber(0.0)) : 0;
+
+    AssetDatabase::Instance().ResetStats();
+    if (mint) EntityIds::Attach(registry);
+
+    // The ids the file may not have (computed after the attach, which indexes what the entities already hold).
+    std::unordered_set<EntityIds::Id> reserved;
+    if (mint) reserved = idsAnAdditiveFileMustNotTake(registry);
+
+    std::vector<std::pair<entt::entity, EntityIds::Id>> renumbering;   // in file order
+    const std::vector<entt::entity> created = EntityListCodec::ReadArray(
+        registry, entities, [&](entt::entity entity, const Json::Value& node) {
+            registry.emplace_or_replace<SceneMember>(entity, SceneMember{sceneId});
+            if (mint && node.Has("Id")) {
+                const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+                if (reserved.count(fileId) != 0) {
+                    renumbering.emplace_back(entity, fileId);
+                } else {
+                    EntityIds::AssignExact(registry, entity, fileId);
+                }
+            }
+        });
+
+    if (mint) {
+        // The counter never goes down: what the load has to number itself (an entity the file does not number, one it renumbered) is numbered past every number the counter has handed out, and the file's own NextEntityId only ever raises it.
+        EntityIds::RaiseNext(registry, declaredNext);
+        for (const entt::entity entity : created) {
+            if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
+        }
+    }
+
+    // The file's references to a number a live entity holds meant the file's own entity of that number, which has another now.
+    std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+    for (const auto& [entity, fileId] : renumbering) renumbered.emplace(fileId, EntityIds::Of(registry, entity));
+    SceneSwitch::RewriteReferences(registry, created, renumbered);
+    if (!renumbered.empty()) {
+        SUPERSONIC_LOG_INFO("SceneMembership") << renumbered.size() << (renumbered.size() == 1 ? " entity of " : " entities of ") << source
+                                               << " were renumbered, because an id they ask for is held (or still named) by an entity that was already there; the references follow." << std::endl;
+    }
+
+    AssetDatabase::Instance().ReportUnresolved();
+
+    LoadedScenes* loaded = SceneMembership::Find(registry);
+    if (loaded == nullptr) loaded = &registry.ctx().emplace<LoadedScenes>();
+    loaded->scenes.push_back(AdditiveScene{sceneId, source, static_cast<uint32_t>(created.size())});
+    loaded->last = SceneOperation{SceneOperation::Kind::Additive, sceneId, source, static_cast<uint32_t>(created.size())};
+    ++loaded->operations;
+
+    return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + " as scene " + std::to_string(sceneId) + "." };
+}
+
+SerializationResult SceneSerializer::DeserializeAdditive(entt::registry& registry, const std::string& filepath, SceneId sceneId) {
+    // The id is checked before the file is read: a refusal that needs no file should not depend on one.
+    if (sceneId == kPrimaryScene || SceneMembership::IsLoaded(registry, sceneId)) {
+        return DeserializeAdditiveFromString(registry, std::string{}, sceneId, filepath);
+    }
+    std::ifstream file(filepath);
+    if (!file.is_open()) {
+        return { false, "No scene file at " + filepath + "." };
+    }
+    std::stringstream ss;
+    ss << file.rdbuf();
+    return DeserializeAdditiveFromString(registry, ss.str(), sceneId, filepath);
 }
 
 } // namespace Supersonic

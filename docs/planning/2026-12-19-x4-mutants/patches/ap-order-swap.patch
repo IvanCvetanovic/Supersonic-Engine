@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -321,7 +321,7 @@
+ size_t AssetPrefetch::InstallReady(size_t maxInstalls) {
+     // The fixed order of a kind's uploads is the order of the requests; models before textures before clips because a model's sections ask for their pictures
+     // when they are first drawn and a picture is the larger upload.
+-    static constexpr PrefetchKind kOrder[3] = {PrefetchKind::Mesh, PrefetchKind::Texture, PrefetchKind::Clip};
++    static constexpr PrefetchKind kOrder[3] = {PrefetchKind::Texture, PrefetchKind::Mesh, PrefetchKind::Clip};
+     size_t installed = 0;
+     for (const PrefetchKind kind : kOrder) {
+         if (installed >= maxInstalls) break;

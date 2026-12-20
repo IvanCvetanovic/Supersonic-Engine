@@ -1,0 +1,11 @@
+--- a/src/core/SceneMembership.cpp
++++ b/src/core/SceneMembership.cpp
+@@ -59,7 +59,7 @@
+     const std::unordered_set<entt::entity> going(members.begin(), members.end());
+     SceneSwitch::Plan plan;
+     for (const entt::entity entity : registry.view<entt::entity>()) {
+-        if (going.count(entity) == 0) plan.kept.insert(entity);
++        plan.kept.insert(entity);
+     }
+     SceneSwitch::MakeRoom(registry, plan);
+ 

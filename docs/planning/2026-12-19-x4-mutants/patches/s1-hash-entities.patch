@@ -1,0 +1,10 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -742,7 +742,6 @@
+         Mixer folded(mix(kSeed, &kLoadedScenesDomain, sizeof(kLoadedScenesDomain)));
+         for (const AdditiveScene& scene : loaded->scenes) {
+             folded.U64(scene.id);
+-            folded.U64(scene.entities);
+         }
+         const uint64_t value = folded.Value();
+         hash = mix(hash, &value, sizeof(value));

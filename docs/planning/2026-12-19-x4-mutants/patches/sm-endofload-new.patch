@@ -1,0 +1,10 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -247,7 +247,6 @@
+         m_lastLoadFailed = false;
+         m_lastLoadMessage = outResult.message;
+         publishLoad(registry, left, m_currentPath, LoadMode::Replace, true, outResult);
+-        AssetPrefetch::Get().EndOfLoad();   // what the level before this one left unclaimed in the decode cache goes now (core/AssetPrefetch.hpp)
+         return true;
+     }
+ 

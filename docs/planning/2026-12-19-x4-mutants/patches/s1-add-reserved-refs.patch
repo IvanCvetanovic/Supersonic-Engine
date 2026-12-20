@@ -1,0 +1,12 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -843,9 +843,6 @@
+     std::unordered_set<EntityIds::Id> reserved;
+     for (const entt::entity entity : registry.view<entt::entity>()) {
+         if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) reserved.insert(id);
+-        SceneSwitch::ForEachReference(registry, entity, [&reserved](EntityRef& reference) {
+-            if (reference.id != EntityIds::kNone) reserved.insert(reference.id);
+-        });
+     }
+     return reserved;
+ }

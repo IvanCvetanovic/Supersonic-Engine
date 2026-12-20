@@ -1,4 +1,5 @@
 #include "core/SimulationDriver.hpp"
+#include "core/TickScope.hpp"
 
 #include "core/AnimationFeedback.hpp"
 #include "core/Application.hpp"
@@ -46,6 +47,10 @@ namespace Supersonic {
 // block. The one line that stayed behind is `m_perfTicks = m_pacer.Ticks();`, which Run reads straight after the call: the pacer
 // counts ticks only in EndTick and zeroes them only in BeginFrame, so the stall guard between the two places does not touch it.
 void SimulationDriver::Simulate(const FrameInput& in) {
+    // X4, step 5: for the length of this body a tick may be running on this thread (core/TickScope.hpp), so that SceneManager::Progress, whose answer moves with the speed of a worker, is
+    // refused from a layer or a script and read only by whatever draws the loading screen. Not one of the tick's twenty steps and not in the loop: it names nothing the table does.
+    const TickScope tickScope;
+
     // The game's pacing dial (core/TimeControl.hpp), in the registry's context. The editor's own Pause is the editor's; this one is
     // the game's, and a game's own pause menu works through it. Run holds the same reference for the code outside the block.
     TimeControl& timeControl = TimeControl::Get(m_p.registry);
@@ -466,11 +471,35 @@ void SimulationDriver::ResolveWorldTransforms() {
     { SUPERSONIC_PROFILE(Transform); TransformSystem::UpdateWorldTransforms(m_p.registry); }
 }
 
+namespace {
+
+// The additive loads and unloads that were asked for (card X4), one at a time, after the primary scene's own load has been applied. The world that was running goes on: none of them
+// clears the contact tracker, resets the pacer or tells the editor (a replacement does each; see SceneMembership.hpp for what an additive scene leaves alone), and each is a line of a
+// recording, written or compared the way a load is, at the run tick it was applied at.
+void applyPendingSceneOperations(SceneManager& sceneManager, entt::registry& registry, RecordingSession& recording) {
+    SceneOperationResult operation;
+    // A bound, as the tick loop has: an operation cannot queue another, but a loop that cannot end is not one to leave for the next change to find.
+    for (int applied = 0; applied < 4096 && sceneManager.ApplyPendingOperation(registry, operation); ++applied) {
+        if (operation.result.ok) {
+            SUPERSONIC_LOG_INFO("SupersonicApp") << operation.result.message;
+            recording.NoteSceneOperation(registry);
+        } else {
+            // Refused: a scene id that is taken or not loaded, a file that does not load. The world is as it was.
+            SUPERSONIC_LOG_ERROR("SupersonicApp") << operation.result.message;
+        }
+    }
+}
+
+} // namespace
+
 void SimulationDriver::ApplyPendingSceneLoad() {
     if (!m_p.sceneManager.HasPending()) return;
 
     SerializationResult result{};
-    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return;
+    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) {
+        applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording);
+        return;
+    }
 
     if (result.ok) {
         SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;
@@ -515,6 +544,9 @@ void SimulationDriver::ApplyPendingSceneLoad() {
     // change is not that, and folding it in would make every level transition
     // look like a performance problem.
     m_p.pacer.Reset();
+
+    // What was asked beside the load, in the same frame: it runs in the world the load made.
+    applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording);
 }
 
 void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {

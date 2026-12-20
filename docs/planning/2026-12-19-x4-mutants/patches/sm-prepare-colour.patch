@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -108,7 +108,7 @@
+ 
+     // Whether a colour picture is read as sRGB is a setting of the scene (RenderSettings::SceneEncoding), which is the other half of the registry's key.
+     const RenderSettings* settings = staging.ctx().find<RenderSettings>();
+-    const bool decodeColour = settings == nullptr || settings->decodesColourTextures();
++    const bool decodeColour = ((void)settings, true);
+ 
+     AssetPrefetch& cache = AssetPrefetch::Get();
+     PreparedBatch batch;

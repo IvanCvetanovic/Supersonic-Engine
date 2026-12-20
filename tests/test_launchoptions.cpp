@@ -1177,6 +1177,17 @@ static void testASupersonicAppRefusesAHeadlessRunWithASentenceThatSaysWhatToDo()
     CHECK_MSG(LaunchOptions::AppRefusal(parseVector(headlessBase())) == LaunchOptions::AppRefusal(headless), "a parsed one is refused the same");
 }
 
+static void testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproducedOneDoesNot() {
+    CHECK_MSG(LaunchOptions{}.wantsPrefetch(), "a plain run switches the decode cache on (X4)");
+    CHECK_MSG(parse({"--scene", "assets/scenes/MainScene.scene", "--frames", "60"}).wantsPrefetch(), "and so does a --frames run of a scene");
+    CHECK_MSG(!parse({"--hidden", "--frames", "5"}).wantsPrefetch(), "a --hidden capture does not");
+    CHECK_MSG(!parse({"--frames", "5", "--fixed-step", "--scene", "assets/scenes/MainScene.scene", "--replay", "session.replay"}).wantsPrefetch(), "a --replay does not");
+    CHECK_MSG(parse({"--record", "session.replay"}).wantsPrefetch(), "a --record does: nothing a prefetch does is in what is recorded");
+    LaunchOptions headless;
+    headless.headless = true;
+    CHECK_MSG(!headless.wantsPrefetch(), "and a --headless run does not");
+}
+
 static void testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew() {
     HeadlessFacts ran;
     ran.framesGiven = true;
@@ -1463,8 +1474,9 @@ static void runTests() {
     testTheResultLineHasOneGrammarAScriptCanGrep();
     testTheLineAndTheNoteAreTheSameInEveryLocale();
     testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing();
+    testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproducedOneDoesNot();
 }
 
-// The floor is the count (6539 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
+// The floor is the count (6557 on Linux since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6551)
+TEST_MAIN("test_launchoptions", 6557)

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 #include "core/Json.hpp"
 #include "core/Log.hpp"
@@ -40,7 +41,18 @@ std::string toHex(uint64_t value) {
     return std::string(buffer, 16);
 }
 
+// The load context bound to this thread, if any (AssetDatabase::ScopedLoadContext).
+thread_local AssetDatabase::ScopedLoadContext* t_loadContext = nullptr;
+
 } // namespace
+
+AssetDatabase::ScopedLoadContext::ScopedLoadContext(bool quiet) : m_quiet(quiet), m_previous(t_loadContext) {
+    t_loadContext = this;
+}
+
+AssetDatabase::ScopedLoadContext::~ScopedLoadContext() {
+    t_loadContext = m_previous;
+}
 
 std::string AssetDatabase::NormalisePath(const std::string& path) {
     std::string out = path;
@@ -289,50 +301,82 @@ bool AssetDatabase::WriteMeta(const std::string& metaPath, const Entry& entry) {
     return atomic.Commit();
 }
 
-void AssetDatabase::Remember(const Entry& entry) {
+void AssetDatabase::rememberLocked(const Entry& entry) {
     m_byGuid[entry.guid] = entry;
     m_guidByPath[entry.path] = entry.guid;
 }
 
-void AssetDatabase::Clear() {
+void AssetDatabase::clearLocked() {
     m_byGuid.clear();
     m_guidByPath.clear();
     m_stats = Stats{};
     m_firstUnresolved.clear();
 }
 
+void AssetDatabase::Clear() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    clearLocked();
+}
+
+size_t AssetDatabase::size() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_byGuid.size();
+}
+
+AssetDatabase::Stats AssetDatabase::stats() const {
+    if (t_loadContext != nullptr) return t_loadContext->m_stats;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_stats;
+}
+
+void AssetDatabase::ResetStats() {
+    if (t_loadContext != nullptr) {
+        t_loadContext->m_stats = Stats{};
+        t_loadContext->m_firstUnresolved.clear();
+        return;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_stats = Stats{};
+    m_firstUnresolved.clear();
+}
+
 AssetDatabase::ScanResult AssetDatabase::Scan(const std::string& root) {
-    Clear();
-
+    // Everything is read from disk BEFORE the lock is taken, and the maps are replaced under it in one step: a worker that resolves a reference during a scan sees the database as it
+    // was or as it is, never half of it, and never waits for a file system walk.
     ScanResult result;
+    std::vector<Entry> found;
     std::error_code ec;
-    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) return result;
-    result.ok = true;
+    if (fs::exists(root, ec) && fs::is_directory(root, ec)) {
+        result.ok = true;
 
-    for (const std::string& path : CollectAssets(root)) {
-        Entry entry;
-        if (!ReadMeta(MetaPathFor(path), entry)) {
-            ++result.unidentified;
-            continue;
+        for (const std::string& path : CollectAssets(root)) {
+            Entry entry;
+            if (!ReadMeta(MetaPathFor(path), entry)) {
+                ++result.unidentified;
+                continue;
+            }
+            entry.path = path;
+            found.push_back(std::move(entry));
+            ++result.identified;
         }
-        entry.path = path;
-        Remember(entry);
-        ++result.identified;
+
+        // Sidecars whose asset is gone. Counted rather than deleted: this is the
+        // trace a rename leaves behind, and Import is what turns it back into a
+        // working reference.
+        for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+             it != end; it.increment(ec)) {
+            if (ec) break;
+            if (!it->is_regular_file(ec)) continue;
+            const std::string path = NormalisePath(it->path().generic_string());
+            if (path.size() < 5 || path.compare(path.size() - 5, 5, ".meta") != 0) continue;
+            const std::string asset = path.substr(0, path.size() - 5);
+            if (!fs::exists(asset, ec)) ++result.orphaned;
+        }
     }
 
-    // Sidecars whose asset is gone. Counted rather than deleted: this is the
-    // trace a rename leaves behind, and Import is what turns it back into a
-    // working reference.
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-         it != end; it.increment(ec)) {
-        if (ec) break;
-        if (!it->is_regular_file(ec)) continue;
-        const std::string path = NormalisePath(it->path().generic_string());
-        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".meta") != 0) continue;
-        const std::string asset = path.substr(0, path.size() - 5);
-        if (!fs::exists(asset, ec)) ++result.orphaned;
-    }
-
+    std::lock_guard<std::mutex> lock(m_mutex);
+    clearLocked();   // a scan of a root that is not there empties the database, as it always did
+    for (const Entry& entry : found) rememberLocked(entry);
     return result;
 }
 
@@ -344,8 +388,12 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
 
     const std::vector<std::string> assets = CollectAssets(root);
 
+    // Held for the whole walk: Import reads the maps it is filling in (an adoption looks at what was just remembered), and it is an explicit editor action or a startup step, not
+    // something a frame waits for. A worker that resolves a reference meanwhile waits for it to finish and then sees the database complete, never the cleared one in between.
+    std::lock_guard<std::mutex> lock(m_mutex);
+
     // ---- What already has an identity --------------------------------------
-    Clear();
+    clearLocked();
     std::vector<std::string> unidentified;
     for (const std::string& path : assets) {
         Entry entry;
@@ -363,7 +411,7 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
             entry.contentHash = current;
             if (WriteMeta(MetaPathFor(path), entry)) ++result.refreshed;
         }
-        Remember(entry);
+        rememberLocked(entry);
     }
 
     // ---- Orphans, BEFORE anything is minted --------------------------------
@@ -436,7 +484,7 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
         // again and hand a second file the same identity.
         fs::remove(orphans[match].metaPath, ec);
 
-        Remember(entry);
+        rememberLocked(entry);
         ++result.adopted;
         // Recorded even when `from` is empty - a sidecar written by an older
         // version may not carry a path - because the count and the list must
@@ -469,7 +517,7 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
         }
 
         if (!WriteMeta(MetaPathFor(path), entry)) continue;
-        Remember(entry);
+        rememberLocked(entry);
         ++result.minted;
     }
 
@@ -477,9 +525,15 @@ AssetDatabase::ImportResult AssetDatabase::Import(const std::string& root) {
 }
 
 std::string AssetDatabase::Resolve(const std::string& guid, const std::string& path) {
+    // The counts go to this thread's load context when it has one, and to the shared counts, under the lock, when it does not. The lookup is under the lock either way.
+    ScopedLoadContext* context = t_loadContext;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Stats& counts = context != nullptr ? context->m_stats : m_stats;
+    std::string& firstUnresolved = context != nullptr ? context->m_firstUnresolved : m_firstUnresolved;
+
     if (!guid.empty()) {
         if (const auto it = m_byGuid.find(guid); it != m_byGuid.end()) {
-            ++m_stats.byGuid;
+            ++counts.byGuid;
             return it->second.path;
         }
 
@@ -491,31 +545,53 @@ std::string AssetDatabase::Resolve(const std::string& guid, const std::string& p
         // Reload Scene - and a signal that arrives twenty times is one nobody
         // reads. The first is named in full and the rest are in the count, which
         // ReportUnresolved prints when the load is over.
-        ++m_stats.unresolved;
-        if (m_firstUnresolved.empty()) m_firstUnresolved = guid;
+        ++counts.unresolved;
+        if (firstUnresolved.empty()) firstUnresolved = guid;
         return path;
     }
 
-    ++m_stats.byPath;
+    ++counts.byPath;
     return path;
 }
 
 std::string AssetDatabase::GuidForPath(const std::string& path) const {
-    const auto it = m_guidByPath.find(NormalisePath(path));
+    const std::string normalised = NormalisePath(path);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_guidByPath.find(normalised);
     return it == m_guidByPath.end() ? std::string() : it->second;
 }
 
 const std::string* AssetDatabase::PathForGuid(const std::string& guid) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_byGuid.find(guid);
     return it == m_byGuid.end() ? nullptr : &it->second.path;
 }
 
+bool AssetDatabase::PathForGuid(const std::string& guid, std::string& out) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_byGuid.find(guid);
+    if (it == m_byGuid.end()) return false;
+    out = it->second.path;
+    return true;
+}
+
 void AssetDatabase::ReportUnresolved() {
-    if (m_stats.unresolved == 0) return;
+    size_t unresolved = 0;
+    std::string first;
+    if (ScopedLoadContext* context = t_loadContext; context != nullptr) {
+        if (context->m_quiet) return;   // a trial load says nothing: the real one will
+        unresolved = context->m_stats.unresolved;
+        first = context->m_firstUnresolved;
+    } else {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        unresolved = m_stats.unresolved;
+        first = m_firstUnresolved;
+    }
+    if (unresolved == 0) return;
 
     SUPERSONIC_LOG_WARN("AssetDatabase")
-        << m_stats.unresolved << " reference(s) carry an identity no asset answers to - "
-        << "the first was " << m_firstUnresolved << ". Each fell back to the path it was "
+        << unresolved << " reference(s) carry an identity no asset answers to - "
+        << "the first was " << first << ". Each fell back to the path it was "
         << "saved with, which may work today and will not survive the next rename. A .meta "
         << "was probably lost; --import-assets can recover it if the file is still there."
         << std::endl;

@@ -9,6 +9,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RandomService.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
@@ -95,6 +96,8 @@ constexpr uint64_t kAudioLedgerDomain = 0x415544494f4c4447ull; // "AUDIOLDG": th
 constexpr uint64_t kGlobalsDomain = 0x474c4f42414c5354ull;     // "GLOBALST": the named numbers and strings that outlive a level (S19, core/GlobalState.hpp)
 constexpr uint64_t kTweenDomain = 0x545745454e494e47ull;       // "TWEENING": the running tweens of an entity that has any (S18)
 constexpr uint64_t kCameraRigDomain = 0x43414d52494721ull;     // "CAMRIG!": a 2D camera rig's state (S16)
+constexpr uint64_t kSceneMemberDomain = 0x53434d454d424552ull; // "SCMEMBER": the additive scene an entity belongs to (X4, core/SceneMembership.hpp)
+constexpr uint64_t kLoadedScenesDomain = 0x4c4f414445445343ull; // "LOADEDSC": the additive scenes that are loaded (X4)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -253,6 +256,9 @@ uint64_t Compute(const entt::registry& registry) {
     // entity (core/Activation.hpp).
     const bool anyInactive = Activation::Any(registry);
     const bool anyPersist = PersistOnLoad::Any(registry);
+    // X4: read once, like the two above. A world that never loaded an additive scene (and whose game never put a SceneMember on anything by hand) has no such storage and hashes as it did.
+    const auto* memberStorage = registry.storage<SceneMember>();
+    const bool anyMember = memberStorage != nullptr && !memberStorage->empty();
 
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
@@ -522,6 +528,14 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mix(hash, &kept, 1);
         }
 
+        // THE ADDITIVE SCENE THE ENTITY BELONGS TO (SceneMember, core/SceneMembership.hpp, card X4): folded only when the entity carries one, after the terms above. Runtime
+        // only and in no file, and state all the same: which entities an unload takes is a function of it, so two runs that disagree on it have not agreed.
+        if (anyMember && registry.all_of<SceneMember>(entity)) {
+            hash = mix(hash, &kSceneMemberDomain, sizeof(kSceneMemberDomain));
+            const uint32_t scene = registry.get<SceneMember>(entity).id;
+            hash = mix(hash, &scene, sizeof(scene));
+        }
+
         // Addition, so the order entities are visited in cannot change the
         // answer. EnTT iterates in an order that depends on how components
         // were added and removed rather than on the state, and folding the
@@ -718,6 +732,18 @@ uint64_t Compute(const entt::registry& registry) {
     if (const auto* globals = registry.ctx().find<GlobalState>(); globals != nullptr && !globals->Empty()) {
         Mixer folded(mix(kSeed, &kGlobalsDomain, sizeof(kGlobalsDomain)));
         globals->FoldInto(folded);
+        const uint64_t value = folded.Value();
+        hash = mix(hash, &value, sizeof(value));
+    }
+
+    // THE ADDITIVE SCENES THAT ARE LOADED (X4): the ids and how many entities each made, in load order, only while any is loaded, guarded like the terms above. The files' paths are
+    // not folded: a scene renamed on disk is the same world. After the globals and before the game's contributors, the order every card shares.
+    if (const auto* loaded = SceneMembership::Find(registry); loaded != nullptr && !loaded->scenes.empty()) {
+        Mixer folded(mix(kSeed, &kLoadedScenesDomain, sizeof(kLoadedScenesDomain)));
+        for (const AdditiveScene& scene : loaded->scenes) {
+            folded.U64(scene.id);
+            folded.U64(scene.entities);
+        }
         const uint64_t value = folded.Value();
         hash = mix(hash, &value, sizeof(value));
     }

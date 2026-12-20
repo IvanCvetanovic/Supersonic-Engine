@@ -76,6 +76,11 @@ public:
     // scene's name is a label, the state hash is the proof). A plain run does nothing.
     void NoteSceneLoaded(const entt::registry& registry);
 
+    // An additive load or an unload was just applied, successfully (card X4; SimulationDriver::ApplyPendingSceneLoad, after SceneManager::ApplyPendingOperation left it in the registry's
+    // LoadedScenes::last). The same rules as NoteSceneLoaded, for the `load <tick> additive <id> <path>` and `unload <tick> <id>` lines: a recording appends the line, a replay compares it
+    // with the next line the file lists and diverges AT the tick when it is not that one (the kind, the scene id or the tick differs; a different path is a warning only).
+    void NoteSceneOperation(const entt::registry& registry);
+
     bool Recording() const { return m_recording != nullptr; }
     bool Replaying() const { return m_replay != nullptr; }
     // How many ticks the file being replayed holds; 0 when nothing is being replayed.
@@ -125,6 +130,9 @@ private:
 
     // Keeps the FIRST divergence, as the checkpoint compare does, with its reason in words.
     void divergeOnSceneLoad(uint64_t tick, const std::string& why);
+
+    // The comparison NoteSceneLoaded and NoteSceneOperation share: `load` is what the run just did, at `tick`.
+    void noteLoadLine(uint64_t tick, const ReplaySceneLoad& load);
 
     // A --frames replay that a per-frame pause stopped, and the tick it stopped at (Stalled).
     bool m_replayStalled{false};

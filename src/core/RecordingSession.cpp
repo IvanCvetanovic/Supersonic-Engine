@@ -4,6 +4,7 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/SceneLoadInfo.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/UIInput.hpp"
@@ -102,14 +103,19 @@ uint64_t runTickOf(const entt::registry& registry) {
     return clock != nullptr ? clock->runTick : 0;
 }
 
-const char* modeWord(const ReplaySceneLoad& load) {
-    return load.isNew ? "a New scene" : load.mode == LoadMode::Switch ? "a Switch" : "a Replace";
-}
-
 std::string describe(const ReplaySceneLoad& load) {
-    std::string text = modeWord(load);
+    // X4: an additive load and an unload are lines of the same list (core/InputRecording.hpp).
+    if (load.op == ReplaySceneLoad::Op::Additive) return "an additive scene " + load.path + " as scene " + std::to_string(load.sceneId);
+    if (load.op == ReplaySceneLoad::Op::Unload) return "an unload of scene " + std::to_string(load.sceneId);
+    std::string text = load.isNew ? "a New scene" : load.mode == LoadMode::Switch ? "a Switch" : "a Replace";
     if (!load.isNew) text += " of " + load.path;
     return text;
+}
+
+// What the run did, in the words of the divergence lines: "the run loaded a Replace of X" is pinned text, an unload is not a load.
+std::string ran(const ReplaySceneLoad& load) {
+    if (load.op == ReplaySceneLoad::Op::Unload) return "the run made " + describe(load);
+    return "the run loaded " + describe(load);
 }
 
 } // namespace
@@ -136,8 +142,23 @@ void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
     // What a load is called in a recording: the scene file it opened, or, for a save slot restored through the scene manager (card S20, round 2), the label of the slot
     // ("saves/autosave.sav", relative to the user-data folder: never a machine's path, never the slot's bytes). A restore is a Replace, so the line is `load <tick> replace <label>`
     // and the checkpoint on or after it holds what the slot gave; a replay that has another slot of that name diverges at the first checkpoint it reaches.
-    const ReplaySceneLoad load{tick, info->mode, info->isNew, info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)};
+    noteLoadLine(tick, ReplaySceneLoad{tick, info->mode, info->isNew, info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)});
+}
 
+// An additive load or an unload was just applied (card X4): the same line of the same list as a load, read from the registry's LoadedScenes, which the operation left.
+void RecordingSession::NoteSceneOperation(const entt::registry& registry) {
+    const LoadedScenes* loaded = SceneMembership::Find(registry);
+    if (loaded == nullptr || loaded->last.kind == SceneOperation::Kind::None) return;
+    const uint64_t tick = runTickOf(registry);
+    ReplaySceneLoad line;
+    line.tick = tick;
+    line.op = loaded->last.kind == SceneOperation::Kind::Additive ? ReplaySceneLoad::Op::Additive : ReplaySceneLoad::Op::Unload;
+    line.sceneId = loaded->last.id;
+    if (line.op == ReplaySceneLoad::Op::Additive) line.path = loaded->last.path;
+    noteLoadLine(tick, line);
+}
+
+void RecordingSession::noteLoadLine(uint64_t tick, const ReplaySceneLoad& load) {
     if (m_recording) {
         m_recording->sceneLoads.push_back(load);
         return;
@@ -146,7 +167,7 @@ void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
 
     const std::vector<ReplaySceneLoad>& listed = m_replay->sceneLoads;
     if (m_nextSceneLoad >= listed.size()) {
-        divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists no more loads");
+        divergeOnSceneLoad(tick, ran(load) + " and the recording lists no more loads");
         return;
     }
     const ReplaySceneLoad& want = listed[m_nextSceneLoad];
@@ -154,16 +175,16 @@ void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
         // Listed earlier than it came: the run did not make the load the file lists at its tick (Step names it when it reaches that tick; this is the same
         // finding for a caller that never stepped through it).
         divergeOnSceneLoad(want.tick, "the recording lists " + describe(want) + " at tick " + std::to_string(want.tick) +
-                                          " and the run made none there (it loaded " + describe(load) + " at tick " + std::to_string(tick) + ")");
+                                          " and the run made none there (it " + (load.op == ReplaySceneLoad::Op::Unload ? "made " : "loaded ") + describe(load) + " at tick " + std::to_string(tick) + ")");
         return;
     }
     if (want.tick > tick) {
-        divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " at tick " + std::to_string(tick) + " and the recording lists " + describe(want) +
+        divergeOnSceneLoad(tick, ran(load) + " at tick " + std::to_string(tick) + " and the recording lists " + describe(want) +
                                      " at tick " + std::to_string(want.tick));
         return;
     }
-    if (want.isNew != load.isNew || want.mode != load.mode) {
-        divergeOnSceneLoad(tick, "the run loaded " + describe(load) + " and the recording lists " + describe(want));
+    if (want.op != load.op || want.sceneId != load.sceneId || want.isNew != load.isNew || want.mode != load.mode) {
+        divergeOnSceneLoad(tick, ran(load) + " and the recording lists " + describe(want));
         return;
     }
     if (want.path != load.path) {

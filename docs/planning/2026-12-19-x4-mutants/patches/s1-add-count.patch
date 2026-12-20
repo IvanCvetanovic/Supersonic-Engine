@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -945,7 +945,7 @@
+ 
+     LoadedScenes* loaded = SceneMembership::Find(registry);
+     if (loaded == nullptr) loaded = &registry.ctx().emplace<LoadedScenes>();
+-    loaded->scenes.push_back(AdditiveScene{sceneId, source, static_cast<uint32_t>(created.size())});
++    loaded->scenes.push_back(AdditiveScene{sceneId, source, 0});
+     loaded->last = SceneOperation{SceneOperation::Kind::Additive, sceneId, source, static_cast<uint32_t>(created.size())};
+     ++loaded->operations;
+ 

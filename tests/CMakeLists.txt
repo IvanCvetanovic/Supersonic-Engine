@@ -31,6 +31,12 @@ add_engine_test(test_json)
 # with none says NOT CHECKED (tests/TestHarness.hpp notChecked) instead of passing a check of `true`. localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8 and LOCPATH=<dir> make one.
 set_tests_properties(test_json PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_scenemanager)
+# Additive scene loading and unloading, and the Prepare contract (X4). CPU only, no device.
+add_engine_test(test_sceneload)
+# The decode cache that reads a level's pictures, models and clips on workers ahead of the request (X4, step 3). CPU only, no device.
+# WORKING_DIRECTORY: its default-decoder case reads assets/models/embedded_textures.glb, which resolves against the repository root.
+add_engine_test(test_assetprefetch)
+set_tests_properties(test_assetprefetch PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_assetwatcher)
 # WORKING_DIRECTORY (S31): the lint reads src/core/Components.hpp and src/core/EnvironmentSettings.hpp, which resolve against the repository root.
 set_tests_properties(test_assetwatcher PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
@@ -383,6 +389,25 @@ if (SUPERSONIC_WERROR)
         target_compile_options(inputmap_panel_host PRIVATE /WX)
     else()
         target_compile_options(inputmap_panel_host PRIVATE -Werror)
+    endif()
+endif()
+
+# NOT a suite: a host that runs the real SupersonicApp through ONE LEVEL CHANGE, with the next level read ahead (SceneManager::Prepare) or not, and prints the frame times around
+# the change (card X4, step 6). The suites hold that a prepared level loads at the tick that asked for it and that the registries take a finished decode; whether the change
+# HITCHES on a real window is something a software device and a suite cannot say. Run by hand and by the hand-off (docs/planning/2026-12-19-x4-local-handoff.md); needs a window and
+# a device like the hosts above, and is built with the suites and run by none.
+add_executable(level_change_host level_change_host.cpp)
+target_link_libraries(level_change_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(level_change_host PRIVATE /W4)
+else()
+    target_compile_options(level_change_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(level_change_host PRIVATE /WX)
+    else()
+        target_compile_options(level_change_host PRIVATE -Werror)
     endif()
 endif()
 

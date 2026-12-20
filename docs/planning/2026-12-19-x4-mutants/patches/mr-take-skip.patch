@@ -1,0 +1,11 @@
+--- a/src/renderer/MeshRegistry.cpp
++++ b/src/renderer/MeshRegistry.cpp
+@@ -225,7 +225,7 @@
+             // A model a worker parsed ahead of the request is taken (waited for if it is still running, so the file is never read twice and its embedded
+             // images are never extracted by two threads); a failed or absent one is read here, and its error logged here, as it always was.
+             GltfLoader::Scene scene;
+-            if (!AssetPrefetch::Get().TakeMesh(key, scene)) scene = GltfLoader::Load(filePath);
++            scene = GltfLoader::Load(filePath);
+             if (scene.ok) {
+                 // Only primitives that share ONE skin are merged.
+                 //

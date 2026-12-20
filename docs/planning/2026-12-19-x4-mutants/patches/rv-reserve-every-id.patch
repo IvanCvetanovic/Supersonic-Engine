@@ -1,0 +1,10 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -847,6 +847,7 @@
+             if (reference.id != EntityIds::kNone) reserved.insert(reference.id);
+         });
+     }
++    for (EntityIds::Id id = 1; id < EntityIds::NextToAllocate(registry); ++id) reserved.insert(id);   // the alternative finding 1 would have asked for
+     return reserved;
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -21,7 +21,7 @@
+     int channels = 0;
+     // Forced to four channels, as TextureRegistry::Acquire asks for them. stb_image's failure reason is thread-local, so it is read on the thread that failed.
+     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), &stbi_image_free);
+-    if (!decoded || width <= 0 || height <= 0) {
++    if (width <= 0 || height <= 0) {
+         out.error = stbi_failure_reason() ? stbi_failure_reason() : "unknown";
+         return false;
+     }

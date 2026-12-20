@@ -67,11 +67,18 @@ struct ReplayCheckpoint {
 // `tick` is the run tick (SimulationClock::runTick) at which the load was applied: the number of ticks that had run, which is the
 // convention of a checkpoint, so the first tick of the new scene is the recorded tick with this index. A load is the scene
 // manager's: a script's loadScene, a layer's request, the editor's Open or New. A snapshot restore (undo, Stop) is not one.
+//
+// X4 adds two more kinds of line to the same list, in the same order, with the same tick rule: `load <tick> additive <id> <path>` (a scene opened BESIDE the world, as scene `id`) and
+// `unload <tick> <id>` (the entities of that scene removed). `op` says which kind a line is, and says Primary for every line the file had before.
 struct ReplaySceneLoad {
+    enum class Op : uint8_t { Primary, Additive, Unload };
+
     uint64_t tick{0};
     LoadMode mode{LoadMode::Replace};
     bool isNew{false};     // a New scene (an empty one: the path is empty)
-    std::string path;      // what was opened; empty for a New scene
+    std::string path;      // what was opened; empty for a New scene and for an unload
+    Op op{Op::Primary};
+    uint32_t sceneId{0};   // the additive scene an Additive or Unload line is about; 0 for a Primary line
     bool operator==(const ReplaySceneLoad&) const = default;
 };
 

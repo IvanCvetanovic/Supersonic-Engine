@@ -1,0 +1,11 @@
+--- a/src/core/JobSystem.cpp
++++ b/src/core/JobSystem.cpp
+@@ -196,7 +196,7 @@
+         state->done.store(true, std::memory_order_release);
+     };
+ 
+-    enqueue(wrapped, state.get());   // inline, here, when the pool is not running
++    enqueue(wrapped, nullptr);   // inline, here, when the pool is not running
+     return handle;
+ }
+ 

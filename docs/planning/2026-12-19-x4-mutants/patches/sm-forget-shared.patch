@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -158,7 +158,7 @@
+         for (const auto& [otherPath, other] : m_prepared) {
+             for (const PreparedEntry& candidate : other.entries) shared = shared || (candidate.kind == entry.kind && candidate.key == entry.key);
+         }
+-        if (!shared) cache.Forget(static_cast<PrefetchKind>(entry.kind), entry.key);
++        cache.Forget(static_cast<PrefetchKind>(entry.kind), entry.key);
+     }
+ }
+ 

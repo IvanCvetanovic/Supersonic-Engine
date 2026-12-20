@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -116,7 +116,7 @@
+     const auto note = [&](PrefetchKind kind, const std::string& key, bool asked) {
+         if (asked && seen.insert({static_cast<int>(kind), key}).second) batch.entries.push_back({static_cast<int>(kind), key});
+     };
+-    for (const CollectedAssetRef& ref : AssetRefs::Collect(staging, {.bulk = true, .derived = true})) {
++    for (const CollectedAssetRef& ref : AssetRefs::Collect(staging, {.bulk = false, .derived = true})) {
+         if (ref.row == nullptr || ref.path.empty()) continue;
+         switch (ref.row->kind) {
+             case AssetKind::Mesh:

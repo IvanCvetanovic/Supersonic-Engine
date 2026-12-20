@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -117,7 +117,7 @@
+         if (asked && seen.insert({static_cast<int>(kind), key}).second) batch.entries.push_back({static_cast<int>(kind), key});
+     };
+     for (const CollectedAssetRef& ref : AssetRefs::Collect(staging, {.bulk = true, .derived = true})) {
+-        if (ref.row == nullptr || ref.path.empty()) continue;
++        if (ref.row == nullptr) continue;
+         switch (ref.row->kind) {
+             case AssetKind::Mesh:
+                 note(PrefetchKind::Mesh, AssetPrefetch::MeshKey(ref.path), cache.RequestMesh(ref.path));

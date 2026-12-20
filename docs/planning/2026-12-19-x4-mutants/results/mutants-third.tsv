@@ -1,0 +1,2 @@
+ap-take-waited-count	KILLED	test_assetprefetch	every hit counts as a wait | test_assetprefetch: one decode, one hit (that did not wait: it was Ready), the second take a miss | at test_assetprefetch@257 | 22s
+sm-prepare-colour	KILLED	test_sceneload	a scene that reads its pictures as data has them decoded under the colour key | test_sceneload: a display-encoded scene's colour map is requested as data, which is the key its registry will ask under | at test_sceneload@816 | 6s

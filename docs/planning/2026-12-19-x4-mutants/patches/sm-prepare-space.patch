@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -123,7 +123,7 @@
+                 note(PrefetchKind::Mesh, AssetPrefetch::MeshKey(ref.path), cache.RequestMesh(ref.path));
+                 break;
+             case AssetKind::Texture: {
+-                const bool srgb = ref.row->space != TextureSpace::Data && decodeColour;
++                const bool srgb = decodeColour;
+                 note(PrefetchKind::Texture, AssetPrefetch::TextureKey(ref.path, srgb), cache.RequestTexture(ref.path, srgb));
+                 break;
+             }

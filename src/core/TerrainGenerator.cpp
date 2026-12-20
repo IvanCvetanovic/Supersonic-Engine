@@ -32,7 +32,7 @@ bool TerrainGenerator::GenerateTerrainMesh(uint32_t width, uint32_t height, floa
     const uint32_t vertexCount = width * height;
     out.vertices.resize(vertexCount);
 
-    JobSystem::Dispatch(vertexCount, 4096u, [&out, width, height, halfW, halfH, heightScale](JobSystem::JobArgs args) {
+    const JobHandle vertexJobs = JobSystem::Dispatch(vertexCount, 4096u, [&out, width, height, halfW, halfH, heightScale](JobSystem::JobArgs args) {
         const uint32_t index = args.jobIndex;
         const uint32_t x = index % width;
         const uint32_t z = index / width;
@@ -54,13 +54,13 @@ bool TerrainGenerator::GenerateTerrainMesh(uint32_t width, uint32_t height, floa
                                     static_cast<float>(z) / static_cast<float>(height));
         out.vertices[index] = vertex;
     });
-    JobSystem::Wait();
+    vertexJobs.Wait();
 
     const uint32_t quadsX = width - 1;
     const uint32_t quadCount = quadsX * (height - 1);
     out.indices.resize(static_cast<size_t>(quadCount) * 6);
 
-    JobSystem::Dispatch(quadCount, 4096u, [&out, width, quadsX](JobSystem::JobArgs args) {
+    const JobHandle indexJobs = JobSystem::Dispatch(quadCount, 4096u, [&out, width, quadsX](JobSystem::JobArgs args) {
         const uint32_t quad = args.jobIndex;
         const uint32_t x = quad % quadsX;
         const uint32_t z = quad / quadsX;
@@ -80,7 +80,7 @@ bool TerrainGenerator::GenerateTerrainMesh(uint32_t width, uint32_t height, floa
         out.indices[base + 4] = bottomLeft;
         out.indices[base + 5] = bottomRight;
     });
-    JobSystem::Wait();
+    indexJobs.Wait();
 
     out.computeTangents();
     out.computeBounds();

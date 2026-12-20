@@ -1,0 +1,11 @@
+--- a/src/core/TickScope.hpp
++++ b/src/core/TickScope.hpp
+@@ -17,7 +17,7 @@
+ 
+ private:
+     static int& depth() {
+-        static thread_local int value = 0;
++        static int value = 0;
+         return value;
+     }
+ };

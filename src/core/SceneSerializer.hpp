@@ -54,6 +54,16 @@ public:
     // one function's. `source` names the document in the message ("Loaded 18 entities from <source>."; "snapshot" is what the text form has always said). The version of `root` is NOT
     // checked or migrated here, as DeserializeFromString never did: a caller that holds a file runs AssetVersion::Migrate first (SaveGame does).
     static SerializationResult DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals = true, const std::string& source = "snapshot");
+
+    // ADDITIVE LOAD (card X4, core/SceneMembership.hpp): the file's entities are created BESIDE the ones that exist, each with SceneMember{sceneId}, and nothing else of the world is
+    // touched: no clear, no world settings (Physics, Environment, Rendering), no clock, no event queue, no SceneGeneration bump, no SceneLoadInfo. Everything is checked before the
+    // registry is: a file that is missing, does not parse, is structurally invalid or is too new, a sceneId of 0 and a sceneId that is already loaded are each refused with a sentence and
+    // leave the registry as it was, byte for byte. Ids: a file that carries ids keeps each unless a live entity holds it or an entity still names it, in which case the entity is
+    // renumbered and the file's own references follow; Parent and JointConnectedBody resolve inside the file alone.
+    static SerializationResult DeserializeAdditive(entt::registry& registry, const std::string& filepath, SceneId sceneId);
+
+    // The same, from text (what a test loads, and what DeserializeAdditive reads the file into). `source` is the name the messages use.
+    static SerializationResult DeserializeAdditiveFromString(entt::registry& registry, const std::string& text, SceneId sceneId, const std::string& source);
 };
 
 } // namespace Supersonic

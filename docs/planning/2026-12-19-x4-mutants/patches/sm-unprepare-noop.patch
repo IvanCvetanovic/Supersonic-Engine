@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -172,7 +172,7 @@
+ }
+ 
+ void SceneManager::Unprepare(const std::string& path) {
+-    forgetBatch(path);
++    (void)path;
+ }
+ 
+ bool SceneManager::IsPrepared(const std::string& path) const {

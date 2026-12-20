@@ -1,0 +1,10 @@
+--- a/src/core/JobSystem.cpp
++++ b/src/core/JobSystem.cpp
+@@ -262,7 +262,6 @@
+         for (uint32_t group = 0; group < groupCount; ++group) {
+             Job job;
+             job.task = task;
+-            job.owner = state.get();
+             job.groupIndex = group;
+             job.begin = group * groupSize;   // below jobCount by construction, so it fits
+             job.end = static_cast<uint32_t>(

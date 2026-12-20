@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -135,7 +135,7 @@
+     entry->key = key;
+     entry->path = path;
+     entry->srgb = srgb;
+-    entry->sequence = ++m_sequence;
++    entry->sequence = 0;
+     entry->epoch = m_epoch;
+     m_entries[mapKey] = entry;
+     ++m_counts.requested;

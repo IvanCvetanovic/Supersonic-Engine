@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -143,7 +143,7 @@
+     const auto found = m_prepared.find(path);
+     if (found == m_prepared.end()) return;
+     AssetPrefetch& cache = AssetPrefetch::Get();
+-    for (const PreparedEntry& entry : found->second.entries) cache.WaitFor(static_cast<PrefetchKind>(entry.kind), entry.key);
++    (void)cache;
+ }
+ 
+ void SceneManager::forgetBatch(const std::string& path) {

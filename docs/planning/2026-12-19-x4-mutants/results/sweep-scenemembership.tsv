@@ -1,0 +1,32 @@
+# scenemembership src/core/SceneMembership.cpp lines 0-0: 31 candidate statements; suites test_sceneload,test_replay
+scenemembership:15	NOT-A-MUTANT (does not build)	return registry.ctx().find<LoadedScenes>();
+scenemembership:19	NOT-A-MUTANT (does not build)	return registry.ctx().find<const LoadedScenes>();
+scenemembership:23	NOT-A-MUTANT (does not build)	const LoadedScenes* loaded = Find(registry);
+scenemembership:24	NOT-A-MUTANT (does not build)	return loaded != nullptr && !loaded->scenes.empty();
+scenemembership:28	NOT-A-MUTANT (does not build)	const LoadedScenes* loaded = Find(registry);
+scenemembership:29	KILLED	test_sceneload,test_replay	if (loaded == nullptr) return false; | exit 139 | 3s
+scenemembership:30	NOT-A-MUTANT (does not build)	return std::any_of(loaded->scenes.begin(), loaded->scenes.end(), [id](const AdditiveScene& scene) { 
+scenemembership:34	NOT-A-MUTANT (does not build)	std::vector<entt::entity> members;
+scenemembership:35	KILLED	test_sceneload	if (id == kPrimaryScene) return members; | MembersOf(0) is empty by definition, not by the absence of a marker | 3s
+scenemembership:36	NOT-A-MUTANT (does not build)	const auto* storage = registry.storage<SceneMember>();
+scenemembership:37	NOT-A-MUTANT (does not build)	if (storage == nullptr) return members;
+scenemembership:40	NOT-A-MUTANT (does not build)	if (registry.get<SceneMember>(entity).id == id) members.push_back(entity);
+scenemembership:42	NOT-A-MUTANT (does not build)	return members;
+scenemembership:47	SURVIVED		return { false, "Scene 0 is the primary scene: a load replaces it, an unload cannot remove it (scene |  | 3s
+scenemembership:49	NOT-A-MUTANT (does not build)	LoadedScenes* loaded = Find(registry);
+scenemembership:53	KILLED	test_sceneload,test_replay	return { false, "Scene " + std::to_string(id) + " is not loaded, so there is nothing to unload (scen | unloading a scene that is not loaded is refused with a sentence | 3s
+scenemembership:58	NOT-A-MUTANT (does not build)	const std::vector<entt::entity> members = MembersOf(registry, id);
+scenemembership:59	NOT-A-MUTANT (does not build)	const std::unordered_set<entt::entity> going(members.begin(), members.end());
+scenemembership:60	NOT-A-MUTANT (does not build)	SceneSwitch::Plan plan;
+scenemembership:62	NOT-A-MUTANT (does not build)	if (going.count(entity) == 0) plan.kept.insert(entity);
+scenemembership:64	KILLED	test_sceneload	SceneSwitch::MakeRoom(registry, plan); | the three of scene 1 are gone | 3s
+scenemembership:66	NOT-A-MUTANT (does not build)	const std::string path = found->path;
+scenemembership:67	KILLED	test_sceneload	loaded->scenes.erase(std::find_if(loaded->scenes.begin(), loaded->scenes.end(), [id](const AdditiveS | only scene 2 is listed now | 3s
+scenemembership:68	KILLED	test_sceneload,test_replay	loaded->last = SceneOperation{SceneOperation::Kind::Unload, id, std::string{}, static_cast<uint32_t> | the last operation is the unload of scene 1, which took three entities; three operations were applie | 3s
+scenemembership:69	KILLED	test_sceneload	++loaded->operations; | the last operation is the unload of scene 1, which took three entities; three operations were applie | 3s
+scenemembership:71	NOT-A-MUTANT (does not build)	const std::string message = "Unloaded scene " + std::to_string(id) + " (" + path + "): " + std::to_s
+scenemembership:72	SURVIVED		SUPERSONIC_LOG_INFO("SceneMembership") << message << std::endl; |  | 3s
+scenemembership:73	NOT-A-MUTANT (does not build)	return { true, message };
+scenemembership:77	NOT-A-MUTANT (does not build)	if (LoadedScenes* loaded = Find(registry)) loaded->scenes.clear();
+scenemembership:81	KILLED	test_sceneload	if (const auto* storage = std::as_const(registry).storage<SceneMember>(); storage != nullptr && !sto | the survivors are the new world's: none keeps its marker, and no scene is listed | 2s
+scenemembership:82	KILLED	test_sceneload	ForgetAll(registry); | the survivors are the new world's: none keeps its marker, and no scene is listed | 3s

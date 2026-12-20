@@ -1,0 +1,7 @@
+# gltfloader src/core/GltfLoader.cpp lines 0-0: 6 candidate statements; suites test_gltf,test_assetprefetch
+gltfloader:176	NOT-A-MUTANT (does not build)	std::error_code existsEc, srcEc, dstEc;
+gltfloader:177	SURVIVED		if (!fs::exists(outPath, existsEc)) return false; |  | 6s
+gltfloader:180	NOT-A-MUTANT (does not build)	return !srcEc && !dstEc && cachedTime >= sourceTime;
+gltfloader:183	KILLED	test_gltf	return outPath.lexically_normal().string(); | a second load must reuse the extraction, not redo it | 5s
+gltfloader:190	NOT-A-MUTANT (does not build)	AtomicFile file(outPath.string(), /*binary*/ true, /*sweepStaleTemps*/ false);
+gltfloader:200	SURVIVED		if (extractionIsCurrent()) return outPath.lexically_normal().string(); |  | 5s

@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -90,7 +90,7 @@
+     // holds. Collected first, because forgetBatch edits the map.
+     std::vector<std::string> paths;
+     for (const auto& [path, batch] : m_prepared) paths.push_back(path);
+-    for (const std::string& path : paths) forgetBatch(path);
++    (void)paths;
+ }
+ 
+ SerializationResult SceneManager::Prepare(const std::string& path) {

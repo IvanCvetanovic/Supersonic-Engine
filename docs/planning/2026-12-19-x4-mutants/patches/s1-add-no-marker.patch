@@ -1,0 +1,10 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -913,7 +913,6 @@
+     std::vector<std::pair<entt::entity, EntityIds::Id>> renumbering;   // in file order
+     const std::vector<entt::entity> created = EntityListCodec::ReadArray(
+         registry, entities, [&](entt::entity entity, const Json::Value& node) {
+-            registry.emplace_or_replace<SceneMember>(entity, SceneMember{sceneId});
+             if (mint && node.Has("Id")) {
+                 const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+                 if (reserved.count(fileId) != 0) {

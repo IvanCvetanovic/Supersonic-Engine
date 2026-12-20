@@ -1,0 +1,2 @@
+# scenemanager-rerun src/core/SceneManager.cpp lines 103-232: 1 candidate statements; suites test_sceneload,test_assetprefetch,test_scenemanager
+scenemanager-rerun:222	KILLED	test_sceneload	progress.available = true; | a scene nobody prepared is unknown and not prepared, and the answer is available: the question could | 6s

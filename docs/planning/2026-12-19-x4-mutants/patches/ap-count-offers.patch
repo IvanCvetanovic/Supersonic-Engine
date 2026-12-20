@@ -1,0 +1,11 @@
+--- a/src/core/AssetPrefetch.cpp
++++ b/src/core/AssetPrefetch.cpp
+@@ -344,7 +344,7 @@
+             }
+             // Called without the lock: the installer asks a registry, which Takes (and locks) in its own time.
+             installer(info);
+-            if (entry->state.load(std::memory_order_acquire) == PrefetchState::Installed) ++installed;
++            ++installed;
+         }
+     }
+     return installed;

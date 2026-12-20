@@ -1,0 +1,3 @@
+# scenemembership-rerun src/core/SceneMembership.cpp lines 0-0: 2 candidate statements; suites test_sceneload,test_replay
+scenemembership-rerun:47	KILLED	test_sceneload	return { false, "Scene 0 is the primary scene: a load replaces it, an unload cannot remove it (scene | and so is unloading scene 0, with the reason: the primary scene is replaced, not unloaded | 3s
+scenemembership-rerun:72	SURVIVED		SUPERSONIC_LOG_INFO("SceneMembership") << message << std::endl; |  | 3s
