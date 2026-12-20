@@ -6,6 +6,7 @@
 
 #include "TestHarness.hpp"
 #include "core/Activation.hpp"
+#include "core/AssetDatabase.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
@@ -307,6 +308,27 @@ static void testTheFileEntryPointReadsTheFileAndTheLoadedPathIsThePathItWasGiven
     CHECK_MSG(result.ok, result.message);
     CHECK_MSG(named(registry, "FromFile") != entt::null && memberOf(registry, named(registry, "FromFile")) == 4, "the file's entity is a member of scene 4");
     CHECK_MSG(SceneMembership::Find(registry) != nullptr && !SceneMembership::Find(registry)->scenes.empty() && SceneMembership::Find(registry)->scenes[0].path == path, "and the path is the one it was loaded from");
+
+    // A refusal that needs no file does not depend on one (the id is checked before the file is read), and a file that is not there is named.
+    const std::string absent = "test_sceneload_no_such_file.scene";
+    const SerializationResult missing = SceneSerializer::DeserializeAdditive(registry, absent, 5);
+    CHECK_MSG(!missing.ok && missing.message.find("No scene file at " + absent) != std::string::npos, "a file that is not there is named: " + missing.message);
+    const SerializationResult primary = SceneSerializer::DeserializeAdditive(registry, absent, 0);
+    CHECK_MSG(!primary.ok && primary.message.find("primary scene") != std::string::npos && primary.message.find("No scene file") == std::string::npos,
+              "scene id 0 is refused for what it is, before any file is looked for: " + primary.message);
+    const SerializationResult twice = SceneSerializer::DeserializeAdditive(registry, absent, 4);
+    CHECK_MSG(!twice.ok && twice.message.find("already loaded") != std::string::npos && twice.message.find("No scene file") == std::string::npos,
+              "and so is an id that is loaded already: " + twice.message);
+}
+
+// A file that carries numbers brings a world that had none into use (the opt-in rule's other half: the file asks, the world answers).
+static void testAFileThatCarriesIdsBringsAWorldThatHadNoneIntoUse() {
+    entt::registry registry;
+    make(registry, "Local");
+    CHECK_MSG(!EntityIds::InUse(registry), "set up: the world never used numbers");
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, sceneA(true), 1, "A.scene").ok);
+    const entt::entity hub = named(registry, "Hub");
+    CHECK_MSG(EntityIds::InUse(registry) && hub != entt::null && EntityIds::Of(registry, hub) != EntityIds::kNone, "the world is in use now and the file's entities hold their numbers");
 }
 
 // ---- unload -----------------------------------------------------------------------------------------------------------------------------------------
@@ -319,8 +341,13 @@ static void testUnloadingOneSceneLeavesTheOtherAndItsHierarchyIntact() {
     CHECK_MSG(countAll(registry) == 7, "2 + 3 + 2 entities");
     if (named(registry, "Bob") == entt::null) { CHECK_MSG(false, "both scenes loaded"); return; }
 
+    Log::Clear();
     const SerializationResult result = SceneMembership::Unload(registry, 1);
     CHECK_MSG(result.ok, result.message);
+    bool logged = false;
+    for (const Log::Entry& entry : Log::Snapshot()) logged = logged || (entry.category == "SceneMembership" && entry.message == result.message);
+    CHECK_MSG(logged && result.message.find("A.scene") != std::string::npos, "the unload says what it did in the log, with the sentence it answers with (review pass: the sweep deleted the line and every suite passed)");
+    Log::Clear();
     CHECK_MSG(countAll(registry) == 4, "the three of scene 1 are gone");
     CHECK_MSG(named(registry, "Hub") == entt::null && named(registry, "Left") == entt::null && named(registry, "Right") == entt::null, "by name");
     const entt::entity bob = named(registry, "Bob");
@@ -337,7 +364,7 @@ static void testUnloadingOneSceneLeavesTheOtherAndItsHierarchyIntact() {
     const SerializationResult again = SceneMembership::Unload(registry, 1);
     CHECK_MSG(!again.ok && !again.message.empty(), "unloading a scene that is not loaded is refused with a sentence");
     const SerializationResult zero = SceneMembership::Unload(registry, 0);
-    CHECK_MSG(!zero.ok && !zero.message.empty(), "and so is unloading scene 0: the primary scene is replaced, not unloaded");
+    CHECK_MSG(!zero.ok && zero.message.find("primary scene") != std::string::npos, "and so is unloading scene 0, with the reason: the primary scene is replaced, not unloaded");
     CHECK_MSG(same(before, snapshotOf(registry)), "neither changed anything");
 }
 
@@ -385,6 +412,95 @@ static void testAnEntityThatNamedAMembersCounterIdNamesNothingAfterItsUnloadAndA
     CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, sceneA(true), 1, "A.scene").ok);
     CHECK_MSG(EntityIds::Of(registry, named(registry, "Hub")) != hubId, "loading the same scene again numbers Hub again from the counter (its first number was the counter's, and the counter does not hand one out twice)");
     CHECK_MSG(registry.get<CameraFollowComponent>(rig).target.Resolve(registry) == entt::null, "so the stale reference does not find the new copy");
+}
+
+// REVIEW PASS (X4), found by the mutants that left these three alone. A number a LIVE reference still names is not given to the file's entity either: the reference would find it.
+static void testALiveReferenceToANumberNobodyHoldsKeepsTheFilesEntityOfThatNumberFromTakingIt() {
+    entt::registry registry;
+    primaryWorld(registry);                                   // Ground 1, Player 2
+    const entt::entity rig = make(registry, "Rig");           // 3
+    const entt::entity gone = make(registry, "Gone");         // 4, and the counter stands at 5
+    const EntityIds::Id goneId = EntityIds::Of(registry, gone);
+    registry.emplace<CameraFollowComponent>(rig).target = EntityRef{goneId};
+    registry.destroy(gone);                                   // nobody holds 4 now, and a live reference still names it
+    CHECK_MSG(goneId == EntityIds::Id{4} && registry.get<CameraFollowComponent>(rig).target.Resolve(registry) == entt::null, "set up: 4 was handed out, is held by nobody and is named by the rig");
+    const std::string text = sceneText(
+        [](entt::registry& r) {
+            make(r, "F1", glm::vec3(0.0f));
+            make(r, "F2", glm::vec3(0.0f));
+            make(r, "F3", glm::vec3(0.0f));
+            make(r, "F4", glm::vec3(0.0f));   // the file's number 4
+        },
+        true);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 1, "F.scene").ok);
+    const entt::entity fourth = named(registry, "F4");
+    if (fourth == entt::null) { CHECK_MSG(false, "the file loaded"); return; }
+    CHECK_MSG(EntityIds::Of(registry, fourth) != EntityIds::Id{4}, "the file's entity 4 is numbered again: a live reference names 4");
+    CHECK_MSG(registry.get<CameraFollowComponent>(rig).target.Resolve(registry) == entt::null, "so the reference finds nothing, as it did before the load");
+}
+
+// The file's own counter: a file saved by a world that had handed out fifty-one numbers and destroyed the last thirty-one says its counter stands at 52, and an entity the load has to
+// number itself (the two whose numbers 1 and 2 a live entity holds) is numbered past it, so that a number the file's world handed out is not handed out again to a stranger.
+static void testTheFilesOwnCounterRaisesTheWorldsAndTheEntitiesTheLoadNumbersGoPastIt() {
+    entt::registry registry;
+    primaryWorld(registry);   // Ground 1, Player 2
+    const std::string text = sceneText(
+        [](entt::registry& r) {
+            std::vector<entt::entity> all;
+            const std::vector<std::string> names = [] { std::vector<std::string> n; for (int i = 0; i < 51; ++i) n.push_back("E" + std::to_string(i)); return n; }();
+            for (const std::string& name : names) all.push_back(make(r, name.c_str(), glm::vec3(0.0f)));
+            for (int i = 20; i < 51; ++i) r.destroy(all[static_cast<size_t>(i)]);
+        },
+        true);
+    CHECK_MSG(text.find("52") != std::string::npos, "set up: the file says its counter stands at 52");
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 1, "Counter.scene").ok);
+    const entt::entity first = named(registry, "E0");
+    if (first == entt::null) { CHECK_MSG(false, "the file loaded"); return; }
+    CHECK_MSG(EntityIds::Of(registry, first) >= EntityIds::Id{52}, "E0 asked for number 1, which Ground holds: it is numbered past the file's counter, not from the world's 22");
+    CHECK_MSG(EntityIds::NextToAllocate(registry) >= 54, "and the world's counter is past both numbers the load handed out");
+    const entt::entity later = make(registry, "Later");
+    CHECK_MSG(EntityIds::Of(registry, later) >= EntityIds::Id{54}, "so the next spawn is too");
+}
+
+// A file that only says where its counter stands (a NextEntityId and no entity's number) brings a world that had no allocator into use, and the counter it says is raised in the world
+// that load made: the entities it has to number are numbered from it. A game's own entity that was numbered by hand is indexed on the way (the lookup finds it afterwards).
+static void testAFilesCounterAloneBringsTheWorldIntoUseAtThatCounterAndIndexesWhatAHandNumbered() {
+    entt::registry registry;
+    const entt::entity handmade = registry.create();
+    registry.emplace<TagComponent>(handmade, "Handmade");
+    registry.emplace<IdComponent>(handmade, IdComponent{5});
+    CHECK_MSG(!EntityIds::InUse(registry) && EntityIds::Find(registry, 5) == entt::null, "set up: the world has no allocator and the lookup does not know the hand-made number");
+    std::string text = sceneA(false);
+    const size_t brace = text.find('{');
+    if (brace == std::string::npos) { CHECK_MSG(false, "set up: the file text is an object"); return; }
+    text.insert(brace + 1, "\"NextEntityId\": 40,");
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 1, "Counter.scene").ok);
+    CHECK_MSG(EntityIds::InUse(registry) && EntityIds::Find(registry, 5) == handmade, "the world is in use and the hand-made number 5 is found by the lookup");
+    const entt::entity hub = named(registry, "Hub");
+    CHECK_MSG(hub != entt::null && EntityIds::Of(registry, hub) >= EntityIds::Id{40}, "Hub, which the file does not number, is numbered from the file's counter (40), not from the world's 6");
+}
+
+// A file with no numbers, loaded into a world that has them: every entity it makes is numbered from the counter (the opt-in rule: a registry in use numbers what it is given).
+static void testAFileWithNoIdsIntoAWorldInUseNumbersEveryEntityItMakes() {
+    entt::registry registry;
+    primaryWorld(registry);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, sceneA(false), 1, "A.scene").ok);
+    std::set<EntityIds::Id> seen;
+    for (const char* name : {"Ground", "Player", "Hub", "Left", "Right"}) {
+        const entt::entity entity = named(registry, name);
+        const EntityIds::Id id = entity == entt::null ? EntityIds::kNone : EntityIds::Of(registry, entity);
+        CHECK_MSG(id != EntityIds::kNone, std::string(name) + " has a number");
+        seen.insert(id);
+    }
+    CHECK_MSG(seen.size() == 5, "five entities, five different numbers");
+}
+
+// The primary scene carries no marker, so it has no members, whatever a hand put on an entity.
+static void testScene0HasNoMembersEvenForAnEntityMarkedByHand() {
+    entt::registry registry;
+    primaryWorld(registry);
+    registry.emplace<SceneMember>(named(registry, "Ground"), SceneMember{0});
+    CHECK_MSG(SceneMembership::MembersOf(registry, 0).empty(), "MembersOf(0) is empty by definition, not by the absence of a marker");
 }
 
 // ---- what clears the list ---------------------------------------------------------------------------------------------------------------------------
@@ -863,7 +979,7 @@ static void testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse() {
     CHECK_MSG(cache.StateOf(PrefetchKind::Mesh, "file:x4/b/wall.glb") == PrefetchState::Ready && cache.StateOf(PrefetchKind::Clip, "x4/b/hum.wav") == PrefetchState::Ready, "the model and the clip");
     const SceneManager::PrepareProgress progress = scenes.Progress(level);
     CHECK_MSG(progress.available && progress.known && progress.total == 4 && progress.done == 4 && progress.failed == 0 && scenes.IsPrepared(level), "no inline decode is pending: prepared");
-    CHECK_MSG(!scenes.Progress("never_prepared.scene").known && !scenes.IsPrepared("never_prepared.scene"), "a scene nobody prepared is unknown and not prepared");
+    CHECK_MSG(scenes.Progress("never_prepared.scene").available && !scenes.Progress("never_prepared.scene").known && !scenes.IsPrepared("never_prepared.scene"), "a scene nobody prepared is unknown and not prepared, and the answer is available: the question could be asked");
     CHECK_MSG(StateHash::Compute(registry) == before && scenes.CurrentPath() == openPath && !scenes.HasPending() && !scenes.LastLoadFailed(), "and nothing of the open scene, the manager or the world moved");
 
     // A scene whose rendering is display-encoded reads its colour maps as data.
@@ -1330,6 +1446,39 @@ static void testThePrepareRehearsalSaysNothingAboutIdentitiesNoAssetAnswersTo() 
     AssetPrefetch::Get().ResetForTest();
 }
 
+// REVIEW PASS (X4), found by the statement sweep. An additive load is a real load: it says what it could not resolve, once, and its numbers start from nothing (a load's counts
+// are the last load's, which the Prepare rehearsal's quiet context and the primary load already hold).
+static void testAnAdditiveLoadReportsWhatItCouldNotResolveOnceAndStartsItsCountsFresh() {
+    const std::string level = "test_sceneload_additive_unresolved_tmp.scene";
+    writeLevel(level, "w", "x4/w/wall.png");
+    {
+        std::ifstream in(level, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string key = "\"AlbedoTexture\": \"x4/w/wall.png\"";
+        const size_t at = text.find(key);
+        CHECK_MSG(at != std::string::npos, "the picture's reference is in the file");
+        if (at != std::string::npos) {
+            text.insert(at + key.size(), ",\n        \"AlbedoTextureGuid\": \"00000000000000000000000000000001\"");
+            std::ofstream(level, std::ios::binary | std::ios::trunc) << text;
+        }
+    }
+    const auto unresolvedLines = [] {
+        int lines = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) lines += entry.category == "AssetDatabase" && entry.message.find("carry an identity") != std::string::npos ? 1 : 0;
+        return lines;
+    };
+    entt::registry registry;
+    primaryWorld(registry);
+    Log::Clear();
+    CHECK(SceneSerializer::DeserializeAdditive(registry, level, 1).ok);
+    std::remove(level.c_str());
+    CHECK_MSG(unresolvedLines() == 1 && AssetDatabase::Instance().stats().unresolved == 1, "an additive load reports the identity that resolves to nothing, once, and counts it");
+    Log::Clear();
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, sceneB(true), 2, "B.scene").ok);
+    CHECK_MSG(unresolvedLines() == 0 && AssetDatabase::Instance().stats().unresolved == 0, "and the next one starts its counts from nothing: it says nothing and the database's numbers are its own");
+}
+
 static void testABatchWhoseDecodesWereReleasedIsNotPreparedAndAPrepareAsksAgain() {
     // REVIEW PASS (X4), finding 4. The cache lets go of a decode two loads after it was asked for (AssetPrefetch::EndOfLoad), and a batch counted a released entry as finished: after two OTHER
     // loads the scene was "prepared", the bar read 100 percent, and the swap found nothing to wait for and decoded every asset on the main thread. A released entry is lost, not done.
@@ -1422,9 +1571,15 @@ static void runTests() {
     testAFileWithNoIdsIntoAWorldWithNoIdsTouchesNoIdState();
     testARefusedLoadChangesNothingAtAll();
     testTheFileEntryPointReadsTheFileAndTheLoadedPathIsThePathItWasGiven();
+    testAFileThatCarriesIdsBringsAWorldThatHadNoneIntoUse();
+    testAFilesCounterAloneBringsTheWorldIntoUseAtThatCounterAndIndexesWhatAHandNumbered();
     testUnloadingOneSceneLeavesTheOtherAndItsHierarchyIntact();
     testUnloadMakesARootOfAnEntityThatHungFromAMemberAndReleasesAJoint();
     testAnEntityThatNamedAMembersCounterIdNamesNothingAfterItsUnloadAndAReloadIsNumberedAgain();
+    testALiveReferenceToANumberNobodyHoldsKeepsTheFilesEntityOfThatNumberFromTakingIt();
+    testTheFilesOwnCounterRaisesTheWorldsAndTheEntitiesTheLoadNumbersGoPastIt();
+    testAFileWithNoIdsIntoAWorldInUseNumbersEveryEntityItMakes();
+    testScene0HasNoMembersEvenForAnEntityMarkedByHand();
     testAReplaceANewSceneAndASnapshotRestoreForgetEveryAdditiveSceneAndTheMarkerIsInNoFile();
     testASwitchFlattensTheSurvivorsAndAMemberThatCarriesPersistOnLoadIsStillUnloaded();
     testTheManagerAppliesUnloadsBeforeAdditiveLoadsInRequestOrderOneAtATime();
@@ -1453,12 +1608,13 @@ static void runTests() {
     testARefusedAdditiveLoadKeepsTheBatchForTheRetry();
     testANewSceneAgesTheCacheAsALoadDoes();
     testThePrepareRehearsalSaysNothingAboutIdentitiesNoAssetAnswersTo();
+    testAnAdditiveLoadReportsWhatItCouldNotResolveOnceAndStartsItsCountsFresh();
 
     // The review pass.
     testABatchWhoseDecodesWereReleasedIsNotPreparedAndAPrepareAsksAgain();
     testAScenePreparedUnderOneSpellingIsPreparedUnderTheEquivalentOne();
 }
 
-// The floor is the count, 347 checks (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305 and the review pass's cases the rest): nothing here depends on a device, a plugin
-// or the machine, so every configuration reaches it.
-TEST_MAIN("test_sceneload", 347)
+// The floor is the count, 381 checks (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305, the review pass's first cases 347 and the cases its mutants and sweeps asked
+// for the rest): nothing here depends on a device, a plugin or the machine, so every configuration reaches it (measured on GCC 13.3, Release).
+TEST_MAIN("test_sceneload", 381)
