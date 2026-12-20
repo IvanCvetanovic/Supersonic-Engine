@@ -256,6 +256,89 @@ static void testExtractionIsReusedNotRewritten() {
               "a second load must reuse the extraction, not redo it");
 }
 
+// REVIEW PASS (X4): the other half of the reuse rule. An extraction OLDER than its model is written again ("re-exporting the .glb makes it older and the bytes are written again, so
+// hot reload still reaches an embedded texture"); nothing held that, and a loader that reused whatever existed passed every other case. A model of its own, so that its clock can be set.
+static void testAnExtractionOlderThanItsModelIsWrittenAgain() {
+    namespace fs = std::filesystem;
+    constexpr size_t kImageBytes = 64;
+    constexpr size_t kHeaderBytes = 44;
+    const fs::path folder = fs::temp_directory_path() / "supersonic_gltf_stale";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    {
+        std::vector<char> bin(kHeaderBytes + kImageBytes, 0);
+        const float positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        std::memcpy(bin.data(), positions, sizeof(positions));
+        const uint16_t indices[3] = {0, 1, 2};
+        std::memcpy(bin.data() + 36, indices, sizeof(indices));
+        for (size_t i = 0; i < kImageBytes; ++i) bin[kHeaderBytes + i] = static_cast<char>((i * 13u + 5u) & 0xFFu);
+        std::ofstream out(folder / "stale.bin", std::ios::binary);
+        out.write(bin.data(), static_cast<std::streamsize>(bin.size()));
+    }
+    const std::string text = std::string(R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [0] } ],
+  "nodes": [ { "mesh": 0 } ],
+  "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 } ] } ],
+  "materials": [ { "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } } ],
+  "textures": [ { "source": 0 } ],
+  "images": [ { "bufferView": 2, "mimeType": "image/png" } ],
+  "buffers": [ { "byteLength": )") + std::to_string(kHeaderBytes + kImageBytes) + R"(, "uri": "stale.bin" } ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0,  "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 6  },
+    { "buffer": 0, "byteOffset": 44, "byteLength": )" + std::to_string(kImageBytes) + R"( }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] },
+    { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ]
+})";
+    const std::string path = (folder / "stale.gltf").generic_string();
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << text;
+    }
+    const auto modelTime = fs::file_time_type::clock::now() - std::chrono::hours(2);
+    fs::last_write_time(path, modelTime, ec);
+
+    const GltfLoader::Scene first = GltfLoader::Load(path);
+    CHECK_MSG(first.ok, first.error);
+    if (!first.ok || first.submeshes.empty()) { fs::remove_all(folder, ec); return; }
+    const std::string extracted = first.submeshes[0].material.albedoTexturePath;
+    CHECK(!extracted.empty());
+    const auto sizeOf = [&](const std::string& file) {
+        std::error_code sizeEc;
+        const auto size = fs::file_size(file, sizeEc);
+        return sizeEc ? uintmax_t{0} : size;
+    };
+    CHECK_EQ(static_cast<size_t>(sizeOf(extracted)), kImageBytes);
+
+    // An old extraction (older than the model by an hour) with the wrong bytes: the next load writes it again.
+    {
+        std::ofstream out(extracted, std::ios::binary | std::ios::trunc);
+        out << "stale";
+    }
+    fs::last_write_time(extracted, modelTime - std::chrono::hours(1), ec);
+    CHECK_EQ(static_cast<size_t>(sizeOf(extracted)), size_t{5});
+    const GltfLoader::Scene second = GltfLoader::Load(path);
+    CHECK_MSG(second.ok && !second.submeshes.empty() && second.submeshes[0].material.albedoTexturePath == extracted, "the same path is answered");
+    CHECK_MSG(sizeOf(extracted) == kImageBytes, "an extraction older than its model is written again: " + std::to_string(sizeOf(extracted)) + " bytes");
+
+    // And one that is NEWER than the model is the answer as it stands (the reuse rule's other side).
+    {
+        std::ofstream out(extracted, std::ios::binary | std::ios::trunc);
+        out << "newer";
+    }
+    fs::last_write_time(extracted, fs::file_time_type::clock::now(), ec);
+    const GltfLoader::Scene third = GltfLoader::Load(path);
+    CHECK_MSG(third.ok && sizeOf(extracted) == 5, "an extraction newer than its model is reused as it stands");
+    fs::remove(extracted, ec);
+    fs::remove_all(folder, ec);
+}
+
 // Two models with the same FILENAME in different folders must not extract over
 // each other. The stem alone is not a key, and combined with the freshness
 // check the failure is worse than last-write-wins: load the older model second,
@@ -1226,6 +1309,7 @@ static void runTests() {
     testTheRestOfTheMaterialIsReadToo();
     testEmbeddedImagesAreExtracted();
     testExtractionIsReusedNotRewritten();
+    testAnExtractionOlderThanItsModelIsWrittenAgain();
     testTwoModelsNamedTheSameDoNotCollide();
     testTheExtractedNameIsPortable();
     testMissingFileFails();
@@ -1233,6 +1317,6 @@ static void runTests() {
     testWhatTheRedChannelIsAllowedToMean();
 }
 
-// 364 checks measured (GCC 13.3, Release; no check depends on the configuration or on a device). The floor was 250, from before the importer's hardening cases; X4's review pass
-// raised it to what the suite does now, so that a case that stops running is a failure.
-TEST_MAIN("test_gltf", 364)
+// 371 checks measured (GCC 13.3, Release, and under ThreadSanitizer; no check depends on the configuration or on a device). The floor was 250, from before the importer's hardening cases;
+// X4's review pass raised it to what the suite does now (the atomic extraction's cases 364, the stale extraction's 371), so that a case that stops running is a failure.
+TEST_MAIN("test_gltf", 371)
