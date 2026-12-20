@@ -10,6 +10,7 @@
 
 #include "TestHarness.hpp"
 #include "core/JobSystem.hpp"
+#include "core/Log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -252,7 +253,7 @@ static void testADefaultHandleNamesNoJobAndANullTaskIsAFailedOne() {
 
     JobSystem::Shutdown();
     const JobHandle null = JobSystem::Submit(nullptr);
-    CHECK_MSG(null.Valid() && null.IsDone() && null.Failed() && !null.Error().empty(), "a null task is a handle that is done and failed, with a reason");
+    CHECK_MSG(null.Valid() && null.IsDone() && null.Failed() && null.Error() == "no task", "a null task is a handle that is done and failed, with a reason, and the reason is the one the null task has (not what calling an empty function throws)");
 }
 
 static void testSubmitRunsInlineWithoutAPoolAndTheHandleIsAlreadyDone() {
@@ -319,6 +320,7 @@ static void testAThrowingSubmittedJobIsTheHandlesAndTheFenceStillOpens() {
     for (const bool pool : {false, true}) {
         JobSystem::Shutdown();
         if (pool) JobSystem::Initialize(2);
+        Log::Clear();
         const JobHandle thrower = JobSystem::Submit([] { throw std::runtime_error("boom"); });
         const JobHandle odd = JobSystem::Submit([] { throw 42; });
         const JobHandle fine = JobSystem::Submit([] {});
@@ -331,6 +333,16 @@ static void testAThrowingSubmittedJobIsTheHandlesAndTheFenceStillOpens() {
         CHECK_MSG(fine.IsDone() && !fine.Failed() && fine.Error().empty(), "and a job that did not throw is not failed" + where);
         JobSystem::Wait();   // the counter came down for every one of them: this returns
         CHECK_MSG(!JobSystem::IsBusy(), "so the pool is idle" + where);
+        // REVIEW PASS (X4): a job that threw is said once in the log (nobody may be waiting on its handle), each in its own words; found by the statement sweep, which deleted both lines and passed.
+        bool saidBoom = false, saidOdd = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level != Log::Level::Error || entry.category != "JobSystem") continue;
+            if (entry.message.find("Job threw: boom") != std::string::npos) saidBoom = true;
+            if (entry.message.find("Job threw a non-std exception") != std::string::npos) saidOdd = true;
+        }
+        CHECK_MSG(saidBoom, "a std exception a job threw is logged as an error of the job system, with its message" + where);
+        CHECK_MSG(saidOdd, "and so is anything else" + where);
+        Log::Clear();
     }
     JobSystem::Shutdown();
 }
@@ -500,6 +512,9 @@ static void testAHandlesWaitRunsOnlyItsOwnWorkAndNeverAnotherJobsDecode() {
         while (!release.load()) std::this_thread::yield();
     });
     while (!blockerStarted.load()) std::this_thread::yield();
+    // A job nobody owns (Execute's: fire and forget) queued ahead of them as well: a handle's wait is no more its business than the decodes are.
+    std::atomic<int> anonymousRan{0};
+    JobSystem::Execute([&] { anonymousRan.fetch_add(1); });
     std::atomic<int> decodesRan{0};
     std::atomic<int> decodesOnTheCaller{0};
     std::vector<JobHandle> decodes;
@@ -520,6 +535,7 @@ static void testAHandlesWaitRunsOnlyItsOwnWorkAndNeverAnotherJobsDecode() {
     const JobHandle mine = JobSystem::Submit([&] { own = 7; });
     mine.Wait();
     CHECK_MSG(own == 7 && decodesRan.load() == 0, "a submitted job's wait ran that job, jumping the queue, and none of the others");
+    CHECK_MSG(anonymousRan.load() == 0, "and neither wait ran the job nobody owns that was queued first (ran " + std::to_string(anonymousRan.load()) + ")");
     CHECK_MSG(!blocker.IsDone(), "the worker was held throughout: nothing but this thread could have run any of it");
 
     release.store(true);
@@ -528,6 +544,8 @@ static void testAHandlesWaitRunsOnlyItsOwnWorkAndNeverAnotherJobsDecode() {
         while (!decode.IsDone()) std::this_thread::yield();
     }
     CHECK_MSG(decodesRan.load() == 3 && decodesOnTheCaller.load() == 0, "the three ran, on the worker, when it was free");
+    JobSystem::Wait();   // the pool's own wait helps with anything queued and returns when nothing is
+    CHECK_MSG(anonymousRan.load() == 1, "the job nobody owns ran once, when the pool was waited for");
     blocker.Wait();
     JobSystem::Wait();
     JobSystem::Shutdown();
@@ -592,5 +610,6 @@ static void runTests() {
 
 // X4, step 2: nine cases of Submit and its handle (inline and on a worker, a wait that is one job's and not the pool's, an exception kept on the handle, a value, a job that waits for its own
 // job on a pool smaller than the jobs, four threads submitting at once, a handle that outlives Shutdown) make it 75 (GCC 13.3, Release; nothing here depends on the machine). Step 3's
-// three Dispatch cases make 84 and the review pass's two (a wait that runs only its own work) make 90.
-TEST_MAIN("test_jobs", 90)
+// three Dispatch cases make 84 and the review pass's two (a wait that runs only its own work) make 90; the sweep's survivors (the pool's anonymous job a wait must not run, the null task's own
+// message, the two log lines of a job that threw) make 96. Measured on GCC 13.3, Release, and again under ThreadSanitizer (RelWithDebInfo): 96 in both.
+TEST_MAIN("test_jobs", 96)
