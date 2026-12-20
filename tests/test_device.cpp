@@ -1303,6 +1303,19 @@ static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(D
         CHECK_MSG(textures.Acquire(wide, false, textures.GetFlatNormalTexture()) == textures.GetFlatNormalTexture(), "cache on: the same normal map is the same flat normal, not the checker");
         CHECK_MSG(textures.Acquire(wide, false, textures.GetCheckerTexture()) == textures.GetFlatNormalTexture(), "and the first asker's fallback is the one kept, as with the cache off");
         CHECK_MSG(errorsAbout(wide) == plainErrors, "with the same one line in the log: " + std::to_string(errorsAbout(wide)));
+
+        // What Prewarm ANSWERS (the app's installer ignores it, so the answers are held here, by the review pass's mutants): false for a picture nobody asked the cache for (a prewarm
+        // reads no file itself), true for a ready one it uploaded, false for a key the registry already holds although the cache has a ready entry for it.
+        const std::string small = (folder / "small.png").generic_string();
+        writeSolidPng(small, 2, 2, 90);
+        const size_t held = textures.Size();
+        CHECK_MSG(!textures.Prewarm(small, true) && textures.Size() == held, "a picture the cache was never asked for is not uploaded by a prewarm, which reads no file itself");
+        CHECK(cache.RequestTexture(small, true));
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(small, true));
+        CHECK_MSG(textures.Prewarm(small, true) && textures.Size() == held + 1, "a ready one is uploaded and the answer is true");
+        CHECK(cache.RequestTexture(small, true));
+        cache.WaitFor(PrefetchKind::Texture, AssetPrefetch::TextureKey(small, true));
+        CHECK_MSG(!textures.Prewarm(small, true) && textures.Size() == held + 1, "a key the registry holds is not uploaded twice, though the cache has a ready entry for it");
         cache.SetInstaller(PrefetchKind::Texture, nullptr);
     }
     f.device->GetDevice().waitIdle();
@@ -1356,7 +1369,8 @@ int main() {
     // and SUPERSONIC_TEST_COMPACT_SCENE=1; the layers take one off each (163 and 158), which was the floor. X4 step 3's prefetch case adds 26 checks to every leg
     // and its closing pass four more, the mesh cache's Invalidate (measured with no layers, GCC 13.3, Release, lavapipe: 194 plain and 189 with
     // SUPERSONIC_TEST_COMPACT_SCENE=1, 194 with SUPERSONIC_TEST_VULKAN_1_0=1); the layers take one off the compact one, 188, which was the floor. The review pass's case of a picture the device
-    // refuses (finding 6) adds nine to every leg (measured the same way: 203, 198 compact, 203 for Vulkan 1.0), so the floor is 197. That case has no check that depends on the layers or
+    // refuses (finding 6) adds nine to every leg and the answers of `Prewarm` (what the sweep and the mutants asked for) five more (measured the same way, GCC 13.3, Release, lavapipe:
+    // 208 plain, 203 with SUPERSONIC_TEST_COMPACT_SCENE=1, 208 with SUPERSONIC_TEST_VULKAN_1_0=1), so the floor is 202. Those cases have no check that depend on the layers or
     // the scene set, so the one the layers take off is the same one; the validation tree itself was NOT built or run at this pass (it needs a tree of its own).
-    return ::test::summary("test_device", 197);
+    return ::test::summary("test_device", 202);
 }
