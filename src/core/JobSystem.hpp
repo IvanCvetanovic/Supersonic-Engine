@@ -29,8 +29,10 @@ class JobSystem;
 // before the job runs costs the job nothing). `IsDone()` is an acquire load of a flag the job's worker stores with release AFTER it has written everything it produced, so a thread that
 // reads `true` reads the job's results too. `Failed()` and `Error()` may be read once `IsDone()`; a job that throws is a job that finished, with its message kept here and logged once.
 //
-// `Wait()` is this job's wait and not the pool's: the calling thread runs queued jobs until THIS one is done, and returns while unrelated jobs are still running. It is safe to call from
-// inside a job (it helps rather than blocks, so a job that waits for a job it submitted cannot starve the pool), which the global `JobSystem::Wait()` is not.
+// `Wait()` is this job's wait and not the pool's: the calling thread runs the work that belongs to THIS handle (the job it names if that is still queued, or the queued groups of the
+// dispatch it names) until it is done, and returns while unrelated jobs are still running or queued. It runs no other job: a frame's own wait must not take as long as a level's decode
+// that happened to be queued ahead of it, and a decode that waits for its own dispatch must not run the next decode inside that wait. It is safe to call from inside a job (it helps with
+// its own work rather than blocks, so a job that waits for a job it submitted, or for its own dispatch, cannot starve the pool), which the global `JobSystem::Wait()` is not.
 class JobHandle {
 public:
     JobHandle() = default;
@@ -135,7 +137,10 @@ public:
 
 private:
     friend class JobHandle;
-    static bool tryRunOneJob();
+    // Runs one queued job on the calling thread: the front of the queue, or - with `onlyOwnedBy` - the first job whose handle state that is (a handle's own work). False when there is none.
+    static bool tryRunOneJob(const void* onlyOwnedBy = nullptr);
+    // Execute and Submit: queues `task` (inline when no pool runs). `owner` is the state of the handle that will say it is done, null for none.
+    static void enqueue(const std::function<void()>& task, const void* owner);
 };
 
 } // namespace Supersonic

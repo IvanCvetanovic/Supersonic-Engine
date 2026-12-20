@@ -487,6 +487,76 @@ static void testAJobCanDispatchAndWaitForItsOwnDispatch() {
     }
 }
 
+static void testAHandlesWaitRunsOnlyItsOwnWorkAndNeverAnotherJobsDecode() {
+    // REVIEW PASS (X4), finding 5. A wait on a handle used to run whatever job was at the front of the queue, so a frame's own Dispatch(...).Wait() (the particles', the terrain's) that was
+    // made while a level's decodes were queued ran one of those decodes on the calling thread and took as long as it did. One worker, held by a job that does not end until the test says so;
+    // three jobs that stand for decodes queued behind it; a dispatch and a submitted job of the waiter's own made after them. Waiting for either must run that work and nothing else.
+    JobSystem::Initialize(1);
+    const std::thread::id caller = std::this_thread::get_id();
+    std::atomic<bool> blockerStarted{false};
+    std::atomic<bool> release{false};
+    const JobHandle blocker = JobSystem::Submit([&] {
+        blockerStarted.store(true);
+        while (!release.load()) std::this_thread::yield();
+    });
+    while (!blockerStarted.load()) std::this_thread::yield();
+    std::atomic<int> decodesRan{0};
+    std::atomic<int> decodesOnTheCaller{0};
+    std::vector<JobHandle> decodes;
+    for (int i = 0; i < 3; ++i) {
+        decodes.push_back(JobSystem::Submit([&] {
+            decodesRan.fetch_add(1);
+            if (std::this_thread::get_id() == caller) decodesOnTheCaller.fetch_add(1);
+        }));
+    }
+
+    std::atomic<int> items{0};
+    JobSystem::Dispatch(400u, 50u, [&](JobSystem::JobArgs) { items.fetch_add(1); }).Wait();
+    CHECK_EQ(items.load(), 400);
+    CHECK_MSG(decodesRan.load() == 0 && decodesOnTheCaller.load() == 0,
+              "a dispatch's wait ran the dispatch's own groups and none of the three jobs queued ahead of them (ran " + std::to_string(decodesRan.load()) + ")");
+
+    int own = 0;
+    const JobHandle mine = JobSystem::Submit([&] { own = 7; });
+    mine.Wait();
+    CHECK_MSG(own == 7 && decodesRan.load() == 0, "a submitted job's wait ran that job, jumping the queue, and none of the others");
+    CHECK_MSG(!blocker.IsDone(), "the worker was held throughout: nothing but this thread could have run any of it");
+
+    release.store(true);
+    // Polled and not waited for: a wait for one of them would run it here (its own work), which is the rule and not what this line looks at.
+    for (const JobHandle& decode : decodes) {
+        while (!decode.IsDone()) std::this_thread::yield();
+    }
+    CHECK_MSG(decodesRan.load() == 3 && decodesOnTheCaller.load() == 0, "the three ran, on the worker, when it was free");
+    blocker.Wait();
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
+static void testAJobThatWaitsForItsOwnDispatchDoesNotRunTheNextJobInsideItsWait() {
+    // REVIEW PASS (X4), finding 14. A glTF decoded on a worker dispatches its tangents and waits. When that wait ran the next queued job, which did the same, the stack of the first held
+    // every queued decode (forty models, forty frames deep) and every one of them finished at the same instant, when the chain unwound. Each job here notes how many jobs are open on its
+    // own thread: with a wait that runs only its own groups it is one, however many are queued.
+    JobSystem::Initialize(1);
+    static thread_local int open = 0;
+    std::atomic<int> deepest{0};
+    std::vector<JobHandle> handles;
+    for (int i = 0; i < 8; ++i) {
+        handles.push_back(JobSystem::Submit([&] {
+            ++open;
+            int seen = deepest.load();
+            while (open > seen && !deepest.compare_exchange_weak(seen, open)) {}
+            std::vector<int> cells(600, 0);
+            JobSystem::Dispatch(600u, 40u, [&cells](JobSystem::JobArgs args) { cells[args.jobIndex] = 1; }).Wait();
+            --open;
+        }));
+    }
+    for (const JobHandle& handle : handles) handle.Wait();
+    CHECK_MSG(deepest.load() == 1, "no job ran inside another's wait: the deepest nesting was " + std::to_string(deepest.load()));
+    JobSystem::Wait();
+    JobSystem::Shutdown();
+}
+
 static void runTests() {
     testDispatchRunsInlineWithoutAPool();
     testEveryItemRunsExactlyOnce();
@@ -514,8 +584,13 @@ static void runTests() {
     testADispatchHandsBackItsOwnCompletion();
     testADispatchesWaitDoesNotWaitForEveryOtherJob();
     testAJobCanDispatchAndWaitForItsOwnDispatch();
+
+    // Review pass: a wait runs its own work only.
+    testAHandlesWaitRunsOnlyItsOwnWorkAndNeverAnotherJobsDecode();
+    testAJobThatWaitsForItsOwnDispatchDoesNotRunTheNextJobInsideItsWait();
 }
 
 // X4, step 2: nine cases of Submit and its handle (inline and on a worker, a wait that is one job's and not the pool's, an exception kept on the handle, a value, a job that waits for its own
-// job on a pool smaller than the jobs, four threads submitting at once, a handle that outlives Shutdown) make it 75 (GCC 13.3, Release; nothing here depends on the machine).
-TEST_MAIN("test_jobs", 84)
+// job on a pool smaller than the jobs, four threads submitting at once, a handle that outlives Shutdown) make it 75 (GCC 13.3, Release; nothing here depends on the machine). Step 3's
+// three Dispatch cases make 84 and the review pass's two (a wait that runs only its own work) make 90.
+TEST_MAIN("test_jobs", 90)

@@ -20,6 +20,8 @@ struct Job {
     uint32_t end{0};
     // Called once after the group's items have run (or one of them threw), before the pool's counter comes down: a dispatch's handle counts its groups through it.
     std::function<void()> finished;
+    // The state of the handle that says this job is done (a Submit's, a Dispatch's); null for Execute, which has none. A handle's Wait runs jobs with ITS state here and no others.
+    const void* owner{nullptr};
 };
 
 struct Pool {
@@ -51,15 +53,21 @@ unsigned int JobSystem::ThreadCount() {
     return static_cast<unsigned int>(pool().workers.size());
 }
 
-bool JobSystem::tryRunOneJob() {
+bool JobSystem::tryRunOneJob(const void* onlyOwnedBy) {
     Pool& p = pool();
 
     Job job;
     {
         std::lock_guard<std::mutex> lock(p.mutex);
-        if (p.queue.empty()) return false;
-        job = std::move(p.queue.front());
-        p.queue.pop_front();
+        // The front of the queue, or - for a handle's wait - the first job that handle owns. A waiter that ran whatever was at the front ran another job's work in the middle of its
+        // own wait (a level's glTF decode inside a frame's particle dispatch), and nested: a decode that waits for its own tangents ran the next decode inside that wait.
+        auto next = p.queue.begin();
+        if (onlyOwnedBy != nullptr) {
+            next = std::find_if(p.queue.begin(), p.queue.end(), [onlyOwnedBy](const Job& queued) { return queued.owner == onlyOwnedBy; });
+        }
+        if (next == p.queue.end()) return false;
+        job = std::move(*next);
+        p.queue.erase(next);
     }
 
     // The counter must come down even if the job throws. Leaking it once hangs
@@ -143,10 +151,11 @@ bool JobHandle::IsDone() const {
 }
 
 void JobHandle::Wait() const {
-    // Runs queued jobs while this one is not done, as JobSystem::Wait does for all of them. The job this handle names is either still queued (and the first thing a thread that helps may pop),
-    // running on a worker (a yield and a look again), or done.
+    // Runs what is queued FOR THIS HANDLE while it is not done: the job it names, or the groups of the dispatch it names. Nothing else. The work is either still queued (this thread
+    // takes it, ahead of whatever else is queued), or running on a worker or on another waiter (a yield and a look again), or done. Helping with ANY queued job, as JobSystem::Wait
+    // does for the pool, made a frame's own wait run a level's decodes (review pass, finding 5) and nest them (finding 14); it is the pool owner's wait that may do that.
     while (!IsDone()) {
-        if (!JobSystem::tryRunOneJob()) std::this_thread::yield();
+        if (!JobSystem::tryRunOneJob(m_state.get())) std::this_thread::yield();
     }
 }
 
@@ -187,11 +196,15 @@ JobHandle JobSystem::Submit(std::function<void()> task) {
         state->done.store(true, std::memory_order_release);
     };
 
-    Execute(wrapped);   // inline, here, when the pool is not running
+    enqueue(wrapped, state.get());   // inline, here, when the pool is not running
     return handle;
 }
 
 void JobSystem::Execute(const std::function<void()>& task) {
+    enqueue(task, nullptr);
+}
+
+void JobSystem::enqueue(const std::function<void()>& task, const void* owner) {
     if (!task) return;
 
     if (!IsInitialized()) {
@@ -207,6 +220,7 @@ void JobSystem::Execute(const std::function<void()>& task) {
         job.task = [task](JobArgs) { task(); };
         job.begin = 0;
         job.end = 1;
+        job.owner = owner;
         p.queue.push_back(std::move(job));
     }
     p.wake.notify_one();
@@ -248,6 +262,7 @@ JobHandle JobSystem::Dispatch(uint32_t jobCount, uint32_t groupSize,
         for (uint32_t group = 0; group < groupCount; ++group) {
             Job job;
             job.task = task;
+            job.owner = state.get();
             job.groupIndex = group;
             job.begin = group * groupSize;   // below jobCount by construction, so it fits
             job.end = static_cast<uint32_t>(

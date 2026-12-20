@@ -575,7 +575,8 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
     // and the ECS iteration above is not.
     //
     // The fence is these dispatches' own, one handle each (X4, step 3), and not the pool's: a frame's particles
-    // never wait for a prefetch decode that is running on a worker for the level after this one.
+    // never wait for a prefetch decode that is running on a worker for the level after this one, and the wait runs only these dispatches' own groups: a decode queued ahead of them is
+    // left to a worker and not run on this thread (JobHandle::Wait; review pass, finding 5).
     std::vector<JobHandle> integrations;
     integrations.reserve(moving.size());
     for (ParticleEmitterComponent* emitter : moving) {
