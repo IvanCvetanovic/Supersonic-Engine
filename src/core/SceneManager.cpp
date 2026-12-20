@@ -187,7 +187,8 @@ void SceneManager::Unprepare(const std::string& path) {
 
 bool SceneManager::IsPrepared(const std::string& path) const {
     const PrepareProgress progress = Progress(path);
-    return progress.available && progress.known && progress.lost == 0 && progress.done == progress.total;
+    // A decode that was released is `lost`, and not `done` (measure): done == total holds only when every one of them is held, ready, installed or failed, so no separate test of `lost`.
+    return progress.available && progress.known && progress.done == progress.total;
 }
 
 SceneManager::PrepareProgress SceneManager::measure(const PreparedBatch& batch) const {
