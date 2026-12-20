@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -533,7 +533,7 @@
+         if (anyMember && registry.all_of<SceneMember>(entity)) {
+             hash = mix(hash, &kSceneMemberDomain, sizeof(kSceneMemberDomain));
+             const uint32_t scene = registry.get<SceneMember>(entity).id;
+-            hash = mix(hash, &scene, sizeof(scene));
++            (void)scene;
+         }
+ 
+         // Addition, so the order entities are visited in cannot change the

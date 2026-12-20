@@ -1,0 +1,11 @@
+--- a/src/core/JobSystem.cpp
++++ b/src/core/JobSystem.cpp
+@@ -62,7 +62,7 @@
+         // The front of the queue, or - for a handle's wait - the first job that handle owns. A waiter that ran whatever was at the front ran another job's work in the middle of its
+         // own wait (a level's glTF decode inside a frame's particle dispatch), and nested: a decode that waits for its own tangents ran the next decode inside that wait.
+         auto next = p.queue.begin();
+-        if (onlyOwnedBy != nullptr) {
++        if (false && onlyOwnedBy != nullptr) {
+             next = std::find_if(p.queue.begin(), p.queue.end(), [onlyOwnedBy](const Job& queued) { return queued.owner == onlyOwnedBy; });
+         }
+         if (next == p.queue.end()) return false;

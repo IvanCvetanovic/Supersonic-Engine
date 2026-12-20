@@ -1,0 +1,10 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -947,7 +947,6 @@
+     if (loaded == nullptr) loaded = &registry.ctx().emplace<LoadedScenes>();
+     loaded->scenes.push_back(AdditiveScene{sceneId, source, static_cast<uint32_t>(created.size())});
+     loaded->last = SceneOperation{SceneOperation::Kind::Additive, sceneId, source, static_cast<uint32_t>(created.size())};
+-    ++loaded->operations;
+ 
+     return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + " as scene " + std::to_string(sceneId) + "." };
+ }

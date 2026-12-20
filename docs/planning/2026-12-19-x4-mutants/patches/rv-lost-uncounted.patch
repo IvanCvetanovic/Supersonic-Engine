@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -198,7 +198,7 @@
+     for (const PreparedEntry& entry : batch.entries) {
+         switch (cache.StateOf(static_cast<PrefetchKind>(entry.kind), entry.key)) {
+             case PrefetchState::Pending: break;   // a worker is on it: neither done nor lost
+-            case PrefetchState::None: ++progress.lost; break;   // released (two loads old, or its file changed): nothing there to take, which is not the same as finished
++            case PrefetchState::None: break;   // released (two loads old, or its file changed): nothing there to take, which is not the same as finished
+             case PrefetchState::Failed: ++progress.done; ++progress.failed; break;
+             case PrefetchState::Ready:
+             case PrefetchState::Installed: ++progress.done; break;

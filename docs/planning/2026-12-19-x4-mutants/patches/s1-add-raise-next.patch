@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -926,7 +926,7 @@
+ 
+     if (mint) {
+         // The counter never goes down: what the load has to number itself (an entity the file does not number, one it renumbered) is numbered past every number the counter has handed out, and the file's own NextEntityId only ever raises it.
+-        EntityIds::RaiseNext(registry, declaredNext);
++        (void)declaredNext;
+         for (const entt::entity entity : created) {
+             if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
+         }

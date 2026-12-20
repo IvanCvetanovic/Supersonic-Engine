@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -879,7 +879,7 @@
+     }
+     if (const LoadedScenes* loaded = SceneMembership::Find(registry)) {
+         for (const AdditiveScene& scene : loaded->scenes) {
+-            if (scene.id == sceneId) {
++            if (false) {
+                 return { false, "Scene " + std::to_string(sceneId) + " is already loaded (from " + scene.path + "): unload it first, or load " + source +
+                                     " under another id (scene untouched)." };
+             }

@@ -1,0 +1,10 @@
+--- a/src/core/SceneMembership.cpp
++++ b/src/core/SceneMembership.cpp
+@@ -32,7 +32,6 @@
+ 
+ std::vector<entt::entity> MembersOf(const entt::registry& registry, SceneId id) {
+     std::vector<entt::entity> members;
+-    if (id == kPrimaryScene) return members;
+     const auto* storage = registry.storage<SceneMember>();
+     if (storage == nullptr) return members;
+     // The registry's own view order, which is what an unload destroys in: the order is a function of the history, as it is for a Switch.

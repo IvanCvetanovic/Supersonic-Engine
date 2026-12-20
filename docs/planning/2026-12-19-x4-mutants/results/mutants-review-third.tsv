@@ -1,0 +1,2 @@
+rv-gltf-reuse-always	KILLED	test_gltf	an extraction older than its model is reused (hot reload of an embedded texture stops working) | test_gltf: an extraction older than its model is written again: 5 bytes | at test_gltf@328 | 5s
+s1-add-raise-next	KILLED	test_sceneload	the file's own NextEntityId never raises the counter | test_sceneload: E0 asked for number 1, which Ground holds: it is numbered past the file's counter, not from the world's 22 | at test_sceneload@432,433,435 | 6s

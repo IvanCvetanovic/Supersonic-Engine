@@ -1,0 +1,41 @@
+# jobsystem src/core/JobSystem.cpp lines 0-0: 40 candidate statements; suites test_jobs
+jobsystem:22	NOT-A-MUTANT (does not build)	std::function<void()> finished;
+jobsystem:24	NOT-A-MUTANT (does not build)	const void* owner{nullptr};
+jobsystem:64	NOT-A-MUTANT (does not build)	auto next = p.queue.begin();
+jobsystem:66	KILLED	test_jobs	next = std::find_if(p.queue.begin(), p.queue.end(), [onlyOwnedBy](const Job& queued) { return queued | a dispatch's wait ran the dispatch's own groups and none of the three jobs queued ahead of them (ran | 2s
+jobsystem:68	KILLED	test_jobs	if (next == p.queue.end()) return false; | exit 139 | 2s
+jobsystem:69	KILLED	test_jobs	job = std::move(*next); | (over two minutes: a hang) | 42s
+jobsystem:70	KILLED	test_jobs	p.queue.erase(next); | (over two minutes: a hang) | 43s
+jobsystem:86	KILLED	test_jobs	if (job.finished) job.finished(); | (over two minutes: a hang) | 42s
+jobsystem:150	NOT-A-MUTANT (does not build)	return m_state == nullptr || m_state->done.load(std::memory_order_acquire);
+jobsystem:158	KILLED	test_jobs	if (!JobSystem::tryRunOneJob(m_state.get())) std::this_thread::yield(); | (over two minutes: a hang) | 42s
+jobsystem:163	NOT-A-MUTANT (does not build)	return m_state != nullptr && IsDone() && m_state->failed;
+jobsystem:167	NOT-A-MUTANT (does not build)	static const std::string none;
+jobsystem:168	NOT-A-MUTANT (does not build)	return (m_state != nullptr && IsDone()) ? m_state->error : none;
+jobsystem:172	NOT-A-MUTANT (does not build)	JobHandle handle;
+jobsystem:173	KILLED	test_jobs	handle.m_state = std::make_shared<JobHandle::State>(); | exit 139 | 2s
+jobsystem:174	NOT-A-MUTANT (does not build)	std::shared_ptr<JobHandle::State> state = handle.m_state;
+jobsystem:177	KILLED	test_jobs	state->failed = true; | a null task is a handle that is done and failed, with a reason | 2s
+jobsystem:178	KILLED	test_jobs	state->error = "no task"; | a null task is a handle that is done and failed, with a reason | 2s
+jobsystem:179	KILLED	test_jobs	state->done.store(true, std::memory_order_release); | a null task is a handle that is done and failed, with a reason | 2s
+jobsystem:180	SURVIVED		return handle; |  | 2s
+jobsystem:186	KILLED	test_jobs	task(); | (over two minutes: a hang) | 42s
+jobsystem:188	KILLED	test_jobs	state->failed = true; | a std exception is kept, with its message (inline) | 2s
+jobsystem:189	KILLED	test_jobs	state->error = e.what(); | a std exception is kept, with its message (inline) | 2s
+jobsystem:190	SURVIVED		SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw: " << e.what() << std::endl; |  | 2s
+jobsystem:192	KILLED	test_jobs	state->failed = true; | anything else is a failure with a message (inline) | 2s
+jobsystem:193	KILLED	test_jobs	state->error = "a non-std exception"; | anything else is a failure with a message (inline) | 2s
+jobsystem:194	SURVIVED		SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw a non-std exception." << std::endl; |  | 2s
+jobsystem:196	KILLED	test_jobs	state->done.store(true, std::memory_order_release); | (over two minutes: a hang) | 42s
+jobsystem:200	NOT-A-MUTANT (does not build)	return handle;
+jobsystem:204	NOT-A-MUTANT (does not build)	enqueue(task, nullptr);
+jobsystem:223	NOT-A-MUTANT (does not build)	job.owner = owner;
+jobsystem:231	KILLED	test_jobs	if (jobCount == 0 || !task) return JobHandle(); | exit 134 | 2s
+jobsystem:248	KILLED	test_jobs	return JobHandle(); | both items run with a group size larger than the job count | 2s
+jobsystem:253	NOT-A-MUTANT (does not build)	JobHandle handle;
+jobsystem:254	KILLED	test_jobs	handle.m_state = std::make_shared<JobHandle::State>(); | exit 139 | 2s
+jobsystem:255	NOT-A-MUTANT (does not build)	auto remaining = std::make_shared<std::atomic<uint32_t>>(groupCount);
+jobsystem:256	NOT-A-MUTANT (does not build)	std::shared_ptr<JobHandle::State> state = handle.m_state;
+jobsystem:265	KILLED	test_jobs	job.owner = state.get(); | (over two minutes: a hang) | 42s
+jobsystem:272	KILLED	test_jobs	state->done.store(true, std::memory_order_release); | (over two minutes: a hang) | 42s
+jobsystem:279	NOT-A-MUTANT (does not build)	return handle;

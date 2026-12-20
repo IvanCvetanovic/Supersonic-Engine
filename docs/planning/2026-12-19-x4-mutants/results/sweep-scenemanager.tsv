@@ -1,0 +1,62 @@
+# scenemanager src/core/SceneManager.cpp lines 103-232: 61 candidate statements; suites test_sceneload,test_assetprefetch,test_scenemanager
+scenemanager:104	NOT-A-MUTANT (does not build)	const std::string key = batchKey(path);
+scenemanager:107	KILLED	test_sceneload	if (const auto found = m_prepared.find(key); found != m_prepared.end() && measure(found->second).los | the second call says so: Preparing test_sceneload_twice_tmp.scene: 4 decode(s) asked for. | 4s
+scenemanager:111	NOT-A-MUTANT (does not build)	entt::registry staging;
+scenemanager:112	NOT-A-MUTANT (does not build)	SerializationResult parsed;
+scenemanager:114	KILLED	test_sceneload	AssetDatabase::ScopedLoadContext rehearsal(true); | the Prepare rehearsal of the same file says nothing about it | 4s
+scenemanager:115	KILLED	test_sceneload	parsed = SceneSerializer::Deserialize(staging, path); | prepared, four decodes asked for: | 104s
+scenemanager:120	NOT-A-MUTANT (does not build)	const RenderSettings* settings = staging.ctx().find<RenderSettings>();
+scenemanager:121	NOT-A-MUTANT (does not build)	const bool decodeColour = settings == nullptr || settings->decodesColourTextures();
+scenemanager:123	NOT-A-MUTANT (does not build)	AssetPrefetch& cache = AssetPrefetch::Get();
+scenemanager:124	NOT-A-MUTANT (does not build)	PreparedBatch batch;
+scenemanager:125	NOT-A-MUTANT (does not build)	std::set<std::pair<int, std::string>> seen;
+scenemanager:127	NOT-A-MUTANT (does not build)	if (asked && seen.insert({static_cast<int>(kind), key}).second) batch.entries.push_back({static_cast
+scenemanager:130	SURVIVED		if (ref.row == nullptr || ref.path.empty()) continue; |  | 4s
+scenemanager:133	KILLED	test_sceneload	note(PrefetchKind::Mesh, AssetPrefetch::MeshKey(ref.path), cache.RequestMesh(ref.path)); | prepared, four decodes asked for: Preparing test_sceneload_prepare_b_tmp.scene: 3 decode(s) asked fo | 4s
+scenemanager:134	NOT-A-MUTANT (does not build)	break;
+scenemanager:136	NOT-A-MUTANT (does not build)	const bool srgb = ref.row->space != TextureSpace::Data && decodeColour;
+scenemanager:137	NOT-A-MUTANT (does not build)	note(PrefetchKind::Texture, AssetPrefetch::TextureKey(ref.path, srgb), cache.RequestTexture(ref.path
+scenemanager:138	NOT-A-MUTANT (does not build)	break;
+scenemanager:141	KILLED	test_sceneload	note(PrefetchKind::Clip, AssetPrefetch::ClipKey(ref.path), cache.RequestClip(ref.path)); | prepared, four decodes asked for: Preparing test_sceneload_prepare_b_tmp.scene: 3 decode(s) asked fo | 4s
+scenemanager:142	SURVIVED		break; |  | 4s
+scenemanager:147	NOT-A-MUTANT (does not build)	const size_t asked = batch.entries.size();
+scenemanager:148	KILLED	test_sceneload	m_prepared[key] = std::move(batch); | no inline decode is pending: prepared | 4s
+scenemanager:149	NOT-A-MUTANT (does not build)	return { true, "Preparing " + path + ": " + std::to_string(asked) + " decode(s) asked for." };
+scenemanager:153	NOT-A-MUTANT (does not build)	const auto found = m_prepared.find(batchKey(path));
+scenemanager:154	KILLED	test_sceneload,test_assetprefetch,test_scenemanager	if (found == m_prepared.end()) return; | exit 139 | 3s
+scenemanager:155	NOT-A-MUTANT (does not build)	AssetPrefetch& cache = AssetPrefetch::Get();
+scenemanager:156	NOT-A-MUTANT (does not build)	for (const PreparedEntry& entry : found->second.entries) cache.WaitFor(static_cast<PrefetchKind>(ent
+scenemanager:160	NOT-A-MUTANT (does not build)	const auto found = m_prepared.find(batchKey(path));
+scenemanager:161	KILLED	test_sceneload	if (found == m_prepared.end()) return; | exit 139 | 3s
+scenemanager:162	NOT-A-MUTANT (does not build)	PreparedBatch batch = std::move(found->second);
+scenemanager:163	KILLED	test_sceneload	m_prepared.erase(found); | the first batch is gone and the second stays | 4s
+scenemanager:165	NOT-A-MUTANT (does not build)	AssetPrefetch& cache = AssetPrefetch::Get();
+scenemanager:167	NOT-A-MUTANT (does not build)	bool shared = false;
+scenemanager:169	NOT-A-MUTANT (does not build)	for (const PreparedEntry& candidate : other.entries) shared = shared || (candidate.kind == entry.kin
+scenemanager:171	NOT-A-MUTANT (does not build)	if (!shared) cache.Forget(static_cast<PrefetchKind>(entry.kind), entry.key);
+scenemanager:176	NOT-A-MUTANT (does not build)	const auto found = m_prepared.find(batchKey(path));
+scenemanager:177	KILLED	test_sceneload,test_assetprefetch,test_scenemanager	if (found == m_prepared.end()) return; | exit 139 | 3s
+scenemanager:179	NOT-A-MUTANT (does not build)	AssetPrefetch& cache = AssetPrefetch::Get();
+scenemanager:180	NOT-A-MUTANT (does not build)	for (const PreparedEntry& entry : found->second.entries) cache.Keep(static_cast<PrefetchKind>(entry.
+scenemanager:181	KILLED	test_sceneload	m_prepared.erase(found); | the batch is spent by the swap | 4s
+scenemanager:185	NOT-A-MUTANT (does not build)	forgetBatch(path);
+scenemanager:189	NOT-A-MUTANT (does not build)	const PrepareProgress progress = Progress(path);
+scenemanager:191	NOT-A-MUTANT (does not build)	return progress.available && progress.known && progress.done == progress.total;
+scenemanager:195	NOT-A-MUTANT (does not build)	PrepareProgress progress;
+scenemanager:196	NOT-A-MUTANT (does not build)	AssetPrefetch& cache = AssetPrefetch::Get();
+scenemanager:197	KILLED	test_sceneload	progress.total = batch.entries.size(); | no inline decode is pending: prepared | 4s
+scenemanager:202	NOT-A-MUTANT (does not build)	case PrefetchState::Failed: ++progress.done; ++progress.failed; break;
+scenemanager:204	NOT-A-MUTANT (does not build)	case PrefetchState::Installed: ++progress.done; break;
+scenemanager:207	NOT-A-MUTANT (does not build)	return progress;
+scenemanager:211	NOT-A-MUTANT (does not build)	PrepareProgress progress;
+scenemanager:214	KILLED	test_sceneload	m_saidProgressIsUnavailable = true; | the refusal is logged once however many times it was asked | 4s
+scenemanager:216	NOT-A-MUTANT (does not build)	"must not. Ask from the code that draws the loading screen, outside the tick. (Said once.)" << std::
+scenemanager:218	KILLED	test_sceneload	return progress; | Progress is unavailable, and says nothing else | 4s
+scenemanager:220	NOT-A-MUTANT (does not build)	const auto found = m_prepared.find(batchKey(path));
+scenemanager:222	SURVIVED		progress.available = true; |  | 4s
+scenemanager:223	KILLED	test_sceneload	return progress; | exit 139 | 4s
+scenemanager:225	KILLED	test_sceneload	progress = measure(found->second); | no inline decode is pending: prepared | 4s
+scenemanager:226	KILLED	test_sceneload	progress.available = true; | no inline decode is pending: prepared | 4s
+scenemanager:227	KILLED	test_sceneload	progress.known = true; | no inline decode is pending: prepared | 4s
+scenemanager:228	NOT-A-MUTANT (does not build)	return progress;
+scenemanager:232	KILLED	test_sceneload	if (m_pendingOperations.empty()) return false; | exit 139 | 3s

@@ -1,0 +1,4 @@
+# jobsystem-rerun src/core/JobSystem.cpp lines 0-0: 3 candidate statements; suites test_jobs
+jobsystem-rerun:180	KILLED	test_jobs	return handle; | a null task is a handle that is done and failed, with a reason, and the reason is the one the null t | 2s
+jobsystem-rerun:190	KILLED	test_jobs	SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw: " << e.what() << std::endl; | a std exception a job threw is logged as an error of the job system, with its message (inline) | 2s
+jobsystem-rerun:194	KILLED	test_jobs	SUPERSONIC_LOG_ERROR("JobSystem") << "Job threw a non-std exception." << std::endl; | and so is anything else (inline) | 2s

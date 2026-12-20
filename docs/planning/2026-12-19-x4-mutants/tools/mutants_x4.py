@@ -1,7 +1,7 @@
 # The mutants of X4 (async and additive scene loading), steps 3 to 5: the decode cache (core/AssetPrefetch.cpp), the scene manager's Prepare family (core/SceneManager.cpp), the
 # consumers that take a decode (TextureRegistry, MeshRegistry, AudioEngine), JobSystem::Dispatch's handle and its first user (MeshData::computeTangents), the tick scope and the launch
-# option that switches the cache on. Steps 1 and 2 (the additive loader, the AssetDatabase lock, JobSystem::Submit) were passed through the same harness by their own suites and are
-# not in this list (the README says so).
+# option that switches the cache on. Steps 1 and 2 (the additive loader, the AssetDatabase lock, JobSystem::Submit) are NOT in this list, and this header used to say they had been passed through
+# the same harness by their own suites: no record of that exists and the README did not say so (review pass, finding 7). They were mutated in the review pass: mutants_x4_review.py, and the sweeps.
 # (id, file, old, new, what it breaks, and the suites that can see it). Each `old` is a text that occurs EXACTLY ONCE in its file as the run begins.
 # MUTANTS_MODULE=mutants_x4 python3 run_mutants.py WT OUT [ids|all]   (the harness of S13's, from S2's, as S19 used it; a device suite runs under xvfb-run -a)
 AP = 'src/core/AssetPrefetch.cpp'

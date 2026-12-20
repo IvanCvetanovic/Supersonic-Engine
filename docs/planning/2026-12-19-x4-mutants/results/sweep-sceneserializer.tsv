@@ -1,0 +1,55 @@
+# sceneserializer src/core/SceneSerializer.cpp lines 0-0: 54 candidate statements; suites test_sceneload,test_replay,test_scenemanager,test_serialize
+sceneserializer:628	KILLED	test_sceneload	SceneMembership::Flatten(registry); | the survivors are the new world's: none keeps its marker, and no scene is listed | 35s
+sceneserializer:632	KILLED	test_sceneload	SceneMembership::ForgetAll(registry); | a Replace load forgets every additive scene and leaves no marker | 7s
+sceneserializer:843	NOT-A-MUTANT (does not build)	std::unordered_set<EntityIds::Id> reserved;
+sceneserializer:845	KILLED	test_sceneload	if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) reserved.inser | the file's camera rig still names the file's own entity, not the one that held the number | 6s
+sceneserializer:847	NOT-A-MUTANT (does not build)	if (reference.id != EntityIds::kNone) reserved.insert(reference.id);
+sceneserializer:850	NOT-A-MUTANT (does not build)	return reserved;
+sceneserializer:855	NOT-A-MUTANT (does not build)	std::string error;
+sceneserializer:857	KILLED	test_sceneload	refusal = "Could not parse " + source + ": " + error + " (scene left untouched)."; | with a sentence that says why ("parse"): text that is not JSON: | 7s
+sceneserializer:858	KILLED	test_sceneload	return false; | with a sentence that says why ("parse"): text that is not JSON: bad.scene is not a scene file (no En | 7s
+sceneserializer:861	KILLED	test_sceneload	refusal = source + " is not a scene file (no Entities array); scene left untouched."; | with a sentence that says why ("scene"): JSON that is not a scene: | 6s
+sceneserializer:862	KILLED	test_sceneload	return false; | refused: JSON that is not a scene | 6s
+sceneserializer:864	NOT-A-MUTANT (does not build)	const int version = AssetVersion::Read(root);
+sceneserializer:866	KILLED	test_sceneload	refusal = AssetVersion::TooNewMessage(source, version, AssetVersion::kScene) + " (scene left untouch | with a sentence that says why ("newer"): a scene from a newer engine: | 6s
+sceneserializer:867	KILLED	test_sceneload	return false; | refused: a scene from a newer engine | 6s
+sceneserializer:869	SURVIVED		AssetVersion::Migrate(root, version); |  | 6s
+sceneserializer:870	NOT-A-MUTANT (does not build)	return true;
+sceneserializer:878	KILLED	test_sceneload	return { false, "Scene id 0 is the primary scene's: an additive load needs an id of 1 or more (" + s | refused: scene id 0, the primary scene's | 6s
+sceneserializer:888	NOT-A-MUTANT (does not build)	Json::Value root;
+sceneserializer:889	NOT-A-MUTANT (does not build)	std::string refusal;
+sceneserializer:890	NOT-A-MUTANT (does not build)	if (!readSceneText(text, source, root, refusal)) return { false, refusal };
+sceneserializer:892	NOT-A-MUTANT (does not build)	const Json::Array& entities = root["Entities"].AsArray();
+sceneserializer:893	NOT-A-MUTANT (does not build)	std::string error;
+sceneserializer:895	KILLED	test_sceneload	return { false, source + " is structurally invalid: " + error + " (scene left untouched)." }; | refused: a scene that is structurally invalid (an Id that two entities hold) | 7s
+sceneserializer:899	NOT-A-MUTANT (does not build)	bool carriesIds = root.Has("NextEntityId");
+sceneserializer:901	NOT-A-MUTANT (does not build)	if (node.IsObject() && node.Has("Id")) carriesIds = true;
+sceneserializer:903	NOT-A-MUTANT (does not build)	const bool mint = carriesIds || EntityIds::InUse(registry);
+sceneserializer:904	NOT-A-MUTANT (does not build)	const uint64_t declaredNext = root.Has("NextEntityId") ? asNextId(root["NextEntityId"].AsNumber(0.0)
+sceneserializer:906	SURVIVED		AssetDatabase::Instance().ResetStats(); |  | 7s
+sceneserializer:907	SURVIVED		if (mint) EntityIds::Attach(registry); |  | 8s
+sceneserializer:910	NOT-A-MUTANT (does not build)	std::unordered_set<EntityIds::Id> reserved;
+sceneserializer:911	NOT-A-MUTANT (does not build)	if (mint) reserved = idsAnAdditiveFileMustNotTake(registry);
+sceneserializer:916	KILLED	test_sceneload	registry.emplace_or_replace<SceneMember>(entity, SceneMember{sceneId}); | each carries SceneMember{1} | 6s
+sceneserializer:918	NOT-A-MUTANT (does not build)	const EntityIds::Id fileId = asId(node["Id"].AsNumber(0.0));
+sceneserializer:920	KILLED	test_sceneload	renumbering.emplace_back(entity, fileId); | the file's camera rig still names the file's own entity, not the one that held the number | 8s
+sceneserializer:922	KILLED	test_sceneload	EntityIds::AssignExact(registry, entity, fileId); | and so does the socket | 7s
+sceneserializer:929	NOT-A-MUTANT (does not build)	EntityIds::RaiseNext(registry, declaredNext);
+sceneserializer:931	NOT-A-MUTANT (does not build)	if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
+sceneserializer:936	NOT-A-MUTANT (does not build)	std::unordered_map<EntityIds::Id, EntityIds::Id> renumbered;
+sceneserializer:937	KILLED	test_sceneload	for (const auto& [entity, fileId] : renumbering) renumbered.emplace(fileId, EntityIds::Of(registry,  | the file's camera rig still names the file's own entity, not the one that held the number | 6s
+sceneserializer:938	KILLED	test_sceneload	SceneSwitch::RewriteReferences(registry, created, renumbered); | the file's camera rig still names the file's own entity, not the one that held the number | 6s
+sceneserializer:941	NOT-A-MUTANT (does not build)	<< " were renumbered, because an id they ask for is held (or still named) by an entity that was alre
+sceneserializer:944	SURVIVED		AssetDatabase::Instance().ReportUnresolved(); |  | 6s
+sceneserializer:946	NOT-A-MUTANT (does not build)	LoadedScenes* loaded = SceneMembership::Find(registry);
+sceneserializer:947	KILLED	test_sceneload,test_replay	if (loaded == nullptr) loaded = &registry.ctx().emplace<LoadedScenes>(); | exit 139 | 6s
+sceneserializer:948	KILLED	test_sceneload,test_replay	loaded->scenes.push_back(AdditiveScene{sceneId, source, static_cast<uint32_t>(created.size())}); | the scene is listed with its id, its file and the entities it made | 6s
+sceneserializer:949	KILLED	test_sceneload,test_replay	loaded->last = SceneOperation{SceneOperation::Kind::Additive, sceneId, source, static_cast<uint32_t> | and the last operation says so | 6s
+sceneserializer:950	KILLED	test_sceneload	++loaded->operations; | and the last operation says so | 6s
+sceneserializer:952	NOT-A-MUTANT (does not build)	return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + " as scene 
+sceneserializer:958	SURVIVED		return DeserializeAdditiveFromString(registry, std::string{}, sceneId, filepath); |  | 6s
+sceneserializer:960	NOT-A-MUTANT (does not build)	std::ifstream file(filepath);
+sceneserializer:962	SURVIVED		return { false, "No scene file at " + filepath + "." }; |  | 6s
+sceneserializer:964	NOT-A-MUTANT (does not build)	std::stringstream ss;
+sceneserializer:965	KILLED	test_sceneload,test_replay	ss << file.rdbuf(); | Could not parse test_sceneload_file_tmp.scene: unexpected end of input at offset 0 (scene left untou | 6s
+sceneserializer:966	NOT-A-MUTANT (does not build)	return DeserializeAdditiveFromString(registry, ss.str(), sceneId, filepath);

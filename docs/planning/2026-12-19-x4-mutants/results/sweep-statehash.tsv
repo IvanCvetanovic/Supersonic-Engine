@@ -1,0 +1,11 @@
+# statehash src/core/StateHash.cpp lines 0-0: 10 candidate statements; suites test_sceneload,test_replay
+statehash:260	NOT-A-MUTANT (does not build)	const auto* memberStorage = registry.storage<SceneMember>();
+statehash:261	NOT-A-MUTANT (does not build)	const bool anyMember = memberStorage != nullptr && !memberStorage->empty();
+statehash:534	SURVIVED		hash = mix(hash, &kSceneMemberDomain, sizeof(kSceneMemberDomain)); |  | 4s
+statehash:535	NOT-A-MUTANT (does not build)	const uint32_t scene = registry.get<SceneMember>(entity).id;
+statehash:536	NOT-A-MUTANT (does not build)	hash = mix(hash, &scene, sizeof(scene));
+statehash:742	NOT-A-MUTANT (does not build)	Mixer folded(mix(kSeed, &kLoadedScenesDomain, sizeof(kLoadedScenesDomain)));
+statehash:744	KILLED	test_sceneload	folded.U64(scene.id); | and one listed under another id is too, with every entity still carrying the marker it had | 3s
+statehash:745	KILLED	test_sceneload	folded.U64(scene.entities); | a scene that says it made one more entity is another world | 3s
+statehash:747	NOT-A-MUTANT (does not build)	const uint64_t value = folded.Value();
+statehash:748	NOT-A-MUTANT (does not build)	hash = mix(hash, &value, sizeof(value));

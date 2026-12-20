@@ -1,0 +1,10 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -531,7 +531,6 @@
+         // THE ADDITIVE SCENE THE ENTITY BELONGS TO (SceneMember, core/SceneMembership.hpp, card X4): folded only when the entity carries one, after the terms above. Runtime
+         // only and in no file, and state all the same: which entities an unload takes is a function of it, so two runs that disagree on it have not agreed.
+         if (anyMember && registry.all_of<SceneMember>(entity)) {
+-            hash = mix(hash, &kSceneMemberDomain, sizeof(kSceneMemberDomain));
+             const uint32_t scene = registry.get<SceneMember>(entity).id;
+             hash = mix(hash, &scene, sizeof(scene));
+         }

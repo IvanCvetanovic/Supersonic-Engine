@@ -1,0 +1,11 @@
+--- a/src/renderer/TextureRegistry.cpp
++++ b/src/renderer/TextureRegistry.cpp
+@@ -334,8 +334,6 @@
+     const uint32_t maxDimension =
+         m_deviceRef.GetPhysicalDevice().getProperties().limits.maxImageDimension2D;
+     if (!FitsTheDevice(static_cast<uint32_t>(width), static_cast<uint32_t>(height), maxDimension)) {
+-        // A prewarm leaves it to the consumer's own Acquire, which decodes the file again, logs this and caches ITS fallback: see Prewarm in the header.
+-        if (prewarm) return kNoTexture;
+         SUPERSONIC_LOG_ERROR("TextureRegistry") << "'" << path << "' is " << width << "x" << height
+             << ", larger than the " << maxDimension << " this device can make an image of"
+             << " - using the caller's fallback texture." << std::endl;

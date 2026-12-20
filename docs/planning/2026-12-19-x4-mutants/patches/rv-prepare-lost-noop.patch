@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -104,7 +104,7 @@
+     const std::string key = batchKey(path);
+     // A batch that still holds all its decodes is prepared and this does nothing. One that lost some (two other loads went by, or a changed file dropped one) is asked for again: what is left of
+     // it is found in the cache and not decoded twice, and what is gone is decoded again.
+-    if (const auto found = m_prepared.find(key); found != m_prepared.end() && measure(found->second).lost == 0) return { true, "'" + path + "' is already prepared." };
++    if (const auto found = m_prepared.find(key); found != m_prepared.end()) return { true, "'" + path + "' is already prepared." };
+ 
+     // The real loader, into a registry of its own and under a quiet load context (core/AssetDatabase.hpp): the asset database's counts and its warnings about identities that do not
+     // resolve belong to the load that is real, and this one is a rehearsal of it. Anything else the loader says (a clamped solver setting) it says again when the scene is loaded.

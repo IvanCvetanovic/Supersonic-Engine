@@ -1,0 +1,10 @@
+--- a/src/core/SceneMembership.cpp
++++ b/src/core/SceneMembership.cpp
+@@ -64,7 +64,6 @@
+     SceneSwitch::MakeRoom(registry, plan);
+ 
+     const std::string path = found->path;
+-    loaded->scenes.erase(std::find_if(loaded->scenes.begin(), loaded->scenes.end(), [id](const AdditiveScene& scene) { return scene.id == id; }));
+     loaded->last = SceneOperation{SceneOperation::Kind::Unload, id, std::string{}, static_cast<uint32_t>(members.size())};
+     ++loaded->operations;
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -51,7 +51,7 @@
+ }
+ 
+ AssetDatabase::ScopedLoadContext::~ScopedLoadContext() {
+-    t_loadContext = m_previous;
++    t_loadContext = nullptr;
+ }
+ 
+ std::string AssetDatabase::NormalisePath(const std::string& path) {

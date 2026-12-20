@@ -1,0 +1,2 @@
+# scenemembership-rerun2 src/core/SceneMembership.cpp lines 0-0: 1 candidate statements; suites test_sceneload,test_replay
+scenemembership-rerun2:72	KILLED	test_sceneload	SUPERSONIC_LOG_INFO("SceneMembership") << message << std::endl; | the unload says what it did in the log, with the sentence it answers with (review pass: the sweep de | 3s

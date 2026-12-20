@@ -1,0 +1,11 @@
+--- a/src/core/SceneMembership.cpp
++++ b/src/core/SceneMembership.cpp
+@@ -78,7 +78,7 @@
+ }
+ 
+ void Flatten(entt::registry& registry) {
+-    if (const auto* storage = std::as_const(registry).storage<SceneMember>(); storage != nullptr && !storage->empty()) registry.clear<SceneMember>();
++    (void)registry;
+     ForgetAll(registry);
+ }
+ 

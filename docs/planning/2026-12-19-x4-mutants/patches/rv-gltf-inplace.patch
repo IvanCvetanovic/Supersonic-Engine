@@ -1,0 +1,24 @@
+--- a/src/core/GltfLoader.cpp
++++ b/src/core/GltfLoader.cpp
+@@ -187,15 +187,16 @@
+     // the model", which a plain ofstream onto the final name satisfies from the moment it opens: the importer runs on the prefetch cache's workers beside the main
+     // thread now (card X4), and a second loader of the same model took the half-written file for an extraction and handed it to a decoder (review pass, finding 3).
+     // Two loaders that both find nothing both write the same bytes and the last rename wins, which costs the work of one of them and nothing else.
+-    AtomicFile file(outPath.string(), /*binary*/ true, /*sweepStaleTemps*/ false);
+-    if (!file.IsOpen()) {
++    std::ofstream file(outPath, std::ios::binary);
++    if (!file.is_open()) {
+         SUPERSONIC_LOG_ERROR("GltfLoader")
+             << "Could not write " << outPath.string() << std::endl;
+         return {};
+     }
+-    file.Stream().write(reinterpret_cast<const char*>(buffer.data.data() + view.byteOffset),
+-                        static_cast<std::streamsize>(view.byteLength));
+-    if (!file.Commit()) {
++    file.write(reinterpret_cast<const char*>(buffer.data.data() + view.byteOffset),
++               static_cast<std::streamsize>(view.byteLength));
++    file.close();
++    if (!file) {
+         // A rename onto a name another loader's decoder has open can be refused (Windows); the file that is there is whole, by the same rule, and is the answer.
+         if (extractionIsCurrent()) return outPath.lexically_normal().string();
+         SUPERSONIC_LOG_ERROR("GltfLoader")

@@ -1,0 +1,10 @@
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -325,7 +325,6 @@
+ 
+ AssetDatabase::Stats AssetDatabase::stats() const {
+     if (t_loadContext != nullptr) return t_loadContext->m_stats;
+-    std::lock_guard<std::mutex> lock(m_mutex);
+     return m_stats;
+ }
+ 

@@ -1,0 +1,10 @@
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -319,7 +319,6 @@
+ }
+ 
+ size_t AssetDatabase::size() const {
+-    std::lock_guard<std::mutex> lock(m_mutex);
+     return m_byGuid.size();
+ }
+ 

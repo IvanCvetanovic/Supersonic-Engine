@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -187,7 +187,7 @@
+ 
+ bool SceneManager::IsPrepared(const std::string& path) const {
+     const PrepareProgress progress = Progress(path);
+-    return progress.available && progress.known && progress.lost == 0 && progress.done == progress.total;
++    return progress.available && progress.known && progress.done == progress.total;
+ }
+ 
+ SceneManager::PrepareProgress SceneManager::measure(const PreparedBatch& batch) const {

@@ -1,0 +1,11 @@
+--- a/src/core/SceneManager.cpp
++++ b/src/core/SceneManager.cpp
+@@ -20,7 +20,7 @@
+ // The key a batch is kept under: the path with its separators and "." and ".." folded, lexically (the file is not looked at, and a path with no such thing in it is unchanged). "./a.scene" and
+ // "a.scene" are one scene, and so are "levels\\a.scene" and "levels/a.scene" on Windows, which is where a game that builds its paths with std::filesystem meets the other spelling.
+ std::string batchKey(const std::string& path) {
+-    return std::filesystem::path(path).lexically_normal().generic_string();
++    return path;
+ }
+ 
+ // The SceneGeneration the registry is at now (0 where no scene was ever loaded into it).

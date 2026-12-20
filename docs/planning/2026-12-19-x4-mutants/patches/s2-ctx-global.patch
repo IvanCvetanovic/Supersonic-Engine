@@ -1,0 +1,11 @@
+--- a/src/core/AssetDatabase.cpp
++++ b/src/core/AssetDatabase.cpp
+@@ -42,7 +42,7 @@
+ }
+ 
+ // The load context bound to this thread, if any (AssetDatabase::ScopedLoadContext).
+-thread_local AssetDatabase::ScopedLoadContext* t_loadContext = nullptr;
++AssetDatabase::ScopedLoadContext* t_loadContext = nullptr;
+ 
+ } // namespace
+ 

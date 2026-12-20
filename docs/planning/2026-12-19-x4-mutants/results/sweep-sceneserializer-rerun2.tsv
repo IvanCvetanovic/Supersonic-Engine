@@ -1,0 +1,2 @@
+# sceneserializer-rerun2 src/core/SceneSerializer.cpp lines 0-0: 1 candidate statements; suites test_sceneload,test_replay,test_scenemanager,test_serialize
+sceneserializer-rerun2:907	KILLED	test_sceneload	if (mint) EntityIds::Attach(registry); | Hub, which the file does not number, is numbered from the file's counter (40), not from the world's  | 6s

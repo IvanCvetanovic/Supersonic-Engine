@@ -1,0 +1,12 @@
+--- a/src/renderer/TextureRegistry.cpp
++++ b/src/renderer/TextureRegistry.cpp
+@@ -297,7 +297,8 @@
+     // are ours once taken, so FixAlphaBorder may rewrite them in place as it does the stb_image buffer.
+     DecodedImage prefetched;
+     const bool prefetchHit = AssetPrefetch::Get().TakeImage(key, prefetched);
+-    if (prewarm && !prefetchHit) return kNoTexture;   // a prewarm uploads what a worker decoded and never reads a file itself
++    if (prewarm && !prefetchHit) return kNoTexture;
++    if (prewarm) { m_lookup.emplace(key, m_checkerTexture); return m_checkerTexture; }   // a prewarm uploads what a worker decoded and never reads a file itself
+     // Forced to 4 channels so the upload path only ever deals with RGBA8.
+     //
+     // Owned by a unique_ptr from the moment it exists: everything below can throw

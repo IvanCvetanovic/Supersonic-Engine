@@ -1,0 +1,11 @@
+--- a/src/core/GltfLoader.cpp
++++ b/src/core/GltfLoader.cpp
+@@ -177,7 +177,7 @@
+         if (!fs::exists(outPath, existsEc)) return false;
+         const auto sourceTime = fs::last_write_time(sourcePath, srcEc);
+         const auto cachedTime = fs::last_write_time(outPath, dstEc);
+-        return !srcEc && !dstEc && cachedTime >= sourceTime;
++        (void)sourceTime; (void)cachedTime; return !srcEc && !dstEc;
+     };
+     if (extractionIsCurrent()) {
+         return outPath.lexically_normal().string();

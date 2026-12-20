@@ -1,0 +1,4 @@
+# texturereg src/renderer/TextureRegistry.cpp lines 0-0: 3 candidate statements; suites test_device
+texturereg:277	NOT-A-MUTANT (does not build)	return acquire(path, srgb, fallback, false);
+texturereg:281	NOT-A-MUTANT (does not build)	return acquire(path, srgb, kNoTexture, true) != kNoTexture;
+texturereg:338	KILLED	test_device	if (prewarm) return kNoTexture; | the prewarm uploaded nothing for it and said nothing: the consumer's Acquire is the one that decides | 15s

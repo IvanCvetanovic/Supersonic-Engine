@@ -1,0 +1,11 @@
+--- a/src/core/JobSystem.cpp
++++ b/src/core/JobSystem.cpp
+@@ -155,7 +155,7 @@
+     // takes it, ahead of whatever else is queued), or running on a worker or on another waiter (a yield and a look again), or done. Helping with ANY queued job, as JobSystem::Wait
+     // does for the pool, made a frame's own wait run a level's decodes (review pass, finding 5) and nest them (finding 14); it is the pool owner's wait that may do that.
+     while (!IsDone()) {
+-        if (!JobSystem::tryRunOneJob(m_state.get())) std::this_thread::yield();
++        if (!JobSystem::tryRunOneJob()) std::this_thread::yield();
+     }
+ }
+ 

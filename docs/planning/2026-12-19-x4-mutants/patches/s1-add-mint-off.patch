@@ -1,0 +1,11 @@
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -900,7 +900,7 @@
+     for (const auto& node : entities) {
+         if (node.IsObject() && node.Has("Id")) carriesIds = true;
+     }
+-    const bool mint = carriesIds || EntityIds::InUse(registry);
++    const bool mint = carriesIds;
+     const uint64_t declaredNext = root.Has("NextEntityId") ? asNextId(root["NextEntityId"].AsNumber(0.0)) : 0;
+ 
+     AssetDatabase::Instance().ResetStats();

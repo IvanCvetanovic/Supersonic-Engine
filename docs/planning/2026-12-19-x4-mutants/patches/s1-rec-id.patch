@@ -1,0 +1,10 @@
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -150,7 +150,6 @@
+     ReplaySceneLoad line;
+     line.tick = tick;
+     line.op = loaded->last.kind == SceneOperation::Kind::Additive ? ReplaySceneLoad::Op::Additive : ReplaySceneLoad::Op::Unload;
+-    line.sceneId = loaded->last.id;
+     if (line.op == ReplaySceneLoad::Op::Additive) line.path = loaded->last.path;
+     noteLoadLine(tick, line);
+ }

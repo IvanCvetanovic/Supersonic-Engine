@@ -1,0 +1,10 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -741,7 +741,6 @@
+     if (const auto* loaded = SceneMembership::Find(registry); loaded != nullptr && !loaded->scenes.empty()) {
+         Mixer folded(mix(kSeed, &kLoadedScenesDomain, sizeof(kLoadedScenesDomain)));
+         for (const AdditiveScene& scene : loaded->scenes) {
+-            folded.U64(scene.id);
+             folded.U64(scene.entities);
+         }
+         const uint64_t value = folded.Value();
