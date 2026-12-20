@@ -909,6 +909,19 @@ SerializationResult SceneSerializer::DeserializeAdditiveFromString(entt::registr
     if (!validateScene(root, entities, error)) {
         return { false, source + " is structurally invalid: " + error + " (scene left untouched)." };
     }
+    {
+        // What is alive counts against the registry's entity number as well as what the file adds, as a Switch counts what it keeps (applyScene): validateScene bounded the file alone, and
+        // several files that each pass it could otherwise fill a world past the twenty bits of the number, which corrupts the heap in a Release build (found by the integration review).
+        std::size_t incoming = 0;
+        for (const auto& node : entities) {
+            if (node.IsObject()) ++incoming;
+        }
+        const std::size_t alive = static_cast<std::size_t>(registry.storage<entt::entity>().free_list());
+        if (alive + incoming > EntityListCodec::kMaxSceneEntities) {
+            return { false, source + " is structurally invalid: it holds " + std::to_string(incoming) + " entities and the world already holds " + std::to_string(alive) +
+                                ", more than the " + std::to_string(EntityListCodec::kMaxSceneEntities) + " a scene may hold (scene left untouched)." };
+        }
+    }
 
     // THE OPT-IN RULE, as applyScene states it: ids are minted when the file carries any or the registry is already in use, so a world that never used them stays as it is.
     bool carriesIds = root.Has("NextEntityId");

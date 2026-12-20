@@ -11,6 +11,7 @@
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityListCodec.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
@@ -1234,6 +1235,26 @@ static void testASlotRestoredThroughTheManagerFlattensTheAdditiveScenesAndAgesTh
     AssetPrefetch::Get().ResetForTest();
 }
 
+// Found by the integration review of the merge: the Switch path counts what it keeps against the registry's entity number (twenty bits: EntityListCodec::kMaxSceneEntities), and an additive load
+// did not, so several files that each pass the file's own limit could fill a world past it, which corrupts the heap in a Release build. A load that would take the live world past the limit is
+// refused before the registry is touched, with a sentence, and one that just fits is not.
+static void testAnAdditiveLoadThatWouldTakeTheWorldPastTheEntityLimitIsRefusedAndChangesNothing() {
+    entt::registry registry;
+    const size_t limit = EntityListCodec::kMaxSceneEntities;
+    for (size_t i = 0; i + 5 < limit; ++i) (void)registry.create();   // the world holds the limit less five
+    CHECK(countAll(registry) == limit - 5);
+    const std::string six = sceneText([](entt::registry& r) { for (int i = 0; i < 6; ++i) make(r, "Six"); }, false);
+    const std::string five = sceneText([](entt::registry& r) { for (int i = 0; i < 5; ++i) make(r, "Five"); }, false);
+
+    const SerializationResult refused = SceneSerializer::DeserializeAdditiveFromString(registry, six, 1, "six.scene");
+    CHECK_MSG(!refused.ok && refused.message.find("a scene may hold") != std::string::npos, "six entities into a world five short of the limit are refused, with the limit in the sentence: " + refused.message);
+    CHECK_MSG(countAll(registry) == limit - 5 && !SceneMembership::Any(registry) && registry.storage<SceneMember>().empty(), "and nothing changed: no entity, no scene, no marker");
+    const SerializationResult fits = SceneSerializer::DeserializeAdditiveFromString(registry, five, 1, "five.scene");
+    CHECK_MSG(fits.ok && countAll(registry) == limit, "five fit exactly: " + fits.message);
+    const SerializationResult over = SceneSerializer::DeserializeAdditiveFromString(registry, five, 2, "five.scene");
+    CHECK_MSG(!over.ok && countAll(registry) == limit && SceneMembership::IsLoaded(registry, 1) && !SceneMembership::IsLoaded(registry, 2), "a world at the limit refuses the next scene and keeps the first");
+}
+
 static void testProgressIsRefusedInsideATickAndSaysSoOnce() {
     JobSystem::Shutdown();
     freshCache();
@@ -1661,8 +1682,9 @@ static void runTests() {
 
     // The merge of S20 and X4.
     testASlotRestoredThroughTheManagerFlattensTheAdditiveScenesAndAgesTheCacheAsALoadDoes();
+    testAnAdditiveLoadThatWouldTakeTheWorldPastTheEntityLimitIsRefusedAndChangesNothing();
 }
 
-// The floor is the count, 396 checks (381 before the merge case of S20 and X4) (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305, the review pass's first cases 347 and the cases its mutants and sweeps asked
+// The floor is the count, 401 checks (381 before the merge cases of S20 and X4: 396 with the restore case, and the world-size case of the integration review makes 401) (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305, the review pass's first cases 347 and the cases its mutants and sweeps asked
 // for the rest): nothing here depends on a device, a plugin or the machine, so every configuration reaches it (measured on GCC 13.3, Release).
-TEST_MAIN("test_sceneload", 396)
+TEST_MAIN("test_sceneload", 401)
