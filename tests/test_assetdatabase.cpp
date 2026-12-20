@@ -1572,6 +1572,52 @@ static void testTwoWorkersCountingAtOnceEachGetTheirOwnNumbers() {
     CHECK_MSG(a.byGuid == 5000 && a.byPath == 0 && b.byPath == 3000 && b.byGuid == 0, "two loads at once each counted their own references and none of the other's");
 }
 
+// REVIEW PASS (X4), found by the mutants that took the lock out of stats() and of size(): the two are read from the main thread (the statistics panel, a loading bar) while workers resolve
+// and a scan replaces the maps, and a plain run cannot tell a read under the lock from one without it, because a torn read of a counter is rare and never a failure by itself. Only
+// ThreadSanitizer sees the race, so this case is for `tools/check.sh tsan` (the suite is on its list) and is a consistency check everywhere else: size() is never half of a scan's answer.
+static void testTheSharedCountsAndTheSizeAreReadUnderTheLockWhileOthersCountAndScan() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures" / "floor.png", "pixels");
+    const std::string other = write(root / "textures" / "wall.png", "other pixels");
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    const std::string guid = database.GuidForPath(asset);
+    CHECK_MSG(!guid.empty() && database.size() == 2, "set up: two assets known");
+
+    std::atomic<bool> stop{false};
+    std::atomic<long> wrong{0};
+    std::atomic<long> looked{0};
+    std::vector<std::thread> threads;
+    // Two resolvers with NO load context: their counts are the shared ones, which stats() reads under the lock.
+    for (int i = 0; i < 2; ++i) {
+        threads.emplace_back([&] {
+            while (!stop.load()) {
+                database.Resolve(guid, asset);
+                database.Resolve("", other);
+            }
+        });
+    }
+    // The reader: the shared counts and the size, as the statistics panel reads them.
+    threads.emplace_back([&] {
+        while (!stop.load()) {
+            const AssetDatabase::Stats shared = database.stats();
+            if (shared.byGuid > 100000000 || shared.byPath > 100000000) wrong.fetch_add(1);
+            if (database.size() != 2) wrong.fetch_add(1);   // a scan replaces both maps in one step: never one asset, never none
+            looked.fetch_add(1);
+        }
+    });
+    for (int round = 0; round < 40 || (looked.load() < 300 && round < 200000); ++round) {
+        database.Scan(root.generic_string());
+        if (round % 8 == 0) database.Import(root.generic_string());
+    }
+    stop.store(true);
+    for (std::thread& thread : threads) thread.join();
+    CHECK_MSG(looked.load() > 0, "the reader ran");
+    CHECK_MSG(wrong.load() == 0, "the reader never saw half of a scan or a count out of its range (" + std::to_string(wrong.load()) + " of " + std::to_string(looked.load()) + " looks)");
+    const AssetDatabase::Stats totals = database.stats();
+    CHECK_MSG(totals.byGuid > 0 && totals.byPath > 0, "and the resolvers' counts landed in the shared ones");
+}
+
 void runTests() {
     testWhatCountsAsAnAsset();
     testPathsHaveOneSpelling();
@@ -1644,11 +1690,13 @@ void runTests() {
     testTheCopyingPathForGuidAnswersByValue();
     testResolvingOnWorkersWhileTheDatabaseIsScannedAgainNeverSeesHalfOfIt();
     testTwoWorkersCountingAtOnceEachGetTheirOwnNumbers();
+    testTheSharedCountsAndTheSizeAreReadUnderTheLockWhileOthersCountAndScan();
 }
 
 } // namespace
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // X4, step 2: six cases of the database under threads (a load context that keeps its thread's counts, nesting, a quiet context, the copying PathForGuid, readers against rescans, two loads at once)
-// make it 361 (GCC 13.3, Release, Linux x64; nothing in them depends on the machine).
-TEST_MAIN("test_assetdatabase", 361)
+// make it 361 (GCC 13.3, Release, Linux x64; nothing in them depends on the machine); the review pass's case of the shared counts and the size read while workers count and a scan runs
+// (for `tools/check.sh tsan`, where it kills the two lock mutants) makes it 365, in Release and under ThreadSanitizer alike.
+TEST_MAIN("test_assetdatabase", 365)
