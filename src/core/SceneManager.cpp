@@ -9,12 +9,19 @@
 #include "core/TickScope.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <set>
 #include <utility>
 
 namespace Supersonic {
 
 namespace {
+
+// The key a batch is kept under: the path with its separators and "." and ".." folded, lexically (the file is not looked at, and a path with no such thing in it is unchanged). "./a.scene" and
+// "a.scene" are one scene, and so are "levels\\a.scene" and "levels/a.scene" on Windows, which is where a game that builds its paths with std::filesystem meets the other spelling.
+std::string batchKey(const std::string& path) {
+    return std::filesystem::path(path).lexically_normal().generic_string();
+}
 
 // The SceneGeneration the registry is at now (0 where no scene was ever loaded into it).
 uint64_t generationNow(const entt::registry& registry) {
@@ -94,7 +101,10 @@ SceneManager::~SceneManager() {
 }
 
 SerializationResult SceneManager::Prepare(const std::string& path) {
-    if (m_prepared.count(path) != 0) return { true, "'" + path + "' is already prepared." };
+    const std::string key = batchKey(path);
+    // A batch that still holds all its decodes is prepared and this does nothing. One that lost some (two other loads went by, or a changed file dropped one) is asked for again: what is left of
+    // it is found in the cache and not decoded twice, and what is gone is decoded again.
+    if (const auto found = m_prepared.find(key); found != m_prepared.end() && measure(found->second).lost == 0) return { true, "'" + path + "' is already prepared." };
 
     // The real loader, into a registry of its own and under a quiet load context (core/AssetDatabase.hpp): the asset database's counts and its warnings about identities that do not
     // resolve belong to the load that is real, and this one is a rehearsal of it. Anything else the loader says (a clamped solver setting) it says again when the scene is loaded.
@@ -135,19 +145,19 @@ SerializationResult SceneManager::Prepare(const std::string& path) {
         }
     }
     const size_t asked = batch.entries.size();
-    m_prepared[path] = std::move(batch);
+    m_prepared[key] = std::move(batch);
     return { true, "Preparing " + path + ": " + std::to_string(asked) + " decode(s) asked for." };
 }
 
 void SceneManager::waitForBatch(const std::string& path) const {
-    const auto found = m_prepared.find(path);
+    const auto found = m_prepared.find(batchKey(path));
     if (found == m_prepared.end()) return;
     AssetPrefetch& cache = AssetPrefetch::Get();
     for (const PreparedEntry& entry : found->second.entries) cache.WaitFor(static_cast<PrefetchKind>(entry.kind), entry.key);
 }
 
 void SceneManager::forgetBatch(const std::string& path) {
-    const auto found = m_prepared.find(path);
+    const auto found = m_prepared.find(batchKey(path));
     if (found == m_prepared.end()) return;
     PreparedBatch batch = std::move(found->second);
     m_prepared.erase(found);
@@ -163,7 +173,7 @@ void SceneManager::forgetBatch(const std::string& path) {
 }
 
 void SceneManager::forgetBatchKeepingDecodes(const std::string& path) {
-    const auto found = m_prepared.find(path);
+    const auto found = m_prepared.find(batchKey(path));
     if (found == m_prepared.end()) return;
     // The decodes outlive the batch: they are the registries' to take after the swap, so they are stamped as wanted by THIS load (AssetPrefetch::Keep) before the manager lets go of the list.
     AssetPrefetch& cache = AssetPrefetch::Get();
@@ -177,7 +187,23 @@ void SceneManager::Unprepare(const std::string& path) {
 
 bool SceneManager::IsPrepared(const std::string& path) const {
     const PrepareProgress progress = Progress(path);
-    return progress.available && progress.known && progress.done == progress.total;
+    return progress.available && progress.known && progress.lost == 0 && progress.done == progress.total;
+}
+
+SceneManager::PrepareProgress SceneManager::measure(const PreparedBatch& batch) const {
+    PrepareProgress progress;
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    progress.total = batch.entries.size();
+    for (const PreparedEntry& entry : batch.entries) {
+        switch (cache.StateOf(static_cast<PrefetchKind>(entry.kind), entry.key)) {
+            case PrefetchState::Pending: break;   // a worker is on it: neither done nor lost
+            case PrefetchState::None: ++progress.lost; break;   // released (two loads old, or its file changed): nothing there to take, which is not the same as finished
+            case PrefetchState::Failed: ++progress.done; ++progress.failed; break;
+            case PrefetchState::Ready:
+            case PrefetchState::Installed: ++progress.done; break;
+        }
+    }
+    return progress;
 }
 
 SceneManager::PrepareProgress SceneManager::Progress(const std::string& path) const {
@@ -190,17 +216,14 @@ SceneManager::PrepareProgress SceneManager::Progress(const std::string& path) co
         }
         return progress;
     }
-    progress.available = true;
-    const auto found = m_prepared.find(path);
-    if (found == m_prepared.end()) return progress;
-    progress.known = true;
-    AssetPrefetch& cache = AssetPrefetch::Get();
-    progress.total = found->second.entries.size();
-    for (const PreparedEntry& entry : found->second.entries) {
-        const PrefetchState state = cache.StateOf(static_cast<PrefetchKind>(entry.kind), entry.key);
-        if (state != PrefetchState::Pending) ++progress.done;
-        if (state == PrefetchState::Failed) ++progress.failed;
+    const auto found = m_prepared.find(batchKey(path));
+    if (found == m_prepared.end()) {
+        progress.available = true;
+        return progress;
     }
+    progress = measure(found->second);
+    progress.available = true;
+    progress.known = true;
     return progress;
 }
 

@@ -674,6 +674,63 @@ static void testTheHashSeesAnAdditiveSceneAndAWorldThatNeverUsedOneHashesAsItAlw
     CHECK_MSG(StateHash::Compute(marked) == StateHash::Compute(compare), "and with the counter where the load left it, nothing of the membership is left: no marker, no scene, no term");
 }
 
+static void testAFilesOwnIdComesBackWhenNobodyHoldsItAndOnlyTheCountersNumbersAreNeverGivenTwice() {
+    // REVIEW PASS (X4), finding 1. The documents said an unloaded scene's ids are "never handed out again". They are not, and this pins what holds: the COUNTER never hands a number out twice
+    // (an entity that was renumbered got a fresh one, and a reload gets another fresh one), while a number the FILE carries is placed whenever no live entity holds it and no live reference
+    // names it, whoever held it before (a Switch's rule, S19). Reserving every number ever used instead would renumber nearly every file a streamed level loads, for a guarantee X2 never made.
+    entt::registry registry;
+    primaryWorld(registry);   // Ground is id 1 and Player id 2
+    const std::string text = sceneA(true);   // Hub 1, Left 2, Right 3
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 1, "A.scene").ok);
+    const entt::entity right = named(registry, "Right");
+    const EntityIds::Id rightFirst = EntityIds::Of(registry, right);
+    const EntityIds::Id hubFirst = EntityIds::Of(registry, named(registry, "Hub"));
+    const EntityIds::Id leftFirst = EntityIds::Of(registry, named(registry, "Left"));
+    CHECK_MSG(rightFirst == 3, "the file's 3 was free: Right keeps it");
+    CHECK_MSG(hubFirst > 3 && leftFirst > 3 && hubFirst != leftFirst, "Hub and Left asked for numbers the world holds: each is given a number from the counter, past the file's own");
+
+    CHECK(SceneMembership::Unload(registry, 1).ok);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 2, "A.scene").ok);
+    CHECK_MSG(EntityIds::Of(registry, named(registry, "Right")) == rightFirst, "the file loaded again: Right's own number comes back, because nobody holds it");
+    const EntityIds::Id hubSecond = EntityIds::Of(registry, named(registry, "Hub"));
+    const EntityIds::Id leftSecond = EntityIds::Of(registry, named(registry, "Left"));
+    CHECK_MSG(hubSecond > std::max(hubFirst, leftFirst) && leftSecond > hubSecond, "while the numbers the counter gave the first time are not given again: the counter only goes up");
+    CHECK_MSG(EntityIds::Find(registry, hubFirst) == entt::null && EntityIds::Find(registry, leftFirst) == entt::null, "nothing answers to the numbers the first load's renumbered entities had");
+
+    // And another file that carries one of those numbers itself gets it: the counter's promise is the counter's alone.
+    CHECK(SceneMembership::Unload(registry, 2).ok);
+    const std::string other = sceneText([](entt::registry& r) {
+        for (const char* name : {"P", "Q", "R", "S", "T"}) make(r, name);
+    }, true);   // 1 to 5
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, other, 3, "Other.scene").ok);
+    CHECK_MSG(EntityIds::Of(registry, named(registry, "S")) == 4 && EntityIds::Of(registry, named(registry, "T")) == 5,
+              "a number the counter once gave a scene's entity, free now, is the file's when the file carries it");
+    CHECK_MSG(EntityIds::Find(registry, 1) == named(registry, "Ground") && EntityIds::Find(registry, 2) == named(registry, "Player"), "and the numbers the world holds stay the world's");
+}
+
+static void testTheHashSeesTheIdAndTheEntityCountOfEveryLoadedScene() {
+    // REVIEW PASS (X4), finding 8. The hash folds the ids AND how many entities each loaded scene made. The per-entity marker already says which entities belong to a scene, so a count that
+    // disagrees with the members is a registry that is wrong; the fold is what makes two runs that disagree about it disagree in the hash, and nothing held it.
+    entt::registry first;
+    primaryWorld(first);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(first, sceneB(true), 7, "B.scene").ok);
+    entt::registry second;
+    primaryWorld(second);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(second, sceneB(true), 7, "B.scene").ok);
+    CHECK(StateHash::Compute(first) == StateHash::Compute(second));
+    LoadedScenes* loaded = SceneMembership::Find(second);
+    CHECK_MSG(loaded != nullptr && loaded->scenes.size() == 1, "one scene is loaded");
+    if (loaded == nullptr || loaded->scenes.empty()) return;
+    loaded->scenes[0].entities += 1;
+    CHECK_MSG(StateHash::Compute(first) != StateHash::Compute(second), "a scene that says it made one more entity is another world");
+    loaded->scenes[0].entities -= 1;
+    CHECK(StateHash::Compute(first) == StateHash::Compute(second));
+    loaded->scenes[0].id = 8;
+    CHECK_MSG(StateHash::Compute(first) != StateHash::Compute(second), "and one listed under another id is too, with every entity still carrying the marker it had");
+    loaded->scenes[0].id = 7;
+    CHECK(StateHash::Compute(first) == StateHash::Compute(second));
+}
+
 
 // ---- X4, step 5: Prepare, and the swap that does not depend on the workers ----------------------------------------------------------------------------
 
@@ -1273,6 +1330,91 @@ static void testThePrepareRehearsalSaysNothingAboutIdentitiesNoAssetAnswersTo() 
     AssetPrefetch::Get().ResetForTest();
 }
 
+static void testABatchWhoseDecodesWereReleasedIsNotPreparedAndAPrepareAsksAgain() {
+    // REVIEW PASS (X4), finding 4. The cache lets go of a decode two loads after it was asked for (AssetPrefetch::EndOfLoad), and a batch counted a released entry as finished: after two OTHER
+    // loads the scene was "prepared", the bar read 100 percent, and the swap found nothing to wait for and decoded every asset on the main thread. A released entry is lost, not done.
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_lost_tmp.scene";
+    const std::string one = "test_sceneload_lost_one_tmp.scene";
+    const std::string two = "test_sceneload_lost_two_tmp.scene";
+    writeLevel(level, "h", "x4/h/wall.png");
+    writeSmallLevel(one, "one");
+    writeSmallLevel(two, "two");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    SerializationResult applied;
+    CHECK(scenes.Prepare(level).ok);
+    CHECK(scenes.IsPrepared(level));
+
+    scenes.RequestLoad(one);
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok);
+    CHECK_MSG(scenes.IsPrepared(level) && scenes.Progress(level).lost == 0, "one load later the decodes are still in the cache");
+    scenes.RequestLoad(two);
+    CHECK(scenes.ApplyPending(registry, applied) && applied.ok);
+    const SceneManager::PrepareProgress gone = scenes.Progress(level);
+    CHECK_MSG(gone.available && gone.known && gone.total == 4 && gone.lost == 4 && gone.done == 0 && gone.failed == 0,
+              "two loads later all four are released: known, four lost, none done (done " + std::to_string(gone.done) + ", lost " + std::to_string(gone.lost) + ")");
+    CHECK_MSG(!scenes.IsPrepared(level), "and the scene is NOT prepared: there is nothing for the swap to take");
+
+    const size_t before = log.size();
+    const SerializationResult again = scenes.Prepare(level);
+    CHECK_MSG(again.ok && again.message.find("already prepared") == std::string::npos && again.message.find("4 decode(s)") != std::string::npos,
+              "a Prepare of a scene whose decodes were released asks again and says so: " + again.message);
+    CHECK_MSG(log.size() == before + 4 && scenes.IsPrepared(level) && scenes.Progress(level).lost == 0 && scenes.Progress(level).done == 4, "four decodes were made again, and the scene is prepared");
+
+    // One asset dropped by a changed file (ForgetPath) is one lost: the others are done, and the Prepare asks for the one.
+    AssetPrefetch::Get().ForgetPath("x4/h/hum.wav");
+    const SceneManager::PrepareProgress partial = scenes.Progress(level);
+    CHECK_MSG(partial.total == 4 && partial.done == 3 && partial.lost == 1 && !scenes.IsPrepared(level), "a clip the cache dropped is lost, three are done, and the scene is not prepared");
+    const size_t beforeClip = log.size();
+    CHECK(scenes.Prepare(level).ok);
+    CHECK_MSG(log.size() == beforeClip + 1 && log.has("clip x4/h/hum.wav") && scenes.IsPrepared(level), "only the lost one was decoded again");
+    std::remove(level.c_str());
+    std::remove(one.c_str());
+    std::remove(two.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
+static void testAScenePreparedUnderOneSpellingIsPreparedUnderTheEquivalentOne() {
+    // REVIEW PASS (X4), finding 17. The batch table is keyed by the path as it was written, so "./a.scene" and "a.scene" were two scenes: a load spelled the other way found no batch, did not
+    // wait, and decoded everything itself, which is the sentence "the swap waits and never defers" reading as false for a game that builds its paths two ways. Paths are compared as the file
+    // system would after the separators and "." and ".." are folded (lexically, the file is not looked at).
+    JobSystem::Initialize(2);
+    freshCache();
+    DecodeLog log;
+    Door door;
+    useFakeDecoders(log, &door);
+    const std::string level = "test_sceneload_spelling_tmp.scene";
+    writeLevel(level, "w", "x4/w/wall.png");
+    entt::registry registry;
+    primaryWorld(registry);
+    SceneManager scenes;
+    CHECK(scenes.Prepare("./" + level).ok);
+    CHECK(door.waitEntered());
+    CHECK_MSG(scenes.Progress(level).known && scenes.Progress("./" + level).known && scenes.Progress(level).total == 4, "known under either spelling");
+    const SerializationResult again = scenes.Prepare(level);
+    CHECK_MSG(again.ok && again.message.find("already prepared") != std::string::npos, "preparing it by the other spelling is the same batch: " + again.message);
+
+    scenes.RequestLoad(level);   // spelled the second way
+    std::thread opener([&door] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        door.open();
+    });
+    SerializationResult applied;
+    const bool ran = scenes.ApplyPending(registry, applied);
+    const bool openedBeforeItReturned = door.isOpen();
+    opener.join();
+    CHECK_MSG(ran && applied.ok && openedBeforeItReturned, "the load waited for the batch prepared under the other spelling, and was applied by the call");
+    CHECK_MSG(!scenes.Progress("./" + level).known && !scenes.Progress(level).known, "and spent it under both");
+    JobSystem::Shutdown();
+    std::remove(level.c_str());
+    AssetPrefetch::Get().ResetForTest();
+}
+
 static void runTests() {
     testAnAdditiveLoadPutsTheFilesEntitiesBesideTheOpenSceneInFileOrder();
     testAnAdditiveLoadLeavesTheWorldsSettingsItsClockItsEventsAndItsGenerationAlone();
@@ -1292,6 +1434,8 @@ static void runTests() {
     testTheGlobalsTheLoadInfoAndTheGenerationSurviveALoadAndAnUnloadAndAReplaceStillCountsAsOne();
     testTwoScenesLoadedInTheSameOrderHashTheSameEveryTimeAndAnotherOrderDiffers();
     testTheHashSeesAnAdditiveSceneAndAWorldThatNeverUsedOneHashesAsItAlwaysDid();
+    testAFilesOwnIdComesBackWhenNobodyHoldsItAndOnlyTheCountersNumbersAreNeverGivenTwice();
+    testTheHashSeesTheIdAndTheEntityCountOfEveryLoadedScene();
 
     // X4, step 5.
     testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse();
@@ -1309,7 +1453,12 @@ static void runTests() {
     testARefusedAdditiveLoadKeepsTheBatchForTheRetry();
     testANewSceneAgesTheCacheAsALoadDoes();
     testThePrepareRehearsalSaysNothingAboutIdentitiesNoAssetAnswersTo();
+
+    // The review pass.
+    testABatchWhoseDecodesWereReleasedIsNotPreparedAndAPrepareAsksAgain();
+    testAScenePreparedUnderOneSpellingIsPreparedUnderTheEquivalentOne();
 }
 
-// The floor is the count, 274 checks (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make the rest): nothing here depends on a device, a plugin or the machine, so every configuration reaches it.
-TEST_MAIN("test_sceneload", 305)
+// The floor is the count, 347 checks (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305 and the review pass's cases the rest): nothing here depends on a device, a plugin
+// or the machine, so every configuration reaches it.
+TEST_MAIN("test_sceneload", 347)

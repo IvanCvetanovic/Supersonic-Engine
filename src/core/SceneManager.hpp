@@ -132,6 +132,8 @@ public:
         size_t total{0};         // decodes asked for
         size_t done{0};          // of them, no longer pending
         size_t failed{0};        // of those, failed (read again by the registry that wants them)
+        size_t lost{0};          // of the total, no longer in the cache at all: released two loads after the request, or dropped because the file changed. Not done, and not pending: the scene is not
+                                 // prepared until a Prepare asks for them again (which it does when it finds any lost)
     };
     PrepareProgress Progress(const std::string& path) const;
 
@@ -189,6 +191,7 @@ private:
     };
     std::map<std::string, PreparedBatch> m_prepared;
     mutable bool m_saidProgressIsUnavailable{false};
+    PrepareProgress measure(const PreparedBatch& batch) const;   // what the cache says of a batch's entries now; `available` and `known` are left to the caller
     void waitForBatch(const std::string& path) const;
     void forgetBatch(const std::string& path);
     void forgetBatchKeepingDecodes(const std::string& path);
