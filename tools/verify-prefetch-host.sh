@@ -39,9 +39,11 @@ trap 'rm -rf "$WORK" "level_host_assets_verify"' EXIT
 
 # The packaged copy: the host beside a game.manifest (the plugin is not needed: MainScene runs only the engine's own scripts).
 mkdir -p "$WORK/pkg"
-cp "$EXE" "$WORK/pkg/level_change_host"
+SUFFIX=""
+case "$EXE" in *.exe|*.EXE) SUFFIX=".exe" ;; esac   # Windows runs a program by its suffix: the copy keeps the one it was given
+cp "$EXE" "$WORK/pkg/level_change_host$SUFFIX"
 printf '{"Game": true, "Title": "verify-prefetch-host"}\n' > "$WORK/pkg/game.manifest"
-GAME_EXE="$WORK/pkg/level_change_host"
+GAME_EXE="$WORK/pkg/level_change_host$SUFFIX"
 
 STOPPER=()
 if command -v timeout >/dev/null 2>&1; then STOPPER=(timeout 300)
