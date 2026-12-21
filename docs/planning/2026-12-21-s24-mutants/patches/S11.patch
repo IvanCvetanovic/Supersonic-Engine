@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -391,7 +391,6 @@
+         ++result.expanded;
+ 
+         if (entry.index == goalIndex) {
+-            result.found = true;
+             result.cost = entry.g;
+             for (uint32_t at = entry.index;; at = buffers.m_parent[at]) {
+                 result.cells.push_back(Cell{ static_cast<uint32_t>(at % m_width), static_cast<uint32_t>(at / m_width) });

@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -144,7 +144,6 @@
+          registry.view<const WorldTransformComponent, const BoxColliderComponent>().each()) {
+         if (box.isTrigger) continue;
+         if (!onLayer(box.layer)) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+         glm::vec3 center, half;
+         WorldAabb(world.matrix, box.center, box.size * 0.5f, center, half);
+         stamp(center, half);

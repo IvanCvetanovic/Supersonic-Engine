@@ -3907,6 +3907,28 @@ static void testAPublishedGridIsFoldedByNameAndByNothingElse() {
     NavSystem::Publish(other, "Nav", &copy);
     CHECK_MSG(StateHash::Compute(first) == StateHash::Compute(other), "equal grids at different addresses are one state");
 
+    // Two names are two pieces of state: a ground grid and an air grid, each read by its own contributor, never by the other's.
+    CHECK(NavSystem::RegisterContributor("Air"));
+    CHECK_EQ(StateHash::ContributorCount(), size_t{ 2 });
+    NavGrid ground = navLevel();
+    NavGrid air = navLevel();
+    air.SetCost(2, 2, 7);
+    entt::registry both;
+    NavSystem::Publish(both, "Nav", &ground);
+    NavSystem::Publish(both, "Air", &air);
+    const uint64_t pair = StateHash::Compute(both);
+    ground.SetCost(9, 9, NavGrid::kBlocked);
+    const uint64_t groundMoved = StateHash::Compute(both);
+    CHECK_MSG(groundMoved != pair, "a wall in the grid published as Nav moves the hash");
+    ground.SetCost(9, 9, NavGrid::kNormal);
+    air.SetCost(9, 9, NavGrid::kBlocked);
+    const uint64_t airMoved = StateHash::Compute(both);
+    CHECK_MSG(airMoved != pair && airMoved != groundMoved, "and so does one in the grid published as Air, to another number: each contributor reads its own name");
+    air.SetCost(9, 9, NavGrid::kNormal);
+    NavSystem::Publish(both, "Nav", &air);
+    NavSystem::Publish(both, "Air", &ground);
+    CHECK_MSG(StateHash::Compute(both) != pair, "the same two grids under swapped names are another state: the name seeds what is folded");
+
     StateHash::ClearContributors();
 }
 
@@ -4104,6 +4126,7 @@ static void runTests() {
 
 // S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589; step 6: a world of several numbers and strings is pinned, since with one of a kind a sum and an exclusive or are the same number (one check): 590.
 // S24, step 5: a navigation grid in the oracle (the divergence at the tick a wall is written, the registry blind to it, a name and nothing else folding it) and the paths of 240 seeded searches
-// pinned as two hashes: 621 (GCC 13.3, Release; nothing in the case depends on the machine, the count is the same in every build that runs them).
+// pinned as two hashes: 621 (GCC 13.3, Release; nothing in the case depends on the machine, the count is the same in every build that runs them);
+// the mutation pass added a second contributor, so that a name that was written into the code and not read from the call fails (five checks): 626.
 // Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 621)
+TEST_MAIN("test_determinism", 626)

@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -186,7 +186,6 @@
+     if (options.capsules) {
+         for (auto [entity, world, capsule] :
+              registry.view<const WorldTransformComponent, const CapsuleColliderComponent>().each()) {
+-            if (capsule.isTrigger) continue;
+             if (!onLayer(capsule.layer)) continue;
+             if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+             glm::vec3 center, half;

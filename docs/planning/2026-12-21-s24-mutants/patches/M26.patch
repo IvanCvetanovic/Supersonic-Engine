@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -325,7 +325,7 @@
+     // thousand pays for a thousand. A buffer made for a grid of another size is rebuilt; the number wrapping
+     // (four billion searches through one buffer) clears the stamps, since a stamp left from the last lap would
+     // read as this search's.
+-    if (buffers.m_stamp.size() != count) {
++    if (buffers.m_stamp.empty()) {
+         buffers.m_stamp.assign(count, 0);
+         buffers.m_g.assign(count, 0);
+         buffers.m_parent.assign(count, 0);

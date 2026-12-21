@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -125,7 +125,7 @@
+         if (heightCentre - heightHalf >= options.maxHeight) return;
+ 
+         uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
+-        if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return;
++        CellRange(bounds, grid, center, half, minX, minY, maxX, maxY);
+ 
+         for (uint32_t y = minY; y <= maxY; ++y) {
+             for (uint32_t x = minX; x <= maxX; ++x) {

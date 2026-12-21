@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -332,8 +332,6 @@
+         buffers.m_search = 0;
+     }
+     if (++buffers.m_search == 0) {
+-        std::fill(buffers.m_stamp.begin(), buffers.m_stamp.end(), 0u);
+-        buffers.m_search = 1;
+     }
+     const uint32_t search = buffers.m_search;
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -408,8 +408,6 @@
+         for (const Neighbour& neighbour : kNeighbours) {
+             const int64_t nx = static_cast<int64_t>(x) + neighbour.dx;
+             const int64_t ny = static_cast<int64_t>(y) + neighbour.dy;
+-            if (nx < 0 || ny < 0) continue;
+-
+             const auto ux = static_cast<uint32_t>(nx);
+             const auto uy = static_cast<uint32_t>(ny);
+             if (Blocked(ux, uy)) continue;   // outside the grid reads as blocked

@@ -1,0 +1,12 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -292,9 +292,6 @@
+                          const glm::vec4& colour) {
+     if (cells.empty()) return;
+ 
+-    for (size_t i = 1; i < cells.size(); ++i) {
+-        shapes.AddLine(bounds.CellCenter(cells[i - 1].x, cells[i - 1].y), bounds.CellCenter(cells[i].x, cells[i].y), colour);
+-    }
+ 
+     // The ring marks the END, so a path drawn without its direction still says which way it goes. It lies in the grid's plane.
+     const glm::vec3 normal = bounds.plane == NavBounds::Plane::XY ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);

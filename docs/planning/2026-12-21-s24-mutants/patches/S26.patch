@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -479,7 +479,6 @@
+ } // namespace
+ 
+ bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
+-    if (price) *price = 0;
+     if (!Contains(a.x, a.y) || !Contains(b.x, b.y)) return false;
+     if (Blocked(a.x, a.y) || Blocked(b.x, b.y)) return false;
+ 

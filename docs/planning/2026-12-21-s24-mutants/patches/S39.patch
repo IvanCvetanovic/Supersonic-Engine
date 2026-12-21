@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -578,7 +578,6 @@
+ 
+ std::vector<glm::vec3> NavBounds::CellCenters(const std::vector<NavGrid::Cell>& cells) const {
+     std::vector<glm::vec3> centers;
+-    centers.reserve(cells.size());
+     for (const NavGrid::Cell& cell : cells) centers.push_back(CellCenter(cell.x, cell.y));
+     return centers;
+ }

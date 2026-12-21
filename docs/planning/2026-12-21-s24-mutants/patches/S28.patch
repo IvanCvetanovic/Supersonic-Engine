@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -481,7 +481,6 @@
+ bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
+     if (price) *price = 0;
+     if (!Contains(a.x, a.y) || !Contains(b.x, b.y)) return false;
+-    if (Blocked(a.x, a.y) || Blocked(b.x, b.y)) return false;
+ 
+     // THE CELLS THE SEGMENT TOUCHES, in whole numbers. Between the middles of two cells the line leaves the cell it is
+     // in across a vertical edge after `2 * ix + 1` half-steps of the `2 * across` it makes in x, and across a

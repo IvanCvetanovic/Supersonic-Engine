@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -328,7 +328,6 @@
+     if (buffers.m_stamp.size() != count) {
+         buffers.m_stamp.assign(count, 0);
+         buffers.m_g.assign(count, 0);
+-        buffers.m_parent.assign(count, 0);
+         buffers.m_search = 0;
+     }
+     if (++buffers.m_search == 0) {

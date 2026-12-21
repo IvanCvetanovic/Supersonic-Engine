@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -556,7 +556,6 @@
+             }
+         }
+         kept.push_back(cells[next]);
+-        at = next;
+     }
+     return kept;
+ }

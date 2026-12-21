@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -470,7 +470,6 @@
+         const bool diagonal = nextX != x && nextY != y;
+         total += static_cast<uint64_t>(diagonal ? NavGrid::kDiagonalStep : NavGrid::kStraightStep) *
+                  grid.CostAt(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+-        x = nextX;
+         y = nextY;
+     }
+     return total;

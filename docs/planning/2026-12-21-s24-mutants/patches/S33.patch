@@ -1,0 +1,12 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -528,9 +528,6 @@
+ std::vector<NavGrid::Cell> NavGrid::Smooth(const std::vector<Cell>& cells) const {
+     // Two cells or fewer have nothing to drop; a list that is not made of open cells of this grid is not read.
+     if (cells.size() <= 2) return cells;
+-    for (const Cell& cell : cells) {
+-        if (!Contains(cell.x, cell.y) || Blocked(cell.x, cell.y)) return cells;
+-    }
+ 
+     // What the list costs up to each of its cells, priced as a hop is priced: for neighbours exactly the step, so for
+     // a path this is its running cost, and a shortcut is compared with the route it replaces on the same ruler.

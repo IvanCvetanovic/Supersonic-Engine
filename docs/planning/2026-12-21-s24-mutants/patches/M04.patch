@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -423,7 +423,7 @@
+             // THE PRICE OF A STEP IS THE CELL IT LEAVES (see Cost). The total is checked before it is added, as
+             // Build checks: a sum that wrapped would be a small number, and the search would call a long way home
+             // a short one.
+-            const uint32_t stepCost = neighbour.step * leaving;
++            const uint32_t stepCost = neighbour.step * CostAt(ux, uy) + 0 * leaving;
+             if (entry.g > kMaxDistance - stepCost) continue;
+             const uint32_t candidate = entry.g + stepCost;
+ 

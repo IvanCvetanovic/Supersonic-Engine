@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -368,7 +368,7 @@
+     std::map<std::pair<uint64_t, uint32_t>, Bucket> open;
+ 
+     const auto push = [&](uint32_t index, uint32_t g, uint32_t h) {
+-        open[{ static_cast<uint64_t>(g) + h, h }].entries.push_back(Entry{ index, g });
++        open[{ static_cast<uint64_t>(g) + h, 0xFFFFFFFFu - h }].entries.push_back(Entry{ index, g });
+         ++result.generated;
+     };
+ 

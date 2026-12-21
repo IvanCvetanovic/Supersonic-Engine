@@ -719,6 +719,26 @@ static void testStampingAnUnsizedGridIsRefusedRatherThanReadOffItsEnd() {
     NavGrid unsized;
     CHECK_MSG(!unsized.Resize(4096, 4096), "refused, so the grid is still nothing");
     CHECK_EQ(NavSystem::StampColliders(registry, NavBounds{}, unsized), 0u);
+
+    // A cell size that is not a size has no cells to stamp. With zero every cell's middle is the origin, and a box that covers the origin
+    // would otherwise block the corner cell of a grid that has no extent.
+    NavBounds zeroSized;
+    zeroSized.origin = glm::vec3(1.0f, 0.0f, 1.0f);
+    zeroSized.cellSize = 0.0f;
+    NavGrid grid;
+    grid.Resize(4, 4);
+    const auto walls = [&grid]() {
+        size_t count = 0;
+        for (uint32_t y = 0; y < grid.Height(); ++y) {
+            for (uint32_t x = 0; x < grid.Width(); ++x) count += grid.Blocked(x, y) ? 1 : 0;
+        }
+        return count;
+    };
+    const size_t stampedZero = NavSystem::StampColliders(registry, zeroSized, grid);
+    CHECK_MSG(stampedZero == 0u && walls() == 0u, "a cell size of zero stamps nothing");
+    zeroSized.cellSize = -1.0f;
+    const size_t stampedNegative = NavSystem::StampColliders(registry, zeroSized, grid);
+    CHECK_MSG(stampedNegative == 0u && walls() == 0u, "and neither does a negative one");
 }
 
 static void testAScaledColliderBlocksMoreThanAnUnscaledOne() {
@@ -1010,6 +1030,43 @@ static void testTheOverflowGuardRefusesWhatCannotBePricedAndTakesTheLastThatFits
     corridor.Build({ Cell{0, 0} });
     CHECK_MSG(corridor.DistanceAt(6553, 0) == last.cost && corridor.DistanceAt(6554, 0) == NavGrid::kUnreachable,
               "the same two answers the field gives");
+}
+
+static void testARouteThatCostsExactlyTheLargestDistanceIsFoundAndOneMoreIsRefused() {
+    // The guard's boundary, which the case above does not reach: kMaxDistance is the largest number that is a distance, so a route that
+    // lands exactly on it is a route and the next number up is not. Every step of a straight run costs a multiple of ten, so the total has
+    // to be made with ONE diagonal step (a fourteen) to end in a four: a corridor along row 0, whose last cell is left on a diagonal onto
+    // row 1 (row 1 is wall but for the two cells the corner rule needs and the goal). The straight cells add up to 429,496,728 (6,553 of
+    // the dearest ground and one of 45,873), so the total is 10 * 429,496,728 + 14 * 1 = 4,294,967,294. Worked out by arithmetic, not read
+    // off the search; the field says the same.
+    constexpr uint32_t kLast = 6555;   // the goal's column
+    NavGrid corridor;
+    CHECK(corridor.Resize(kLast + 1, 2));
+    for (uint32_t x = 0; x <= kLast; ++x) corridor.SetCost(x, 1, NavGrid::kBlocked);
+    corridor.SetCost(kLast - 1, 1, NavGrid::kNormal);
+    corridor.SetCost(kLast, 1, NavGrid::kNormal);
+    for (uint32_t x = 0; x < kLast - 2; ++x) corridor.SetCost(x, 0, 65535);
+    corridor.SetCost(kLast - 2, 0, 45873);
+    corridor.SetCost(kLast - 1, 0, NavGrid::kNormal);
+    corridor.SetCost(kLast, 0, NavGrid::kNormal);
+
+    const NavGrid::Path exact = corridor.FindPath(Cell{ 0, 0 }, Cell{ kLast, 1 });
+    CHECK_MSG(exact.found && exact.cost == NavGrid::kMaxDistance, "a route that costs exactly kMaxDistance is found, at that price: " + std::to_string(exact.cost));
+    const Cell goalCell{ kLast, 1 };
+    const Cell lastOnTheRow{ kLast - 1, 0 };
+    const bool alongTheRow = exact.cells.size() == size_t{ kLast } + 1 && exact.cells.back() == goalCell && exact.cells[exact.cells.size() - 2] == lastOnTheRow;
+    CHECK_MSG(alongTheRow, "along the corridor and off its last cell on the diagonal");
+    corridor.Build({ Cell{ kLast, 1 } });
+    CHECK_MSG(corridor.DistanceAt(0, 0) == NavGrid::kMaxDistance, "and the field agrees, on the same boundary");
+
+    corridor.SetCost(kLast - 2, 0, 45874);   // one more on one cell: ten more on the total
+    CHECK_MSG(!corridor.FindPath(Cell{ 0, 0 }, Cell{ kLast, 1 }).found, "ten past it is refused, not wrapped to a small number");
+    corridor.Build({ Cell{ kLast, 1 } });
+    CHECK_MSG(corridor.DistanceAt(0, 0) == NavGrid::kUnreachable, "as the field refuses it");
+
+    corridor.SetCost(kLast - 2, 0, 45872);   // ten less: found at kMaxDistance - 10
+    const NavGrid::Path below = corridor.FindPath(Cell{ 0, 0 }, Cell{ kLast, 1 });
+    CHECK_MSG(below.found && below.cost == NavGrid::kMaxDistance - 10u, "ten under it is found at its exact price");
 }
 
 static void testTheSearchStopsAtTheGoalAndTheHeuristicEarnsItsKeep() {
@@ -1848,6 +1905,22 @@ static void testCapsulesStampOnlyWhenAskedAndAsTheBoxAroundThem() {
     NavGrid grid = stampGrid();
     NavSystem::StampColliders(stubby, bounds, grid, asked);
     CHECK_MSG(wallCount(grid) == 4u, "radius 1 at a cell corner: two cells either way, as a sphere of that radius");
+
+    // The same capsule lying along x (its axis turned a quarter turn): the half-length is the RADIUS here too, so it covers the same four cells and not
+    // the sliver its quarter-height would make.
+    entt::registry lying;
+    navfix::AddCapsule(lying, glm::vec3(5.0f, 0.5f, 5.0f), 1.0f, 0.5f, 1u, glm::vec3(0.0f, 0.0f, 1.57079633f));
+    TransformSystem::UpdateWorldTransforms(lying);
+    NavGrid lyingGrid = stampGrid();
+    NavSystem::StampColliders(lying, bounds, lyingGrid, asked);
+    CHECK_MSG(wallCount(lyingGrid) == 4u, "lying along x: the same four cells (the axis is never shorter than the radius)");
+
+    // And upright, the height it occupies is its diameter and not its 0.5: its box tops out at 1.5, so a window that starts at 1.4 still meets it.
+    NavStampOptions high = asked;
+    high.minHeight = 1.4f;
+    NavGrid highGrid = stampGrid();
+    NavSystem::StampColliders(stubby, bounds, highGrid, high);
+    CHECK_MSG(wallCount(highGrid) == 4u, "a capsule shorter than its caps reaches a radius above its middle, as a sphere does");
 }
 
 static void testHullsStampOnlyWithACacheAndAsTheBoxAroundTheirMeshBounds() {
@@ -1910,6 +1983,9 @@ static void testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptio
     const entt::entity hiddenCapsule = navfix::AddCapsule(registry, glm::vec3(3.0f, 1.0f, 8.0f), 0.6f, 2.0f);
     const entt::entity hiddenHull = navfix::AddCubeHull(registry, glm::vec3(8.0f, 0.5f, 8.0f), glm::vec3(2.0f, 1.0f, 2.0f));
     const entt::entity hiddenBox = navfix::AddBox(registry, glm::vec3(6.0f, 0.5f, 6.0f), glm::vec3(2.0f, 1.0f, 2.0f));
+    const entt::entity sphereTrigger = navfix::AddSphere(registry, glm::vec3(5.0f, 0.5f, 5.0f), 1.0f);
+    registry.get<SphereColliderComponent>(sphereTrigger).isTrigger = true;
+    const entt::entity hiddenSphere = navfix::AddSphere(registry, glm::vec3(10.0f, 0.5f, 10.0f), 1.0f);
     TransformSystem::UpdateWorldTransforms(registry);
 
     ConvexHullCache cache;
@@ -1919,15 +1995,16 @@ static void testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptio
     NavBounds bounds;
 
     NavGrid triggersOnly = stampGrid();
-    CHECK_MSG(NavSystem::StampColliders(registry, bounds, triggersOnly, everything) > 0u, "the three that are not triggers stamp");
+    CHECK_MSG(NavSystem::StampColliders(registry, bounds, triggersOnly, everything) > 0u, "the four that are not triggers stamp");
 
-    // Switch off the three that are not triggers and one trigger of each is left: nothing stamps.
+    // Switch off the four that are not triggers and one trigger of each is left: nothing stamps.
     CHECK(Activation::SetActive(registry, hiddenCapsule, false));
     CHECK(Activation::SetActive(registry, hiddenHull, false));
     CHECK(Activation::SetActive(registry, hiddenBox, false));
+    CHECK(Activation::SetActive(registry, hiddenSphere, false));
     NavGrid none = stampGrid();
     CHECK_EQ(NavSystem::StampColliders(registry, bounds, none, everything), 0u);
-    CHECK_MSG(wallPicture(none) == kNothing, "a trigger is walked into and an inactive entity is not in the world: capsule, hull and box alike");
+    CHECK_MSG(wallPicture(none) == kNothing, "a trigger is walked into and an inactive entity is not in the world: capsule, hull, box and sphere alike");
     CHECK(Activation::SetActive(registry, hiddenCapsule, true));
     NavGrid back = stampGrid();
     CHECK_MSG(NavSystem::StampColliders(registry, bounds, back, everything) == 4u, "switched back on, the capsule blocks its four cells");
@@ -2164,6 +2241,7 @@ int main() {
     testAPathDoesNotCutTheSeamBetweenTwoWallsOrClipOneWallsCorner();
     testAPathGoesRoundMudWhenRoundIsCheaperAndThroughItWhenItIsNot();
     testTheOverflowGuardRefusesWhatCannotBePricedAndTakesTheLastThatFits();
+    testARouteThatCostsExactlyTheLargestDistanceIsFoundAndOneMoreIsRefused();
     testTheSearchStopsAtTheGoalAndTheHeuristicEarnsItsKeep();
     testASearchAtTheCellCapFindsItsWayAndTouchesAlmostNothing();
     testThePathPicturesArePinnedSoAnyChangeOfTieBreakIsVisible();
@@ -2198,6 +2276,8 @@ int main() {
 
     // The floor is the count the suite measures (GCC 13.3, Release; the same in every configuration, since nothing here depends on the machine, a
     // device or a sanitizer): it was 80 and a whole group of cases could fall out of main() with the suite still green. S24 raised it with its cases: the
-    // search and its oracle, smoothing, the stamp options (373 after step 4) and the route and its drawing (416).
-    return test::summary("test_nav", 416);
+    // search and its oracle, smoothing, the stamp options (373 after step 4) and the route and its drawing (416), and the mutation pass of
+    // docs/planning/2026-12-21-s24-mutants/README.md added the cases a mutant had survived (the exact largest distance, a stubby lying capsule, a sphere
+    // that is a trigger or is switched off, a cell size of zero): 428.
+    return test::summary("test_nav", 428);
 }

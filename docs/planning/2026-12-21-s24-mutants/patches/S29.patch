@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -507,8 +507,6 @@
+         if (viaX == viaY) {
+             if (Blocked(static_cast<uint32_t>(x + sx), static_cast<uint32_t>(y))) return false;
+             if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y + sy))) return false;
+-            x += sx;
+-            y += sy;
+             ++ix;
+             ++iy;
+         } else if (viaX < viaY) {

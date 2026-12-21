@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -278,7 +278,6 @@
+     NavGrid::Path path = buffers ? grid.FindPath(start, goal, *buffers) : grid.FindPath(start, goal);
+     route.expanded = path.expanded;
+     route.generated = path.generated;
+-    if (!path.found) return route;
+ 
+     route.found = true;
+     route.cost = path.cost;

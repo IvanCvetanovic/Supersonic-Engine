@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -536,7 +536,6 @@
+     // a path this is its running cost, and a shortcut is compared with the route it replaces on the same ruler.
+     std::vector<uint64_t> along(cells.size(), 0);
+     for (size_t i = 0; i + 1 < cells.size(); ++i) {
+-        along[i + 1] = along[i] + DigitalLinePrice(*this, cells[i], cells[i + 1]);
+     }
+ 
+     // From each cell kept, the FARTHEST later cell it can see and reach for no more than the route it has. Scanned from

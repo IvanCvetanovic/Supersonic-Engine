@@ -1,0 +1,12 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -416,9 +416,6 @@
+ 
+             // THE CORNER RULE, written out again (Build has its own copy, and the two are compared on every pair of
+             // the oracle grids): a diagonal is refused when EITHER of the two cells it passes between is a wall.
+-            if (neighbour.dx != 0 && neighbour.dy != 0) {
+-                if (Blocked(ux, y) || Blocked(x, uy)) continue;
+-            }
+ 
+             // THE PRICE OF A STEP IS THE CELL IT LEAVES (see Cost). The total is checked before it is added, as
+             // Build checks: a sum that wrapped would be a small number, and the search would call a long way home

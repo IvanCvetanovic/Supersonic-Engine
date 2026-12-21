@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -283,7 +283,7 @@
+     route.found = true;
+     route.cost = path.cost;
+     route.smoothed = grid.Smooth(path.cells);
+-    route.waypoints = bounds.CellCenters(route.smoothed);
++    route.waypoints = bounds.CellCenters(path.cells);
+     route.cells = std::move(path.cells);
+     return route;
+ }

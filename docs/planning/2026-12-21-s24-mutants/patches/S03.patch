@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -329,7 +329,6 @@
+         buffers.m_stamp.assign(count, 0);
+         buffers.m_g.assign(count, 0);
+         buffers.m_parent.assign(count, 0);
+-        buffers.m_search = 0;
+     }
+     if (++buffers.m_search == 0) {
+         std::fill(buffers.m_stamp.begin(), buffers.m_stamp.end(), 0u);

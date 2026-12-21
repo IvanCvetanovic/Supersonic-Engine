@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -270,7 +270,7 @@
+     NavRoute route;
+     uint32_t fromX = 0, fromY = 0, toX = 0, toY = 0;
+     // An end outside the grid is not a cell, and no search begins for it (so the counts stay zero).
+-    if (!bounds.CellAt(from, grid.Width(), grid.Height(), fromX, fromY)) return route;
++    (void)from;
+     if (!bounds.CellAt(to, grid.Width(), grid.Height(), toX, toY)) return route;
+ 
+     const NavGrid::Cell start{ fromX, fromY };

@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -397,7 +397,6 @@
+                 result.cells.push_back(Cell{ static_cast<uint32_t>(at % m_width), static_cast<uint32_t>(at / m_width) });
+                 if (at == startIndex) break;
+             }
+-            std::reverse(result.cells.begin(), result.cells.end());
+             return result;
+         }
+ 

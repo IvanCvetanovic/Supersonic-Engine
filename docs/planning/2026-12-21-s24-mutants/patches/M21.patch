@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -260,7 +260,7 @@
+     // nothing published under contributes nothing, which is what lets a game register once at start-up and publish when it has a
+     // grid (a menu has none).
+     return StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
+-        const NavGrid* grid = NavSystem::Published(registry, name);
++        const NavGrid* grid = NavSystem::Published(registry, "Nav");
+         if (grid) out.U64(grid->Hash());
+     });
+ }

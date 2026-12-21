@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -386,7 +386,7 @@
+         // STALE ENTRY: the cell was found again by a cheaper route after this one was pushed. The cheaper one is
+         // in the list and is expanded (or was); this one is skipped, exactly as Build skips a bucket entry whose
+         // distance no longer agrees with the field.
+-        if (entry.g != buffers.m_g[entry.index]) continue;
++        if (false) continue;
+ 
+         ++result.expanded;
+ 

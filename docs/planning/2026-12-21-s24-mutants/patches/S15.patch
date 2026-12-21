@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -412,7 +412,6 @@
+ 
+             const auto ux = static_cast<uint32_t>(nx);
+             const auto uy = static_cast<uint32_t>(ny);
+-            if (Blocked(ux, uy)) continue;   // outside the grid reads as blocked
+ 
+             // THE CORNER RULE, written out again (Build has its own copy, and the two are compared on every pair of
+             // the oracle grids): a diagonal is refused when EITHER of the two cells it passes between is a wall.

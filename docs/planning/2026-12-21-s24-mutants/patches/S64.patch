@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -206,7 +206,6 @@
+              registry.view<const WorldTransformComponent, const ConvexHullColliderComponent>().each()) {
+             if (hull.isTrigger) continue;
+             if (!onLayer(hull.layer)) continue;
+-            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+ 
+             const ConvexDecomposition* shape = nullptr;
+             if (!hull.sourcePath.empty() || !hull.sourcePrimitive.empty()) {

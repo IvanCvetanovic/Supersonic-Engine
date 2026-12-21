@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -550,7 +550,7 @@
+         size_t next = at + 1;
+         for (size_t j = cells.size() - 1; j > at + 1; --j) {
+             uint64_t price = 0;
+-            if (LineOfSight(cells[at], cells[j], &price) && price <= along[j] - along[at]) {
++            if (LineOfSight(cells[at], cells[j], &price)) {
+                 next = j;
+                 break;
+             }

@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -424,7 +424,6 @@
+             // Build checks: a sum that wrapped would be a small number, and the search would call a long way home
+             // a short one.
+             const uint32_t stepCost = neighbour.step * leaving;
+-            if (entry.g > kMaxDistance - stepCost) continue;
+             const uint32_t candidate = entry.g + stepCost;
+ 
+             const size_t neighbourIndex = static_cast<size_t>(uy) * m_width + ux;
