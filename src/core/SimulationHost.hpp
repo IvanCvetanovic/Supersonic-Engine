@@ -58,14 +58,26 @@ public:
 // one that dereferences one unguarded in OnFixedUpdate would crash here. The script ABI's animation block reads as absent (`playClip` does nothing, `isPlayingClip` answers 0), since the
 // AnimatorComponent it reads is made by the per-frame animation system, and StateHash folds no animator: a script that branches on it and writes hashed state drifts here only.
 //
-// ONE LIVE HOST AT A TIME, TEMPORARILY: Input is process-global (core/Input.cpp's statics), so a second live host, or a host beside a SupersonicApp, would share it. A second
-// construction while one is alive throws std::logic_error. Whichever of S12's per-player input and S26's first step makes Input per registry lifts the guard, with a test.
-// Sequential reuse (construct, run, destroy, construct) is supported, and THE CONSTRUCTOR RESETS NO PROCESS GLOBAL: not the quit latch (Application::ClearQuitRequest),
-// not the Input statics, not the script registry. A caller that wants a clean slate (a suite between cases) clears them itself.
+// A SECOND HOST (S26, step 1; it was "one live host at a time, temporarily" until then). Input is process-global (core/Input.cpp's statics: 42 of them, read at 309 sites), so two
+// live hosts have ONE set of devices and ONE set of bindings between them. That is harmless for a host whose every tick is FED (a TickInputProvider: a queue the network fills, a
+// replay): a fed tick reads only what it was handed, through the bracketed swap of `Input::BeginReplayedTick` to `EndReplayedTick`, never the devices, and a host ignores the live
+// devices anyway. The hosts take turns by FRAME (a frame runs its ticks to the end, so the brackets never overlap), so each world is handed its own input and its hash at every tick is
+// the hash of the same host run alone (test_simdriver, "PEERS": three schedules, the live devices pressed, a control that swaps what they are fed). What the hosts share they share on
+// purpose, so the rule is about the bindings: a second host is accepted when its manifest asks for the SAME ones as the live host (the same `inputMap`, `isGame` and `title`, which is
+// what ApplyStartupInputMap reads), takes them as they are and does not set them up again (a second LoadDefaultBindings would erase what the first host's layers bound); a host that
+// asks for others throws std::logic_error naming both ("already alive ... other input bindings"), before it has touched Input. The key is cleared when the last host is gone.
+//
+// WHAT IS STILL THE PROCESS'S, each of them measured: Application's quit latch (a quit asked by a layer of either host stops every host's RunFrames until it is cleared), and the script
+// registry, which holds the PLUGIN's scripts: HotReloadEngine::unload, run by the destructor of every host that loaded the plugin, unregisters all of them, so the host destroyed first
+// takes the survivor's plugin scripts with it. In-process peers are therefore for worlds whose logic is the engine's built-ins and layers, and peers destroyed together; a plugin game's
+// peers are processes (S26, round 3). A SupersonicApp beside a host is not counted by the rule and shares Input the same way. A host built from another thread than the one running the
+// other is not supported: Input is not thread safe either. Sequential reuse (construct, run, destroy, construct) is supported, and THE CONSTRUCTOR RESETS NO PROCESS GLOBAL: not the quit
+// latch (Application::ClearQuitRequest), not the Input statics, not the script registry. A caller that wants a clean slate (a suite between cases) clears them itself.
 class SimulationHost {
 public:
     // `manifest` is a game's declared self, as SupersonicApp takes it (null: GameRuntime::Load(), the game.manifest beside the executable).
-    // Throws HeadlessRefusal for a start the app would only log, std::logic_error for a second live host, and whatever a layer's OnAttach or the loaders throw.
+    // Throws HeadlessRefusal for a start the app would only log, std::logic_error for a second live host that asks for other input bindings than the first, and whatever a layer's OnAttach
+    // or the loaders throw.
     explicit SimulationHost(const LaunchOptions& options, const GameManifest* manifest = nullptr);
     ~SimulationHost();
 
@@ -120,13 +132,21 @@ public:
     const GameManifest& Manifest() const { return m_manifest; }
 
 private:
-    // The first member, so that it is constructed first and destroyed last: the count of live hosts, which a throwing constructor must give back. (A constructor that throws
+    // The first member, so that it is constructed first and destroyed last: the claim on the process's input bindings, which a throwing constructor must give back. (A constructor that throws
     // never runs its destructor, so whatever it built has to be owned by a member that was already constructed.)
     struct LiveHost {
-        LiveHost();
+        LiveHost() = default;
         ~LiveHost();
         LiveHost(const LiveHost&) = delete;
         LiveHost& operator=(const LiveHost&) = delete;
+
+        // Says which input bindings this host needs, once its manifest is known and BEFORE anything of Input's is touched. True: no other host is alive, so this one sets them up. False:
+        // another is alive with the same ones, so this one shares them and must not set them up again (a second LoadDefaultBindings would erase what the first one's layers bound).
+        // std::logic_error when another is alive with other ones: one process has one set.
+        bool ClaimBindings(const std::string& key);
+
+    private:
+        bool m_claimed{false};
     } m_live;
 
     // Declared in the app's order where the app declares them (the tracker before the registry, which holds a raw pointer to it and dies first), and the
