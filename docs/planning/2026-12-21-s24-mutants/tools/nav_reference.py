@@ -295,13 +295,36 @@ class Fnv:
             self.h = (self.h * 1099511628211) & MASK
 
 
-def hashes():
-    """The two pinned hashes of tests/test_determinism.cpp (testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild)."""
+def f32(v):
+    """A double rounded to the nearest float32, which is what one IEEE single operation leaves. The product of two float32 is exact in a
+    double and so is the sum of two of similar size, so rounding the double once is the single rounding the C++ makes."""
     import struct
+    return struct.unpack('<f', struct.pack('<f', v))[0]
+
+
+def cell_center_bits(origin, cell_size, x, y):
+    """NavBounds::CellCenter on the ground plane, every operation in float32 as the C++ does it with FP contraction off:
+    across = float(x + 0.5) * cellSize rounded, then origin + across rounded (the y component is origin.y + 0, exact)."""
+    import struct
+    ox, oy, oz = (f32(v) for v in origin)
+    cell = f32(cell_size)
+    across = f32(f32(x + 0.5) * cell)
+    along = f32(f32(y + 0.5) * cell)
+    return [struct.unpack('<I', struct.pack('<f', v))[0] for v in (f32(ox + across), oy, f32(oz + along))]
+
+
+def hashes():
+    """The three pinned hashes of tests/test_determinism.cpp (testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild).
+
+    The first float hash is over a grid placed with an origin and a cell size that are EXACT in binary (-3.5, 0.25, 12.25 and 0.75: every
+    sum and product is exactly representable), so it is the same whether or not a compiler fuses a multiply and an add. The second is over
+    an origin and a cell size that are not (-3.3, 0.7, 12.1 and 0.1), where the fused result and the rounded one differ in the last bit: it
+    is the one that notices a build that contracts."""
     specs = [(21, 16, 12, 22, 18, 9), (22, 24, 24, 28, 10, 5), (23, 30, 20, 15, 30, 9),
              (24, 17, 31, 35, 12, 4), (25, 40, 25, 25, 20, 7), (26, 9, 9, 10, 10, 3)]
-    integers, floats = Fnv(), Fnv()
+    integers, floats, rounded = Fnv(), Fnv(), Fnv()
     origin, cell_size = (-3.5, 0.25, 12.25), 0.75
+    origin2, cell_size2 = (-3.3, 0.7, 12.1), 0.1
     paths = found_n = shortened = folded = 0
     for (seed, w, h, wall, mud, mm) in specs:
         g = random_grid(w, h, seed, wall, mud, mm)
@@ -329,12 +352,15 @@ def hashes():
                 integers.u32(x)
                 integers.u32(y)
             for (x, y) in kept:
-                # CellCenter on the ground plane: origin + (across, 0, along), each in float32 (exact for these numbers)
-                for v in (origin[0] + (x + 0.5) * cell_size, origin[1] + 0.0, origin[2] + (y + 0.5) * cell_size):
-                    floats.u32(struct.unpack('<I', struct.pack('<f', v))[0])
+                # CellCenter on the ground plane: origin + (across, 0, along), each operation rounded to float32
+                for bits in cell_center_bits(origin, cell_size, x, y):
+                    floats.u32(bits)
+                for bits in cell_center_bits(origin2, cell_size2, x, y):
+                    rounded.u32(bits)
     print("paths", paths, "found", found_n, "shortened", shortened, "cells folded", folded)
     print("integer path hash  %016x" % integers.h)
     print("waypoint float hash %016x" % floats.h)
+    print("waypoint float hash, origin and cell not exact in binary: %016x" % rounded.h)
 
 
 def pins():
@@ -382,6 +408,32 @@ def pins():
     print("seeded paths", tot, "shortened", short, "hops", hops)
 
 
+def review():
+    """The numbers of the review pass's cases in tests/test_nav.cpp, from the rules in this file and not from the C++."""
+    # (1) A route that costs exactly kMaxDistance with a dead-end pocket whose cells are dearer than the route can afford: a corridor
+    # along row 0 (6,553 cells of 65,535, one of 45,873, two of 1), row 1 a wall but for (6552,1) at 45,874 and the two cells the
+    # last diagonal needs, row 2 a wall but for (6552,2). The pocket's second cell is reached at 4,294,967,290 and has a heuristic of 34,
+    # so its f passes 2^32 and a search that keeps f in 32 bits expands it where this one never does.
+    last = 6555
+    g = Grid(last + 1, 3, 0)
+    for x in range(last - 2):
+        g.set(x, 0, 65535)
+    g.set(last - 2, 0, 45873)
+    g.set(last - 1, 0, 1)
+    g.set(last, 0, 1)
+    g.set(last - 1, 1, 1)
+    g.set(last, 1, 1)
+    g.set(last - 3, 1, 45874)
+    g.set(last - 3, 2, 1)
+    found, cost, cells, expanded, generated = astar(g, (0, 0), (last, 1))
+    print("pocket scene: found", found, "cost", cost, "cells", len(cells), "expanded", expanded, "generated", generated)
+    # (2) What a line along a row of a million cells at 65,535 costs: a million minus one steps of ten times that.
+    steps = (1 << 20) - 1
+    print("row of 2^20 cells at 65535, end to end:", steps * 10 * 65535)
+    # (3) Every cost: a step off a cell of cost v is 10 v straight and 14 v diagonal (nothing to compute: written here so the reference says it)
+    print("a straight step off cost 65535:", 10 * 65535, "a diagonal one:", 14 * 65535)
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'selfcheck':
         sys.exit(1 if selfcheck() else 0)
@@ -389,3 +441,5 @@ if __name__ == '__main__':
         pins()
     if len(sys.argv) > 1 and sys.argv[1] == 'hashes':
         hashes()
+    if len(sys.argv) > 1 and sys.argv[1] == 'review':
+        review()

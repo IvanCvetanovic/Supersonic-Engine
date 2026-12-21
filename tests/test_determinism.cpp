@@ -3941,7 +3941,8 @@ constexpr PinSpec kPinSpecs[] = { { 21, 16, 12, 22, 18, 9 }, { 22, 24, 24, 28, 1
 
 struct PinnedPaths {
     uint64_t cells{0};        // found, cost, the cells, the counts, then the smoothed cells: integers only
-    uint64_t waypoints{0};    // the bits of every world waypoint of every smoothed path
+    uint64_t waypoints{0};    // the bits of every world waypoint of every smoothed path, off an origin and a cell size that are exact in binary
+    uint64_t inexact{0};      // the same, off an origin and a cell size that are NOT: where a fused multiply-add rounds differently
     size_t paths{0};
     size_t found{0};
     size_t smoothed{0};       // paths the smoothing shortened
@@ -3952,12 +3953,31 @@ PinnedPaths pinnedPaths() {
     PinnedPaths out;
     navfix::Fnv integers;
     navfix::Fnv floats;
+    navfix::Fnv inexact;
 
-    // Cells of a size that is not a power of two, off the origin, so that the float arithmetic of CellCenter is exercised and
-    // is not trivially exact.
+    // TWO PLACEMENTS OF THE SAME GRID, because the first one cannot see what the second is for. -3.5, 0.25, 12.25 and 0.75 are
+    // all exact in binary, so every product and every sum of CellCenter is exact too and a compiler that fuses the multiply and
+    // the add (contracts, with -ffp-contract=fast or on a target whose default it is) leaves the same bits: that hash holds the
+    // arithmetic of the rule and the layout of the three components, and nothing about rounding. The second origin and cell
+    // size (-3.3, 0.7, 12.1 and 0.1) are not exact, so a product is rounded before it is added, and a fused one is not: g++
+    // -O3 -march=haswell -ffp-contract=fast measured a different hash (7e8a9efa5b907cd1, where this one is 2c298dbb6ba3e4a8
+    // on every build that does not contract). SupersonicCore is built with -ffp-contract=off so that it never does; this is the
+    // pin that says so if a build ever stops.
     NavBounds bounds;
     bounds.origin = glm::vec3(-3.5f, 0.25f, 12.25f);
     bounds.cellSize = 0.75f;
+    NavBounds rounded;
+    rounded.origin = glm::vec3(-3.3f, 0.7f, 12.1f);
+    rounded.cellSize = 0.1f;
+    const auto foldPlaces = [](navfix::Fnv& into, const std::vector<glm::vec3>& places) {
+        for (const glm::vec3& place : places) {
+            for (const float component : { place.x, place.y, place.z }) {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &component, sizeof(bits));
+                into.u32(bits);
+            }
+        }
+    };
 
     for (const PinSpec& spec : kPinSpecs) {
         const NavGrid grid = navfix::RandomGrid(spec.width, spec.height, spec.seed, spec.wall, spec.mud, spec.mudMax);
@@ -3992,29 +4012,28 @@ PinnedPaths pinnedPaths() {
                 integers.u32(cell.y);
             }
 
-            for (const glm::vec3& place : bounds.CellCenters(kept)) {
-                for (const float component : { place.x, place.y, place.z }) {
-                    uint32_t bits = 0;
-                    std::memcpy(&bits, &component, sizeof(bits));
-                    floats.u32(bits);
-                }
-            }
+            foldPlaces(floats, bounds.CellCenters(kept));
+            foldPlaces(inexact, rounded.CellCenters(kept));
         }
     }
     out.cells = integers.hash;
     out.waypoints = floats.hash;
+    out.inexact = inexact.hash;
     return out;
 }
 
 } // namespace
 
 static void testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild() {
-    // THE PINNED PATH HASH. 240 searches over six seeded grids, folded as integers (the path, its cost, how many cells the search
-    // expanded and generated, the smoothed cells) and, separately, the bits of the world waypoints (floats, off an origin and a
-    // cell size that are not powers of two). Both were measured on GCC and on Clang and were the same number, and an independent
-    // reference in Python (docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py, `hashes`) computes both of them from the
-    // rules alone. A hash that moves is a finding: a search that changed its tie-break, a corner rule that changed, a rounding
-    // in the smoothing, or a compiler that does float arithmetic another way. It is never a value to re-pin.
+    // THE PINNED PATH HASHES. 240 searches over six seeded grids, folded as integers (the path, its cost, how many cells the search
+    // expanded and generated, the smoothed cells) and, separately, as the bits of the world waypoints twice: off an origin and a
+    // cell size that are exact in binary (which holds the rule and the layout, and is the same whatever a compiler does with a
+    // multiply and an add) and off ones that are not (which holds the rounding: it moves when a build fuses them). The first two
+    // were measured on GCC and on Clang and were the same number; the third, on GCC and on Clang with contraction off. An independent
+    // reference in Python (docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py, `hashes`) computes all three from the
+    // rules alone, rounding each float operation itself. A hash that moves is a finding: a search that changed its tie-break, a
+    // corner rule that changed, a rounding in the smoothing, or a compiler that does float arithmetic another way. It is never a
+    // value to re-pin.
     const PinnedPaths pinned = pinnedPaths();
     CHECK_EQ(pinned.paths, size_t{ 240 });
     CHECK_MSG(pinned.found > 150 && pinned.found < 240, "the sample has paths and has pairs with none: " + std::to_string(pinned.found) + " found");
@@ -4025,6 +4044,8 @@ static void testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild() {
     CHECK_MSG(pinned.cells == 0xb5d74b8daa6d3242ull, std::string("the integer path hash is ") + text);
     std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(pinned.waypoints));
     CHECK_MSG(pinned.waypoints == 0x158cb161a9a4d2b1ull, std::string("the waypoint float hash is ") + text);
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(pinned.inexact));
+    CHECK_MSG(pinned.inexact == 0x2c298dbb6ba3e4a8ull, std::string("the waypoint float hash off an origin and a cell size that are not exact is ") + text);
     std::printf("  [S24] pinned paths: %zu searches, %zu found, %zu shortened by smoothing, %zu cells folded\n", pinned.paths, pinned.found,
                 pinned.smoothed, pinned.cellsFolded);
 }
@@ -4127,6 +4148,7 @@ static void runTests() {
 // S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589; step 6: a world of several numbers and strings is pinned, since with one of a kind a sum and an exclusive or are the same number (one check): 590.
 // S24, step 5: a navigation grid in the oracle (the divergence at the tick a wall is written, the registry blind to it, a name and nothing else folding it) and the paths of 240 seeded searches
 // pinned as two hashes: 621 (GCC 13.3, Release; nothing in the case depends on the machine, the count is the same in every build that runs them);
-// the mutation pass added a second contributor, so that a name that was written into the code and not read from the call fails (five checks): 626.
+// the mutation pass added a second contributor, so that a name that was written into the code and not read from the call fails (five checks): 626;
+// the review pass added the waypoint hash off an origin and a cell size that are not exact in binary, the one a fused multiply-add moves (one check): 627.
 // Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 626)
+TEST_MAIN("test_determinism", 627)
