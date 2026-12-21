@@ -1,6 +1,7 @@
 #include "core/Activation.hpp"
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/HeightmapTerrainSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
 
@@ -442,6 +443,10 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     // is what makes every other entity re-resolve against the new value now
     // rather than one frame late.
     TilemapSystem::Sync(registry, meshes);
+    // And the heightmap terrains (S25), for the same reason: the mesh behind a MeshComponent whose primitive is "Heightmap" is baked from the entity's
+    // HeightfieldCollider, written onto its renderable here, and the loop below must neither resolve nor overwrite it. A Replace bumps the generation, so
+    // it is before the sampling too.
+    HeightmapTerrainSystem::Sync(registry, meshes);
 
     const uint64_t meshGeneration = meshes.Generation();
     const uint64_t textureGeneration = textures.Generation();
@@ -486,6 +491,9 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
                 // A world nine-slice's mesh is the sync below the loop's to decide (S15), for the same reason a map's is: a box that bakes to
                 // nothing is handed the invalid id so that it draws nothing, and the fallback below would hand it the cube. It ignores a
                 // MeshComponent on the same entity, as a tilemap does.
+            } else if (HeightmapTerrainSystem::Owns(meshComponent)) {
+                // A heightmap terrain's mesh is the sync above the loop's to decide (S25): MeshRegistry::Acquire has never heard of the primitive, and would answer
+                // the cube. One that bakes to nothing (no collider, a file that is not there, a grid over the cap) is the invalid id, and draws nothing.
             } else if (meshComponent != nullptr && !meshComponent->meshKey.empty()) {
                 // GEOMETRY THE GAME BUILT. Found, never acquired: it exists
                 // because something uploaded it, and there is no file or

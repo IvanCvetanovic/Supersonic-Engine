@@ -19,6 +19,7 @@
 #include "core/Heightfield.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/HeightmapImage.hpp"
+#include "core/HeightmapTerrainSystem.hpp"
 #include "core/Input.hpp"
 #include "core/InputRecording.hpp"
 #include "core/Log.hpp"
@@ -36,6 +37,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1091,6 +1093,471 @@ void testARecordingMadeOnOneFileDivergesAtTickZeroOnAnotherOrNone() {
     fs::remove_all(folder, ignored);
 }
 
+// --- step 4: the mesh that draws what the collider collides -------------------------------------------------------------------
+
+// Stands in for MeshRegistry, which needs a device (test_device holds the real one). Records every call, so a test says what the sync did and what it cost.
+struct FakeMeshes {
+    std::map<std::string, uint32_t> lookup;
+    uint32_t nextId{7};   // not zero: zero is the cube in the real one
+    std::vector<std::string> calls;
+
+    uint32_t Find(const std::string& key) const {
+        const auto it = lookup.find(key);
+        return it == lookup.end() ? 0xFFFFFFFFu : it->second;
+    }
+    uint32_t Upload(const std::string& key, const MeshData& data) {
+        calls.push_back("upload " + key + " " + std::to_string(data.vertices.size()) + " " + std::to_string(data.indices.size() / 3));
+        const uint32_t id = nextId++;
+        lookup[key] = id;
+        return id;
+    }
+    bool Replace(uint32_t id, const MeshData& data) {
+        calls.push_back("replace " + std::to_string(id) + " " + std::to_string(data.vertices.size()) + " " + std::to_string(data.indices.size() / 3));
+        return true;
+    }
+    // Never indexes past the end: a mutation that drops a call leaves the list short, and a test that read calls[1] would abort instead of saying what it expected.
+    std::string call(size_t index) const { return index < calls.size() ? calls[index] : "(no such call)"; }
+};
+
+constexpr uint32_t kNoMeshId = 0xFFFFFFFFu;
+
+Heightfield makeField(uint32_t width, uint32_t depth, float xSlope, float zSlope) {
+    std::vector<float> heights;
+    for (uint32_t z = 0; z < depth; ++z) {
+        for (uint32_t x = 0; x < width; ++x) heights.push_back(static_cast<float>(x) * xSlope + static_cast<float>(z) * zSlope);
+    }
+    Heightfield field;
+    CHECK_MSG(field.Build(width, depth, 1.0f, std::move(heights)), "the grid builds");
+    return field;
+}
+
+bool nearVec(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-6f) { return glm::length(a - b) <= tolerance; }
+
+void testTheMeshIsTheColliderVertexForVertex() {
+    // 5 x 4 vertices on a plane that rises 0.5 a cell along x and 0.25 along z, both exact in a float.
+    const Heightfield field = makeField(5, 4, 0.5f, 0.25f);
+    MeshData mesh;
+    HeightmapTerrainSystem::BakeReport report;
+    CHECK_MSG(HeightmapTerrainSystem::Bake(field, mesh, HeightmapTerrainSystem::kMaxVertices, &report), "a valid grid bakes");
+    CHECK_MSG(mesh.vertices.size() == 20u && mesh.indices.size() == size_t{4 * 3 * 6}, "one vertex per grid vertex and two triangles per cell");
+    CHECK_MSG(report.vertices == 20u && report.triangles == 24u && !report.tooLarge && report.why.empty(), "and the report says so");
+    if (mesh.vertices.size() != 20u || mesh.indices.size() != 72u) return;
+
+    bool samePositions = true, white = true, upNormals = true, tangentsSet = true;
+    for (uint32_t z = 0; z < 4; ++z) {
+        for (uint32_t x = 0; x < 5; ++x) {
+            const Vertex& vertex = mesh.vertices[static_cast<size_t>(z) * 5 + x];
+            const glm::vec3 expected = field.VertexAt(x, z);
+            samePositions = samePositions && bitsOf(vertex.pos.x) == bitsOf(expected.x) && bitsOf(vertex.pos.y) == bitsOf(expected.y) && bitsOf(vertex.pos.z) == bitsOf(expected.z);
+            white = white && vertex.color == glm::vec3(1.0f);
+            // A plane has one normal, the edges included (their difference is one-sided over one cell and is the same slope): (-0.5, 1, -0.25) normalised.
+            upNormals = upNormals && nearVec(vertex.normal, glm::normalize(glm::vec3(-0.5f, 1.0f, -0.25f)));
+            tangentsSet = tangentsSet && glm::length(glm::vec3(vertex.tangent)) > 0.5f && std::abs(vertex.tangent.w) == 1.0f;
+        }
+    }
+    CHECK_MSG(samePositions, "every mesh vertex is the collider's vertex, bit for bit (Heightfield::VertexAt: the grid's own centring and heights)");
+    CHECK_MSG(white, "vertex colour is white, so the material is the colour");
+    CHECK_MSG(upNormals, "the normals are the slope's, one-sided on an edge");
+    CHECK_MSG(tangentsSet, "tangents are made, as every mesh's are");
+
+    const auto uv = [&](uint32_t x, uint32_t z) { return mesh.vertices[static_cast<size_t>(z) * 5 + x].texCoord; };
+    CHECK_MSG(uv(0, 0) == glm::vec2(0.0f, 0.0f) && uv(4, 0) == glm::vec2(1.0f, 0.0f) && uv(0, 3) == glm::vec2(0.0f, 1.0f) && uv(4, 3) == glm::vec2(1.0f, 1.0f),
+              "the texture coordinates run 0 to 1 over the whole map, corner to corner");
+    CHECK_MSG(uv(2, 1) == glm::vec2(0.5f, 1.0f / 3.0f), "and are linear in between");
+
+    // GenerateTerrainMesh's winding: (TL, BL, TR) then (TR, BL, BR), the first cell and the last.
+    const std::vector<uint32_t> firstCell = {0, 5, 1, 1, 5, 6};
+    const std::vector<uint32_t> lastCell = {13, 18, 14, 14, 18, 19};
+    CHECK_MSG(std::equal(firstCell.begin(), firstCell.end(), mesh.indices.begin()), "the first cell is the two triangles of the procedural terrain");
+    CHECK_MSG(std::equal(lastCell.begin(), lastCell.end(), mesh.indices.end() - 6), "and the last");
+    bool facesUp = true;
+    for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+        const glm::vec3 a = mesh.vertices[mesh.indices[i]].pos, b = mesh.vertices[mesh.indices[i + 1]].pos, c = mesh.vertices[mesh.indices[i + 2]].pos;
+        facesUp = facesUp && glm::cross(b - a, c - a).y > 0.0f;
+    }
+    CHECK_MSG(facesUp, "every triangle faces up, so the terrain is drawn from above and not from below");
+
+    glm::vec3 lo(1e30f), hi(-1e30f);
+    for (const Vertex& vertex : mesh.vertices) {
+        lo = glm::min(lo, vertex.pos);
+        hi = glm::max(hi, vertex.pos);
+    }
+    CHECK_MSG(mesh.boundsMin == lo && mesh.boundsMax == hi, "the bounds are the vertices'");
+}
+
+void testASlopeThatChangesGivesTheCentralDifference() {
+    // x heights 0, 0, 4 over three columns: the middle column's slope is (4 - 0) / 2 = 2 and the edges' are one-sided: 0 on the left, 4 on the right.
+    std::vector<float> heights;
+    for (uint32_t z = 0; z < 3; ++z) {
+        for (const float h : {0.0f, 0.0f, 4.0f}) heights.push_back(h);
+    }
+    Heightfield field;
+    CHECK(field.Build(3, 3, 1.0f, heights));
+    MeshData mesh;
+    CHECK(HeightmapTerrainSystem::Bake(field, mesh));
+    if (mesh.vertices.size() != 9u) return;
+    CHECK_MSG(nearVec(mesh.vertices[4].normal, glm::normalize(glm::vec3(-2.0f, 1.0f, 0.0f))), "inside, the slope across two cells over two");
+    CHECK_MSG(nearVec(mesh.vertices[3].normal, glm::vec3(0.0f, 1.0f, 0.0f)), "on the left edge, one cell, flat");
+    CHECK_MSG(nearVec(mesh.vertices[5].normal, glm::normalize(glm::vec3(-4.0f, 1.0f, 0.0f))), "on the right edge, one cell, rising");
+}
+
+void testTheMeshOfAFileAndOfTheProceduralFieldAreTheirColliders() {
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+
+    // A file: the mesh is made from the grid the cache hands the solver, so it is that grid.
+    const HeightfieldColliderComponent file = sourcedCollider(kRamp16Png, 0, 0, 3.0f);
+    const Heightfield* field = cache.Get(file);
+    MeshData mesh;
+    CHECK_MSG(field != nullptr && HeightmapTerrainSystem::Bake(*field, mesh), "a collider on a file bakes");
+    if (field == nullptr || mesh.vertices.size() != size_t{field->width()} * field->depth()) return;
+    bool same = true;
+    for (uint32_t z = 0; z < field->depth(); ++z) {
+        for (uint32_t x = 0; x < field->width(); ++x) {
+            const glm::vec3 a = mesh.vertices[static_cast<size_t>(z) * field->width() + x].pos;
+            const glm::vec3 b = field->VertexAt(x, z);
+            same = same && bitsOf(a.x) == bitsOf(b.x) && bitsOf(a.y) == bitsOf(b.y) && bitsOf(a.z) == bitsOf(b.z);
+        }
+    }
+    CHECK_MSG(same, "the mesh of a file is its collider's grid, vertex for vertex");
+    CHECK_MSG(mesh.vertices.back().pos.y == Heightmap::HeightOf(ramp16Samples().back(), 65535, 3.0f), "whose heights are the file's, scaled");
+
+    // No source: the procedural field, which the "Terrain" primitive draws, and the positions are the same bits.
+    const HeightfieldColliderComponent hills;
+    const Heightfield* grid = cache.Get(hills);
+    MeshData bakedHills, primitive;
+    CHECK_MSG(grid != nullptr && HeightmapTerrainSystem::Bake(*grid, bakedHills), "a collider with no source bakes the procedural field");
+    CHECK(TerrainGenerator::GenerateTerrainMesh(hills.width, hills.depth, hills.heightScale, primitive));
+    CHECK_MSG(bakedHills.vertices.size() == primitive.vertices.size(), "as many vertices as the Terrain primitive");
+    bool samePositions = bakedHills.vertices.size() == primitive.vertices.size();
+    for (size_t i = 0; samePositions && i < primitive.vertices.size(); ++i) {
+        const glm::vec3 a = bakedHills.vertices[i].pos, b = primitive.vertices[i].pos;
+        samePositions = bitsOf(a.x) == bitsOf(b.x) && bitsOf(a.y) == bitsOf(b.y) && bitsOf(a.z) == bitsOf(b.z);
+    }
+    CHECK_MSG(samePositions, "at the same bits: a Heightmap primitive with no source is the Terrain primitive's surface");
+    CHECK_MSG(bakedHills.indices == primitive.indices, "and its triangles");
+}
+
+void testAGridOverTheCapIsRefusedWithTheSentenceAndLeavesNothing() {
+    static_assert(HeightmapTerrainSystem::kMaxVertices == 1025u * 1025u, "the cap is a 1025 x 1025 map");
+    static_assert(HeightmapMeshSettings{}.maxVertices == HeightmapTerrainSystem::kMaxVertices, "and it is the settings' default");
+
+    const Heightfield field = makeField(33, 33, 0.25f, 0.0f);
+    MeshData mesh;
+    HeightmapTerrainSystem::BakeReport report;
+    CHECK_MSG(HeightmapTerrainSystem::Bake(field, mesh, 1089, &report) && mesh.vertices.size() == 1089u, "33 x 33 is 1,089 vertices and fits a cap of 1,089");
+    mesh.vertices.assign(3, Vertex{});
+    CHECK_MSG(!HeightmapTerrainSystem::Bake(field, mesh, 1088, &report), "and is refused by one vertex fewer");
+    CHECK_MSG(mesh.vertices.empty() && mesh.indices.empty(), "with nothing left in the output");
+    CHECK_MSG(report.tooLarge && contains(report.why, "33 x 33") && contains(report.why, "1089 vertices") && contains(report.why, "1088") && contains(report.why, "HeightmapMeshSettings"),
+              "the sentence names the size, the count, the cap and what raises it: " + report.why);
+
+    // The default cap is the real one: one vertex row over 1025 x 1025 is over it, and it is refused before a vertex is made.
+    const Heightfield big = makeField(1026, 1026, 0.0f, 0.0f);
+    CHECK_MSG(!HeightmapTerrainSystem::Bake(big, mesh, HeightmapTerrainSystem::kMaxVertices, &report) && report.tooLarge && contains(report.why, "1026 x 1026"), "1026 x 1026 is over the default cap");
+
+    // A grid that is not there is not a grid that is too large.
+    CHECK_MSG(!HeightmapTerrainSystem::Bake(Heightfield{}, mesh, 1000, &report) && !report.tooLarge && report.why.empty(), "an invalid grid is refused without the size sentence");
+}
+
+void testOwnsIsThePrimitiveAndNothingElse() {
+    MeshComponent mesh;
+    CHECK_MSG(!HeightmapTerrainSystem::Owns(nullptr), "no mesh component is not one");
+    CHECK_MSG(!HeightmapTerrainSystem::Owns(&mesh), "a cube is not");
+    mesh.primitiveType = "Terrain";
+    CHECK_MSG(!HeightmapTerrainSystem::Owns(&mesh), "nor is the procedural primitive");
+    mesh.primitiveType = "heightmap";
+    CHECK_MSG(!HeightmapTerrainSystem::Owns(&mesh), "the name is spelled as MeshRegistry spells its own");
+    mesh.primitiveType = "Heightmap";
+    CHECK_MSG(HeightmapTerrainSystem::Owns(&mesh), "Heightmap is");
+}
+
+void testTheScaleWarningIsPureAndSaysWhatTheSolverDoes() {
+    CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(1.0f)).empty(), "a unit scale is nothing to say");
+    CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(4.0f, 4.0f, 4.0f)).empty(), "and so is any uniform scale");
+    CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(2.0f, 2.0f, 2.0001f)).empty(), "to a part in a thousand");
+    CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(-3.0f, 3.0f, 3.0f)).empty(), "a mirror is not a different scale");
+    const std::string warning = HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(1.0f, 2.0f, 8.0f));
+    CHECK_MSG(contains(warning, "(1, 2, 8)") && contains(warning, "largest (8)") && contains(warning, "every axis"), "a scale that differs names itself and the axis the solver uses: " + warning);
+    CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(0.0f)).empty(), "a zero scale has no largest axis to say");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(nan, 1.0f, 1.0f)).empty(), "and a NaN is not a warning about scale");
+}
+
+void testTheChangeKeyIsWhatTheMeshDependsOn() {
+    const fs::path folder = scratchFolder("changekey");
+    entt::registry registry;
+    const std::string path = writeRaw(folder, "k.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 1000; });
+    const uint32_t cap = HeightmapTerrainSystem::kMaxVertices;
+
+    HeightfieldColliderComponent collider = sourcedCollider(path, 4, 3, 2.0f);
+    const uint64_t base = HeightmapTerrainSystem::ChangeKey(registry, collider, cap);
+    CHECK_MSG(base != 0u, "never zero: zero is what never baked means");
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, collider, cap) == base, "and it is the same twice");
+
+    HeightfieldColliderComponent other = collider;
+    other.thickness = 99.0f;
+    other.layer = 7u;
+    other.isTrigger = true;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) == base, "a thickness, a layer and a trigger flag are not in the mesh");
+    other = collider;
+    other.heightScale = 2.5f;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "a height scale is");
+    other = collider;
+    other.width = 6;
+    other.depth = 2;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "so is the size a raw file is read at");
+    other = collider;
+    other.sourcePath = writeRaw(folder, "k2.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 1000; });
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "so is another file, even with the same numbers in it");
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, collider, cap - 1) != base, "and the cap");
+
+    // The file's content: a different file at the same path (once reported) is a different key; the same bytes written again are not.
+    writeRaw(folder, "k.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 1000; });
+    HeightfieldCache::For(registry).Invalidate(path);
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, collider, cap) == base, "the same bytes again are not a change");
+    writeRaw(folder, "k.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 1000 + 1; });
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, collider, cap) == base, "an edit nobody reported is not seen, as in the solver");
+    HeightfieldCache::For(registry).Invalidate(path);
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, collider, cap) != base, "and one that was reported is");
+
+    // A PNG says its own size: the collider's numbers are not part of its key, so editing them rebakes nothing.
+    HeightfieldColliderComponent png = sourcedCollider(kRamp16Png, 3, 3);
+    const uint64_t pngKey = HeightmapTerrainSystem::ChangeKey(registry, png, cap);
+    png.width = 40;
+    png.depth = 40;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, png, cap) == pngKey, "a PNG's key ignores the width and depth the picture overrides");
+
+    // Procedural: the size is the collider's.
+    HeightfieldColliderComponent hills;
+    const uint64_t hillsKey = HeightmapTerrainSystem::ChangeKey(registry, hills, cap);
+    hills.width = 65;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, hills, cap) != hillsKey, "the procedural field's key follows its size");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// What the sync remembers, read without assuming it is there: a stub or a regression that made no state is a failed check and not a null dereference.
+size_t syncEntries(const entt::registry& registry) {
+    const HeightmapMeshState* state = registry.ctx().find<HeightmapMeshState>();
+    return state != nullptr ? state->entries.size() : size_t{9999};
+}
+bool syncHolds(const entt::registry& registry, entt::entity entity) {
+    const HeightmapMeshState* state = registry.ctx().find<HeightmapMeshState>();
+    return state != nullptr && state->entries.count(entity) == 1;
+}
+
+entt::entity makeHeightmapEntity(entt::registry& registry, const HeightfieldColliderComponent& collider, const glm::vec3& scale = glm::vec3(1.0f)) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(entity);
+    transform.scale = scale;
+    registry.emplace<MeshComponent>(entity).primitiveType = "Heightmap";
+    registry.emplace<RenderableComponent>(entity);
+    registry.emplace<HeightfieldColliderComponent>(entity, collider);
+    return entity;
+}
+
+void testTheSyncUploadsOnceReplacesOnAChangeAndSkipsWhatHasNotChanged() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity entity = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0, 2.0f));
+    const std::string key = HeightmapTerrainSystem::MeshKey(entity);
+    CHECK_MSG(contains(key, "heightmap:"), "the mesh is keyed by the entity");
+
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1} && meshes.call(0) == "upload " + key + " 48 70", "first sight is one upload of 8 x 6 vertices and 70 triangles: " + meshes.call(0));
+    CHECK_EQ(registry.get<RenderableComponent>(entity).meshID, 7u);
+
+    // The renderable is written every frame, not only when the mesh changes: it can be removed and added again.
+    registry.get<RenderableComponent>(entity).meshID = 123;
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1}, "a frame with nothing changed costs no upload and no replace");
+    CHECK_EQ(registry.get<RenderableComponent>(entity).meshID, 7u);
+
+    // A thickness is not in the mesh; a scale is, and a replace keeps the id.
+    registry.get<HeightfieldColliderComponent>(entity).thickness = 9.0f;
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1}, "a thickness edit does not rebake");
+    registry.get<HeightfieldColliderComponent>(entity).heightScale = 3.0f;
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{2} && meshes.call(1) == "replace 7 48 70", "a scale edit is a replace behind the same id: " + meshes.call(1));
+    CHECK_EQ(registry.get<RenderableComponent>(entity).meshID, 7u);
+}
+
+void testTheSyncReadsAFileAgainWhenTheWatcherSaysItChanged() {
+    const fs::path folder = scratchFolder("syncreload");
+    entt::registry registry;
+    FakeMeshes meshes;
+    const std::string path = writeRaw(folder, "live.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 100; });
+    const entt::entity entity = makeHeightmapEntity(registry, sourcedCollider(path, 4, 3));
+
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1}, "uploaded");
+
+    writeRaw(folder, "live.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 100; });
+    HeightfieldCache::For(registry).Invalidate(path);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1}, "the same bytes written again are not a rebake");
+
+    writeRaw(folder, "live.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 100 + 50; });
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1}, "an edit nobody reported is not drawn, as it is not collided");
+    HeightfieldCache::For(registry).Invalidate(path);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{2} && meshes.call(1) == "replace 7 12 12", "a reported edit is a replace: " + meshes.call(1));
+    const Heightfield* field = HeightfieldCache::For(registry).Get(registry.get<HeightfieldColliderComponent>(entity));
+    CHECK_MSG(field != nullptr && bitsOf(field->heights()[0]) == bitsOf(Heightmap::HeightOf(50, 65535, 1.0f)), "and the grid under it is the new file's");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+void testAFileThatIsNotThereDrawsNothingUntilItIs() {
+    const fs::path folder = scratchFolder("syncmissing");
+    entt::registry registry;
+    FakeMeshes meshes;
+    const std::string path = (folder / "later.r16").generic_string();
+    const entt::entity entity = makeHeightmapEntity(registry, sourcedCollider(path, 4, 3));
+    registry.get<RenderableComponent>(entity).localBoundsMin = glm::vec3(-5.0f);
+    registry.get<RenderableComponent>(entity).localBoundsMax = glm::vec3(5.0f);
+
+    Log::Clear();
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.empty(), "no file, nothing uploaded");
+    CHECK_EQ(registry.get<RenderableComponent>(entity).meshID, kNoMeshId);
+    const RenderableComponent blank;
+    CHECK_MSG(registry.get<RenderableComponent>(entity).localBoundsMin == blank.localBoundsMin && registry.get<RenderableComponent>(entity).localBoundsMax == blank.localBoundsMax,
+              "the bounds are what a fresh renderable holds, so nothing is pickable where nothing is drawn");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "later.r16") == 1, "the missing file is said once, by the cache, whatever the number of frames");
+
+    writeRaw(folder, "later.r16", 4, 3, [](uint32_t, uint32_t z) { return z * 20000; });
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.empty(), "a file that appears is not seen until the watcher reports it");
+    HeightfieldCache::For(registry).Invalidate(path);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1} && meshes.call(0).rfind("upload heightmap:", 0) == 0, "and then it is uploaded");
+    CHECK_EQ(registry.get<RenderableComponent>(entity).meshID, 7u);
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+void testAGridOverTheSettingsCapIsNotDrawnAndSaidOnceAndRaisingItDrawsIt() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    registry.ctx().emplace<HeightmapMeshSettings>().maxVertices = 47;
+    const entt::entity entity = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0));
+
+    Log::Clear();
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.empty() && registry.get<RenderableComponent>(entity).meshID == kNoMeshId, "48 vertices over a cap of 47 are not drawn");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightmapTerrain", "8 x 6") == 1, "and the sentence is said once, not once a frame");
+
+    registry.ctx().get<HeightmapMeshSettings>().maxVertices = 48;
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1} && registry.get<RenderableComponent>(entity).meshID == 7u, "a game that raises the cap on purpose gets the mesh");
+}
+
+void testASyncKeepsToTheEntitiesItOwnsAndForgetsTheOnesThatLeave() {
+    entt::registry registry;
+    FakeMeshes meshes;
+
+    // A world with no heightmap entity allocates nothing and says nothing.
+    const entt::entity cube = registry.create();
+    registry.emplace<MeshComponent>(cube);
+    registry.emplace<RenderableComponent>(cube);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.empty() && registry.ctx().find<HeightmapMeshState>() == nullptr, "a cube is nobody's business here, and no state is made for it");
+
+    const entt::entity a = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0));
+    const entt::entity b = makeHeightmapEntity(registry, sourcedCollider(kRamp16Raw, 8, 6));
+    const entt::entity off = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0, 2.0f));
+    registry.emplace<InactiveComponent>(off);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{2} && registry.get<RenderableComponent>(a).meshID != kNoMeshId && registry.get<RenderableComponent>(b).meshID != kNoMeshId,
+              "two entities, two uploads");
+    CHECK_MSG(registry.get<RenderableComponent>(off).meshID == 0u && !syncHolds(registry, off), "a switched-off one is not baked and not touched");
+    CHECK_MSG(registry.get<RenderableComponent>(cube).meshID == 0u, "and the cube's id is as the resolve left it");
+    CHECK_EQ(syncEntries(registry), size_t{2});
+
+    registry.remove<InactiveComponent>(off);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{3}, "switching it on bakes it the first frame it is drawn");
+
+    registry.destroy(b);
+    registry.get<RenderableComponent>(a).resourceSignature = 99;
+    registry.get<MeshComponent>(a).primitiveType = "Cube";
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(syncEntries(registry) == size_t{1} && syncHolds(registry, off),
+              "a destroyed entity and one that stopped being a heightmap are forgotten");
+    CHECK_MSG(registry.get<RenderableComponent>(a).meshID == kNoMeshId && registry.get<RenderableComponent>(a).resourceSignature == 0u,
+              "and the one that lives is handed back to the resolve loop: no terrain mesh, and a signature that makes it resolve again");
+    registry.destroy(off);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(syncEntries(registry) == size_t{0}, "and with none left the state is empty");
+}
+
+void testTheLastHeightmapToLeaveIsHandedBackToTheResolveLoopToo() {
+    // The sync returns at once when no entity names the primitive any more, and used to forget its state there without handing anything back: an entity that was
+    // the world's only terrain and whose MeshComponent was removed (or whose primitive was changed) was left holding the terrain's mesh and drew it until some
+    // other upload moved the mesh generation. test_device holds it through the real MeshRegistry; this is the same on the fake.
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity only = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0));
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(registry.get<RenderableComponent>(only).meshID != kNoMeshId && syncEntries(registry) == size_t{1}, "a terrain is baked");
+
+    registry.get<RenderableComponent>(only).resourceSignature = 99;
+    registry.remove<MeshComponent>(only);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(registry.get<RenderableComponent>(only).meshID == kNoMeshId && registry.get<RenderableComponent>(only).resourceSignature == 0u,
+              "the only terrain in the world, once it is not one, is handed back to the resolve loop: no terrain mesh, and a signature that makes it resolve again");
+    CHECK_MSG(syncEntries(registry) == size_t{0}, "and its state is forgotten");
+
+    // An entity that a resolve has already moved on to another mesh is not touched.
+    const entt::entity moved = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0));
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    registry.get<RenderableComponent>(moved).meshID = 3;
+    registry.get<RenderableComponent>(moved).resourceSignature = 42;
+    registry.get<MeshComponent>(moved).primitiveType = "Cube";
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(registry.get<RenderableComponent>(moved).meshID == 3u && registry.get<RenderableComponent>(moved).resourceSignature == 42u,
+              "one that already holds another mesh is left as it is");
+}
+
+void testAHeightmapWithNoColliderDrawsNothingAndSaysSoOnce() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity).primitiveType = "Heightmap";
+    registry.emplace<RenderableComponent>(entity);
+
+    Log::Clear();
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.empty() && registry.get<RenderableComponent>(entity).meshID == kNoMeshId, "nothing to read, nothing drawn");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightmapTerrain", "no HeightfieldCollider") == 1, "said once");
+}
+
+void testANonUniformScaleIsSaidOncePerEntityAndStillDrawn() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0), glm::vec3(1.0f, 2.0f, 8.0f));
+    makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0), glm::vec3(3.0f));
+
+    Log::Clear();
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(loggedCount(Log::Level::Warning, "HeightmapTerrain", "largest (8)") == 1, "one warning, for the one entity, once");
+    CHECK_MSG(meshes.calls.size() == size_t{2}, "and the terrain is drawn: the warning is advice, the solver's choice stays documented");
+}
+
 void runTests() {
     testTheExtensionDecidesTheFormat();
     testTheCommittedFixturesDecodeToTheirFormulas();
@@ -1116,11 +1583,28 @@ void runTests() {
     testASceneAndAPrefabCarryTheSourceAndAnEmptyOneWritesTheOldLine();
     testTheHashCoversTheFileAndNotTheCache();
     testARecordingMadeOnOneFileDivergesAtTickZeroOnAnotherOrNone();
+    // Step 4.
+    testTheMeshIsTheColliderVertexForVertex();
+    testASlopeThatChangesGivesTheCentralDifference();
+    testTheMeshOfAFileAndOfTheProceduralFieldAreTheirColliders();
+    testAGridOverTheCapIsRefusedWithTheSentenceAndLeavesNothing();
+    testOwnsIsThePrimitiveAndNothingElse();
+    testTheScaleWarningIsPureAndSaysWhatTheSolverDoes();
+    testTheChangeKeyIsWhatTheMeshDependsOn();
+    testTheSyncUploadsOnceReplacesOnAChangeAndSkipsWhatHasNotChanged();
+    testTheSyncReadsAFileAgainWhenTheWatcherSaysItChanged();
+    testAFileThatIsNotThereDrawsNothingUntilItIs();
+    testAGridOverTheSettingsCapIsNotDrawnAndSaidOnceAndRaisingItDrawsIt();
+    testASyncKeepsToTheEntitiesItOwnsAndForgetsTheOnesThatLeave();
+    testTheLastHeightmapToLeaveIsHandedBackToTheResolveLoopToo();
+    testAHeightmapWithNoColliderDrawsNothingAndSaysSoOnce();
+    testANonUniformScaleIsSaidOncePerEntityAndStillDrawn();
 }
 
 } // namespace
 
-// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 428 checks. Nothing in the suite is conditional on a device, a locale, a
+// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 535 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
+// the last terrain to leave the world, which the real renderer's test found missing). Nothing in the suite is conditional on a device, a locale, a
 // display or the compiler, so the count is the same in every configuration; one that runs fewer has lost a case. The cases write their files under the
 // system's temporary folder (the 2049 x 2049 one, an 8 MB file, and needs about 134 MB of memory to hold seven grids).
-TEST_MAIN("test_heightmap", 428)
+TEST_MAIN("test_heightmap", 535)

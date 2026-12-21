@@ -14,6 +14,7 @@
 #include "DeviceFixture.hpp"
 #include "FrameHarness.hpp"
 #include "GpuHarness.hpp"
+#include "HeightmapTestFiles.hpp"
 
 #include "core/Activation.hpp"
 #include "core/AssetPrefetch.hpp"
@@ -22,6 +23,8 @@
 #include "core/Log.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
+#include "core/HeightmapImage.hpp"
+#include "core/HeightmapTerrainSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/JobSystem.hpp"
 #include "core/Profiler.hpp"
@@ -346,6 +349,81 @@ static void testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(Devi
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
     f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+
+static void testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOne(DeviceFixture& f) {
+    // RenderSystem::SyncResources lets HeightmapTerrainSystem::Sync decide the mesh of an entity whose MeshComponent is the "Heightmap" primitive (S25), and the
+    // resolve loop after it must leave that mesh alone: its primitive branch would otherwise ask MeshRegistry::Acquire for a primitive it has never heard of and
+    // draw the cube. Run for real because MeshRegistry needs a device (test_heightmap holds the sync's decisions on a fake).
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_heightmap";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        // 5 x 4 samples that rise along x: 0, 10000, ... 40000 of 65535.
+        std::vector<uint16_t> samples;
+        for (int z = 0; z < 4; ++z) {
+            for (int x = 0; x < 5; ++x) samples.push_back(static_cast<uint16_t>(x * 10000));
+        }
+        const fs::path file = folder / "ridge.r16";
+        CHECK_MSG(heightmapfiles::writeBytes(file, heightmapfiles::rawBytes16(samples)), "the raw file is written");
+
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        auto& mesh = registry.emplace<MeshComponent>(entity);
+        mesh.primitiveType = HeightmapTerrainSystem::kPrimitive;
+        auto& renderable = registry.emplace<RenderableComponent>(entity);
+        auto& terrain = registry.emplace<HeightfieldColliderComponent>(entity);
+        terrain.sourcePath = file.generic_string();
+        terrain.width = 5;
+        terrain.depth = 4;
+        terrain.heightScale = 2.0f;
+
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const uint32_t terrainMesh = renderable.meshID;
+        CHECK_MSG(terrainMesh != MeshRegistry::kInvalidMesh && terrainMesh != meshes.GetCubeMesh(), "a heightmap terrain is given a mesh of its own, not the cube");
+        CHECK_MSG(terrainMesh == meshes.Find(HeightmapTerrainSystem::MeshKey(entity)), "under the key the system names");
+        const GpuMesh* gpu = meshes.Get(terrainMesh);
+        CHECK_MSG(gpu != nullptr && gpu->indexCount == 4 * 3 * 6, "twelve cells of six indices");
+        // The grid is centred the way the collider's is: x from -5/2 to 4 - 5/2, z from -4/2 to 3 - 4/2, and the highest sample is 40000 of 65535 of the scale.
+        const float top = Heightmap::HeightOf(40000, 65535, 2.0f);
+        CHECK_MSG(renderable.localBoundsMin == glm::vec3(-2.5f, 0.0f, -2.0f) && renderable.localBoundsMax == glm::vec3(1.5f, top, 1.0f),
+                  "and the renderable's box is the terrain's, from the mesh the loop read back");
+
+        // A settled frame costs the mesh nothing, and a new scale is a replace behind the same id with a taller box.
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == terrainMesh, "a second frame leaves the entity where it is");
+        terrain.heightScale = 4.0f;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == terrainMesh && renderable.localBoundsMax.y == Heightmap::HeightOf(40000, 65535, 4.0f), "a new scale replaces the mesh behind its id, and the box follows");
+
+        // The primitive is changed to a sphere, then the MeshComponent is taken off: each hands the entity back to what it draws without a terrain.
+        mesh.primitiveType = "Sphere";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == meshes.Acquire("Sphere", ""), "a MeshComponent that stopped naming the terrain draws the mesh it names now");
+        mesh.primitiveType = HeightmapTerrainSystem::kPrimitive;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == terrainMesh, "and when it names the terrain again, the terrain's mesh is still there");
+        registry.remove<MeshComponent>(entity);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == meshes.GetCubeMesh(), "a renderable that lost its MeshComponent draws the built-in cube, not the terrain it used to");
+
+        // A terrain with no collider to read draws nothing: the invalid id, and not the cube the loop would give an unknown primitive.
+        registry.emplace<MeshComponent>(entity).primitiveType = HeightmapTerrainSystem::kPrimitive;
+        registry.remove<HeightfieldColliderComponent>(entity);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(renderable.meshID == MeshRegistry::kInvalidMesh, "a heightmap terrain with nothing to read is the invalid mesh, which draws nothing");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+    fs::remove_all(folder, ec);
 }
 
 static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceFixture& f) {
@@ -1340,6 +1418,7 @@ int main() {
     testAPixelSizeIsTheSizeATextureWasUploadedAt(*fixture);
     testANineSliceKeepsItsOwnMeshAndBoundsWhenOnlyItsResolveChanges(*fixture);
     testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(*fixture);
+    testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOne(*fixture);
     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
@@ -1372,5 +1451,7 @@ int main() {
     // refuses (finding 6) adds nine to every leg and the answers of `Prewarm` (what the sweep and the mutants asked for) five more (measured the same way, GCC 13.3, Release, lavapipe:
     // 208 plain, 203 with SUPERSONIC_TEST_COMPACT_SCENE=1, 208 with SUPERSONIC_TEST_VULKAN_1_0=1), so the floor is 202. Those cases have no check that depend on the layers or
     // the scene set, so the one the layers take off is the same one; the validation tree itself was NOT built or run at this pass (it needs a tree of its own).
-    return ::test::summary("test_device", 202);
+    // S25 step 4's case of the heightmap terrain through the real mesh registry adds eleven checks to every leg (measured the same way, GCC 13.3, Release, lavapipe: 219 plain,
+    // 214 with SUPERSONIC_TEST_COMPACT_SCENE=1, 219 with SUPERSONIC_TEST_VULKAN_1_0=1), none of which depends on the layers or the scene set, so the floor is 213.
+    return ::test::summary("test_device", 213);
 }
