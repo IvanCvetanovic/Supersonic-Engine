@@ -441,6 +441,127 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
 }
 
 // ---------------------------------------------------------------------------
+// Line of sight and smoothing.
+
+namespace {
+
+// What walking the DIGITAL LINE between two cells costs, priced as a path is: ten or fourteen a step times the cost of
+// the cell left. The line has one cell per step along the longer axis (the column, or the row when it is steeper) and,
+// on the other axis, the whole number nearest the true line, a half rounded UP: for step i of n,
+//     offset = (2 * i * shorter + n) / (2 * n)
+// in whole-number division, which is floor(i * shorter / n + 1/2) and needs no float. Two adjacent cells are one step,
+// so a path's steps add up to its cost; a line from a to b and the line from b to a are not the same cells when a
+// half rounds (the rounding is up, in the direction walked), and they price what they price.
+uint64_t DigitalLinePrice(const NavGrid& grid, const NavGrid::Cell& a, const NavGrid::Cell& b) {
+    const int64_t dx = static_cast<int64_t>(b.x) - a.x;
+    const int64_t dy = static_cast<int64_t>(b.y) - a.y;
+    const int64_t across = dx < 0 ? -dx : dx;
+    const int64_t down = dy < 0 ? -dy : dy;
+    const int64_t steps = across > down ? across : down;
+    const int64_t sx = dx < 0 ? -1 : 1;
+    const int64_t sy = dy < 0 ? -1 : 1;
+
+    uint64_t total = 0;
+    int64_t x = a.x;
+    int64_t y = a.y;
+    for (int64_t i = 1; i <= steps; ++i) {
+        const int64_t nextX = static_cast<int64_t>(a.x) + sx * ((2 * i * across + steps) / (2 * steps));
+        const int64_t nextY = static_cast<int64_t>(a.y) + sy * ((2 * i * down + steps) / (2 * steps));
+        const bool diagonal = nextX != x && nextY != y;
+        total += static_cast<uint64_t>(diagonal ? NavGrid::kDiagonalStep : NavGrid::kStraightStep) *
+                 grid.CostAt(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+        x = nextX;
+        y = nextY;
+    }
+    return total;
+}
+
+} // namespace
+
+bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
+    if (price) *price = 0;
+    if (!Contains(a.x, a.y) || !Contains(b.x, b.y)) return false;
+    if (Blocked(a.x, a.y) || Blocked(b.x, b.y)) return false;
+
+    // THE CELLS THE SEGMENT TOUCHES, in whole numbers. Between the middles of two cells the line leaves the cell it is
+    // in across a vertical edge after `2 * ix + 1` half-steps of the `2 * across` it makes in x, and across a
+    // horizontal one after `2 * iy + 1` of the `2 * down` it makes in y; which comes first is a comparison of two
+    // products, (2 ix + 1) * down against (2 iy + 1) * across, exact in 64 bits and the same on every machine. Equal is
+    // the line passing through the lattice corner where four cells meet: all four are touched, so both side cells are
+    // looked at as well as the one stepped into. (A line that only grazes a wall's corner is therefore refused, as the
+    // corner rule refuses the diagonal step there.)
+    const int64_t dx = static_cast<int64_t>(b.x) - a.x;
+    const int64_t dy = static_cast<int64_t>(b.y) - a.y;
+    const int64_t across = dx < 0 ? -dx : dx;
+    const int64_t down = dy < 0 ? -dy : dy;
+    const int64_t sx = dx < 0 ? -1 : 1;
+    const int64_t sy = dy < 0 ? -1 : 1;
+
+    int64_t x = a.x;
+    int64_t y = a.y;
+    int64_t ix = 0;
+    int64_t iy = 0;
+    while (ix < across || iy < down) {
+        const int64_t viaX = (2 * ix + 1) * down;
+        const int64_t viaY = (2 * iy + 1) * across;
+        if (viaX == viaY) {
+            if (Blocked(static_cast<uint32_t>(x + sx), static_cast<uint32_t>(y))) return false;
+            if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y + sy))) return false;
+            x += sx;
+            y += sy;
+            ++ix;
+            ++iy;
+        } else if (viaX < viaY) {
+            x += sx;
+            ++ix;
+        } else {
+            y += sy;
+            ++iy;
+        }
+        if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return false;
+    }
+
+    if (price) *price = DigitalLinePrice(*this, a, b);
+    return true;
+}
+
+std::vector<NavGrid::Cell> NavGrid::Smooth(const std::vector<Cell>& cells) const {
+    // Two cells or fewer have nothing to drop; a list that is not made of open cells of this grid is not read.
+    if (cells.size() <= 2) return cells;
+    for (const Cell& cell : cells) {
+        if (!Contains(cell.x, cell.y) || Blocked(cell.x, cell.y)) return cells;
+    }
+
+    // What the list costs up to each of its cells, priced as a hop is priced: for neighbours exactly the step, so for
+    // a path this is its running cost, and a shortcut is compared with the route it replaces on the same ruler.
+    std::vector<uint64_t> along(cells.size(), 0);
+    for (size_t i = 0; i + 1 < cells.size(); ++i) {
+        along[i + 1] = along[i] + DigitalLinePrice(*this, cells[i], cells[i + 1]);
+    }
+
+    // From each cell kept, the FARTHEST later cell it can see and reach for no more than the route it has. Scanned from
+    // the end, so the first that qualifies is the farthest, and the choice is a function of the list and the grid. The
+    // next cell of the list is always acceptable (that hop is the list's own, at its own price), which also makes the
+    // scan terminate.
+    std::vector<Cell> kept;
+    kept.push_back(cells.front());
+    size_t at = 0;
+    while (at + 1 < cells.size()) {
+        size_t next = at + 1;
+        for (size_t j = cells.size() - 1; j > at + 1; --j) {
+            uint64_t price = 0;
+            if (LineOfSight(cells[at], cells[j], &price) && price <= along[j] - along[at]) {
+                next = j;
+                break;
+            }
+        }
+        kept.push_back(cells[next]);
+        at = next;
+    }
+    return kept;
+}
+
+// ---------------------------------------------------------------------------
 
 glm::vec3 NavBounds::CellCenter(uint32_t x, uint32_t y) const {
     const float across = (static_cast<float>(x) + 0.5f) * cellSize;
@@ -453,6 +574,13 @@ glm::vec3 NavBounds::CellCenter(uint32_t x, uint32_t y) const {
         return origin + glm::vec3(across, -along, 0.0f);
     }
     return origin + glm::vec3(across, 0.0f, along);
+}
+
+std::vector<glm::vec3> NavBounds::CellCenters(const std::vector<NavGrid::Cell>& cells) const {
+    std::vector<glm::vec3> centers;
+    centers.reserve(cells.size());
+    for (const NavGrid::Cell& cell : cells) centers.push_back(CellCenter(cell.x, cell.y));
+    return centers;
 }
 
 bool NavBounds::CellAt(const glm::vec3& world, uint32_t width, uint32_t height,

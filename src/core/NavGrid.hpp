@@ -242,6 +242,51 @@ public:
     Path FindPath(const Cell& start, const Cell& goal) const;
     Path FindPath(const Cell& start, const Cell& goal, PathBuffers& buffers) const;
 
+    // ---- Line of sight and smoothing ---------------------------------------
+
+    // Whether a straight line between the MIDDLES of two cells passes over
+    // open ground only: false if any cell whose closed square the segment
+    // touches is a wall, which includes a wall the segment merely grazes - a
+    // line through the exact corner where four cells meet touches all four,
+    // so it is refused when either side cell is a wall, as the corner rule
+    // refuses the diagonal step there. Either end on a wall or outside the
+    // grid is false. It is symmetric: LineOfSight(a, b) == LineOfSight(b, a).
+    //
+    // The cells are decided in whole-number arithmetic (the line is walked by
+    // comparing products of integers, never a float that a compiler might
+    // round differently), so the answer is the same on every machine.
+    //
+    // `price`, when given, is set to what walking the line costs when the
+    // walker stays on the DIGITAL LINE between the two cells (the cell in each
+    // column, or row if the line is steeper, nearest the true line, half up):
+    // ten or fourteen a step times the cost of the cell left, exactly as a
+    // path is priced, so for two adjacent cells it is the one step's cost and
+    // a path's own steps add up to its cost. It is a measure to compare a
+    // shortcut with the route it replaces, not a promise that the digital line
+    // obeys the corner rule at every diagonal: the CLEARANCE is the touched
+    // cells above. Set to zero when the answer is false.
+    bool LineOfSight(const Cell& a, const Cell& b, uint64_t* price = nullptr) const;
+
+    // Pulls a path taut: from each cell kept, the farthest later cell it has a
+    // line of sight to AND can reach no dearer than the route it already has,
+    // and so on to the end. The result is a subsequence of `cells` with both
+    // ends kept, and:
+    //   - every hop between two cells that were not neighbours has a line of
+    //     sight (so no hop crosses a wall, or grazes one);
+    //   - every hop's price is no more than the price of the cells it skips
+    //     over (so a shortcut never crosses dearer ground than the way round:
+    //     a straight line through mud that a path went round is refused), and
+    //     the whole list therefore prices no more than the input;
+    //   - smoothing the result changes nothing.
+    // `cells` is a path as FindPath returns it, or any list of open cells of
+    // this grid; a list with a cell outside the grid or on a wall, and a list
+    // of two cells or fewer, is returned as it came. Which cells are kept is a
+    // function of the grid and the list alone (the farthest wins, never the
+    // first found). Cost: a line of sight per candidate, so quadratic in the
+    // length of the path in the worst case - paths are tens to hundreds of
+    // cells, and a path of a thousand is a few milliseconds.
+    std::vector<Cell> Smooth(const std::vector<Cell>& cells) const;
+
 private:
     uint32_t m_width{0};
     uint32_t m_height{0};
@@ -281,6 +326,10 @@ struct NavBounds {
     // The world position of the MIDDLE of a cell, which is where a unit
     // walking to it is walking to.
     glm::vec3 CellCenter(uint32_t x, uint32_t y) const;
+
+    // The middles of a list of cells, in order: what a path (or a smoothed
+    // one) is as a list of places to walk to.
+    std::vector<glm::vec3> CellCenters(const std::vector<NavGrid::Cell>& cells) const;
 
     // Which cell a world position is in. False when it is outside the grid the
     // caller describes; the size is passed in rather than stored, because the

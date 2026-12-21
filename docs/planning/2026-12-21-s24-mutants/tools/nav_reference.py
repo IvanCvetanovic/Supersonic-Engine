@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""An independent reference of the S24 navigation rules, in Python, for cross-checking the C++.
+
+Same integer rules as src/core/NavGrid.cpp: eight neighbours in kNeighbours order, a diagonal refused when
+either orthogonal neighbour is blocked, a step costs step * Cost(cell it LEAVES), a total past kMaxDistance
+is refused. The open list orders by (f, h, push sequence): the same pop order as the C++ ordered-bucket map.
+"""
+import heapq
+import sys
+
+MASK = (1 << 64) - 1
+BLOCKED = 0
+UNREACHABLE = 0xFFFFFFFF
+MAXDIST = UNREACHABLE - 1
+NEIGHBOURS = [(0, -1, 10), (-1, 0, 10), (1, 0, 10), (0, 1, 10),
+              (-1, -1, 14), (1, -1, 14), (-1, 1, 14), (1, 1, 14)]
+
+
+class SplitMix64:
+    def __init__(self, seed):
+        self.state = seed & MASK
+
+    def next(self):
+        self.state = (self.state + 0x9E3779B97F4A7C15) & MASK
+        z = self.state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
+        return z ^ (z >> 31)
+
+    def below(self, n):
+        return (self.next() >> 32) % n
+
+
+class Grid:
+    def __init__(self, w, h, fill=1):
+        self.w, self.h = w, h
+        self.c = [fill] * (w * h)
+
+    def cost(self, x, y):
+        if x < 0 or y < 0 or x >= self.w or y >= self.h:
+            return BLOCKED
+        return self.c[y * self.w + x]
+
+    def blocked(self, x, y):
+        return self.cost(x, y) == BLOCKED
+
+    def set(self, x, y, v):
+        self.c[y * self.w + x] = v
+
+
+def random_grid(w, h, seed, wall_pct, mud_pct, mud_max):
+    rng = SplitMix64(seed)
+    g = Grid(w, h)
+    for y in range(h):
+        for x in range(w):
+            r = rng.below(100)
+            if r < wall_pct:
+                g.set(x, y, BLOCKED)
+            elif r < wall_pct + mud_pct:
+                g.set(x, y, 2 + rng.below(mud_max - 1))
+    return g
+
+
+def from_picture(rows):
+    """'#' wall, '.' ground, a digit 2-9 mud of that cost."""
+    g = Grid(len(rows[0]), len(rows))
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            g.set(x, y, 0 if ch == '#' else (1 if ch == '.' else int(ch)))
+    return g
+
+
+def edge_ok(g, x, y, dx, dy):
+    if g.blocked(x + dx, y + dy):
+        return False
+    if dx != 0 and dy != 0:
+        if g.blocked(x + dx, y) or g.blocked(x, y + dy):
+            return False
+    return True
+
+
+def dijkstra(g, goal):
+    """Distances after Build({goal}): from the goal outward, charging step * Cost(the farther cell)."""
+    dist = [UNREACHABLE] * (g.w * g.h)
+    if g.blocked(*goal):
+        return dist
+    dist[goal[1] * g.w + goal[0]] = 0
+    heap = [(0, goal[1] * g.w + goal[0])]
+    while heap:
+        d, i = heapq.heappop(heap)
+        if dist[i] != d:
+            continue
+        x, y = i % g.w, i // g.w
+        for dx, dy, step in NEIGHBOURS:
+            nx, ny = x + dx, y + dy
+            if g.blocked(nx, ny):
+                continue
+            if dx != 0 and dy != 0 and (g.blocked(x + dx, y) or g.blocked(x, y + dy)):
+                continue
+            step_cost = step * g.cost(nx, ny)
+            if d > MAXDIST - step_cost:
+                continue
+            cand = d + step_cost
+            ni = ny * g.w + nx
+            if cand >= dist[ni]:
+                continue
+            dist[ni] = cand
+            heapq.heappush(heap, (cand, ni))
+    return dist
+
+
+def octile(ax, ay, bx, by):
+    dx, dy = abs(ax - bx), abs(ay - by)
+    return 14 * min(dx, dy) + 10 * (max(dx, dy) - min(dx, dy))
+
+
+def astar(g, start, goal):
+    """Returns (found, cost, cells, expanded, generated)."""
+    if g.blocked(*start) or g.blocked(*goal):
+        return (False, UNREACHABLE, [], 0, 0)
+    W = g.w
+    gs = {}
+    parent = {}
+    si = start[1] * W + start[0]
+    gi = goal[1] * W + goal[0]
+    gs[si] = 0
+    parent[si] = si
+    seq = 0
+    heap = [(octile(*start, *goal), octile(*start, *goal), seq, si, 0)]
+    generated, expanded = 1, 0
+    while heap:
+        f, h, _, i, gv = heapq.heappop(heap)
+        if gs[i] != gv:
+            continue
+        expanded += 1
+        if i == gi:
+            cells = []
+            j = i
+            while True:
+                cells.append((j % W, j // W))
+                if j == si:
+                    break
+                j = parent[j]
+            cells.reverse()
+            return (True, gv, cells, expanded, generated)
+        x, y = i % W, i // W
+        from_cost = g.cost(x, y)
+        for dx, dy, step in NEIGHBOURS:
+            if not edge_ok(g, x, y, dx, dy):
+                continue
+            nx, ny = x + dx, y + dy
+            sc = step * from_cost
+            if gv > MAXDIST - sc:
+                continue
+            cand = gv + sc
+            ni = ny * W + nx
+            if ni in gs and cand >= gs[ni]:
+                continue
+            gs[ni] = cand
+            parent[ni] = i
+            seq += 1
+            hh = octile(nx, ny, *goal)
+            heapq.heappush(heap, (cand + hh, hh, seq, ni, cand))
+            generated += 1
+    return (False, UNREACHABLE, [], expanded, generated)
+
+
+from fractions import Fraction
+
+
+def touched_cells(ax, ay, bx, by):
+    """Every cell whose CLOSED unit square meets the closed segment between the two cell centres (slab method,
+    exact rationals: a different algorithm from the C++ supercover walker and from the C++ test's cross products)."""
+    px, py = Fraction(ax), Fraction(ay)
+    dx, dy = Fraction(bx - ax), Fraction(by - ay)
+    cells = []
+    for cy in range(min(ay, by), max(ay, by) + 1):
+        for cx in range(min(ax, bx), max(ax, bx) + 1):
+            lo, hi = Fraction(0), Fraction(1)
+            ok = True
+            for p, d, c in ((px, dx, cx), (py, dy, cy)):
+                a, b = Fraction(c) - Fraction(1, 2), Fraction(c) + Fraction(1, 2)
+                if d == 0:
+                    if p < a or p > b:
+                        ok = False
+                        break
+                else:
+                    t1, t2 = (a - p) / d, (b - p) / d
+                    if t1 > t2:
+                        t1, t2 = t2, t1
+                    lo, hi = max(lo, t1), min(hi, t2)
+                    if lo > hi:
+                        ok = False
+                        break
+            if ok:
+                cells.append((cx, cy))
+    return cells
+
+
+def digital_line(ax, ay, bx, by):
+    """The cells of the digital line: along the longer axis exactly, the other rounded half up."""
+    adx, ady = abs(bx - ax), abs(by - ay)
+    n = max(adx, ady)
+    sx = 1 if bx >= ax else -1
+    sy = 1 if by >= ay else -1
+    if n == 0:
+        return [(ax, ay)]
+    return [(ax + sx * ((2 * i * adx + n) // (2 * n)), ay + sy * ((2 * i * ady + n) // (2 * n))) for i in range(n + 1)]
+
+
+def line_price(g, ax, ay, bx, by):
+    cells = digital_line(ax, ay, bx, by)
+    total = 0
+    for (x0, y0), (x1, y1) in zip(cells, cells[1:]):
+        step = 14 if (x0 != x1 and y0 != y1) else 10
+        total += step * g.cost(x0, y0)
+    return total
+
+
+def los(g, a, b):
+    if g.blocked(*a) or g.blocked(*b):
+        return False, 0
+    for c in touched_cells(a[0], a[1], b[0], b[1]):
+        if g.blocked(*c):
+            return False, 0
+    return True, line_price(g, a[0], a[1], b[0], b[1])
+
+
+def smooth(g, cells):
+    n = len(cells)
+    if n <= 2:
+        return list(cells)
+    P = [0]
+    for k in range(n - 1):
+        P.append(P[-1] + line_price(g, *cells[k], *cells[k + 1]))
+    out = [cells[0]]
+    i = 0
+    while i < n - 1:
+        pick = i + 1
+        for j in range(n - 1, i + 1, -1):
+            ok, price = los(g, cells[i], cells[j])
+            if ok and price <= P[j] - P[i]:
+                pick = j
+                break
+        out.append(cells[pick])
+        i = pick
+    return out
+
+
+def picture(g, cells):
+    on = {c: k for k, c in enumerate(cells)}
+    out = []
+    for y in range(g.h):
+        row = ''
+        for x in range(g.w):
+            if g.blocked(x, y):
+                row += '#'
+            elif cells and (x, y) == cells[0]:
+                row += 'S'
+            elif cells and (x, y) == cells[-1]:
+                row += 'G'
+            elif (x, y) in on:
+                row += '*'
+            else:
+                row += str(g.cost(x, y)) if g.cost(x, y) > 1 else '.'
+        out.append(row)
+    return '\n'.join(out)
+
+
+def selfcheck():
+    bad = 0
+    for seed in range(1, 13):
+        g = random_grid(10, 8, seed, 22, 18, 7)
+        for gy in range(g.h):
+            for gx in range(g.w):
+                d = dijkstra(g, (gx, gy))
+                for sy in range(g.h):
+                    for sx in range(g.w):
+                        found, cost, cells, _, _ = astar(g, (sx, sy), (gx, gy))
+                        want = d[sy * g.w + sx]
+                        if found != (want != UNREACHABLE) or (found and cost != want):
+                            bad += 1
+    print('astar vs dijkstra disagreements:', bad)
+    return bad
+
+
+def pins():
+    """Prints every number tests/test_nav.cpp pins that this reference can compute, for a reviewer to compare."""
+    A = from_picture(["." * 9] * 6)
+    B = from_picture([".........", ".........", "....###..", "....###..", ".........", "........."])
+    C = from_picture(["....#....", "....#....", "....#.5..", "....#....", "........."])
+    for name, g, s, t in (("A", A, (0, 0), (8, 5)), ("B", B, (0, 3), (8, 3)), ("C", C, (0, 0), (8, 4)), ("C back", C, (8, 4), (0, 0))):
+        f, c, cells, e, gn = astar(g, s, t)
+        print(name, "cost", c, "cells", len(cells), "expanded", e, "generated", gn)
+        print(picture(g, cells))
+        print("  smoothed:", smooth(g, cells))
+    for n in (7, 9):
+        tot = sum(len(touched_cells(ax, ay, bx, by)) for ay in range(n) for ax in range(n) for by in range(n) for bx in range(n))
+        print("cells touched, summed over every pair of an open %d x %d grid:" % (n, n), tot)
+    g = random_grid(9, 9, 41, 15, 25, 6)
+    cells = [(x, y) for y in range(9) for x in range(9) if not g.blocked(x, y)]
+    pairs = sight = psum = asym = 0
+    for a in cells:
+        for b in cells:
+            pairs += 1
+            ok, p = los(g, a, b)
+            if ok:
+                sight += 1
+                psum += p
+                if p != los(g, b, a)[1]:
+                    asym += 1
+    print("seed 41 9x9: pairs", pairs, "sight", sight, "priceSum", psum, "asymmetric", asym)
+    specs = [(1, 7, 6, 20, 15, 5), (2, 8, 8, 25, 20, 9), (3, 9, 7, 30, 10, 4), (4, 10, 9, 15, 30, 9), (5, 11, 11, 35, 15, 6), (6, 12, 8, 20, 25, 9)]
+    tot = short = hops = 0
+    for (seed, w, h, wall, mud, mm) in specs:
+        gg = random_grid(w, h, seed, wall, mud, mm)
+        cs = [(x, y) for y in range(h) for x in range(w) if not gg.blocked(x, y)]
+        rng = SplitMix64(seed * 13)
+        for _ in range(200):
+            a = cs[rng.below(len(cs))]
+            b = cs[rng.below(len(cs))]
+            f, c, cl, e, gn = astar(gg, a, b)
+            if not f:
+                continue
+            tot += 1
+            sm = smooth(gg, cl)
+            short += len(sm) < len(cl)
+            hops += len(sm) - 1
+    print("seeded paths", tot, "shortened", short, "hops", hops)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == 'selfcheck':
+        sys.exit(1 if selfcheck() else 0)
+    if len(sys.argv) > 1 and sys.argv[1] == 'pins':
+        pins()

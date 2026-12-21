@@ -22,9 +22,11 @@
 #include "core/NavSystem.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -1142,6 +1144,428 @@ static void testASearchReadsTheCostsAndLeavesTheFieldAlone() {
               "and it needs no Build at all");
 }
 
+// --- line of sight and smoothing --------------------------------------------------------------------------------------------------------------
+//
+// S24, step 3. A path of cells is a staircase; a unit following it walks every stair. Smoothing keeps the corners
+// that matter and drops the rest, and two things have to be true of what it drops: nothing in the way (the line
+// between the kept cells touches no wall, a grazed corner included) and nothing dearer (a shortcut across mud the
+// path went round is not a shortcut). The first is a geometric fact with an exact answer, held here against an
+// independent test of it; the second is the grid's own price, held against the path's cost.
+
+namespace {
+
+// Whether the closed segment between the middles of cells a and b meets the closed square of cell c: the
+// separating-axis test in doubled coordinates (a middle is a whole number, a square's edge is one more or less),
+// all in 64-bit integers. It is NOT the grid's algorithm (which walks the line cell to cell); it asks the question
+// of every cell and answers it by geometry, which is what makes it an oracle.
+bool segmentTouchesSquare(const Cell& a, const Cell& b, const Cell& c) {
+    const int64_t px = 2 * static_cast<int64_t>(a.x), py = 2 * static_cast<int64_t>(a.y);
+    const int64_t qx = 2 * static_cast<int64_t>(b.x), qy = 2 * static_cast<int64_t>(b.y);
+    const int64_t x0 = 2 * static_cast<int64_t>(c.x) - 1, x1 = 2 * static_cast<int64_t>(c.x) + 1;
+    const int64_t y0 = 2 * static_cast<int64_t>(c.y) - 1, y1 = 2 * static_cast<int64_t>(c.y) + 1;
+
+    if (std::min(px, qx) > x1 || std::max(px, qx) < x0) return false;
+    if (std::min(py, qy) > y1 || std::max(py, qy) < y0) return false;
+
+    const int64_t dx = qx - px, dy = qy - py;
+    int above = 0, below = 0;
+    for (const int64_t cx : { x0, x1 }) {
+        for (const int64_t cy : { y0, y1 }) {
+            const int64_t cross = dx * (cy - py) - dy * (cx - px);
+            if (cross > 0) ++above;
+            if (cross < 0) ++below;
+        }
+    }
+    return above != 4 && below != 4;
+}
+
+// What LineOfSight must answer, by asking every cell of the bounding box.
+bool sightByGeometry(const NavGrid& grid, const Cell& a, const Cell& b, size_t* touched = nullptr) {
+    bool clear = true;
+    for (uint32_t y = std::min(a.y, b.y); y <= std::max(a.y, b.y); ++y) {
+        for (uint32_t x = std::min(a.x, b.x); x <= std::max(a.x, b.x); ++x) {
+            if (!segmentTouchesSquare(a, b, Cell{ x, y })) continue;
+            if (touched) ++*touched;
+            if (grid.Blocked(x, y)) clear = false;
+        }
+    }
+    return clear;
+}
+
+uint64_t pathPrice(const NavGrid& grid, const std::vector<Cell>& cells) {
+    uint64_t total = 0;
+    for (size_t i = 0; i + 1 < cells.size(); ++i) {
+        uint64_t hop = 0;
+        if (!grid.LineOfSight(cells[i], cells[i + 1], &hop)) return ~0ull;
+        total += hop;
+    }
+    return total;
+}
+
+bool isSubsequenceKeepingTheEnds(const std::vector<Cell>& whole, const std::vector<Cell>& part) {
+    if (part.empty() || whole.empty()) return part.empty() && whole.empty();
+    if (!(part.front() == whole.front()) || !(part.back() == whole.back())) return false;
+    size_t at = 0;
+    for (const Cell& cell : part) {
+        while (at < whole.size() && !(whole[at] == cell)) ++at;
+        if (at == whole.size()) return false;
+        ++at;
+    }
+    return true;
+}
+
+std::string cellsText(const std::vector<Cell>& cells) {
+    std::string out;
+    for (const Cell& cell : cells) out += cellText(cell);
+    return out;
+}
+
+} // namespace
+
+static void testLineOfSightIsExactlyWhatTheSegmentTouchesOnEveryPairAndEveryWall() {
+    // THE EXHAUSTIVE FORM. On an open 7 by 7 grid, for every ordered pair of cells and every cell as the one
+    // wall: sight holds exactly when the wall is not among the cells the segment touches. 2,401 pairs, 49 walls
+    // each: the walker cannot visit one cell too many (a wall in it would refuse a clear line) or one too few
+    // (a wall in the missing cell would pass a blocked one), anywhere on the grid, in any of the eight octants.
+    NavGrid grid = open(7, 7);
+    const std::vector<Cell> cells = AllCells(grid);
+
+    size_t asked = 0, refused = 0, mismatches = 0;
+    std::string first;
+    for (const Cell& a : cells) {
+        for (const Cell& b : cells) {
+            for (const Cell& wall : cells) {
+                grid.SetCost(wall.x, wall.y, NavGrid::kBlocked);
+                const bool want = !segmentTouchesSquare(a, b, wall);
+                const bool got = grid.LineOfSight(a, b);
+                grid.SetCost(wall.x, wall.y, NavGrid::kNormal);
+                ++asked;
+                if (!want) ++refused;
+                if (got != want && mismatches++ == 0) {
+                    first = cellText(a) + " to " + cellText(b) + " with a wall at " + cellText(wall) +
+                            ": wanted " + (want ? "sight" : "none");
+                }
+            }
+        }
+    }
+    CHECK_MSG(mismatches == 0, std::to_string(mismatches) + " disagreements, the first at " + first);
+    CHECK_EQ(asked, size_t{ 7 * 7 * 7 * 7 * 7 * 7 });
+    // Each (pair, wall) is refused exactly when the wall is among the cells the pair touches, so the number refused
+    // is the number of cells touched summed over the pairs: 14,593 for 7 by 7, which the independent reference
+    // (nav_reference.py, exact rationals) gives as well. Both answers occur: 14,593 refused of 117,649 asked.
+    CHECK_EQ(refused, size_t{ 14593 });
+
+    // The geometry itself, against exact rationals in an independent reference (docs/planning/2026-12-21-s24-mutants/
+    // tools/nav_reference.py, Fractions and a slab test): the cells touched, summed over every pair of a 9 by 9 grid.
+    NavGrid nine = open(9, 9);
+    size_t touchedTotal = 0;
+    for (const Cell& a : AllCells(nine)) {
+        for (const Cell& b : AllCells(nine)) sightByGeometry(nine, a, b, &touchedTotal);
+    }
+    CHECK_EQ(touchedTotal, size_t{ 49057 });
+}
+
+static void testLineOfSightOnRandomGridsAgreesWithTheGeometryAndIsSymmetric() {
+    // Walls in the hundreds across grids of three sizes, every pair of open cells of the small ones and sampled
+    // pairs of a large one: LineOfSight equals the geometric answer, and a to b equals b to a.
+    size_t pairs = 0, sighted = 0, mismatches = 0, asymmetric = 0;
+    std::string first;
+    const auto compare = [&](const NavGrid& grid, const Cell& a, const Cell& b) {
+        ++pairs;
+        const bool got = grid.LineOfSight(a, b);
+        const bool want = !grid.Blocked(a.x, a.y) && !grid.Blocked(b.x, b.y) && sightByGeometry(grid, a, b);
+        if (got) ++sighted;
+        if (got != want && mismatches++ == 0) first = cellText(a) + " to " + cellText(b);
+        if (got != grid.LineOfSight(b, a)) ++asymmetric;
+    };
+
+    for (uint64_t seed = 201; seed <= 206; ++seed) {
+        NavGrid grid = navfix::RandomGrid(9, 9, seed, 10 + static_cast<uint32_t>(seed - 201) * 5, 20, 6);
+        for (const Cell& a : AllCells(grid)) {
+            for (const Cell& b : AllCells(grid)) compare(grid, a, b);
+        }
+    }
+    NavGrid big = navfix::RandomGrid(40, 30, 207, 12, 10, 5);
+    navfix::SplitMix64 pick(207);
+    for (int i = 0; i < 3000; ++i) compare(big, Cell{ pick.below(40), pick.below(30) }, Cell{ pick.below(40), pick.below(30) });
+
+    CHECK_MSG(mismatches == 0, std::to_string(mismatches) + " disagreements, the first " + first);
+    CHECK_EQ(asymmetric, size_t{ 0 });
+    CHECK_MSG(sighted > pairs / 5 && sighted < pairs * 9 / 10, "sight was neither rare nor the rule: " + std::to_string(sighted) +
+                                                                " of " + std::to_string(pairs));
+}
+
+static void testALineThroughACornerTouchesBothSideCellsAndOneThroughAnEdgeTouchesBoth() {
+    // The two places a supercover is easy to get wrong. (0,0) to (2,2) goes through the lattice corner at
+    // (0.5,0.5) and (1.5,1.5): the side cells (1,0) and (0,1) are touched there, and a wall in either refuses it.
+    for (const Cell& wall : { Cell{ 1, 0 }, Cell{ 0, 1 }, Cell{ 2, 1 }, Cell{ 1, 2 } }) {
+        NavGrid grid = open(3, 3);
+        grid.SetCost(wall.x, wall.y, NavGrid::kBlocked);
+        CHECK_MSG(!grid.LineOfSight(Cell{ 0, 0 }, Cell{ 2, 2 }), "a diagonal grazing the corner of a wall at " + cellText(wall));
+        CHECK_MSG(!grid.LineOfSight(Cell{ 2, 2 }, Cell{ 0, 0 }), "and the other way");
+    }
+    NavGrid free = open(3, 3);
+    free.SetCost(2, 0, NavGrid::kBlocked);
+    free.SetCost(0, 2, NavGrid::kBlocked);
+    CHECK_MSG(free.LineOfSight(Cell{ 0, 0 }, Cell{ 2, 2 }), "walls at the far corners are not on the line");
+
+    // (0,1) to (2,0): the line crosses the boundary between (1,0) and (1,1) at its middle, so it is IN both.
+    NavGrid edge = open(3, 3);
+    edge.SetCost(1, 1, NavGrid::kBlocked);
+    CHECK_MSG(!edge.LineOfSight(Cell{ 0, 1 }, Cell{ 2, 0 }), "a line across the edge between two cells is in both");
+    edge.SetCost(1, 1, NavGrid::kNormal);
+    edge.SetCost(1, 2, NavGrid::kBlocked);
+    CHECK_MSG(edge.LineOfSight(Cell{ 0, 1 }, Cell{ 2, 0 }), "and not in a third");
+
+    // Two cells that are the same cell see each other, if open; neighbours see each other past anything beside them.
+    NavGrid one = open(3, 3);
+    one.SetCost(1, 0, NavGrid::kBlocked);
+    CHECK_MSG(one.LineOfSight(Cell{ 0, 1 }, Cell{ 0, 1 }) && one.LineOfSight(Cell{ 0, 1 }, Cell{ 1, 1 }),
+              "a cell sees itself and a neighbour");
+    uint64_t price = 99;
+    CHECK_MSG(one.LineOfSight(Cell{ 0, 1 }, Cell{ 0, 1 }, &price) && price == 0u, "at no price");
+}
+
+static void testLineOfSightNeedsOpenEndsInsideTheGridAndZeroesThePriceWhenRefused() {
+    NavGrid grid = FromPicture({ "..#", "...", "..." });
+    uint64_t price = 12345;
+    CHECK_MSG(!grid.LineOfSight(Cell{ 2, 0 }, Cell{ 0, 0 }, &price) && price == 0u, "a wall as the start: refused, price zero");
+    price = 12345;
+    CHECK_MSG(!grid.LineOfSight(Cell{ 0, 0 }, Cell{ 2, 0 }, &price) && price == 0u, "a wall as the end");
+    price = 12345;
+    CHECK_MSG(!grid.LineOfSight(Cell{ 0, 0 }, Cell{ 3, 0 }, &price) && price == 0u, "one past the width");
+    CHECK_MSG(!grid.LineOfSight(Cell{ 0, 0 }, Cell{ 0, 9 }) && !grid.LineOfSight(Cell{ 0xFFFFFFFFu, 0 }, Cell{ 0, 0 }),
+              "nowhere near, and a coordinate that would wrap");
+    NavGrid unsized;
+    CHECK_MSG(!unsized.LineOfSight(Cell{ 0, 0 }, Cell{ 0, 0 }), "a grid with no cells");
+
+    price = 12345;
+    CHECK_MSG(grid.LineOfSight(Cell{ 0, 0 }, Cell{ 1, 2 }, nullptr) && grid.LineOfSight(Cell{ 0, 0 }, Cell{ 1, 2 }, &price),
+              "a null price is allowed");
+}
+
+static void testTheDigitalLinePriceIsThePathsPriceAndIsAsymmetricLikeIt() {
+    // The price is leave-cost along the digital line, the cell in each column nearest the true line, half up.
+    NavGrid openMap = open(9, 6);
+    uint64_t price = 0;
+    CHECK(openMap.LineOfSight(Cell{ 0, 0 }, Cell{ 8, 5 }, &price));
+    CHECK_MSG(price == 5u * 14u + 3u * 10u, "eight steps: five diagonals, three straight");
+    CHECK(openMap.LineOfSight(Cell{ 8, 5 }, Cell{ 0, 0 }, &price));
+    CHECK_MSG(price == 100u, "and the same coming back over ground that is all one cost");
+
+    // Adjacent cells: exactly one step, so a path's own steps add up to its cost.
+    NavGrid strip = FromPicture({ "...5" });
+    CHECK(strip.LineOfSight(Cell{ 0, 0 }, Cell{ 3, 0 }, &price));
+    CHECK_MSG(price == 30u, "toward the mud: the mud is never left");
+    CHECK(strip.LineOfSight(Cell{ 3, 0 }, Cell{ 0, 0 }, &price));
+    CHECK_MSG(price == 70u, "away from it: the mud's fifty first");
+
+    // A line straight through mud: clear, and dear.
+    NavGrid mud = FromPicture({ ".......", ".55555.", "......." });
+    CHECK(mud.LineOfSight(Cell{ 0, 1 }, Cell{ 6, 1 }, &price));
+    CHECK_MSG(price == 10u + 5u * 50u, "ten off the first cell and fifty off each of five mud cells");
+
+    // Over a seeded grid, every pair: how many are in sight, what they sum to, and how many cost one way what
+    // they do not cost the other. The three numbers are an independent reference's (nav_reference.py).
+    NavGrid grid = navfix::RandomGrid(9, 9, 41, 15, 25, 6);
+    size_t pairs = 0, sight = 0, asymmetric = 0;
+    uint64_t sum = 0;
+    for (const Cell& a : AllCells(grid)) {
+        if (grid.Blocked(a.x, a.y)) continue;
+        for (const Cell& b : AllCells(grid)) {
+            if (grid.Blocked(b.x, b.y)) continue;
+            ++pairs;
+            uint64_t forward = 0, backward = 0;
+            if (!grid.LineOfSight(a, b, &forward)) continue;
+            ++sight;
+            sum += forward;
+            grid.LineOfSight(b, a, &backward);
+            if (forward != backward) ++asymmetric;
+        }
+    }
+    CHECK_EQ(pairs, size_t{ 4624 });
+    CHECK_EQ(sight, size_t{ 2144 });
+    CHECK_EQ(sum, uint64_t{ 154470 });
+    CHECK_EQ(asymmetric, size_t{ 1394 });
+}
+
+static void testSmoothingKeepsOnlyTheCornersThatMatterOnTheThreePinnedScenes() {
+    const auto smoothed = [](NavGrid& grid, const Cell& from, const Cell& to) {
+        const NavGrid::Path path = grid.FindPath(from, to);
+        return std::make_pair(path, grid.Smooth(path.cells));
+    };
+
+    NavGrid a = open(9, 6);
+    const auto [pathA, smoothA] = smoothed(a, Cell{ 0, 0 }, Cell{ 8, 5 });
+    CHECK_MSG(smoothA == (std::vector<Cell>{ { 0, 0 }, { 8, 5 } }),
+              "scene A, a staircase over open ground, is one hop: " + cellsText(smoothA));
+    CHECK_EQ(pathA.cells.size(), size_t{ 9 });
+
+    NavGrid b = FromPicture({ ".........", ".........", "....###..", "....###..", ".........", "........." });
+    const auto [pathB, smoothB] = smoothed(b, Cell{ 0, 3 }, Cell{ 8, 3 });
+    CHECK_MSG(smoothB == (std::vector<Cell>{ { 0, 3 }, { 6, 4 }, { 8, 3 } }), "scene B, round a block: " + cellsText(smoothB));
+    CHECK_MSG(pathPrice(b, smoothB) == pathB.cost, "and the two hops price exactly what the path cost: " + std::to_string(pathB.cost));
+
+    NavGrid c = open(9, 5);
+    for (uint32_t y = 0; y < 4; ++y) c.SetCost(4, y, NavGrid::kBlocked);
+    c.SetCost(6, 2, 5);
+    const auto [there, smoothThere] = smoothed(c, Cell{ 0, 0 }, Cell{ 8, 4 });
+    CHECK_MSG(smoothThere == (std::vector<Cell>{ { 0, 0 }, { 3, 4 }, { 8, 4 } }), "scene C: " + cellsText(smoothThere));
+    const auto [back, smoothBack] = smoothed(c, Cell{ 8, 4 }, Cell{ 0, 0 });
+    CHECK_MSG(smoothBack == (std::vector<Cell>{ { 8, 4 }, { 3, 4 }, { 0, 0 } }), "scene C the other way: " + cellsText(smoothBack));
+    CHECK_MSG(there.cost == back.cost && pathPrice(c, smoothThere) == there.cost, "same cost, and no more for the shortcut");
+}
+
+static void testASmoothedPathNeverCrossesDearerGroundThanTheWayItWentRound() {
+    // THE COST-AWARE RULE. A path round a pond of mud has sight of the far shore straight across it, and a smoother
+    // that only asked for sight would take the line. Here the line costs 260 and the way round 68.
+    NavGrid pond = FromPicture({ ".......", ".55555.", "......." });
+    const NavGrid::Path around = pond.FindPath(Cell{ 0, 1 }, Cell{ 6, 1 });
+    uint64_t straight = 0;
+    CHECK(pond.LineOfSight(Cell{ 0, 1 }, Cell{ 6, 1 }, &straight));
+    CHECK_MSG(around.cost == 68u && straight == 260u, "the way round costs 68, straight across 260");
+    const std::vector<Cell> kept = pond.Smooth(around.cells);
+    CHECK_MSG(kept == (std::vector<Cell>{ { 0, 1 }, { 2, 0 }, { 5, 0 }, { 6, 1 } }), "smoothed along the shore: " + cellsText(kept));
+    CHECK_MSG(pathPrice(pond, kept) == 68u, "at the price of the way round");
+
+    // The margin is two. One cell of mud costing 2 makes the straight line 70 against the path's 68: refused;
+    // a smoother with a rounding slip in the comparison (a less-than for a less-or-equal, or the reverse) is
+    // wrong on one of this and the first scene.
+    NavGrid puddle = FromPicture({ ".......", "..2....", "......." });
+    const NavGrid::Path pathP = puddle.FindPath(Cell{ 0, 1 }, Cell{ 6, 1 });
+    uint64_t line = 0;
+    CHECK(puddle.LineOfSight(Cell{ 0, 1 }, Cell{ 6, 1 }, &line));
+    CHECK_MSG(pathP.cost == 68u && line == 70u, "68 round, 70 across");
+    CHECK_MSG(puddle.Smooth(pathP.cells) == (std::vector<Cell>{ { 0, 1 }, { 2, 0 }, { 6, 1 } }),
+              "so the line across is refused and one corner is kept");
+
+    // Equal price is accepted: scene A's line costs what its staircase does (100 and 100).
+    NavGrid openMap = open(9, 6);
+    uint64_t diagonal = 0;
+    CHECK(openMap.LineOfSight(Cell{ 0, 0 }, Cell{ 8, 5 }, &diagonal));
+    CHECK_MSG(diagonal == openMap.FindPath(Cell{ 0, 0 }, Cell{ 8, 5 }).cost, "equal price ...");
+    CHECK_MSG(openMap.Smooth(openMap.FindPath(Cell{ 0, 0 }, Cell{ 8, 5 }).cells).size() == 2, "... is taken");
+}
+
+static void testSmoothingWalksTheSpiralAndTheStaircaseOfWalls() {
+    NavGrid spiral = FromPicture({ ".......", ".#####.", ".#...#.", ".#.#.#.", ".#.##..", ".#.....", ".####.." });
+    const NavGrid::Path in = spiral.FindPath(Cell{ 0, 0 }, Cell{ 3, 2 });
+    CHECK_MSG(in.found && in.cost == 184u && in.cells.size() == 19, "into the spiral: 184 over 19 cells");
+    const std::vector<Cell> kept = spiral.Smooth(in.cells);
+    CHECK_MSG(kept == (std::vector<Cell>{ { 0, 0 }, { 6, 0 }, { 6, 4 }, { 4, 5 }, { 2, 5 }, { 2, 2 }, { 3, 2 } }),
+              "the corners of the spiral: " + cellsText(kept));
+
+    NavGrid stairs = FromPicture({ ".#....", "..#...", "...#..", "....#.", ".....#" });
+    const NavGrid::Path down = stairs.FindPath(Cell{ 0, 0 }, Cell{ 0, 4 });
+    CHECK_MSG(stairs.Smooth(down.cells) == (std::vector<Cell>{ { 0, 0 }, { 0, 4 } }), "a straight run down a column is one hop");
+    CHECK_MSG(!stairs.LineOfSight(Cell{ 0, 0 }, Cell{ 2, 2 }) && !stairs.LineOfSight(Cell{ 1, 0 }, Cell{ 3, 2 }),
+              "and a line along a diagonal of walls is refused");
+}
+
+static void testSmoothingOnSeededPathsKeepsItsPromises() {
+    // 1,171 paths over six seeded grids (the same selection and counts as the Python reference). Each smoothed
+    // result: a subsequence with the ends; every hop in sight; the whole priced no more than the path's own cost
+    // (and EQUAL to the path's cost where nothing was dropped); each hop no dearer than the cells it replaces,
+    // priced as the path walked them; smoothing it again changes nothing.
+    struct Spec { uint64_t seed; uint32_t w, h, wall, mud, mudMax; };
+    const Spec specs[] = { { 1, 7, 6, 20, 15, 5 }, { 2, 8, 8, 25, 20, 9 }, { 3, 9, 7, 30, 10, 4 },
+                           { 4, 10, 9, 15, 30, 9 }, { 5, 11, 11, 35, 15, 6 }, { 6, 12, 8, 20, 25, 9 } };
+
+    size_t paths = 0, shortened = 0, hops = 0, broken = 0;
+    std::string first;
+    const auto fail = [&](const std::string& what) { if (broken++ == 0) first = what; };
+
+    for (const Spec& spec : specs) {
+        const NavGrid grid = navfix::RandomGrid(spec.w, spec.h, spec.seed, spec.wall, spec.mud, spec.mudMax);
+        std::vector<Cell> openCells;
+        for (const Cell& cell : AllCells(grid)) if (!grid.Blocked(cell.x, cell.y)) openCells.push_back(cell);
+        navfix::SplitMix64 pick(spec.seed * 13);
+        for (int i = 0; i < 200; ++i) {
+            const Cell from = openCells[pick.below(static_cast<uint32_t>(openCells.size()))];
+            const Cell to = openCells[pick.below(static_cast<uint32_t>(openCells.size()))];
+            const NavGrid::Path path = grid.FindPath(from, to);
+            if (!path.found) continue;
+            ++paths;
+
+            const std::string where = "seed " + std::to_string(spec.seed) + " " + cellText(from) + " to " + cellText(to) + ": ";
+            const std::vector<Cell> kept = grid.Smooth(path.cells);
+            if (!isSubsequenceKeepingTheEnds(path.cells, kept)) { fail(where + "not a subsequence keeping the ends"); continue; }
+            if (kept.size() < path.cells.size()) ++shortened;
+            hops += kept.size() - 1;
+
+            if (pathPrice(grid, kept) > path.cost) fail(where + "dearer than the path");
+            if (kept.size() == path.cells.size() && kept != path.cells) fail(where + "changed with nothing dropped");
+            if (grid.Smooth(kept) != kept) fail(where + "smoothing twice is not smoothing once");
+
+            // Hop by hop: the line's price against the walk the path made between the same two cells.
+            size_t at = 0;
+            for (size_t k = 0; k + 1 < kept.size(); ++k) {
+                size_t j = at;
+                while (!(path.cells[j] == kept[k + 1])) ++j;
+                const std::vector<Cell> between(path.cells.begin() + static_cast<std::ptrdiff_t>(at),
+                                                path.cells.begin() + static_cast<std::ptrdiff_t>(j) + 1);
+                uint64_t hop = 0;
+                if (!grid.LineOfSight(kept[k], kept[k + 1], &hop)) fail(where + "a hop with no sight");
+                if (hop > navfix::Walk(grid, between).cost) fail(where + "a hop dearer than the cells it skips");
+                at = j;
+            }
+        }
+    }
+    CHECK_MSG(broken == 0, std::to_string(broken) + " broken promises, the first: " + first);
+    CHECK_EQ(paths, size_t{ 1171 });
+    CHECK_EQ(shortened, size_t{ 1018 });
+    CHECK_EQ(hops, size_t{ 2982 });
+}
+
+static void testSmoothingLeavesWhatItCannotReadAsItCame() {
+    NavGrid grid = FromPicture({ "..#", "...", "..." });
+    const std::vector<Cell> none;
+    const std::vector<Cell> one{ { 0, 0 } };
+    const std::vector<Cell> two{ { 0, 0 }, { 2, 2 } };
+    CHECK_MSG(grid.Smooth(none).empty(), "an empty list is empty");
+    CHECK_MSG(grid.Smooth(one) == one && grid.Smooth(two) == two, "one cell and two cells have nothing to drop");
+
+    const std::vector<Cell> onWall{ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 } };
+    CHECK_MSG(grid.Smooth(onWall) == onWall, "a list through a wall is returned as it came");
+    const std::vector<Cell> outside{ { 0, 0 }, { 1, 1 }, { 3, 3 }, { 2, 2 } };
+    CHECK_MSG(grid.Smooth(outside) == outside, "and a list with a cell outside the grid");
+    NavGrid unsized;
+    CHECK_MSG(unsized.Smooth(onWall) == onWall, "and any list on a grid with no cells");
+
+    // A list that skips cells (not a path, but open cells in sight of each other) is smoothed the same way.
+    NavGrid open5 = open(5, 1);
+    const std::vector<Cell> sparse{ { 0, 0 }, { 1, 0 }, { 3, 0 }, { 4, 0 } };
+    CHECK_MSG(open5.Smooth(sparse) == (std::vector<Cell>{ { 0, 0 }, { 4, 0 } }), "a list with gaps is pulled taut too");
+}
+
+static void testCellCentersAreTheWorldPlacesToWalkTo() {
+    NavBounds ground;
+    ground.origin = glm::vec3(10.0f, 0.0f, 20.0f);
+    ground.cellSize = 2.0f;
+    const std::vector<Cell> cells{ { 0, 0 }, { 3, 2 }, { 1, 5 } };
+    const std::vector<glm::vec3> places = ground.CellCenters(cells);
+    CHECK_EQ(places.size(), cells.size());
+    if (places.size() != cells.size()) return;   // a short answer is a failure, not a crash on the next line
+    CHECK_MSG(places[0] == glm::vec3(11.0f, 0.0f, 21.0f) && places[1] == glm::vec3(17.0f, 0.0f, 25.0f) &&
+                  places[2] == glm::vec3(13.0f, 0.0f, 31.0f),
+              "XZ: the middle of each cell, in the order given");
+    for (size_t i = 0; i < cells.size(); ++i) CHECK_MSG(places[i] == ground.CellCenter(cells[i].x, cells[i].y), "each is CellCenter's");
+
+    NavBounds sheet;
+    sheet.plane = NavBounds::Plane::XY;
+    const std::vector<glm::vec3> flat = sheet.CellCenters({ { 3, 2 }, { 0, 0 } });
+    CHECK_MSG(flat.size() == 2 && flat[0] == glm::vec3(3.5f, -2.5f, 0.0f) && flat[1] == glm::vec3(0.5f, -0.5f, 0.0f),
+              "XY: row zero at the top, counting down");
+    CHECK_MSG(ground.CellCenters({}).empty(), "no cells, no places");
+
+    // The whole pipeline: a path, smoothed, as places.
+    NavGrid grid = open(9, 6);
+    NavBounds bounds;
+    const std::vector<glm::vec3> route = bounds.CellCenters(grid.Smooth(grid.FindPath(Cell{ 0, 0 }, Cell{ 8, 5 }).cells));
+    CHECK_MSG(route.size() == 2 && route.front() == glm::vec3(0.5f, 0.0f, 0.5f) && route.back() == glm::vec3(8.5f, 0.0f, 5.5f),
+              "FindPath, Smooth, CellCenters: two places");
+}
+
 int main() {
     testTheHashSeesAWallMoveAndACostChange();
     testTheHashSeesTheGoalsAndWhetherTheFieldStillMatchesThem();
@@ -1190,6 +1614,18 @@ int main() {
     testThePathPicturesArePinnedSoAnyChangeOfTieBreakIsVisible();
     testBuffersReusedAcrossSearchesAndGridsGiveTheAnswersOfFreshOnes();
     testASearchReadsTheCostsAndLeavesTheFieldAlone();
+
+    testLineOfSightIsExactlyWhatTheSegmentTouchesOnEveryPairAndEveryWall();
+    testLineOfSightOnRandomGridsAgreesWithTheGeometryAndIsSymmetric();
+    testALineThroughACornerTouchesBothSideCellsAndOneThroughAnEdgeTouchesBoth();
+    testLineOfSightNeedsOpenEndsInsideTheGridAndZeroesThePriceWhenRefused();
+    testTheDigitalLinePriceIsThePathsPriceAndIsAsymmetricLikeIt();
+    testSmoothingKeepsOnlyTheCornersThatMatterOnTheThreePinnedScenes();
+    testASmoothedPathNeverCrossesDearerGroundThanTheWayItWentRound();
+    testSmoothingWalksTheSpiralAndTheStaircaseOfWalls();
+    testSmoothingOnSeededPathsKeepsItsPromises();
+    testSmoothingLeavesWhatItCannotReadAsItCame();
+    testCellCentersAreTheWorldPlacesToWalkTo();
 
     return test::summary("test_nav", 80);
 }
