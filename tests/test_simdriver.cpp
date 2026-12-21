@@ -8124,7 +8124,9 @@ void testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOneBody() {
         Peer a = makePeer(manifest, kMainScene, 0, kTicks);
         Peer b = makePeer(manifest, kMainScene, 1, kTicks);
         for (const int who : schedule.second) {
-            // A key held and the pointer moved, between the frames: the devices a host ignores, whatever any other host in the process is doing.
+            // A key held and the pointer moved, between the frames. THIS IS NOT EVIDENCE ABOUT THE PEERS (S26 review: it was claimed as such): a host ignores the live devices
+            // (the flag its constructor sets makes Input::Update take the away snapshot) and RunFrame feeds a snapshot of nothing held first thing in any case, so the press is gone
+            // before a tick could read it; the premise case below measures both. The lines stay as a tripwire for a RunFrame that stopped doing that.
             RawInputState live{};
             live.keys[Key::D] = true;
             live.mousePosition = glm::vec2(300.0f, 200.0f);
@@ -8151,6 +8153,53 @@ void testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOneBody() {
     CHECK_MSG(*a.trail == solo1 && *b.trail == solo0, "swapping what the two hosts are fed swaps their trails");
     restHeadlessProcess();
 }
+
+// What the pressed key of the case above can and cannot do, measured (S26 review: the case's "live devices pressed" leg was vacuous and said it was evidence). Outside a host the key is
+// real: lowered, the flag lets a press through and GetAxis reads it. Inside one it is not: the flag a host sets turns the update into the away snapshot, and RunFrame's own
+// first statement feeds a snapshot of nothing held, which wipes a press whatever the flag is. So no live device reaches a tick of a host, by the host's design and not by the queue.
+// This describes what is, so it cannot fail first; a RunFrame that stopped feeding the snapshot is what it would catch (the mutation pass removes that statement).
+void testAPressedKeyBetweenFramesNeverReachesAHostsTickBody() {
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    RawInputState live{};
+    live.keys[Key::D] = true;
+
+    {
+        SimulationHost bindings(headlessOptions(kMainScene, 1), &manifest);   // the first host loads the default bindings, MoveX among them; it runs nothing
+        Input::IgnoreLiveDevices(false);
+        Input::Update(live);
+        CHECK_MSG(Input::IsKeyDown(Key::D) && Input::GetAxis("MoveX") == 1.0f, "between frames, with the live devices read, a held D is down and MoveX is 1: the press is real");
+        Input::IgnoreLiveDevices(true);
+        Input::Update(live);
+        CHECK_MSG(!Input::IsKeyDown(Key::D) && Input::GetAxis("MoveX") == 0.0f, "with the live devices ignored the same update is the away snapshot: nothing is down");
+    }
+    restHeadlessProcess();
+
+    // A plain host (the LIVE provider) reads the process's input as RunFrame left it. D is pressed between every two frames, with the flag lowered so that the press stands until the
+    // frame: the host's tick must read nothing held, because the frame fed the snapshot of nothing first.
+    const std::vector<uint64_t> quiet = [&] {
+        restHeadlessProcess();
+        SimulationHost host(headlessOptions(kMainScene, 12), &manifest);
+        auto trail = std::make_shared<std::vector<uint64_t>>();
+        host.PushLayer(std::make_unique<PeerMover>("Textured Cube", trail));
+        for (int frame = 0; frame < 12; ++frame) host.RunFrame(host.Step());
+        return *trail;
+    }();
+    restHeadlessProcess();
+    SimulationHost host(headlessOptions(kMainScene, 12), &manifest);
+    auto trail = std::make_shared<std::vector<uint64_t>>();
+    host.PushLayer(std::make_unique<PeerMover>("Textured Cube", trail));
+    for (int frame = 0; frame < 12; ++frame) {
+        Input::IgnoreLiveDevices(false);
+        Input::Update(live);
+        CHECK_MSG(Input::IsKeyDown(Key::D), "D is down between the frames, with the flag lowered");
+        host.RunFrame(host.Step());
+    }
+    CHECK_MSG(*trail == quiet && trail->size() == 12, "a plain host whose D is held between every two frames has the trail of one whose D never was: RunFrame feeds nothing held, and no tick sees the press");
+    restHeadlessProcess();
+}
+
+void testAPressedKeyBetweenFramesNeverReachesAHostsTick() { guardedCase("testAPressedKeyBetweenFramesNeverReachesAHostsTick", testAPressedKeyBetweenFramesNeverReachesAHostsTickBody); }
 
 void testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOne() { guardedCase("testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOne", testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOneBody); }
 
@@ -9619,6 +9668,7 @@ static void runTests() {
     testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrameAndSizedByTheOptionsThenTheManifest();
     testTheSameWorldTwiceInOneProcessGivesTheSameHash();
     testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOne();   // S26: the central design question
+    testAPressedKeyBetweenFramesNeverReachesAHostsTick();
     testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefused();
     testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo();
     testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt();
@@ -9699,4 +9749,7 @@ static void runTests() {
 // host that shares the bindings and the ones that ask for others, RunHeadless beside a live host both ways and the quit latch (about two thousand checks, none needing the plugin, most of them one per
 // queued tick); and the plugin's limit, which needs the plugin: 4088 with no plugin beside the binary and 4105 where there is one (measured both ways, by copying the binary to a folder of its own), and the
 // floor is the first.
-TEST_MAIN("test_simdriver", 4088)
+// S26's review pass: the plugin's scripts belong to the host that loaded them (two plugin cases, one of them new, with SignalDemo's events and group in the both-alive leg; the plugin's cases are four now),
+// the case that measures what a refused tick has spent, and the case that measures that a pressed key reaches no host's tick: 4111 with no plugin beside the binary and 4146 where there is one
+// (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 4111)

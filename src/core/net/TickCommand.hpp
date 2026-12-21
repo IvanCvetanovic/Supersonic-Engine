@@ -23,6 +23,12 @@ constexpr size_t kMaxPayloadBytes = 255;     // a payload's length is 8 bits
 constexpr size_t kSealBytes = 4;             // the CRC-32 that follows the body
 
 // A game's own number, mixed into the checksum so that a datagram of another game (or of another version of this one that changed the payload) is refused whole.
+//
+// WHAT THE SEAL IS NOT: authentication. It is a CRC-32 keyed with a number that is public (this default, or a game's own, which ships in its binary), and the slot in the packet is
+// whatever the sender wrote. It catches a corrupted datagram and another game's, and it cannot tell a forged packet from a real one: anyone who can send to the port can make a packet
+// that decodes Ok for any slot, any tick and any payload. Who a datagram is FROM is the transport's to say (the source address) and the ring that consumes the packets (S26,
+// round 2) must bind a slot to the address it first came from, refuse a packet that names another player's slot, and window the tick (a tick far past the run's is refused before it
+// is queued, as QueuedInputProvider::Push does) before anything it holds reaches a tick.
 constexpr uint32_t kDefaultProtocolId = 0x31535353u;
 
 struct InputPacket {
