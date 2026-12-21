@@ -77,6 +77,7 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
             << std::endl;
 
         m_replay = std::move(loaded);
+        m_input = std::make_unique<ReplayingInputProvider>(*m_replay);
         return true;
     }
 
@@ -87,6 +88,8 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
         const auto* clock = registry.ctx().find<SimulationClock>();
         m_recording->fixedDelta = clock && clock->fixedDelta > 0.0f ? clock->fixedDelta
                                                                     : kDefaultGameTick;
+
+        m_input = std::make_unique<RecordingInputProvider>(*m_recording);
 
         SUPERSONIC_LOG_INFO("Record")
             << "Recording " << startupScene << " to " << paths.recordPath << "."
@@ -242,22 +245,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
                 }
             }
         }
-
-        const Input::TickInput& recorded = m_replay->ticks[static_cast<size_t>(tick)];
-        Input::BeginReplayedTick(recorded);
-        UIInput::BeginReplayedTickClicks(registry, recorded.clicked);
-        // The toggles' and sliders' values and change edges, from the file and not from what the watcher did with the mouse since the last tick (S14).
-        UIInput::BeginReplayedTickValues(registry, recorded.uiValues);
-
-        // The rectangle the recorded frame was drawn into, which every screen
-        // position in that tick is relative to. Without it a session replayed
-        // in a window of another size, or with the editor's panels dragged
-        // anywhere else, aims every click somewhere it was not aimed.
-        BeginReplayedTickViewport(registry, recorded);
-        return true;
-    }
-
-    if (m_recording) {
+    } else if (m_recording) {
         // THE RUN SEED, taken once, on the first tick RECORDED: after every layer's OnAttach (where a game claims
         // one, RandomService::ClaimRunSeed) and before anything has drawn. It is the seed the game claimed, which
         // a replay pins and hands back to the game's own claim. Written only if one was claimed; a recording that
@@ -273,16 +261,24 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
                 ReplayCheckpoint{tick, StateHash::Compute(registry)});
         }
 
-        // Captured AFTER BeginTickInput and BeginTickClicks, which is what
-        // decides the edges this tick owns, and before anything reads them.
-        Input::TickInput captured = Input::CaptureTickInput();
-        captured.clicked = UIInput::ClicksThisTick(registry);
-        captured.uiValues = UIInput::ValuesThisTick(registry);
-        CaptureViewportInto(registry, captured);
-        m_recording->ticks.push_back(std::move(captured));
     }
 
+    // THE INPUT HALF (S26, step 1): what this tick is handed, which the three kinds of run do differently and a provider says. The replayed tick is fed (a file's, or a
+    // queue's), the recorded one is captured from what the devices and the widgets made of it, and a plain run's is left to the devices: whatever the provider was set up
+    // as, in the order this function always did it, after the checkpoint above. A provider that has nothing for this tick refuses it and the loop breaks, as it does for
+    // a replay that has run out.
+    return m_input->BeginTick(registry, tick);
+}
+
+bool RecordingSession::SetInputProvider(std::unique_ptr<TickInputProvider> provider) {
+    // A recording and a replay own theirs: the file one writes and the file the other reads are what their provider captured and fed.
+    if (!provider || m_recording || m_replay) return false;
+    m_input = std::move(provider);
     return true;
+}
+
+const char* RecordingSession::InputKind() const {
+    return m_input->Kind();
 }
 
 // Write the recording out, or say whether the replay reproduced.

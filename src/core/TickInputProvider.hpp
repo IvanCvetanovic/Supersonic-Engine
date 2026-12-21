@@ -1,0 +1,102 @@
+#pragma once
+
+#include "core/Input.hpp"
+
+#include <entt/entity/fwd.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+
+namespace Supersonic {
+
+struct InputRecording;
+
+// WHO HANDS A TICK ITS INPUT (S26, step 1).
+//
+// `RecordingSession::Step` is the `input-phase` step of the tick (ARCHITECTURE.md 8f). It used to do two different jobs in three branches: the HASH half of a
+// recording or a replay (the checkpoint taken or compared, the run seed, a scene load that is due) and the INPUT half (what the tick is handed: nothing for a live run,
+// a captured copy for a recording, a recorded copy for a replay). The input half is this interface. The session keeps the hash half and then asks its provider, so
+// a fourth source of input (the network's: S26's later steps) is a class and not a fourth branch, and the statement of `input-phase` does not move.
+//
+// A provider is called once per tick, AFTER the two latches of `input-latch` (`Input::BeginTickInput`, `UIInput::BeginTickClicks`) and before anything reads them, and
+// is told the RUN's tick (`SimulationClock::runTick`), which a scene load does not start over.
+//
+// FALSE means the tick cannot run: the loop breaks before anything of the tick has run (`TickPacer::NextTick` only checks, so nothing was paid for). A replay that has
+// run out of recorded ticks is the one reason that ends a RUN; the session decides that before it asks, and a provider that answers false for another reason (a tick whose
+// input has not arrived) leaves the run going and the tick to be asked again.
+class TickInputProvider {
+public:
+    virtual ~TickInputProvider() = default;
+
+    virtual bool BeginTick(entt::registry& registry, uint64_t runTick) = 0;
+
+    // What kind of provider this is: "live", "recording", "replaying" or "queued". For a log line and for a test; nothing branches on it.
+    virtual const char* Kind() const = 0;
+};
+
+// THE ONE PLACE A TICK IS HANDED A TickInput that no device made: the recorded tick of a replay and the composed tick of a network are fed by this function and by
+// no other copy of it, so they are handed the same way bit for bit. In the order the replay has always fed them: the actions and axes (`Input::BeginReplayedTick`),
+// the UI clicks, the toggles' and sliders' values and edges, and the rectangle the picture was in.
+void FeedTick(entt::registry& registry, const Input::TickInput& input);
+
+// The devices stand: a plain run reads the live ones, which `Input::BeginTickInput` latched. Hands nothing.
+class LiveInputProvider final : public TickInputProvider {
+public:
+    bool BeginTick(entt::registry& registry, uint64_t runTick) override;
+    const char* Kind() const override;
+};
+
+// Writes down what the tick was handed: `Input::CaptureTickInput`, then the clicks, the values and the viewport, appended to the recording (borrowed: the session owns it).
+class RecordingInputProvider final : public TickInputProvider {
+public:
+    explicit RecordingInputProvider(InputRecording& recording) : m_recording(recording) {}
+    bool BeginTick(entt::registry& registry, uint64_t runTick) override;
+    const char* Kind() const override;
+
+private:
+    InputRecording& m_recording;
+};
+
+// Feeds the recorded tick with the run's index (borrowed from the session). False for a tick the file does not hold, which `RecordingSession::Step` has already refused
+// by `ReplayExhausted`; asking it here is the guard for a caller that did not.
+class ReplayingInputProvider final : public TickInputProvider {
+public:
+    explicit ReplayingInputProvider(const InputRecording& recording) : m_recording(recording) {}
+    bool BeginTick(entt::registry& registry, uint64_t runTick) override;
+    const char* Kind() const override;
+
+private:
+    const InputRecording& m_recording;
+};
+
+// A buffer of ticks' input, keyed by the run's tick, that something else fills: the network's input ring is that something (S26 step 4). A tick that is queued is fed (by
+// FeedTick) and forgotten; a tick that is not is false, and the world does not advance.
+//
+// First wins: a tick already queued, or below one already handed, is refused and counted, because a duplicate datagram or a late one must not change what a tick that
+// has run was handed. Bounded: a queue holds at most kMaxQueued ticks, so a peer that floods the buffer costs a counter and not memory.
+class QueuedInputProvider final : public TickInputProvider {
+public:
+    static constexpr size_t kMaxQueued = 1024;
+
+    // False (and counted in Refused) for a tick that is already queued, that is below the next tick this provider will hand, or that the queue has no room for.
+    bool Push(uint64_t tick, Input::TickInput input);
+
+    bool BeginTick(entt::registry& registry, uint64_t runTick) override;
+    const char* Kind() const override;
+
+    size_t Queued() const { return m_queued.size(); }
+    // Ticks fed so far; pushes refused; ticks asked for that were not there.
+    uint64_t Handed() const { return m_handed; }
+    uint64_t Refused() const { return m_refused; }
+    uint64_t Missed() const { return m_missed; }
+
+private:
+    std::map<uint64_t, Input::TickInput> m_queued;
+    uint64_t m_floor{0};   // the lowest tick that can still be queued: one past the last handed
+    uint64_t m_handed{0};
+    uint64_t m_refused{0};
+    uint64_t m_missed{0};
+};
+
+} // namespace Supersonic

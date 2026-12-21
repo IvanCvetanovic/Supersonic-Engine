@@ -3886,6 +3886,221 @@ static void testARunThatMadeNoAdditiveLoadIsTheRecordingItWasBeforeAndAReplayOfI
     }
 }
 
+// =============================================================================================================================
+// S26, step 1: WHO HANDS A TICK ITS INPUT (core/TickInputProvider.hpp)
+// =============================================================================================================================
+//
+// RecordingSession::Step keeps the hash half of a recording and a replay and asks its provider for the input half. These cases hold the provider by itself (what each kind does
+// to the tick), through the session (which kind it makes, and when another may be installed) and as the network will use it (a queue that something fills). The bit-for-bit
+// claim that the old paths are the old paths is the rest of this suite, which did not change.
+
+namespace {
+
+// A tick of input that moves the session world's body by `moveX` (the axis its tick function reads), all else at rest.
+Input::TickInput moveTick(float moveX) {
+    Input::TickInput tick;
+    tick.axes.emplace_back("MoveX", moveX);
+    return tick;
+}
+
+bool kindIs(const RecordingSession& session, const char* kind) { return std::string(session.InputKind()) == kind; }
+
+} // namespace
+
+static void testTheSessionMakesTheProviderItsKindOfRunNeeds() {
+    restDevices();
+    {   // a session nobody set up, and one set up with neither path, are plain runs
+        RecordingSession bare;
+        CHECK_MSG(kindIs(bare, "live"), std::string("a session nobody set up hands the devices' input: ") + bare.InputKind());
+        SessionWorld world;
+        RecordingSession plain;
+        CHECK(plain.SetUp(world.registry, {"", ""}, kSessionScene));
+        CHECK_MSG(kindIs(plain, "live"), std::string("a plain run is live: ") + plain.InputKind());
+    }
+    {
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path file = sessionFile("provider_kind_recording");
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        CHECK_MSG(kindIs(session, "recording"), std::string("a recording captures: ") + session.InputKind());
+    }
+    const Recorded run = recordASession("provider_kind", 3);
+    ReplayRig rig(run.file, "provider_kind");
+    CHECK_MSG(kindIs(rig.session, "replaying"), std::string("a replay feeds: ") + rig.session.InputKind());
+    restDevices();
+}
+
+static void testAProviderCanOnlyBeInstalledOnAPlainSession() {
+    restDevices();
+    {
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", ""}, kSessionScene));
+        CHECK_MSG(!session.SetInputProvider(nullptr), "no provider is refused");
+        CHECK_MSG(kindIs(session, "live"), "and the session is still live after it");
+        CHECK_MSG(session.SetInputProvider(std::make_unique<QueuedInputProvider>()), "a plain run takes another source of input");
+        CHECK_MSG(kindIs(session, "queued"), std::string("and says which: ") + session.InputKind());
+        CHECK_MSG(session.SetInputProvider(std::make_unique<LiveInputProvider>()) && kindIs(session, "live"), "and takes the live one back");
+    }
+    {   // a recording owns its provider: the file it writes is what the provider captured
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path file = sessionFile("provider_refused_recording");
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        CHECK_MSG(!session.SetInputProvider(std::make_unique<QueuedInputProvider>()), "a recording refuses another provider");
+        CHECK_MSG(kindIs(session, "recording"), "and keeps its own");
+    }
+    const Recorded run = recordASession("provider_refused", 3);
+    ReplayRig rig(run.file, "provider_refused");
+    CHECK_MSG(!rig.session.SetInputProvider(std::make_unique<QueuedInputProvider>()), "a replay refuses another provider");
+    CHECK_MSG(kindIs(rig.session, "replaying"), "and keeps its own");
+    restDevices();
+}
+
+static void testAQueuedTickIsFedAsAReplayedOneIs() {
+    // 130 ticks of a recorded run, handed to a plain session through a queue instead of through the file: the world must land where the replay of the file lands, with
+    // no hash compared and nothing about a recording in the session.
+    const Recorded run = recordASession("provider_queue", 130);
+    restDevices();
+    SessionWorld world;
+    RecordingSession session;
+    CHECK(session.SetUp(world.registry, {"", ""}, kSessionScene));
+    auto queue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const raw = queue.get();
+    CHECK(session.SetInputProvider(std::move(queue)));
+    for (uint64_t tick = 0; tick < run.file.ticks.size(); ++tick) CHECK_MSG(raw->Push(tick, run.file.ticks[static_cast<size_t>(tick)]), "a tick is queued");
+    CHECK_EQ(raw->Queued(), size_t{130});
+    bool every = true;
+    for (uint64_t tick = 0; tick < 130; ++tick) every = every && world.tick(session, false);
+    CHECK_MSG(every, "every queued tick runs");
+    CHECK_EQ(raw->Handed(), uint64_t{130});
+    CHECK_EQ(raw->Queued(), size_t{0});
+    CHECK_MSG(StateHash::Compute(world.registry) == run.finalHash, "and the world lands where the recorded run did, from the queue alone");
+    CHECK_MSG(!Input::ReplayingTick(), "and the devices are the devices again once the tick has ended");
+    // THE CONTROL: the same ticks with one input changed land elsewhere, so the landing above is the queue's doing.
+    SessionWorld other;
+    RecordingSession otherSession;
+    CHECK(otherSession.SetUp(other.registry, {"", ""}, kSessionScene));
+    auto otherQueue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const otherRaw = otherQueue.get();
+    CHECK(otherSession.SetInputProvider(std::move(otherQueue)));
+    for (uint64_t tick = 0; tick < 130; ++tick) {
+        Input::TickInput input = run.file.ticks[static_cast<size_t>(tick)];
+        if (tick == 77) input = moveTick(axisIn(input, "MoveX") + 1.0f);
+        CHECK(otherRaw->Push(tick, input));
+    }
+    for (uint64_t tick = 0; tick < 130; ++tick) other.tick(otherSession, false);
+    CHECK_MSG(StateHash::Compute(other.registry) != run.finalHash, "one input changed in the queue is another run");
+    restDevices();
+}
+
+static void testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance() {
+    restDevices();
+    SessionWorld world;
+    RecordingSession session;
+    CHECK(session.SetUp(world.registry, {"", ""}, kSessionScene));
+    auto queue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const raw = queue.get();
+    CHECK(session.SetInputProvider(std::move(queue)));
+    CHECK(raw->Push(0, moveTick(1.0f)));
+    CHECK(raw->Push(2, moveTick(1.0f)));   // tick 1 has not arrived
+    CHECK_MSG(world.tick(session, false), "tick 0 runs");
+    const uint64_t hashAfterZero = StateHash::Compute(world.registry);
+    CHECK_MSG(!world.tick(session, false), "tick 1 is not there, so the tick is refused ...");
+    CHECK_EQ(world.clockTick(), uint64_t{1});
+    CHECK_MSG(StateHash::Compute(world.registry) == hashAfterZero && !Input::ReplayingTick(), "... the world did not move and no replayed tick is left standing");
+    CHECK_EQ(raw->Missed(), uint64_t{1});
+    CHECK_MSG(!world.tick(session, false) && raw->Missed() == 2, "and it is asked again, and refused again, until it arrives");
+    CHECK(raw->Push(1, moveTick(1.0f)));
+    CHECK_MSG(world.tick(session, false) && world.tick(session, false), "tick 1 arrives late: it runs, and tick 2 after it");
+    CHECK_MSG(!world.tick(session, false), "and then there is no tick 3");
+    restDevices();
+}
+
+static void testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun() {
+    restDevices();
+    QueuedInputProvider queue;
+    entt::registry registry;
+    CHECK(queue.Push(5, moveTick(0.5f)));
+    CHECK_MSG(!queue.Push(5, moveTick(-1.0f)), "a tick already queued is refused: the first one wins");
+    CHECK_EQ(queue.Refused(), uint64_t{1});
+    CHECK(queue.BeginTick(registry, 5));
+    CHECK_MSG(Input::ReplayingTick() && Input::GetAxis("MoveX") == 0.5f, "and what was handed is the first one's");
+    Input::EndReplayedTick();
+    CHECK_MSG(!queue.Push(5, moveTick(0.5f)) && !queue.Push(4, moveTick(0.5f)), "a tick that has run, and any before it, is never queued again");
+    CHECK_EQ(queue.Refused(), uint64_t{3});
+    CHECK_MSG(queue.Push(6, moveTick(0.5f)), "the next one is");
+    CHECK_MSG(!queue.BeginTick(registry, 9) && queue.Missed() == 1, "a tick nobody queued is a miss");
+    CHECK_MSG(!Input::ReplayingTick(), "and a miss starts no replayed tick");
+    // A tick may be asked for while another is queued ahead of it, and the ones ahead stay.
+    CHECK(queue.Push(8, moveTick(0.25f)));
+    CHECK_MSG(queue.BeginTick(registry, 8), "a tick ahead of the next one is handed when asked for");
+    Input::EndReplayedTick();
+    CHECK_MSG(!queue.Push(7, moveTick(0.25f)), "and then the ones behind it are over");
+
+    // Bounded: a flood costs a counter and not memory.
+    QueuedInputProvider full;
+    size_t taken = 0;
+    for (uint64_t tick = 0; tick < QueuedInputProvider::kMaxQueued + 10; ++tick) taken += full.Push(tick, moveTick(0.0f)) ? 1 : 0;
+    CHECK_EQ(taken, QueuedInputProvider::kMaxQueued);
+    CHECK_EQ(full.Queued(), QueuedInputProvider::kMaxQueued);
+    CHECK_EQ(full.Refused(), uint64_t{10});
+    restDevices();
+}
+
+static void testTheReplayingProviderFeedsTheTickTheFileHoldsAndNoOther() {
+    const Recorded run = recordASession("provider_replaying", 6);
+    restDevices();
+    entt::registry registry;
+    ReplayingInputProvider provider(run.file);
+    CHECK_MSG(std::string(provider.Kind()) == "replaying", "it says what it is");
+    CHECK_MSG(!provider.BeginTick(registry, run.file.ticks.size()) && !Input::ReplayingTick(), "the tick one past the file is refused and starts nothing");
+    CHECK_MSG(!provider.BeginTick(registry, 1000000), "and so is one far past it");
+    for (uint64_t tick = 0; tick < run.file.ticks.size(); ++tick) {
+        CHECK_MSG(provider.BeginTick(registry, tick) && Input::ReplayingTick(), "a tick the file holds is fed");
+        CHECK_MSG(bitsOf(Input::GetAxis("MoveX")) == bitsOf(axisIn(run.file.ticks[static_cast<size_t>(tick)], "MoveX")), "with the axis it was recorded with");
+        Input::EndReplayedTick();
+    }
+    restDevices();
+}
+
+static void testTheRecordingProviderWritesDownWhatTheTickWasHanded() {
+    restDevices();
+    InputRecording recording;
+    RecordingInputProvider provider(recording);
+    entt::registry registry;
+    CHECK_MSG(std::string(provider.Kind()) == "recording", "it says what it is");
+    for (int tick = 0; tick < 3; ++tick) {
+        RawInputState state{};
+        state.keys[Key::D] = tick != 1;
+        Input::Update(state);
+        Input::BeginTickInput();
+        CHECK(provider.BeginTick(registry, static_cast<uint64_t>(tick)));
+    }
+    CHECK_EQ(recording.ticks.size(), size_t{3});
+    if (recording.ticks.size() == 3) {
+        CHECK_NEAR(axisIn(recording.ticks[0], "MoveX"), 1.0f);
+        CHECK_NEAR(axisIn(recording.ticks[1], "MoveX"), 0.0f);
+        CHECK_NEAR(axisIn(recording.ticks[2], "MoveX"), 1.0f);
+    }
+    CHECK_MSG(!Input::ReplayingTick(), "and it feeds nothing");
+    restDevices();
+}
+
+static void testALiveProviderHandsNothingAndTheDevicesStand() {
+    restDevices();
+    LiveInputProvider provider;
+    entt::registry registry;
+    RawInputState state{};
+    state.keys[Key::D] = true;
+    Input::Update(state);
+    Input::BeginTickInput();
+    CHECK_MSG(provider.BeginTick(registry, 0) && !Input::ReplayingTick(), "a live tick is accepted and replays nothing");
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    CHECK_MSG(std::string(provider.Kind()) == "live", "it says what it is");
+    restDevices();
+}
+
 static void runTests() {
     testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
     testThePadMaskIsALevelAndComesBackExactly();
@@ -3976,6 +4191,16 @@ static void runTests() {
     testAnAdditiveLoadLineAndAnUnloadLineRoundTripAndOnlyThenIsTheFileVersionThree();
     testARecordingThatOpenedAndClosedAnAdditiveSceneReplaysThroughBothAndSaysWhereItDoesNot();
     testARunThatMadeNoAdditiveLoadIsTheRecordingItWasBeforeAndAReplayOfItIgnoresTheNewCalls();
+
+    // S26, step 1: who hands a tick its input.
+    testTheSessionMakesTheProviderItsKindOfRunNeeds();
+    testAProviderCanOnlyBeInstalledOnAPlainSession();
+    testAQueuedTickIsFedAsAReplayedOneIs();
+    testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance();
+    testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun();
+    testTheReplayingProviderFeedsTheTickTheFileHoldsAndNoOther();
+    testTheRecordingProviderWritesDownWhatTheTickWasHanded();
+    testALiveProviderHandsNothingAndTheDevicesStand();
 }
 
 // The floor is the count: it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
@@ -3987,4 +4212,6 @@ static void runTests() {
 // S19 review pass: a load line whose path is only spaces is refused (three lines) and the writer says a path that has a line break, a blank or none as one that reads back (an awkward-path round trip): 2647. Nothing in the suite depends on the machine.
 // X4, step 1: the three cases of an additive load and an unload in a recording (the lines' grammar and refusals; a run that opened and closed scenes beside its own, replayed, with its corrupted
 // checkpoints and the six ways a replay can make another run of it; and a run that made none, which is the file it always was) make it 3098 (GCC 13.3, Release). Nothing in the suite depends on the machine.
-TEST_MAIN("test_replay", 3098)
+// S26, step 1: the eight cases of the input provider (the kind a session makes, the install rules, a queue that is fed like a replay and refuses a missing, repeated or late tick,
+// the replaying and recording providers by themselves, the live one) make it 3604 (GCC 13.3, Release). Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 3604)
