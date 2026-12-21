@@ -122,6 +122,9 @@ public:
 
     private:
         friend class NavGrid;
+        // Named for the one thing that uses it: tests/test_nav.cpp sets the search number beside its wrap, which a real run
+        // is four billion searches from, so that the clear of the stamps at the wrap is run by a case and not only read.
+        friend struct NavGridTestAccess;
         std::vector<uint32_t> m_stamp;    // the search that last wrote this cell's entries
         std::vector<uint32_t> m_g;
         std::vector<uint32_t> m_parent;

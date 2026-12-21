@@ -63,6 +63,28 @@ inline NavGrid RandomGrid(uint32_t width, uint32_t height, uint64_t seed, uint32
     return grid;
 }
 
+// The same, with mud spread over the WHOLE range a cost can take: each mud cell draws a number of bits from 1 to 16 and then a cost of
+// that many bits at most, so costs of every magnitude between 2 and 65,535 turn up in a small grid (RandomGrid's mud is a few units, which
+// leaves every bug that needs a cost in the hundreds or the tens of thousands unvisited: a step priced in 16 bits wraps at 6,554).
+inline NavGrid RandomGridWide(uint32_t width, uint32_t height, uint64_t seed, uint32_t wallPercent, uint32_t mudPercent) {
+    NavGrid grid;
+    grid.Resize(width, height);
+    SplitMix64 rng(seed);
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint32_t roll = rng.below(100);
+            if (roll < wallPercent) {
+                grid.SetCost(x, y, NavGrid::kBlocked);
+            } else if (roll < wallPercent + mudPercent) {
+                const uint32_t bits = 1 + rng.below(16);
+                const uint32_t span = (1u << bits) - 1u < 65534u ? (1u << bits) - 1u : 65534u;   // 1 to 65,534
+                grid.SetCost(x, y, static_cast<NavGrid::Cost>(2 + rng.below(span)));              // 2 to 65,535
+            }
+        }
+    }
+    return grid;
+}
+
 // '#' is a wall, '.' ordinary ground, a digit 2 to 9 mud of that cost. Row 0 first.
 inline NavGrid FromPicture(const std::vector<std::string>& rows) {
     NavGrid grid;

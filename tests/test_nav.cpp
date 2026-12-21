@@ -36,6 +36,14 @@
 #include <utility>
 #include <vector>
 
+namespace Supersonic {
+// What NavGrid::PathBuffers lets a test see of its search number (it names this struct as a friend): the number wraps after four billion
+// searches on one buffer, which no run reaches, so a case sets it beside the wrap and runs the clear of the stamps that the wrap does.
+struct NavGridTestAccess {
+    static uint32_t& Search(NavGrid::PathBuffers& buffers) { return buffers.m_search; }
+};
+} // namespace Supersonic
+
 using namespace Supersonic;
 
 namespace {
@@ -1178,6 +1186,157 @@ static void testBuffersReusedAcrossSearchesAndGridsGiveTheAnswersOfFreshOnes() {
     }
     CHECK_MSG(same, "a reused buffer changed an answer at " + first);
     CHECK_EQ(compared, size_t{400});
+}
+
+static void testAStepOffEveryCostThereIsIsPricedInFullAndTheSearchAgreesWithTheField() {
+    // THE WIDTH OF A STEP, ONE COST AT A TIME. A step costs 10 or 14 times the cost of the cell LEFT, and 14 times 4,682 is the
+    // first that does not fit in 16 bits, 10 times 6,554 the first that does not for a straight one: a search that priced a step
+    // in 16 bits is right for every cost the other cases use (a few units) and wrong from there. On a grid of two by two with the
+    // cost under test at the start, the search, the field (which is another algorithm over the same arithmetic) and the sum
+    // written here have to be the same number for every cost from 2 to 65,535; the diagonal is the cheaper way only for the
+    // smallest costs, so the line's own price is held to 14 times the cost too, which no search needs to take.
+    NavGrid grid = open(2, 2);
+    NavGrid::PathBuffers buffers;
+    size_t wrong = 0;
+    uint32_t firstWrong = 0;
+    std::string what;
+    for (uint32_t cost = 2; cost <= 65535; ++cost) {
+        grid.SetCost(0, 0, static_cast<NavGrid::Cost>(cost));
+        const uint32_t straight = 10u * cost;
+        const uint32_t viaCorner = straight + 10u;                      // the first step to the corner, then one off an ordinary cell
+        const uint32_t diagonal = 14u * cost;
+        const uint32_t toTheDiagonal = std::min(diagonal, viaCorner);
+        const NavGrid::Path right = grid.FindPath(Cell{ 0, 0 }, Cell{ 1, 0 }, buffers);
+        const NavGrid::Path down = grid.FindPath(Cell{ 0, 0 }, Cell{ 0, 1 }, buffers);
+        const NavGrid::Path across = grid.FindPath(Cell{ 0, 0 }, Cell{ 1, 1 }, buffers);
+        grid.Build({ Cell{ 1, 0 } });
+        const uint32_t fieldRight = grid.DistanceAt(0, 0);
+        grid.Build({ Cell{ 1, 1 } });
+        const uint32_t fieldAcross = grid.DistanceAt(0, 0);
+        uint64_t line = 0;
+        const bool sees = grid.LineOfSight(Cell{ 0, 0 }, Cell{ 1, 1 }, &line);
+        const bool ok = right.found && right.cost == straight && down.found && down.cost == straight && across.found &&
+                        across.cost == toTheDiagonal && fieldRight == straight && fieldAcross == toTheDiagonal && sees && line == diagonal;
+        if (!ok && wrong++ == 0) {
+            firstWrong = cost;
+            what = "right " + std::to_string(right.cost) + " down " + std::to_string(down.cost) + " across " + std::to_string(across.cost) +
+                   " field " + std::to_string(fieldRight) + "/" + std::to_string(fieldAcross) + " line " + std::to_string(line) + " (want " +
+                   std::to_string(straight) + ", " + std::to_string(toTheDiagonal) + ", line " + std::to_string(diagonal) + ")";
+        }
+    }
+    CHECK_MSG(wrong == 0, std::to_string(wrong) + " costs priced wrong, the first " + std::to_string(firstWrong) + ": " + what);
+}
+
+static void testAStarCostsWhatTheFieldSaysOnGridsWhoseMudSpansEveryMagnitude() {
+    // The oracle of the cases above draws mud of a few units, which leaves every defect that needs a cost in the hundreds or the tens of
+    // thousands unvisited. These grids draw each mud cell's cost with a random NUMBER OF BITS (1 to 16) and then a cost of that many bits,
+    // so a small grid holds costs of every magnitude between 2 and 65,535, and every pair of cells is searched and held to the field.
+    struct Spec { uint64_t seed; uint32_t w, h, wall, mud; };
+    const Spec specs[] = { { 101, 6, 5, 10, 60 }, { 102, 7, 5, 15, 55 }, { 103, 6, 6, 5, 70 },  { 104, 8, 4, 10, 60 },
+                           { 105, 5, 7, 20, 50 }, { 106, 7, 6, 10, 65 }, { 107, 6, 7, 15, 60 }, { 108, 9, 4, 5, 75 },
+                           { 109, 5, 8, 10, 60 }, { 110, 8, 5, 20, 55 }, { 111, 6, 6, 0, 80 },  { 112, 7, 7, 10, 60 },
+                           { 113, 10, 4, 10, 65 }, { 114, 4, 10, 10, 65 }, { 115, 8, 6, 15, 60 }, { 116, 6, 8, 5, 70 } };
+    OracleTally tally;
+    uint32_t dearest = 0;
+    size_t mud = 0;
+    for (const Spec& spec : specs) {
+        NavGrid grid = navfix::RandomGridWide(spec.w, spec.h, spec.seed, spec.wall, spec.mud);
+        for (const Cell& cell : AllCells(grid)) {
+            if (grid.Blocked(cell.x, cell.y)) continue;
+            const uint32_t cost = grid.CostAt(cell.x, cell.y);
+            if (cost > 1) ++mud;
+            dearest = std::max(dearest, cost);
+        }
+        const std::vector<Cell> cells = AllCells(grid);
+        const std::string said = disagreement(grid, cells, cells, tally);
+        CHECK_MSG(said.empty(), "seed " + std::to_string(spec.seed) + ": " + said);
+    }
+    CHECK_MSG(mud > 350 && dearest > 60000, "the grids hold costs across the whole range: " + std::to_string(mud) + " mud cells, the dearest " + std::to_string(dearest));
+    CHECK_MSG(tally.reachable > 3000 && tally.unreachable > 200, "with pairs that are reachable and pairs that are not: " + std::to_string(tally.reachable) + " and " + std::to_string(tally.unreachable));
+}
+
+static void testALineAcrossAMillionCellsOfTheDearestGroundIsPricedAndSmoothedInSixtyFourBits() {
+    // 1,048,575 steps of 655,350 each: 687,183,626,250, which is 160 times 2^32 and then some (nav_reference.py `review`). The line's price
+    // is a 64-bit number (a path of that many cells is priced by Smooth against the same sum, and a 32-bit one wraps in both places).
+    NavGrid row;
+    CHECK(row.Resize(static_cast<uint32_t>(NavGrid::kMaxCells), 1));
+    row.Fill(65535);
+    const Cell last{ static_cast<uint32_t>(NavGrid::kMaxCells) - 1u, 0 };
+    uint64_t price = 0;
+    CHECK(row.LineOfSight(Cell{ 0, 0 }, last, &price));
+    CHECK_EQ(price, uint64_t{ 687183626250ull });
+
+    // The same row smoothed from three cells: the middle is dropped only if the line's price compares to the sum of the two hops' prices
+    // (327,675,000,000 and 359,508,626,250) as the 64-bit numbers they are, which is equal.
+    const std::vector<Cell> three{ Cell{ 0, 0 }, Cell{ 500000, 0 }, last };
+    CHECK_MSG(row.Smooth(three) == (std::vector<Cell>{ Cell{ 0, 0 }, last }), "the middle of a row at the dearest price is dropped: the line costs what the two hops do");
+}
+
+static void testARouteWhoseOpenEntriesPassTwoToTheThirtySecondIsFoundAndTheEntriesAreNotExpanded() {
+    // THE WIDTH OF f. A route may be priced all the way to kMaxDistance and an open entry's f (the price so far plus the heuristic) may
+    // pass 2^32 without its g passing kMaxDistance: such an entry sorts after every entry of a real route and must never be expanded; kept
+    // in 32 bits it wraps to a small number and is expanded first. The corridor of the exact-distance case, with a pocket beside its last
+    // stretch: a cell P1 under (6552, 0) at 45,874 and a cell P2 under it (row 2, otherwise wall) at 1. The route takes 4,294,967,294
+    // (kMaxDistance) along row 0; P2 is reached at 4,294,967,290 and has a heuristic of 34 to the goal (one diagonal, two straight), so its f
+    // is 4,294,967,324, which is 28 past 2^32. Counts worked out by nav_reference.py `review` from the rules: 6,556 cells, 6,557 cells
+    // expanded, 6,560 generated (P1 and P2 are two of the generated and neither is expanded).
+    constexpr uint32_t kLast = 6555;
+    NavGrid corridor;
+    CHECK(corridor.Resize(kLast + 1, 3));
+    corridor.Fill(NavGrid::kBlocked);
+    for (uint32_t x = 0; x < kLast - 2; ++x) corridor.SetCost(x, 0, 65535);
+    corridor.SetCost(kLast - 2, 0, 45873);
+    corridor.SetCost(kLast - 1, 0, NavGrid::kNormal);
+    corridor.SetCost(kLast, 0, NavGrid::kNormal);
+    corridor.SetCost(kLast - 1, 1, NavGrid::kNormal);
+    corridor.SetCost(kLast, 1, NavGrid::kNormal);
+    corridor.SetCost(kLast - 3, 1, 45874);   // P1
+    corridor.SetCost(kLast - 3, 2, NavGrid::kNormal);   // P2
+
+    const NavGrid::Path path = corridor.FindPath(Cell{ 0, 0 }, Cell{ kLast, 1 });
+    CHECK_MSG(path.found && path.cost == NavGrid::kMaxDistance, "found at kMaxDistance: " + std::to_string(path.cost));
+    CHECK_EQ(path.cells.size(), size_t{ 6556 });
+    CHECK_MSG(path.expanded == 6557u && path.generated == 6560u,
+              "P2's total passes 2^32, so it sorts last and is never expanded: expanded " + std::to_string(path.expanded) + ", generated " + std::to_string(path.generated));
+}
+
+static void testTheSearchNumberWrapsAndClearsTheStampsSoNothingOfTheLastRoundIsRead() {
+    // The search number is 32 bits and a buffer's stamps hold the number of the search that last wrote each cell. When it comes round to
+    // zero the stamps are cleared and it restarts at 1: without the clear, a stamp left by the very first search (number 1) is read as
+    // this search's own, and its g and parent (from a different search) steer this one. Four billion searches is not a thing a case runs;
+    // NavGridTestAccess sets the number beside the wrap. The first search floods everything reachable from the corner (the goal is walled
+    // in, so nothing stops it) and stamps every cell with 1; then the number is set to 0xFFFFFFFF and every search that follows must
+    // equal the same search on a fresh buffer, counts and cells, and the number must read 1, 2, 3 ... after the wrap.
+    NavGrid grid = navfix::RandomGrid(14, 12, 77, 15, 20, 7);
+    grid.SetCost(0, 0, NavGrid::kNormal);
+    grid.SetCost(13, 11, NavGrid::kNormal);
+    grid.SetCost(12, 10, NavGrid::kBlocked);
+    grid.SetCost(12, 11, NavGrid::kBlocked);
+    grid.SetCost(13, 10, NavGrid::kBlocked);
+
+    NavGrid::PathBuffers shared;
+    const NavGrid::Path flood = grid.FindPath(Cell{ 0, 0 }, Cell{ 13, 11 }, shared);
+    CHECK_MSG(!flood.found && flood.expanded > 60, "the first search floods what it can reach and finds nothing: expanded " + std::to_string(flood.expanded));
+    CHECK_EQ(NavGridTestAccess::Search(shared), 1u);
+
+    NavGridTestAccess::Search(shared) = 0xFFFFFFFFu;
+    std::vector<Cell> open;
+    for (const Cell& cell : AllCells(grid)) if (!grid.Blocked(cell.x, cell.y) && !(cell.x == 13 && cell.y == 11)) open.push_back(cell);
+    navfix::SplitMix64 pick(5);
+    size_t differing = 0;
+    std::string first;
+    for (uint32_t i = 0; i < 40; ++i) {
+        const Cell from = open[pick.below(static_cast<uint32_t>(open.size()))];
+        const Cell to = open[pick.below(static_cast<uint32_t>(open.size()))];
+        const NavGrid::Path reused = grid.FindPath(from, to, shared);
+        const NavGrid::Path fresh = grid.FindPath(from, to);
+        if (i == 0) CHECK_MSG(NavGridTestAccess::Search(shared) == 1u, "the wrap restarts the number at 1, not 0 (which every stamp would read as written)");
+        const bool equal = reused.found == fresh.found && reused.cost == fresh.cost && reused.cells == fresh.cells &&
+                           reused.expanded == fresh.expanded && reused.generated == fresh.generated;
+        if (!equal && differing++ == 0) first = "search " + std::to_string(i) + " from " + cellText(from) + " to " + cellText(to);
+    }
+    CHECK_MSG(differing == 0, std::to_string(differing) + " searches after the wrap differ from a fresh buffer's, the first " + first);
+    CHECK_EQ(NavGridTestAccess::Search(shared), 40u);
 }
 
 static void testASearchReadsTheCostsAndLeavesTheFieldAlone() {
@@ -2390,6 +2549,11 @@ int main() {
     testASearchAtTheCellCapFindsItsWayAndTouchesAlmostNothing();
     testThePathPicturesArePinnedSoAnyChangeOfTieBreakIsVisible();
     testBuffersReusedAcrossSearchesAndGridsGiveTheAnswersOfFreshOnes();
+    testAStepOffEveryCostThereIsIsPricedInFullAndTheSearchAgreesWithTheField();
+    testAStarCostsWhatTheFieldSaysOnGridsWhoseMudSpansEveryMagnitude();
+    testARouteWhoseOpenEntriesPassTwoToTheThirtySecondIsFoundAndTheEntriesAreNotExpanded();
+    testTheSearchNumberWrapsAndClearsTheStampsSoNothingOfTheLastRoundIsRead();
+    testALineAcrossAMillionCellsOfTheDearestGroundIsPricedAndSmoothedInSixtyFourBits();
     testASearchReadsTheCostsAndLeavesTheFieldAlone();
 
     testLineOfSightIsExactlyWhatTheSegmentTouchesOnEveryPairAndEveryWall();
