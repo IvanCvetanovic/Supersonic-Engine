@@ -15,12 +15,15 @@
 // SUCCESS while blind, which is the failure this engine has shipped twice.
 
 #include "TestHarness.hpp"
+#include "NavFixtures.hpp"
 
 #include "core/Components.hpp"
 #include "core/NavGrid.hpp"
 #include "core/NavSystem.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <chrono>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -732,6 +735,413 @@ static void testAScaledColliderBlocksMoreThanAnUnscaledOne() {
               "the world matrix decides the footprint, so scaling a crate up blocks more ground");
 }
 
+// --- one path: A*, with the flow field as its oracle -------------------------------------------------------------------------------------
+//
+// S24. The field already answers "what does it cost to get there from here" for every cell at once, and it is
+// pinned: so the search for ONE pair has an oracle that needs no second opinion, the field's own number. Every
+// case below that is not a hand-made picture is that comparison, over every pair of every small grid and
+// over sampled pairs of the large ones, with each path re-walked cell by cell by a checker (tests/NavFixtures.hpp)
+// that does not use the grid's code.
+
+namespace {
+
+using navfix::AllCells;
+using navfix::FromPicture;
+using navfix::PathPicture;
+
+struct OracleTally {
+    size_t pairs{0};
+    size_t reachable{0};
+    size_t unreachable{0};
+};
+
+std::string cellText(const Cell& cell) {
+    return "(" + std::to_string(cell.x) + ", " + std::to_string(cell.y) + ")";
+}
+
+// Every goal against every start: the field built from the goal, then the search from the start. "" when
+// every pair agrees on whether there is a path, on its cost, and on the path being a legal walk of that
+// cost between those two cells; else the first disagreement in words.
+std::string disagreement(NavGrid& grid, const std::vector<Cell>& goals, const std::vector<Cell>& starts,
+                         OracleTally& tally) {
+    for (const Cell& goal : goals) {
+        grid.Build({ goal });
+        for (const Cell& start : starts) {
+            ++tally.pairs;
+            const std::string pair = " from " + cellText(start) + " to " + cellText(goal);
+            const NavGrid::Path path = grid.FindPath(start, goal);
+            const uint32_t field = grid.DistanceAt(start.x, start.y);
+            const bool reachable = field != NavGrid::kUnreachable;
+            (reachable ? tally.reachable : tally.unreachable)++;
+
+            if (path.found != reachable) {
+                return std::string("found is ") + (path.found ? "true" : "false") + " but the field says " +
+                       (reachable ? "reachable" : "unreachable") + pair;
+            }
+            if (!path.found) {
+                if (!path.cells.empty() || path.cost != NavGrid::kUnreachable) {
+                    return "a path that was not found carries cells or a cost" + pair;
+                }
+                continue;
+            }
+            if (path.cost != field) {
+                return "cost " + std::to_string(path.cost) + " but the field says " + std::to_string(field) + pair;
+            }
+            const navfix::Walked walked = navfix::Walk(grid, path.cells);
+            if (!walked.ok) return "the path is not a legal walk (" + walked.why + ")" + pair;
+            if (walked.cost != path.cost) {
+                return "the path walks to " + std::to_string(walked.cost) + " but says " + std::to_string(path.cost) + pair;
+            }
+            if (!(path.cells.front() == start) || !(path.cells.back() == goal)) {
+                return "the path does not run from the start to the goal" + pair;
+            }
+            if (path.expanded == 0 || path.generated < path.expanded) {
+                return "the counts are impossible (expanded " + std::to_string(path.expanded) + ", generated " +
+                       std::to_string(path.generated) + ")" + pair;
+            }
+        }
+    }
+    return "";
+}
+
+// The grids a person drew, each chosen for a way a search can go wrong.
+std::vector<std::pair<std::string, NavGrid>> handGrids() {
+    std::vector<std::pair<std::string, NavGrid>> grids;
+    grids.emplace_back("open", FromPicture({ "......", "......", "......", "......", "......" }));
+    grids.emplace_back("a wall with a gap", FromPicture({ "...#...", "...#...", "...#...", "...#...", "......." }));
+    grids.emplace_back("two walls meeting at a corner", FromPicture({ "..#..", ".#...", "...#.", "..#.." }));
+    grids.emplace_back("a staircase of walls (every diagonal is a seam)",
+                       FromPicture({ ".#....", "..#...", "...#..", "....#.", ".....#" }));
+    grids.emplace_back("mud with a cheap way round and a dear way through",
+                       FromPicture({ ".....", ".999.", ".999.", ".....", "....." }));
+    grids.emplace_back("a corridor of mud against a long clear detour",
+                       FromPicture({ "........", "#######.", "2222222.", "#######." }));
+    grids.emplace_back("a spiral",
+                       FromPicture({ ".......", ".#####.", ".#...#.", ".#.#.#.", ".#.##..", ".#.....", ".####.." }));
+    grids.emplace_back("islands the walls cut off", FromPicture({ "..#..", "..#..", "###..", "..#..", "..#.." }));
+    grids.emplace_back("a sealed corner and a one cell pocket", FromPicture({ ".#.", "#..", "...", ".#." }));
+    return grids;
+}
+
+} // namespace
+
+static void testTheSplitMixGeneratorIsThePublishedOne() {
+    // The pins below are read from grids this generator draws. The first output for seed 0 is published
+    // (0xE220A8397B1DCDAF), so a pin that moves because the generator was edited fails here and says so.
+    navfix::SplitMix64 rng(0);
+    CHECK_MSG(rng.next() == 0xE220A8397B1DCDAFull, "the first output for seed 0 is the published one");
+    CHECK_MSG(rng.next() == 0x6E789E6AA1B965F4ull, "and the second");
+    navfix::SplitMix64 a(7), b(7);
+    CHECK_MSG(a.next() == b.next() && a.below(100) == b.below(100), "one seed, one stream");
+}
+
+static void testAStarCostsWhatTheFieldSaysOnEveryPairOfEveryHandBuiltGrid() {
+    OracleTally tally;
+    for (auto& [name, grid] : handGrids()) {
+        const std::vector<Cell> cells = AllCells(grid);
+        const std::string said = disagreement(grid, cells, cells, tally);
+        CHECK_MSG(said.empty(), "on '" + name + "': " + said);
+    }
+    CHECK_MSG(tally.pairs > 2000, "the oracle compared a real number of pairs: " + std::to_string(tally.pairs));
+    CHECK_MSG(tally.reachable > 1000 && tally.unreachable > 100,
+              "and both answers occurred, so neither half of the comparison was vacuous");
+    std::printf("  [S24] oracle, hand-built grids: %zu pairs, %zu reachable, %zu unreachable\n", tally.pairs,
+                tally.reachable, tally.unreachable);
+}
+
+static void testAStarCostsWhatTheFieldSaysOnEveryPairOfSeededGrids() {
+    // Twelve grids from the generator, each every pair: walls, mud of several dearnesses, and so every
+    // way the corner rule, the leave-cost and the heuristic can disagree with the field. The seeds are
+    // a record: a grid that ever finds a disagreement is named by its seed.
+    struct Spec { uint64_t seed; uint32_t w, h, wall, mud, mudMax; };
+    const Spec specs[] = {
+        { 1, 7, 6, 20, 15, 5 },   { 2, 8, 8, 25, 20, 9 },    { 3, 9, 7, 30, 10, 4 },
+        { 4, 10, 9, 15, 30, 9 },  { 5, 11, 11, 35, 15, 6 }, { 6, 12, 8, 20, 25, 9 },
+        { 7, 12, 12, 28, 12, 3 }, { 8, 6, 12, 22, 18, 7 },  { 9, 9, 9, 40, 0, 2 },
+        { 10, 8, 11, 10, 40, 9 }, { 11, 12, 10, 30, 20, 8 }, { 12, 5, 5, 25, 25, 5 },
+    };
+
+    OracleTally tally;
+    for (const Spec& spec : specs) {
+        NavGrid grid = navfix::RandomGrid(spec.w, spec.h, spec.seed, spec.wall, spec.mud, spec.mudMax);
+        const std::vector<Cell> cells = AllCells(grid);
+        const std::string said = disagreement(grid, cells, cells, tally);
+        CHECK_MSG(said.empty(), "seed " + std::to_string(spec.seed) + ": " + said);
+    }
+    CHECK_MSG(tally.pairs > 60000, "a real number of pairs: " + std::to_string(tally.pairs));
+    CHECK_MSG(tally.reachable > 20000 && tally.unreachable > 5000, "both answers, in numbers");
+    std::printf("  [S24] oracle, seeded grids: %zu pairs, %zu reachable, %zu unreachable\n", tally.pairs,
+                tally.reachable, tally.unreachable);
+}
+
+static void testAStarCostsWhatTheFieldSaysOnSampledPairsOfLargerGrids() {
+    // 48 by 32 is 1,536 cells: every pair would be two million searches. Ten goals and sixty starts of each,
+    // drawn from the generator, which is still 1,800 pairs against a field built from each goal.
+    OracleTally tally;
+    for (uint64_t seed = 101; seed <= 103; ++seed) {
+        NavGrid grid = navfix::RandomGrid(48, 32, seed, 22, 15, 9);
+        navfix::SplitMix64 pick(seed * 7919u);
+        std::vector<Cell> goals, starts;
+        for (int i = 0; i < 10; ++i) goals.push_back(Cell{ pick.below(48), pick.below(32) });
+        for (int i = 0; i < 60; ++i) starts.push_back(Cell{ pick.below(48), pick.below(32) });
+        const std::string said = disagreement(grid, goals, starts, tally);
+        CHECK_MSG(said.empty(), "seed " + std::to_string(seed) + ": " + said);
+    }
+    CHECK_MSG(tally.pairs == 1800 && tally.reachable > 600, "the sample was drawn and most of it is a path");
+}
+
+static void testARouteCostsWhatLeavingItsCellsCostsSoOneWayIsNotTheOther() {
+    // THE LEAVE-COST RULE, from the search's side. Three ground cells and a cell of mud at the end. Walking
+    // toward the mud, its cost is never paid (it is the goal, not a cell left); walking away from it, it is
+    // the first thing paid. The field says the same, and the header now does too.
+    NavGrid strip = FromPicture({ "...5" });
+    const NavGrid::Path toward = strip.FindPath(Cell{0, 0}, Cell{3, 0});
+    const NavGrid::Path away = strip.FindPath(Cell{3, 0}, Cell{0, 0});
+    CHECK_MSG(toward.found && away.found, "both ways are open");
+    CHECK_MSG(toward.cost == 30u, "three steps off ground, and the mud at the end is never left");
+    CHECK_MSG(away.cost == 5u * 10u + 10u + 10u, "off the mud first: fifty, then two steps off ground");
+
+    strip.Build({ Cell{3, 0} });
+    CHECK_MSG(strip.DistanceAt(0, 0) == toward.cost, "the field walking toward the mud says what the search does");
+    strip.Build({ Cell{0, 0} });
+    CHECK_MSG(strip.DistanceAt(3, 0) == away.cost, "and walking away from it");
+
+    // And at the start: standing IN mud, the first step is dear, whichever way it goes.
+    NavGrid mud = FromPicture({ "5.." });
+    CHECK_MSG(mud.FindPath(Cell{0, 0}, Cell{2, 0}).cost == 5u * 10u + 10u, "the start's own cost is paid");
+}
+
+static void testAPathNeedsAnOpenStartAndGoalInsideTheGrid() {
+    NavGrid grid = FromPicture({ "..#", "...", "..." });
+    const std::vector<std::pair<Cell, Cell>> refused = {
+        { Cell{2, 0}, Cell{0, 0} },   // the start is a wall
+        { Cell{0, 0}, Cell{2, 0} },   // the goal is a wall
+        { Cell{2, 0}, Cell{2, 0} },   // both, and the same cell
+        { Cell{3, 0}, Cell{0, 0} },   // the start is one past the width
+        { Cell{0, 0}, Cell{0, 3} },   // the goal is one past the height
+        { Cell{99, 99}, Cell{0, 0} }, // nowhere near
+        { Cell{0xFFFFFFFFu, 0}, Cell{0, 0} },
+    };
+    for (const auto& [start, goal] : refused) {
+        const NavGrid::Path path = grid.FindPath(start, goal);
+        CHECK_MSG(!path.found && path.cells.empty() && path.cost == NavGrid::kUnreachable,
+                  "not found, no cells, the unreachable sentinel: " + cellText(start) + " to " + cellText(goal));
+        CHECK_MSG(path.expanded == 0 && path.generated == 0, "and nothing was searched");
+    }
+
+    NavGrid unsized;
+    CHECK_MSG(!unsized.FindPath(Cell{0, 0}, Cell{0, 0}).found, "a grid that was never sized has no cells to walk");
+}
+
+static void testAStartThatIsTheGoalIsOneCellAndCostsNothing() {
+    NavGrid grid = open(4, 4);
+    grid.SetCost(2, 2, 9);   // its cost is not paid: no step leaves it
+    const NavGrid::Path path = grid.FindPath(Cell{2, 2}, Cell{2, 2});
+    CHECK_MSG(path.found && path.cost == 0u && path.cells.size() == 1 && path.cells[0] == (Cell{2, 2}),
+              "one cell, no cost, however dear the cell");
+    CHECK_MSG(path.expanded == 1u && path.generated == 1u, "and exactly one expansion");
+}
+
+static void testAPathDoesNotCutTheSeamBetweenTwoWallsOrClipOneWallsCorner() {
+    // The corner rule from the search's side, as the field's case above it states it.
+    NavGrid sealed = open(3, 3);
+    sealed.SetCost(1, 0, NavGrid::kBlocked);
+    sealed.SetCost(0, 1, NavGrid::kBlocked);
+    CHECK_MSG(!sealed.FindPath(Cell{0, 0}, Cell{1, 1}).found, "two walls meeting at a corner seal what is behind them");
+
+    NavGrid oneWall = open(3, 3);
+    oneWall.SetCost(1, 0, NavGrid::kBlocked);
+    const NavGrid::Path path = oneWall.FindPath(Cell{0, 0}, Cell{1, 1});
+    CHECK_MSG(path.found && path.cost == 20u, "one wall still refuses the diagonal past its corner: two straight steps, not one diagonal");
+    CHECK_MSG(path.cells.size() == 3 && path.cells[1] == (Cell{0, 1}), "and the path goes round it, below");
+
+    NavGrid clear = open(3, 3);
+    clear.SetCost(2, 2, NavGrid::kBlocked);
+    CHECK_MSG(clear.FindPath(Cell{0, 0}, Cell{1, 1}).cost == 14u, "with the corner open, the diagonal is fourteen");
+}
+
+static void testAPathGoesRoundMudWhenRoundIsCheaperAndThroughItWhenItIsNot() {
+    NavGrid grid = open(5, 3);
+    grid.SetCost(2, 1, 20);
+    const NavGrid::Path round = grid.FindPath(Cell{3, 1}, Cell{0, 1});
+    CHECK_MSG(round.found && round.cost == 14u + 10u + 14u, "thirty-eight round, as the field says");
+    bool throughMud = false;
+    for (const Cell& cell : round.cells) throughMud = throughMud || cell == (Cell{2, 1});
+    CHECK_MSG(!throughMud, "and not through the mud:" + PathPicture(grid, round.cells));
+
+    NavGrid walled = open(5, 3);
+    walled.SetCost(2, 1, 20);
+    for (uint32_t x = 0; x < 5; ++x) {
+        walled.SetCost(x, 0, NavGrid::kBlocked);
+        walled.SetCost(x, 2, NavGrid::kBlocked);
+    }
+    const NavGrid::Path through = walled.FindPath(Cell{4, 1}, Cell{0, 1});
+    CHECK_MSG(through.found && through.cost == 10u + 10u + 20u * 10u + 10u && through.cells.size() == 5,
+              "with the ways round walled off, the mud is crossed and paid for: two steps, the mud's twenty tens, one more");
+}
+
+static void testTheOverflowGuardRefusesWhatCannotBePricedAndTakesTheLastThatFits() {
+    // The field's own case (testADistanceThatWouldNotFit...), asked of the search: a one-cell corridor of the
+    // dearest ground climbs 655,350 a step, so 6,553 steps fit under kMaxDistance and 6,554 do not. A total
+    // that wrapped would be a small number, and the search would call a long way home a short one.
+    NavGrid corridor;
+    CHECK(corridor.Resize(7000, 1));
+    corridor.Fill(65535);
+    constexpr uint32_t kPerStep = NavGrid::kStraightStep * 65535u;
+
+    const NavGrid::Path last = corridor.FindPath(Cell{6553, 0}, Cell{0, 0});
+    CHECK_MSG(last.found && last.cost == 6553u * kPerStep, "the last start that fits is found at its exact price");
+    CHECK_MSG(last.cells.size() == 6554, "over its 6,554 cells");
+    CHECK_MSG(last.expanded == 7000u && last.generated == 7000u,
+              "after expanding the whole corridor: the heuristic is ten a cell against a price of 655,350, so the cells "
+              "behind the start are all cheaper than the goal's total and are searched first (counts pinned)");
+
+    const NavGrid::Path past = corridor.FindPath(Cell{6554, 0}, Cell{0, 0});
+    CHECK_MSG(!past.found && past.cost == NavGrid::kUnreachable, "one step further is refused, not wrapped");
+    CHECK_MSG(!corridor.FindPath(Cell{6999, 0}, Cell{0, 0}).found, "and so is everything behind it");
+
+    corridor.Build({ Cell{0, 0} });
+    CHECK_MSG(corridor.DistanceAt(6553, 0) == last.cost && corridor.DistanceAt(6554, 0) == NavGrid::kUnreachable,
+              "the same two answers the field gives");
+}
+
+static void testTheSearchStopsAtTheGoalAndTheHeuristicEarnsItsKeep() {
+    // COUNTS ARE ASSERTED, MILLISECONDS ARE RECORDED. A heuristic that stopped helping would still return the
+    // right path, only through more cells; the time says so only on the machine that measured it, the count says
+    // so everywhere. On open ground the octile distance is exact, so the search walks the path and little else.
+    NavGrid openMap = open(64, 64);
+    const NavGrid::Path diagonal = openMap.FindPath(Cell{0, 0}, Cell{63, 63});
+    CHECK_MSG(diagonal.found && diagonal.cost == 63u * 14u, "sixty-three diagonals");
+    CHECK_MSG(diagonal.expanded == 64u && diagonal.generated == 314u, "64 expansions to cross 64 cells (counts pinned)");
+
+    const NavGrid::Path row = openMap.FindPath(Cell{0, 10}, Cell{63, 10});
+    CHECK_MSG(row.cost == 630u && row.expanded == 64u && row.generated == 192u, "a straight run: 64 expansions");
+
+    const NavGrid::Path knight = openMap.FindPath(Cell{0, 0}, Cell{63, 31});
+    CHECK_MSG(knight.cost == 754u && knight.expanded == 64u && knight.generated == 252u, "an awkward slope: still 64");
+
+    const uint32_t reached = openMap.Build({ Cell{63, 63} });
+    CHECK_MSG(diagonal.expanded * 50 < reached, "against 4,096 cells the field has to reach for the same answer");
+}
+
+static void testASearchAtTheCellCapFindsItsWayAndTouchesAlmostNothing() {
+    NavGrid grid;
+    CHECK(grid.Resize(1024, 1024));
+
+    NavGrid::PathBuffers buffers;
+    const auto before = std::chrono::steady_clock::now();
+    const NavGrid::Path path = grid.FindPath(Cell{0, 0}, Cell{1023, 1023}, buffers);
+    const auto after = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(after - before).count();
+
+    CHECK_MSG(path.found && path.cost == 1023u * 14u && path.cells.size() == 1024,
+              "a million cells, and a diagonal across them");
+    CHECK_MSG(path.expanded == 1024u && path.generated == 5114u, "found by expanding 1,024 of them (counts pinned)");
+
+    // A number to read and never to gate: the search's milliseconds are the machine's.
+    std::printf("  [S24] FindPath, 1024 x 1024 open, corner to corner: %.3f ms, %u expanded of %zu cells "
+                "(recorded, not asserted)\n", ms, path.expanded, grid.CellCount());
+}
+
+static void testThePathPicturesArePinnedSoAnyChangeOfTieBreakIsVisible() {
+    // THE PATH, WRITTEN DOWN, as testTheWholeFieldIsPinned writes the field down. On open ground every route of
+    // the same shape costs the same, so WHICH ONE the search returns is nothing but its tie-break: lower h first
+    // among equal f, then the cell pushed first, then the neighbour order. Any change to any of the three moves
+    // a character of one of these pictures. Read before they were pinned (and re-derived by an independent
+    // reference, docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py), not pasted:
+    //
+    //   A: the diagonals come first, then the straights - the search leans toward the goal's row last;
+    //   B: two ways round a block of the same length, and it goes below it (the neighbour order puts down
+    //      before up, so the lower route is pushed first);
+    //   C: the wall's gap is the only way, the mud at (6,2) is passed on the open row below it, and going
+    //      back the other way is the SAME cells, with different counts.
+    NavGrid a = open(9, 6);
+    const NavGrid::Path pathA = a.FindPath(Cell{0, 0}, Cell{8, 5});
+    CHECK_MSG(PathPicture(a, pathA.cells) ==
+                  "\nS........\n.*.......\n..*......\n...*.....\n....*....\n.....***G\n",
+              "scene A:" + PathPicture(a, pathA.cells));
+    CHECK_MSG(pathA.cost == 100u && pathA.expanded == 9u && pathA.generated == 30u, "A's cost and counts");
+
+    NavGrid b = FromPicture({ ".........", ".........", "....###..", "....###..", ".........", "........." });
+    const NavGrid::Path pathB = b.FindPath(Cell{0, 3}, Cell{8, 3});
+    CHECK_MSG(PathPicture(b, pathB.cells) ==
+                  "\n.........\n.........\n....###..\nS**.###.G\n...*****.\n.........\n",
+              "scene B:" + PathPicture(b, pathB.cells));
+    CHECK_MSG(pathB.cost == 88u && pathB.expanded == 11u && pathB.generated == 28u, "B's cost and counts");
+
+    NavGrid c = open(9, 5);
+    for (uint32_t y = 0; y < 4; ++y) c.SetCost(4, y, NavGrid::kBlocked);
+    c.SetCost(6, 2, 5);
+    const NavGrid::Path there = c.FindPath(Cell{0, 0}, Cell{8, 4});
+    CHECK_MSG(PathPicture(c, there.cells) == "\nS...#....\n.*..#....\n..*.#.5..\n...*#....\n...*****G\n",
+              "scene C:" + PathPicture(c, there.cells));
+    CHECK_MSG(there.cost == 102u && there.expanded == 16u && there.generated == 29u, "C's cost and counts");
+
+    const NavGrid::Path back = c.FindPath(Cell{8, 4}, Cell{0, 0});
+    CHECK_MSG(PathPicture(c, back.cells) == "\nG...#....\n*...#....\n.*..#.5..\n..*.#....\n...*****S\n",
+              "scene C, the other way:" + PathPicture(c, back.cells));
+    CHECK_MSG(back.cost == 102u && back.expanded == 15u && back.generated == 38u, "same cost, other counts");
+}
+
+static void testBuffersReusedAcrossSearchesAndGridsGiveTheAnswersOfFreshOnes() {
+    // The scratch forgets by stamping, not by clearing, and that is only safe if nothing a search writes is
+    // ever read by the next. A long run of different searches through ONE buffer - across two grids of
+    // different sizes, a not-found in the middle, a start that is the goal - must equal each search with a
+    // fresh one, counts included.
+    NavGrid small = navfix::RandomGrid(12, 9, 31, 25, 15, 6);
+    NavGrid large = navfix::RandomGrid(30, 20, 32, 20, 20, 9);
+    NavGrid::PathBuffers shared;
+    navfix::SplitMix64 pick(99);
+
+    size_t compared = 0;
+    bool same = true;
+    std::string first;
+    for (int i = 0; i < 400; ++i) {
+        const NavGrid& grid = (i % 3 == 2) ? large : small;
+        const Cell start{ pick.below(grid.Width()), pick.below(grid.Height()) };
+        const Cell goal{ pick.below(grid.Width()), pick.below(grid.Height()) };
+        const NavGrid::Path reused = grid.FindPath(start, goal, shared);
+        const NavGrid::Path fresh = grid.FindPath(start, goal);
+        ++compared;
+        const bool equal = reused.found == fresh.found && reused.cost == fresh.cost && reused.cells == fresh.cells &&
+                           reused.expanded == fresh.expanded && reused.generated == fresh.generated;
+        if (!equal && same) {
+            same = false;
+            first = "search " + std::to_string(i) + " from " + cellText(start) + " to " + cellText(goal);
+        }
+    }
+    CHECK_MSG(same, "a reused buffer changed an answer at " + first);
+    CHECK_EQ(compared, size_t{400});
+}
+
+static void testASearchReadsTheCostsAndLeavesTheFieldAlone() {
+    // The field is a result of the LAST Build, and a stale one is a caller's decision. A search that rebuilt
+    // it, or read it, would make a stale field one thing in one call and another in the next.
+    NavGrid grid = open(8, 8);
+    grid.Build({ Cell{7, 7} });
+    grid.SetCost(3, 3, NavGrid::kBlocked);
+    CHECK_MSG(!grid.FieldIsCurrent(), "the field is stale: a wall went up after it was built");
+
+    std::vector<uint32_t> before;
+    for (uint32_t y = 0; y < 8; ++y) for (uint32_t x = 0; x < 8; ++x) before.push_back(grid.DistanceAt(x, y));
+    const uint64_t hashBefore = grid.Hash();
+
+    const NavGrid::Path path = grid.FindPath(Cell{0, 0}, Cell{7, 7});
+    CHECK_MSG(path.found, "the search found its way on a grid whose field is stale");
+    CHECK_MSG(!grid.FieldIsCurrent() && grid.Hash() == hashBefore, "and did not make it current, or touch the grid's state");
+    std::vector<uint32_t> after;
+    for (uint32_t y = 0; y < 8; ++y) for (uint32_t x = 0; x < 8; ++x) after.push_back(grid.DistanceAt(x, y));
+    CHECK_MSG(before == after, "or one distance in it");
+
+    // And it sees the wall the stale field does not: (3,3) is on the old diagonal.
+    for (const Cell& cell : path.cells) CHECK_MSG(!(cell == (Cell{3, 3})), "the path goes round the wall the field never heard of");
+
+    NavGrid never;
+    never.Resize(5, 5);
+    CHECK_MSG(never.FindPath(Cell{0, 0}, Cell{4, 4}).found && !never.FieldIsCurrent(),
+              "and it needs no Build at all");
+}
+
 int main() {
     testTheHashSeesAWallMoveAndACostChange();
     testTheHashSeesTheGoalsAndWhetherTheFieldStillMatchesThem();
@@ -764,6 +1174,22 @@ int main() {
     testAColliderStraddlingTheOriginIsClampedRatherThanWrapped();
     testStampingAnUnsizedGridIsRefusedRatherThanReadOffItsEnd();
     testAScaledColliderBlocksMoreThanAnUnscaledOne();
+
+    testTheSplitMixGeneratorIsThePublishedOne();
+    testAStarCostsWhatTheFieldSaysOnEveryPairOfEveryHandBuiltGrid();
+    testAStarCostsWhatTheFieldSaysOnEveryPairOfSeededGrids();
+    testAStarCostsWhatTheFieldSaysOnSampledPairsOfLargerGrids();
+    testARouteCostsWhatLeavingItsCellsCostsSoOneWayIsNotTheOther();
+    testAPathNeedsAnOpenStartAndGoalInsideTheGrid();
+    testAStartThatIsTheGoalIsOneCellAndCostsNothing();
+    testAPathDoesNotCutTheSeamBetweenTwoWallsOrClipOneWallsCorner();
+    testAPathGoesRoundMudWhenRoundIsCheaperAndThroughItWhenItIsNot();
+    testTheOverflowGuardRefusesWhatCannotBePricedAndTakesTheLastThatFits();
+    testTheSearchStopsAtTheGoalAndTheHeuristicEarnsItsKeep();
+    testASearchAtTheCellCapFindsItsWayAndTouchesAlmostNothing();
+    testThePathPicturesArePinnedSoAnyChangeOfTieBreakIsVisible();
+    testBuffersReusedAcrossSearchesAndGridsGiveTheAnswersOfFreshOnes();
+    testASearchReadsTheCostsAndLeavesTheFieldAlone();
 
     return test::summary("test_nav", 80);
 }

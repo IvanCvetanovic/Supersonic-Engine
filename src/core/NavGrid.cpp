@@ -301,6 +301,146 @@ uint64_t NavGrid::Hash() const {
 }
 
 // ---------------------------------------------------------------------------
+// One path: A*.
+
+NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal) const {
+    PathBuffers buffers;
+    return FindPath(start, goal, buffers);
+}
+
+NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers& buffers) const {
+    Path result;
+
+    // NOTHING TO SEARCH FOR: an end outside the grid or on a wall. Answered before a byte of scratch is touched,
+    // so a refused search costs nothing and a caller's buffer is as it was.
+    if (!Contains(start.x, start.y) || !Contains(goal.x, goal.y)) return result;
+    if (Blocked(start.x, start.y) || Blocked(goal.x, goal.y)) return result;
+
+    const size_t count = CellCount();
+    const size_t startIndex = static_cast<size_t>(start.y) * m_width + start.x;
+    const size_t goalIndex = static_cast<size_t>(goal.y) * m_width + goal.x;
+
+    // THE SCRATCH FORGETS BY STAMPING. A cell's entries are valid for this search only if its stamp is this
+    // search's number, so nothing is cleared between searches and a search over a million cells that touches a
+    // thousand pays for a thousand. A buffer made for a grid of another size is rebuilt; the number wrapping
+    // (four billion searches through one buffer) clears the stamps, since a stamp left from the last lap would
+    // read as this search's.
+    if (buffers.m_stamp.size() != count) {
+        buffers.m_stamp.assign(count, 0);
+        buffers.m_g.assign(count, 0);
+        buffers.m_parent.assign(count, 0);
+        buffers.m_search = 0;
+    }
+    if (++buffers.m_search == 0) {
+        std::fill(buffers.m_stamp.begin(), buffers.m_stamp.end(), 0u);
+        buffers.m_search = 1;
+    }
+    const uint32_t search = buffers.m_search;
+
+    // THE OCTILE DISTANCE: as many diagonals as the shorter side allows, the rest straight. Exact on open ground
+    // and never more than the real cost anywhere (a cell costs at least one, so no step is cheaper than its base),
+    // and consistent, which is what lets a cell be expanded once, at the price it will keep.
+    const auto heuristic = [goal](uint32_t x, uint32_t y) {
+        const uint32_t dx = x > goal.x ? x - goal.x : goal.x - x;
+        const uint32_t dy = y > goal.y ? y - goal.y : goal.y - y;
+        const uint32_t shorter = dx < dy ? dx : dy;
+        const uint32_t longer = dx < dy ? dy : dx;
+        return kDiagonalStep * shorter + kStraightStep * (longer - shorter);
+    };
+
+    // THE OPEN LIST IS AN ORDERED MAP OF FIRST-IN FIRST-OUT BUCKETS, keyed by (f, h) and for the same reason Build's
+    // is a map of buckets: the order cells are expanded in is a function of the grid and the two cells, never of how
+    // a heap happened to sift. Smallest f first; among equal f the cell nearer the goal (which is what makes a
+    // search on open ground walk to the goal and not fan out over every route of the same length); among equal both,
+    // the one pushed first. A std::priority_queue says nothing about equal elements, and on a uniform grid they are
+    // the ordinary case.
+    //
+    // ONE ENTRY IS TAKEN AT A TIME, not a whole bucket: expanding a cell can push into a bucket that sorts BEFORE
+    // the one being drained (the same f and a smaller h), and that entry is next.
+    struct Entry {
+        uint32_t index;
+        uint32_t g;
+    };
+    struct Bucket {
+        std::vector<Entry> entries;
+        size_t head{0};
+    };
+    std::map<std::pair<uint64_t, uint32_t>, Bucket> open;
+
+    const auto push = [&](uint32_t index, uint32_t g, uint32_t h) {
+        open[{ static_cast<uint64_t>(g) + h, h }].entries.push_back(Entry{ index, g });
+        ++result.generated;
+    };
+
+    buffers.m_stamp[startIndex] = search;
+    buffers.m_g[startIndex] = 0;
+    buffers.m_parent[startIndex] = static_cast<uint32_t>(startIndex);
+    push(static_cast<uint32_t>(startIndex), 0, heuristic(start.x, start.y));
+
+    while (!open.empty()) {
+        const auto top = open.begin();
+        Bucket& bucket = top->second;
+        const Entry entry = bucket.entries[bucket.head++];
+        if (bucket.head == bucket.entries.size()) open.erase(top);
+
+        // STALE ENTRY: the cell was found again by a cheaper route after this one was pushed. The cheaper one is
+        // in the list and is expanded (or was); this one is skipped, exactly as Build skips a bucket entry whose
+        // distance no longer agrees with the field.
+        if (entry.g != buffers.m_g[entry.index]) continue;
+
+        ++result.expanded;
+
+        if (entry.index == goalIndex) {
+            result.found = true;
+            result.cost = entry.g;
+            for (uint32_t at = entry.index;; at = buffers.m_parent[at]) {
+                result.cells.push_back(Cell{ static_cast<uint32_t>(at % m_width), static_cast<uint32_t>(at / m_width) });
+                if (at == startIndex) break;
+            }
+            std::reverse(result.cells.begin(), result.cells.end());
+            return result;
+        }
+
+        const uint32_t x = static_cast<uint32_t>(entry.index % m_width);
+        const uint32_t y = static_cast<uint32_t>(entry.index / m_width);
+        const Cost leaving = CostAt(x, y);
+
+        for (const Neighbour& neighbour : kNeighbours) {
+            const int64_t nx = static_cast<int64_t>(x) + neighbour.dx;
+            const int64_t ny = static_cast<int64_t>(y) + neighbour.dy;
+            if (nx < 0 || ny < 0) continue;
+
+            const auto ux = static_cast<uint32_t>(nx);
+            const auto uy = static_cast<uint32_t>(ny);
+            if (Blocked(ux, uy)) continue;   // outside the grid reads as blocked
+
+            // THE CORNER RULE, written out again (Build has its own copy, and the two are compared on every pair of
+            // the oracle grids): a diagonal is refused when EITHER of the two cells it passes between is a wall.
+            if (neighbour.dx != 0 && neighbour.dy != 0) {
+                if (Blocked(ux, y) || Blocked(x, uy)) continue;
+            }
+
+            // THE PRICE OF A STEP IS THE CELL IT LEAVES (see Cost). The total is checked before it is added, as
+            // Build checks: a sum that wrapped would be a small number, and the search would call a long way home
+            // a short one.
+            const uint32_t stepCost = neighbour.step * leaving;
+            if (entry.g > kMaxDistance - stepCost) continue;
+            const uint32_t candidate = entry.g + stepCost;
+
+            const size_t neighbourIndex = static_cast<size_t>(uy) * m_width + ux;
+            if (buffers.m_stamp[neighbourIndex] == search && candidate >= buffers.m_g[neighbourIndex]) continue;
+
+            buffers.m_stamp[neighbourIndex] = search;
+            buffers.m_g[neighbourIndex] = candidate;
+            buffers.m_parent[neighbourIndex] = entry.index;
+            push(static_cast<uint32_t>(neighbourIndex), candidate, heuristic(ux, uy));
+        }
+    }
+
+    return result;   // the open list ran dry: nothing the start can reach is the goal
+}
+
+// ---------------------------------------------------------------------------
 
 glm::vec3 NavBounds::CellCenter(uint32_t x, uint32_t y) const {
     const float across = (static_cast<float>(x) + 0.5f) * cellSize;

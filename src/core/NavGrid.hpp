@@ -34,8 +34,18 @@ namespace Supersonic {
 // checkable if it can be reached without a device or a scene.
 class NavGrid {
 public:
-    // What a cell costs to ENTER, as a multiplier on the step. One is ordinary
-    // ground; higher is mud, water, a road nobody wants to leave.
+    // What a cell costs to LEAVE, as a multiplier on the step: a walker pays
+    // the cost of the cell it stands on for each step it takes off it. One is
+    // ordinary ground; higher is mud, water, a road nobody wants to leave.
+    //
+    // LEAVE and not enter, because that is what the search computes and what
+    // test_nav pins. The field is searched outward from the goal, and Build
+    // charges `step * Cost(N)` when it reaches a cell N from its neighbour C -
+    // which, walked the other way, is the price of stepping off N. So the
+    // start's own cost is paid and the goal's is not, and a route can cost
+    // more one way than back when its two ends differ. (This comment used to
+    // say ENTER. The numbers never did: only the wording was wrong, and the
+    // search below it, FindPath and the pinned fields all follow the numbers.)
     using Cost = uint16_t;
 
     // ZERO IS A WALL, and it is a sentinel rather than a very high price. A
@@ -45,10 +55,10 @@ public:
     static constexpr Cost kBlocked = 0;
     static constexpr Cost kNormal = 1;
 
-    // What a step over one cell edge costs before the destination's own cost
-    // multiplies it. Ten and fourteen, because 14/10 is 1.4 and the true ratio
-    // is 1.41421 - the classic integer approximation, wrong by three parts in a
-    // thousand, and exact in a way that sqrt(2.0f) is not.
+    // What a step over one cell edge costs before the cost of the cell being
+    // LEFT multiplies it. Ten and fourteen, because 14/10 is 1.4 and the true
+    // ratio is 1.41421 - the classic integer approximation, wrong by three
+    // parts in a thousand, and exact in a way that sqrt(2.0f) is not.
     static constexpr uint32_t kStraightStep = 10;
     static constexpr uint32_t kDiagonalStep = 14;
 
@@ -76,6 +86,47 @@ public:
     // absorb, and well past what any game here has asked for. A bigger world
     // is several grids, or a coarser cell.
     static constexpr size_t kMaxCells = 1u << 20;
+
+    // One path through the grid, as FindPath answers it.
+    //
+    // `cost` is what the FIELD would say: the sum over the steps of
+    // `step * Cost(the cell it leaves)`, which is exactly DistanceAt(start)
+    // after Build({goal}) - the property that makes the flow field the oracle
+    // for the search. `cells` runs from the start to the goal inclusive and is
+    // empty when nothing was found.
+    //
+    // `expanded` and `generated` are what the search DID, so a test can hold a
+    // count and a heuristic that stopped helping shows as a number rather than
+    // as a slow frame: cells taken off the open list and expanded (stale
+    // entries and the goal's own pop included only when they were expanded:
+    // see FindPath), and entries pushed onto it. Milliseconds are a machine's;
+    // these are the search's.
+    struct Path {
+        bool found{false};
+        uint32_t cost{kUnreachable};
+        std::vector<Cell> cells;
+        uint32_t expanded{0};
+        uint32_t generated{0};
+    };
+
+    // Scratch memory for FindPath, which a caller may keep and hand back so a
+    // hundred searches over one grid allocate once. It holds nothing a later
+    // search reads: every search stamps what it writes with its own number, so
+    // an answer never depends on what the buffers searched before (a case
+    // holds that), and one made for a different grid is simply resized.
+    // One search at a time per buffer; two searches on two buffers over one
+    // const grid may run on two threads.
+    class PathBuffers {
+    public:
+        PathBuffers() = default;
+
+    private:
+        friend class NavGrid;
+        std::vector<uint32_t> m_stamp;    // the search that last wrote this cell's entries
+        std::vector<uint32_t> m_g;
+        std::vector<uint32_t> m_parent;
+        uint32_t m_search{0};
+    };
 
     // Sizes the grid and sets every cell to ordinary ground. Refuses a grid
     // past the cap or with a zero side, leaving the grid as it was.
@@ -154,6 +205,42 @@ public:
     // searched, and a wall built after the search, have identical costs and
     // identical goals and send their units different ways.
     uint64_t Hash() const;
+
+    // ---- One path ---------------------------------------------------------
+
+    // A* from `start` to `goal`, over the costs as they are NOW.
+    //
+    // THE FIELD IS THE ORACLE. The cost it returns is the flow field's
+    // DistanceAt(start) after Build({goal}), on every pair of every grid: the
+    // same eight neighbours, the same corner rule (a diagonal is refused when
+    // EITHER orthogonal neighbour is blocked), the same price for a step
+    // (`step * Cost(the cell it leaves)`, so the start's cost is paid and the
+    // goal's is not), and the same refusal of a total past kMaxDistance. The
+    // rules are written out again here rather than shared with Build, so that
+    // comparing the two is a comparison of two implementations and not of one
+    // with itself.
+    //
+    // NOT FOUND (found false, no cells, cost kUnreachable): a start or goal
+    // outside the grid or on a wall, a goal nothing reaches, a total that would
+    // not fit. The search reads the costs and never the field, so it works on a
+    // grid whose field is stale or was never built, and it changes nothing: the
+    // field and FieldIsCurrent are as they were.
+    //
+    // THE HEURISTIC is the octile distance, fourteen per diagonal and ten per
+    // straight step, which is admissible and consistent because no step costs
+    // less than its own base cost (a cell's cost is at least one). The open
+    // list is the same idea as Build's: an ordered map of buckets, here keyed
+    // by (f, h), each a first-in first-out queue, so equal f goes to the cell
+    // nearer the goal and equal (f, h) to the one pushed first. The route
+    // chosen among equal ones is therefore a function of the grid, the two
+    // cells and the neighbour table, and the same on every machine. f is
+    // 64-bit: g alone can sit at kMaxDistance.
+    //
+    // `expanded` counts the cells taken off the open list and expanded, the
+    // goal's own pop included; a start that is the goal is one expansion.
+    // `generated` counts pushes, the start's included.
+    Path FindPath(const Cell& start, const Cell& goal) const;
+    Path FindPath(const Cell& start, const Cell& goal, PathBuffers& buffers) const;
 
 private:
     uint32_t m_width{0};
