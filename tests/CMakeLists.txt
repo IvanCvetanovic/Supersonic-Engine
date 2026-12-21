@@ -40,6 +40,10 @@ set_tests_properties(test_assetprefetch PROPERTIES WORKING_DIRECTORY "${SUPERSON
 add_engine_test(test_assetwatcher)
 # WORKING_DIRECTORY (S31): the lint reads src/core/Components.hpp and src/core/EnvironmentSettings.hpp, which resolve against the repository root.
 set_tests_properties(test_assetwatcher PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The network's wire basics (S26, step 2): the bit stream, the loopback transport on a virtual clock and the per-tick command's encoding. CPU only, no device, no socket, no clock.
+# WORKING_DIRECTORY: its source-text case reads the files of src/core/net, which resolve against the repository root.
+add_engine_test(test_netwire)
+set_tests_properties(test_netwire PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)
