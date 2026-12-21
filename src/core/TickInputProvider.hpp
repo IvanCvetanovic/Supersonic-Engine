@@ -22,9 +22,16 @@ struct InputRecording;
 // A provider is called once per tick, AFTER the two latches of `input-latch` (`Input::BeginTickInput`, `UIInput::BeginTickClicks`) and before anything reads them, and
 // is told the RUN's tick (`SimulationClock::runTick`), which a scene load does not start over.
 //
-// FALSE means the tick cannot run: the loop breaks before anything of the tick has run (`TickPacer::NextTick` only checks, so nothing was paid for). A replay that has
+// FALSE means the tick cannot run: the loop breaks before anything of the tick has run, and `TickPacer::NextTick` only checks, so no tick time was paid. A replay that has
 // run out of recorded ticks is the one reason that ends a RUN; the session decides that before it asks, and a provider that answers false for another reason (a tick whose
 // input has not arrived) leaves the run going and the tick to be asked again.
+//
+// WHAT A REFUSED TICK HAS ALREADY SPENT (measured: test_simdriver, "a refused tick has spent the frame's latches"). The latches above ran before the provider was asked, so a refusal
+// has moved the live devices' pending edges (`Input::BeginTickInput`: presses, releases, the wheel and the mouse delta) and the widgets' pending clicks, Enter, toggle and slider
+// changes (`UIInput::BeginTickClicks`) into per-tick state that no tick will read, and put the world's pose back (`InterpolationSystem::BeginTick`, presentation only). The next
+// attempt latches again from what is pending BY THEN, so an edge that happened before a refusal is spent and not kept for the tick that runs later. That costs a provider that
+// feeds every tick nothing, because a fed tick reads only what it was handed (FeedTick). It matters to whatever samples the LOCAL player's devices for a tick it sends (the network's
+// ring, S26 round 2): that must read the devices before the driver's latch or from a copy of its own, never from the latched edges of a tick that may be refused.
 class TickInputProvider {
 public:
     virtual ~TickInputProvider() = default;
@@ -73,13 +80,20 @@ private:
 // A buffer of ticks' input, keyed by the run's tick, that something else fills: the network's input ring is that something (S26 step 4). A tick that is queued is fed (by
 // FeedTick) and forgotten; a tick that is not is false, and the world does not advance.
 //
-// First wins: a tick already queued, or below one already handed, is refused and counted, because a duplicate datagram or a late one must not change what a tick that
-// has run was handed. Bounded: a queue holds at most kMaxQueued ticks, so a peer that floods the buffer costs a counter and not memory.
+// First wins: a tick already queued, or below the one the run is at, is refused and counted, because a duplicate datagram or a late one must not change what a tick that
+// has run was handed. Bounded by a WINDOW: a tick is taken from the one the run is at up to kMaxQueued ahead of it, so a queue holds at most kMaxQueued ticks, a peer that floods
+// the buffer costs a counter and not memory, and no flood can take the place of the tick the run waits for. The window follows the run (BeginTick moves its start to the tick it is
+// asked for, hit or miss), so a provider put in mid-run is not stuck behind it.
+//
+// WHAT THIS CLASS DOES NOT DO, and its producer must (the network's input ring, S26 round 2): decide WHO a tick is from. A datagram's slot is the sender's own claim and its seal a
+// checksum (core/net/TickCommand.hpp), so whatever pushes here must have bound the slot to the source address and have refused a packet that names another player's, or the first
+// forged tick for a slot that arrives wins it. And a refused tick (BeginTick false) is a tick that has already latched the frame's edges: see TickInputProvider::BeginTick.
 class QueuedInputProvider final : public TickInputProvider {
 public:
     static constexpr size_t kMaxQueued = 1024;
 
-    // False (and counted in Refused) for a tick that is already queued, that is below the next tick this provider will hand, or that the queue has no room for.
+    // False (and counted in Refused) for a tick that is already queued, that is below the tick the run is at (the floor), or that is kMaxQueued or more ahead of it: a window and not a
+    // count, so the tick the run waits for is always taken, whatever else is queued.
     bool Push(uint64_t tick, Input::TickInput input);
 
     bool BeginTick(entt::registry& registry, uint64_t runTick) override;
@@ -92,8 +106,11 @@ public:
     uint64_t Missed() const { return m_missed; }
 
 private:
+    // The window's start: nothing below `floor` can be handed, so it is dropped, and nothing below it is taken.
+    void AdvanceFloor(uint64_t floor);
+
     std::map<uint64_t, Input::TickInput> m_queued;
-    uint64_t m_floor{0};   // the lowest tick that can still be queued: one past the last handed
+    uint64_t m_floor{0};   // the lowest tick that can still be queued: the run's tick as last asked for, and one past the last handed
     uint64_t m_handed{0};
     uint64_t m_refused{0};
     uint64_t m_missed{0};

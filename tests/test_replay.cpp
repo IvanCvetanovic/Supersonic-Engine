@@ -3963,6 +3963,19 @@ static void testAProviderCanOnlyBeInstalledOnAPlainSession() {
     ReplayRig rig(run.file, "provider_refused");
     CHECK_MSG(!rig.session.SetInputProvider(std::make_unique<QueuedInputProvider>()), "a replay refuses another provider");
     CHECK_MSG(kindIs(rig.session, "replaying"), "and keeps its own");
+    {   // THE OTHER ORDER (S26 review): a provider put in first is not replaced, without a word, by the recording or the replay that is asked for after it
+        SessionWorld world;
+        RecordingSession session;
+        const fs::path replayFile = sessionFile("provider_refused_late_replay");
+        std::string error;
+        CHECK(InputRecording::Save(run.file, replayFile.string(), error));
+        CHECK(session.SetInputProvider(std::make_unique<QueuedInputProvider>()));
+        CHECK_MSG(!session.SetUp(world.registry, {"", sessionFile("provider_refused_late_record").string()}, kSessionScene), "a session that was handed a provider refuses to be set up to record");
+        CHECK_MSG(kindIs(session, "queued") && !session.Recording(), "and keeps the provider it was handed, with nothing recording");
+        CHECK_MSG(!session.SetUp(world.registry, {replayFile.string(), ""}, kSessionScene), "and to replay");
+        CHECK_MSG(kindIs(session, "queued") && !session.Replaying(), "and keeps it, with nothing replaying");
+        CHECK_MSG(session.SetUp(world.registry, {"", ""}, kSessionScene) && kindIs(session, "queued"), "a set-up that asks for neither is a plain run, and leaves the provider alone");
+    }
     restDevices();
 }
 
@@ -4039,11 +4052,13 @@ static void testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun() {
     CHECK_MSG(!queue.Push(5, moveTick(0.5f)) && !queue.Push(4, moveTick(0.5f)), "a tick that has run, and any before it, is never queued again");
     CHECK_EQ(queue.Refused(), uint64_t{3});
     CHECK_MSG(queue.Push(6, moveTick(0.5f)), "the next one is");
-    CHECK_MSG(!queue.BeginTick(registry, 9) && queue.Missed() == 1, "a tick nobody queued is a miss");
+    CHECK_MSG(!queue.BeginTick(registry, 7) && queue.Missed() == 1, "a tick nobody queued is a miss");
     CHECK_MSG(!Input::ReplayingTick(), "and a miss starts no replayed tick");
-    // A tick may be asked for while another is queued ahead of it, and the ones ahead stay.
+    // The run is at tick 7, so tick 6 can never be handed: the miss dropped it, and what is ahead of the run stays.
+    CHECK_MSG(queue.Queued() == 0 && !queue.Push(6, moveTick(0.5f)), "and a tick behind the run is dropped by the ask, and is not taken again");
     CHECK(queue.Push(8, moveTick(0.25f)));
-    CHECK_MSG(queue.BeginTick(registry, 8), "a tick ahead of the next one is handed when asked for");
+    CHECK(queue.Push(7, moveTick(0.25f)));
+    CHECK_MSG(queue.BeginTick(registry, 7) && queue.BeginTick(registry, 8), "the tick the run is at is taken when it arrives, and the one after it when asked for");
     Input::EndReplayedTick();
     CHECK_MSG(!queue.Push(7, moveTick(0.25f)), "and then the ones behind it are over");
 
@@ -4055,14 +4070,65 @@ static void testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun() {
     CHECK_EQ(full.Queued(), QueuedInputProvider::kMaxQueued);
     CHECK_EQ(full.Refused(), uint64_t{10});
 
-    // The last tick there is: the floor stops there and does not wrap round to 0, which would let every tick that has run be queued again.
+    // The last tick there is: the floor stops there and does not wrap round to 0, which would let every tick that has run be queued again. (The run gets there by being asked for it: a
+    // queue that has been asked for nothing is at tick 0, and a tick that far ahead is not taken, see the window below.)
     QueuedInputProvider last;
+    CHECK_MSG(!last.BeginTick(registry, UINT64_MAX), "the last tick is asked for before it has arrived");
     CHECK(last.Push(UINT64_MAX, moveTick(0.5f)));
     CHECK_MSG(last.BeginTick(registry, UINT64_MAX), "the last tick is handed");
     Input::EndReplayedTick();
     CHECK_MSG(!last.Push(5, moveTick(0.5f)) && !last.Push(UINT64_MAX - 1, moveTick(0.5f)), "and after it nothing below it is queued again");
     CHECK_MSG(!last.Push(UINT64_MAX, moveTick(0.5f)), "nor is it");
     CHECK_EQ(last.Refused(), uint64_t{3});
+    restDevices();
+}
+
+static void testTheQueueTakesTheTickTheRunWaitsForWhateverElseIsQueued() {
+    // S26 review. The bound used to be a COUNT: 1,024 queued ticks and nothing more was taken, and entries are only dropped when a tick is handed. So 1,024 ticks from far ahead of the run
+    // (a peer's flood, or one lying about its tick) left no room for the tick the run was waiting for, and the run waited for ever on a tick it could not be given. The bound is a
+    // WINDOW now: a tick is taken from the one the run is at up to kMaxQueued ahead of it, whatever is queued, so the tick that is waited for is always taken.
+    restDevices();
+    entt::registry registry;
+    constexpr uint64_t kWindow = QueuedInputProvider::kMaxQueued;
+    {   // far ahead of the run: refused at the door, counted, and nothing is held
+        QueuedInputProvider queue;
+        size_t taken = 0;
+        for (uint64_t i = 0; i < kWindow + 10; ++i) taken += queue.Push(1000000 + i, moveTick(0.0f)) ? 1 : 0;
+        CHECK_MSG(taken == 0 && queue.Queued() == 0, "a tick far past the window is refused, and nothing is held");
+        CHECK_EQ(queue.Refused(), kWindow + 10);
+        size_t needed = 0;
+        for (uint64_t tick = 0; tick < 10; ++tick) needed += queue.Push(tick, moveTick(0.25f)) ? 1 : 0;
+        CHECK_MSG(needed == 10, "and the ticks the run needs are taken after such a flood");
+        CHECK_MSG(queue.BeginTick(registry, 0), "and the run is handed the first");
+        Input::EndReplayedTick();
+    }
+    {   // the whole window full of ticks AHEAD of the one the run waits for, which arrives last
+        QueuedInputProvider queue;
+        size_t ahead = 0;
+        for (uint64_t tick = 1; tick < kWindow; ++tick) ahead += queue.Push(tick, moveTick(0.5f)) ? 1 : 0;
+        CHECK_MSG(ahead == kWindow - 1, "every tick of the window but the first is taken");
+        CHECK_MSG(!queue.Push(kWindow, moveTick(0.5f)), "the first tick past the window is refused");
+        CHECK_MSG(queue.Push(0, moveTick(0.25f)), "and the tick the run waits for is taken with kMaxQueued - 1 ticks behind it in the queue");
+        CHECK_EQ(queue.Queued(), size_t{kWindow});
+        CHECK_MSG(!queue.Push(0, moveTick(-1.0f)) && queue.Refused() == 2, "(and a repeat of it is refused as any repeat is)");
+        CHECK_MSG(queue.BeginTick(registry, 0), "it is handed");
+        Input::EndReplayedTick();
+        CHECK_MSG(queue.Push(kWindow, moveTick(0.5f)), "and the window moved up by one: the tick that was refused is taken now");
+    }
+    {   // a queue is asked for the run's tick, not for tick 0: what is behind the run is dropped and the window follows it, so a provider put in mid-run is not stuck below it
+        QueuedInputProvider queue;
+        CHECK(queue.Push(5, moveTick(0.5f)));
+        CHECK(queue.Push(7, moveTick(0.5f)));
+        CHECK_MSG(!queue.BeginTick(registry, 6) && queue.Queued() == 1, "a miss at tick 6 drops tick 5, which can no longer be handed");
+        CHECK_MSG(!queue.Push(5, moveTick(0.5f)) && queue.Push(6, moveTick(0.5f)), "tick 5 is not taken again and tick 6, the one the run is at, is");
+        QueuedInputProvider late;
+        CHECK_MSG(!late.BeginTick(registry, 2000) && late.Missed() == 1, "a run that is already at tick 2000 asks for it");
+        CHECK_MSG(!late.Push(1999, moveTick(0.5f)), "a tick behind it is not taken");
+        CHECK_MSG(late.Push(2000, moveTick(0.5f)) && late.Push(2000 + kWindow - 1, moveTick(0.5f)) && !late.Push(2000 + kWindow, moveTick(0.5f)),
+                  "the window starts at the run's tick: its first and its last tick are taken and the one past it is not");
+        CHECK_MSG(late.BeginTick(registry, 2000), "and the run is handed its tick");
+        Input::EndReplayedTick();
+    }
     restDevices();
 }
 
@@ -4216,6 +4282,7 @@ static void runTests() {
     testAQueuedTickIsFedAsAReplayedOneIs();
     testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance();
     testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun();
+    testTheQueueTakesTheTickTheRunWaitsForWhateverElseIsQueued();
     testTheReplayingProviderFeedsTheTickTheFileHoldsAndNoOther();
     testTheRecordingProviderWritesDownWhatTheTickWasHanded();
     testALiveProviderHandsNothingAndTheDevicesStand();
@@ -4233,4 +4300,6 @@ static void runTests() {
 // S26, step 1: the eight cases of the input provider (the kind a session makes, the install rules, a queue that is fed like a replay and refuses a missing, repeated or late tick,
 // the replaying and recording providers by themselves, the live one) make it 3604 (GCC 13.3, Release); the mutation pass's last-tick check in the queue's case and the sweep's session that is handed both paths make it 3612.
 // Nothing in the suite depends on the machine.
-TEST_MAIN("test_replay", 3612)
+// S26's review pass: the queue's window (a tick far past the run is refused and the tick the run waits for is always taken, the window follows the run) and a provider that is handed
+// before SetUp is not replaced by a recording or a replay: 3641 (GCC 13.3, Release). Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 3641)

@@ -8264,6 +8264,39 @@ void testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksItBody() {
 
 void testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt() { guardedCase("testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt", testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksItBody); }
 
+void testARefusedTickHasSpentTheFramesLatchesBody() {
+    // A LIMIT, MEASURED (S26 review, the contract in core/TickInputProvider.hpp). The driver latches the frame's pending edges before it asks the session's provider for the tick, so a
+    // tick the provider refuses (a queue that has not been handed it yet) has already moved a widget's pending click into per-tick state that no tick reads, and the next attempt latches
+    // again from what is pending by then: the click that happened before the refusal is spent. A fed tick reads only what it was handed, so a host that feeds every tick loses nothing by it; what
+    // would lose is whatever samples the local player's devices from the latched edges of a tick that may be refused, which round 2 of S26 must not do. If this case ever fails, the refusal
+    // is made before the latch and the header's paragraph is lifted.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    SimulationHost host(headlessOptions(kMainScene, 10), &manifest);
+    auto queue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const raw = queue.get();
+    CHECK_MSG(host.Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+    const entt::entity button = host.Registry().create();
+    host.Registry().emplace<UIButtonComponent>(button);
+    host.Registry().get<UIButtonComponent>(button).clickPending = true;
+
+    const uint64_t before = host.Hash();
+    host.RunFrame(host.Step());
+    CHECK_MSG(host.Tick() == 0 && raw->Missed() == 1, "the queue holds no tick, so the tick is refused and the world does not advance");
+    CHECK_MSG(host.Hash() == before, "and the hash is the one it was");
+    CHECK_MSG(!host.Registry().get<UIButtonComponent>(button).clickPending && host.Registry().get<UIButtonComponent>(button).clickedThisTick,
+              "but the refused tick had already latched the click: it is no longer pending, and it is this tick's");
+    host.RunFrame(host.Step());
+    CHECK_MSG(raw->Missed() == 2 && !host.Registry().get<UIButtonComponent>(button).clickPending && !host.Registry().get<UIButtonComponent>(button).clickedThisTick,
+              "the next attempt latched again from nothing: the click is gone, and no tick will be told of it");
+    CHECK_MSG(raw->Push(0, Input::TickInput{}), "the tick arrives");
+    host.RunFrame(host.Step());
+    CHECK_MSG(host.Tick() == 1 && !host.Registry().get<UIButtonComponent>(button).clickedThisTick, "and the tick that runs is not told of it");
+    restHeadlessProcess();
+}
+
+void testARefusedTickHasSpentTheFramesLatches() { guardedCase("testARefusedTickHasSpentTheFramesLatches", testARefusedTickHasSpentTheFramesLatchesBody); }
+
 void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody() {
     // THE LIMIT OF OPTION B, measured. ScriptRegistry is process-global like Input, and HotReloadEngine::unload (run by the destructor of the host that loaded the plugin, in
     // place) unregisters EVERY plugin script. Two hosts of a world whose scripts come from the plugin run side by side (both alive, each trail the solo one). The host built
@@ -9589,6 +9622,7 @@ static void runTests() {
     testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefused();
     testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo();
     testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt();
+    testARefusedTickHasSpentTheFramesLatches();
     testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt();
     testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld();
     testHeadlessExceptionsAreExitTwo();

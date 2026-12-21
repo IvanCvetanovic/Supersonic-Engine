@@ -28,6 +28,13 @@ namespace Supersonic {
 // tick-zero hash it checks are both properties of the world the run starts
 // from, and neither exists until the scene is in the registry.
 bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const std::string& startupScene) {
+    // A session that was handed a provider (SetInputProvider) is not set up to record or to replay afterwards: both make a provider of their own and would drop the one it was
+    // handed without a word, as SetInputProvider refuses the same two sessions in the other order. A set-up that asks for neither is a plain run and touches no provider.
+    if (m_providerInstalled && (!paths.replayPath.empty() || !paths.recordPath.empty())) {
+        SUPERSONIC_LOG_ERROR("Replay") << "The session was handed an input provider (" << m_input->Kind() << ") and cannot also record or replay: the two make their own." << std::endl;
+        return false;
+    }
+
     // A recording or a replay starts from a ledger nobody has used: handles count from 1, as in the run that is recorded or replayed
     // (core/AudioLedger.hpp), and the tick-zero hash it takes or checks has nothing of an earlier run in it. The scene load and Play
     // that come before it in the app reset it too; a program that sets a session up on a world it did not just load is the one this is for.
@@ -274,6 +281,7 @@ bool RecordingSession::SetInputProvider(std::unique_ptr<TickInputProvider> provi
     // A recording and a replay own theirs: the file one writes and the file the other reads are what their provider captured and fed.
     if (!provider || m_recording || m_replay) return false;
     m_input = std::move(provider);
+    m_providerInstalled = true;
     return true;
 }
 

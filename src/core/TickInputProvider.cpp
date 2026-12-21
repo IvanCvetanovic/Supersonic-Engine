@@ -60,8 +60,11 @@ const char* ReplayingInputProvider::Kind() const {
 }
 
 bool QueuedInputProvider::Push(uint64_t tick, Input::TickInput input) {
-    // First wins, and a tick at or below one handed is over: what a tick that has run was handed is not for a late or repeated datagram to change.
-    if (tick < m_floor || m_queued.count(tick) != 0 || m_queued.size() >= kMaxQueued) {
+    // First wins, and a tick below the run is over: what a tick that has run was handed is not for a late or repeated datagram to change. A tick is taken from the one the run is at
+    // (the floor) up to kMaxQueued ahead of it and no further, whatever else is queued: a queue bounded by a COUNT could be filled with ticks from far ahead of the run (a peer's flood,
+    // or one that lies about its tick), after which the tick the run waits for was refused for want of room and the run waited for ever. With a window there are at most kMaxQueued
+    // distinct ticks to hold, so the bound on memory is the same and the tick that is waited for always has its place.
+    if (tick < m_floor || tick - m_floor >= kMaxQueued || m_queued.count(tick) != 0) {
         ++m_refused;
         return false;
     }
@@ -70,6 +73,9 @@ bool QueuedInputProvider::Push(uint64_t tick, Input::TickInput input) {
 }
 
 bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick) {
+    // The run is at `runTick`, so nothing below it can be handed again, and the window starts there: this is true whether or not the tick has arrived, and it is what lets a provider that
+    // is put in mid-run (its floor is 0 and the run is at tick 2000) take the tick the run waits for instead of one 2000 behind it.
+    AdvanceFloor(runTick);
     const auto found = m_queued.find(runTick);
     if (found == m_queued.end()) {
         ++m_missed;
@@ -77,10 +83,14 @@ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick) 
     }
     FeedTick(registry, found->second);
     ++m_handed;
-    // Nothing at or below the tick that has run can be handed again, so nothing there is kept: a queue that is behind the run holds only what it can still use.
-    m_floor = std::max(m_floor, runTick == UINT64_MAX ? runTick : runTick + 1);
-    m_queued.erase(m_queued.begin(), m_queued.lower_bound(m_floor));
+    // The tick has run, and nothing at or below it can be handed again, so nothing there is kept: a queue that is behind the run holds only what it can still use.
+    AdvanceFloor(runTick == UINT64_MAX ? runTick : runTick + 1);
     return true;
+}
+
+void QueuedInputProvider::AdvanceFloor(uint64_t floor) {
+    m_floor = std::max(m_floor, floor);
+    m_queued.erase(m_queued.begin(), m_queued.lower_bound(m_floor));
 }
 
 const char* QueuedInputProvider::Kind() const {
