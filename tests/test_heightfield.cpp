@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <vector>
@@ -132,6 +134,134 @@ void testTheColliderIsTheMesh() {
     // analytic normals of the smooth surface; the collider's are the flat
     // normals of the triangles the mesh is actually made of. They differ, and
     // they are both right.
+}
+
+// --- the procedural surface is DetMath's, bit for bit (S25 step 1) ----------
+
+uint32_t bitsOf(float f) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof bits);
+    return bits;
+}
+
+float fromBits(uint32_t bits) {
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof f);
+    return f;
+}
+
+uint64_t fnv1a64OfHeights(const Heightfield& field) {
+    uint64_t hash = 14695981039346656037ull;
+    for (uint32_t z = 0; z < field.depth(); ++z) {
+        for (uint32_t x = 0; x < field.width(); ++x) {
+            const uint32_t bits = bitsOf(field.VertexAt(x, z).y);
+            for (int byte = 0; byte < 4; ++byte) {
+                hash ^= static_cast<uint8_t>(bits >> (8 * byte));
+                hash *= 1099511628211ull;
+            }
+        }
+    }
+    return hash;
+}
+
+// The rows are tools/terrain_ref.py's, a Python transcription of DetMath's sine and cosine and of the expression, and never what this
+// build printed. Rows 10 to 24 are coordinates where glibc 2.39's sinf or cosf differs from DetMath's by a last bit and the height
+// shows it: the libm expression this replaced fails them on that machine (the evidence of S25 step 1), and no row can be satisfied by
+// a platform's own sine.
+// BEGIN GOLDEN terrain
+constexpr size_t kHeightRows = 25;
+// x, z and scale as float bits, then the height's bits.
+constexpr uint32_t kHeightGolden[kHeightRows][4] = {
+    {0x00000000u, 0x00000000u, 0x3F19999Au, 0x3F19999Au},
+    {0x3F800000u, 0x00000000u, 0x3F19999Au, 0x3F381D99u},
+    {0x00000000u, 0x3F800000u, 0x3F19999Au, 0x3F1689CAu},
+    {0xC2000000u, 0xC2000000u, 0x3F19999Au, 0x3F06A6B7u},
+    {0x41F80000u, 0x41F80000u, 0x3F19999Au, 0x3F0C4E6Fu},
+    {0x40E00000u, 0xC1500000u, 0x3F800000u, 0x3E03A578u},
+    {0xBF000000u, 0x3F000000u, 0x40200000u, 0x400F3A32u},
+    {0x42C80000u, 0xC2C80000u, 0x3F19999Au, 0x3F4AE8E9u},
+    {0x40600000u, 0x41180000u, 0x3E800000u, 0x3DA450B1u},
+    {0x40490FD0u, 0xC02DF84Du, 0x3F800000u, 0x3FB8C826u},
+    {0x41680000u, 0x40F00000u, 0x3F19999Au, 0x3E3E74A6u},
+    {0xC1680000u, 0x41000000u, 0x3F19999Au, 0xBE24EF58u},
+    {0x429C0000u, 0xC1000000u, 0x3F19999Au, 0x3D410DBBu},
+    {0x42E20000u, 0x40E00000u, 0x3F19999Au, 0xBE76F6A9u},
+    {0x430A8000u, 0x40F00000u, 0x3F19999Au, 0x3EBC9FE4u},
+    {0x432A0000u, 0x41000000u, 0x3F19999Au, 0x3E99906Au},
+    {0xC67E8A00u, 0xC1000000u, 0x3F19999Au, 0x3E110F84u},
+    {0x00000000u, 0x42520000u, 0x3F19999Au, 0xBE9215C0u},
+    {0x41780000u, 0x42B00000u, 0x3F19999Au, 0x3E5B8A4Fu},
+    {0xC1800000u, 0x43088000u, 0x3F19999Au, 0xBE9AA0C0u},
+    {0x00000000u, 0x43330000u, 0x3F19999Au, 0xBE461CF4u},
+    {0x41780000u, 0x43760000u, 0x3F19999Au, 0x3EA17BD9u},
+    {0xC1800000u, 0x437F8000u, 0x3F19999Au, 0x3EE03A47u},
+    {0x41680000u, 0x42520000u, 0x3F19999Au, 0xBE112CD8u},
+    {0xC67E8A00u, 0xC67FE800u, 0x3F800000u, 0xBE520860u},
+};
+constexpr size_t kGridRows = 6;
+// width, depth, scale bits, then the FNV-1a 64 of every height's bits, row by row.
+struct GridGolden { uint32_t width, depth, scale; uint64_t hash; };
+constexpr GridGolden kGridGolden[kGridRows] = {
+    {64u, 64u, 0x3F19999Au, 0xAB6BC23F3CDC169Aull},
+    {65u, 65u, 0x3F19999Au, 0xE157772BE15511AEull},
+    {65u, 65u, 0x3F800000u, 0x9B18020E7D564EB1ull},
+    {129u, 129u, 0x3F19999Au, 0x5D4D92F89CBA4B59ull},
+    {257u, 33u, 0x40200000u, 0x8D922C17E24BD529ull},
+    {200u, 200u, 0x3F19999Au, 0xEA476B49FB145B25ull},
+};
+// END GOLDEN terrain
+
+void testSampleHeightIsPinnedBitForBit() {
+    int wrong = 0;
+    for (size_t i = 0; i < kHeightRows; ++i) {
+        const float x = fromBits(kHeightGolden[i][0]);
+        const float z = fromBits(kHeightGolden[i][1]);
+        const float scale = fromBits(kHeightGolden[i][2]);
+        const uint32_t got = bitsOf(TerrainGenerator::SampleHeight(x, z, scale));
+        if (got != kHeightGolden[i][3]) {
+            ++wrong;
+            std::fprintf(stderr, "row %zu: SampleHeight(%g, %g, %g) is %08x, the pinned value is %08x\n", i, x, z, scale, got,
+                         kHeightGolden[i][3]);
+        }
+    }
+    CHECK_MSG(wrong == 0, "every pinned height is the one DetMath's sine and cosine give, to the bit");
+}
+
+void testProceduralGridsArePinnedBitForBit() {
+    // The whole grid a collider is built from, hashed, so a vertex that moved anywhere in it is caught and not only the rows above.
+    // A 65 x 65 grid has half-integer coordinates, which is where 26 of its 4,225 heights differed from glibc's.
+    for (size_t i = 0; i < kGridRows; ++i) {
+        const GridGolden& row = kGridGolden[i];
+        Heightfield field;
+        CHECK(TerrainGenerator::GenerateHeightfield(row.width, row.depth, fromBits(row.scale), 4.0f, field));
+        CHECK_MSG(fnv1a64OfHeights(field) == row.hash, "a procedural grid's heights are pinned to the bit");
+    }
+}
+
+void testBuildRefusesWhatIsNotFinite() {
+    // A heightmap, a script or a future importer can hand the solver any float, and a NaN in a height reaches every contact and the ray
+    // march, where a comparison with it is false and the body falls through, or its own hash is not equal to itself. The field refuses.
+    const float values[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                            -std::numeric_limits<float>::infinity()};
+    for (float bad : values) {
+        for (size_t at : {size_t{0}, size_t{5}, size_t{15}}) {
+            std::vector<float> heights(16, 1.0f);
+            heights[at] = bad;
+            Heightfield field;
+            CHECK_MSG(!field.Build(4, 4, 4.0f, heights), "a non-finite height refuses the build");
+            CHECK_MSG(!field.valid(), "and leaves the field empty");
+        }
+    }
+    // A field that was good is emptied by a refused rebuild, as it is by every other refusal.
+    Heightfield field = flatField(4, 4, 1.0f);
+    CHECK(field.valid());
+    std::vector<float> heights(16, 1.0f);
+    heights[3] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!field.Build(4, 4, 4.0f, heights));
+    CHECK_MSG(!field.valid(), "a refused rebuild does not keep the old grid");
+    // The largest finite height is still a height.
+    std::vector<float> big(16, std::numeric_limits<float>::max());
+    CHECK(field.Build(4, 4, 4.0f, big));
 }
 
 // --- looking the surface up -----------------------------------------------
@@ -841,6 +971,9 @@ void runTests() {
     testAGridTooBigToBuildIsRefusedBeforeItIsAllocated();
     testTheGridIsCentredTheWayTheMeshIs();
     testTheColliderIsTheMesh();
+    testSampleHeightIsPinnedBitForBit();
+    testProceduralGridsArePinnedBitForBit();
+    testBuildRefusesWhatIsNotFinite();
 
     testHeightAtReturnsTheVerticesItWasBuiltFrom();
     testHeightAtInterpolatesTheTriangleAndNotTheQuad();
@@ -872,4 +1005,5 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_heightfield", 168)
+// S25 step 1: the pinned height table, the six pinned grids and the refusal of a height that is not finite add 54 checks (168 to 222). Nothing in this suite depends on the machine, the layers or a device.
+TEST_MAIN("test_heightfield", 222)

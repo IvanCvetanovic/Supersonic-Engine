@@ -141,6 +141,13 @@ bool Heightfield::Build(uint32_t width, uint32_t depth, float thickness,
     if (width < 2 || depth < 2) return false;
     if (heights.size() != static_cast<size_t>(width) * static_cast<size_t>(depth)) return false;
 
+    // A NaN or an infinity is refused whatever its source: a comparison with a NaN is false, so every contact test and the ray march
+    // would walk past a cell that has one, and the state hash of a body that met it would not equal itself. The terrain's own
+    // expression is finite for a finite scale; a heightmap or a script can hand this any float (S25).
+    for (const float height : heights) {
+        if (!std::isfinite(height)) return false;
+    }
+
     m_width = width;
     m_depth = depth;
     m_thickness = std::max(thickness, 0.0f);

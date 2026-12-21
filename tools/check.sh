@@ -424,9 +424,15 @@ EXTERNAL
             fail_msg tests/test_feedback.cpp "a golden block differs from tools/cue_ref.py, or the file lost one (regenerate with: python3 tools/cue_ref.py --write tests/test_feedback.cpp)"
             fail=1
         fi
+        # And the procedural terrain's heights (S25 step 1): tools/terrain_ref.py transcribes TerrainGenerator::SampleHeight and the three DetMath
+        # operations it calls, and the table in tests/test_heightfield.cpp is what it prints, with the rows where glibc's sine or cosine differs.
+        if ! "$py" -I tools/terrain_ref.py --check tests/test_heightfield.cpp; then
+            fail_msg tests/test_heightfield.cpp "a golden block differs from tools/terrain_ref.py, or the file lost one (regenerate with: python3 tools/terrain_ref.py --write tests/test_heightfield.cpp)"
+            fail=1
+        fi
         golden_checked=1
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py or tools/cue_ref.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py or tools/terrain_ref.py."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place

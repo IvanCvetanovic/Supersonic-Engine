@@ -28,6 +28,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/Components.hpp"
+#include "core/TerrainGenerator.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
@@ -3692,6 +3693,156 @@ static void testTheGlobalsAreInTheHashOnlyWhileThereAreAnyAndEveryPartOfAnEntryI
     CHECK_MSG(several == kSeveralGlobals, "three numbers and two strings hash to the number this build recorded");
 }
 
+namespace {
+
+// ---- S25, step 1: the procedural terrain is simulation state ----------------------------------------------------------------
+//
+// The collider's heights used to be `(std::sin(x * 0.2f) + std::cos(z * 0.2f)) * scale`: libm's last bit, on the one path the rule
+// says belongs to DetMath. No test held a terrain, so the replay claim had nothing to say about it. These do, with the grid
+// that has half-integer coordinates (65 x 65), where glibc 2.39's sinf and cosf differ from DetMath's at the columns and rows
+// x, z = +-14.5, so a body that lands there lands on a height of the other platform's last bit if the sine is the platform's.
+//
+// The constants are what DetMath's expression gives (tools/terrain_ref.py transcribes it in Python and test_heightfield pins the
+// heights themselves), recorded on GCC 13.3 and held by Clang 18.1.3.
+
+constexpr int kTerrainTicks = 600;
+constexpr int kTerrainEvery = 60;
+
+entt::entity addTerrainField(entt::registry& registry, const glm::vec3& position) {
+    const auto terrain = registry.create();
+    registry.emplace<TransformComponent>(terrain, position);
+    auto& field = registry.emplace<HeightfieldColliderComponent>(terrain);
+    field.width = 65;
+    field.depth = 65;
+    field.heightScale = 0.6f;
+    field.thickness = 4.0f;
+    return terrain;
+}
+
+entt::entity addTerrainBody(entt::registry& registry, const glm::vec3& position) {
+    const auto body = registry.create();
+    registry.emplace<TransformComponent>(body, position);
+    registry.emplace<RigidBodyComponent>(body);
+    return body;
+}
+
+// A sphere, a box and a capsule dropped over the columns and rows where the libm sine and cosine disagree with DetMath's.
+void buildTerrainBodies(entt::registry& registry, const glm::vec3& at) {
+    const auto sphere = addTerrainBody(registry, at + glm::vec3(14.5f, 4.0f, 0.5f));
+    registry.emplace<SphereColliderComponent>(sphere).radius = 0.5f;
+    registry.get<RigidBodyComponent>(sphere).restitution = 0.35f;
+
+    const auto box = addTerrainBody(registry, at + glm::vec3(-14.5f, 5.0f, -7.5f));
+    registry.emplace<BoxColliderComponent>(box);
+
+    const auto capsule = addTerrainBody(registry, at + glm::vec3(3.5f, 6.0f, 14.5f));
+    registry.emplace<CapsuleColliderComponent>(capsule);
+
+    const auto rolling = addTerrainBody(registry, at + glm::vec3(-8.5f, 4.5f, -14.5f));
+    registry.emplace<SphereColliderComponent>(rolling).radius = 0.75f;
+    registry.get<RigidBodyComponent>(rolling).velocity = glm::vec3(0.0f, 0.0f, 1.5f);
+}
+
+// Rays straight down onto vertices of the grid, where the hit is the vertex's own height. Over the bare terrain: a body that has come to
+// rest on one of these vertices would be the nearest hit. What the bits pin is the ray march over a heightfield (no terrain test held
+// one before), NOT the height's last place: a ray's point is origin + direction * t with t about ten units long, whose own rounding is
+// two orders of magnitude coarser than the one-bit difference between the two sines (the pinned trails and test_heightfield's table
+// are what see that).
+std::vector<uint32_t> terrainRayBits(const glm::vec3& terrainAt) {
+    entt::registry registry;
+    addTerrainField(registry, terrainAt);
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.fixedDelta = 1.0f / 60.0f;
+    ++clock.tick;
+    PhysicsSystem::Update(registry, clock.fixedDelta);
+
+    std::vector<uint32_t> bits;
+    // Six of the 26 vertices of this grid whose height differs between glibc 2.39's sine and cosine and DetMath's.
+    const glm::vec2 columns[] = {{-14.5f, -7.5f}, {14.5f, -7.5f}, {14.5f, 21.5f}, {-14.5f, 18.5f}, {14.5f, -9.5f}, {-14.5f, -25.5f}};
+    for (const glm::vec2& column : columns) {
+        const auto hit = PhysicsSystem::Raycast(registry, terrainAt + glm::vec3(column.x, 10.0f, column.y), glm::vec3(0.0f, -1.0f, 0.0f), 50.0f);
+        CHECK_MSG(hit.hit, "a ray over the grid hits it");
+        // On the surface, to the precision of a ray's own arithmetic.
+        CHECK_MSG(std::fabs(hit.point.y - (terrainAt.y + TerrainGenerator::SampleHeight(column.x, column.y, 0.6f))) < 1e-5f,
+                  "the ray meets the vertex's own height");
+        uint32_t value = 0;
+        std::memcpy(&value, &hit.point.y, sizeof value);
+        bits.push_back(value);
+    }
+    return bits;
+}
+
+std::vector<uint64_t> runATerrainWorld(const glm::vec3& terrainAt) {
+    entt::registry registry;
+    addTerrainField(registry, terrainAt);
+    buildTerrainBodies(registry, terrainAt);
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.fixedDelta = 1.0f / 60.0f;
+
+    std::vector<uint64_t> hashes;
+    for (int tick = 1; tick <= kTerrainTicks; ++tick) {
+        ++clock.tick;
+        PhysicsSystem::Update(registry, clock.fixedDelta);
+        if (tick % kTerrainEvery == 0) hashes.push_back(StateHash::Compute(registry));
+    }
+    return hashes;
+}
+
+} // namespace
+
+static void testTerrainBodiesAreReproducibleAndPinned() {
+    // What DetMath gives. With libm's sine and cosine on glibc 2.39 every one of these ten differed (the first was 18426524271564756142): the commit of S25 step 1 keeps both lists.
+    constexpr uint64_t kTerrainTrail[10] = {7101345926145991440ull,
+        8826392294627434746ull,
+        7858708586693297667ull,
+        10662986283797428630ull,
+        5594417512243628699ull,
+        5907698774033908507ull,
+        7272264461489215536ull,
+        14558330724597084954ull,
+        4226788897917787609ull,
+        14376397897773844184ull};
+    const std::vector<uint64_t> trail = runATerrainWorld(glm::vec3(0.0f));
+    CHECK_EQ(static_cast<int>(trail.size()), 10);
+    if (trail.size() != 10) return;
+    for (size_t i = 0; i < 10; ++i) {
+        CHECK_MSG(trail[i] == kTerrainTrail[i], "after " + std::to_string((i + 1) * kTerrainEvery) + " ticks the terrain world hashed to " +
+                                                    std::to_string(trail[i]) + " and this build expects " + std::to_string(kTerrainTrail[i]));
+    }
+    CHECK_MSG(trail[0] != trail[9], "the bodies move on the terrain from the first checkpoint to the last");
+    CHECK_MSG(runATerrainWorld(glm::vec3(0.0f)) == trail, "a second run in the same process agrees at every checkpoint");
+}
+
+static void testABodyOverAMovedTerrainIsReproducibleAndItsRaysAreExact() {
+    // The same bodies over a terrain that is moved off the origin (its vertices are then at the half-integers plus the offset), and rays onto the grid's vertices.
+    constexpr uint64_t kMovedTrail[10] = {15414599851172616321ull,
+        9107466022679065186ull,
+        16650566192053537929ull,
+        15746162237716952714ull,
+        4898676545766887841ull,
+        10333374656693447586ull,
+        7657333347177149129ull,
+        17345984389464286291ull,
+        22383242908354618ull,
+        8709631426678592849ull};
+    constexpr uint32_t kRayBits[6] = {3213685016u, 3209716432u, 3213649968u, 3218309672u, 3213259856u, 3211440384u};
+    const std::vector<uint32_t> rays = terrainRayBits(glm::vec3(2.0f, -1.0f, 3.0f));
+    const std::vector<uint64_t> trail = runATerrainWorld(glm::vec3(2.0f, -1.0f, 3.0f));
+    CHECK_EQ(static_cast<int>(trail.size()), 10);
+    CHECK_EQ(static_cast<int>(rays.size()), 6);
+    if (trail.size() != 10 || rays.size() != 6) return;
+    for (size_t i = 0; i < 10; ++i) {
+        CHECK_MSG(trail[i] == kMovedTrail[i], "after " + std::to_string((i + 1) * kTerrainEvery) + " ticks the moved terrain world hashed to " +
+                                                  std::to_string(trail[i]) + " and this build expects " + std::to_string(kMovedTrail[i]));
+    }
+    for (size_t i = 0; i < 6; ++i) {
+        CHECK_MSG(rays[i] == kRayBits[i], "ray " + std::to_string(i) + " hit the grid at a height whose bits are " + std::to_string(rays[i]) +
+                                              " and this build expects " + std::to_string(kRayBits[i]));
+    }
+    CHECK_MSG(runATerrainWorld(glm::vec3(2.0f, -1.0f, 3.0f)) == trail && terrainRayBits(glm::vec3(2.0f, -1.0f, 3.0f)) == rays,
+              "a second run agrees, trail and rays");
+}
+
 static void testInterpolationRuleIsPinnedBeforeActivation() {
     entt::registry registry;
     const entt::entity entity = registry.create();
@@ -3808,8 +3959,10 @@ static void runTests() {
     testThePersistOnLoadTagIsInTheHashOnlyWhileItIsThere();
     testTheGlobalsAreInTheHashOnlyWhileThereAreAnyAndEveryPartOfAnEntryIsFolded();
     testInterpolationRuleIsPinnedBeforeActivation();
+    testTerrainBodiesAreReproducibleAndPinned();
+    testABodyOverAMovedTerrainIsReproducibleAndItsRaysAreExact();
 }
 
-// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589; step 6: a world of several numbers and strings is pinned, since with one of a kind a sum and an exclusive or are the same number (one check): 590.
+// S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589; step 6: a world of several numbers and strings is pinned, since with one of a kind a sum and an exclusive or are the same number (one check): 590; S25 step 1: two terrain worlds (a pinned trail of ten checkpoints each, a second run, and six rays onto vertices with their pinned bits and their relation to the surface): 646.
 // Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 590)
+TEST_MAIN("test_determinism", 646)

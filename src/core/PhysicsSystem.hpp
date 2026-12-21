@@ -484,10 +484,10 @@ public:
     // touches along the way (ShapeCastAll): where in the motion (a fraction), where on the target, and which way the target faces.
     // It is conservative advancement over the narrowphase functions the solver collides each pair with, and over the solver's own
     // terrain model, so a cast and the solver agree about what TOUCHING is (below). A read: the registry, the state hash and every
-    // transform are bit-for-bit as they were, and the same inputs give the same bits on every machine (+ - * / and sqrt only) - with ONE
-    // exception that is not the cast's: a terrain collider's grid is built by TerrainGenerator, whose heights are the C library's sin and cos
-    // (SampleHeight), so a cast over a GENERATED grid has the bits of that library's last place in its heights, and so in its fraction, point and
-    // normal, on a machine with another libm. The cast adds no transcendental of its own: a grid whose heights are given (a heightmap) agrees everywhere.
+    // transform are bit-for-bit as they were, and the same inputs give the same bits on every machine (+ - * / and sqrt only). That holds
+    // over a terrain collider's grid too: a generated grid's heights are DetMath's sine and cosine (TerrainGenerator::SampleHeight, since S25 step 1;
+    // they were the C library's, whose last place a cast then carried into its fraction, point and normal on a machine with another libm), and a grid
+    // whose heights are given (a heightmap) agrees everywhere.
     //
     // WHAT IS SWEPT. Translation only: a shape does not turn along its motion. Targets are STATIC at their current pose, however fast
     // they are moving (a kinematic platform that moves later in the tick is not predicted) and a sleeping body is a target.

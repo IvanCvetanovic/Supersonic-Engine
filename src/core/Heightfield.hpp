@@ -47,7 +47,10 @@ public:
     // which is the order the mesh writes its vertices in.
     //
     // Returns false and leaves the field empty rather than throwing: a scene
-    // asking for a 1 x 1 terrain should have no collider, not no process.
+    // asking for a 1 x 1 terrain should have no collider, not no process. A
+    // height that is NaN or infinite is refused the same way (S25 step 1): a
+    // comparison with a NaN is false, so the contact tests and the ray march
+    // would pass over the cell that holds it.
     bool Build(uint32_t width, uint32_t depth, float thickness, std::vector<float> heights);
 
     bool valid() const { return m_width >= 2 && m_depth >= 2; }
