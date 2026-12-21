@@ -143,7 +143,7 @@ public:
     //                                      the field still matches them). A name nothing is published under folds nothing.
     //   Published(registry, "Nav")         what a name holds, or null.
     //
-    // The cost of a hash is one pass over the grid (about a millisecond for a million cells), paid at a checkpoint, which is a
+    // The cost of a hash is one pass over the grid (about 2.5 ms for a million cells, measured on the cloud box, and more on a busy one: a million cells is a few milliseconds, not one), paid at a checkpoint, which is a
     // second or so of game time apart in a recording; never per tick by the engine. Registering a contributor changes every hash
     // the world makes from then on (the count of contributors is part of it), so a game registers it for the runs it records AND
     // the runs it replays, as it does for anything of its own. The engine registers nothing: with no game calling this, every

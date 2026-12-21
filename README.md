@@ -1388,9 +1388,11 @@ against, have moved to their own repositories —
       `NavGrid::FindPath` is an A\* over the same integers and the same
       ordered buckets (never a heap), and its cost on every pair of cells of
       the test grids is exactly what the field says; `LineOfSight` is an exact
-      integer supercover walk, and `Smooth` pulls a path taut with it WITHOUT
-      ever crossing dearer ground than the way it replaces, so a route round a
-      pond of mud stays round it. `NavSystem::FindRoute` is the whole pipeline
+      integer supercover walk, and `Smooth` pulls a path taut with it and
+      refuses a shortcut dearer than the way it replaces BY THE DIGITAL LINE'S
+      PRICE, so a route round a pond of mud stays round it (the segment a
+      unit walks can still clip a dearer cell than that line visits: the
+      limit is held by a case, and ARCHITECTURE.md section 12 says how far). `NavSystem::FindRoute` is the whole pipeline
       from a world position to a world position (the cells, the smoothed cells
       and the waypoints), `DrawPath` shows a route, `StampColliders` takes
       options (a layer mask, a height window so a floor slab and a bridge deck

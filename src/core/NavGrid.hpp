@@ -242,6 +242,14 @@ public:
     // `expanded` counts the cells taken off the open list and expanded, the
     // goal's own pop included; a start that is the goal is one expansion.
     // `generated` counts pushes, the start's included.
+    //
+    // THERE IS NO BUDGET. What a search costs depends on the ask: a goal that
+    // is far but straight over open ground is cheap (1,024 cells expanded of a
+    // million, 0.4 to 1.9 ms on the cloud box), a goal that nothing reaches
+    // floods every cell that can be reached before it is called unreachable
+    // (an open 1,024 by 1,024 grid with the goal walled in: 1,048,572
+    // expanded, 2,094,076 generated, 239 to 277 ms). A caller that cannot tell
+    // whether a goal is reachable limits how often it asks.
     Path FindPath(const Cell& start, const Cell& goal) const;
     Path FindPath(const Cell& start, const Cell& goal, PathBuffers& buffers) const;
 
@@ -273,21 +281,36 @@ public:
     // Pulls a path taut: from each cell kept, the farthest later cell it has a
     // line of sight to AND can reach no dearer than the route it already has,
     // and so on to the end. The result is a subsequence of `cells` with both
-    // ends kept, and:
+    // ends kept, and, for `cells` a path as FindPath returns it:
     //   - every hop between two cells that were not neighbours has a line of
     //     sight (so no hop crosses a wall, or grazes one);
-    //   - every hop's price is no more than the price of the cells it skips
-    //     over (so a shortcut never crosses dearer ground than the way round:
-    //     a straight line through mud that a path went round is refused), and
-    //     the whole list therefore prices no more than the input;
+    //   - every hop's DIGITAL-LINE price (LineOfSight's `price`) is no more
+    //     than the price of the cells it skips over, so a straight line
+    //     through mud that a path went round is refused, and the whole list
+    //     therefore prices no more than the input BY THAT RULER. The ruler is
+    //     the digital line and not the segment a unit walks, so the segment
+    //     can clip a dearer cell than the line visits: on a grid of 3 by 2
+    //     with a cell of 99 at (1, 0), the path (0,0) (1,1) (2,1) costs 24,
+    //     its smoothing (0,0) (2,1) prices 24 too, and the segment spends a
+    //     quarter of its length in the cell of 99 (test_nav holds it as the
+    //     limit). It never touches a wall;
     //   - smoothing the result changes nothing.
-    // `cells` is a path as FindPath returns it, or any list of open cells of
-    // this grid; a list with a cell outside the grid or on a wall, and a list
-    // of two cells or fewer, is returned as it came. Which cells are kept is a
-    // function of the grid and the list alone (the farthest wins, never the
-    // first found). Cost: a line of sight per candidate, so quadratic in the
-    // length of the path in the worst case - paths are tens to hundreds of
-    // cells, and a path of a thousand is a few milliseconds.
+    // `cells` that are not a path are not promised any of that: a list with a
+    // cell outside the grid or on a wall, and a list of two cells or fewer, is
+    // returned as it came, and a list with a GAP in it (two listed cells that
+    // are not neighbours, which FindPath never returns) keeps each hop it
+    // finds no shorter way to exactly as given, sight or none: the guarantees
+    // above are for the hops Smooth makes. Which cells are kept is a function
+    // of the grid and the list alone (the farthest wins, never the first
+    // found).
+    //
+    // Cost: from each cell kept, a line of sight to every later cell until one
+    // is taken, so cheap where a path collapses in a few hops and between the
+    // square and the cube of its length where almost nothing is dropped. A
+    // winding road of cost 1 through mud of 6,000 measured (cloud box,
+    // Release) 2.0 ms at 568 cells, 8.0 ms at 1,072, 36.5 ms at 2,080 and 204
+    // ms at 4,096. A path of tens to a few hundred cells is not a cost; one of
+    // thousands is smoothed in pieces, or not at all.
     std::vector<Cell> Smooth(const std::vector<Cell>& cells) const;
 
 private:

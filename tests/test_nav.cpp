@@ -1670,6 +1670,60 @@ static void testASmoothedPathNeverCrossesDearerGroundThanTheWayItWentRound() {
     CHECK_MSG(openMap.Smooth(openMap.FindPath(Cell{ 0, 0 }, Cell{ 8, 5 }).cells).size() == 2, "... is taken");
 }
 
+static void testAShortcutIsPricedByTheDigitalLineSoItsSegmentCanClipADearerCellAndThatIsTheDocumentedLimit() {
+    // A CHARACTERISATION, NOT A FIX: it holds what the header and ARCHITECTURE.md section 12 say Smooth does, so that the words cannot
+    // drift from the behaviour again (they once said "never crosses dearer ground"). It could not fail first: the code already does this.
+    // Three by two, one cell of 99 at (1, 0). The path round it is (0,0) (1,1) (2,1) at 24 (a diagonal off a cell of 1, then one
+    // straight step). Smooth takes the one hop (0,0) (2,1): in sight, and priced by the digital line (the cell in each column nearest
+    // the line, half up) as (0,0) -> (1,1) -> (2,1), which is the path's own 24; but the SEGMENT between the two middles runs through the
+    // cell of 99 for a quarter of its length. A smoother that also refused a hop whose segment touches a cell dearer than anything it
+    // replaces would keep the corner here; measured, that rule moves both pinned path hashes of test_determinism (the integer one
+    // 0xb5d74b8daa6d3242 to 0x910beb56df4466eb), so it is the card's owner decision and not this pass's. If this case fails because the
+    // result is three cells, somebody changed the rule: read the card (S24, As built) before touching a pin.
+    NavGrid grid = open(3, 2);
+    grid.SetCost(1, 0, 99);
+    const NavGrid::Path path = grid.FindPath(Cell{ 0, 0 }, Cell{ 2, 1 });
+    CHECK_MSG(path.found && path.cost == 24u && path.cells == (std::vector<Cell>{ { 0, 0 }, { 1, 1 }, { 2, 1 } }),
+              "the path round the cell of 99 costs 24: " + cellsText(path.cells));
+    const std::vector<Cell> kept = grid.Smooth(path.cells);
+    CHECK_MSG(kept == (std::vector<Cell>{ { 0, 0 }, { 2, 1 } }), "smoothing takes the one hop: " + cellsText(kept));
+    uint64_t price = 0;
+    CHECK_MSG(grid.LineOfSight(Cell{ 0, 0 }, Cell{ 2, 1 }, &price) && price == 24u && sightByGeometry(grid, Cell{ 0, 0 }, Cell{ 2, 1 }),
+              "in sight, with no wall touched, and the digital line prices what the path cost");
+
+    // The segment's own cells, by geometry (the doubled coordinates of segmentTouchesSquare): the share of its length inside each cell
+    // it touches, by the slab method. The cell of 99 is touched, and a quarter of the segment is inside it.
+    const auto share = [](const Cell& a, const Cell& b, const Cell& c) {
+        const double px = 2.0 * a.x, py = 2.0 * a.y, dx = 2.0 * b.x - px, dy = 2.0 * b.y - py;
+        double lo = 0.0, hi = 1.0;
+        const double edges[2][2] = { { 2.0 * c.x - 1.0, 2.0 * c.x + 1.0 }, { 2.0 * c.y - 1.0, 2.0 * c.y + 1.0 } };
+        const double origin[2] = { px, py }, direction[2] = { dx, dy };
+        for (int axis = 0; axis < 2; ++axis) {
+            if (direction[axis] == 0.0) {
+                if (origin[axis] < edges[axis][0] || origin[axis] > edges[axis][1]) return 0.0;
+                continue;
+            }
+            double t0 = (edges[axis][0] - origin[axis]) / direction[axis];
+            double t1 = (edges[axis][1] - origin[axis]) / direction[axis];
+            if (t0 > t1) std::swap(t0, t1);
+            lo = std::max(lo, t0);
+            hi = std::min(hi, t1);
+        }
+        return hi > lo ? hi - lo : 0.0;
+    };
+    double total = 0.0;
+    size_t touched = 0;
+    for (const Cell& cell : AllCells(grid)) {
+        const double part = share(Cell{ 0, 0 }, Cell{ 2, 1 }, cell);
+        total += part;
+        if (part > 0.0) ++touched;
+    }
+    CHECK_MSG(total == 1.0 && touched == 4u, "the measure is sound: the shares of the cells the segment touches add up to the whole segment");
+    CHECK_MSG(share(Cell{ 0, 0 }, Cell{ 2, 1 }, Cell{ 1, 0 }) == 0.25 && grid.CostAt(1, 0) == 99,
+              "and a quarter of the segment is inside the cell of 99, which the path went round and the digital line never visits");
+    CHECK_MSG(grid.CostAt(0, 0) == 1 && grid.CostAt(1, 1) == 1 && grid.CostAt(2, 1) == 1, "while every cell of the stretch it replaces costs 1");
+}
+
 static void testSmoothingWalksTheSpiralAndTheStaircaseOfWalls() {
     NavGrid spiral = FromPicture({ ".......", ".#####.", ".#...#.", ".#.#.#.", ".#.##..", ".#.....", ".####.." });
     const NavGrid::Path in = spiral.FindPath(Cell{ 0, 0 }, Cell{ 3, 2 });
@@ -1759,6 +1813,17 @@ static void testSmoothingLeavesWhatItCannotReadAsItCame() {
     NavGrid open5 = open(5, 1);
     const std::vector<Cell> sparse{ { 0, 0 }, { 1, 0 }, { 3, 0 }, { 4, 0 } };
     CHECK_MSG(open5.Smooth(sparse) == (std::vector<Cell>{ { 0, 0 }, { 4, 0 } }), "a list with gaps is pulled taut too");
+
+    // BUT THE GUARANTEE OF SIGHT IS FOR THE HOPS SMOOTH MAKES. A list with a GAP in it (two listed cells that are not neighbours, which
+    // FindPath never returns) keeps a hop it finds no shorter way to exactly as given, wall in the way or not: the header says a path
+    // as FindPath returns it, and this is what any other list gets.
+    NavGrid walled = FromPicture({ "..#...", "......", "......" });
+    CHECK_MSG(!walled.LineOfSight(Cell{ 0, 0 }, Cell{ 4, 0 }), "the wall at (2, 0) is between the first two cells");
+    const std::vector<Cell> gap{ { 0, 0 }, { 4, 0 }, { 4, 1 } };
+    CHECK_MSG(walled.Smooth(gap) == gap, "a gap hop with no sight is kept as given: " + cellsText(walled.Smooth(gap)));
+    const std::vector<Cell> gapThenJump{ { 0, 0 }, { 4, 0 }, { 4, 1 }, { 5, 2 } };
+    CHECK_MSG(walled.Smooth(gapThenJump) == (std::vector<Cell>{ { 0, 0 }, { 4, 0 }, { 5, 2 } }),
+              "and the hops after it are still pulled taut: " + cellsText(walled.Smooth(gapThenJump)));
 }
 
 static void testCellCentersAreTheWorldPlacesToWalkTo() {
@@ -2563,6 +2628,7 @@ int main() {
     testTheDigitalLinePriceIsThePathsPriceAndIsAsymmetricLikeIt();
     testSmoothingKeepsOnlyTheCornersThatMatterOnTheThreePinnedScenes();
     testASmoothedPathNeverCrossesDearerGroundThanTheWayItWentRound();
+    testAShortcutIsPricedByTheDigitalLineSoItsSegmentCanClipADearerCellAndThatIsTheDocumentedLimit();
     testSmoothingWalksTheSpiralAndTheStaircaseOfWalls();
     testSmoothingOnSeededPathsKeepsItsPromises();
     testSmoothingLeavesWhatItCannotReadAsItCame();
