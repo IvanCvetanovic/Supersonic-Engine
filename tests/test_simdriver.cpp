@@ -8458,6 +8458,24 @@ void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlo
     CHECK_MSG(std::equal(survivor.begin(), survivor.begin() + 30, solo.begin()), "the peer is the solo world while the host that loaded the plugin is alive");
     CHECK_MSG(!std::equal(survivor.begin() + 30, survivor.end(), solo.begin() + 30),
               "and is not once that host is gone: its scripts went with it (a limit of the registry that is process-global; if this ever fails, the registry is per host and the card's limit is lifted)");
+
+    // THE NEXT HOST LOADS AGAIN (the other half of the constructor's condition, found by the mutation pass: a version that let only the host that sets the bindings up load the plugin was
+    // killed by the constructor's source text alone). With the loader gone and a peer alive, no plugin script is registered, so a host built now opens the plugin itself and runs the solo world.
+    restHeadlessProcess();
+    std::vector<uint64_t> next;
+    {
+        auto loader = std::make_unique<SimulationHost>(headlessOptions(kWalk, kTicks), &manifest);
+        SimulationHost peer(headlessOptions(kWalk, kTicks), &manifest);
+        loader.reset();
+        CHECK_MSG(ScriptRegistry::Get().PluginScriptCount() == 0, "the loader's going left no plugin script registered, with a peer alive");
+        SimulationHost again(headlessOptions(kWalk, kTicks), &manifest);
+        CHECK_MSG(ScriptRegistry::Get().PluginScriptCount() > 0, "and a host built then loads the plugin again");
+        for (int frame = 0; frame < kTicks; ++frame) {
+            again.RunFrame(again.Step());
+            next.push_back(again.Hash());
+        }
+    }
+    CHECK_MSG(next == solo, "which is the solo world, tick by tick");
     restHeadlessProcess();
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
@@ -9751,5 +9769,6 @@ static void runTests() {
 // floor is the first.
 // S26's review pass: the plugin's scripts belong to the host that loaded them (two plugin cases, one of them new, with SignalDemo's events and group in the both-alive leg; the plugin's cases are four now),
 // the case that measures what a refused tick has spent, and the case that measures that a pressed key reaches no host's tick: 4111 with no plugin beside the binary and 4146 where there is one
-// (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+// (measured both ways, by copying the binary to a folder of its own), and the floor is the first. The mutation pass's leg of the plugin's ownership case (a host built after the loader is gone
+// loads the plugin again) needs the plugin, so it is three more checks where there is one: 4149, and 4111 without.
 TEST_MAIN("test_simdriver", 4111)

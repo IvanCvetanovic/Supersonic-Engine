@@ -4121,6 +4121,10 @@ static void testTheQueueTakesTheTickTheRunWaitsForWhateverElseIsQueued() {
         CHECK(queue.Push(7, moveTick(0.5f)));
         CHECK_MSG(!queue.BeginTick(registry, 6) && queue.Queued() == 1, "a miss at tick 6 drops tick 5, which can no longer be handed");
         CHECK_MSG(!queue.Push(5, moveTick(0.5f)) && queue.Push(6, moveTick(0.5f)), "tick 5 is not taken again and tick 6, the one the run is at, is");
+        // The window only moves up: a run never asks for an earlier tick than it has, but the class does not rely on it (the mutation pass: a start that could move back reopened a tick that had run).
+        CHECK_MSG(queue.BeginTick(registry, 6) && queue.BeginTick(registry, 7), "the run is handed 6 and 7");
+        Input::EndReplayedTick();
+        CHECK_MSG(!queue.BeginTick(registry, 2) && !queue.Push(5, moveTick(0.5f)) && !queue.Push(7, moveTick(0.5f)), "an ask for an earlier tick moves the window nowhere: what has run is not taken again");
         QueuedInputProvider late;
         CHECK_MSG(!late.BeginTick(registry, 2000) && late.Missed() == 1, "a run that is already at tick 2000 asks for it");
         CHECK_MSG(!late.Push(1999, moveTick(0.5f)), "a tick behind it is not taken");
@@ -4301,5 +4305,5 @@ static void runTests() {
 // the replaying and recording providers by themselves, the live one) make it 3604 (GCC 13.3, Release); the mutation pass's last-tick check in the queue's case and the sweep's session that is handed both paths make it 3612.
 // Nothing in the suite depends on the machine.
 // S26's review pass: the queue's window (a tick far past the run is refused and the tick the run waits for is always taken, the window follows the run) and a provider that is handed
-// before SetUp is not replaced by a recording or a replay: 3641 (GCC 13.3, Release). Nothing in the suite depends on the machine.
-TEST_MAIN("test_replay", 3641)
+// before SetUp is not replaced by a recording or a replay: 3641 (GCC 13.3, Release); the mutation pass's check that the window only moves up makes it 3643. Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 3643)
