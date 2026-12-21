@@ -1,0 +1,12 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..11fea2b 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -181,7 +181,6 @@ void BitReader::AlignToByte() {
+ }
+ 
+ bool BitReader::ReadBytes(uint8_t* out, size_t size) {
+-    AlignToByte();
+     if (m_failed) return false;
+     if (size > BitsRemaining() / 8 || (size != 0 && out == nullptr)) {
+         fail();

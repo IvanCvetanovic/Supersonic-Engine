@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..5d49581 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -23,7 +23,6 @@ bool LoopbackTransport::Receive(Datagram& out) {
+     out = std::move(first->second);
+     m_inbox.erase(first);
+     ++m_counters.received;
+-    m_counters.bytesReceived += out.bytes.size();
+     return true;
+ }
+ 

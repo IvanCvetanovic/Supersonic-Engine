@@ -1,0 +1,13 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index b6d6701..e92648b 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -50,7 +50,7 @@ const char* RecordingInputProvider::Kind() const {
+ 
+ bool ReplayingInputProvider::BeginTick(entt::registry& registry, uint64_t runTick) {
+     // The session has refused a tick past the file before asking; this is the guard for a caller that has not, and it reads the file's own length.
+-    if (runTick >= static_cast<uint64_t>(m_recording.ticks.size())) return false;
++    if (runTick >= static_cast<uint64_t>(m_recording.ticks.size())) return true;
+     FeedTick(registry, m_recording.ticks[static_cast<size_t>(runTick)]);
+     return true;
+ }

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..dcc07f9 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -78,7 +78,7 @@ bool BitWriter::WriteVarInt(int64_t value) {
+ 
+ bool BitWriter::WriteRange(int64_t value, int64_t lo, int64_t hi) {
+     if (m_failed) return false;
+-    if (lo > hi || value < lo || value > hi) return fail();
++    if (lo > hi || value < lo) return fail();
+     // In unsigned arithmetic, which wraps by definition: hi - lo and value - lo are correct even when the signed ones would overflow.
+     const uint64_t span = static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo);
+     return WriteBits(static_cast<uint64_t>(value) - static_cast<uint64_t>(lo), WidthOf(span));

@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index ebbb55b..f832df4 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -52,7 +52,7 @@ bool SimulationHost::LiveHost::ClaimBindings(const std::string& key) {
+         g_liveBindings = key;
+         ++g_liveClaims;
+         m_claimed = true;
+-        return true;
++        return false;
+     }
+     if (g_liveBindings != key) {
+         throw std::logic_error("a SimulationHost is already alive in this process with other input bindings: Input is process-global, so a second host can only share the first one's (" +

@@ -1,0 +1,14 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..2fd395a 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -63,7 +63,8 @@ bool EncodeInputBody(const InputPacket& packet, std::vector<uint8_t>& out) {
+     w.WriteBits(packet.slot, 4);
+     w.WriteBits(count - 1, 4);
+     w.WriteVarUint(packet.newestTick);
+-    for (const std::vector<uint8_t>& payload : packet.payloads) {
++    for (auto it = packet.payloads.rbegin(); it != packet.payloads.rend(); ++it) {
++        const std::vector<uint8_t>& payload = *it;
+         w.WriteBits(payload.size(), 8);
+         w.WriteBytes(payload.data(), payload.size());
+     }

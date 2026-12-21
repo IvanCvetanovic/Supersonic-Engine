@@ -1,0 +1,12 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..944119a 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -91,7 +91,6 @@ void BitWriter::AlignToByte() {
+ }
+ 
+ bool BitWriter::WriteBytes(const uint8_t* data, size_t size) {
+-    AlignToByte();
+     if (m_failed) return false;
+     if (size > (m_maxBits - m_bitCount) / 8) return fail();
+     if (size != 0 && data == nullptr) return fail();

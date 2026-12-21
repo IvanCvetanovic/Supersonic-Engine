@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..45f042b 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -55,7 +55,7 @@ bool EncodeInputBody(const InputPacket& packet, std::vector<uint8_t>& out) {
+     if (count < 1 || count > kMaxRedundancy) return false;
+     if (packet.newestTick < count - 1) return false;
+     for (const std::vector<uint8_t>& payload : packet.payloads)
+-        if (payload.size() > kMaxPayloadBytes) return false;
++        (void)payload;
+ 
+     BitWriter w(kMaxBodyBytes);
+     w.WriteBits(kProtocolVersion, 4);

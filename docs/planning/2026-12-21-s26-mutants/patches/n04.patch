@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..3b89eeb 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -66,7 +66,7 @@ bool BitWriter::WriteVarUint(uint64_t value) {
+     for (unsigned group = 0; group < 10; ++group) {
+         const uint64_t low = value & 0x7F;
+         value >>= 7;
+-        if (!WriteBits(value != 0 ? (low | 0x80) : low, 8)) return false;
++        if (!WriteBits(low, 8)) return false;
+         if (value == 0) return true;
+     }
+     return fail();   // not reached: nine groups carry 63 bits and the tenth holds the last one

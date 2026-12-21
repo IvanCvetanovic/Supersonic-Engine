@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..42f42dd 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -37,7 +37,7 @@ LoopbackTransport& LoopbackNetwork::Open() {
+ 
+ void LoopbackNetwork::deliver(LoopbackTransport& from, const Address& to, const uint8_t* data, size_t size) {
+     LoopbackTransport* target = nullptr;
+-    if (to.host == kLoopbackHost && to.port >= 1 && to.port <= m_endpoints.size()) target = m_endpoints[to.port - 1].get();
++    if (to.host == kLoopbackHost && to.port >= 1 && to.port < m_endpoints.size()) target = m_endpoints[to.port - 1].get();
+     if (target == nullptr) {
+         ++from.m_counters.droppedNoRoute;   // sent to nobody: as for UDP, the sender is not told
+         return;

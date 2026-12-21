@@ -1,0 +1,12 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..dd5122d 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -53,7 +53,6 @@ bool EncodeInputBody(const InputPacket& packet, std::vector<uint8_t>& out) {
+     const size_t count = packet.payloads.size();
+     if (packet.slot >= kMaxSlots) return false;
+     if (count < 1 || count > kMaxRedundancy) return false;
+-    if (packet.newestTick < count - 1) return false;
+     for (const std::vector<uint8_t>& payload : packet.payloads)
+         if (payload.size() > kMaxPayloadBytes) return false;
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..4bdae2f 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -43,7 +43,7 @@ const char* DecodeStatusName(DecodeStatus status) {
+ }
+ 
+ uint32_t Crc32(const uint8_t* data, size_t size, uint32_t seed) {
+-    uint32_t crc = 0xFFFFFFFFu ^ seed;
++    uint32_t crc = 0xFFFFFFFFu; (void)seed;
+     for (size_t i = 0; i < size; ++i) crc = kCrcTable[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+     return crc ^ 0xFFFFFFFFu;
+ }

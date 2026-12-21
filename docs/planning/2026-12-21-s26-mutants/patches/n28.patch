@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..059ec38 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -84,7 +84,7 @@ DecodeStatus DecodeInputBody(const uint8_t* data, size_t size, InputPacket& out)
+     packet.slot = static_cast<uint8_t>(r.ReadBits(4));
+     const size_t count = static_cast<size_t>(r.ReadBits(4)) + 1;
+     packet.newestTick = r.ReadVarUint();
+-    if (r.Failed() || packet.newestTick < count - 1) return DecodeStatus::Malformed;
++    if (r.Failed()) return DecodeStatus::Malformed;
+     packet.payloads.resize(count);
+     for (std::vector<uint8_t>& payload : packet.payloads) {
+         payload.resize(static_cast<size_t>(r.ReadBits(8)));

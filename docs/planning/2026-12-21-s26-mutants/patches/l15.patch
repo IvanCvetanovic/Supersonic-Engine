@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..451229a 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -10,7 +10,6 @@ bool LoopbackTransport::Send(const Address& to, const uint8_t* data, size_t size
+         return false;
+     }
+     ++m_counters.sent;
+-    m_counters.bytesSent += size;
+     m_network.deliver(*this, to, data, size);
+     return true;
+ }

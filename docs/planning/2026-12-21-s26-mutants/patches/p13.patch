@@ -1,0 +1,13 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index b6d6701..d41d2c7 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -61,7 +61,7 @@ const char* ReplayingInputProvider::Kind() const {
+ 
+ bool QueuedInputProvider::Push(uint64_t tick, Input::TickInput input) {
+     // First wins, and a tick at or below one handed is over: what a tick that has run was handed is not for a late or repeated datagram to change.
+-    if (tick < m_floor || m_queued.count(tick) != 0 || m_queued.size() >= kMaxQueued) {
++    if (tick < m_floor || m_queued.size() >= kMaxQueued) {
+         ++m_refused;
+         return false;
+     }

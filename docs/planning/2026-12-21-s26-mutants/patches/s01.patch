@@ -1,0 +1,14 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 2a9d5e2..11cad1e 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -267,7 +267,8 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+     // queue's), the recorded one is captured from what the devices and the widgets made of it, and a plain run's is left to the devices: whatever the provider was set up
+     // as, in the order this function always did it, after the checkpoint above. A provider that has nothing for this tick refuses it and the loop breaks, as it does for
+     // a replay that has run out.
+-    return m_input->BeginTick(registry, tick);
++    (void)registry;
++    return true;
+ }
+ 
+ bool RecordingSession::SetInputProvider(std::unique_ptr<TickInputProvider> provider) {

@@ -1,0 +1,12 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..0111c1f 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -39,7 +39,6 @@ BitWriter::BitWriter(size_t maxBytes) : m_maxBits(std::min(maxBytes, kHardCapByt
+ 
+ bool BitWriter::WriteBits(uint64_t value, unsigned bits) {
+     if (m_failed) return false;
+-    if (bits > 64) return fail();
+     if (bits < 64 && (value >> bits) != 0) return fail();   // it does not fit its width: a failure, never a truncation
+     if (bits > m_maxBits - m_bitCount) return fail();       // m_bitCount never passes m_maxBits, so the subtraction cannot wrap
+ 

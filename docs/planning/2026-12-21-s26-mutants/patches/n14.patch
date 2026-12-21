@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..1f5e070 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -109,7 +109,7 @@ BitReader::BitReader(const uint8_t* data, size_t size)
+ 
+ uint64_t BitReader::ReadBits(unsigned bits) {
+     if (m_failed) return 0;
+-    if (bits > 64 || bits > m_bitSize - m_bitPosition) {
++    if (bits > 64) {
+         fail();
+         return 0;
+     }

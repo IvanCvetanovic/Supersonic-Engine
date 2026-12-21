@@ -1,0 +1,12 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..475267d 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -196,7 +196,6 @@ bool BitReader::ReadBytes(uint8_t* out, size_t size) {
+ bool BitReader::FinishedCleanly() const {
+     if (m_failed) return false;
+     const size_t remaining = m_bitSize - m_bitPosition;
+-    if (remaining >= 8) return false;
+     if (remaining == 0) return true;
+     return (static_cast<unsigned>(m_data[m_bitPosition >> 3]) >> (m_bitPosition & 7)) == 0;
+ }

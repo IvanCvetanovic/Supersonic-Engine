@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..c1395da 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -177,7 +177,7 @@ int64_t BitReader::ReadRange(int64_t lo, int64_t hi) {
+ void BitReader::AlignToByte() {
+     if (m_failed) return;
+     const unsigned padding = static_cast<unsigned>((8 - (m_bitPosition & 7)) & 7);
+-    if (padding != 0 && ReadBits(padding) != 0) fail();
++    if (padding != 0) ReadBits(padding);
+ }
+ 
+ bool BitReader::ReadBytes(uint8_t* out, size_t size) {

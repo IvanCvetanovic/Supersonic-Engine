@@ -1,0 +1,14 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index b6d6701..3fc3788 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -16,8 +16,8 @@ namespace Supersonic {
+ // values, the viewport.
+ 
+ void FeedTick(entt::registry& registry, const Input::TickInput& input) {
+-    Input::BeginReplayedTick(input);
+     UIInput::BeginReplayedTickClicks(registry, input.clicked);
++    Input::BeginReplayedTick(input);
+     // The toggles' and sliders' values and change edges, from the file and not from what the watcher did with the mouse since the last tick (S14).
+     UIInput::BeginReplayedTickValues(registry, input.uiValues);
+ 

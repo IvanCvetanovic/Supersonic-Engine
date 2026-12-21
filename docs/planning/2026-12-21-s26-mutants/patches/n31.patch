@@ -1,0 +1,12 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..781e7b6 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -112,7 +112,6 @@ bool EncodeInputPacket(const InputPacket& packet, uint32_t protocolId, std::vect
+ 
+ DecodeStatus DecodeInputPacket(const uint8_t* data, size_t size, uint32_t protocolId, InputPacket& out) {
+     out = InputPacket{};
+-    if (size > Transport::kMaxDatagramBytes) return DecodeStatus::TooLong;
+     if (size < kMinBodyBytes + kSealBytes) return DecodeStatus::TooShort;
+     const size_t bodySize = size - kSealBytes;
+     uint32_t stored = 0;

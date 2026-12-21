@@ -166,6 +166,30 @@ void testAValueThatDoesNotFitIsAFailureAndNotATruncation() {
     CHECK_EQ(full.BitCount(), size_t(64));
 }
 
+void testAFailedStreamStaysFailedInEveryCallAndANullBufferIsRefused() {
+    // The mutation pass's survivors: what a failed writer does when it is asked for something else.
+    BitWriter w(16);
+    CHECK(w.WriteBits(7, 3));
+    CHECK(!w.WriteBits(8, 3));
+    CHECK(w.Failed());
+    w.AlignToByte();                       // a failed stream does not move on to the next byte
+    CHECK_EQ(w.BitCount(), size_t(3));
+    const Bytes two = {1, 2};
+    CHECK(!w.WriteBytes(two.data(), two.size()));
+    CHECK(!w.WriteRange(1, 0, 5));
+    CHECK(!w.WriteVarInt(-1));
+    CHECK_EQ(w.BitCount(), size_t(3));
+    CHECK_EQ(w.ByteCount(), size_t(1));
+
+    BitWriter nowhere(16);
+    CHECK(!nowhere.WriteBytes(nullptr, 3));   // three bytes from no buffer: a failure, and nothing read from it
+    CHECK(nowhere.Failed());
+    CHECK_EQ(nowhere.BitCount(), size_t(0));
+    BitWriter nothing(16);
+    CHECK(nothing.WriteBytes(nullptr, 0));    // and nothing from no buffer is fine
+    CHECK(!nothing.Failed());
+}
+
 void testTheCapIsAHardLimit() {
     BitWriter two(2);
     CHECK(two.WriteBits(0xFFFF, 16));
@@ -320,6 +344,18 @@ void testARangeIsTheFewestBitsThatHoldItsWidth() {
         CHECK(inverted.Failed());
     }
     {
+        // A value past the top that still FITS the bits the range takes (0..5 is three bits, and 6 and 7 are three-bit numbers): refused by the range, not by the width.
+        for (int64_t value = 6; value < 8; ++value) {
+            BitWriter w(16);
+            CHECK(!w.WriteRange(value, 0, 5));
+            CHECK(w.Failed());
+            CHECK(w.Bytes().empty());
+        }
+        BitWriter below(16);
+        CHECK(!below.WriteRange(-1, 0, 5));
+        CHECK(below.Failed());
+    }
+    {
         // 0..4 is three bits, and the codes 5, 6 and 7 are not values: a reader refuses them and says the low end.
         for (uint64_t code = 5; code < 8; ++code) {
             BitWriter w(16);
@@ -384,6 +420,23 @@ void testAReaderIsNeverHandedMoreThanItHas() {
         CHECK(!r.ReadBytes(out.data(), 4));        // four bytes of three
         CHECK(r.Failed());
         CHECK(out == Bytes(4, 0xEE));              // untouched
+    }
+}
+
+void testAVarintThatNeverEndsAndAnInvertedRangeAreFailuresOfTheReader() {
+    {
+        Bytes endless(9, 0xFF);
+        endless.push_back(0x81);              // the tenth group holds 1 and says another follows
+        BitReader r(endless.data(), endless.size());
+        CHECK_EQ(r.ReadVarUint(), uint64_t(0));
+        CHECK(r.Failed());
+    }
+    {
+        const Bytes zeros(8, 0x00);
+        BitReader r(zeros.data(), zeros.size());
+        CHECK_EQ(r.ReadRange(10, 3), int64_t(10));   // lo above hi: lo back, failed, and not one bit read
+        CHECK(r.Failed());
+        CHECK_EQ(r.BitPosition(), size_t(0));
     }
 }
 
@@ -760,6 +813,17 @@ void testSizesAreBoundedBothWays() {
     }
 }
 
+void testADecodeThatRefusesLeavesNothingBehind() {
+    // A caller's packet from the last datagram is not still there after a refused one.
+    const Bytes junk = {0x00};
+    InputPacket stale = goldenPacket();
+    CHECK(DecodeInputBody(junk.data(), junk.size(), stale) == DecodeStatus::TooShort);
+    CHECK(stale == InputPacket{});
+    stale = goldenPacket();
+    CHECK(DecodeInputPacket(junk.data(), junk.size(), kDefaultProtocolId, stale) == DecodeStatus::TooShort);
+    CHECK(stale == InputPacket{});
+}
+
 void testWhatCannotBeSaidIsRefusedAndLeavesNothing() {
     Bytes out = {1, 2, 3};
     InputPacket p = goldenPacket();
@@ -910,8 +974,10 @@ void testWhatIsTooBigOrNothingIsRefusedAndWhatIsLostIsNotAnError() {
     const Bytes one = {9};
     CHECK(a.Send(Address{kLoopbackHost, 99}, one.data(), one.size()));
     CHECK(a.Send(Address{0x0A000001u, 1}, one.data(), one.size()));      // port 1 of another host is not port 1 of this one
-    CHECK_EQ(a.Counters().sent, uint64_t(3));
-    CHECK_EQ(a.Counters().droppedNoRoute, uint64_t(2));
+    CHECK(a.Send(Address{kLoopbackHost, 0}, one.data(), one.size()));    // ports start at 1: port 0 is nobody's, and not the first endpoint's
+    CHECK_EQ(a.Counters().sent, uint64_t(4));
+    CHECK_EQ(a.Counters().droppedNoRoute, uint64_t(3));
+    CHECK_EQ(a.InboxSize(), size_t(0));
     CHECK_EQ(a.Counters().refused, uint64_t(3));
     CHECK_EQ(b.InboxSize(), size_t(1));
     CHECK_EQ(net.Endpoints(), size_t(2));
@@ -1119,11 +1185,13 @@ void runTests() {
     testTheBitsAreWhereTheLayoutSaysTheyAre();
     testEveryWidthRoundTripsAtEveryStartingOffset();
     testAValueThatDoesNotFitIsAFailureAndNotATruncation();
+    testAFailedStreamStaysFailedInEveryCallAndANullBufferIsRefused();
     testTheCapIsAHardLimit();
     testVarUintIsTheShortestFormAndNothingElse();
     testZigzagKeepsTheSmallNumbersSmall();
     testARangeIsTheFewestBitsThatHoldItsWidth();
     testAReaderIsNeverHandedMoreThanItHas();
+    testAVarintThatNeverEndsAndAnInvertedRangeAreFailuresOfTheReader();
     testAlignmentAndWholeBytes();
     testAMessageEndsWhereItSaidItDid();
 
@@ -1137,6 +1205,7 @@ void runTests() {
     testAVersionAndAKindThisBuildDoesNotKnowAreNamedBeforeAnythingElse();
     testWhatIsNotTheOneEncodingIsMalformed();
     testSizesAreBoundedBothWays();
+    testADecodeThatRefusesLeavesNothingBehind();
     testWhatCannotBeSaidIsRefusedAndLeavesNothing();
 
     testEndpointsAreNumberedFromOneOnTheLoopbackHost();
@@ -1156,5 +1225,7 @@ void runTests() {
 
 } // namespace
 
-// S26, step 2: 360,981 checks, measured on GCC 13.3, Release. Nothing in the suite depends on the machine or the configuration: the cases that vary are driven by the suite's own generator.
-TEST_MAIN("test_netwire", 360981)
+// S26, step 2: 361,014 checks, measured on GCC 13.3, Release (360,981 as first written; the mutation pass and the statement sweep added the rest: a range's value past the top that fits its
+// bits, port 0, a failed stream that stays failed, a null buffer, a varint that never ends, an inverted range, and a refused decode that leaves nothing behind). Nothing in the suite depends
+// on the machine or the configuration: the cases that vary are driven by the suite's own generator.
+TEST_MAIN("test_netwire", 361014)

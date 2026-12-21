@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index ebbb55b..8f2c12d 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -65,7 +65,7 @@ bool SimulationHost::LiveHost::ClaimBindings(const std::string& key) {
+ 
+ SimulationHost::LiveHost::~LiveHost() {
+     std::lock_guard<std::mutex> lock(g_liveMutex);
+-    if (m_claimed && --g_liveClaims == 0) g_liveBindings.clear();
++    if (m_claimed) --g_liveClaims;
+ }
+ 
+ // THE CONSTRUCTOR, statement for statement against SupersonicApp's, in the app's order, minus what needs a window (HU17, C6). The app's text is the reference, and each

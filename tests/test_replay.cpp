@@ -3927,6 +3927,15 @@ static void testTheSessionMakesTheProviderItsKindOfRunNeeds() {
     const Recorded run = recordASession("provider_kind", 3);
     ReplayRig rig(run.file, "provider_kind");
     CHECK_MSG(kindIs(rig.session, "replaying"), std::string("a replay feeds: ") + rig.session.InputKind());
+    {   // both paths asked for (the command line refuses it, the session is not asked to): the replay is what runs, and nothing is recorded over it
+        SessionWorld world;
+        RecordingSession both;
+        const fs::path replayFile = sessionFile("provider_kind_both_replay");
+        std::string error;
+        CHECK(InputRecording::Save(run.file, replayFile.string(), error));
+        CHECK(both.SetUp(world.registry, {replayFile.string(), sessionFile("provider_kind_both_record").string()}, kSessionScene));
+        CHECK_MSG(kindIs(both, "replaying"), std::string("a session handed both paths replays: ") + both.InputKind());
+    }
     restDevices();
 }
 
@@ -4045,6 +4054,15 @@ static void testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun() {
     CHECK_EQ(taken, QueuedInputProvider::kMaxQueued);
     CHECK_EQ(full.Queued(), QueuedInputProvider::kMaxQueued);
     CHECK_EQ(full.Refused(), uint64_t{10});
+
+    // The last tick there is: the floor stops there and does not wrap round to 0, which would let every tick that has run be queued again.
+    QueuedInputProvider last;
+    CHECK(last.Push(UINT64_MAX, moveTick(0.5f)));
+    CHECK_MSG(last.BeginTick(registry, UINT64_MAX), "the last tick is handed");
+    Input::EndReplayedTick();
+    CHECK_MSG(!last.Push(5, moveTick(0.5f)) && !last.Push(UINT64_MAX - 1, moveTick(0.5f)), "and after it nothing below it is queued again");
+    CHECK_MSG(!last.Push(UINT64_MAX, moveTick(0.5f)), "nor is it");
+    CHECK_EQ(last.Refused(), uint64_t{3});
     restDevices();
 }
 
@@ -4213,5 +4231,6 @@ static void runTests() {
 // X4, step 1: the three cases of an additive load and an unload in a recording (the lines' grammar and refusals; a run that opened and closed scenes beside its own, replayed, with its corrupted
 // checkpoints and the six ways a replay can make another run of it; and a run that made none, which is the file it always was) make it 3098 (GCC 13.3, Release). Nothing in the suite depends on the machine.
 // S26, step 1: the eight cases of the input provider (the kind a session makes, the install rules, a queue that is fed like a replay and refuses a missing, repeated or late tick,
-// the replaying and recording providers by themselves, the live one) make it 3604 (GCC 13.3, Release). Nothing in the suite depends on the machine.
-TEST_MAIN("test_replay", 3604)
+// the replaying and recording providers by themselves, the live one) make it 3604 (GCC 13.3, Release); the mutation pass's last-tick check in the queue's case and the sweep's session that is handed both paths make it 3612.
+// Nothing in the suite depends on the machine.
+TEST_MAIN("test_replay", 3612)

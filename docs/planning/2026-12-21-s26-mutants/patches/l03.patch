@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..3024671 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -19,7 +19,7 @@ bool LoopbackTransport::Receive(Datagram& out) {
+     if (m_inbox.empty()) return false;
+     const auto first = m_inbox.begin();
+     // The inbox is in delivery order, so if the earliest has not arrived none has.
+-    if (first->first.first > m_network.m_time.NowMicros()) return false;
++    if (first->first.first >= m_network.m_time.NowMicros()) return false;
+     out = std::move(first->second);
+     m_inbox.erase(first);
+     ++m_counters.received;
