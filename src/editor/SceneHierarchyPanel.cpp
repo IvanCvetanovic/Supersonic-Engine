@@ -1,6 +1,7 @@
 #include "editor/SceneHierarchyPanel.hpp"
 #include "core/Activation.hpp"
 #include "core/EntityIds.hpp"
+#include "core/HeightmapTerrainSystem.hpp"
 
 #include <cfloat>
 #include <cstdio>
@@ -160,7 +161,7 @@ const char* iconForEntity(entt::registry& registry, entt::entity entity) {
         if (!mesh->filePath.empty())                          return ICON_FA_DIAGRAM;
         if (mesh->primitiveType == "Sphere")                  return ICON_FA_CIRCLE;
         if (mesh->primitiveType == "Plane")                   return ICON_FA_SQUARE;
-        if (mesh->primitiveType == "Terrain")                 return ICON_FA_MOUNTAIN;
+        if (mesh->primitiveType == "Terrain" || mesh->primitiveType == "Heightmap") return ICON_FA_MOUNTAIN;
         return ICON_FA_CUBE;
     }
     return ICON_FA_LAYER_GROUP;
@@ -371,6 +372,13 @@ void SceneHierarchyPanel::drawCreateMenu() {
         // The defaults describe the same grid the "Terrain" mesh primitive
         // generates, so the collider and the hills are the same surface.
         registry.emplace<HeightfieldColliderComponent>(entity);
+    }
+    // S25: a terrain drawn FROM its collider, so that a heightmap file dropped on the collider's Source row is what the entity draws and stands on. With no Source yet
+    // it is the same procedural field as above (the collider's own size and scale), and a green material so that it reads as ground before a file is chosen.
+    if (ImGui::MenuItem("Create Heightmap Terrain")) {
+        const auto entity = spawn("Heightmap Terrain", HeightmapTerrainSystem::kPrimitive, glm::vec3(0.0f, -2.0f, 0.0f));
+        registry.emplace<HeightfieldColliderComponent>(entity);
+        registry.get<MaterialComponent>(entity).albedoColor = glm::vec4(0.35f, 0.55f, 0.30f, 1.0f);
     }
 
     if (ImGui::MenuItem("Create Pendulum")) {

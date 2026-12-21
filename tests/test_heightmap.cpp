@@ -30,6 +30,8 @@
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/TerrainGenerator.hpp"
+#include "editor/InspectorPanel.hpp"
+#include "imgui.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1558,6 +1560,207 @@ void testANonUniformScaleIsSaidOncePerEntityAndStillDrawn() {
     CHECK_MSG(meshes.calls.size() == size_t{2}, "and the terrain is drawn: the warning is advice, the solver's choice stays documented");
 }
 
+// ---- Step 5: what the editor decides, held without a window ----------------------------------------------------------------------------------------------
+
+void testASquareRawFileSaysItsSideAndNothingElseDoes() {
+    CHECK_EQ(Heightmap::InferSquareSide(2ull * 2 * 2), 2u);
+    CHECK_EQ(Heightmap::InferSquareSide(2ull * 5 * 5), 5u);
+    CHECK_EQ(Heightmap::InferSquareSide(2ull * 1025 * 1025), 1025u);
+    CHECK_EQ(Heightmap::InferSquareSide(2ull * 2049 * 2049), 2049u);
+    CHECK_MSG(Heightmap::InferSquareSide(2ull * 8192 * 8192) == 8192u, "the largest square the cell cap allows (2^26 cells)");
+
+    CHECK_MSG(Heightmap::InferSquareSide(0) == 0u && Heightmap::InferSquareSide(1) == 0u && Heightmap::InferSquareSide(2) == 0u, "no file, and a file of one sample, hold no square");
+    CHECK_MSG(Heightmap::InferSquareSide(2ull * 3 * 4) == 0u && Heightmap::InferSquareSide(2ull * 4 * 3) == 0u, "a rectangle holds none: its sides are the author's to say");
+    CHECK_MSG(Heightmap::InferSquareSide(2ull * 5 * 5 + 1) == 0u && Heightmap::InferSquareSide(2ull * 5 * 5 - 1) == 0u, "one byte too many or too few is not a square");
+    CHECK_MSG(Heightmap::InferSquareSide(2ull * 8193 * 8193) == 0u, "a square over the cell cap is refused (8193 x 8193 is 67,125,249 cells, the cap is 67,108,864)");
+    CHECK_MSG(Heightmap::InferSquareSide(2ull * 32769 * 32769) == 0u, "and one over the side cap");
+    CHECK_MSG(Heightmap::InferSquareSide(~0ull) == 0u && Heightmap::InferSquareSide(~0ull - 1) == 0u && Heightmap::InferSquareSide(1ull << 63) == 0u, "a length near the top of the range does not overflow into one");
+    CHECK_MSG(Heightmap::InferSquareSide(2ull * (65535ull * 65535ull)) == 0u, "a large perfect square is still over the caps");
+}
+
+void testADroppedFileIsAdoptedByItsExtensionAndARawOnesSizeIsInferred() {
+    HeightfieldColliderComponent collider;
+    collider.width = 17;
+    collider.depth = 9;
+
+    // A PNG says its own size: the numbers beside it are left alone.
+    auto png = HeightmapTerrainSystem::AdoptSource(collider, "assets/heightmaps/ridge.png", 12345);
+    CHECK_MSG(png.accepted && !png.inferred && collider.sourcePath == "assets/heightmaps/ridge.png" && collider.width == 17u && collider.depth == 9u, "a PNG is taken as it is");
+    CHECK_MSG(png.note.find("its own size") != std::string::npos, "and the note says why Width and Depth are not read");
+
+    // A raw square: the size comes from its length, now, at author time.
+    auto raw = HeightmapTerrainSystem::AdoptSource(collider, "assets/heightmaps/ridge.r16", 2ull * 129 * 129);
+    CHECK_MSG(raw.accepted && raw.inferred && collider.sourcePath == "assets/heightmaps/ridge.r16", "a raw file is taken");
+    CHECK_MSG(collider.width == 129u && collider.depth == 129u, "with the size its length says");
+    CHECK_MSG(raw.note.find("129 x 129") != std::string::npos, "and the note names it");
+
+    // A raw rectangle, or a length the editor could not read: taken, the numbers are the author's.
+    collider.width = 40;
+    collider.depth = 30;
+    auto rect = HeightmapTerrainSystem::AdoptSource(collider, "assets/h/rect.RAW", 2ull * 40 * 30);
+    CHECK_MSG(rect.accepted && !rect.inferred && collider.width == 40u && collider.depth == 30u && collider.sourcePath == "assets/h/rect.RAW", "a raw file that is not a square keeps the size set (and the extension's case does not matter)");
+    CHECK_MSG(rect.note.find("2400") != std::string::npos, "and the note gives its length (2400 bytes) so that the author can see what to type");
+    auto unread = HeightmapTerrainSystem::AdoptSource(collider, "assets/h/unread.r16", 0);
+    CHECK_MSG(unread.accepted && !unread.inferred && collider.width == 40u && collider.depth == 30u, "a length that could not be read infers nothing");
+
+    // What is not a heightmap is refused, and leaves the collider as it was.
+    const std::string before = collider.sourcePath;
+    for (const char* refused : {"assets/textures/rock.jpg", "assets/models/x.glb", "assets/h/noextension", "assets/h/ridge.png.bak", ""}) {
+        auto no = HeightmapTerrainSystem::AdoptSource(collider, refused, 2ull * 129 * 129);
+        CHECK_MSG(!no.accepted && !no.inferred && collider.sourcePath == before && collider.width == 40u && collider.depth == 30u && !no.note.empty(),
+                  std::string("refused with a sentence and the collider untouched: '") + refused + "'");
+    }
+}
+
+void testTheInspectorsSummaryReadsThroughTheSharedCache() {
+    entt::registry registry;
+
+    HeightfieldColliderComponent hills;
+    hills.width = 12;
+    hills.depth = 7;
+    auto procedural = HeightmapTerrainSystem::Summarize(registry, hills);
+    CHECK_MSG(procedural.state == HeightmapTerrainSystem::SourceSummary::State::Procedural && procedural.width == 12u && procedural.depth == 7u && procedural.contentHash == 0u,
+              "no source: the procedural field, at the collider's size, with no hash");
+    CHECK_MSG(procedural.text().find("12 x 7") != std::string::npos, "and it says its size");
+
+    auto png = HeightmapTerrainSystem::Summarize(registry, sourcedCollider(kRamp16Png, 99, 99));
+    CHECK_MSG(png.state == HeightmapTerrainSystem::SourceSummary::State::Decoded && png.width == 8u && png.depth == 6u, "a PNG: its own size, whatever the collider says");
+    CHECK_MSG(png.contentHash == kRamp16Hash, "and the hash the state hash folds for it");
+    char expected[64];
+    std::snprintf(expected, sizeof(expected), "8 x 6 samples, content hash %016llx", static_cast<unsigned long long>(kRamp16Hash));
+    CHECK_MSG(png.text() == expected, "in words: " + png.text());
+
+    auto raw = HeightmapTerrainSystem::Summarize(registry, sourcedCollider(kRamp16Raw, 8, 6));
+    CHECK_MSG(raw.state == HeightmapTerrainSystem::SourceSummary::State::Decoded && raw.width == 8u && raw.depth == 6u && raw.contentHash == kRamp16Hash, "the raw twin of the same ramp: the same grid and the same hash");
+
+    Log::Clear();
+    auto wrongSize = HeightmapTerrainSystem::Summarize(registry, sourcedCollider(kRamp16Raw, 9, 6));
+    CHECK_MSG(wrongSize.state == HeightmapTerrainSystem::SourceSummary::State::Failed && wrongSize.contentHash == 0u, "a raw file read at the wrong size is a failure");
+    CHECK_MSG(wrongSize.text().find("could not be read") != std::string::npos && wrongSize.text().find("Console") != std::string::npos, "that points at the log: " + wrongSize.text());
+    auto missing = HeightmapTerrainSystem::Summarize(registry, sourcedCollider("tests/fixtures/heightmap/nothing_here.png", 0, 0));
+    CHECK_MSG(missing.state == HeightmapTerrainSystem::SourceSummary::State::Failed, "and so is a file that is not there");
+    HeightmapTerrainSystem::Summarize(registry, sourcedCollider("tests/fixtures/heightmap/nothing_here.png", 0, 0));
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "nothing_here.png") == 1, "and asking every frame does not say it every frame (the cache's one line)");
+}
+
+// ---- The inspector's Source row, through a headless ImGui frame ----------------------------------------------------------------------------------------
+//
+// A frame of the real InspectorPanel over a heightfield collider, with no window and no device (the arrangement of test_skeletal's S18 cases): what can be read from
+// outside the panel is what it drew, so the checks are that each state the row has makes more picture than the one without it, and that a frame in which nobody
+// touched anything leaves every number of the collider and the entity as it was. A click on its buttons and a drop on its row need a pointer on a real window
+// (docs/planning/2026-12-21-s25-local-handoff.md).
+
+struct HeadlessInspectorContext {
+    HeadlessInspectorContext() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);   // tall, so that no section of one entity is scrolled out of the picture
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessInspectorContext() { ImGui::DestroyContext(); }
+    HeadlessInspectorContext(const HeadlessInspectorContext&) = delete;
+    HeadlessInspectorContext& operator=(const HeadlessInspectorContext&) = delete;
+};
+
+// The vertices of the third frame of the inspector over `selected` (the first frames of a window are sized and hidden).
+size_t inspectorPicture(InspectorPanel& panel, entt::registry& registry, entt::entity selected) {
+    size_t vertices = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, selected);
+        ImGui::Render();
+        const ImDrawData* data = ImGui::GetDrawData();
+        vertices = 0;
+        for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) vertices += static_cast<size_t>(data->CmdLists[list]->VtxBuffer.Size);
+    }
+    return vertices;
+}
+
+void testTheInspectorsSourceRowDrawsWhatEachStateNeedsAndAFrameChangesNothing() {
+    HeadlessInspectorContext context;
+    InspectorPanel panel;
+    entt::registry registry;
+
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_heightmap_inspector";
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+    fs::create_directories(folder, ignored);
+    // A raw 5 x 5 file: the row offers its size when the collider says another.
+    std::vector<uint16_t> samples;
+    for (int i = 0; i < 25; ++i) samples.push_back(static_cast<uint16_t>(i * 1000));
+    const fs::path raw = folder / "five.r16";
+    CHECK_MSG(heightmapfiles::writeBytes(raw, heightmapfiles::rawBytes16(samples)), "the raw file is written");
+
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Ground");
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity).primitiveType = "Heightmap";
+    registry.emplace<RenderableComponent>(entity);
+    auto& collider = registry.emplace<HeightfieldColliderComponent>(entity);
+
+    const size_t procedural = inspectorPicture(panel, registry, entity);
+    CHECK_MSG(procedural > 0, "the inspector drew the entity");
+
+    // A PNG: the decoded line, and Width and Depth are the file's own.
+    collider.sourcePath = kRamp16Png;
+    const size_t png = inspectorPicture(panel, registry, entity);
+    CHECK_MSG(png > procedural, "a source that decoded draws its Decoded line (" + std::to_string(png) + " vertices against " + std::to_string(procedural) + ")");
+
+    // A file that is not there: the failure line, in red, which points at the log.
+    collider.sourcePath = (folder / "nowhere.png").generic_string();
+    const size_t failed = inspectorPicture(panel, registry, entity);
+    CHECK_MSG(failed != png, "a source that cannot be read draws something other than a decoded one (" + std::to_string(failed) + " against " + std::to_string(png) + ")");
+
+    // A raw file at a size its length does not say: the button that sets it.
+    collider.sourcePath = raw.generic_string();
+    collider.width = 5;
+    collider.depth = 5;
+    const size_t rawRight = inspectorPicture(panel, registry, entity);
+    collider.width = 9;
+    collider.depth = 3;
+    const size_t rawWrong = inspectorPicture(panel, registry, entity);
+    CHECK_MSG(rawWrong > rawRight, "a raw file whose length is a square other than the Width and Depth set draws the button that sets it (" + std::to_string(rawWrong) + " against " + std::to_string(rawRight) + ")");
+
+    // A mesh that is not the heightmap, over a file: the warning and its button.
+    collider.sourcePath = kRamp16Png;
+    registry.get<MeshComponent>(entity).primitiveType = "Cube";
+    const size_t otherMesh = inspectorPicture(panel, registry, entity);
+    registry.get<MeshComponent>(entity).primitiveType = "Heightmap";
+    const size_t heightmapMesh = inspectorPicture(panel, registry, entity);
+    CHECK_MSG(otherMesh > heightmapMesh, "a mesh that does not draw the file says so (" + std::to_string(otherMesh) + " against " + std::to_string(heightmapMesh) + ")");
+
+    // A scale that is not the same on every axis: the warning, and not for a uniform one.
+    registry.get<TransformComponent>(entity).scale = glm::vec3(1.0f, 2.0f, 8.0f);
+    const size_t skewed = inspectorPicture(panel, registry, entity);
+    registry.get<TransformComponent>(entity).scale = glm::vec3(3.0f);
+    const size_t uniform = inspectorPicture(panel, registry, entity);
+    CHECK_MSG(skewed > uniform, "a non-uniform scale draws the solver's warning and a uniform one does not (" + std::to_string(skewed) + " against " + std::to_string(uniform) + ")");
+
+    // Frames in which nobody touched anything change no number: not the source, not the size, not the scale, not a bit of the entity.
+    collider.sourcePath = raw.generic_string();
+    collider.width = 9;
+    collider.depth = 3;
+    collider.heightScale = 7.25f;
+    collider.thickness = 1.5f;
+    const HeightfieldColliderComponent before = collider;
+    const glm::vec3 scaleBefore = registry.get<TransformComponent>(entity).scale;
+    inspectorPicture(panel, registry, entity);
+    inspectorPicture(panel, registry, entity);
+    const auto& after = registry.get<HeightfieldColliderComponent>(entity);
+    CHECK_MSG(after.sourcePath == before.sourcePath && after.width == before.width && after.depth == before.depth && after.isTrigger == before.isTrigger &&
+                  std::memcmp(&after.heightScale, &before.heightScale, sizeof(float)) == 0 && std::memcmp(&after.thickness, &before.thickness, sizeof(float)) == 0,
+              "a frame nobody touched leaves the collider as it was, to the bit (the row offers 5 x 5 and applies nothing until it is clicked)");
+    CHECK_MSG(registry.get<TransformComponent>(entity).scale == scaleBefore && registry.get<MeshComponent>(entity).primitiveType == "Heightmap",
+              "and the entity's scale and mesh");
+
+    fs::remove_all(folder, ignored);
+}
+
 void runTests() {
     testTheExtensionDecidesTheFormat();
     testTheCommittedFixturesDecodeToTheirFormulas();
@@ -1599,12 +1802,18 @@ void runTests() {
     testTheLastHeightmapToLeaveIsHandedBackToTheResolveLoopToo();
     testAHeightmapWithNoColliderDrawsNothingAndSaysSoOnce();
     testANonUniformScaleIsSaidOncePerEntityAndStillDrawn();
+    // Step 5.
+    testASquareRawFileSaysItsSideAndNothingElseDoes();
+    testADroppedFileIsAdoptedByItsExtensionAndARawOnesSizeIsInferred();
+    testTheInspectorsSummaryReadsThroughTheSharedCache();
+    testTheInspectorsSourceRowDrawsWhatEachStateNeedsAndAFrameChangesNothing();
 }
 
 } // namespace
 
-// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 535 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
-// the last terrain to leave the world, which the real renderer's test found missing). Nothing in the suite is conditional on a device, a locale, a
+// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 579 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
+// the last terrain to leave the world, which the real renderer's test found missing; step 5 adds the editor's decisions, 35, and a headless frame of the real
+// inspector, 9). Nothing in the suite is conditional on a device, a locale, a
 // display or the compiler, so the count is the same in every configuration; one that runs fewer has lost a case. The cases write their files under the
 // system's temporary folder (the 2049 x 2049 one, an 8 MB file, and needs about 134 MB of memory to hold seven grids).
-TEST_MAIN("test_heightmap", 535)
+TEST_MAIN("test_heightmap", 579)

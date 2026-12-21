@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <sstream>
 
@@ -124,6 +125,71 @@ std::string HeightmapTerrainSystem::NonUniformScaleWarning(const glm::vec3& scal
     text << "the scale (" << scale.x << ", " << scale.y << ", " << scale.z << ") is not the same on every axis. The terrain is drawn with all three, but the solver collides with the largest ("
          << largest << ") on all of them, so what you see and what bodies rest on will not agree. Scale a heightmap terrain by the same amount on every axis.";
     return text.str();
+}
+
+HeightmapTerrainSystem::SourceAdoption HeightmapTerrainSystem::AdoptSource(HeightfieldColliderComponent& collider, const std::string& path, uint64_t fileBytes) {
+    SourceAdoption adoption;
+    const Heightmap::Format format = Heightmap::FormatOfPath(path);
+    if (format == Heightmap::Format::Unknown) {
+        adoption.note = (path.empty() ? std::string("That is not a file") : "'" + path + "' is not a heightmap") +
+                        ": a heightmap is a .png (16-bit or 8-bit grayscale) or a raw little-endian 16-bit file (.r16 or .raw).";
+        return adoption;
+    }
+    adoption.accepted = true;
+    collider.sourcePath = path;
+
+    if (format == Heightmap::Format::Png) {
+        adoption.note = "A PNG says its own size, so Width and Depth are not used for it.";
+        return adoption;
+    }
+
+    if (const uint32_t side = Heightmap::InferSquareSide(fileBytes); side != 0) {
+        collider.width = side;
+        collider.depth = side;
+        adoption.inferred = true;
+        adoption.note = "Width and Depth are set to " + std::to_string(side) + " x " + std::to_string(side) + ", from the file's length (2 x " + std::to_string(side) + " x " +
+                        std::to_string(side) + " bytes). Change them if the file is not that square.";
+    } else if (fileBytes != 0) {
+        adoption.note = "The file is " + std::to_string(fileBytes) + " bytes, which is not 2 x N x N for a square N: set Width and Depth to its size (it is read at 2 x Width x Depth bytes, and refused otherwise).";
+    } else {
+        adoption.note = "The file's length could not be read, so its size is not known: set Width and Depth to it (it is read at 2 x Width x Depth bytes, and refused otherwise).";
+    }
+    return adoption;
+}
+
+HeightmapTerrainSystem::SourceSummary HeightmapTerrainSystem::Summarize(entt::registry& registry, const HeightfieldColliderComponent& collider) {
+    SourceSummary summary;
+    if (collider.sourcePath.empty()) {
+        summary.state = SourceSummary::State::Procedural;
+        summary.width = collider.width;
+        summary.depth = collider.depth;
+        return summary;
+    }
+    const Heightfield* field = HeightfieldCache::For(registry).Get(collider);
+    if (field == nullptr) {
+        summary.state = SourceSummary::State::Failed;
+        return summary;
+    }
+    summary.state = SourceSummary::State::Decoded;
+    summary.width = field->width();
+    summary.depth = field->depth();
+    summary.contentHash = HeightfieldCache::DigestOf(registry, collider).contentHash;
+    return summary;
+}
+
+std::string HeightmapTerrainSystem::SourceSummary::text() const {
+    switch (state) {
+    case State::Procedural:
+        return "the procedural field, " + std::to_string(width) + " x " + std::to_string(depth) + " samples";
+    case State::Decoded: {
+        char hash[32];
+        std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(contentHash));
+        return std::to_string(width) + " x " + std::to_string(depth) + " samples, content hash " + hash;
+    }
+    case State::Failed:
+        break;
+    }
+    return "the file could not be read: the Console says why, and the collider has no surface until it can be.";
 }
 
 } // namespace Supersonic

@@ -40,6 +40,9 @@ const char* dragPayloadFor(const std::filesystem::path& path) {
     if (ext == ".material")                               return "SUPERSONIC_MATERIAL";
     if (ext == ".prefab")                                 return "SUPERSONIC_PREFAB";
     if (ext == ".scene")                                  return "SUPERSONIC_SCENE";
+    // A raw little-endian 16-bit heightmap (S25). A grayscale PNG heightmap is a texture to the browser and carries SUPERSONIC_TEXTURE; the heightfield
+    // collider's Source row accepts both.
+    if (ext == ".r16" || ext == ".raw")                   return "SUPERSONIC_HEIGHTMAP";
     return nullptr;
 }
 
@@ -57,6 +60,7 @@ const char* iconForFile(const std::filesystem::path& path) {
     if (ext == ".vert" || ext == ".frag" || ext == ".spv")                 return ICON_FA_CODE;
     if (ext == ".svg")                                                     return ICON_FA_IMAGE;
     if (ext == ".inputmap")                                                return ICON_FA_GEAR;
+    if (ext == ".r16" || ext == ".raw")                                    return ICON_FA_MOUNTAIN;
     return ICON_FA_FILE;
 }
 

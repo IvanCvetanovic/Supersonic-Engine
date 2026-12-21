@@ -110,6 +110,13 @@ private:
     NineSliceSystem::ScaleDrag m_nineSliceDrag;
     bool m_viewIs2D{false};
 
+    // The Heightfield Collider section's Source row (S25): the sentence the last drop of a file made (what was inferred, or why it was refused), and the length of
+    // the raw file shown, read at most twice a second. Editor state, in no scene.
+    std::string m_heightmapNote;
+    std::string m_heightmapSizedPath;
+    uint64_t m_heightmapSizedBytes{0};
+    int m_heightmapSizedFrame{-1000};
+
     // The one-line note under a collider that the solver does not use because the entity carries a stronger one, and, for a box, a sphere
     // and a capsule, the "Fit to mesh bounds" and "Reset center" buttons (card S22b).
     void drawColliderNote(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind);

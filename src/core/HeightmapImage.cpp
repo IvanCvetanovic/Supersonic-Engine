@@ -150,6 +150,17 @@ bool Heightmap::ToHeights(const HeightmapImage& image, float heightScale, std::v
     return true;
 }
 
+uint32_t Heightmap::InferSquareSide(uint64_t fileBytes) {
+    if (fileBytes % 2 != 0) return 0;
+    const uint64_t samples = fileBytes / 2;
+    if (samples < 4 || samples > TerrainGenerator::kMaxHeightfieldCells) return 0;
+    uint64_t side = static_cast<uint64_t>(std::sqrt(static_cast<double>(samples)));
+    while (side * side > samples) --side;
+    while ((side + 1) * (side + 1) <= samples) ++side;
+    if (side * side != samples || side < 2 || side > TerrainGenerator::kMaxHeightfieldSide) return 0;
+    return static_cast<uint32_t>(side);
+}
+
 bool Heightmap::DecodeRaw16(const uint8_t* bytes, size_t size, uint32_t width, uint32_t depth, HeightmapImage& out, std::string& error) {
     out = HeightmapImage{};
     if (!sizeIsAcceptable(width, depth, error)) return false;
@@ -158,11 +169,7 @@ bool Heightmap::DecodeRaw16(const uint8_t* bytes, size_t size, uint32_t width, u
         error = "a raw heightmap of " + std::to_string(width) + " x " + std::to_string(depth) + " 16-bit samples is " + std::to_string(expected) +
                 " bytes and this file is " + std::to_string(size);
         // The usual mistake is a square file given the wrong side: say what side it would be.
-        const uint64_t samples = size / 2;
-        uint64_t side = static_cast<uint64_t>(std::sqrt(static_cast<double>(samples)));
-        while (side * side > samples) --side;
-        while ((side + 1) * (side + 1) <= samples) ++side;
-        if (size % 2 == 0 && side >= 2 && side * side == samples) error += " (it would be " + std::to_string(side) + " x " + std::to_string(side) + ")";
+        if (const uint32_t side = InferSquareSide(size); side != 0) error += " (it would be " + std::to_string(side) + " x " + std::to_string(side) + ")";
         return false;
     }
     out.width = width;

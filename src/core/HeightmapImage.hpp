@@ -75,6 +75,11 @@ struct Heightmap {
     // files that decode to the same grid have the same hash whatever their format or their compression. Never 0: a hash that came out 0
     // is returned as 1, so a zero can mean "no image" in a key.
     static uint64_t ContentHash(const HeightmapImage& image);
+
+    // FOR THE EDITOR, when an author drops a raw file on a collider: the side of the square it holds. n when `fileBytes` is exactly 2 * n * n for an n of at least
+    // 2 that the caps allow (kMaxHeightfieldSide, and kMaxHeightfieldCells cells), 0 otherwise (an odd length, a rectangle, one sample, too large). The runtime
+    // never guesses: a raw file is read at the Width and Depth its collider says and refused when its length is not 2 x Width x Depth.
+    static uint32_t InferSquareSide(uint64_t fileBytes);
 };
 
 } // namespace Supersonic

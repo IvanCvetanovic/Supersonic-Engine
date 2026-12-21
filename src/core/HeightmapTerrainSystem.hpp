@@ -87,6 +87,31 @@ public:
     // shows and the log says once. Pure.
     static std::string NonUniformScaleWarning(const glm::vec3& scale);
 
+    // ---- What the editor needs, pure so that a suite holds it and the ImGui layer stays thin ----------------------------------------------------------------
+
+    // What a drop of a file on a heightfield collider did. `accepted` is false (and the collider is untouched) for a file that is not a heightmap by its extension;
+    // `inferred` is true when the collider's Width and Depth were set from the file's length (a raw file that holds a square); `note` is the sentence the inspector shows.
+    struct SourceAdoption {
+        bool accepted{false};
+        bool inferred{false};
+        std::string note;
+    };
+    // `fileBytes` is the file's length as the editor read it, 0 when it could not (then a raw file's size is not inferred). A PNG says its own size, so its
+    // Width and Depth are left alone; a raw file's are set from its length at AUTHOR time when it holds a square, and left alone when it does not (the decoder
+    // refuses a raw file whose length is not 2 x Width x Depth, with both numbers, and says what square it would be).
+    static SourceAdoption AdoptSource(HeightfieldColliderComponent& collider, const std::string& path, uint64_t fileBytes);
+
+    // What the inspector shows of a collider's source, read through the registry's cache (the grid the solver and the mesh use, so it costs a lookup).
+    struct SourceSummary {
+        enum class State { Procedural, Decoded, Failed };
+        State state{State::Procedural};
+        uint32_t width{0};         // the grid's size: the file's when Decoded, the collider's when Procedural
+        uint32_t depth{0};
+        uint64_t contentHash{0};   // Decoded only: what the state hash folds for this collider
+        std::string text() const;  // "1025 x 1025 samples, content hash 0123456789abcdef", the procedural field's size, or the refusal's pointer to the log
+    };
+    static SourceSummary Summarize(entt::registry& registry, const HeightfieldColliderComponent& collider);
+
     // Brings every heightmap entity's mesh up to date, before the renderer resolves what each entity draws. `Meshes` needs what the tilemap's needs:
     // Find(key) -> id or MeshRegistry::kInvalidMesh, Upload(key, data) -> id, Replace(id, data). An entity whose key matches its last bake is handed its mesh
     // and costs a lookup; one that has changed is baked and uploaded (first sight) or replaced; one that bakes to nothing (no collider, a file that is not

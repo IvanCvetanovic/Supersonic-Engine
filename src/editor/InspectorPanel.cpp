@@ -4,6 +4,8 @@
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
 #include "core/Activation.hpp"
+#include "core/HeightmapImage.hpp"
+#include "core/HeightmapTerrainSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -48,6 +50,7 @@
 #include <limits>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 
 namespace Supersonic {
@@ -789,7 +792,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (removableHeader<MeshComponent>("Mesh", registry, entity)) {
             auto& mesh = registry.get<MeshComponent>(entity);
 
-            static const char* kPrimitives[] = { "Cube", "Box", "Sphere", "Plane", "Terrain" };
+            // "Heightmap" (S25) draws the heightfield collider on the same entity: a file's heights, or the procedural field when the collider has no Source.
+            static const char* kPrimitives[] = { "Cube", "Box", "Sphere", "Plane", "Terrain", "Heightmap" };
             int current = 0;
             for (int i = 0; i < IM_ARRAYSIZE(kPrimitives); ++i) {
                 if (mesh.primitiveType == kPrimitives[i]) { current = i; break; }
@@ -1408,34 +1412,131 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             auto& terrain = registry.get<HeightfieldColliderComponent>(entity);
             drawColliderNote(registry, entity, ColliderEdit::Kind::Heightfield);
 
+            // S25: where the heights come from. Empty is the procedural terrain, as it always was; a .png (16-bit or 8-bit grayscale) or a raw .r16 / .raw file
+            // is read once by the heightfield cache, which the solver and the "Heightmap" mesh both ask, so what is drawn and what is stood on are one grid.
+            // Dragging a file on the row takes it (the content browser tiles of a PNG carry SUPERSONIC_TEXTURE, of a raw file SUPERSONIC_HEIGHTMAP); a raw file's
+            // size is inferred HERE, from its length, and written into Width and Depth, because the runtime never guesses.
+            drawPathBox("Source##heightfield", terrain.sourcePath);
+            {
+                std::string dropped;
+                std::string note;
+                if (ImGui::BeginDragDropTarget()) {
+                    for (const char* payloadType : { "SUPERSONIC_HEIGHTMAP", "SUPERSONIC_TEXTURE" }) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(payloadType)) {
+                            dropped.assign(static_cast<const char*>(payload->Data));
+                            break;
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (!dropped.empty()) {
+                    std::error_code sizeError;
+                    const uintmax_t bytes = std::filesystem::file_size(dropped, sizeError);
+                    const auto adoption = HeightmapTerrainSystem::AdoptSource(terrain, dropped, sizeError ? 0 : static_cast<uint64_t>(bytes));
+                    m_heightmapNote = adoption.note;
+                }
+            }
+            if (terrain.sourcePath.empty()) {
+                ImGui::TextDisabled("Source: <procedural>   (drop a .png, .r16 or .raw heightmap here)");
+            } else {
+                if (ImGui::SmallButton("Clear Source##heightfield")) {
+                    terrain.sourcePath.clear();
+                    m_heightmapNote.clear();
+                }
+            }
+            if (!m_heightmapNote.empty()) textDisabledWrapped(m_heightmapNote);
+
+            const bool fromFile = !terrain.sourcePath.empty();
+            const bool isPng = fromFile && Heightmap::FormatOfPath(terrain.sourcePath) == Heightmap::Format::Png;
+            if (fromFile) {
+                const auto summary = HeightmapTerrainSystem::Summarize(registry, terrain);
+                if (summary.state == HeightmapTerrainSystem::SourceSummary::State::Failed) {
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s", summary.text().c_str());
+                    ImGui::PopTextWrapPos();
+                } else {
+                    textDisabledWrapped("Decoded: " + summary.text());
+                }
+
+                // A raw file whose length is the square of something is offered at that size, when the numbers say another one. Read at most twice a second:
+                // the length is a stat of the file and an inspector redraws every frame.
+                if (!isPng && Heightmap::FormatOfPath(terrain.sourcePath) == Heightmap::Format::Raw16) {
+                    if (m_heightmapSizedPath != terrain.sourcePath || ImGui::GetFrameCount() - m_heightmapSizedFrame > 30) {
+                        std::error_code sizeError;
+                        const uintmax_t bytes = std::filesystem::file_size(terrain.sourcePath, sizeError);
+                        m_heightmapSizedBytes = sizeError ? 0 : static_cast<uint64_t>(bytes);
+                        m_heightmapSizedPath = terrain.sourcePath;
+                        m_heightmapSizedFrame = ImGui::GetFrameCount();
+                    }
+                    const uint32_t side = Heightmap::InferSquareSide(m_heightmapSizedBytes);
+                    if (side != 0 && (terrain.width != side || terrain.depth != side)) {
+                        const std::string label = "Use " + std::to_string(side) + " x " + std::to_string(side) + " (the file's length)##heightfield";
+                        if (ImGui::Button(label.c_str())) {
+                            terrain.width = side;
+                            terrain.depth = side;
+                        }
+                    }
+                }
+            }
+
+            // A PNG says its own size; a raw file is read at these, and the procedural field is built from them.
+            ImGui::BeginDisabled(isPng);
             int width = static_cast<int>(terrain.width);
             int depth = static_cast<int>(terrain.depth);
-            if (ImGui::DragInt("Width##heightfield", &width, 1.0f, 2, 1024)) {
+            const int sideMax = fromFile ? static_cast<int>(TerrainGenerator::kMaxHeightfieldSide) : 1024;
+            if (ImGui::DragInt("Width##heightfield", &width, 1.0f, 2, sideMax)) {
                 terrain.width = static_cast<uint32_t>(std::max(width, 2));
             }
-            if (ImGui::DragInt("Depth##heightfield", &depth, 1.0f, 2, 1024)) {
+            if (ImGui::DragInt("Depth##heightfield", &depth, 1.0f, 2, sideMax)) {
                 terrain.depth = static_cast<uint32_t>(std::max(depth, 2));
             }
-            ImGui::DragFloat("Height Scale##heightfield", &terrain.heightScale, 0.01f, 0.0f, 50.0f);
+            ImGui::EndDisabled();
+            if (isPng) textDisabledWrapped("Width and Depth are the file's own for a PNG.");
+            ImGui::DragFloat("Height Scale##heightfield", &terrain.heightScale, 0.01f, 0.0f, fromFile ? 1000.0f : 50.0f);
+            if (fromFile) textDisabledWrapped("Height Scale is what white is: the file's highest sample is exactly this tall, before the entity's scale.");
             ImGui::DragFloat("Thickness##heightfield", &terrain.thickness, 0.05f, 0.0f, 200.0f);
 
-            // Said here because nothing at runtime can say it: a collider built
-            // from different numbers than the mesh is a surface somewhere the
-            // terrain is not, and it looks exactly like a solver bug.
-            ImGui::TextDisabled("Must match the Terrain mesh: %u x %u at %.2f.",
-                                TerrainGenerator::kPrimitiveWidth,
-                                TerrainGenerator::kPrimitiveDepth,
-                                static_cast<double>(TerrainGenerator::kPrimitiveHeightScale));
-            const bool matches = terrain.width == TerrainGenerator::kPrimitiveWidth &&
-                                 terrain.depth == TerrainGenerator::kPrimitiveDepth &&
-                                 terrain.heightScale == TerrainGenerator::kPrimitiveHeightScale;
-            if (!matches) {
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f),
-                                   "This does not match the Terrain primitive.");
-                if (ImGui::Button("Match the mesh##heightfield")) {
-                    terrain.width = TerrainGenerator::kPrimitiveWidth;
-                    terrain.depth = TerrainGenerator::kPrimitiveDepth;
-                    terrain.heightScale = TerrainGenerator::kPrimitiveHeightScale;
+            if (!fromFile) {
+                // Said here because nothing at runtime can say it: a collider built
+                // from different numbers than the mesh is a surface somewhere the
+                // terrain is not, and it looks exactly like a solver bug.
+                ImGui::TextDisabled("Must match the Terrain mesh: %u x %u at %.2f.",
+                                    TerrainGenerator::kPrimitiveWidth,
+                                    TerrainGenerator::kPrimitiveDepth,
+                                    static_cast<double>(TerrainGenerator::kPrimitiveHeightScale));
+                const bool matches = terrain.width == TerrainGenerator::kPrimitiveWidth &&
+                                     terrain.depth == TerrainGenerator::kPrimitiveDepth &&
+                                     terrain.heightScale == TerrainGenerator::kPrimitiveHeightScale;
+                if (!matches) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f),
+                                       "This does not match the Terrain primitive.");
+                    if (ImGui::Button("Match the mesh##heightfield")) {
+                        terrain.width = TerrainGenerator::kPrimitiveWidth;
+                        terrain.depth = TerrainGenerator::kPrimitiveDepth;
+                        terrain.heightScale = TerrainGenerator::kPrimitiveHeightScale;
+                    }
+                }
+            }
+
+            // What draws the surface: the Heightmap primitive reads this collider, whichever way it is made. Any other mesh on the entity is another surface than the
+            // one bodies rest on, which is the Terrain mesh's note above and is said here for a file as well.
+            const auto* meshOnEntity = registry.try_get<MeshComponent>(entity);
+            if (meshOnEntity != nullptr && !HeightmapTerrainSystem::Owns(meshOnEntity) && fromFile) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "The mesh on this entity does not draw this file.");
+                if (ImGui::Button("Draw the file (Primitive: Heightmap)##heightfield")) {
+                    auto& meshToChange = registry.get<MeshComponent>(entity);
+                    meshToChange.primitiveType = HeightmapTerrainSystem::kPrimitive;
+                    meshToChange.filePath.clear();
+                }
+            }
+
+            // The solver reads the LARGEST axis of the entity's scale and the mesh draws all three: the same sentence the log says once.
+            if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+                const std::string warning = HeightmapTerrainSystem::NonUniformScaleWarning(transform->scale);
+                if (!warning.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f));
+                    ImGui::TextWrapped("%s", warning.c_str());
+                    ImGui::PopStyleColor();
                 }
             }
 
