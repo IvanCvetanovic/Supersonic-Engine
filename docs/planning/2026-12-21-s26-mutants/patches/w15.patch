@@ -1,0 +1,14 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 8d43130..9f2cfc7 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -434,8 +434,8 @@ void HotReloadEngine::unload() {
+     // And only for a module THIS engine opened (S26 review): the registry is the process's, and an engine that opened nothing - a SimulationHost whose constructor
+     // threw for other input bindings, one beside a live host, an engine that was never asked to load - owns none of the pointers in it. It used to unregister every
+     // plugin script of the process all the same, which took the live host's world's scripts with it.
++    ScriptRegistry::Get().UnregisterPluginScripts();
+     if (m_library) {
+-        ScriptRegistry::Get().UnregisterPluginScripts();
+         closeLibrary(m_library);
+         m_library = nullptr;
+     }

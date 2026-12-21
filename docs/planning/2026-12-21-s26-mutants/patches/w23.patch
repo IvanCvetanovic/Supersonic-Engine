@@ -1,0 +1,12 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 1e71602..9ec3245 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -32,7 +32,6 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
+     // handed without a word, as SetInputProvider refuses the same two sessions in the other order. A set-up that asks for neither is a plain run and touches no provider.
+     if (m_providerInstalled && (!paths.replayPath.empty() || !paths.recordPath.empty())) {
+         SUPERSONIC_LOG_ERROR("Replay") << "The session was handed an input provider (" << m_input->Kind() << ") and cannot also record or replay: the two make their own." << std::endl;
+-        return false;
+     }
+ 
+     // A recording or a replay starts from a ledger nobody has used: handles count from 1, as in the run that is recorded or replayed

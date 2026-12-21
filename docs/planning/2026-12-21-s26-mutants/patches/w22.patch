@@ -1,0 +1,12 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index be3669a..13640f4 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -81,7 +81,6 @@ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick)
+         ++m_missed;
+         return false;
+     }
+-    FeedTick(registry, found->second);
+     ++m_handed;
+     // The tick has run, and nothing at or below it can be handed again, so nothing there is kept: a queue that is behind the run holds only what it can still use.
+     AdvanceFloor(runTick == UINT64_MAX ? runTick : runTick + 1);

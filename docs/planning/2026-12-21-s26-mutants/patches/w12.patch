@@ -1,0 +1,12 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index 99a270c..0a449a8 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -115,7 +115,6 @@ DecodeStatus DecodeInputPacket(const uint8_t* data, size_t size, uint32_t protoc
+     out = InputPacket{};
+     if (size > Transport::kMaxDatagramBytes) return DecodeStatus::TooLong;
+     if (size < kMinBodyBytes + kSealBytes) return DecodeStatus::TooShort;
+-    if (data == nullptr) return DecodeStatus::TooShort;   // as for a body: no buffer, no bytes (the seal is read from it next)
+     const size_t bodySize = size - kSealBytes;
+     uint32_t stored = 0;
+     for (unsigned i = 0; i < kSealBytes; ++i) stored |= static_cast<uint32_t>(data[bodySize + i]) << (8 * i);

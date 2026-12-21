@@ -1,13 +1,13 @@
 diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
-index b6d6701..2f039c3 100644
+index be3669a..5cf7c35 100644
 --- a/src/core/TickInputProvider.cpp
 +++ b/src/core/TickInputProvider.cpp
-@@ -61,7 +61,7 @@ const char* ReplayingInputProvider::Kind() const {
- 
- bool QueuedInputProvider::Push(uint64_t tick, Input::TickInput input) {
-     // First wins, and a tick at or below one handed is over: what a tick that has run was handed is not for a late or repeated datagram to change.
--    if (tick < m_floor || m_queued.count(tick) != 0 || m_queued.size() >= kMaxQueued) {
-+    if (m_queued.count(tick) != 0 || m_queued.size() >= kMaxQueued) {
+@@ -64,7 +64,7 @@ bool QueuedInputProvider::Push(uint64_t tick, Input::TickInput input) {
+     // (the floor) up to kMaxQueued ahead of it and no further, whatever else is queued: a queue bounded by a COUNT could be filled with ticks from far ahead of the run (a peer's flood,
+     // or one that lies about its tick), after which the tick the run waits for was refused for want of room and the run waited for ever. With a window there are at most kMaxQueued
+     // distinct ticks to hold, so the bound on memory is the same and the tick that is waited for always has its place.
+-    if (tick < m_floor || tick - m_floor >= kMaxQueued || m_queued.count(tick) != 0) {
++    if (tick - m_floor >= kMaxQueued || m_queued.count(tick) != 0) {
          ++m_refused;
          return false;
      }

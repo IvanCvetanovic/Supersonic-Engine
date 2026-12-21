@@ -1,13 +1,13 @@
 diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
-index 2a9d5e2..07673d8 100644
+index 1e71602..cc78794 100644
 --- a/src/core/RecordingSession.cpp
 +++ b/src/core/RecordingSession.cpp
-@@ -272,7 +272,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+@@ -279,7 +279,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
  
  bool RecordingSession::SetInputProvider(std::unique_ptr<TickInputProvider> provider) {
      // A recording and a replay own theirs: the file one writes and the file the other reads are what their provider captured and fed.
 -    if (!provider || m_recording || m_replay) return false;
 +    if (!provider || m_recording) return false;
      m_input = std::move(provider);
+     m_providerInstalled = true;
      return true;
- }

@@ -1,12 +1,12 @@
 diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
-index b6d6701..ad27d78 100644
+index be3669a..986c79b 100644
 --- a/src/core/TickInputProvider.cpp
 +++ b/src/core/TickInputProvider.cpp
-@@ -79,7 +79,6 @@ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick)
-     ++m_handed;
-     // Nothing at or below the tick that has run can be handed again, so nothing there is kept: a queue that is behind the run holds only what it can still use.
-     m_floor = std::max(m_floor, runTick == UINT64_MAX ? runTick : runTick + 1);
+@@ -90,7 +90,6 @@ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick)
+ 
+ void QueuedInputProvider::AdvanceFloor(uint64_t floor) {
+     m_floor = std::max(m_floor, floor);
 -    m_queued.erase(m_queued.begin(), m_queued.lower_bound(m_floor));
-     return true;
  }
  
+ const char* QueuedInputProvider::Kind() const {

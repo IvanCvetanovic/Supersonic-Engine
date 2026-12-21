@@ -1,4 +1,4 @@
-# S26 round 1: the mutation pass and the statement sweep
+# S26 round 1: the mutation pass and the statement sweep (and the review pass after it)
 
 Wave 5, lane C, 21 December 2026, on the tip of `wave5/c` after `41652fc` (the guard) with the tests of the closing commit. Every mutant below is ONE textual change to ONE file of a scratch worktree
 (`git worktree add --detach /tmp/w5-mut-s26`, a Release tree with the editor off), built, and run against the three suites that can see the file: `test_netwire` for `core/net`, `test_replay` and `test_simdriver`
@@ -8,9 +8,21 @@ because a mutant that loops hands a suite an endless stream (the first sweep's o
 `patches/<id>.patch` is each mutant as `git diff`; apply it to a clean checkout of the commit, build, run, and revert (`git checkout -- <file>`). The harness is in this folder (`mutate.py`, `mutants.py`, `sweep.py`,
 `make_readme.py`): it needs the worktree path in `WT` and a built tree in `WT/build`. **A mutant a suite cannot kill is a finding, and the answer is a test or a written reason: never a mutant dropped.**
 
-## The mutants (89)
+## The review pass of round 1 (same day, `w01` to `w23`)
 
-86 killed by a suite, 3 alive (each argued equivalent below), 0 did not build.
+Two reviewers found real defects in round 1 and the fix pass changed code: `HotReloadEngine::unload()` (it unregisters the plugin's scripts only for a module that engine opened), the `SimulationHost` constructor (a peer loads no plugin of its own when scripts are registered), `QueuedInputProvider` (bounded by a WINDOW that follows the run, not by a count), `RecordingSession::SetUp` (refuses to record or replay over a provider that was handed in), and the two decoders (a null buffer that claims bytes is `TooShort`). Every one of those statements is mutated here, on a scratch worktree of the commit that carries the fixes and their tests (`w01` to `w23`), and the mutants of the provider and the session (`p11` to `p22`, `s01` to `s06`) were run again on the new code: `p12` to `p15` and `p19` were written for the count-bounded queue and are rewritten for the window (their patches are the new ones).
+
+The first run of the w-series left TWO findings and one equivalent, and they were answered before the final run:
+
+- `w02` (the window's start could move back: `m_floor = floor` for the max) was ALIVE. A run never asks for an earlier tick, but the class does not rely on it. One check was added to the queue's follow-the-run block: an ask for tick 2 after tick 7 was handed reopens nothing. Now killed by test_replay.
+- `w17` (only the host that sets the bindings up loads the plugin: the `PluginScriptCount() == 0` half of the constructor's condition removed) was killed by the constructor's SOURCE TEXT alone, and by nothing that runs. A leg was added to the plugin's ownership case: with the loader gone and a peer alive, a host built next loads the plugin again and runs the solo world. Now killed by the leg as well.
+- `p20` (the floor overflows at the last tick) is now equivalent, with its reason in the table: it was killed in the first pass by a case that has since been rewritten, and the window's own first statement makes the saturation redundant.
+
+`w12` is killed by a segmentation fault (a null buffer read, with no assertion line before it): that is the defect the finding named, shown by the crash it caused, and the kill is a poor message. `w20` plants a `<chrono>` include in `TickInputProvider.cpp` and is killed by the no-clock scan that now reads that file.
+
+## The mutants (112)
+
+108 killed by a suite, 4 alive (each argued equivalent below), 0 did not build.
 
 | Id | File | What it breaks | Caught by |
 |---|---|---|---|
@@ -25,17 +37,40 @@ because a mutant that loops hands a suite an endless stream (the first sweep's o
 | p09 | `TickInputProvider.cpp` | the replaying provider has no guard past the file's end (answers true and feeds nothing) | test_replay, `testTheReplayingProviderFeedsTheTickTheFileHoldsAndNoOther` |
 | p10 | `TickInputProvider.cpp` | the replaying provider feeds the previous tick | test_replay, `testARecordingSessionStepsAndStopsWhereTheAppDid` |
 | p11 | `TickInputProvider.cpp` | the queue refuses a tick AT the floor (the next one to run) | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
-| p12 | `TickInputProvider.cpp` | the queue accepts a tick below the floor (a tick that has run) | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
-| p13 | `TickInputProvider.cpp` | the queue is last-wins | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
-| p14 | `TickInputProvider.cpp` | the queue's bound is one too many | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
-| p15 | `TickInputProvider.cpp` | the queue has no bound | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
+| p12 | `TickInputProvider.cpp` | the queue accepts a tick below the floor (a tick that has run): its own test removed, the window's wrap-around is what refuses it | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
+| p13 | `TickInputProvider.cpp` | the queue is last-wins (a repeated tick is not refused) | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
+| p14 | `TickInputProvider.cpp` | the queue's window is one tick too wide | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
+| p15 | `TickInputProvider.cpp` | the queue has no bound (no window) | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
 | p16 | `TickInputProvider.cpp` | a refused push is not counted | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
 | p17 | `TickInputProvider.cpp` | a missing tick is not counted | test_replay, `testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance` |
 | p18 | `TickInputProvider.cpp` | a handed tick is not counted | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
 | p19 | `TickInputProvider.cpp` | the floor does not advance past a handed tick | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
-| p20 | `TickInputProvider.cpp` | the floor overflows at the last tick | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
+| p20 | `TickInputProvider.cpp` | the floor overflows at the last tick | ALIVE, equivalent since the review pass: the first statement of `BeginTick` (`AdvanceFloor(runTick)`) has already taken the window's start to `UINT64_MAX`, and `max` keeps it there when `runTick + 1` wraps to 0; the saturating form is kept for a reader and for an edit that reorders the two |
 | p21 | `TickInputProvider.cpp` | the queue keeps what is below the floor | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
 | p22 | `TickInputProvider.cpp` | the queue hands a missing tick as if it were there (answers true) | test_replay, `testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance` |
+| w01 | `TickInputProvider.cpp` | the window does not follow the run on a miss (a provider put in mid-run is stuck behind it) | test_replay, `testTheQueueIsFirstWinsAndBoundedAndNeverTakesATickThatHasRun` |
+| w02 | `TickInputProvider.cpp` | the window's start can move back (no max) | test_replay, `testTheQueueTakesTheTickTheRunWaitsForWhateverElseIsQueued` |
+| w03 | `TickInputProvider.cpp` | the queue is bounded by a count again (the wedge the review found) | test_replay, `testTheQueueTakesTheTickTheRunWaitsForWhateverElseIsQueued` |
+| w04 | `TickInputProvider.cpp` | a window of nothing: only the tick the run is at is taken | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
+| w05 | `TickInputProvider.cpp` | a tick the run has passed is kept (the window's start moves, what is below it stays) | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
+| w06 | `TickInputProvider.cpp` | a miss does not count | test_replay, `testAMissingQueuedTickIsRefusedAndTheWorldDoesNotAdvance` |
+| w07 | `RecordingSession.cpp` | a provider that was handed in is replaced by a later SetUp (the review's finding) | test_replay, `testAProviderCanOnlyBeInstalledOnAPlainSession` |
+| w08 | `RecordingSession.cpp` | SetUp refuses a replay path only | test_replay, `testAProviderCanOnlyBeInstalledOnAPlainSession` |
+| w09 | `RecordingSession.cpp` | SetUp refuses a record path only | test_replay, `testAProviderCanOnlyBeInstalledOnAPlainSession` |
+| w10 | `RecordingSession.cpp` | SetUp refuses a session that asks for neither (a plain set-up is not a plain run any more) | test_replay, `testAProviderCanOnlyBeInstalledOnAPlainSession` |
+| w11 | `RecordingSession.cpp` | SetInputProvider does not note the provider (the other order is not refused) | test_replay, `testAProviderCanOnlyBeInstalledOnAPlainSession` |
+| w12 | `net/TickCommand.cpp` | the datagram decoder reads a null buffer | test_netwire (killed by a crash, signal 11, in the mutated world, with no assertion line before it: a kill, and a poor message) |
+| w13 | `net/TickCommand.cpp` | the body decoder reads a null buffer | test_netwire, `testSizesAreBoundedBothWays` |
+| w14 | `net/TickCommand.cpp` | a null buffer is answered Malformed and not TooShort | test_netwire, `testSizesAreBoundedBothWays` |
+| w15 | `HotReloadEngine.cpp` | the engine unregisters the plugin's scripts although it opened no module (the review's first finding) | test_scripts, `testAnEngineThatOpenedNoModuleUnregistersNothingWhenItGoes` |
+| w16 | `SimulationHost.cpp` | a peer reloads the plugin that is already registered (the second copy takes the scripts back when it goes) | test_simdriver, `testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody` |
+| w17 | `SimulationHost.cpp` | only the host that sets the bindings up loads the plugin | test_simdriver: the constructor's source text, and (since the review pass) the plugin's ownership case, whose last leg builds a host after the loader is gone: it finds no plugin script, loads nothing, and the case's `guardedCase` reports that the host threw for a script nobody registered |
+| w18 | `SimulationHost.cpp` | a host loads the plugin only when it sets the bindings up or none are registered, and the count test is inverted | test_simdriver, `testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody` |
+| w19 | `SimulationDriver.cpp` | RunFrame stops feeding the snapshot of nothing held (a pressed key stands until a tick) | test_simdriver, `testRunFrameFeedsTheDevicesTheAwaySnapshot` |
+| w20 | `TickInputProvider.cpp` | a clock in the input provider (the no-clock scan must see it) | test_netwire, `testTheWireCodeHasNoClockNoThreadAndNoSocket` |
+| w21 | `TickInputProvider.cpp` | a pushed tick is accepted and not kept (the emplace deleted) | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
+| w22 | `TickInputProvider.cpp` | a queued tick is handed and not fed (the FeedTick deleted) | test_replay, `testAQueuedTickIsFedAsAReplayedOneIs` |
+| w23 | `RecordingSession.cpp` | SetUp logs that it was handed a provider and goes on (the return false deleted) | test_replay, `testAProviderCanOnlyBeInstalledOnAPlainSession` |
 | s01 | `RecordingSession.cpp` | the session never asks its provider | test_replay (killed by a crash, signal 11, in the mutated world, with no assertion line before it: a kill, and a poor message) |
 | s02 | `RecordingSession.cpp` | a replaying session is handed a live provider | test_replay, `testARecordingSessionStepsAndStopsWhereTheAppDid` |
 | s03 | `RecordingSession.cpp` | a recording session is handed a live provider | test_replay (killed by a crash, signal 11, in the mutated world, with no assertion line before it: a kill, and a poor message) |
@@ -152,4 +187,5 @@ Everything else of the 239 statements was killed by a suite or does not build: t
 - The wire's own statements are held by `test_netwire` alone, and nothing outside it calls them yet: a wrong byte there does not move a replay, a hash or a game. Round 2 and 3 add the callers.
 - The mutants were run with GCC 13.3 in Release. A mutant that is undefined behaviour (`n14`, a reader with no bound) was killed by an assertion or an abort here, and might be silent under another compiler: the suite's own bounds cases are what hold that, not this table.
 - `SimulationHost.cpp`'s mutex is held by nothing (above).
-- Not mutated: the constructor of `SimulationHost` (its statements were moved by HU17 C6 and are held by source-text cases that this round did not touch), and `HotReloadEngine` (not changed).
+- Not mutated: the rest of the constructor of `SimulationHost` (its statements were moved by HU17 C6 and are held by source-text cases that this round did not touch; the plugin line is `w16` to `w18`) and of `HotReloadEngine` (the module load, the copies, the watcher; its `unload` is `w15`).
+- The statement sweep above ran on the commit before the review pass: the line numbers are that commit's. The statements the pass added or changed (`Push`, `BeginTick`, `AdvanceFloor`, `SetUp`'s refusal, the two null guards, `unload`'s guard, the constructor's plugin line) are covered by `w01` to `w23`, which delete or alter each of them.
