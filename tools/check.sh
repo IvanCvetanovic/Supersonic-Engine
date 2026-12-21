@@ -426,13 +426,18 @@ EXTERNAL
         fi
         # And the procedural terrain's heights (S25 step 1): tools/terrain_ref.py transcribes TerrainGenerator::SampleHeight and the three DetMath
         # operations it calls, and the table in tests/test_heightfield.cpp is what it prints, with the rows where glibc's sine or cosine differs.
-        if ! "$py" -I tools/terrain_ref.py --check tests/test_heightfield.cpp; then
-            fail_msg tests/test_heightfield.cpp "a golden block differs from tools/terrain_ref.py, or the file lost one (regenerate with: python3 tools/terrain_ref.py --write tests/test_heightfield.cpp)"
+        if ! "$py" -I tools/terrain_ref.py --check tests/test_heightfield.cpp tests/test_heightmap.cpp; then
+            fail_msg tests/test_heightfield.cpp "a golden block differs from tools/terrain_ref.py, or a file lost one (regenerate with: python3 tools/terrain_ref.py --write tests/test_heightfield.cpp tests/test_heightmap.cpp)"
+            fail=1
+        fi
+        # The heightmap tool's own controls (S25): the committed fixtures are what it writes now, the formats of one map agree and its refusals fire.
+        if ! "$py" -I tools/make_heightmap.py selftest > /dev/null; then
+            fail_msg tools/make_heightmap.py "its selftest failed (run: python3 tools/make_heightmap.py selftest), or the committed fixtures differ from what it writes (python3 tools/make_heightmap.py fixtures --write)"
             fail=1
         fi
         golden_checked=1
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py or tools/terrain_ref.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py or tools/make_heightmap.py."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place

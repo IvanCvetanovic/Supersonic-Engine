@@ -20,6 +20,13 @@ arithmetic. On glibc 2.39 (Ubuntu 24.04), of the 65,537 integer and half-integer
 the two functions, none of the integers in [-32, 31] (so the editor's default 64 x 64 terrain does not move there) and 26 of the 4,225
 vertices of a 65 x 65 grid at scale 0.6.
 
+THE HEIGHTMAP PART (S25 step 2) is the same arrangement for src/core/HeightmapImage.cpp: Heightmap::HeightOf, the one expression that
+turns a sample into a height (`float(double(sample) * double(scale) / double(maxSample))`: the product of a 16-bit integer and a float
+is exact in a double, so the two roundings are the division's and the final float's, which Python's floats do the same way), and
+Heightmap::ContentHash (FNV-1a 64 over the size, the white and every sample) of the two committed fixtures, whose samples are written
+here by formula and by tools/make_heightmap.py again; the C++ test decodes the files and compares, so a formula that drifts between the
+two tools shows as a failing row.
+
 USE.
     python3 tools/terrain_ref.py                    print the golden blocks
     python3 tools/terrain_ref.py --check FILE...    exit 1 unless each block inside FILE equals what is generated now
@@ -134,6 +141,41 @@ def grid_hash(width, depth, scale):
     return fnv1a64(b"".join(struct.pack("<f", h) for h in grid_heights(width, depth, scale)))
 
 
+# ---- Heightmap (src/core/HeightmapImage.cpp) --------------------------------------------------------------------------
+
+def height_of(sample, max_sample, scale):
+    """Heightmap::HeightOf: float(double(sample) * double(scale) / double(maxSample)). scale is a float (a binary32 value)."""
+    return f32(sample * scale / max_sample)
+
+
+def content_hash(width, depth, max_sample, samples):
+    """Heightmap::ContentHash."""
+    h = FNV_OFFSET
+    for value in (width, depth, max_sample):
+        for i in range(4):
+            h = ((h ^ ((value >> (8 * i)) & 0xFF)) * FNV_PRIME) & MASK64
+    for sample in samples:
+        h = ((h ^ (sample & 0xFF)) * FNV_PRIME) & MASK64
+        h = ((h ^ (sample >> 8)) * FNV_PRIME) & MASK64
+    return h if h != 0 else 1
+
+
+def ramp16_samples():
+    """tests/fixtures/heightmap/ramp16.png and ramp16.r16 (tools/make_heightmap.py writes them from the same formula): 8 x 6."""
+    return 8, 6, 65535, [x * 7000 + z * 300 for z in range(6) for x in range(8)]
+
+
+def steps8_samples():
+    """tests/fixtures/heightmap/steps8.png: 6 x 4, 8 bits, columns 0, 51, 102, 153, 204, 255."""
+    return 6, 4, 255, [x * 51 for z in range(4) for x in range(6)]
+
+
+# (sample, white) pairs and scales of the conversion table: the ends, the byte boundaries, the middle, and a few in between.
+CONVERSION_16 = [0, 1, 2, 255, 256, 257, 4095, 21845, 32767, 32768, 40000, 65534, 65535]
+CONVERSION_8 = [0, 1, 51, 85, 127, 128, 254, 255]
+CONVERSION_SCALES = [0.6, 1.0, 2.5, 100.0, -1.5, 0.001, 33.3]
+
+
 # ---- the rows ----------------------------------------------------------------------------------------------------
 
 # Where a height is (x, z, scale). Ordinary coordinates first, then the ones where glibc 2.39's sinf (x) or cosf (z) differs from
@@ -196,8 +238,26 @@ def gen_terrain():
     return block("terrain", out)
 
 
-HOMES = {"terrain": "test_heightfield.cpp"}
-GENERATORS = [gen_terrain]
+def gen_heightmap():
+    out = ["constexpr size_t kConversionRows = %d;" % (len(CONVERSION_SCALES) * (len(CONVERSION_16) + len(CONVERSION_8))),
+           "// sample, white, scale bits, then the height's bits: Heightmap::HeightOf.",
+           "constexpr uint32_t kConversionGolden[kConversionRows][4] = {"]
+    for scale in CONVERSION_SCALES:
+        scale = f32(scale)
+        for samples, white in ((CONVERSION_16, 65535), (CONVERSION_8, 255)):
+            for sample in samples:
+                out.append("    {%du, %du, %s, %s}," % (sample, white, h32(bits32(scale)), h32(bits32(height_of(sample, white, scale)))))
+    out.append("};")
+    w, d, white, samples = ramp16_samples()
+    out.append("// Heightmap::ContentHash of the two fixtures: width, depth, white, hash.")
+    out.append("constexpr uint64_t kRamp16Hash = %s;" % h64(content_hash(w, d, white, samples)))
+    w2, d2, white2, samples2 = steps8_samples()
+    out.append("constexpr uint64_t kSteps8Hash = %s;" % h64(content_hash(w2, d2, white2, samples2)))
+    return block("heightmap", out)
+
+
+HOMES = {"terrain": "test_heightfield.cpp", "heightmap": "test_heightmap.cpp"}
+GENERATORS = [gen_terrain, gen_heightmap]
 
 
 def all_blocks():
@@ -225,6 +285,15 @@ def sanity():
     assert fnv1a64(b"a") == 0xAF63DC4C8601EC8C                       # the published FNV-1a 64 vector
     assert fnv1a64(b"foobar") == 0x85944171F73967E8                  # and another
     assert len(set(rows())) == len(rows()), "a row is listed twice"
+    # the conversion: black is 0, white is exactly the scale (8 bits and 16), the middle is about half, and the sign follows the scale
+    for scale in CONVERSION_SCALES:
+        scale = f32(scale)
+        for white in (255, 65535):
+            assert height_of(0, white, scale) == 0.0
+            assert height_of(white, white, scale) == scale
+            assert abs(height_of(white // 2, white, scale) - scale / 2) <= abs(scale) / white
+    assert len(ramp16_samples()[3]) == 8 * 6 and len(steps8_samples()[3]) == 6 * 4
+    assert max(ramp16_samples()[3]) < 65536 and max(steps8_samples()[3]) == 255
 
 
 def apply(path, blocks, write):

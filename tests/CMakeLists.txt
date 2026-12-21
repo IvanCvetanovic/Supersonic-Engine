@@ -57,6 +57,10 @@ add_engine_test(test_meshgen)
 # space, so nothing could put a glyph at a level's own coordinates before this.
 add_engine_test(test_bitmapfont)
 add_engine_test(test_heightfield)
+# Heightmap terrain (S25): the decoder (8 and 16 bit gray PNG, raw little-endian 16 bit), its conversion and caps, the heights cache, the collider's source, the mesh bake
+# and the hash. CPU only, no device. WORKING_DIRECTORY: it reads the committed fixtures of tests/fixtures/heightmap, which resolve against the repository root.
+add_engine_test(test_heightmap)
+set_tests_properties(test_heightmap PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_joints)
 add_engine_test(test_convexhull)
 add_engine_test(test_decomposition)
