@@ -5,6 +5,8 @@
 #include <cmath>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/Components.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -261,6 +263,42 @@ bool NavSystem::RegisterContributor(const std::string& name) {
         const NavGrid* grid = NavSystem::Published(registry, name);
         if (grid) out.U64(grid->Hash());
     });
+}
+
+NavRoute NavSystem::FindRoute(const NavGrid& grid, const NavBounds& bounds, const glm::vec3& from, const glm::vec3& to,
+                              NavGrid::PathBuffers* buffers) {
+    NavRoute route;
+    uint32_t fromX = 0, fromY = 0, toX = 0, toY = 0;
+    // An end outside the grid is not a cell, and no search begins for it (so the counts stay zero).
+    if (!bounds.CellAt(from, grid.Width(), grid.Height(), fromX, fromY)) return route;
+    if (!bounds.CellAt(to, grid.Width(), grid.Height(), toX, toY)) return route;
+
+    const NavGrid::Cell start{ fromX, fromY };
+    const NavGrid::Cell goal{ toX, toY };
+    NavGrid::Path path = buffers ? grid.FindPath(start, goal, *buffers) : grid.FindPath(start, goal);
+    route.expanded = path.expanded;
+    route.generated = path.generated;
+    if (!path.found) return route;
+
+    route.found = true;
+    route.cost = path.cost;
+    route.smoothed = grid.Smooth(path.cells);
+    route.waypoints = bounds.CellCenters(route.smoothed);
+    route.cells = std::move(path.cells);
+    return route;
+}
+
+void NavSystem::DrawPath(const NavBounds& bounds, const std::vector<NavGrid::Cell>& cells, WorldShapes& shapes,
+                         const glm::vec4& colour) {
+    if (cells.empty()) return;
+
+    for (size_t i = 1; i < cells.size(); ++i) {
+        shapes.AddLine(bounds.CellCenter(cells[i - 1].x, cells[i - 1].y), bounds.CellCenter(cells[i].x, cells[i].y), colour);
+    }
+
+    // The ring marks the END, so a path drawn without its direction still says which way it goes. It lies in the grid's plane.
+    const glm::vec3 normal = bounds.plane == NavBounds::Plane::XY ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+    shapes.AddCircle(bounds.CellCenter(cells.back().x, cells.back().y), bounds.cellSize / 3.0f, colour, 12, normal);
 }
 
 void NavSystem::Draw(const NavGrid& grid, const NavBounds& bounds, WorldShapes& shapes,

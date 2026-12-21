@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include <entt/entt.hpp>
 
@@ -49,6 +50,25 @@ struct NavStampOptions {
     // that names its own source uses it; one that names none is the entity's own mesh; one that cannot be built (a
     // missing file, a flat sheet) stamps nothing and is not an error.
     ConvexHullCache* hulls{nullptr};
+};
+
+// A route as a game asks for it: from where a unit stands to where it wants to be, in world positions, with everything the
+// search and the smoothing made kept so a caller can draw, count or follow any of it. At NAMESPACE scope, as NavStampOptions is.
+struct NavRoute {
+    // False when nothing was found: a position outside the grid, one on a wall, or a goal walled off from the start. Every
+    // list below is then empty and `cost` is NavGrid::kUnreachable.
+    bool found{false};
+
+    // What the route costs, as NavGrid::Path::cost says it: the sum of `step * Cost(the cell left)` over the cells the search
+    // walked (the cells below, not the smoothed ones: smoothing never makes it dearer, test_nav holds that).
+    uint32_t cost{NavGrid::kUnreachable};
+
+    std::vector<NavGrid::Cell> cells;       // the search's path, start to goal inclusive: NavGrid::FindPath's
+    std::vector<NavGrid::Cell> smoothed;    // the same path pulled taut: NavGrid::Smooth of `cells`, a subsequence of it
+    std::vector<glm::vec3> waypoints;       // the middles of `smoothed`: where to walk, in order; the first is the start CELL's middle
+
+    uint32_t expanded{0};                   // what the search did (NavGrid::Path's), for a game that watches its own budget
+    uint32_t generated{0};
 };
 
 // The two things a nav grid needs from the world: what is in the way, and a
@@ -130,6 +150,27 @@ public:
 
     // False when a contributor of that name is already registered (StateHash::RegisterContributor's rule).
     static bool RegisterContributor(const std::string& name);
+
+    // ---- Finding and showing a route -----------------------------------------
+    //
+    // FindRoute is the whole pipeline in one call, for a game that has world positions and wants world positions back:
+    // each end is put in its cell (NavBounds::CellAt, so the position's height in the plane's normal is ignored), the path is
+    // searched (NavGrid::FindPath), pulled taut (NavGrid::Smooth) and turned into places (NavBounds::CellCenters). A position
+    // outside the grid is not found, as a cell outside it is. The exact positions are NOT in the result: the first waypoint is the
+    // middle of the start's cell and the last the middle of the goal's, and a unit that wants to finish on the very point it was
+    // sent to replaces the last one itself.
+    //
+    // It reads the costs as they are now and never the field, as FindPath does, and changes nothing. `buffers` is FindPath's
+    // scratch (null allocates for the one call).
+    static NavRoute FindRoute(const NavGrid& grid, const NavBounds& bounds, const glm::vec3& from, const glm::vec3& to,
+                              NavGrid::PathBuffers* buffers = nullptr);
+
+    // Draws a list of cells as a route: a line from the middle of each cell to the middle of the next, and a ring of twelve
+    // segments, a third of a cell across, round the middle of the last (so which end is the goal can be read). Call it twice to
+    // show what smoothing did, once for NavRoute::cells and once for NavRoute::smoothed, in two colours. Nothing for an empty
+    // list; the ring alone for one cell. The ring lies in the grid's plane, as Draw's own marks do.
+    static void DrawPath(const NavBounds& bounds, const std::vector<NavGrid::Cell>& cells, WorldShapes& shapes,
+                         const glm::vec4& colour = glm::vec4(1.0f, 0.85f, 0.2f, 0.95f));
 
     // Draws the grid into the world, for looking at rather than for shipping.
     //

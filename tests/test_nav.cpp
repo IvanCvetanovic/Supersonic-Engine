@@ -23,6 +23,7 @@
 #include "core/NavGrid.hpp"
 #include "core/NavSystem.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/WorldShapes.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1933,6 +1934,193 @@ static void testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptio
 }
 
 
+// --- routes in world positions, and drawing them -----------------------------------------------------------------------------------------
+//
+// S24, step 6. FindRoute is the pipeline a game would write itself (CellAt, FindPath, Smooth, CellCenters), and these cases hold
+// that it is nothing more: every list is what the pieces say, and every expected value below was worked out by nav_reference.py
+// (the independent Python search and smoother), not read off the C++.
+
+namespace {
+
+bool sameRoute(const NavRoute& a, const NavRoute& b) {
+    return a.found == b.found && a.cost == b.cost && a.cells == b.cells && a.smoothed == b.smoothed && a.waypoints == b.waypoints &&
+           a.expanded == b.expanded && a.generated == b.generated;
+}
+
+bool routeIsEmpty(const NavRoute& route) {
+    return !route.found && route.cost == NavGrid::kUnreachable && route.cells.empty() && route.smoothed.empty() && route.waypoints.empty();
+}
+
+// 12 by 8: a wall down column 5 from the top to row 5, the way round it along rows 6 and 7.
+NavGrid routeLevel() {
+    return FromPicture({ ".....#......", ".....#......", ".....#......", ".....#......", ".....#......", ".....#......", "............", "............" });
+}
+
+NavBounds routeBounds() {
+    NavBounds bounds;
+    bounds.origin = glm::vec3(-3.5f, 0.25f, 12.25f);
+    bounds.cellSize = 0.75f;
+    return bounds;
+}
+
+} // namespace
+
+static void testARouteInWorldPositionsIsThePathSmoothedAndPlaced() {
+    const NavGrid grid = routeLevel();
+    const NavBounds bounds = routeBounds();
+    // Off the middle of its cell and at another height: the cell is what counts, and the height along the plane's normal is ignored.
+    const glm::vec3 from = bounds.CellCenter(1, 1) + glm::vec3(0.2f, 9.0f, -0.1f);
+    const glm::vec3 to = bounds.CellCenter(10, 1) + glm::vec3(-0.15f, -4.0f, 0.2f);
+
+    const NavRoute route = NavSystem::FindRoute(grid, bounds, from, to);
+    CHECK_MSG(route.found, "a route round the wall is found");
+    CHECK_EQ(route.cost, 148u);
+    CHECK_MSG(route.smoothed == (std::vector<Cell>{ { 1, 1 }, { 4, 6 }, { 6, 6 }, { 10, 1 } }), "pulled taut it is four places: " + cellsText(route.smoothed));
+    CHECK_EQ(route.cells.size(), size_t{ 13 });
+    CHECK_MSG(route.expanded == 37 && route.generated == 80, "and the search's own counts are the route's: " + std::to_string(route.expanded) + " expanded, " + std::to_string(route.generated) + " generated");
+
+    // It is the pipeline and nothing more.
+    const NavGrid::Path path = grid.FindPath(Cell{ 1, 1 }, Cell{ 10, 1 });
+    CHECK_MSG(route.cells == path.cells && route.cost == path.cost && route.expanded == path.expanded && route.generated == path.generated, "the cells and counts are FindPath's");
+    CHECK_MSG(route.smoothed == grid.Smooth(path.cells), "the smoothed cells are Smooth's");
+    CHECK_MSG(route.waypoints == bounds.CellCenters(route.smoothed), "and the waypoints are the smoothed cells' middles");
+    CHECK_EQ(route.waypoints.size(), size_t{ 4 });
+    if (route.waypoints.size() == 4) {
+        CHECK_MSG(route.waypoints.front() == bounds.CellCenter(1, 1) && route.waypoints.back() == bounds.CellCenter(10, 1),
+                  "the first waypoint is the start cell's middle and the last the goal cell's, not the positions asked for");
+        CHECK_MSG(route.waypoints.front() != from && route.waypoints.back() != to, "(the positions were not on the middles)");
+    }
+
+    // The way back is its own search, with the same price on ground that is all one cost, and the smoothed cells in the other order.
+    const NavRoute back = NavSystem::FindRoute(grid, bounds, to, from);
+    CHECK_MSG(back.found && back.cost == 148u && back.smoothed == (std::vector<Cell>{ { 10, 1 }, { 6, 6 }, { 4, 6 }, { 1, 1 } }),
+              "the way back: " + cellsText(back.smoothed));
+
+    // Scratch a caller holds changes nothing, however often it is used.
+    NavGrid::PathBuffers buffers;
+    CHECK_MSG(sameRoute(NavSystem::FindRoute(grid, bounds, from, to, &buffers), route), "with the caller's buffers: the same route");
+    CHECK_MSG(sameRoute(NavSystem::FindRoute(grid, bounds, to, from, &buffers), back), "and the other way, on the same buffers");
+    CHECK_MSG(sameRoute(NavSystem::FindRoute(grid, bounds, from, to, &buffers), route), "and the first again");
+
+    // It reads the costs and leaves the grid and its field alone.
+    NavGrid fielded = routeLevel();
+    fielded.Build({ Cell{ 10, 1 } });
+    const uint64_t hashBefore = fielded.Hash();
+    CHECK_MSG(NavSystem::FindRoute(fielded, bounds, from, to).found && fielded.FieldIsCurrent() && fielded.Hash() == hashBefore, "a route leaves the field and the grid's hash as they were");
+
+    // A start that is the goal's cell is a route of one place and no cost.
+    const NavRoute here = NavSystem::FindRoute(grid, bounds, from, from);
+    CHECK_MSG(here.found && here.cost == 0 && here.cells == (std::vector<Cell>{ { 1, 1 } }) && here.smoothed == here.cells && here.waypoints.size() == 1, "from a cell to itself: one place, no cost");
+}
+
+static void testARouteOnTheXYPlaneIsTheSameRouteLaidOutDownTheScreen() {
+    const NavGrid grid = routeLevel();
+    NavBounds sheet;
+    sheet.plane = NavBounds::Plane::XY;
+    sheet.origin = glm::vec3(2.0f, 5.0f, 0.0f);
+    sheet.cellSize = 0.5f;
+    // The third coordinate is the plane's normal, and is ignored as the height is on the ground.
+    const glm::vec3 from = sheet.CellCenter(1, 1) + glm::vec3(0.1f, 0.05f, 7.0f);
+    const glm::vec3 to = sheet.CellCenter(10, 1) + glm::vec3(-0.1f, -0.05f, -3.0f);
+    const NavRoute route = NavSystem::FindRoute(grid, sheet, from, to);
+    CHECK_MSG(route.found && route.cost == 148u && route.smoothed == (std::vector<Cell>{ { 1, 1 }, { 4, 6 }, { 6, 6 }, { 10, 1 } }), "the same cells as on the ground: " + cellsText(route.smoothed));
+    CHECK_MSG(route.waypoints == sheet.CellCenters(route.smoothed), "placed on the sheet");
+    if (route.waypoints.size() == 4) {
+        CHECK_MSG(route.waypoints[1].y < route.waypoints[0].y, "row 4 to 6 is further DOWN the screen than row 1: y falls as the row rises");
+        CHECK_MSG(route.waypoints[0].z == sheet.origin.z, "and every waypoint lies in the sheet's plane");
+    }
+}
+
+static void testARouteIsNotFoundWhereThePathIsNotAndSaysNothingMore() {
+    const NavGrid grid = routeLevel();
+    const NavBounds bounds = routeBounds();
+    const glm::vec3 inside = bounds.CellCenter(1, 1);
+    const glm::vec3 beyond = bounds.CellCenter(12, 3);                 // one column past the right edge
+    const glm::vec3 before = bounds.origin + glm::vec3(-0.01f, 0.0f, 0.1f);
+    const glm::vec3 below = bounds.CellCenter(3, 8);                   // one row past the far edge
+    for (const glm::vec3& outside : { beyond, before, below }) {
+        const NavRoute there = NavSystem::FindRoute(grid, bounds, inside, outside);
+        const NavRoute from = NavSystem::FindRoute(grid, bounds, outside, inside);
+        CHECK_MSG(routeIsEmpty(there) && routeIsEmpty(from), "a position outside the grid, as the goal or as the start, is not found and holds nothing");
+        CHECK_MSG(there.expanded == 0 && there.generated == 0 && from.expanded == 0 && from.generated == 0, "and no search began");
+    }
+
+    const NavRoute onAWall = NavSystem::FindRoute(grid, bounds, inside, bounds.CellCenter(5, 2));
+    const NavRoute fromAWall = NavSystem::FindRoute(grid, bounds, bounds.CellCenter(5, 2), inside);
+    CHECK_MSG(routeIsEmpty(onAWall) && routeIsEmpty(fromAWall), "a goal on a wall and a start on one are not found");
+
+    // A goal shut in by walls: the search ran and found nothing, and says what it did.
+    const NavGrid shut = FromPicture({ ".....", ".###.", ".#.#.", ".###.", "....." });
+    const NavRoute sealed = NavSystem::FindRoute(shut, bounds, bounds.CellCenter(0, 0), bounds.CellCenter(2, 2));
+    CHECK_MSG(routeIsEmpty(sealed), "a goal walled off from the start is not found");
+    const NavGrid::Path sealedPath = shut.FindPath(Cell{ 0, 0 }, Cell{ 2, 2 });
+    CHECK_MSG(sealed.expanded == sealedPath.expanded && sealed.generated == sealedPath.generated && sealed.expanded > 0, "and the counts are what the search did before it gave up: " + std::to_string(sealed.expanded));
+
+    NavGrid unsized;
+    CHECK_MSG(routeIsEmpty(NavSystem::FindRoute(unsized, bounds, inside, inside)), "an unsized grid holds no cell for either end");
+}
+
+static void testDrawPathDrawsLinesBetweenCellMiddlesAndARingOnTheEnd() {
+    const NavBounds bounds = routeBounds();
+    const std::vector<Cell> cells{ { 1, 1 }, { 4, 6 }, { 6, 6 }, { 10, 1 } };
+    const glm::vec4 colour(0.2f, 0.9f, 0.4f, 1.0f);
+
+    WorldShapes shapes;
+    NavSystem::DrawPath(bounds, cells, shapes, colour);
+    CHECK_MSG(shapes.LineCount() == 3 + 12, "three lines between four places and a ring of twelve segments: " + std::to_string(shapes.LineCount()));
+    const auto& vertices = shapes.Vertices();
+    CHECK_EQ(vertices.size(), size_t{ 30 });
+    if (vertices.size() != 30) return;
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK_MSG(vertices[i * 2].position == bounds.CellCenter(cells[i].x, cells[i].y) && vertices[i * 2 + 1].position == bounds.CellCenter(cells[i + 1].x, cells[i + 1].y),
+                  "line " + std::to_string(i) + " runs from one cell's middle to the next's, in order");
+    }
+    const glm::vec3 end = bounds.CellCenter(10, 1);
+    const float radius = bounds.cellSize / 3.0f;
+    bool onTheRing = true, inThePlane = true, coloured = true;
+    for (size_t i = 6; i < vertices.size(); ++i) {
+        onTheRing = onTheRing && std::abs(glm::length(vertices[i].position - end) - radius) < 1e-5f;
+        inThePlane = inThePlane && vertices[i].position.y == end.y;
+        coloured = coloured && vertices[i].color == colour;
+    }
+    for (size_t i = 0; i < 6; ++i) coloured = coloured && vertices[i].color == colour;
+    CHECK_MSG(onTheRing, "the ring is a third of a cell across and round the LAST cell's middle");
+    CHECK_MSG(inThePlane, "it lies in the ground plane (the height of the cell's middle)");
+    CHECK_MSG(coloured, "and everything is the colour asked for");
+
+    WorldShapes asDefault;
+    NavSystem::DrawPath(bounds, cells, asDefault);
+    CHECK_MSG(asDefault.LineCount() == 15 && asDefault.Vertices()[0].color == glm::vec4(1.0f, 0.85f, 0.2f, 0.95f), "the default colour is the amber one");
+
+    // The size of the thing drawn follows the list: nothing, the ring alone, a line and the ring.
+    WorldShapes none, one, two;
+    NavSystem::DrawPath(bounds, {}, none, colour);
+    NavSystem::DrawPath(bounds, { Cell{ 3, 3 } }, one, colour);
+    NavSystem::DrawPath(bounds, { Cell{ 3, 3 }, Cell{ 4, 3 } }, two, colour);
+    CHECK_MSG(none.LineCount() == 0 && one.LineCount() == 12 && two.LineCount() == 13, "no cells draw nothing, one cell the ring, two a line and the ring: " +
+              std::to_string(none.LineCount()) + ", " + std::to_string(one.LineCount()) + ", " + std::to_string(two.LineCount()));
+
+    // The two lists of a route, drawn in two colours over each other.
+    WorldShapes both;
+    const NavRoute route = NavSystem::FindRoute(routeLevel(), bounds, bounds.CellCenter(1, 1), bounds.CellCenter(10, 1));
+    NavSystem::DrawPath(bounds, route.cells, both, glm::vec4(1, 0, 0, 1));
+    NavSystem::DrawPath(bounds, route.smoothed, both, glm::vec4(0, 1, 0, 1));
+    CHECK_MSG(both.LineCount() == (route.cells.size() - 1 + 12) + (route.smoothed.size() - 1 + 12), "a route's cells and its smoothed cells draw as one list each: " + std::to_string(both.LineCount()));
+
+    // On the sheet the ring lies in the sheet.
+    NavBounds sheet;
+    sheet.plane = NavBounds::Plane::XY;
+    sheet.cellSize = 2.0f;
+    WorldShapes flat;
+    NavSystem::DrawPath(sheet, { Cell{ 1, 1 }, Cell{ 2, 4 } }, flat, colour);
+    const glm::vec3 flatEnd = sheet.CellCenter(2, 4);
+    bool flatRing = flat.Vertices().size() == 26;
+    for (size_t i = 2; i < flat.Vertices().size() && flatRing; ++i) {
+        flatRing = flat.Vertices()[i].position.z == flatEnd.z && std::abs(glm::length(flat.Vertices()[i].position - flatEnd) - sheet.cellSize / 3.0f) < 1e-5f;
+    }
+    CHECK_MSG(flatRing, "XY: a line, and a ring in the sheet's plane (z unchanged) round the last middle");
+}
+
 int main() {
     testTheHashSeesAWallMoveAndACostChange();
     testTheHashSeesTheGoalsAndWhetherTheFieldStillMatchesThem();
@@ -2003,5 +2191,13 @@ int main() {
     testHullsStampOnlyWithACacheAndAsTheBoxAroundTheirMeshBounds();
     testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptions();
 
-    return test::summary("test_nav", 80);
+    testARouteInWorldPositionsIsThePathSmoothedAndPlaced();
+    testARouteOnTheXYPlaneIsTheSameRouteLaidOutDownTheScreen();
+    testARouteIsNotFoundWhereThePathIsNotAndSaysNothingMore();
+    testDrawPathDrawsLinesBetweenCellMiddlesAndARingOnTheEnd();
+
+    // The floor is the count the suite measures (GCC 13.3, Release; the same in every configuration, since nothing here depends on the machine, a
+    // device or a sanitizer): it was 80 and a whole group of cases could fall out of main() with the suite still green. S24 raised it with its cases: the
+    // search and its oracle, smoothing, the stamp options (373 after step 4) and the route and its drawing (416).
+    return test::summary("test_nav", 416);
 }
