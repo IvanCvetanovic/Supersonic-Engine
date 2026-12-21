@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <limits>
 #include <string>
@@ -2255,6 +2257,91 @@ static void testDrawPathDrawsLinesBetweenCellMiddlesAndARingOnTheEnd() {
     CHECK_MSG(flatRing, "XY: a line, and a ring in the sheet's plane (z unchanged) round the last middle");
 }
 
+static void testACapsulesLocalCentreMovesItsFootprintAndItsHeightAndTheEntitysScaleMovesTheCentre() {
+    // A capsule is the box around it, and the box is where the collider's CENTRE is, not where the entity is: a character whose
+    // pivot is at its feet has a centre a metre up (the height window reads it), and a capsule offset along x is somewhere else on
+    // the grid. The capsules above all had a centre of zero, which is a case a footprint that ignored the centre passes.
+    entt::registry registry;
+    const entt::entity offset = navfix::AddCapsule(registry, glm::vec3(8.0f, 1.0f, 8.0f), 0.6f, 2.0f);
+    registry.get<CapsuleColliderComponent>(offset).center = glm::vec3(2.0f, 0.0f, 0.0f);   // world x 10: cells 9-10 (9.4 to 10.6), rows 7-8
+    const entt::entity scaled = navfix::AddCapsule(registry, glm::vec3(4.0f, 1.0f, 4.0f), 0.4f, 2.0f);
+    registry.get<TransformComponent>(scaled).scale = glm::vec3(2.0f, 1.0f, 2.0f);
+    registry.get<CapsuleColliderComponent>(scaled).center = glm::vec3(1.5f, 0.0f, 0.0f);
+    // the centre is carried by the scale (4 + 1.5 * 2 = 7), so is the radius (0.4 * 2 = 0.8): x 6.2 to 7.8, cells 6-7; z 3.2 to 4.8, rows 3-4
+    const entt::entity raised = navfix::AddCapsule(registry, glm::vec3(2.0f, 0.0f, 10.0f), 0.5f, 2.0f);
+    registry.get<CapsuleColliderComponent>(raised).center = glm::vec3(0.0f, 3.0f, 0.0f);   // height [2, 4]; cells 1-2, rows 9-10
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavBounds bounds;
+
+    const auto stamped = [&](NavStampOptions options) {
+        options.capsules = true;
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+    CHECK_MSG(stamped(NavStampOptions{}) ==
+                  rowsPicture({ "............", "............", "............", "......##....", "......##....", "............", "............",
+                                ".........##.", ".........##.", ".##.........", ".##.........", "............" }),
+              "each at its centre: the offset one two cells right of its pivot, the scaled one where scale puts its centre and its radius:" +
+                  stamped(NavStampOptions{}));
+    CHECK_MSG(stamped(heightWindow(3.0f, 5.0f)) ==
+                  rowsPicture({ "............", "............", "............", "............", "............", "............", "............",
+                                "............", "............", ".##.........", ".##.........", "............" }),
+              "and the height window is read at the centre's height: only the raised one reaches [3, 5]");
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.0f)) ==
+                  rowsPicture({ "............", "............", "............", "......##....", "......##....", "............", "............",
+                                ".........##.", ".........##.", "............", "............", "............" }),
+              "and the raised one, whose underside is at 2, is out of [0, 2] and the other two are not");
+}
+
+static void testAHullIsTheBoxAroundItsLocalBoundsWhereverTheMeshSitsAboutItsOrigin() {
+    // The hull of a mesh is rarely about its origin: a level piece modelled in a corner, a crate whose pivot is at its foot. The
+    // footprint is the box round the bounds, carried through the entity's matrix, which puts the box's centre at the bounds'
+    // CENTRE and its half-extent at HALF their span. The unit cube about the origin has a centre of zero and a half of one half,
+    // so a footprint that dropped the centre or took the corner for the half passes every hull above.
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "supersonic_test_nav_corner_cube.obj";
+    {
+        std::ofstream out(path);
+        out << "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nv 0 0 2\nv 2 0 2\nv 2 2 2\nv 0 2 2\n"
+               "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n";
+    }
+    ConvexHullCache cache;
+    const ConvexDecomposition* corner = cache.Get("", path.string());
+    CHECK_MSG(corner && corner->valid() && corner->boundsMin() == glm::vec3(0.0f) && corner->boundsMax() == glm::vec3(2.0f),
+              "the mesh is the cube from the origin to (2, 2, 2): its bounds are not about the origin");
+
+    entt::registry registry;
+    const entt::entity plain = navfix::AddCubeHull(registry, glm::vec3(4.0f, 0.0f, 4.0f), glm::vec3(1.0f));
+    registry.get<ConvexHullColliderComponent>(plain).sourcePrimitive.clear();
+    registry.get<ConvexHullColliderComponent>(plain).sourcePath = path.string();
+    const entt::entity stretched = navfix::AddCubeHull(registry, glm::vec3(4.0f, 0.0f, 9.0f), glm::vec3(1.5f, 1.0f, 1.0f));
+    registry.get<ConvexHullColliderComponent>(stretched).sourcePrimitive.clear();
+    registry.get<ConvexHullColliderComponent>(stretched).sourcePath = path.string();
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavBounds bounds;
+
+    NavStampOptions asked;
+    asked.hulls = &cache;
+    NavGrid grid = stampGrid();
+    NavSystem::StampColliders(registry, bounds, grid, asked);
+    // the first: bounds x 4 to 6, z 4 to 6 (cells 4-5, rows 4-5); the second: the centre is carried by the scale (x 4 + 1 * 1.5 = 5.5)
+    // and so is the span (3), x 4 to 7 (cells 4-6), z 9 to 11 (rows 9-10)
+    CHECK_MSG(wallPicture(grid) == rowsPicture({ "............", "............", "............", "............", "....##......", "....##......",
+                                                 "............", "............", "............", "....###.....", "....###.....", "............" }),
+              "at the box round the bounds, which sits at the bounds' centre and not at the origin:" + wallPicture(grid));
+
+    // And the height window reads the same box: the hull spans [0, 2] up, so a window from 1.9 meets it and one from 2 does not.
+    asked.minHeight = 1.9f;
+    NavGrid inWindow = stampGrid();
+    NavSystem::StampColliders(registry, bounds, inWindow, asked);
+    asked.minHeight = 2.0f;
+    NavGrid above = stampGrid();
+    NavSystem::StampColliders(registry, bounds, above, asked);
+    CHECK_MSG(wallCount(inWindow) == 4u + 6u && wallCount(above) == 0u, "the window is read at the hull's own height");
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 int main() {
     testTheHashSeesAWallMoveAndACostChange();
     testTheHashSeesTheGoalsAndWhetherTheFieldStillMatchesThem();
@@ -2325,6 +2412,8 @@ int main() {
     testTheHeightWindowIsZOnTheXYPlaneAndNotY();
     testCapsulesStampOnlyWhenAskedAndAsTheBoxAroundThem();
     testHullsStampOnlyWithACacheAndAsTheBoxAroundTheirMeshBounds();
+    testACapsulesLocalCentreMovesItsFootprintAndItsHeightAndTheEntitysScaleMovesTheCentre();
+    testAHullIsTheBoxAroundItsLocalBoundsWhereverTheMeshSitsAboutItsOrigin();
     testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptions();
 
     testARouteInWorldPositionsIsThePathSmoothedAndPlaced();
