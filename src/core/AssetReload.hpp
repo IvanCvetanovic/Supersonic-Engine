@@ -41,6 +41,8 @@ public:
     virtual bool ReloadAudio(const std::string& path) { (void)path; return false; }
     // The convex hull cache: the shape built from a model file.
     virtual bool InvalidateHull(const std::string& path) { (void)path; return false; }
+    // The heightfield cache (S25): the picture decoded from a heightmap file and every grid built from it, read again by the next step that asks.
+    virtual bool InvalidateHeightmap(const std::string& path) { (void)path; return false; }
     // The prefab serializer's parse cache, whole.
     virtual void ClearPrefabCache() {}
 };
@@ -53,7 +55,7 @@ struct Outcome {
 // picture. True for "x.png.meta", false for "x.png" and for ".meta" alone.
 bool IsMetaPath(const std::string& path);
 
-// Tells every owner a path may concern, in this order: editor, texture, mesh, UI image, environment, material, animation, audio, hull, then the prefab cache.
+// Tells every owner a path may concern, in this order: editor, texture, mesh, UI image, environment, material, animation, audio, hull, heightmap, then the prefab cache.
 // A `.meta` path tells only the texture and the UI image, of the asset it sits beside, and nobody else (not the editor, and not the prefab cache). Every owner
 // is asked whatever the others answered: an `||` here would be a reload that stopped at the first owner to say yes.
 Outcome Dispatch(const std::string& path, Targets& targets);

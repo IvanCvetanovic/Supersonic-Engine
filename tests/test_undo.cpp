@@ -1575,6 +1575,65 @@ static void testTheCameraRigSurvivesAnUndoAndPlayStopAndItsRuntimeIsNotAStep() {
     check("after Play and Stop");
 }
 
+// S25: a heightfield collider's Source (the picture or the raw file that is the terrain) survives an undo, a redo and a Play/Stop, all of which work by serialising the registry, and an edit
+// of it is a step of its own. A collider with no source is the old object: the case holds both on one entity's edit, so a path that fell out of the codec is a step that records nothing.
+static void testAHeightfieldsSourceSurvivesAnUndoAndPlayStopAndAnEditOfItIsAStep() {
+    entt::registry registry;
+    const auto ground = addEntity(registry, "Ground", glm::vec3(0.0f, -1.0f, 0.0f));
+    {
+        auto& terrain = registry.emplace<HeightfieldColliderComponent>(ground);
+        terrain.sourcePath = "assets/terrain/hills.png";
+        terrain.width = 17;
+        terrain.depth = 9;
+        terrain.heightScale = 12.5f;
+        terrain.thickness = 3.0f;
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when, const char* source) {
+        const auto* terrain = registry.try_get<HeightfieldColliderComponent>(find("Ground"));
+        CHECK_MSG(terrain != nullptr && terrain->sourcePath == source && terrain->width == 17u && terrain->depth == 9u && terrain->heightScale == 12.5f && terrain->thickness == 3.0f,
+                  when + ": the source and the rest of the collider are as authored");
+    };
+    check("before the undo", "assets/terrain/hills.png");
+    CHECK(history.Undo(registry));
+    check("after undo", "assets/terrain/hills.png");
+    CHECK(history.Redo(registry));
+    check("after redo", "assets/terrain/hills.png");
+
+    // Pointing the collider at another file is one step, and undoing it brings the first back; clearing the path is one more (back to the procedural terrain, the old one-line object).
+    auto* edited = registry.try_get<HeightfieldColliderComponent>(find("Ground"));
+    CHECK_MSG(edited != nullptr, "the collider is there to be edited");
+    if (edited == nullptr) return;
+    edited->sourcePath = "assets/terrain/dunes.r16";
+    CHECK_MSG(history.CommitIfChanged(registry), "another file is a step");
+    check("after the edit", "assets/terrain/dunes.r16");
+    CHECK(history.Undo(registry));
+    check("after undoing the edit", "assets/terrain/hills.png");
+    CHECK(history.Redo(registry));
+    registry.get<HeightfieldColliderComponent>(find("Ground")).sourcePath.clear();
+    CHECK_MSG(history.CommitIfChanged(registry), "clearing the path is a step");
+    check("with no source", "");
+    CHECK(history.Undo(registry));
+    check("after undoing the clear", "assets/terrain/dunes.r16");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.get<HeightfieldColliderComponent>(find("Ground")).sourcePath = "assets/terrain/during_play.png";   // live tuning, discarded at Stop
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop", "assets/terrain/dunes.r16");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1616,8 +1675,10 @@ static void runTests() {
     testTheSortingLayerYSortAndANineSliceSurviveAnUndoAndPlayStop();
     // S16.
     testTheCameraRigSurvivesAnUndoAndPlayStopAndItsRuntimeIsNotAStep();
+    // S25.
+    testAHeightfieldsSourceSurvivesAnUndoAndPlayStopAndAnEditOfItIsAStep();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-// (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; nothing here depends on the machine)
-TEST_MAIN("test_undo", 576)
+// (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine)
+TEST_MAIN("test_undo", 595)

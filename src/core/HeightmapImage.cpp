@@ -97,15 +97,18 @@ const char* stbReason() {
 
 } // namespace
 
-Heightmap::Format Heightmap::FormatOfPath(const std::string& path) {
+Heightmap::Format Heightmap::FormatOfPath(std::string_view path) {
     const size_t dot = path.find_last_of('.');
-    if (dot == std::string::npos) return Format::Unknown;
+    if (dot == std::string_view::npos) return Format::Unknown;
     const size_t slash = path.find_last_of("/\\");
-    if (slash != std::string::npos && dot < slash) return Format::Unknown;
-    std::string ext = path.substr(dot);
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (ext == ".png") return Format::Png;
-    if (ext == ".r16" || ext == ".raw") return Format::Raw16;
+    if (slash != std::string_view::npos && dot < slash) return Format::Unknown;
+    const std::string_view ext = path.substr(dot);
+    const auto is = [&ext](std::string_view lower) {
+        return ext.size() == lower.size() &&
+               std::equal(ext.begin(), ext.end(), lower.begin(), [](char a, char b) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a))) == b; });
+    };
+    if (is(".png")) return Format::Png;
+    if (is(".r16") || is(".raw")) return Format::Raw16;
     return Format::Unknown;
 }
 

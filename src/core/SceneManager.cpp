@@ -153,7 +153,7 @@ SerializationResult SceneManager::Prepare(const std::string& path) {
                 note(PrefetchKind::Clip, AssetPrefetch::ClipKey(ref.path), cache.RequestClip(ref.path));
                 break;
             default:
-                break;   // hulls, UI pictures, materials, cues and environments are not decoded ahead (core/AssetPrefetch.hpp)
+                break;   // hulls, heightmaps, UI pictures, materials, cues and environments are not decoded ahead (core/AssetPrefetch.hpp)
         }
     }
     const size_t asked = batch.entries.size();

@@ -1,10 +1,14 @@
 #pragma once
 
+#include <cstdint>
 #include <map>
+#include <string>
+#include <string_view>
 
 #include <entt/entt.hpp>
 
 #include "core/Heightfield.hpp"
+#include "core/HeightmapImage.hpp"
 
 namespace Supersonic {
 
@@ -19,6 +23,12 @@ struct HeightfieldColliderComponent;
 // the DESCRIPTOR rather than by entity, so a scene laid out from fifty
 // identical terrain tiles holds one grid rather than fifty.
 //
+// A collider that names a SOURCE (S25: a heightmap file) is keyed by the file
+// as well, and the decoded picture is kept once per file in a second map, shared
+// by every scale and thickness the file is used at: decoding a 2049 x 2049 PNG
+// is the expensive thing and multiplying it by a scale is not, so dragging the
+// Height Scale slider re-makes a grid and never re-reads the file.
+//
 // It lives in the registry's context next to PhysicsSettings, and for the same
 // reason: the systems here are stateless free functions over a registry, and a
 // file-static cache would outlive the scene that filled it and hand the next
@@ -26,31 +36,71 @@ struct HeightfieldColliderComponent;
 class HeightfieldCache {
 public:
     // Null when the descriptor cannot make a grid - a width below two, a
-    // thickness that is not a number. The failure is CACHED against the same
-    // key, so a broken collider costs one rejected build rather than one per
-    // step forever.
+    // thickness that is not a number, a source that is not a readable heightmap.
+    // The failure is CACHED against the same key, so a broken collider costs one
+    // rejected build rather than one per step forever, and a file that cannot be
+    // read is said ONCE in the log (category "HeightfieldCache"), with the file's
+    // name and why.
     //
-    // The returned pointer stays valid until the next Trim: std::map leaves
-    // its values where it put them, so every later Get in the same step - and
-    // there is one per terrain entity - leaves earlier answers exactly where
-    // they were.
+    // The returned pointer stays valid until the next Trim or Invalidate:
+    // std::map leaves its values where it put them, so every later Get in the
+    // same step - and there is one per terrain entity - leaves earlier answers
+    // exactly where they were.
     const Heightfield* Get(const HeightfieldColliderComponent& collider);
 
-    // Drops everything once the map has grown past the cap.
+    // Drops the picture decoded from one file and every grid built from it, so the
+    // next Get reads the file again. Returns how many entries went (pictures and
+    // grids). A path that decoded to nothing is still worth dropping: a failure is
+    // cached, so a file that could not be read stays a cached failure until
+    // somebody fixes it - and fixing it, or creating it, is exactly the event the
+    // asset watcher reports (AssetReload::Targets::InvalidateHeightmap).
     //
+    // Safe from the asset-watcher callback for the reason Trim is safe at the top
+    // of a step: both invalidate every pointer Get has handed out, and both run
+    // between steps rather than part way through a gather. A path is compared as
+    // written (the collider's own string), the way the hull cache's is.
+    size_t Invalidate(const std::string& path);
+
     // Called at the TOP of a step, before any pointer has been handed out, and
-    // that is the whole of why it is a separate method rather than a check
-    // inside Get. Clearing invalidates every pointer the map has ever returned;
-    // doing it part way through a gather would leave the terrains collected so
-    // far pointing at freed grids, which is a crash that needs more than
-    // thirty-two distinct terrains in one scene to reproduce and would
-    // therefore never be seen until it was.
+    // that is the whole of why it is a separate method rather than a check inside
+    // Get. Clearing invalidates every pointer the map has ever returned; doing it
+    // part way through a gather would leave the terrains collected so far pointing
+    // at freed grids, which is a crash that needs more than thirty-two distinct
+    // terrains in one scene to reproduce and would therefore never be seen until
+    // it was.
+    //
+    // Grids: dropped whole once the map holds kMaxFields of them or more than
+    // kMaxFieldBytes of heights (a 2049 x 2049 grid is 16.8 MB, and a slider writes
+    // a new scale every frame it moves). Pictures: kept until there are more than
+    // kMaxImages, and then only the ones the previous step asked for are kept (the
+    // hull cache's rule): a decode is the expensive thing, and a scene that really
+    // uses more than that keeps them.
     void Trim();
 
     // The registry's cache, created on first use.
     static HeightfieldCache& For(entt::registry& registry);
 
-    // How many distinct descriptors are kept before Trim drops the lot.
+    // What the STATE HASH reads of a collider's source (core/StateHash.cpp): whether
+    // it names one, whether the file decoded, and the content hash of what it
+    // decoded to. A pure function of the file (and of a raw file's size), never of
+    // what happens to be resident: it decodes through the cache when the picture is
+    // not there, so a world hashed cold and the same world hashed warm fold the same
+    // bits, and a recording made after a scene reload agrees with its replay in a
+    // fresh process at tick 0.
+    //
+    // It takes the registry by const reference because the hash does, and creates
+    // the cache in the registry's context when there is none yet (a const_cast, here
+    // and nowhere else): the context is a cache and holds nothing the hash reads
+    // as state, and the alternative, a decode on every call that a cold cache
+    // forced, would read a 2049 x 2049 file twice at the start of every run.
+    struct SourceDigest {
+        bool sourced{false};         // the collider names a file at all
+        bool ok{false};              // and it decoded
+        uint64_t contentHash{0};     // HeightmapImage::contentHash of what it decoded to, 0 when it did not
+    };
+    static SourceDigest DigestOf(const entt::registry& registry, const HeightfieldColliderComponent& collider);
+
+    // How many distinct grids are kept before Trim drops the lot.
     //
     // Not a memory budget - it is the inspector. Dragging the Height Scale
     // slider writes a new float every frame it moves, and each distinct value
@@ -59,27 +109,98 @@ public:
     // far above any real scene: a level built from distinct terrain tiles has a
     // handful, not thirty-two.
     static constexpr size_t kMaxFields = 32;
+    // Heights held by the grids, in bytes, before Trim drops the lot (S25). The count above does not bound a handful of large grids.
+    static constexpr uint64_t kMaxFieldBytes = uint64_t{128} * 1024 * 1024;
+    // Pictures kept before only the previous step's are.
+    static constexpr size_t kMaxImages = 8;
+
+    // What the suites read: how many files were decoded, ever (a hit costs none), and what is held now.
+    size_t ImageDecodes() const { return m_imageDecodes; }
+    size_t FieldCount() const { return m_fields.size(); }
+    size_t ImageCount() const { return m_images.size(); }
+    // The bytes of heights the grids hold.
+    uint64_t FieldBytes() const;
 
 private:
+    // A grid's key: what a lookup is made with. `source` is empty for the procedural terrain. `width` and `depth` are the collider's for the procedural terrain and
+    // for a raw file (whose size they are) and 0 for a PNG, which says its own: two colliders on one PNG with other numbers in those fields are one grid.
     struct Key {
+        std::string source;
         uint32_t width{0};
         uint32_t depth{0};
         float heightScale{0.0f};
         float thickness{0.0f};
+    };
 
-        bool operator<(const Key& other) const {
-            if (width != other.width) return width < other.width;
-            if (depth != other.depth) return depth < other.depth;
-            if (heightScale != other.heightScale) return heightScale < other.heightScale;
-            return thickness < other.thickness;
+    // The same, borrowed: the step looks a grid up once per terrain and once per query, and a path longer than the small-string limit is an allocation each time.
+    struct KeyView {
+        std::string_view source;
+        uint32_t width;
+        uint32_t depth;
+        float heightScale;
+        float thickness;
+    };
+
+    struct KeyLess {
+        using is_transparent = void;
+        static KeyView view(const Key& key) { return KeyView{key.source, key.width, key.depth, key.heightScale, key.thickness}; }
+        static KeyView view(const KeyView& key) { return key; }
+        template <typename L, typename R>
+        bool operator()(const L& lhs, const R& rhs) const {
+            const KeyView l = view(lhs);
+            const KeyView r = view(rhs);
+            if (l.source != r.source) return l.source < r.source;
+            if (l.width != r.width) return l.width < r.width;
+            if (l.depth != r.depth) return l.depth < r.depth;
+            if (l.heightScale != r.heightScale) return l.heightScale < r.heightScale;
+            return l.thickness < r.thickness;
         }
     };
+
+    // A decoded file's key: the path and, for a raw file only, the size the collider gave it.
+    struct ImageKey {
+        std::string path;
+        uint32_t width{0};
+        uint32_t depth{0};
+    };
+    struct ImageKeyView {
+        std::string_view path;
+        uint32_t width;
+        uint32_t depth;
+    };
+    struct ImageKeyLess {
+        using is_transparent = void;
+        static ImageKeyView view(const ImageKey& key) { return ImageKeyView{key.path, key.width, key.depth}; }
+        static ImageKeyView view(const ImageKeyView& key) { return key; }
+        template <typename L, typename R>
+        bool operator()(const L& lhs, const R& rhs) const {
+            const ImageKeyView l = view(lhs);
+            const ImageKeyView r = view(rhs);
+            if (l.path != r.path) return l.path < r.path;
+            if (l.width != r.width) return l.width < r.width;
+            return l.depth < r.depth;
+        }
+    };
+
+    struct Image {
+        HeightmapImage image;     // invalid when the decode failed, which is the cached failure
+        // The Trim generation this picture was last asked for in.
+        uint64_t lastUsed{0};
+    };
+
+    // The picture of a source, decoded on first ask and kept (a failure too, logged once). Never null.
+    Image& imageOf(std::string_view path, uint32_t rawWidth, uint32_t rawDepth);
 
     // By value rather than behind a pointer. A map node holding a Heightfield
     // does not move, so a caller's pointer survives every later insertion, and
     // a key whose build failed simply holds an INVALID field - which is the
     // cached failure, with nothing extra to represent it.
-    std::map<Key, Heightfield> m_fields;
+    std::map<Key, Heightfield, KeyLess> m_fields;
+    std::map<ImageKey, Image, ImageKeyLess> m_images;
+
+    // Advanced by every Trim; what Image::lastUsed is measured in.
+    uint64_t m_generation{0};
+    size_t m_imageDecodes{0};
 };
 
 } // namespace Supersonic

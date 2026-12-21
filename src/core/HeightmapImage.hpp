@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Supersonic {
@@ -43,7 +44,7 @@ struct HeightmapImage {
 struct Heightmap {
     // How a path's extension reads: .png, and .r16 or .raw (case does not matter), anything else Unknown.
     enum class Format { Unknown, Png, Raw16 };
-    static Format FormatOfPath(const std::string& path);
+    static Format FormatOfPath(std::string_view path);   // allocates nothing: HeightfieldCache asks it on every lookup
 
     // The largest file read (a 8192 x 8192 16-bit raw file is 128 MiB, and a PNG of it is never larger).
     static constexpr uint64_t kMaxFileBytes = 256ull * 1024 * 1024;

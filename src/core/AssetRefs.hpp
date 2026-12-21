@@ -27,6 +27,7 @@ class AssetWatcher;
 enum class AssetKind {
     Mesh,          // a model file, read by the MeshRegistry under the key "file:" + path
     Hull,          // a model file a hull collider is built from (ConvexHullCache), not a mesh anybody draws
+    Heightmap,     // a heightmap file (.png, .r16, .raw) a heightfield collider reads its surface from (HeightfieldCache, S25), not a picture anybody draws
     Texture,       // a picture read by the TextureRegistry
     UIImage,       // a picture read by the UIImageStore (the HUD's, one RGBA8 UNORM level)
     Material,      // a .material asset (MaterialLibrary)

@@ -640,13 +640,29 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     }
 
     if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(entity)) {
-        out << indent << "\"HeightfieldCollider\": { \"Width\": " << terrain->width
-            << ", \"Depth\": " << terrain->depth
-            << ", \"HeightScale\": " << terrain->heightScale
-            << ", \"Thickness\": " << terrain->thickness
-            << ", \"IsTrigger\": " << (terrain->isTrigger ? "true" : "false")
-            << ", \"Layer\": " << terrain->layer
-            << ", \"CollidesWith\": " << terrain->collidesWith << " },\n";
+        if (terrain->sourcePath.empty()) {
+            // The line it always was: a collider with no source (every procedural terrain) writes not one byte more, which is what lets the format stay as it is.
+            out << indent << "\"HeightfieldCollider\": { \"Width\": " << terrain->width
+                << ", \"Depth\": " << terrain->depth
+                << ", \"HeightScale\": " << terrain->heightScale
+                << ", \"Thickness\": " << terrain->thickness
+                << ", \"IsTrigger\": " << (terrain->isTrigger ? "true" : "false")
+                << ", \"Layer\": " << terrain->layer
+                << ", \"CollidesWith\": " << terrain->collidesWith << " },\n";
+        } else {
+            // S25: a heightmap file the surface is read from. An asset reference like the hull's, so it carries its identity beside its path (a picture has one;
+            // a raw file has none and is followed by its path). Width and Depth stay: a raw file has no header and they are its size.
+            out << indent << "\"HeightfieldCollider\": {\n";
+            writeAssetRef(out, indent, "Source", terrain->sourcePath, ",\n");
+            out << indent << "  \"Width\": " << terrain->width << ",\n"
+                << indent << "  \"Depth\": " << terrain->depth << ",\n"
+                << indent << "  \"HeightScale\": " << terrain->heightScale << ",\n"
+                << indent << "  \"Thickness\": " << terrain->thickness << ",\n"
+                << indent << "  \"IsTrigger\": " << (terrain->isTrigger ? "true" : "false") << ",\n"
+                << indent << "  \"Layer\": " << terrain->layer << ",\n"
+                << indent << "  \"CollidesWith\": " << terrain->collidesWith << "\n"
+                << indent << "},\n";
+        }
     }
 
     if (const auto* listener = registry.try_get<AudioListenerComponent>(entity)) {
@@ -1588,6 +1604,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             node["HeightfieldCollider"]["Layer"].AsNumber(CollisionLayer::kDefault));
         terrain.collidesWith = asU32(
             node["HeightfieldCollider"]["CollidesWith"].AsNumber(CollisionLayer::kAll));
+        // S25: absent in every file written before it, which is the empty path, which is the procedural terrain.
+        terrain.sourcePath = readAssetRef(node["HeightfieldCollider"], "Source");
     }
 
     if (node.Has("AudioListener")) {

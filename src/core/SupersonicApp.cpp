@@ -20,6 +20,7 @@
 #include "core/Log.hpp"
 #include "core/Profiler.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/HeightfieldCache.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/CameraSystem.hpp"
@@ -614,6 +615,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         // lying.
         bool InvalidateHull(const std::string& path) override {
             return ConvexHullCache::For(m_app.m_registry).Invalidate(path) > 0;
+        }
+        // And the terrain read from a heightmap picture or raw file (S25): the decoded picture and the grids made from it go, and the next step that asks
+        // reads the file again. Between steps, like the hull's, so no gather holds a grid it is about to lose.
+        bool InvalidateHeightmap(const std::string& path) override {
+            return HeightfieldCache::For(m_app.m_registry).Invalidate(path) > 0;
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap

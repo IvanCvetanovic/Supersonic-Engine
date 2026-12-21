@@ -5,13 +5,29 @@
 // tools/make_heightmap.py wrote (tests/fixtures/heightmap/), PNGs made in memory with a stored deflate stream (HeightmapTestFiles.hpp),
 // and files it writes under the temporary folder.
 //
+// Step 3 is the collider that names a file (HeightfieldColliderComponent::sourcePath): the cache that reads it once, says a failure once and
+// reads it again when the watcher says it changed; a ball that rests on what the file describes, and falls through a file that is not there;
+// the scene and the prefab carrying the path; the state hash covering the file's content and never the cache; a replay recorded on one file
+// and played against another, or none, diverging at tick 0. No Vulkan, no window.
+//
 // The conversion table and the fixtures' hashes are tools/terrain_ref.py's, a Python transcription of the same expression, and never what
 // this build printed; a row that disagrees with the C++ is a finding about the C++ or about that file.
 
 #include "HeightmapTestFiles.hpp"
 #include "TestHarness.hpp"
+#include "core/Components.hpp"
 #include "core/Heightfield.hpp"
+#include "core/HeightfieldCache.hpp"
 #include "core/HeightmapImage.hpp"
+#include "core/Input.hpp"
+#include "core/InputRecording.hpp"
+#include "core/Log.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/RecordingSession.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/StateHash.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -20,6 +36,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -546,6 +563,534 @@ void testTheFixturesAreWhatTheyAre() {
     CHECK_MSG(fs::file_size(kRamp16Png, ec) < 400 && fs::file_size(kSteps8Png, ec) < 400, "the fixtures are a few hundred bytes");
 }
 
+
+// --- step 3: a collider that names a file ---------------------------------------------------------------------------------
+
+// A raw terrain file in `folder`: width x depth samples, row-major, from sample(x, z). Returns its path as the colliders write it (forward slashes).
+template <typename F>
+std::string writeRaw(const fs::path& folder, const char* name, uint32_t width, uint32_t depth, F sample) {
+    std::vector<uint16_t> samples;
+    for (uint32_t z = 0; z < depth; ++z) {
+        for (uint32_t x = 0; x < width; ++x) samples.push_back(static_cast<uint16_t>(sample(x, z)));
+    }
+    const fs::path file = folder / name;
+    CHECK_MSG(heightmapfiles::writeBytes(file, heightmapfiles::rawBytes16(samples)), "the raw file is written");
+    return file.generic_string();
+}
+
+HeightfieldColliderComponent sourcedCollider(const std::string& path, uint32_t width, uint32_t depth, float scale = 1.0f, float thickness = 4.0f) {
+    HeightfieldColliderComponent collider;
+    collider.sourcePath = path;
+    collider.width = width;
+    collider.depth = depth;
+    collider.heightScale = scale;
+    collider.thickness = thickness;
+    return collider;
+}
+
+int loggedCount(Log::Level level, const std::string& category, const std::string& needle) {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == level && entry.category == category && entry.message.find(needle) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+bool gridIsTheConversionOf(const Heightfield& field, const std::vector<uint16_t>& samples, uint32_t white, float scale) {
+    if (field.heights().size() != samples.size()) return false;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        if (bitsOf(field.heights()[i]) != bitsOf(Heightmap::HeightOf(samples[i], white, scale))) return false;
+    }
+    return true;
+}
+
+void testTheCacheReadsAFileOnceAndSharesItAcrossScales() {
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+
+    // A PNG says its own size: the 99 x 7 the collider carries is ignored for it.
+    HeightfieldColliderComponent collider = sourcedCollider(kRamp16Png, 99, 7);
+    const Heightfield* ramp = cache.Get(collider);
+    CHECK_MSG(ramp != nullptr && ramp->valid(), "a collider on a PNG has a grid");
+    if (ramp == nullptr) return;
+    CHECK_MSG(ramp->width() == 8u && ramp->depth() == 6u, "of the picture's size, not the collider's");
+    CHECK_MSG(gridIsTheConversionOf(*ramp, ramp16Samples(), 65535, 1.0f), "whose heights are the conversion of the file's samples, every bit");
+    CHECK_EQ(cache.ImageDecodes(), size_t{1});
+
+    HeightfieldColliderComponent elsewhere = sourcedCollider(kRamp16Png, 3, 3);
+    CHECK_MSG(cache.Get(elsewhere) == ramp, "two colliders on one PNG with other width and depth numbers are one grid");
+    CHECK_MSG(cache.Get(collider) == ramp, "and asking again is the same grid, with no read");
+    CHECK_EQ(cache.ImageDecodes(), size_t{1});
+
+    // Another scale is another grid and is not another read of the file.
+    collider.heightScale = 2.5f;
+    const Heightfield* taller = cache.Get(collider);
+    CHECK_MSG(taller != nullptr && taller != ramp && taller->valid(), "another height scale is another grid");
+    CHECK_MSG(taller != nullptr && gridIsTheConversionOf(*taller, ramp16Samples(), 65535, 2.5f), "made from the same samples");
+    collider.thickness = 1.0f;
+    const Heightfield* thinner = cache.Get(collider);
+    CHECK_MSG(thinner != nullptr && thinner != taller && thinner->valid() && thinner->thickness() == 1.0f, "and so is another thickness");
+    CHECK_EQ(cache.ImageDecodes(), size_t{1});
+    CHECK_EQ(cache.FieldCount(), size_t{3});
+    CHECK_EQ(cache.ImageCount(), size_t{1});
+
+    // A raw file has no header: the collider's width and depth are its size, and they are part of the key.
+    const Heightfield* raw = cache.Get(sourcedCollider(kRamp16Raw, 8, 6));
+    CHECK_MSG(raw != nullptr && raw->width() == 8u && raw->depth() == 6u, "a raw file of 8 x 6 is 8 x 6");
+    CHECK_MSG(raw != nullptr && gridIsTheConversionOf(*raw, ramp16Samples(), 65535, 1.0f), "and the same terrain as the PNG of the same numbers");
+    const Heightfield* turned = cache.Get(sourcedCollider(kRamp16Raw, 6, 8));
+    CHECK_MSG(turned != nullptr && turned != raw && turned->width() == 6u && turned->depth() == 8u, "the same 96 bytes as 6 x 8 are another grid");
+    CHECK_EQ(cache.ImageDecodes(), size_t{3});
+
+    // Nothing of this touches the procedural terrain.
+    const Heightfield* hills = cache.Get(HeightfieldColliderComponent{});
+    CHECK_MSG(hills != nullptr && hills->width() == 64u && hills->depth() == 64u, "a collider with no source is the procedural terrain as before");
+    CHECK_EQ(cache.ImageDecodes(), size_t{3});
+}
+
+void testAFileThatCannotBeReadIsSaidOnceAndCached() {
+    const fs::path folder = scratchFolder("failures");
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    Log::Clear();
+
+    const std::string missing = (folder / "nothing.png").generic_string();
+    HeightfieldColliderComponent collider = sourcedCollider(missing, 8, 8);
+    for (int step = 0; step < 5; ++step) CHECK_MSG(cache.Get(collider) == nullptr, "a file that is not there is no grid");
+    CHECK_EQ(cache.ImageDecodes(), size_t{1});
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "nothing.png") == 1, "and it is said once, with the file's name, over five steps");
+    collider.thickness = 2.0f;
+    CHECK_MSG(cache.Get(collider) == nullptr && cache.ImageDecodes() == 1, "another thickness of the same missing file reads nothing more");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "nothing.png") == 1, "and says nothing more");
+
+    // A raw file of the wrong length: the sentence has both lengths.
+    const std::string shortFile = writeRaw(folder, "short.r16", 5, 4, [](uint32_t x, uint32_t z) { return x + z; });
+    CHECK_MSG(cache.Get(sourcedCollider(shortFile, 8, 8)) == nullptr, "a raw file of 40 bytes is not 8 x 8");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "128") == 1 && loggedCount(Log::Level::Error, "HeightfieldCache", "40") >= 1, "the sentence says what it expected and what it got");
+    CHECK_MSG(cache.Get(sourcedCollider(shortFile, 5, 4)) != nullptr, "and the same file is a grid at its own size");
+
+    // Not a heightmap by its extension.
+    const fs::path jpeg = folder / "photo.jpg";
+    CHECK(heightmapfiles::writeBytes(jpeg, {1, 2, 3}));
+    CHECK_MSG(cache.Get(sourcedCollider(jpeg.generic_string(), 8, 8)) == nullptr, "a JPEG is no heightmap");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "not a heightmap file") == 1, "and the log says that");
+
+    // A scale that is not a number never reaches the file.
+    const size_t decodes = cache.ImageDecodes();
+    HeightfieldColliderComponent bad = sourcedCollider(kRamp16Png, 8, 6, std::numeric_limits<float>::quiet_NaN());
+    CHECK_MSG(cache.Get(bad) == nullptr && cache.ImageDecodes() == decodes, "a NaN scale is refused before any read, as it always was");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+void testInvalidateReadsTheFileAgainAndSeesOneThatAppears() {
+    const fs::path folder = scratchFolder("invalidate");
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+
+    const std::string path = writeRaw(folder, "hills.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 1000; });
+    const HeightfieldColliderComponent collider = sourcedCollider(path, 4, 3);
+    const Heightfield* first = cache.Get(collider);
+    CHECK_MSG(first != nullptr && gridIsTheConversionOf(*first, {0, 1000, 2000, 3000, 0, 1000, 2000, 3000, 0, 1000, 2000, 3000}, 65535, 1.0f), "the file as it was");
+
+    // The file changes on disk. Nothing has said so: the cache still holds what it read, which is what the solver is colliding.
+    writeRaw(folder, "hills.r16", 4, 3, [](uint32_t x, uint32_t) { return 9000 + x * 10; });
+    CHECK_MSG(cache.Get(collider) == first, "an edit nobody reported is not read");
+    CHECK_EQ(cache.Invalidate((folder / "other.r16").generic_string()), size_t{0});
+    CHECK_MSG(cache.Get(collider) == first && cache.ImageDecodes() == 1, "and another file's change leaves it alone");
+
+    CHECK_EQ(cache.Invalidate(path), size_t{2});   // the picture and the one grid made from it
+    const Heightfield* second = cache.Get(collider);
+    CHECK_MSG(second != nullptr && gridIsTheConversionOf(*second, {9000, 9010, 9020, 9030, 9000, 9010, 9020, 9030, 9000, 9010, 9020, 9030}, 65535, 1.0f),
+              "after the watcher says it changed, the next ask reads the new numbers");
+    CHECK_EQ(cache.ImageDecodes(), size_t{2});
+
+    // A file that was missing and then appears: the failure was cached, and fixing it is the event Invalidate answers.
+    const std::string later = (folder / "later.r16").generic_string();
+    const HeightfieldColliderComponent waiting = sourcedCollider(later, 4, 3);
+    Log::Clear();
+    CHECK_MSG(cache.Get(waiting) == nullptr, "no file, no grid");
+    writeRaw(folder, "later.r16", 4, 3, [](uint32_t, uint32_t z) { return z * 20000; });
+    CHECK_MSG(cache.Get(waiting) == nullptr, "and a file that appears is not seen until it is reported");
+    CHECK_EQ(cache.Invalidate(later), size_t{2});   // the failed picture and the failed grid
+    const Heightfield* appeared = cache.Get(waiting);
+    CHECK_MSG(appeared != nullptr && appeared->valid(), "a path that decoded to nothing is dropped too, and then it reads");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "later.r16") == 1, "the failure was said once, before the file came");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+void testTrimKeepsThePicturesAThrongNeedsAndBoundsTheGrids() {
+    const fs::path folder = scratchFolder("trim");
+    std::vector<std::string> paths;
+    for (int i = 0; i < 10; ++i) {
+        paths.push_back(writeRaw(folder, ("f" + std::to_string(i) + ".r16").c_str(), 4, 4, [i](uint32_t x, uint32_t z) { return x * 100 + z + static_cast<uint32_t>(i); }));
+    }
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    cache.Trim();
+    for (const std::string& path : paths) CHECK(cache.Get(sourcedCollider(path, 4, 4)) != nullptr);
+    CHECK_EQ(cache.ImageCount(), size_t{10});
+    CHECK_EQ(cache.ImageDecodes(), size_t{10});
+
+    cache.Trim();
+    CHECK_MSG(cache.ImageCount() == 10, "ten pictures over the cap of eight stay while the step before asked for all ten: a scene that needs them does not read them every step");
+    for (int i = 0; i < 2; ++i) CHECK(cache.Get(sourcedCollider(paths[i], 4, 4)) != nullptr);
+    cache.Trim();
+    CHECK_MSG(cache.ImageCount() == 2, "and when only two were asked for, the other eight go");
+    CHECK_EQ(cache.ImageDecodes(), size_t{10});
+    CHECK_MSG(cache.Get(sourcedCollider(paths[7], 4, 4)) != nullptr && cache.ImageDecodes() == 10, "a grid that is still held needs no picture, and the one that went is not read for it");
+    CHECK(cache.Get(sourcedCollider(paths[7], 4, 4, 3.0f)) != nullptr);
+    CHECK_MSG(cache.ImageDecodes() == 11, "a picture that went is read again when a grid that is not held needs it");
+    for (int i = 0; i < 6; ++i) cache.Trim();
+    CHECK_MSG(cache.ImageCount() == 3, "under the cap nothing is dropped, however long it was unused");
+
+    // A grid that is hit keeps its picture: ask only for grids already made (no picture lookup of their own) and the pictures of the last step are the ones they came from.
+    cache.Trim();
+    cache.Trim();
+    CHECK(cache.Get(sourcedCollider(paths[0], 4, 4)) != nullptr);
+    cache.Trim();
+    CHECK_MSG(cache.ImageCount() >= 1 && cache.Get(sourcedCollider(paths[0], 4, 4)) != nullptr, "a grid that was asked for kept its picture through a Trim");
+    const size_t decodesNow = cache.ImageDecodes();
+    CHECK_MSG(cache.Get(sourcedCollider(paths[0], 4, 4)) != nullptr && cache.ImageDecodes() == decodesNow, "and asking for it again reads nothing");
+
+    // The grids: a slider writes a new scale every frame. Thirty-one are kept, the thirty-second empties the map, and the pictures stay.
+    entt::registry slid;
+    HeightfieldCache& sliding = HeightfieldCache::For(slid);
+    HeightfieldColliderComponent slider = sourcedCollider(paths[0], 4, 4);
+    for (int i = 0; i < 31; ++i) {
+        slider.heightScale = 1.0f + static_cast<float>(i);
+        CHECK(sliding.Get(slider) != nullptr);
+    }
+    sliding.Trim();
+    CHECK_MSG(sliding.FieldCount() == 31, "thirty-one grids are under the cap");
+    slider.heightScale = 99.0f;
+    CHECK(sliding.Get(slider) != nullptr);
+    CHECK_EQ(sliding.FieldCount(), HeightfieldCache::kMaxFields);
+    sliding.Trim();
+    CHECK_MSG(sliding.FieldCount() == 0, "the thirty-second empties them, at the top of the next step");
+    CHECK_MSG(sliding.ImageCount() == 1, "and not the pictures");
+
+    // The bytes: a 2049 x 2049 grid is 16.8 MB, and eight of them are past 128 MiB although eight is far under the count.
+    const std::string big = writeRaw(folder, "big.r16", 2049, 2049, [](uint32_t x, uint32_t z) { return (x * 31 + z * 17) & 0xFFFF; });
+    entt::registry heavy;
+    HeightfieldCache& fresh = HeightfieldCache::For(heavy);
+    fresh.Trim();
+    for (int i = 0; i < 7; ++i) CHECK(fresh.Get(sourcedCollider(big, 2049, 2049, 1.0f + static_cast<float>(i))) != nullptr);
+    const uint64_t perGrid = uint64_t{2049} * 2049 * sizeof(float);
+    CHECK_MSG(fresh.FieldBytes() == 7 * perGrid && fresh.FieldBytes() < HeightfieldCache::kMaxFieldBytes, "seven of them are under the budget");
+    fresh.Trim();
+    CHECK_MSG(fresh.FieldCount() == 7, "and kept");
+    CHECK(fresh.Get(sourcedCollider(big, 2049, 2049, 8.0f)) != nullptr);
+    CHECK_MSG(fresh.FieldBytes() == 8 * perGrid && fresh.FieldBytes() > HeightfieldCache::kMaxFieldBytes, "the eighth is past it");
+    fresh.Trim();
+    CHECK_MSG(fresh.FieldCount() == 0, "and the grids are dropped, at the top of the next step");
+    CHECK_MSG(fresh.ImageCount() == 1 && fresh.ImageDecodes() == 1, "the 8 MB file was read once for all eight");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// --- physics over a file ----------------------------------------------------------------------------------------------------
+
+entt::entity makeFileTerrain(entt::registry& registry, const std::string& path, uint32_t width, uint32_t depth, float scale, const glm::vec3& position = glm::vec3(0.0f)) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    registry.emplace<HeightfieldColliderComponent>(entity, sourcedCollider(path, width, depth, scale));
+    return entity;
+}
+
+entt::entity makeBall(entt::registry& registry, const glm::vec3& position, float radius = 0.5f) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    registry.emplace<RigidBodyComponent>(entity).mass = 1.0f;
+    registry.emplace<SphereColliderComponent>(entity).radius = radius;
+    return entity;
+}
+
+void stepSeconds(entt::registry& registry, float seconds) {
+    const float step = 1.0f / 60.0f;
+    for (float t = 0.0f; t < seconds; t += step) PhysicsSystem::Update(registry, step);
+}
+
+void testABallRestsOnWhatTheFileDescribesAndFallsThroughAFileThatIsNotThere() {
+    const fs::path folder = scratchFolder("physics");
+
+    // A plateau: every sample white, so the surface is exactly the height scale (2 m) everywhere, 17 x 17 m, centred on the entity.
+    const std::string plateau = writeRaw(folder, "plateau.r16", 17, 17, [](uint32_t, uint32_t) { return 65535u; });
+    {
+        entt::registry registry;
+        makeFileTerrain(registry, plateau, 17, 17, 2.0f);
+        const entt::entity ball = makeBall(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        stepSeconds(registry, 3.0f);
+        const float y = registry.get<TransformComponent>(ball).position.y;
+        CHECK_MSG(std::fabs(y - 2.5f) < 0.05f, "a ball dropped on a file of white rests on it, a radius above the scale: y = " + std::to_string(y));
+        CHECK_MSG(glm::length(registry.get<RigidBodyComponent>(ball).velocity) < 0.5f, "and has come to rest");
+
+        const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(1.0f, 10.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f), 20.0f);
+        CHECK_MSG(hit.hit && std::fabs(hit.distance - 8.0f) < 1e-3f, "a ray down onto it meets the surface the file describes (8 m from 10 m up)");
+        CHECK_MSG(PhysicsSystem::IsGrounded(registry, glm::vec3(4.0f, 2.05f, 4.0f)), "IsGrounded sees it");
+        CHECK_MSG(!PhysicsSystem::IsGrounded(registry, glm::vec3(4.0f, 3.5f, 4.0f)), "and does not see it from a metre and a half up");
+    }
+
+    // The control: the same world, the file not there. Nothing else stops the ball, and nothing is said every step.
+    {
+        entt::registry registry;
+        makeFileTerrain(registry, (folder / "nothing.r16").generic_string(), 17, 17, 2.0f);
+        const entt::entity ball = makeBall(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        Log::Clear();
+        stepSeconds(registry, 3.0f);
+        CHECK_MSG(registry.get<TransformComponent>(ball).position.y < -20.0f, "with the file missing the ball falls through: there is no surface");
+        CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "nothing.r16") == 1, "the physics step and the queries said it once between them");
+        CHECK_MSG(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 50.0f, ball).hit, "and a ray (that ignores the ball) finds nothing");
+    }
+
+    // A ramp: 33 x 33, rising along +x. The ball put on it rolls to -x, down, and the surface under it is the file's.
+    const std::string ramp = writeRaw(folder, "ramp.r16", 33, 33, [](uint32_t x, uint32_t) { return x * 2047u; });
+    {
+        entt::registry registry;
+        const entt::entity terrain = makeFileTerrain(registry, ramp, 33, 33, 8.0f);
+        const HeightfieldColliderComponent& collider = registry.get<HeightfieldColliderComponent>(terrain);
+        const Heightfield* field = HeightfieldCache::For(registry).Get(collider);
+        CHECK_MSG(field != nullptr, "the ramp is a grid");
+        if (field == nullptr) return;
+        float surface = 0.0f;
+        // Vertex (16, 16) of a 33 x 33 grid is at (-0.5, -0.5): the grid is centred as the mesh is, on 16.5.
+        CHECK_MSG(field->HeightAt(-0.5f, -0.5f, surface), "the middle of the ramp is on the grid");
+        const float expected = Heightmap::HeightOf(static_cast<uint16_t>(16 * 2047), 65535, 8.0f);
+        CHECK_MSG(std::fabs(surface - expected) < 1e-5f, "at the height the file's sample gives it");
+
+        const float startHeight = surface + 0.5f;
+        const entt::entity ball = makeBall(registry, glm::vec3(-0.5f, startHeight, -0.5f));
+        stepSeconds(registry, 1.5f);
+        const glm::vec3 where = registry.get<TransformComponent>(ball).position;
+        CHECK_MSG(where.x < -1.0f && where.y < startHeight - 0.2f, "put on the ramp, the ball rolls to -x and down: " + std::to_string(where.x) + ", " + std::to_string(where.y));
+        float under = 0.0f;
+        CHECK_MSG(field->HeightAt(where.x, where.z, under) && where.y > under && where.y < under + 0.7f, "and is on the file's surface, not through it");
+    }
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// --- the scene, the prefab -----------------------------------------------------------------------------------------------
+
+void testASceneAndAPrefabCarryTheSourceAndAnEmptyOneWritesTheOldLine() {
+    const std::string source = "tests/fixtures/heightmap/ramp16.png";
+    {
+        entt::registry registry;
+        const entt::entity plain = registry.create();
+        registry.emplace<TagComponent>(plain, "Hills");
+        registry.emplace<HeightfieldColliderComponent>(plain);
+        const std::string text = SceneSerializer::SerializeToString(registry);
+        CHECK_MSG(text.find("\"HeightfieldCollider\": { \"Width\": 64, \"Depth\": 64, \"HeightScale\": 0.6, \"Thickness\": 4, \"IsTrigger\": false, \"Layer\": 1, \"CollidesWith\": 4294967295 },") !=
+                      std::string::npos,
+                  "a collider with no source writes the line it always did");
+        CHECK_MSG(text.find("\"Source\"") == std::string::npos, "and not one key more");
+
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+        size_t count = 0;
+        for (const auto entity : loaded.view<HeightfieldColliderComponent>()) {
+            ++count;
+            CHECK_MSG(loaded.get<HeightfieldColliderComponent>(entity).sourcePath.empty(), "and it reads back with none");
+        }
+        CHECK_EQ(count, size_t{1});
+    }
+    {
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TagComponent>(entity, "Mountain");
+        auto& collider = registry.emplace<HeightfieldColliderComponent>(entity, sourcedCollider(source, 8, 6, 12.5f, 7.0f));
+        collider.layer = 4;
+        collider.isTrigger = true;
+        const std::string text = SceneSerializer::SerializeToString(registry);
+        CHECK_MSG(text.find("\"Source\": \"" + source + "\"") != std::string::npos, "a collider with a source writes it under the key the hull's uses");
+
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+        const auto view = loaded.view<HeightfieldColliderComponent>();
+        CHECK_EQ(view.size(), size_t{1});
+        for (const auto entity2 : view) {
+            const auto& back = loaded.get<HeightfieldColliderComponent>(entity2);
+            CHECK_MSG(back.sourcePath == source, "the scene brings the source back");
+            CHECK_MSG(back.width == 8u && back.depth == 6u && back.heightScale == 12.5f && back.thickness == 7.0f && back.layer == 4u && back.isTrigger,
+                      "with every number the collider had (a raw file's size is its Width and Depth)");
+        }
+
+        // The prefab goes through the same codec.
+        const std::string prefab = (fs::temp_directory_path() / "supersonic_test_heightmap" / "mountain.prefab").string();
+        std::error_code ignored;
+        fs::create_directories(fs::path(prefab).parent_path(), ignored);
+        CHECK(PrefabSerializer::SavePrefab(registry, entity, prefab).ok);
+        entt::registry spawned;
+        const entt::entity clone = PrefabSerializer::InstantiatePrefab(spawned, prefab);
+        CHECK_MSG(clone != entt::null && spawned.all_of<HeightfieldColliderComponent>(clone) && spawned.get<HeightfieldColliderComponent>(clone).sourcePath == source,
+                  "and so does a prefab");
+        fs::remove(prefab, ignored);
+    }
+    {
+        // A scene written before this existed has no Source and no Guid: it is the procedural terrain.
+        entt::registry loaded;
+        const std::string old = "{ \"Version\": 1, \"Entities\": [ { \"Tag\": \"Old\", \"HeightfieldCollider\": { \"Width\": 40, \"Depth\": 30, \"HeightScale\": 1.5, \"Thickness\": 3 } } ] }";
+        const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, old);
+        CHECK_MSG(result.ok, result.message);
+        for (const auto entity : loaded.view<HeightfieldColliderComponent>()) {
+            const auto& c = loaded.get<HeightfieldColliderComponent>(entity);
+            CHECK_MSG(c.sourcePath.empty() && c.width == 40u && c.depth == 30u, "an older scene has no source");
+        }
+    }
+}
+
+// --- the state hash ------------------------------------------------------------------------------------------------------
+
+uint64_t hashOfAWorldWithATerrainOn(const std::string& path, uint32_t width, uint32_t depth, bool warm = false) {
+    entt::registry registry;
+    makeFileTerrain(registry, path, width, depth, 1.0f);
+    if (warm) HeightfieldCache::For(registry).Get(registry.get<HeightfieldColliderComponent>(*registry.view<HeightfieldColliderComponent>().begin()));
+    return StateHash::Compute(registry);
+}
+
+void testTheHashCoversTheFileAndNotTheCache() {
+    const fs::path folder = scratchFolder("hash");
+    const std::string a = writeRaw(folder, "a.r16", 4, 4, [](uint32_t x, uint32_t z) { return x * 900 + z * 31; });
+    const std::string b = writeRaw(folder, "b.r16", 4, 4, [](uint32_t x, uint32_t z) { return x * 900 + z * 31 + (x == 3 && z == 3 ? 1 : 0); });
+    const std::string aCopy = writeRaw(folder, "elsewhere.r16", 4, 4, [](uint32_t x, uint32_t z) { return x * 900 + z * 31; });
+
+    const uint64_t hashA = hashOfAWorldWithATerrainOn(a, 4, 4);
+    CHECK_MSG(hashA == hashOfAWorldWithATerrainOn(a, 4, 4), "the same world hashes alike");
+    CHECK_MSG(hashA == hashOfAWorldWithATerrainOn(a, 4, 4, true), "cold or warm: a cache that was filled by the step is not state");
+    CHECK_MSG(hashOfAWorldWithATerrainOn(b, 4, 4) != hashA, "one sample of one file is another world");
+    CHECK_MSG(hashOfAWorldWithATerrainOn(aCopy, 4, 4) == hashA, "the same bytes under another name are the same world: the path is authored, the content is state");
+    CHECK_MSG(hashOfAWorldWithATerrainOn((folder / "gone.r16").generic_string(), 4, 4) != hashA, "a file that is not there is another world");
+    CHECK_MSG(hashOfAWorldWithATerrainOn(a, 2, 8) != hashA, "a raw file read as 2 x 8 (it is 16 samples, 32 bytes: it reads) is another grid");
+    CHECK_MSG(hashOfAWorldWithATerrainOn(a, 4, 5) != hashA, "and one read as the wrong size, which fails, is another world still");
+    CHECK_MSG(hashOfAWorldWithATerrainOn(a, 4, 5) == hashOfAWorldWithATerrainOn((folder / "gone.r16").generic_string(), 4, 4),
+              "a file that cannot be read folds the same failure whatever the reason");
+
+    // What the cache holds is the file as it was read. A decode is a cache fill: the hash decodes through the registry's cache once, and an Invalidate that makes it decode
+    // again changes nothing.
+    {
+        entt::registry registry;
+        makeFileTerrain(registry, a, 4, 4, 1.0f);
+        const uint64_t cold = StateHash::Compute(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        CHECK_EQ(cache.ImageDecodes(), size_t{1});
+        CHECK_MSG(StateHash::Compute(registry) == cold && cache.ImageDecodes() == 1, "a second hash reads nothing");
+        CHECK_EQ(cache.Invalidate(a), size_t{1});
+        CHECK_MSG(StateHash::Compute(registry) == cold && cache.ImageDecodes() == 2, "and one after the cache lost the picture reads it again and agrees");
+
+        // The file is edited and the watcher reports it: the world is another world from then on, which is the point.
+        writeRaw(folder, "a.r16", 4, 4, [](uint32_t x, uint32_t z) { return x * 900 + z * 31 + 5; });
+        CHECK_MSG(StateHash::Compute(registry) == cold, "an edit nobody reported is not in the hash either: it hashes what the solver collides");
+        cache.Invalidate(a);
+        CHECK_MSG(StateHash::Compute(registry) != cold, "a reported edit is");
+    }
+
+    // Authored numbers stay out of it, as every collider's do.
+    {
+        entt::registry registry;
+        makeFileTerrain(registry, b, 4, 4, 1.0f);
+        const uint64_t one = StateHash::Compute(registry);
+        registry.get<HeightfieldColliderComponent>(*registry.view<HeightfieldColliderComponent>().begin()).heightScale = 9.0f;
+        CHECK_MSG(StateHash::Compute(registry) == one, "the height scale is authored and not hashed");
+    }
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// --- a recording made on one file ----------------------------------------------------------------------------------------
+
+struct TerrainRun {
+    entt::registry registry;
+    entt::entity ball{entt::null};
+
+    TerrainRun(const std::string& path, uint32_t width, uint32_t depth) {
+        registry.ctx().emplace<SimulationClock>().fixedDelta = 1.0f / 60.0f;
+        makeFileTerrain(registry, path, width, depth, 2.0f);
+        ball = makeBall(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+    }
+
+    // One tick as the app has it for what this checks: the session's step (the recorded input or the capture, and the checkpoint compared before the tick), then physics.
+    bool tick(RecordingSession& session) {
+        auto& clock = registry.ctx().get<SimulationClock>();
+        if (!session.Step(registry, clock.runTick)) return false;
+        PhysicsSystem::Update(registry, clock.fixedDelta);
+        ++clock.tick;
+        ++clock.runTick;
+        Input::EndReplayedTick();
+        return true;
+    }
+};
+
+void restTheDevices() {
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+}
+
+void testARecordingMadeOnOneFileDivergesAtTickZeroOnAnotherOrNone() {
+    const fs::path folder = scratchFolder("replay");
+    const std::string a = writeRaw(folder, "a.r16", 17, 17, [](uint32_t, uint32_t) { return 65535u; });
+    const std::string b = writeRaw(folder, "b.r16", 17, 17, [](uint32_t x, uint32_t) { return x < 8 ? 65535u : 60000u; });
+    const std::string aCopy = writeRaw(folder, "a_copy.r16", 17, 17, [](uint32_t, uint32_t) { return 65535u; });
+    const fs::path recordingPath = folder / "terrain.replay";
+
+    restTheDevices();
+    uint64_t finalHash = 0;
+    {
+        TerrainRun run(a, 17, 17);
+        RecordingSession session;
+        CHECK_MSG(session.SetUp(run.registry, {"", recordingPath.string()}, "tests/terrain.scene"), "a recording starts");
+        for (int i = 0; i < 90; ++i) CHECK(run.tick(session));
+        std::ostringstream said;
+        CHECK_MSG(session.Finish(run.registry, recordingPath.string(), said), "and is written");
+        finalHash = StateHash::Compute(run.registry);
+        CHECK_MSG(run.registry.get<TransformComponent>(run.ball).position.y > 2.0f, "the ball it recorded rests on the file's surface");
+    }
+    restTheDevices();
+
+    const auto replay = [&](const std::string& path, uint32_t width, uint32_t depth, bool& diverged, uint64_t& at, uint64_t& endHash) {
+        TerrainRun run(path, width, depth);
+        RecordingSession session;
+        restTheDevices();
+        CHECK_MSG(session.SetUp(run.registry, {recordingPath.string(), ""}, "tests/terrain.scene"), "a replay starts");
+        Log::Clear();
+        for (int i = 0; i < 90; ++i) {
+            if (!run.tick(session)) break;
+        }
+        diverged = session.Diverged();
+        at = session.DivergedAtTick();
+        endHash = StateHash::Compute(run.registry);
+        restTheDevices();
+    };
+
+    bool diverged = true;
+    uint64_t at = 99;
+    uint64_t endHash = 0;
+    replay(a, 17, 17, diverged, at, endHash);
+    CHECK_MSG(!diverged && endHash == finalHash, "against the file it was recorded on it reproduces, to the bit");
+    replay(aCopy, 17, 17, diverged, at, endHash);
+    CHECK_MSG(!diverged && endHash == finalHash, "and against a copy of it under another name");
+    replay(b, 17, 17, diverged, at, endHash);
+    CHECK_MSG(diverged && at == 0, "against another file it diverges at tick 0, before the first step has read a surface");
+    CHECK_MSG(endHash != finalHash, "and does not end where the recording did");
+    replay((folder / "gone.r16").generic_string(), 17, 17, diverged, at, endHash);
+    CHECK_MSG(diverged && at == 0, "against a file that is gone it diverges at tick 0 too");
+    replay(a, 17, 16, diverged, at, endHash);
+    CHECK_MSG(diverged && at == 0, "and against the right file read as the wrong size, which cannot be read");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
 void runTests() {
     testTheExtensionDecidesTheFormat();
     testTheCommittedFixturesDecodeToTheirFormulas();
@@ -563,10 +1108,19 @@ void runTests() {
     testToHeightsIsTheConversionOfEverySample();
     testTheContentHashSeesEverythingTheGridIs();
     testTheFixturesAreWhatTheyAre();
+    testTheCacheReadsAFileOnceAndSharesItAcrossScales();
+    testAFileThatCannotBeReadIsSaidOnceAndCached();
+    testInvalidateReadsTheFileAgainAndSeesOneThatAppears();
+    testTrimKeepsThePicturesAThrongNeedsAndBoundsTheGrids();
+    testABallRestsOnWhatTheFileDescribesAndFallsThroughAFileThatIsNotThere();
+    testASceneAndAPrefabCarryTheSourceAndAnEmptyOneWritesTheOldLine();
+    testTheHashCoversTheFileAndNotTheCache();
+    testARecordingMadeOnOneFileDivergesAtTickZeroOnAnotherOrNone();
 }
 
 } // namespace
 
-// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 138 checks. Nothing in the suite is conditional on a device, a locale, a
-// display or the compiler, so the count is the same in every configuration; one that runs fewer has lost a case.
-TEST_MAIN("test_heightmap", 138)
+// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 428 checks. Nothing in the suite is conditional on a device, a locale, a
+// display or the compiler, so the count is the same in every configuration; one that runs fewer has lost a case. The cases write their files under the
+// system's temporary folder (the 2049 x 2049 one, an 8 MB file, and needs about 134 MB of memory to hold seven grids).
+TEST_MAIN("test_heightmap", 428)
