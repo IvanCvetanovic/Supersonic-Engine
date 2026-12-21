@@ -6893,7 +6893,7 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
         {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot();", "a game anchors its asset root"},
         {"GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight); m_driver.SetVirtualView(", "the virtual view's size"},
         {"Input::LoadDefaultBindings();", "the default bindings, before any layer binds its own"},
-        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path"},
+        {"ScriptEngine::RegisterBuiltInScripts(); if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
         {"Input::IgnoreLiveDevices(true); Input::SetWindowFocused(false);", "answer as a hidden window does: no live devices, no focus"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
@@ -7233,7 +7233,7 @@ bool pluginBesideTheTest() {
 // `NOT CHECKED` line and no checks of its own), so they are NOT in the exact driver-only count; testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where
 // it could, and that the list still names both.
 int g_pluginCasesRun = 0;
-constexpr int kPluginCases = 3;
+constexpr int kPluginCases = 4;
 
 constexpr const char* kMainScenePin = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
 
@@ -8264,11 +8264,12 @@ void testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksItBody() {
 
 void testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt() { guardedCase("testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt", testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksItBody); }
 
-void testThePluginsScriptsBelongToTheProcessAndTheFirstHostToGoTakesThemAlongWithItBody() {
-    // THE LIMIT OF OPTION B, measured. ScriptRegistry is process-global like Input, and HotReloadEngine::unload (run by the destructor of each host that loaded the plugin, in
-    // place) unregisters EVERY plugin script. Two hosts of a world whose scripts come from the plugin run side by side (both alive, each trail the solo one), and the one that is
-    // destroyed first takes the other's scripts with it: the survivor's world stops being the solo one from its next tick. So in-process peers are for worlds whose logic is the
-    // engine's built-ins and layers; a plugin game's peers are processes (round 3 of S26), and a lockstep session ends its peers together.
+void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody() {
+    // THE LIMIT OF OPTION B, measured. ScriptRegistry is process-global like Input, and HotReloadEngine::unload (run by the destructor of the host that loaded the plugin, in
+    // place) unregisters EVERY plugin script. Two hosts of a world whose scripts come from the plugin run side by side (both alive, each trail the solo one). The host built
+    // beside a live one does not open the plugin again (it finds the scripts in the registry), so it owns nothing and takes nothing when it goes; the host that LOADED the plugin
+    // takes the other's scripts with it when it goes first: the survivor's world stops being the solo one from its next tick. So in-process peers of a plugin world are for peers
+    // that end together or end in the order they were built (a lockstep session ends its peers together); a plugin game's peers are processes (round 3 of S26).
     if (!pluginBesideTheTest()) {
         ::test::notChecked("the plugin's scripts under two hosts need GameScripts beside the test binary");
         return;
@@ -8305,32 +8306,168 @@ void testThePluginsScriptsBelongToTheProcessAndTheFirstHostToGoTakesThemAlongWit
     }
     CHECK_MSG(a == solo && b == solo, "two hosts of a plugin world, both alive, each run the solo world");
 
-    // The first to go takes the scripts: `second` runs on after `first` is destroyed.
+    // The same on a world with events and a group, which MainScene and RandomWalk have neither of: SignalDemo's emitter pings every 30 ticks, two listeners keep a tally and an entity is
+    // destroyed by name on tick 119, all of it in plugin scripts, so the pending events and the group names are in the hash the trail takes every tick.
+    {
+        constexpr const char* kSignal = "assets/scenes/SignalDemo.scene";
+        constexpr int kSignalTicks = 180;
+        restHeadlessProcess();
+        std::vector<uint64_t> signalSolo;
+        {
+            SimulationHost host(headlessOptions(kSignal, kSignalTicks), &manifest);
+            for (int frame = 0; frame < kSignalTicks; ++frame) {
+                host.RunFrame(host.Step());
+                signalSolo.push_back(host.Hash());
+            }
+        }
+        CHECK_MSG(signalSolo.size() == static_cast<size_t>(kSignalTicks) && signalSolo[10] != signalSolo[kSignalTicks - 1], "SignalDemo's events and listeners move the world");
+        restHeadlessProcess();
+        std::vector<uint64_t> first, second;
+        {
+            SimulationHost one(headlessOptions(kSignal, kSignalTicks), &manifest);
+            SimulationHost two(headlessOptions(kSignal, kSignalTicks), &manifest);
+            for (int frame = 0; frame < kSignalTicks; ++frame) {
+                one.RunFrame(one.Step());
+                two.RunFrame(two.Step());
+                first.push_back(one.Hash());
+                second.push_back(two.Hash());
+            }
+        }
+        CHECK_MSG(first == signalSolo && second == signalSolo, "two hosts of a world with events and a group, both alive, each run the solo world, tick by tick");
+    }
+
+    // THE PEER GOES FIRST: it loaded nothing, so `second`, the host that loaded the plugin, runs on as the solo world.
     restHeadlessProcess();
     std::vector<uint64_t> survivor;
     {
-        SimulationHost second(headlessOptions(kWalk, kTicks), &manifest);
+        SimulationHost loader(headlessOptions(kWalk, kTicks), &manifest);
         {
-            SimulationHost first(headlessOptions(kWalk, kTicks), &manifest);
+            SimulationHost peer(headlessOptions(kWalk, kTicks), &manifest);
             for (int frame = 0; frame < 30; ++frame) {
-                first.RunFrame(first.Step());
-                second.RunFrame(second.Step());
-                survivor.push_back(second.Hash());
+                peer.RunFrame(peer.Step());
+                loader.RunFrame(loader.Step());
+                survivor.push_back(loader.Hash());
             }
         }
         for (int frame = 30; frame < kTicks; ++frame) {
-            second.RunFrame(second.Step());
-            survivor.push_back(second.Hash());
+            loader.RunFrame(loader.Step());
+            survivor.push_back(loader.Hash());
         }
     }
-    CHECK_MSG(std::equal(survivor.begin(), survivor.begin() + 30, solo.begin()), "the survivor is the solo world while the other host is alive");
+    CHECK_MSG(survivor == solo, "a peer that goes first takes nothing: the host that loaded the plugin is the solo world to the end");
+
+    // THE HOST THAT LOADED IT GOES FIRST: `peer` runs on after it, and its scripts went with it.
+    restHeadlessProcess();
+    survivor.clear();
+    {
+        auto loader = std::make_unique<SimulationHost>(headlessOptions(kWalk, kTicks), &manifest);
+        SimulationHost peer(headlessOptions(kWalk, kTicks), &manifest);
+        for (int frame = 0; frame < 30; ++frame) {
+            loader->RunFrame(loader->Step());
+            peer.RunFrame(peer.Step());
+            survivor.push_back(peer.Hash());
+        }
+        loader.reset();
+        for (int frame = 30; frame < kTicks; ++frame) {
+            peer.RunFrame(peer.Step());
+            survivor.push_back(peer.Hash());
+        }
+    }
+    CHECK_MSG(std::equal(survivor.begin(), survivor.begin() + 30, solo.begin()), "the peer is the solo world while the host that loaded the plugin is alive");
     CHECK_MSG(!std::equal(survivor.begin() + 30, survivor.end(), solo.begin() + 30),
-              "and is not once the other is gone: its scripts went with it (a limit of the registry that is process-global; if this ever fails, the registry is per host and the card's limit is lifted)");
+              "and is not once that host is gone: its scripts went with it (a limit of the registry that is process-global; if this ever fails, the registry is per host and the card's limit is lifted)");
     restHeadlessProcess();
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
-void testThePluginsScriptsBelongToTheProcessAndTheFirstHostToGoTakesThemAlongWithIt() { guardedCase("testThePluginsScriptsBelongToTheProcessAndTheFirstHostToGoTakesThemAlongWithIt", testThePluginsScriptsBelongToTheProcessAndTheFirstHostToGoTakesThemAlongWithItBody); }
+void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt() { guardedCase("testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt", testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody); }
+
+void testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorldBody() {
+    // S26 review. The refusal of a second host that asks for other bindings is made in the constructor's body, after every member exists, so the host's HotReloadEngine is destroyed by the
+    // unwinding. It had opened nothing, but its destructor unregistered every plugin script of the process, so a refusal that the header calls harmless ("the first still whole") ended the live
+    // host's world: from its next tick the scene's scripts were not found and it stopped being the solo run. The same through RunHeadless (exit 2). And a host with the SAME bindings, which the
+    // rule accepts, that fails to build after its plugin step (a scene that is not there) did the same, because it had opened the plugin again: a host beside one that has the plugin's scripts
+    // in the registry opens nothing. Only the host that loaded the plugin takes its scripts away when it goes (the case above is that limit).
+    if (!pluginBesideTheTest()) {
+        ::test::notChecked("the plugin's scripts beside a refused host need GameScripts beside the test binary");
+        return;
+    }
+    ++g_pluginCasesRun;
+    constexpr int kTicks = 60;
+    constexpr int kLeg = 12;   // frames between two attempts
+    constexpr const char* kWalk = "assets/scenes/RandomWalk.scene";
+    const GameManifest manifest = editorManifest();
+    restHeadlessProcess();
+    std::vector<uint64_t> solo;
+    {
+        SimulationHost host(headlessOptions(kWalk, kTicks), &manifest);
+        for (int frame = 0; frame < kTicks; ++frame) {
+            host.RunFrame(host.Step());
+            solo.push_back(host.Hash());
+        }
+    }
+    CHECK_MSG(solo.size() == static_cast<size_t>(kTicks) && solo[10] != solo[kTicks - 1], "the plugin's walkers move the world");
+
+    restHeadlessProcess();
+    GameManifest other = manifest;
+    other.title = "Another Game";
+    std::vector<uint64_t> trail;
+    const auto runLeg = [&](SimulationHost& live) {
+        for (int frame = 0; frame < kLeg; ++frame) {
+            live.RunFrame(live.Step());
+            trail.push_back(live.Hash());
+        }
+    };
+    const auto scriptThere = [] { return ScriptRegistry::Get().Find("RandomWalkScript") != nullptr; };
+    {
+        SimulationHost live(headlessOptions(kWalk, kTicks), &manifest);
+        CHECK_MSG(scriptThere(), "the live host's world has its plugin script");
+        runLeg(live);
+
+        bool refused = false;
+        try {
+            SimulationHost third(headlessOptions(kWalk, kTicks), &other);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        CHECK_MSG(refused, "a host with other bindings is refused");
+        CHECK_MSG(scriptThere(), "and the refusal left the live host's plugin script registered");
+        runLeg(live);
+
+        // The same through RunHeadless: exit 2. (It gives the devices back at rest, which a world that reads no input does not see.)
+        const HeadlessOutcome refusedRun = runHeadlessCapturing(headlessOptions(kWalk, 5), {}, &other);
+        CHECK_MSG(refusedRun.code == 2 && refusedRun.err.find("already alive") != std::string::npos, "RunHeadless with other bindings beside the live host is exit 2: " + refusedRun.err);
+        CHECK_MSG(scriptThere(), "and left the plugin script registered too");
+        runLeg(live);
+
+        // A peer with the same bindings that cannot be built: its scene is not there, which is found AFTER the plugin step.
+        bool failed = false;
+        try {
+            SimulationHost peer(headlessOptions("assets/scenes/NoSuchScene.scene", 5), &manifest);
+        } catch (const HeadlessRefusal&) {
+            failed = true;
+        }
+        CHECK_MSG(failed, "a peer whose scene is not there is a HeadlessRefusal");
+        CHECK_MSG(scriptThere(), "and the live host's plugin script is still registered after it");
+        runLeg(live);
+
+        const HeadlessOutcome failedRun = runHeadlessCapturing(headlessOptions("assets/scenes/NoSuchScene.scene", 5));
+        CHECK_MSG(failedRun.code == 2 && failedRun.err.find("the scene did not load") != std::string::npos, "RunHeadless of a scene that is not there beside the live host is exit 2: " + failedRun.err);
+        CHECK_MSG(scriptThere(), "and the plugin script is still registered after that");
+        runLeg(live);
+    }
+    CHECK_EQ(trail.size(), solo.size());
+    for (int leg = 0; leg * kLeg < kTicks && trail.size() == solo.size(); ++leg) {
+        const auto from = static_cast<std::ptrdiff_t>(leg * kLeg);
+        static const char* const after[] = {"before any attempt", "after a host with other bindings was refused", "after RunHeadless with other bindings was refused",
+                                            "after a peer whose scene was not there failed to build", "after RunHeadless of a scene that was not there"};
+        CHECK_MSG(std::equal(trail.begin() + from, trail.begin() + from + kLeg, solo.begin() + from), std::string("the live host is the solo run ") + after[leg]);
+    }
+    restHeadlessProcess();
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+void testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld() { guardedCase("testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld", testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorldBody); }
 
 struct ThrowFromLayer final : EngineLayer {
     ThrowFromLayer(bool inAttach, uint64_t atTick, int kind) : m_inAttach(inAttach), m_atTick(atTick), m_kind(kind) {}
@@ -9452,7 +9589,8 @@ static void runTests() {
     testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefused();
     testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo();
     testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt();
-    testThePluginsScriptsBelongToTheProcessAndTheFirstHostToGoTakesThemAlongWithIt();
+    testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt();
+    testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld();
     testHeadlessExceptionsAreExitTwo();
     testHeadlessARecordingThatCannotBeWrittenAtTheEndIsExitTwoWithNoResultLine();
     testHeadlessAQuitBeforeTheEndIsShortAndNotAPass();

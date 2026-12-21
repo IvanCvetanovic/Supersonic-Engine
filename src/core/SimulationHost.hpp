@@ -68,8 +68,10 @@ public:
 // asks for others throws std::logic_error naming both ("already alive ... other input bindings"), before it has touched Input. The key is cleared when the last host is gone.
 //
 // WHAT IS STILL THE PROCESS'S, each of them measured: Application's quit latch (a quit asked by a layer of either host stops every host's RunFrames until it is cleared), and the script
-// registry, which holds the PLUGIN's scripts: HotReloadEngine::unload, run by the destructor of every host that loaded the plugin, unregisters all of them, so the host destroyed first
-// takes the survivor's plugin scripts with it. In-process peers are therefore for worlds whose logic is the engine's built-ins and layers, and peers destroyed together; a plugin game's
+// registry, which holds the PLUGIN's scripts: HotReloadEngine::unload, run by the destructor of a host that LOADED the plugin, unregisters all of them, so that host, if it is destroyed first,
+// takes the survivors' plugin scripts with it. A host built beside a live one that has the plugin's scripts in the registry opens nothing (the scripts are the process's, so there is nothing
+// to add) and so takes nothing when it goes, however it goes: destroyed first, refused for other bindings, or failed to build (a scene that is not there, a replay that cannot be read);
+// and an engine that opened no module unregisters nothing. In-process peers of a plugin world are therefore for peers that end together or in the order they were built; a plugin game's
 // peers are processes (S26, round 3). A SupersonicApp beside a host is not counted by the rule and shares Input the same way. A host built from another thread than the one running the
 // other is not supported: Input is not thread safe either. Sequential reuse (construct, run, destroy, construct) is supported, and THE CONSTRUCTOR RESETS NO PROCESS GLOBAL: not the quit
 // latch (Application::ClearQuitRequest), not the Input statics, not the script registry. A caller that wants a clean slate (a suite between cases) clears them itself.

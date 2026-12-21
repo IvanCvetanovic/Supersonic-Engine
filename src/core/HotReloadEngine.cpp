@@ -430,9 +430,12 @@ HotReloadEngine::PluginVerdict HotReloadEngine::CheckPlugin(std::optional<int> m
 void HotReloadEngine::unload() {
     // Order matters: the registry holds function pointers into this module, so
     // they must go before the module does.
-    ScriptRegistry::Get().UnregisterPluginScripts();
-
+    //
+    // And only for a module THIS engine opened (S26 review): the registry is the process's, and an engine that opened nothing - a SimulationHost whose constructor
+    // threw for other input bindings, one beside a live host, an engine that was never asked to load - owns none of the pointers in it. It used to unregister every
+    // plugin script of the process all the same, which took the live host's world's scripts with it.
     if (m_library) {
+        ScriptRegistry::Get().UnregisterPluginScripts();
         closeLibrary(m_library);
         m_library = nullptr;
     }

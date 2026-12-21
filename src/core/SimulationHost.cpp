@@ -138,8 +138,13 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 
     // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
     // processes started together beside one plugin share nothing and a read-only plugin folder loads.
+    //
+    // A host built BESIDE a live one does not open it again when the live host's scripts are in the registry (S26 review): the registry is the process's, one set of pointers
+    // into one module, so there is nothing for a second load to add, and a host that loaded it would take every plugin script of the process away when it went, including a
+    // host that failed to build after this line (a scene that did not load, a replay that could not be read), which would end the live host's world. Only the host that loaded the
+    // plugin takes the scripts with it when it goes (core/SimulationHost.hpp, "A SECOND HOST"). If the live host has none (no plugin there, or it went first) a peer loads as any host does.
     ScriptEngine::RegisterBuiltInScripts();
-    m_hotReload.LoadInPlace(ScriptPluginPath());
+    if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());
 
     // Answer as a hidden window does (the app's `if (m_options.hidden) Input::IgnoreLiveDevices(true)` and the polling layer's focus from the window each frame): no live
     // pointer, no pad, and a window that never has focus, so the cursor mode never takes hold.
