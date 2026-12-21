@@ -1,0 +1,134 @@
+# Local verification handoff: Networking, round 1 (S26, steps 1 and 2 and the two-peers question), 21 December 2026
+
+**Read this first if you are the agent asked to verify S26 round 1 on the owner's PC and laptops.**
+It says what round 1 changed, what the cloud session has and has not checked, and what to run, in order, with the result each step should give written down *before* the run. It is a document of the
+same kind as the others in this directory ([2026-12-13-s14-local-handoff.md](2026-12-13-s14-local-handoff.md), [2026-11-29-hu17-local-handoff.md](2026-11-29-hu17-local-handoff.md) and the ones they list).
+Their Rules and recipes apply here unchanged and are not repeated: a failing check is a finding and never a number to re-pin; run each executable once (Smart App Control); record each machine's
+OS, CPU, compiler and CMake versions; report on a branch, not `main`.
+
+The work is [card S26](2026-11-27-plan/cards/S26.md) of the [detailed plan](2026-11-27-detailed-plan.md), Wave 5 lane C, branch `wave5/c`, from `7073b2c`. **Round 1 builds no socket, no thread and
+no clock**: it is the tick's input provider, the wire's bit stream, datagram and packet, a loopback network on a virtual clock, and a host guard that now allows two peers in one process. Nothing
+here needs a GPU, a window, a pad or an audio device, so **no step below needs the laptops' graphics**: the only reason to run anything locally is MSVC, a Debug build with checked containers, a second CPU
+architecture, and the two games.
+
+| Commit | What |
+|---|---|
+| `594a8fe` | the card (all three rounds) |
+| `1fb0a42` | step 2: `core/net` (bit stream, transport, loopback, per-tick packet) and the new suite `test_netwire` |
+| `fb3d567` | step 1: `TickInputProvider` (live, recording, replaying, queued) and `RecordingSession::{SetInputProvider, InputKind}` |
+| `41652fc` | the guard: a second `SimulationHost` with the same input bindings is allowed; docs and the UPGRADING entry |
+| `346386e` | the mutation pass's tests and patches (`docs/planning/2026-12-21-s26-mutants/`) and the floors they moved |
+| the closing commit that carries this file | the card's As built, the tracker row and this file |
+
+Nothing has been pushed to a game, no game has moved its pin and no pull request is open. Append your results to the Outcome at the foot, on a branch (`local-verification-s26`), and do not edit the
+sections above it.
+
+## What round 1 is, in the terms a game sees
+
+[UPGRADING.md](../../UPGRADING.md) has one S26 entry. In short:
+
+- **Nothing a game calls changed and no pinned value moved.** `MainScene`, `TimeStutter`, `RandomWalk`, `SignalDemo`, `AnimationDemo` and the other recorded pins (the cloud ran all fifteen pin sets with both
+  corrupted-checkpoint controls) record what they recorded, the simulation corpus (K1 to K22, 29 lines) is identical to the Wave 1 base on `trace`, `recording.replay` and `exit`, and the tick's twenty steps are the same text.
+- **One thing a game could notice:** `SimulationHost` (and so `RunHeadless`) no longer throws for a second live host in a process when it asks for the same input bindings (same `InputMap`, game flag and
+  title) as the first; it throws only for other bindings, with a sentence that says "other input bindings". A game that relied on the second host being refused will not be refused.
+- **New, additive:** `core/TickInputProvider.hpp`, `RecordingSession::SetInputProvider`/`InputKind`, `core/net/*`.
+- **Known limits of two peers in one process, measured and documented, not repaired:** the `Application` quit latch is the process's, and a host destroyed first takes the plugin's scripts from the survivor
+  (`ScriptRegistry`). Peers that run plugin scripts are processes (round 3).
+
+**Numbers to compare on your machines (suite check counts, not pins):** `test_netwire` 361014, `test_replay` 3612, `test_simdriver` 4088 with no sample plugin beside the binary and 4105 with it. A different
+count on MSVC is a finding: a lower one means a block of cases fell out.
+
+## What the cloud checked, and how far that goes
+
+GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb, as root. The logs are on the cloud box in `/home/user/w5-evidence/S26/` and are not in git.
+
+| Gate | What it showed |
+|---|---|
+| A WERROR build of every target, GCC 13.3, Release | exit 0 and no warning, at the closing commit (the full build was 133 steps at `41652fc`; the closing commits changed tests and documents only) |
+| `ctest --test-dir build-check/release` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` under `xvfb-run -a` | 102 entries, all passed or Skipped: `test_json`, `test_inputmap`, `test_savegame` (no locale with a comma for a decimal point) and `test_hotreload` (as root) |
+| `tools/check.sh docs` | exit 0 |
+| `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0: fifteen pin sets reproduce, every corrupted-checkpoint control fails at its tick, the stall and the seed probes' controls fail where they must |
+| the corpus compare against the Wave 1 base | `trace`, `recording.replay` and `exit` identical on 29 of 29 lines (70 files), and this build's two runs byte for byte equal |
+| `tools/check.sh headless`, and `tools/check.sh options` | both exit 0: the four legs (the pins through `SupersonicHeadless`, two processes beside one plugin over 309 polls, the exit-code table with its controls, the link check with every control held), and the options-off tree, which reproduces `MainScene`'s pin, with the subproject leg and its controls |
+| Clang 18.1.3, `SUPERSONIC_WERROR=ON`, the touched targets and suites | `test_netwire`, `test_replay`, `test_simdriver`, `GameScripts` and `SupersonicHeadless` build with no warning; the suites report `361014`, `3612` and `4105` checks and no failure, GCC's counts exactly |
+| the mutation pass and the statement sweep | [the mutants' README](2026-12-21-s26-mutants/README.md): 89 mutants, 86 killed and 3 argued equivalent; 239 statements, 121 killed, 107 that do not build, 11 argued |
+
+## What the cloud could not implement or test
+
+| What | Why not | Step |
+|---|---|---|
+| **MSVC** (any configuration), and a **Debug** build with the CRT's asserts and the checked STL | Nothing was built with MSVC here. The new code indexes vectors and maps and `BitReader` reads a caller's bytes through a pointer; a checked build would abort on a mis-index that a Release build reads as garbage | L1 |
+| **A second CPU architecture** (arm64 laptop or phone) for the wire's bytes | `test_netwire` pins the bytes of a hand-worked bit stream (`bdca2a00`), a sealed packet (`11230502aabb0001014a482ee6`) and the CRC of `123456789` (`CBF43926`); they are written to be the same on every machine (no `memcpy` of an integer) and only x64 has run them. A big-endian machine does not exist in the fleet | L2 |
+| **Two peers in one process on Windows** | The host guard's mutex, the `Application` quit latch and the plugin registry were measured on Linux only; the plugin case needs `GameScripts` beside the test binary (built with the plugin on) | L3 |
+| **The two games' suites against this engine**, and a search of each for a second `SimulationHost` or a caught `std::logic_error` | Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be) are not on the cloud box and may not be edited | L4 |
+| **Clang or GCC older than the ones used**, libc++ | Only GCC 13.3 and Clang 18.1.3 | L1 |
+| **ASan, UBSan and TSan over the new code** | Not built here (the orchestrator's gate, and the disk); the new code is written to have none: no signed overflow, no shift by 64, no out-of-bounds read, and the mutants that remove a bound crash the suite | the orchestrator's `tools/check.sh asan` |
+| **Real sockets, a wall clock, `ws2_32` and loss on a real link** | Round 3 | none yet |
+
+## The expectations, written down first
+
+| What | Expected | Why |
+|---|---|---|
+| ctest on MSVC, Debug and Release | 102 entries pass; `test_hotreload` RUNS for a user who cannot write into the plugin folder; the others as on the cloud | one suite more than before (`test_netwire`) |
+| `test_netwire`, `test_replay`, `test_simdriver` last lines | `361014 checks, 0 failures`, `3612 checks, 0 failures`, `4105 checks, 0 failures` (4088 with no `GameScripts` beside the binary, and then exit 77 Skipped, which is how it says so) | no case depends on the machine |
+| `MainScene` replay pins | `0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0` | the provider moved statements and nothing a run computes |
+| the corpus against a base recorded on that machine | every line identical on `trace`, `recording.replay` and `exit` | same |
+
+## The checklist
+
+Every command is run from the repository root, in PowerShell (Windows) and, where it differs, in Git Bash.
+
+### L1: Build and every suite, MSVC (once), Debug and Release
+
+```
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
+cmake --build build --config Debug
+cmake --build build --config Release
+ctest --test-dir build -C Debug --output-on-failure
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Git Bash is the same. Expect zero warnings and 102 entries passing in each configuration, with the Skipped ones named above or none. Then the three suites by themselves, once each, in Debug, and
+write their last lines down:
+
+```
+build\Debug\tests\test_netwire.exe
+build\Debug\tests\test_replay.exe
+build\Debug\tests\test_simdriver.exe
+```
+
+Expect `361014`, `3612` and `4105` (or `4088` and Skipped with no plugin beside it). **A Debug run matters:** the CRT's asserts and the checked STL are on, `BitReader` reads through a raw pointer with a
+bit count, and `QueuedInputProvider` erases a range of a map; an abort is a finding with the file and line.
+
+### L2: The wire's bytes on a second architecture (any arm64 machine, once)
+
+```
+build/tests/test_netwire
+```
+
+Expect `361014 checks, 0 failures`. The bytes it pins are `bdca2a00` (a hand-worked bit stream), `11230502aabb000101` sealed as `11230502aabb0001014a482ee6`, and `CBF43926` for the CRC-32 of `123456789`
+(`86999792` with the default protocol id): if one differs on that machine and not on x64, the code reads a word in host order somewhere, which it was written not to do. Stop and report it.
+
+### L3: Two peers in one process on Windows
+
+```
+build\Release\tests\test_simdriver.exe
+```
+
+Expect the section "PEERS: TWO HOSTS IN ONE PROCESS" to pass: two hosts of MainScene each fed its own input, alternating frames, each hash trail equal to the same host run alone over 120 ticks, and the swapped
+control different. Expect the plugin case (needs `GameScripts.dll` beside the executable) to pass too: it asserts that the survivor's trail DIFFERS from its solo trail after the first host is destroyed,
+because that is the measured limit. If the peers' trails differ from the solo trails on Windows, that is the most important finding of this file: option B of the card (two hosts, one `Input`) does not hold there.
+
+### L4: The two games (read, and run their suites against this engine)
+
+```
+git grep -n "SimulationHost\|RunHeadless" -- "*.cpp" "*.hpp"
+git grep -n "logic_error" -- "*.cpp" "*.hpp"
+```
+
+Run in each game's repository. Expect no second host built in one process and no catch of `std::logic_error` that depends on the old refusal. Then build each game against this engine (the pin move is the
+game's own change, on its own branch) and run its suites; expect nothing to move, because nothing a game calls changed. Record which suites moved, if any.
+
+## Outcome
+
+(empty: filled in by whoever runs this)
