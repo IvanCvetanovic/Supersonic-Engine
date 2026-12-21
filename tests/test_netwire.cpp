@@ -789,6 +789,17 @@ void testSizesAreBoundedBothWays() {
     // A hugely long claim is not read (nor allocated for): the size alone is enough.
     CHECK(DecodeInputPacket(big.data(), size_t(1) << 40, kDefaultProtocolId, out) == DecodeStatus::TooLong);
 
+    // A null buffer that claims bytes holds none (S26 review: the packet's decoder read its seal through it, a crash where the body's decoder and the reader answer with a status): too
+    // short, from both, with nothing left in `out`. And a claim over a datagram is still named by its size, whatever the pointer is.
+    out = goldenPacket();
+    CHECK(DecodeInputPacket(nullptr, 100, kDefaultProtocolId, out) == DecodeStatus::TooShort);
+    CHECK(out == InputPacket{});
+    out = goldenPacket();
+    CHECK(DecodeInputBody(nullptr, 100, out) == DecodeStatus::TooShort);
+    CHECK(out == InputPacket{});
+    CHECK(DecodeInputPacket(nullptr, Transport::kMaxDatagramBytes + 1, kDefaultProtocolId, out) == DecodeStatus::TooLong);
+    CHECK(DecodeInputBody(nullptr, Transport::kMaxDatagramBytes - kSealBytes + 1, out) == DecodeStatus::TooLong);
+
     // The largest packet that is a datagram: sixteen payloads, 1,200 bytes with the seal. One byte more is refused to encode.
     for (size_t extra = 8; extra <= 10; ++extra) {
         InputPacket p;
@@ -1228,4 +1239,6 @@ void runTests() {
 // S26, step 2: 361,014 checks, measured on GCC 13.3, Release (360,981 as first written; the mutation pass and the statement sweep added the rest: a range's value past the top that fits its
 // bits, port 0, a failed stream that stays failed, a null buffer, a varint that never ends, an inverted range, and a refused decode that leaves nothing behind). Nothing in the suite depends
 // on the machine or the configuration: the cases that vary are driven by the suite's own generator.
-TEST_MAIN("test_netwire", 361014)
+// S26's review pass: a null buffer that claims bytes is TooShort from both decoders (four checks, and two that a claim over a datagram is still TooLong), and an `out` that held a packet
+// is empty after it: 361,020, measured the same way.
+TEST_MAIN("test_netwire", 361020)

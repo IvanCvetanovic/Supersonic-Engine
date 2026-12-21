@@ -76,6 +76,7 @@ DecodeStatus DecodeInputBody(const uint8_t* data, size_t size, InputPacket& out)
     out = InputPacket{};
     if (size > kMaxBodyBytes) return DecodeStatus::TooLong;
     if (size < kMinBodyBytes) return DecodeStatus::TooShort;
+    if (data == nullptr) return DecodeStatus::TooShort;   // a buffer that is not there holds nothing, whatever size it claims
 
     BitReader r(data, size);
     if (r.ReadBits(4) != kProtocolVersion) return DecodeStatus::BadVersion;
@@ -114,6 +115,7 @@ DecodeStatus DecodeInputPacket(const uint8_t* data, size_t size, uint32_t protoc
     out = InputPacket{};
     if (size > Transport::kMaxDatagramBytes) return DecodeStatus::TooLong;
     if (size < kMinBodyBytes + kSealBytes) return DecodeStatus::TooShort;
+    if (data == nullptr) return DecodeStatus::TooShort;   // as for a body: no buffer, no bytes (the seal is read from it next)
     const size_t bodySize = size - kSealBytes;
     uint32_t stored = 0;
     for (unsigned i = 0; i < kSealBytes; ++i) stored |= static_cast<uint32_t>(data[bodySize + i]) << (8 * i);
