@@ -21,6 +21,13 @@ pure functions of a grid and a registry, so what the cloud could not do is mostl
 | `4267e1c` | step 6: `NavSystem::FindRoute` (`NavRoute`) and `NavSystem::DrawPath` |
 | `9d5d419` | the mutation pass (28 mutants) and the statement sweep (69 rows), with the five tests they asked for |
 | the closing commit | the mutants' README, ARCHITECTURE section 12, README, UPGRADING, the card's As built, the tracker row and this file |
+| `9230d4a` | review: a collider at an infinite height was dropped by the DEFAULT stamp (an infinite window bound is not compared) |
+| `277a7a2` | review: a capsule's local centre and a hull's offset bounds held by cases |
+| `c771dab` | review: the third pinned waypoint hash, off an origin that is not exact in binary |
+| `975f1ea` | review: the widths of a step, of f and of a line, and the search number's wrap (`NavGridTestAccess`, `RandomGridWide`) |
+| `e0c57a7` | review: what `Smooth`, `FindPath` and the hash cost, written down and held as cases (the digital-line limit is a characterisation) |
+| `9e30772` | review: the review's mutants (M29 to M39, M32b), `test_nav`'s floor 482 |
+| the review's closing commit | the card, tracker, UPGRADING and this file, corrected for the above |
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Append your results to the Outcome at the foot, on a branch (`local-verification-s24`),
 and do not edit the sections above it.
@@ -31,19 +38,23 @@ and do not edit the sections above it.
 contributor, so no recording, checkpoint or corpus trace moved (nothing in the tick calls any of it). The new calls are made from a game's own layer or script, never by the engine.
 
 - `NavGrid::FindPath(start, goal, buffers)`: an A* whose cost is exactly `DistanceAt(start)` after `Build({goal})`, with counts (`expanded`, `generated`) that pin its tie-breaks.
-- `LineOfSight`, `Smooth`, `NavBounds::CellCenters`, `NavSystem::FindRoute`: the path turned into a few waypoints that never cross dearer ground than what they replace.
+- `LineOfSight`, `Smooth`, `NavBounds::CellCenters`, `NavSystem::FindRoute`: the path turned into a few waypoints, each shortcut priced by the digital line (one cell per step) no dearer than the stretch it replaces. The straight segment a unit walks can still clip a dearer cell the line does not visit (a case holds the limit); whether to refuse such a shortcut is an open owner decision, below.
 - `NavStampOptions`, the defaulted fourth parameter of `StampColliders`: a three-argument call stamps what it always did (20 cells, hash `1641865468111848095`, read from the base commit's own code).
 - `NavSystem::Publish` and `RegisterContributor`: a game's grid folded into the state hash, so a replay notices a wall written on another tick.
 - **No ABI minor was taken** (14.16, `SupersonicScriptContext` 208 bytes): no script can reach any of it, by the card's own decision.
 
 **Values that moved on purpose: none.** `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after; the other pins, the bench's four checksums
-and the corpus are as they were. **New numbers to compare on your machines (they are the point of V2):** the paths of 240 seeded searches, `0xb5d74b8daa6d3242` over the integers and
-`0x158cb161a9a4d2b1` over the waypoints' float bits (pinned in `test_determinism`, and reproduced by the independent Python reference `docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py`).
+and the corpus are as they were. **New numbers to compare on your machines (they are the point of V2):** the paths of 240 seeded searches, `0xb5d74b8daa6d3242` over the integers,
+`0x158cb161a9a4d2b1` over the waypoints' float bits and `0x2c298dbb6ba3e4a8` over the same waypoints placed off an origin and a cell size that are NOT exact in binary (-3.3, 0.7, 12.1 and 0.1), which
+is the one a compiler that fuses a multiply and an add would move (to `0x7e8a9efa5b907cd1` under g++ with `-ffp-contract=fast`, measured on the cloud box); all three pinned in `test_determinism`
+and reproduced by the independent Python reference `docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py`. **An owner decision is open and was not taken** (default no): `Smooth` could
+refuse a shortcut whose segment clips a cell dearer than the digital line prices; that moves the two older hashes (`0xb5d74b8daa6d3242` to `0x910beb56df4466eb`, `0x158cb161a9a4d2b1` to
+`0x82625591fced80db`) and so is its own commit (card S24, "Review and fix pass").
 
 ## What the cloud checked, and how far that goes
 
-GCC 13.3, glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root; the full gate list with its results is in the card's As built and the tracker row. Evidence is in
-`/home/user/w5-evidence/S24/` on the cloud box and is not in git. **Clang 18.1.3 builds every changed target without a warning and its three suites print GCC's counts and the same two
+GCC 13.3, glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root, and again after an independent review pass of twelve findings (all real; commits `9230d4a` to `9e30772`); the full gate list with its results is in the card's As built and the tracker row. Evidence is in
+`/home/user/w5-evidence/S24/` on the cloud box and is not in git. **Clang 18.1.3 builds every changed target without a warning and its three suites print GCC's counts and the same three
 path hashes.** The mutation pass and the sweep are in [2026-12-21-s24-mutants/README.md](2026-12-21-s24-mutants/README.md).
 
 ## What the cloud could not implement or test
@@ -51,7 +62,7 @@ path hashes.** The mutation pass and the sweep are in [2026-12-21-s24-mutants/RE
 | What | Why the cloud could not | Step |
 |---|---|---|
 | **MSVC**: that `NavGrid.cpp`, `NavSystem.cpp` and the three suites compile and pass | Only GCC and Clang were run here. The code is integer arithmetic on `int64_t` and `uint64_t`, a `std::map` and `std::vector`, and nothing platform specific | V1 |
-| **A second CPU** (the PC's and a laptop's: AMD and Intel): that the two pinned path hashes are the same | One CPU model here. The search, the sight, the price and the smoothing are integers end to end, and `SupersonicCore` compiles with FP contraction off, so the float hash (waypoints from `NavBounds::CellCenters`) is the one that could differ, which is why it is kept apart from the integer one | V2 |
+| **A second CPU** (the PC's and a laptop's: AMD and Intel): that the two pinned path hashes are the same | One CPU model here. The search, the sight, the price and the smoothing are integers end to end, and `SupersonicCore` compiles with FP contraction off, so the float hashes (waypoints from `NavBounds::CellCenters`) are the ones that could differ, which is why they are kept apart from the integer one; the third is read off an origin where a fused multiply-add and a rounded one are different numbers, which the first float hash cannot see | V2 |
 | **How `DrawPath` LOOKS** in a real window | Lavapipe renders lines, but nothing in the engine draws a route (a game calls `DrawPath`); the tests count the lines and check where each vertex is. A person looks | V4 (optional) |
 | **Penumbra's and Magic Portals' own suites** against this engine | Neither repository is on the cloud box. Additive, so none should move | V5 |
 | **A sanitizer run** | Not this lane's job: the orchestrator's `tools/check.sh asan` and `tsan` (no thread was added) | the orchestrator |
@@ -60,11 +71,11 @@ path hashes.** The mutation pass and the sweep are in [2026-12-21-s24-mutants/RE
 
 | What | Expected | Why |
 |---|---|---|
-| `test_nav` | `test_nav: 428 checks, 0 failures` on every compiler | nothing in it depends on the machine; a lower count means a block of cases fell out of `main()` |
-| `test_determinism` | `test_determinism: 626 checks, 0 failures`; the line `[S24] pinned paths: 240 searches, 217 found, 204 shortened by smoothing, 3152 cells folded` | the two pinned hashes are CHECKED, so a moved one fails a named check |
+| `test_nav` | `test_nav: 482 checks, 0 failures` on every compiler | nothing in it depends on the machine; a lower count means a block of cases fell out of `main()` |
+| `test_determinism` | `test_determinism: 627 checks, 0 failures`; the line `[S24] pinned paths: 240 searches, 217 found, 204 shortened by smoothing, 3152 cells folded` | the three pinned hashes are CHECKED, so a moved one fails a named check |
 | `test_replay` | `test_replay: 3390 checks, 0 failures` | one S24 case adds 292 to the 3098 of the base |
 | the whole `ctest` | the same entries as the Wave 4 tip, every one passing (`test_hotreload` Skipped as root and `test_inputmap` Skipped without a comma locale are as before); S24 adds no suite | the three suites above are extended, not added |
-| `python3 docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py hashes` | `integer path hash  b5d74b8daa6d3242` and `waypoint float hash 158cb161a9a4d2b1` | the reference is a second implementation in Python (`selfcheck` compares its A* with a plain Dijkstra and must print `astar vs dijkstra disagreements: 0`) |
+| `python3 docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py hashes` | `integer path hash  b5d74b8daa6d3242`, `waypoint float hash 158cb161a9a4d2b1` and `waypoint float hash, origin and cell not exact in binary: 2c298dbb6ba3e4a8` (three lines) | the reference is a second implementation in Python (`selfcheck` compares its A* with a plain Dijkstra and must print `astar vs dijkstra disagreements: 0`) |
 | the replays | `MainScene` `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` and the other pinned scenes, unchanged on MSVC and on both CPUs | nothing in the tick calls the new code |
 
 ## The checklist
@@ -91,14 +102,14 @@ ctest --test-dir build -C Release -R test_determinism -V
 python docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py hashes
 ```
 
-Expect `626 checks, 0 failures` and, from the Python, both hashes as above. If the INTEGER hash differs on one machine, the search broke a tie differently (the ordered buckets are meant to
-make that impossible); stop, that is the most important finding there is. If only the FLOAT hash differs, a compiler contracted a multiply-add in `NavBounds::CellCenters` (the build is
-meant to forbid it); say which compiler and flags. Also run `SUPERSONIC_REQUIRE_DISPLAY=1 bash tools/check.sh replay` on one of them (Git Bash, a display): every pin unmoved.
+Expect `627 checks, 0 failures` and, from the Python, the three hashes as above. If the INTEGER hash differs on one machine, the search broke a tie differently (the ordered buckets are meant to
+make that impossible); stop, that is the most important finding there is. If only the FLOAT hashes differ, and above all if only the THIRD does, a compiler contracted a multiply-add in `NavBounds::CellCenters` (the build is
+meant to forbid it: `-ffp-contract=off`, `/fp:precise`); say which compiler and flags. The third is the one that sees it: the first float hash is read off an exact origin, where a fused and a rounded result are the same bits. Also run `SUPERSONIC_REQUIRE_DISPLAY=1 bash tools/check.sh replay` on one of them (Git Bash, a display): every pin unmoved.
 
 ### V3: Timing, recorded and never asserted
 
 `test_nav` prints `[S24] FindPath, 1024 x 1024 open, corner to corner: N ms, 1024 expanded of 1048576 cells (recorded, not asserted)`. The cloud box measured 6.5 to 6.9 ms. Write each machine's
-number in the Outcome. A search that expands more than 1,024 cells there is a failure of the suite and not a timing.
+number in the Outcome. A search that expands more than 1,024 cells there is a failure of the suite and not a timing. The review pass wrote down three costs the suites do not print (the cloud box, GCC 13.3, Release): `Smooth` on a long line with gaps, 2.0, 8.0, 36.5 and 204 ms at 568, 1,072, 2,080 and 4,096 cells; `FindPath` to a goal walled in on a million open cells, 239 to 277 ms with 1,048,572 expanded; `NavGrid::Hash` of a million cells, about 2.5 ms. They are in the headers and in ARCHITECTURE section 12 as measured on that box; if one machine is more than three times off, say so in the Outcome (a note, never a failure: nothing asserts them).
 
 ### V4: A look at `DrawPath` (optional)
 
@@ -117,6 +128,12 @@ Expect lines between cell middles in the grid's plane and a ring round the LAST 
 
 Penumbra (pin `1a05128`) and Magic Portals (pin `1fc77be`) are expected to see nothing. Build either against this engine and run its suites; a changed count or a moved golden is a finding to
 report with the test's name. Neither calls the new symbols today.
+
+### V6: The open owner decision (not a verification)
+
+Nothing to run. The card's "Review and fix pass" lists one decision this session did not take: a veto in `Smooth` for a shortcut whose segment clips a dearer cell than the digital line prices. The default
+is no (the wording of every document says what the contract is now). If the answer is yes, it is its own commit: both older pinned path hashes move (`0xb5d74b8daa6d3242` to `0x910beb56df4466eb` and
+`0x158cb161a9a4d2b1` to `0x82625591fced80db`, as measured on the cloud box with the veto written and then removed), UPGRADING gets the old and the new values, and V2 above is rerun on each CPU.
 
 ## Outcome
 
