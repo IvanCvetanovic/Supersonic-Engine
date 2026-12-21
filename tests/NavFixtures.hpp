@@ -10,7 +10,12 @@
 // finding on the next. SplitMix64 is a handful of 64-bit integer operations, the same on every compiler.
 // Its first output for seed 0 is the published 0xE220A8397B1DCDAF (test_nav pins it).
 
+#include "core/Components.hpp"
 #include "core/NavGrid.hpp"
+#include "core/TransformSystem.hpp"
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
 
 #include <cstdint>
 #include <string>
@@ -159,5 +164,80 @@ struct Fnv {
         for (int i = 0; i < 8; ++i) byte(static_cast<uint8_t>(v >> (8 * i)));
     }
 };
+
+// ---- colliders to stamp (test_nav's stamp options, and the scene whose cells must never move) -----------------------
+
+inline entt::entity AddBox(entt::registry& registry, const glm::vec3& position, const glm::vec3& size,
+                           uint32_t layer = Supersonic::CollisionLayer::kDefault,
+                           const glm::vec3& rotation = glm::vec3(0.0f), const glm::vec3& scale = glm::vec3(1.0f)) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<Supersonic::TransformComponent>(entity);
+    transform.position = position;
+    transform.rotation = rotation;
+    transform.scale = scale;
+    auto& box = registry.emplace<Supersonic::BoxColliderComponent>(entity);
+    box.size = size;
+    box.layer = layer;
+    return entity;
+}
+
+inline entt::entity AddSphere(entt::registry& registry, const glm::vec3& position, float radius,
+                              uint32_t layer = Supersonic::CollisionLayer::kDefault, float scale = 1.0f) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<Supersonic::TransformComponent>(entity);
+    transform.position = position;
+    transform.scale = glm::vec3(scale);
+    auto& sphere = registry.emplace<Supersonic::SphereColliderComponent>(entity);
+    sphere.radius = radius;
+    sphere.layer = layer;
+    return entity;
+}
+
+inline entt::entity AddCapsule(entt::registry& registry, const glm::vec3& position, float radius, float height,
+                               uint32_t layer = Supersonic::CollisionLayer::kDefault,
+                               const glm::vec3& rotation = glm::vec3(0.0f)) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<Supersonic::TransformComponent>(entity);
+    transform.position = position;
+    transform.rotation = rotation;
+    auto& capsule = registry.emplace<Supersonic::CapsuleColliderComponent>(entity);
+    capsule.radius = radius;
+    capsule.height = height;
+    capsule.layer = layer;
+    return entity;
+}
+
+// A hull collider whose source is the engine's own Cube primitive (no file), at a scale.
+inline entt::entity AddCubeHull(entt::registry& registry, const glm::vec3& position, const glm::vec3& scale,
+                                uint32_t layer = Supersonic::CollisionLayer::kDefault) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<Supersonic::TransformComponent>(entity);
+    transform.position = position;
+    transform.scale = scale;
+    auto& hull = registry.emplace<Supersonic::ConvexHullColliderComponent>(entity);
+    hull.sourcePrimitive = "Cube";
+    hull.layer = layer;
+    return entity;
+}
+
+// The scene the DEFAULT stamp is held to: the same twelve-by-twelve grid, the same colliders, in a world a
+// level might have - boxes (one turned 45 degrees, one scaled), two spheres (one scaled), a trigger that is walked
+// into, and a capsule and a hull that the default does not stamp. test_nav pins the hash of what the default call
+// leaves and the same number was read from the code as it stood before the stamp options existed
+// (docs/planning/2026-12-21-s24-mutants/README.md says how), so the options are held to changing nothing by default.
+inline void BuildStampScene(entt::registry& registry) {
+    AddBox(registry, glm::vec3(3.0f, 0.5f, 3.0f), glm::vec3(2.0f, 1.0f, 2.0f));
+    AddBox(registry, glm::vec3(8.0f, 0.5f, 3.0f), glm::vec3(2.0f, 1.0f, 2.0f), Supersonic::CollisionLayer::kDefault,
+           glm::vec3(0.0f, 0.785398163f, 0.0f));
+    AddSphere(registry, glm::vec3(3.0f, 0.5f, 8.0f), 1.2f);
+    AddSphere(registry, glm::vec3(8.0f, 0.5f, 8.0f), 0.8f, Supersonic::CollisionLayer::kDefault, 1.5f);
+    const entt::entity trigger = AddBox(registry, glm::vec3(6.0f, 0.5f, 6.0f), glm::vec3(3.0f, 1.0f, 3.0f));
+    registry.get<Supersonic::BoxColliderComponent>(trigger).isTrigger = true;
+    AddBox(registry, glm::vec3(6.0f, 0.5f, 10.5f), glm::vec3(1.0f), Supersonic::CollisionLayer::kDefault,
+           glm::vec3(0.0f), glm::vec3(3.2f, 1.0f, 1.0f));
+    AddCapsule(registry, glm::vec3(10.5f, 1.0f, 1.5f), 0.5f, 2.0f);
+    AddCubeHull(registry, glm::vec3(1.5f, 0.5f, 6.5f), glm::vec3(1.0f));
+    Supersonic::TransformSystem::UpdateWorldTransforms(registry);
+}
 
 } // namespace navfix

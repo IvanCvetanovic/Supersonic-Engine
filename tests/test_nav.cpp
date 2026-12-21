@@ -17,7 +17,9 @@
 #include "TestHarness.hpp"
 #include "NavFixtures.hpp"
 
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/ConvexHullCache.hpp"
 #include "core/NavGrid.hpp"
 #include "core/NavSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -25,6 +27,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <initializer_list>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1566,6 +1570,369 @@ static void testCellCentersAreTheWorldPlacesToWalkTo() {
               "FindPath, Smooth, CellCenters: two places");
 }
 
+// --- stamp options: layers, a height window, capsules and hulls --------------------------------------------------------------------------
+//
+// S24, step 4. The stamp used to ask one thing of the world: is it a box or a sphere that is not a trigger. A floor slab
+// under a level blocks every cell of it; a bridge deck blocks the road beneath it; a layer of scenery for the eye blocks
+// what it only decorates. Each of these is a filter the CALLER chooses, defaulted to none, and every scene below is a
+// picture whose cells can be read against the colliders that made them (the pictures were worked out from the colliders
+// by a few lines of arithmetic in nav_reference.py's neighbour, not copied from the code's answer).
+
+namespace {
+
+std::string wallPicture(const NavGrid& grid) { return PathPicture(grid, {}); }
+
+std::string rowsPicture(std::initializer_list<const char*> rows) {
+    std::string out = "\n";
+    for (const char* row : rows) { out += row; out += '\n'; }
+    return out;
+}
+
+size_t wallCount(const NavGrid& grid) {
+    size_t count = 0;
+    for (uint32_t y = 0; y < grid.Height(); ++y) {
+        for (uint32_t x = 0; x < grid.Width(); ++x) count += grid.Blocked(x, y) ? 1 : 0;
+    }
+    return count;
+}
+
+NavStampOptions heightWindow(float low, float high) {
+    NavStampOptions options;
+    options.minHeight = low;
+    options.maxHeight = high;
+    return options;
+}
+
+NavStampOptions layersOf(uint32_t mask) {
+    NavStampOptions options;
+    options.layerMask = mask;
+    return options;
+}
+
+// A twelve by twelve grid of one-metre cells with its corner at the origin, on the ground plane.
+NavGrid stampGrid() { return open(12, 12); }
+
+// The colliders of a level: a floor slab under all of it (its top at height 0), a crate standing on it, a bridge deck three
+// metres up along one column, and a low beam at head height.
+void buildFloorAndBridge(entt::registry& registry) {
+    navfix::AddBox(registry, glm::vec3(6.0f, -0.5f, 6.0f), glm::vec3(12.0f, 1.0f, 12.0f));   // height [-1, 0]
+    navfix::AddBox(registry, glm::vec3(2.0f, 0.5f, 2.0f), glm::vec3(2.0f, 1.0f, 2.0f));      // [0, 1]
+    navfix::AddBox(registry, glm::vec3(8.0f, 3.0f, 6.0f), glm::vec3(2.0f, 0.5f, 12.0f));     // [2.75, 3.25]
+    navfix::AddBox(registry, glm::vec3(4.0f, 1.5f, 9.0f), glm::vec3(2.0f, 1.0f, 2.0f));      // [1, 2]
+    TransformSystem::UpdateWorldTransforms(registry);
+}
+
+const std::string kEverything = rowsPicture({ "############", "############", "############", "############", "############", "############",
+                                              "############", "############", "############", "############", "############", "############" });
+const std::string kNothing = rowsPicture({ "............", "............", "............", "............", "............", "............",
+                                           "............", "............", "............", "............", "............", "............" });
+
+} // namespace
+
+static void testTheDefaultOptionsStampExactlyWhatTheThreeArgumentCallAlwaysDid() {
+    entt::registry registry;
+    navfix::BuildStampScene(registry);
+    NavBounds bounds;
+
+    NavGrid plain = stampGrid();
+    const uint32_t blocked = NavSystem::StampColliders(registry, bounds, plain);
+    CHECK_MSG(wallPicture(plain) == rowsPicture({ "............", "............", "..##...##...", "..##...##...", "............", "............",
+                                                   "............", "..##...##...", "..##...##...", "............", "....####....", "............" }),
+              "boxes (one turned, one stretched) and spheres (one scaled) are stamped; a trigger, a capsule and a hull are not:" +
+                  wallPicture(plain));
+    CHECK_EQ(blocked, 20u);
+    CHECK_EQ(wallCount(plain), size_t{ 20 });
+
+    NavGrid explicitDefault = stampGrid();
+    CHECK_EQ(NavSystem::StampColliders(registry, bounds, explicitDefault, NavStampOptions{}), blocked);
+    CHECK_MSG(explicitDefault.Hash() == plain.Hash(), "the default options are the three-argument call");
+
+    // THE HASH OF WHAT THE DEFAULT CALL LEAVES was read from the code as it stood BEFORE the options existed, by building this
+    // scene against that tree (docs/planning/2026-12-21-s24-mutants/README.md, "the stamp's base value"): the options changed
+    // nothing by default, to the bit.
+    CHECK_EQ(plain.Hash(), uint64_t{ 1641865468111848095ull });
+
+    const NavStampOptions defaults;
+    CHECK_MSG(defaults.layerMask == 0xFFFFFFFFu && defaults.minHeight == -std::numeric_limits<float>::infinity() &&
+                  defaults.maxHeight == std::numeric_limits<float>::infinity() && !defaults.capsules && defaults.hulls == nullptr,
+              "the defaults are no filter, no window, no capsules, no hulls");
+}
+
+static void testALayerMaskStampsOnlyTheCollidersOnTheLayersItNames() {
+    // Six colliders, two to a layer except that one layer is zero: boxes on layers 1, 2 and 4 along the first row, a box on
+    // layer 0 and spheres on layers 2 and 0 along the second.
+    entt::registry registry;
+    navfix::AddBox(registry, glm::vec3(2.0f, 0.5f, 2.0f), glm::vec3(2.0f, 1.0f, 2.0f), 1u);
+    navfix::AddBox(registry, glm::vec3(6.0f, 0.5f, 2.0f), glm::vec3(2.0f, 1.0f, 2.0f), 2u);
+    navfix::AddBox(registry, glm::vec3(10.0f, 0.5f, 2.0f), glm::vec3(2.0f, 1.0f, 2.0f), 4u);
+    navfix::AddBox(registry, glm::vec3(2.0f, 0.5f, 6.0f), glm::vec3(2.0f, 1.0f, 2.0f), 0u);
+    navfix::AddSphere(registry, glm::vec3(6.0f, 0.5f, 6.0f), 0.9f, 2u);
+    navfix::AddSphere(registry, glm::vec3(10.0f, 0.5f, 6.0f), 0.9f, 0u);
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavBounds bounds;
+
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+
+    const std::string all = rowsPicture({ "............", ".##..##..##.", ".##..##..##.", "............", "............", ".##..##..##.",
+                                          ".##..##..##.", "............", "............", "............", "............", "............" });
+    CHECK_MSG(stamped(NavStampOptions{}) == all, "the default stamps all six, the layer-zero ones included:" + stamped(NavStampOptions{}));
+    CHECK_MSG(stamped(layersOf(0xFFFFFFFFu)) == all, "and so does an all-ones mask given out loud");
+    CHECK_MSG(stamped(layersOf(1u)) == rowsPicture({ "............", ".##.........", ".##.........", "............", "............", "............",
+                                                     "............", "............", "............", "............", "............", "............" }),
+              "layer 1: the one box on it");
+    CHECK_MSG(stamped(layersOf(2u)) == rowsPicture({ "............", ".....##.....", ".....##.....", "............", "............", ".....##.....",
+                                                     ".....##.....", "............", "............", "............", "............", "............" }),
+              "layer 2: a box and a sphere, the two colliders on it");
+    CHECK_MSG(stamped(layersOf(6u)) == rowsPicture({ "............", ".....##..##.", ".....##..##.", "............", "............", ".....##.....",
+                                                     ".....##.....", "............", "............", "............", "............", "............" }),
+              "layers 2 and 4: the bits are read as bits");
+    CHECK_MSG(stamped(layersOf(0u)) == kNothing, "an empty mask stamps nothing");
+    CHECK_MSG(stamped(layersOf(0xFFFFFFFEu)) == stamped(layersOf(6u)),
+              "any mask short of all ones is read as bits, so layer zero (no bit) is excluded by it and by every other");
+}
+
+static void testAHeightWindowLetsAFloorAndABridgeShareCellsWithTheRoadBetween() {
+    entt::registry registry;
+    buildFloorAndBridge(registry);
+    NavBounds bounds;
+
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+
+    CHECK_MSG(stamped(NavStampOptions{}) == kEverything, "without a window the floor slab walls every cell of the level");
+
+    // A walker's span, feet at 0 and head at 2: the floor it stands ON (its top is exactly 0) is not in the way, nor is the
+    // bridge it walks UNDER (its underside is 2.75); the crate and the head-high beam are.
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.0f)) ==
+                  rowsPicture({ "............", ".##.........", ".##.........", "............", "............", "............", "............",
+                                "............", "...##.......", "...##.......", "............", "............" }),
+              "the crate and the beam, and neither the floor nor the bridge:" + stamped(heightWindow(0.0f, 2.0f)));
+
+    // The same level, walked ON the bridge: a window around the deck.
+    CHECK_MSG(stamped(heightWindow(2.5f, 4.5f)) ==
+                  rowsPicture({ ".......##...", ".......##...", ".......##...", ".......##...", ".......##...", ".......##...", ".......##...",
+                                ".......##...", ".......##...", ".......##...", ".......##...", ".......##..." }),
+              "on the bridge, only the deck is solid");
+
+    // Everything but the floor, as a window above it: a taller unit than the first sees the bridge too.
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.8f)) ==
+                  rowsPicture({ ".......##...", ".##....##...", ".##....##...", ".......##...", ".......##...", ".......##...", ".......##...",
+                                ".......##...", "...##..##...", "...##..##...", ".......##...", ".......##..." }),
+              "a window that reaches 2.8 meets the deck's underside at 2.75");
+}
+
+static void testTheWindowIsOpenAtBothEndsAndNanOrInfinityIsNoWindow() {
+    entt::registry registry;
+    buildFloorAndBridge(registry);
+    NavBounds bounds;
+
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+
+    // TOUCHING IS NOT OVERLAPPING. The beam spans [1, 2]: a window that ends exactly at 1 (the head stops where the beam
+    // starts) misses it, one that ends a hair above meets it; a window that starts exactly at the floor's top (0) misses
+    // the floor, one that starts a hair below meets it. Each is a flipped comparison away from the wrong answer.
+    const std::string crateOnly = rowsPicture({ "............", ".##.........", ".##.........", "............", "............", "............",
+                                                "............", "............", "............", "............", "............", "............" });
+    CHECK_MSG(stamped(heightWindow(0.0f, 1.0f)) == crateOnly, "a window that ends where the beam begins misses it:" + stamped(heightWindow(0.0f, 1.0f)));
+    CHECK_MSG(stamped(heightWindow(0.0f, 1.0001f)) ==
+                  rowsPicture({ "............", ".##.........", ".##.........", "............", "............", "............", "............",
+                                "............", "...##.......", "...##.......", "............", "............" }),
+              "a hair higher meets it");
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.0f)) != kEverything, "a window that starts where the floor ends misses the floor");
+    CHECK_MSG(stamped(heightWindow(-0.001f, 2.0f)) == kEverything, "a hair lower meets it, and the floor walls everything");
+
+    // A window that ends exactly where the crate's top is (1) still contains the crate, which spans [0, 1]: the crate is
+    // below the window's top by its whole height.
+    CHECK_MSG(stamped(heightWindow(0.5f, 1.0f)) == crateOnly, "a window inside a collider's span meets it");
+
+    // NaN excludes nothing, infinity is the default.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK_MSG(stamped(heightWindow(nan, nan)) == kEverything, "NaN is no window, not an empty one");
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    CHECK_MSG(stamped(heightWindow(nan, 2.0f)) == kEverything && stamped(heightWindow(0.0f, nan)) == stamped(heightWindow(0.0f, inf)),
+              "and half a NaN window is no bound on that side");
+    CHECK_MSG(stamped(heightWindow(-inf, inf)) == kEverything, "minus to plus infinity is the default");
+    CHECK_MSG(stamped(heightWindow(-inf, 2.0f)) == kEverything, "an open bottom reaches the floor");
+    CHECK_MSG(stamped(heightWindow(0.0f, inf)) ==
+                  rowsPicture({ ".......##...", ".##....##...", ".##....##...", ".......##...", ".......##...", ".......##...", ".......##...",
+                                ".......##...", "...##..##...", "...##..##...", ".......##...", ".......##..." }),
+              "an open top, standing on the floor: everything above it, the floor itself excluded");
+}
+
+static void testTheHeightWindowIsZOnTheXYPlaneAndNotY() {
+    entt::registry registry;
+    navfix::AddBox(registry, glm::vec3(6.0f, -6.0f, -1.5f), glm::vec3(12.0f, 12.0f, 1.0f));   // the backdrop, z [-2, -1]
+    navfix::AddBox(registry, glm::vec3(3.0f, -3.0f, 1.0f), glm::vec3(2.0f, 2.0f, 2.0f));      // the wall, z [0, 2]
+    navfix::AddBox(registry, glm::vec3(8.0f, -8.0f, 3.0f), glm::vec3(2.0f, 2.0f, 2.0f));      // the foreground, z [2, 4]
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    NavBounds bounds;
+    bounds.plane = NavBounds::Plane::XY;
+
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+
+    CHECK_MSG(stamped(NavStampOptions{}) == kEverything, "no window: the backdrop walls it all");
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.0f)) ==
+                  rowsPicture({ "............", "............", "..##........", "..##........", "............", "............", "............",
+                                "............", "............", "............", "............", "............" }),
+              "z in [0, 2]: the wall. Its world y is -3, outside any window on [0, 2], so y was not read as height:" +
+                  stamped(heightWindow(0.0f, 2.0f)));
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.5f)) ==
+                  rowsPicture({ "............", "............", "..##........", "..##........", "............", "............", "............",
+                                ".......##...", ".......##...", "............", "............", "............" }),
+              "z in [0, 2.5]: the wall and the foreground");
+    CHECK_MSG(stamped(heightWindow(2.0f, 4.5f)) ==
+                  rowsPicture({ "............", "............", "............", "............", "............", "............", "............",
+                                ".......##...", ".......##...", "............", "............", "............" }),
+              "z in [2, 4.5]: only the foreground (the wall's top is at 2)");
+}
+
+static void testCapsulesStampOnlyWhenAskedAndAsTheBoxAroundThem() {
+    entt::registry registry;
+    navfix::AddCapsule(registry, glm::vec3(3.0f, 1.0f, 3.0f), 0.6f, 2.0f);                                       // upright, height [0, 2]
+    navfix::AddCapsule(registry, glm::vec3(8.0f, 0.6f, 3.0f), 0.6f, 4.0f, 1u, glm::vec3(0.0f, 0.0f, 1.57079633f));   // lying along x
+    navfix::AddCapsule(registry, glm::vec3(8.0f, 1.0f, 8.0f), 0.6f, 2.0f, 2u);                                   // on layer 2
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavBounds bounds;
+
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+    NavStampOptions asked;
+    asked.capsules = true;
+
+    CHECK_MSG(stamped(NavStampOptions{}) == kNothing, "capsules are characters: not stamped by default");
+    CHECK_MSG(stamped(asked) ==
+                  rowsPicture({ "............", "............", "..##..####..", "..##..####..", "............", "............", "............",
+                                ".......##...", ".......##...", "............", "............", "............" }),
+              "asked for: the upright one is its radius square, the lying one is its length long (its rotation is in the box):" +
+                  stamped(asked));
+
+    NavStampOptions onLayer = asked;
+    onLayer.layerMask = 2u;
+    CHECK_MSG(stamped(onLayer) == rowsPicture({ "............", "............", "............", "............", "............", "............", "............",
+                                                ".......##...", ".......##...", "............", "............", "............" }),
+              "the layer mask filters capsules too");
+
+    NavStampOptions tall = asked;
+    tall.minHeight = 1.5f;
+    tall.maxHeight = 4.0f;
+    CHECK_MSG(stamped(tall) == rowsPicture({ "............", "............", "..##........", "..##........", "............", "............", "............",
+                                             ".......##...", ".......##...", "............", "............", "............" }),
+              "the height window filters them too: the lying one tops out at 1.2 and is below it");
+    tall.minHeight = 2.0f;
+    CHECK_MSG(stamped(tall) == kNothing, "and one whose top is exactly the window's bottom is not in it");
+
+    // A capsule shorter than its two caps is a sphere of its radius (its height is not allowed to shrink the box).
+    entt::registry stubby;
+    navfix::AddCapsule(stubby, glm::vec3(5.0f, 0.5f, 5.0f), 1.0f, 0.5f);
+    TransformSystem::UpdateWorldTransforms(stubby);
+    NavGrid grid = stampGrid();
+    NavSystem::StampColliders(stubby, bounds, grid, asked);
+    CHECK_MSG(wallCount(grid) == 4u, "radius 1 at a cell corner: two cells either way, as a sphere of that radius");
+}
+
+static void testHullsStampOnlyWithACacheAndAsTheBoxAroundTheirMeshBounds() {
+    entt::registry registry;
+    navfix::AddCubeHull(registry, glm::vec3(3.0f, 0.5f, 3.0f), glm::vec3(2.0f, 1.0f, 2.0f));          // x 2..4, z 2..4, y [0, 1]
+    const entt::entity meshed = registry.create();                                                       // no source of its own
+    registry.emplace<TransformComponent>(meshed).position = glm::vec3(8.0f, 0.5f, 3.0f);
+    registry.get<TransformComponent>(meshed).scale = glm::vec3(2.0f, 1.0f, 2.0f);
+    registry.emplace<MeshComponent>(meshed).primitiveType = "Cube";
+    registry.emplace<ConvexHullColliderComponent>(meshed);
+    navfix::AddCubeHull(registry, glm::vec3(8.0f, 0.5f, 8.0f), glm::vec3(2.0f, 1.0f, 2.0f), 2u);       // on layer 2
+    const entt::entity broken = navfix::AddCubeHull(registry, glm::vec3(3.0f, 0.5f, 10.0f), glm::vec3(2.0f));
+    registry.get<ConvexHullColliderComponent>(broken).sourcePrimitive.clear();
+    registry.get<ConvexHullColliderComponent>(broken).sourcePath = "assets/no/such/model.obj";           // cannot be built
+    const entt::entity bare = navfix::AddCubeHull(registry, glm::vec3(8.0f, 0.5f, 10.0f), glm::vec3(2.0f));
+    registry.get<ConvexHullColliderComponent>(bare).sourcePrimitive.clear();                             // no source, no mesh
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavBounds bounds;
+
+    ConvexHullCache cache;
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+
+    CHECK_MSG(stamped(NavStampOptions{}) == kNothing, "no cache handed over: no hull is stamped (the grid owns none)");
+
+    NavStampOptions asked;
+    asked.hulls = &cache;
+    CHECK_MSG(stamped(asked) == rowsPicture({ "............", "............", "..##...##...", "..##...##...", "............", "............", "............",
+                                              ".......##...", ".......##...", "............", "............", "............" }),
+              "with the cache: a hull is the box round its bounds, named by its own source or by the entity's mesh; one that"
+              " cannot be built, and one with nothing to be the hull of, stamp nothing:" + stamped(asked));
+
+    const ConvexDecomposition* cube = cache.Get("Cube", "");
+    CHECK_MSG(cube && cube->valid() && cube->boundsMin() == glm::vec3(-0.5f) && cube->boundsMax() == glm::vec3(0.5f),
+              "the Cube hull is the unit cube about its origin, which is what the footprint above assumes");
+
+    NavStampOptions onLayer = asked;
+    onLayer.layerMask = 2u;
+    CHECK_MSG(wallCount([&] { NavGrid grid = stampGrid(); NavSystem::StampColliders(registry, bounds, grid, onLayer); return grid; }()) == 4u,
+              "the layer mask filters hulls: the one on layer 2");
+
+    CHECK_MSG(stamped(heightWindow(1.0f, 3.0f)) == kNothing, "(and with no cache, no window changes that)");
+    NavStampOptions windowed = asked;
+    windowed.minHeight = 1.0f;
+    windowed.maxHeight = 3.0f;
+    CHECK_MSG(stamped(windowed) == kNothing, "a hull spanning [0, 1] is not in a window that starts at 1");
+    windowed.minHeight = 0.9f;
+    CHECK_MSG(stamped(windowed) == stamped(asked), "and is in one that starts a hair under");
+}
+
+static void testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptions() {
+    entt::registry registry;
+    const entt::entity capsule = navfix::AddCapsule(registry, glm::vec3(3.0f, 1.0f, 3.0f), 0.6f, 2.0f);
+    registry.get<CapsuleColliderComponent>(capsule).isTrigger = true;
+    const entt::entity hull = navfix::AddCubeHull(registry, glm::vec3(8.0f, 0.5f, 3.0f), glm::vec3(2.0f, 1.0f, 2.0f));
+    registry.get<ConvexHullColliderComponent>(hull).isTrigger = true;
+    const entt::entity hiddenCapsule = navfix::AddCapsule(registry, glm::vec3(3.0f, 1.0f, 8.0f), 0.6f, 2.0f);
+    const entt::entity hiddenHull = navfix::AddCubeHull(registry, glm::vec3(8.0f, 0.5f, 8.0f), glm::vec3(2.0f, 1.0f, 2.0f));
+    const entt::entity hiddenBox = navfix::AddBox(registry, glm::vec3(6.0f, 0.5f, 6.0f), glm::vec3(2.0f, 1.0f, 2.0f));
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    ConvexHullCache cache;
+    NavStampOptions everything;
+    everything.capsules = true;
+    everything.hulls = &cache;
+    NavBounds bounds;
+
+    NavGrid triggersOnly = stampGrid();
+    CHECK_MSG(NavSystem::StampColliders(registry, bounds, triggersOnly, everything) > 0u, "the three that are not triggers stamp");
+
+    // Switch off the three that are not triggers and one trigger of each is left: nothing stamps.
+    CHECK(Activation::SetActive(registry, hiddenCapsule, false));
+    CHECK(Activation::SetActive(registry, hiddenHull, false));
+    CHECK(Activation::SetActive(registry, hiddenBox, false));
+    NavGrid none = stampGrid();
+    CHECK_EQ(NavSystem::StampColliders(registry, bounds, none, everything), 0u);
+    CHECK_MSG(wallPicture(none) == kNothing, "a trigger is walked into and an inactive entity is not in the world: capsule, hull and box alike");
+    CHECK(Activation::SetActive(registry, hiddenCapsule, true));
+    NavGrid back = stampGrid();
+    CHECK_MSG(NavSystem::StampColliders(registry, bounds, back, everything) == 4u, "switched back on, the capsule blocks its four cells");
+}
+
+
 int main() {
     testTheHashSeesAWallMoveAndACostChange();
     testTheHashSeesTheGoalsAndWhetherTheFieldStillMatchesThem();
@@ -1626,6 +1993,15 @@ int main() {
     testSmoothingOnSeededPathsKeepsItsPromises();
     testSmoothingLeavesWhatItCannotReadAsItCame();
     testCellCentersAreTheWorldPlacesToWalkTo();
+
+    testTheDefaultOptionsStampExactlyWhatTheThreeArgumentCallAlwaysDid();
+    testALayerMaskStampsOnlyTheCollidersOnTheLayersItNames();
+    testAHeightWindowLetsAFloorAndABridgeShareCellsWithTheRoadBetween();
+    testTheWindowIsOpenAtBothEndsAndNanOrInfinityIsNoWindow();
+    testTheHeightWindowIsZOnTheXYPlaneAndNotY();
+    testCapsulesStampOnlyWhenAskedAndAsTheBoxAroundThem();
+    testHullsStampOnlyWithACacheAndAsTheBoxAroundTheirMeshBounds();
+    testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptions();
 
     return test::summary("test_nav", 80);
 }

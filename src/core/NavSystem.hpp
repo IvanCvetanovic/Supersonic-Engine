@@ -1,12 +1,54 @@
 #pragma once
 
+#include <cstdint>
+#include <limits>
+
 #include <entt/entt.hpp>
 
 #include "core/NavGrid.hpp"
 
 namespace Supersonic {
 
+class ConvexHullCache;
 class WorldShapes;
+
+// What StampColliders may be asked beyond "every box and sphere that is not a trigger", all of it off by default:
+// a call that passes none of this stamps exactly the cells it always did (a test holds the grid's hash).
+//
+// At NAMESPACE scope and not nested in NavSystem, because it is the default argument of a member function of NavSystem
+// and a nested class's default member initializers cannot be used there under clang (the reading ConvexDecomposition::Options
+// documents); MSVC accepts the nested form and clang does not.
+struct NavStampOptions {
+    // WHICH COLLIDERS STAMP, by CollisionLayer: a collider is stamped when its layer shares a bit with this mask.
+    // ALL ONES IS NO FILTER, so a collider on layer 0 (which `0 & anything` would drop) is stamped by the default and
+    // by an explicit all-ones mask alike; any other mask is read as bits, and zero stamps nothing. This is the
+    // layer a collider is ON, not what it collides with: a nav grid asks "what is solid ground-level scenery", which
+    // is a thing about the collider and not about its filter against another.
+    uint32_t layerMask{0xFFFFFFFFu};
+
+    // THE HEIGHT WINDOW, in world units along the axis the grid does not lie in (y for XZ, z for XY): the span a
+    // walker occupies, feet to head. A collider is stamped when the world box around it OVERLAPS this window - the
+    // open interval, so a floor whose top is exactly at minHeight (a unit standing on it) and a bridge whose
+    // underside is exactly at maxHeight (a unit walking beneath it) do not block. This is what lets a floor slab and a
+    // bridge deck share cells with the road under them without either walling it.
+    //
+    // The defaults are minus and plus infinity: every collider overlaps them, so there is no window. NaN is no
+    // window either (every comparison with it is false, so nothing is excluded); say infinity when you mean it.
+    float minHeight{-std::numeric_limits<float>::infinity()};
+    float maxHeight{std::numeric_limits<float>::infinity()};
+
+    // CAPSULES stamped as the box around them (the footprint the capsule's world bounding box covers, rotated by
+    // the entity), because some games' level geometry is capsules (a pillar, a rail). Off, because a capsule is
+    // usually a character and walling the ground under one traps the units around it.
+    bool capsules{false};
+
+    // HULLS stamped as the box around their mesh's bounds, when the caller hands the cache that built them. Null (the
+    // default) stamps no hull: the nav grid does not own a hull cache and this function takes the registry by const
+    // reference, so the cache is the caller's to give (ConvexHullCache::For(registry) is the engine's one). A hull
+    // that names its own source uses it; one that names none is the entity's own mesh; one that cannot be built (a
+    // missing file, a flat sheet) stamps nothing and is not an error.
+    ConvexHullCache* hulls{nullptr};
+};
 
 // The two things a nav grid needs from the world: what is in the way, and a
 // way to look at it.
@@ -30,20 +72,25 @@ public:
     // Marks every cell a collider covers as blocked.
     //
     // Boxes and spheres, because those are the shapes a level is blocked out
-    // with. Capsules and hulls are not stamped: a capsule is a character - a
-    // thing that MOVES, and blocking the grid under it would wall units in
-    // behind each other - and a hull is a mesh whose footprint is a projection
-    // problem rather than a lookup. Both are refusals with a reason rather
-    // than gaps, and the reason is the same one: a nav grid describes the
-    // level, not its inhabitants.
+    // with. Capsules and hulls are not stamped unless `options` asks: a
+    // capsule is usually a character - a thing that MOVES, and blocking the
+    // grid under it would wall units in behind each other - and a hull is a
+    // mesh whose footprint is a projection problem rather than a lookup, so
+    // when asked for it is the box around its bounds (conservative, like every
+    // shape here). A nav grid describes the level, not its inhabitants, and
+    // `options` is how a game whose level IS capsules and hulls says so.
     //
-    // TRIGGERS ARE SKIPPED. A trigger volume exists to be walked into.
+    // `options` also filters by collision layer and by a height window (see
+    // NavStampOptions); the default is no filter, and the same cells as ever.
+    //
+    // TRIGGERS ARE SKIPPED, whatever the shape. A trigger volume exists to be
+    // walked into. So is an inactive entity (core/Activation.hpp).
     //
     // Additive: it blocks cells and never clears one, so several calls compose
     // and the caller decides when to start again with Fill. Returns how many
     // cells it blocked that were not already blocked.
     static uint32_t StampColliders(const entt::registry& registry, const NavBounds& bounds,
-                                   NavGrid& grid);
+                                   NavGrid& grid, const NavStampOptions& options = NavStampOptions{});
 
     // How much of a collider's footprint a cell must contain before the cell
     // counts as blocked... is a question this deliberately does not ask. A cell

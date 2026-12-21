@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "core/Components.hpp"
+#include "core/ConvexHullCache.hpp"
 #include "core/WorldShapes.hpp"
 
 namespace Supersonic {
@@ -98,10 +99,26 @@ bool NavSystem::CellIsInsideBox(const NavBounds& bounds, uint32_t x, uint32_t y,
 }
 
 uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBounds& bounds,
-                                   NavGrid& grid) {
+                                   NavGrid& grid, const NavStampOptions& options) {
     uint32_t blocked = 0;
 
+    // THE FILTERS, each a no-op at its default. All ones is no layer filter, which is not the same as the mask
+    // "every bit": a collider on layer 0 shares no bit with anything and would be dropped by it. The window is tested
+    // as two negated comparisons so that NaN, which compares false with everything, excludes nothing.
+    static_assert(NavStampOptions{}.layerMask == CollisionLayer::kAll,
+                  "the options' all-ones default is the collision layers' all");
+    const bool filterLayers = options.layerMask != CollisionLayer::kAll;
+    const auto onLayer = [&](uint32_t layer) { return !filterLayers || (layer & options.layerMask) != 0u; };
+
     const auto stamp = [&](const glm::vec3& center, const glm::vec3& half) {
+        // THE HEIGHT is the axis the grid does not lie in: y on the ground plane, z on the flat one. A collider whose
+        // box stands entirely at or below the window's bottom (a floor under a walker's feet) or at or above its top (a
+        // bridge over its head) is not in the walker's way. Open at both ends: touching is not overlapping.
+        const float heightCentre = bounds.plane == NavBounds::Plane::XY ? center.z : center.y;
+        const float heightHalf = bounds.plane == NavBounds::Plane::XY ? half.z : half.y;
+        if (heightCentre + heightHalf <= options.minHeight) return;
+        if (heightCentre - heightHalf >= options.maxHeight) return;
+
         uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
         if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return;
 
@@ -121,6 +138,7 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
     for (auto [entity, world, box] :
          registry.view<const WorldTransformComponent, const BoxColliderComponent>().each()) {
         if (box.isTrigger) continue;
+        if (!onLayer(box.layer)) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         glm::vec3 center, half;
         WorldAabb(world.matrix, box.center, box.size * 0.5f, center, half);
@@ -130,6 +148,7 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
     for (auto [entity, world, sphere] :
          registry.view<const WorldTransformComponent, const SphereColliderComponent>().each()) {
         if (sphere.isTrigger) continue;
+        if (!onLayer(sphere.layer)) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // A sphere stamped as the BOX AROUND IT, deliberately: the cells a
@@ -154,6 +173,50 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
                                        glm::length(glm::vec3(world.matrix[1])),
                                        glm::length(glm::vec3(world.matrix[2])) });
         stamp(center, glm::vec3(sphere.radius * scale));
+    }
+
+    // CAPSULES, when asked: the box around the capsule, rotated and scaled by the entity. Its half-extent along its own
+    // axis is half its total height, never less than the radius (a capsule shorter than its two caps is a sphere), and its
+    // radius across; the bounding box of that, in the world, is the footprint and the height the window is read against.
+    if (options.capsules) {
+        for (auto [entity, world, capsule] :
+             registry.view<const WorldTransformComponent, const CapsuleColliderComponent>().each()) {
+            if (capsule.isTrigger) continue;
+            if (!onLayer(capsule.layer)) continue;
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            glm::vec3 center, half;
+            WorldAabb(world.matrix, capsule.center,
+                      glm::vec3(capsule.radius, std::max(capsule.height * 0.5f, capsule.radius), capsule.radius), center, half);
+            stamp(center, half);
+        }
+    }
+
+    // HULLS, when the caller hands the cache that builds them: the box around the hull's local bounds, carried through the
+    // entity's world matrix. The source is the collider's own when it names one, else the entity's mesh (as the physics
+    // resolves it, ConvexHullCache::Get(registry, entity, collider), which needs a registry it may write and this has not);
+    // a hull that cannot be built, or has no source at all, stamps nothing. Nothing is ever loaded from a thread but the
+    // caller's: this is the caller's cache, used on the caller's thread.
+    if (options.hulls) {
+        for (auto [entity, world, hull] :
+             registry.view<const WorldTransformComponent, const ConvexHullColliderComponent>().each()) {
+            if (hull.isTrigger) continue;
+            if (!onLayer(hull.layer)) continue;
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+
+            const ConvexDecomposition* shape = nullptr;
+            if (!hull.sourcePath.empty() || !hull.sourcePrimitive.empty()) {
+                shape = options.hulls->Get(hull.sourcePrimitive, hull.sourcePath);
+            } else if (const auto* mesh = registry.try_get<MeshComponent>(entity)) {
+                shape = options.hulls->Get(mesh->primitiveType, mesh->filePath);
+            }
+            if (!shape || !shape->valid()) continue;
+
+            const glm::vec3 localCenter = (shape->boundsMin() + shape->boundsMax()) * 0.5f;
+            const glm::vec3 localHalf = (shape->boundsMax() - shape->boundsMin()) * 0.5f;
+            glm::vec3 center, half;
+            WorldAabb(world.matrix, localCenter, localHalf, center, half);
+            stamp(center, half);
+        }
     }
 
     return blocked;
