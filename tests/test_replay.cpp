@@ -21,6 +21,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
+#include "core/NavSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RecordingSession.hpp"
 #include "core/SceneLoadInfo.hpp"
@@ -3886,6 +3887,112 @@ static void testARunThatMadeNoAdditiveLoadIsTheRecordingItWasBeforeAndAReplayOfI
     }
 }
 
+// S24, step 5: a navigation grid in a recording. The grid is the game's own state and the registry does not hold it, so the oracle sees it only through the contributor
+// NavSystem::RegisterContributor puts in. These cases run the real RecordingSession over a world whose game tick writes a wall at tick 40: a replay that writes another wall is
+// a different run and must be found at the next checkpoint (tick 60), and a run with no contributor is blind to the same difference (the control that shows the seam is what sees it).
+namespace {
+
+constexpr uint64_t kNavWriteTick = 40;
+
+NavGrid navSessionGrid() {
+    NavGrid grid;
+    grid.Resize(12, 8);
+    return grid;
+}
+
+// The game tick of the session world: at tick 40 it writes `wall` into the grid, then runs the tick as SessionWorld does.
+bool navSessionTick(SessionWorld& world, NavGrid& grid, RecordingSession& session, bool drivingTheDevices, const NavGrid::Cell& wall, uint64_t writeTick = kNavWriteTick) {
+    if (world.clockTick() == writeTick) grid.SetCost(wall.x, wall.y, NavGrid::kBlocked);
+    return world.tick(session, drivingTheDevices);
+}
+
+Recorded recordANavSession(const std::string& name, size_t ticks, const NavGrid::Cell& wall) {
+    Recorded out;
+    restDevices();
+    SessionWorld world;
+    NavGrid grid = navSessionGrid();
+    NavSystem::Publish(world.registry, "Nav", &grid);
+    RecordingSession session;
+    const fs::path file = sessionFile(name);
+    std::error_code ec;
+    fs::remove(file, ec);
+    CHECK_MSG(session.SetUp(world.registry, {"", file.string()}, kSessionScene), "a recording starts");
+    for (size_t i = 0; i < ticks; ++i) {
+        const bool ran = navSessionTick(world, grid, session, true, wall);
+        CHECK_MSG(ran, "a recording never ends the run");
+        if (!ran) break;
+    }
+    std::ostringstream said;
+    CHECK_MSG(session.Finish(world.registry, file.string(), said), "the recording was written");
+    out.finalHash = StateHash::Compute(world.registry);
+    out.file = InputRecording::Load(file.string());
+    CHECK_MSG(out.file.ok, "what the session wrote reads back: " + out.file.error);
+    restDevices();
+    return out;
+}
+
+struct NavReplayed {
+    bool diverged{false};
+    uint64_t at{0};
+    std::string verdict;
+};
+
+NavReplayed replayANavSession(const InputRecording& recording, const std::string& name, const NavGrid::Cell& wall, uint64_t writeTick = kNavWriteTick) {
+    NavReplayed out;
+    ReplayRig rig(recording, name);
+    NavGrid grid = navSessionGrid();
+    NavSystem::Publish(rig.world.registry, "Nav", &grid);
+    const uint64_t ticks = recording.ticks.size();
+    while (rig.world.clockTick() < ticks) {
+        if (!navSessionTick(rig.world, grid, rig.session, false, wall, writeTick)) break;
+    }
+    std::ostringstream said;
+    CHECK(rig.session.Finish(rig.world.registry, "", said));
+    out.diverged = rig.session.Diverged();
+    out.at = rig.session.DivergedAtTick();
+    out.verdict = said.str();
+    return out;
+}
+
+} // namespace
+
+static void testAGridInTheOracleIsHeldByARecordingAndAWallElsewhereIsFoundAtTheNextCheckpoint() {
+    StateHash::ClearContributors();
+    CHECK_MSG(NavSystem::RegisterContributor("Nav"), "the grid's contributor registers once");
+    const NavGrid::Cell wallA{ 5, 3 };
+    const NavGrid::Cell wallB{ 6, 3 };
+
+    const Recorded run = recordANavSession("nav_a", 130, wallA);
+    CHECK_MSG(run.file.checkpoints.size() == 4 && run.file.checkpoints[1].tick == 60 && run.file.checkpoints[2].tick == 120, "the recording holds checkpoints at 0, 60, 120 and the last tick");
+    CHECK_MSG(run.file.checkpoints[1].hash != run.file.checkpoints[0].hash, "and the grid's wall is in the hash by tick 60 as the body's walk is");
+
+    // The same wall reproduces: the oracle holds what a faithful replay writes.
+    const NavReplayed same = replayANavSession(run.file, "nav_a_same", wallA);
+    CHECK_MSG(!same.diverged && same.verdict.rfind("Replay reproduced 130 of 130", 0) == 0, "the same wall reproduces: " + same.verdict);
+
+    // Another wall at the same tick: the registry is the same, the grid is not, and the replay says so at tick 60, where the first checkpoint after the write is.
+    const NavReplayed other = replayANavSession(run.file, "nav_a_other", wallB);
+    CHECK_MSG(other.diverged && other.at == 60, "another wall is a divergence at tick 60 (found " + std::to_string(other.at) + ")");
+    CHECK_MSG(other.verdict.rfind("Replay diverged at tick 60", 0) == 0, "and the verdict names it: " + other.verdict);
+
+    // The oracle sees what the grid IS and not what was done to it: the same wall written a tick late is the same grid at tick 60 and reproduces, a wall written after tick 60 is not yet there.
+    const NavReplayed late = replayANavSession(run.file, "nav_a_late", wallA, kNavWriteTick + 1);
+    CHECK_MSG(!late.diverged, "the same wall written one tick later is the same grid at the checkpoint: " + late.verdict);
+    const NavReplayed tooLate = replayANavSession(run.file, "nav_a_too_late", wallA, 61);
+    CHECK_MSG(tooLate.diverged && tooLate.at == 60, "a wall not yet written at tick 60 is a divergence there (found " + std::to_string(tooLate.at) + ")");
+
+    StateHash::ClearContributors();
+
+    // The control: the same two runs with no contributor on either side. The registry holds nothing of the grid, so a different wall is invisible to the hash and the replay
+    // reproduces. Without this the cases above would pass for a reason other than the seam.
+    const Recorded blind = recordANavSession("nav_blind", 130, wallA);
+    CHECK_MSG(blind.file.checkpoints[1].hash != run.file.checkpoints[1].hash, "a recording made with the contributor differs from one made without (the contributor is in the hash)");
+    const NavReplayed unseen = replayANavSession(blind.file, "nav_blind_other", wallB);
+    CHECK_MSG(!unseen.diverged && unseen.verdict.rfind("Replay reproduced 130 of 130", 0) == 0, "with no contributor another wall reproduces (the grid is in no hash): " + unseen.verdict);
+    CHECK_MSG(blind.finalHash != run.finalHash, "and the final hash of the two recordings differs, by the contributor alone");
+    restDevices();
+}
+
 static void runTests() {
     testARunWithNoPadWritesNoPadsSegmentAndStaysVersionTwo();
     testThePadMaskIsALevelAndComesBackExactly();
@@ -3976,6 +4083,9 @@ static void runTests() {
     testAnAdditiveLoadLineAndAnUnloadLineRoundTripAndOnlyThenIsTheFileVersionThree();
     testARecordingThatOpenedAndClosedAnAdditiveSceneReplaysThroughBothAndSaysWhereItDoesNot();
     testARunThatMadeNoAdditiveLoadIsTheRecordingItWasBeforeAndAReplayOfItIgnoresTheNewCalls();
+
+    // S24, step 5: a navigation grid in the oracle, through a recording.
+    testAGridInTheOracleIsHeldByARecordingAndAWallElsewhereIsFoundAtTheNextCheckpoint();
 }
 
 // The floor is the count: it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
@@ -3987,4 +4097,6 @@ static void runTests() {
 // S19 review pass: a load line whose path is only spaces is refused (three lines) and the writer says a path that has a line break, a blank or none as one that reads back (an awkward-path round trip): 2647. Nothing in the suite depends on the machine.
 // X4, step 1: the three cases of an additive load and an unload in a recording (the lines' grammar and refusals; a run that opened and closed scenes beside its own, replayed, with its corrupted
 // checkpoints and the six ways a replay can make another run of it; and a run that made none, which is the file it always was) make it 3098 (GCC 13.3, Release). Nothing in the suite depends on the machine.
-TEST_MAIN("test_replay", 3098)
+// S24, step 5: the navigation grid in a recording (one case: the same wall reproduces, another wall is found at tick 60, a wall written a tick late reproduces and one written after tick 60 is found,
+// and with no contributor another wall is invisible) is the last case, and it records two runs of 130 ticks and checks every one: 3098 and 292 more make 3390 (GCC 13.3, Release). Nothing in the case depends on the machine.
+TEST_MAIN("test_replay", 3390)

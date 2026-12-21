@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <string>
 
 #include "core/Components.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/StateHash.hpp"
 #include "core/WorldShapes.hpp"
 
 namespace Supersonic {
@@ -220,6 +223,44 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
     }
 
     return blocked;
+}
+
+namespace {
+
+// What Publish writes into a registry's context: the grids the game says are its maps, by name. Pointers, never owners (a game
+// owns its grids), and defined here so that nothing else can read the directory without going through Published.
+struct PublishedNavGrids {
+    std::map<std::string, const NavGrid*> grids;
+};
+
+} // namespace
+
+void NavSystem::Publish(entt::registry& registry, const std::string& name, const NavGrid* grid) {
+    auto* directory = registry.ctx().find<PublishedNavGrids>();
+    if (!grid) {
+        if (directory) directory->grids.erase(name);
+        return;
+    }
+    if (!directory) directory = &registry.ctx().emplace<PublishedNavGrids>();
+    directory->grids[name] = grid;
+}
+
+const NavGrid* NavSystem::Published(const entt::registry& registry, const std::string& name) {
+    const auto* directory = registry.ctx().find<PublishedNavGrids>();
+    if (!directory) return nullptr;
+    const auto found = directory->grids.find(name);
+    return found == directory->grids.end() ? nullptr : found->second;
+}
+
+bool NavSystem::RegisterContributor(const std::string& name) {
+    // The grid's own hash is the contribution: every cost, the goals, and whether the field still matches them. The name seeds
+    // the contribution (StateHash does that), so two grids published under two names are two pieces of state. What a name has
+    // nothing published under contributes nothing, which is what lets a game register once at start-up and publish when it has a
+    // grid (a menu has none).
+    return StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
+        const NavGrid* grid = NavSystem::Published(registry, name);
+        if (grid) out.U64(grid->Hash());
+    });
 }
 
 void NavSystem::Draw(const NavGrid& grid, const NavBounds& bounds, WorldShapes& shapes,

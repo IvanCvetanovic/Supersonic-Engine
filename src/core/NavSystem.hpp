@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <string>
 
 #include <entt/entt.hpp>
 
@@ -103,6 +104,32 @@ public:
     // cell size smaller than the thinnest wall in the level.
     static bool CellIsInsideBox(const NavBounds& bounds, uint32_t x, uint32_t y,
                                 const glm::vec3& worldCenter, const glm::vec3& halfExtents);
+
+    // ---- Putting a grid in the oracle ---------------------------------------
+    //
+    // A game OWNS its grid (the class comment above), so the state hash cannot find it. A wall placed on one tick in a
+    // recording and on another in its replay changes no component and moves no body, so the replay reproduces itself while the
+    // map is not the map that was recorded - until a unit walks into the difference, which can be minutes later. These three
+    // put the grid into the oracle through the mechanism a game's own state already uses (StateHash::RegisterContributor), so
+    // that no game writes it again:
+    //
+    //   Publish(registry, "Nav", &grid)    names a grid in the registry's context. A POINTER and never an owner: the game owns
+    //                                      the grid and keeps it alive while it is published; null withdraws the name.
+    //   RegisterContributor("Nav")         once, at start-up, before the first recording or replay: the oracle then folds in
+    //                                      the grid published under that name (NavGrid::Hash: every cost, the goals, and whether
+    //                                      the field still matches them). A name nothing is published under folds nothing.
+    //   Published(registry, "Nav")         what a name holds, or null.
+    //
+    // The cost of a hash is one pass over the grid (about a millisecond for a million cells), paid at a checkpoint, which is a
+    // second or so of game time apart in a recording; never per tick by the engine. Registering a contributor changes every hash
+    // the world makes from then on (the count of contributors is part of it), so a game registers it for the runs it records AND
+    // the runs it replays, as it does for anything of its own. The engine registers nothing: with no game calling this, every
+    // hash, recording and checkpoint is what it was.
+    static void Publish(entt::registry& registry, const std::string& name, const NavGrid* grid);
+    static const NavGrid* Published(const entt::registry& registry, const std::string& name);
+
+    // False when a contributor of that name is already registered (StateHash::RegisterContributor's rule).
+    static bool RegisterContributor(const std::string& name);
 
     // Draws the grid into the world, for looking at rather than for shipping.
     //

@@ -284,6 +284,59 @@ def selfcheck():
     return bad
 
 
+
+class Fnv:
+    def __init__(self):
+        self.h = 14695981039346656037
+
+    def u32(self, v):
+        for i in range(4):
+            self.h ^= (v >> (8 * i)) & 0xFF
+            self.h = (self.h * 1099511628211) & MASK
+
+
+def hashes():
+    """The two pinned hashes of tests/test_determinism.cpp (testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild)."""
+    import struct
+    specs = [(21, 16, 12, 22, 18, 9), (22, 24, 24, 28, 10, 5), (23, 30, 20, 15, 30, 9),
+             (24, 17, 31, 35, 12, 4), (25, 40, 25, 25, 20, 7), (26, 9, 9, 10, 10, 3)]
+    integers, floats = Fnv(), Fnv()
+    origin, cell_size = (-3.5, 0.25, 12.25), 0.75
+    paths = found_n = shortened = folded = 0
+    for (seed, w, h, wall, mud, mm) in specs:
+        g = random_grid(w, h, seed, wall, mud, mm)
+        open_cells = [(x, y) for y in range(h) for x in range(w) if not g.blocked(x, y)]
+        rng = SplitMix64(seed * 17)
+        for _ in range(40):
+            a = open_cells[rng.below(len(open_cells))]
+            b = open_cells[rng.below(len(open_cells))]
+            f, cost, cells, expanded, generated = astar(g, a, b)
+            kept = smooth(g, cells)
+            paths += 1
+            found_n += f
+            shortened += len(kept) < len(cells)
+            folded += len(cells)
+            integers.u32(1 if f else 0)
+            integers.u32(cost)
+            integers.u32(len(cells))
+            for (x, y) in cells:
+                integers.u32(x)
+                integers.u32(y)
+            integers.u32(expanded)
+            integers.u32(generated)
+            integers.u32(len(kept))
+            for (x, y) in kept:
+                integers.u32(x)
+                integers.u32(y)
+            for (x, y) in kept:
+                # CellCenter on the ground plane: origin + (across, 0, along), each in float32 (exact for these numbers)
+                for v in (origin[0] + (x + 0.5) * cell_size, origin[1] + 0.0, origin[2] + (y + 0.5) * cell_size):
+                    floats.u32(struct.unpack('<I', struct.pack('<f', v))[0])
+    print("paths", paths, "found", found_n, "shortened", shortened, "cells folded", folded)
+    print("integer path hash  %016x" % integers.h)
+    print("waypoint float hash %016x" % floats.h)
+
+
 def pins():
     """Prints every number tests/test_nav.cpp pins that this reference can compute, for a reviewer to compare."""
     A = from_picture(["." * 9] * 6)
@@ -334,3 +387,5 @@ if __name__ == '__main__':
         sys.exit(1 if selfcheck() else 0)
     if len(sys.argv) > 1 and sys.argv[1] == 'pins':
         pins()
+    if len(sys.argv) > 1 and sys.argv[1] == 'hashes':
+        hashes()
