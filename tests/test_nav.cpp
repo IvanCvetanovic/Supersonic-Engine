@@ -1828,6 +1828,63 @@ static void testTheWindowIsOpenAtBothEndsAndNanOrInfinityIsNoWindow() {
               "an open top, standing on the floor: everything above it, the floor itself excluded");
 }
 
+static void testAColliderAtInfiniteHeightIsStampedByTheDefaultAsItAlwaysWasAndAFiniteWindowSortsIt() {
+    // THE DEFAULT IS THE OLD CALL TO THE CELL, and the old call read no height at all: a collider was stamped wherever it stood on the
+    // axis the grid does not lie in, one whose position has blown up to infinity (or to NaN) included. The window is two comparisons,
+    // `top <= minHeight` and `bottom >= maxHeight`, and with the defaults, minus and plus infinity, a collider AT minus or plus
+    // infinity satisfies one of them: `-inf <= -inf`. A bound that is infinite is no bound, so it is not compared. (An entity at
+    // infinity is a bug somewhere else; the stamp has no opinion, and a defaulted parameter must not have one either.)
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    entt::registry registry;
+    navfix::AddBox(registry, glm::vec3(2.0f, 0.5f, 2.0f), glm::vec3(2.0f, 1.0f, 2.0f));   // an ordinary crate, height [0, 1]: cells 1-2 by 1-2
+    navfix::AddBox(registry, glm::vec3(6.0f, inf, 6.0f), glm::vec3(2.0f, 1.0f, 2.0f));    // infinitely high: cells 5-6 by 5-6
+    navfix::AddBox(registry, glm::vec3(9.0f, -inf, 9.0f), glm::vec3(2.0f, 1.0f, 2.0f));   // infinitely low: cells 8-9 by 8-9
+    navfix::AddBox(registry, glm::vec3(6.0f, nan, 10.0f), glm::vec3(2.0f, 1.0f, 2.0f));   // at no height at all: cells 5-6 by 9-10
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavBounds bounds;
+
+    const auto stamped = [&](const NavStampOptions& options) {
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return wallPicture(grid);
+    };
+    const std::string all = rowsPicture({ "............", ".##.........", ".##.........", "............", "............", ".....##.....",
+                                          ".....##.....", "............", "........##..", ".....##.##..", ".....##.....", "............" });
+    CHECK_MSG(stamped(NavStampOptions{}) == all, "the default stamps all four, wherever they stand:" + stamped(NavStampOptions{}));
+    CHECK_MSG(stamped(heightWindow(-inf, inf)) == all, "and so does the same window written out");
+
+    // A window with both ends finite sorts them: what is infinitely above or below it is outside it, and NaN is in no window's way.
+    CHECK_MSG(stamped(heightWindow(0.0f, 2.0f)) ==
+                  rowsPicture({ "............", ".##.........", ".##.........", "............", "............", "............", "............",
+                                "............", "............", ".....##.....", ".....##.....", "............" }),
+              "[0, 2]: the crate, and the box with no height (NaN excludes nothing); not the two at infinity:" + stamped(heightWindow(0.0f, 2.0f)));
+    // One end infinite is open on that side only.
+    CHECK_MSG(stamped(heightWindow(-inf, 2.0f)) ==
+                  rowsPicture({ "............", ".##.........", ".##.........", "............", "............", "............", "............",
+                                "............", "........##..", ".....##.##..", ".....##.....", "............" }),
+              "(minus infinity, 2]: nothing is below it, so the box at minus infinity is in; the one at plus infinity is above it");
+    CHECK_MSG(stamped(heightWindow(0.0f, inf)) ==
+                  rowsPicture({ "............", ".##.........", ".##.........", "............", "............", ".....##.....", ".....##.....",
+                                "............", "............", ".....##.....", ".....##.....", "............" }),
+              "[0, plus infinity): the box at plus infinity is in, the one at minus infinity is below it");
+
+    // And on the flat plane, where the height is z.
+    entt::registry flat;
+    navfix::AddBox(flat, glm::vec3(3.0f, -3.0f, inf), glm::vec3(2.0f, 2.0f, 2.0f));
+    TransformSystem::UpdateWorldTransforms(flat);
+    NavBounds sheet;
+    sheet.plane = NavBounds::Plane::XY;
+    const std::string there = rowsPicture({ "............", "............", "..##........", "..##........", "............", "............", "............",
+                                            "............", "............", "............", "............", "............" });
+    NavGrid byDefault = stampGrid();
+    NavSystem::StampColliders(flat, sheet, byDefault);
+    CHECK_MSG(wallPicture(byDefault) == there, "XY: a box at infinite z is stamped by the default:" + wallPicture(byDefault));
+    NavGrid windowed = stampGrid();
+    NavSystem::StampColliders(flat, sheet, windowed, heightWindow(0.0f, 2.0f));
+    CHECK_MSG(wallPicture(windowed) == kNothing, "and sorted out by a window that is finite");
+}
+
 static void testTheHeightWindowIsZOnTheXYPlaneAndNotY() {
     entt::registry registry;
     navfix::AddBox(registry, glm::vec3(6.0f, -6.0f, -1.5f), glm::vec3(12.0f, 12.0f, 1.0f));   // the backdrop, z [-2, -1]
@@ -2264,6 +2321,7 @@ int main() {
     testALayerMaskStampsOnlyTheCollidersOnTheLayersItNames();
     testAHeightWindowLetsAFloorAndABridgeShareCellsWithTheRoadBetween();
     testTheWindowIsOpenAtBothEndsAndNanOrInfinityIsNoWindow();
+    testAColliderAtInfiniteHeightIsStampedByTheDefaultAsItAlwaysWasAndAFiniteWindowSortsIt();
     testTheHeightWindowIsZOnTheXYPlaneAndNotY();
     testCapsulesStampOnlyWhenAskedAndAsTheBoxAroundThem();
     testHullsStampOnlyWithACacheAndAsTheBoxAroundTheirMeshBounds();

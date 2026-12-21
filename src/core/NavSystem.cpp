@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -119,10 +120,17 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
         // THE HEIGHT is the axis the grid does not lie in: y on the ground plane, z on the flat one. A collider whose
         // box stands entirely at or below the window's bottom (a floor under a walker's feet) or at or above its top (a
         // bridge over its head) is not in the walker's way. Open at both ends: touching is not overlapping.
+        //
+        // A BOUND IS READ ONLY WHEN IT IS A BOUND: minus infinity at the bottom and plus infinity at the top are the
+        // default and mean "no window", so they are not compared at all. Compared, they would drop a collider whose own
+        // height is infinite (an entity whose position has blown up: `-inf <= -inf` is true), which the call that
+        // reads no height at all has never done, and the default has to be that call to the cell. (NaN is no bound
+        // either: `NaN > -inf` is false, as every comparison with it is.)
+        constexpr float kInfinity = std::numeric_limits<float>::infinity();
         const float heightCentre = bounds.plane == NavBounds::Plane::XY ? center.z : center.y;
         const float heightHalf = bounds.plane == NavBounds::Plane::XY ? half.z : half.y;
-        if (heightCentre + heightHalf <= options.minHeight) return;
-        if (heightCentre - heightHalf >= options.maxHeight) return;
+        if (options.minHeight > -kInfinity && heightCentre + heightHalf <= options.minHeight) return;
+        if (options.maxHeight < kInfinity && heightCentre - heightHalf >= options.maxHeight) return;
 
         uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
         if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return;

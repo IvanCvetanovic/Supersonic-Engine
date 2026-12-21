@@ -36,6 +36,9 @@ struct NavStampOptions {
     //
     // The defaults are minus and plus infinity: every collider overlaps them, so there is no window. NaN is no
     // window either (every comparison with it is false, so nothing is excluded); say infinity when you mean it.
+    // AN INFINITE BOUND IS NOT COMPARED AT ALL, so even a collider whose own height is infinite (an entity whose
+    // position has blown up) is stamped by the default, as it was by the call that read no height; a bound that is
+    // finite sorts it out (a collider at plus infinity is above any window with a finite top).
     float minHeight{-std::numeric_limits<float>::infinity()};
     float maxHeight{std::numeric_limits<float>::infinity()};
 
