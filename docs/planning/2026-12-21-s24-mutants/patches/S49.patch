@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -240,7 +240,6 @@
+@@ -248,7 +248,6 @@
  void NavSystem::Publish(entt::registry& registry, const std::string& name, const NavGrid* grid) {
      auto* directory = registry.ctx().find<PublishedNavGrids>();
      if (!grid) {

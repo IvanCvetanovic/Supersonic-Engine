@@ -1,7 +1,7 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -125,7 +125,7 @@
-         if (heightCentre - heightHalf >= options.maxHeight) return;
+@@ -133,7 +133,7 @@
+         if (options.maxHeight < kInfinity && heightCentre - heightHalf >= options.maxHeight) return;
  
          uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
 -        if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return;

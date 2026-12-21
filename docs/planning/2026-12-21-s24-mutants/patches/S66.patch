@@ -1,10 +1,10 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -121,7 +121,6 @@
-         // bridge over its head) is not in the walker's way. Open at both ends: touching is not overlapping.
+@@ -129,7 +129,6 @@
+         constexpr float kInfinity = std::numeric_limits<float>::infinity();
          const float heightCentre = bounds.plane == NavBounds::Plane::XY ? center.z : center.y;
          const float heightHalf = bounds.plane == NavBounds::Plane::XY ? half.z : half.y;
--        if (heightCentre + heightHalf <= options.minHeight) return;
-         if (heightCentre - heightHalf >= options.maxHeight) return;
+-        if (options.minHeight > -kInfinity && heightCentre + heightHalf <= options.minHeight) return;
+         if (options.maxHeight < kInfinity && heightCentre - heightHalf >= options.maxHeight) return;
  
          uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;

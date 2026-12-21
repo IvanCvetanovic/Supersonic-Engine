@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -143,7 +143,6 @@
+@@ -151,7 +151,6 @@
      for (auto [entity, world, box] :
           registry.view<const WorldTransformComponent, const BoxColliderComponent>().each()) {
          if (box.isTrigger) continue;

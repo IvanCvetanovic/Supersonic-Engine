@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -198,7 +198,7 @@
+             if (!onLayer(capsule.layer)) continue;
+             if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+             glm::vec3 center, half;
+-            WorldAabb(world.matrix, capsule.center,
++            WorldAabb(world.matrix, glm::vec3(0.0f),
+                       glm::vec3(capsule.radius, std::max(capsule.height * 0.5f, capsule.radius), capsule.radius), center, half);
+             stamp(center, half);
+         }

@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -290,8 +290,6 @@
+@@ -298,8 +298,6 @@
  
  void NavSystem::DrawPath(const NavBounds& bounds, const std::vector<NavGrid::Cell>& cells, WorldShapes& shapes,
                           const glm::vec4& colour) {

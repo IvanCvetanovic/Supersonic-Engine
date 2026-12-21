@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -243,7 +243,6 @@
+@@ -251,7 +251,6 @@
          if (directory) directory->grids.erase(name);
          return;
      }

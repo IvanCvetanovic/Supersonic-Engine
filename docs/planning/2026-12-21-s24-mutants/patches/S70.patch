@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -154,7 +154,6 @@
+@@ -162,7 +162,6 @@
           registry.view<const WorldTransformComponent, const SphereColliderComponent>().each()) {
          if (sphere.isTrigger) continue;
          if (!onLayer(sphere.layer)) continue;

@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -251,7 +251,7 @@
+@@ -259,7 +259,7 @@
      const auto* directory = registry.ctx().find<PublishedNavGrids>();
      if (!directory) return nullptr;
      const auto found = directory->grids.find(name);

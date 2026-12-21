@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -214,7 +214,6 @@
+@@ -222,7 +222,6 @@
              } else if (const auto* mesh = registry.try_get<MeshComponent>(entity)) {
                  shape = options.hulls->Get(mesh->primitiveType, mesh->filePath);
              }

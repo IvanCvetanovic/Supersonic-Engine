@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -225,7 +225,7 @@
+             if (!shape || !shape->valid()) continue;
+ 
+             const glm::vec3 localCenter = (shape->boundsMin() + shape->boundsMax()) * 0.5f;
+-            const glm::vec3 localHalf = (shape->boundsMax() - shape->boundsMin()) * 0.5f;
++            const glm::vec3 localHalf = shape->boundsMax();
+             glm::vec3 center, half;
+             WorldAabb(world.matrix, localCenter, localHalf, center, half);
+             stamp(center, half);

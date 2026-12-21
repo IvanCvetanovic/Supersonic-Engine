@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -276,8 +276,6 @@
+@@ -284,8 +284,6 @@
      const NavGrid::Cell start{ fromX, fromY };
      const NavGrid::Cell goal{ toX, toY };
      NavGrid::Path path = buffers ? grid.FindPath(start, goal, *buffers) : grid.FindPath(start, goal);

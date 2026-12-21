@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -241,7 +241,6 @@
+@@ -249,7 +249,6 @@
      auto* directory = registry.ctx().find<PublishedNavGrids>();
      if (!grid) {
          if (directory) directory->grids.erase(name);

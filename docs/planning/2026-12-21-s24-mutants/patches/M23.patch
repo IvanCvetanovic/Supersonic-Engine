@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -273,8 +273,8 @@
+@@ -281,8 +281,8 @@
      if (!bounds.CellAt(from, grid.Width(), grid.Height(), fromX, fromY)) return route;
      if (!bounds.CellAt(to, grid.Width(), grid.Height(), toX, toY)) return route;
  

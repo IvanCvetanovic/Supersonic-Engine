@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -191,7 +191,7 @@
+@@ -199,7 +199,7 @@
              if (anyInactive && !Activation::IsActive(registry, entity)) continue;
              glm::vec3 center, half;
              WorldAabb(world.matrix, capsule.center,

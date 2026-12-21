@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -573,7 +573,7 @@
+         // disagreed would be upside down against the map it navigates.
+         return origin + glm::vec3(across, -along, 0.0f);
+     }
+-    return origin + glm::vec3(across, 0.0f, along);
++    return glm::vec3(std::fma(static_cast<float>(x) + 0.5f, cellSize, origin.x), origin.y, std::fma(static_cast<float>(y) + 0.5f, cellSize, origin.z));
+ }
+ 
+ std::vector<glm::vec3> NavBounds::CellCenters(const std::vector<NavGrid::Cell>& cells) const {

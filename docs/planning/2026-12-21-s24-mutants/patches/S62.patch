@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -204,7 +204,6 @@
+@@ -212,7 +212,6 @@
      if (options.hulls) {
          for (auto [entity, world, hull] :
               registry.view<const WorldTransformComponent, const ConvexHullColliderComponent>().each()) {

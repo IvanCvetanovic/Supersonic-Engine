@@ -2655,6 +2655,10 @@ int main() {
     // device or a sanitizer): it was 80 and a whole group of cases could fall out of main() with the suite still green. S24 raised it with its cases: the
     // search and its oracle, smoothing, the stamp options (373 after step 4) and the route and its drawing (416), and the mutation pass of
     // docs/planning/2026-12-21-s24-mutants/README.md added the cases a mutant had survived (the exact largest distance, a stubby lying capsule, a sphere
-    // that is a trigger or is switched off, a cell size of zero): 428.
-    return test::summary("test_nav", 428);
+    // that is a trigger or is switched off, a cell size of zero): 428. The review pass of the same day added the cases its findings asked for: a
+    // collider at an infinite height under the default window, a capsule's local centre, a hull off its origin, a step off every cost from 2 to
+    // 65,535, grids whose mud spans every magnitude, a route whose open entries pass 2^32, a row of a million cells, the wrap of the search
+    // number, the limit of the digital line's price and a gap in the list Smooth is given: 482. Nothing here depends on the machine, a device or
+    // a locale, so the count is the same in every configuration (measured: GCC 13.3, Release).
+    return test::summary("test_nav", 482);
 }

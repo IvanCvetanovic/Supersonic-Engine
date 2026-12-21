@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -282,8 +282,6 @@
+@@ -290,8 +290,6 @@
  
      route.found = true;
      route.cost = path.cost;

@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -206,7 +206,6 @@
+@@ -214,7 +214,6 @@
               registry.view<const WorldTransformComponent, const ConvexHullColliderComponent>().each()) {
              if (hull.isTrigger) continue;
              if (!onLayer(hull.layer)) continue;

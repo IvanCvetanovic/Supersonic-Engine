@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -281,7 +281,6 @@
+@@ -289,7 +289,6 @@
      if (!path.found) return route;
  
      route.found = true;

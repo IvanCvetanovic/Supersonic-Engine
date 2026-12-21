@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -112,7 +112,7 @@
+@@ -113,7 +113,7 @@
      // as two negated comparisons so that NaN, which compares false with everything, excludes nothing.
      static_assert(NavStampOptions{}.layerMask == CollisionLayer::kAll,
                    "the options' all-ones default is the collision layers' all");

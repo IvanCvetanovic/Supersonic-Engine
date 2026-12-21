@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -283,7 +283,7 @@
+@@ -291,7 +291,7 @@
      route.found = true;
      route.cost = path.cost;
      route.smoothed = grid.Smooth(path.cells);

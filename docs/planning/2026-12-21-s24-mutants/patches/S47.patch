@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -292,9 +292,6 @@
+@@ -300,9 +300,6 @@
                           const glm::vec4& colour) {
      if (cells.empty()) return;
  

@@ -1,6 +1,6 @@
 --- a/src/core/NavSystem.cpp
 +++ b/src/core/NavSystem.cpp
-@@ -186,7 +186,6 @@
+@@ -194,7 +194,6 @@
      if (options.capsules) {
          for (auto [entity, world, capsule] :
               registry.view<const WorldTransformComponent, const CapsuleColliderComponent>().each()) {
