@@ -1167,6 +1167,18 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
     CHECK_TEXT(firstForbidden("uint32_t NowMicros() const override { return m_now; }"), "");
     CHECK_TEXT(firstForbidden("// no std::chrono and no socket here\nint x; /* sleep */ int y;"), "");   // a comment is not code
     CHECK_TEXT(firstForbidden("int x; // fine\nauto t = std::chrono::steady_clock::now();"), "chrono");
+    CHECK_TEXT(firstForbidden("#include <thread>\nvoid f() {}"), "<thread>");
+
+    // The provider's two files are scanned too (S26 review: the card said "the provider reads no wall clock" and this scan looked only at src/core/net): the queue a round-2 ring pushes
+    // into is where a clock would be tempting (an arrival time, a timeout on a missing tick), and the lockstep claim is that nothing but the tick count decides what a tick is handed.
+    for (const char* path : {"src/core/TickInputProvider.hpp", "src/core/TickInputProvider.cpp"}) {
+        std::ifstream in(path, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        CHECK_MSG(!text.str().empty(), std::string(path) + " was not read: this suite runs from the repository root");
+        const std::string bad = firstForbidden(text.str());
+        CHECK_MSG(bad.empty(), std::string(path) + " names '" + bad + "': the provider's answer is the tick's and no clock's, thread's or socket's");
+    }
 
     const std::filesystem::path dir = "src/core/net";
     size_t files = 0;
@@ -1240,5 +1252,5 @@ void runTests() {
 // bits, port 0, a failed stream that stays failed, a null buffer, a varint that never ends, an inverted range, and a refused decode that leaves nothing behind). Nothing in the suite depends
 // on the machine or the configuration: the cases that vary are driven by the suite's own generator.
 // S26's review pass: a null buffer that claims bytes is TooShort from both decoders (four checks, and two that a claim over a datagram is still TooLong), and an `out` that held a packet
-// is empty after it: 361,020, measured the same way.
-TEST_MAIN("test_netwire", 361020)
+// is empty after it: 361,020, measured the same way. And the no-clock scan reads the provider's two files too, with one more planted token: 361,025.
+TEST_MAIN("test_netwire", 361025)
