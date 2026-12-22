@@ -11,19 +11,35 @@
 //  - NOTHING LEAKS: the seven draws a datagram takes are taken whatever its fate, so one rate never moves another's sequence, and every datagram is accounted for.
 
 #include "TestHarness.hpp"
+#include "core/Input.hpp"
+#include "core/TickInputProvider.hpp"
+#include "core/TickPacer.hpp"
+#include "core/TimeControl.hpp"
 #include "core/net/LinkSimulator.hpp"
+#include "core/net/LockstepSession.hpp"
 #include "core/net/LoopbackTransport.hpp"
+#include "core/net/NetClock.hpp"
+#include "core/net/SyncPacket.hpp"
+#include "core/net/TickCommand.hpp"
 #include "core/net/Transport.hpp"
 
+#include <entt/entt.hpp>
+
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 using namespace Supersonic::Net;
+using Supersonic::QueuedInputProvider;
+using Supersonic::TickPacer;
+using Supersonic::TimeControl;
 
 namespace {
 
@@ -824,6 +840,1486 @@ void testTheSimulatorsLatencyAddsToTheNetworksOwn() {
     CHECK_MSG(b.Receive(d), "it is in the inbox from 7 ms (sent then) and arrives at 10 ms by the network's clock");
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Step 4, the wire: the ack and the clock stamp (SyncPacket)
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+std::string hexOf(const Bytes& bytes) {
+    std::string text;
+    char buffer[4];
+    for (uint8_t b : bytes) {
+        std::snprintf(buffer, sizeof(buffer), "%02x", b);
+        text += buffer;
+    }
+    return text;
+}
+
+SyncPacket syncOf(uint8_t slot, uint64_t needed, uint64_t sentAt) {
+    SyncPacket p;
+    p.slot = slot;
+    p.nextNeeded = needed;
+    p.sentAt = sentAt;
+    return p;
+}
+
+SyncPacket syncWithEcho(uint8_t slot, uint64_t needed, uint64_t sentAt, uint64_t echoSentAt, uint64_t echoRecvAt) {
+    SyncPacket p = syncOf(slot, needed, sentAt);
+    p.hasEcho = true;
+    p.echoSentAt = echoSentAt;
+    p.echoRecvAt = echoRecvAt;
+    return p;
+}
+
+// Each case: the packet, its body in hex and its sealed form in hex under the default protocol id. Written by a second implementation (Python: the CRC-32 with the id xored into its initial value, the
+// varints as 7-bit groups, the header as two nibbles each), not by this encoder.
+struct SyncGolden {
+    SyncPacket packet;
+    const char* body;
+    const char* sealed;
+};
+
+std::vector<SyncGolden> syncGoldens() {
+    return {
+        {syncOf(3, 5, 300), "210305ac02", "210305ac02698cedcc"},
+        {syncWithEcho(3, 5, 300, 1000, 70000), "211305ac02e807f0a204", "211305ac02e807f0a20467afd134"},
+        {syncOf(15, 0, 0), "210f0000", "210f0000726e9c45"},
+        {syncOf(7, 128, 16383), "21078001ff7f", "21078001ff7f5a06af79"},
+        {syncWithEcho(1, 1, 1, 0, 0), "211101010000", "211101010000f9247490"},
+        {syncWithEcho(0, uint64_t(1) << 40, (uint64_t(1) << 63) + 5, ~uint64_t(0), 1), "211080808080802085808080808080808001ffffffffffffffffff0101",
+         "211080808080802085808080808080808001ffffffffffffffffff0101b56bef70"},
+    };
+}
+
+static void testASyncPacketIsTheseBytes() {
+    for (const SyncGolden& g : syncGoldens()) {
+        Bytes body;
+        CHECK(EncodeSyncBody(g.packet, body));
+        CHECK_TEXT(hexOf(body), g.body);
+        Bytes sealed;
+        CHECK(EncodeSyncPacket(g.packet, kDefaultProtocolId, sealed));
+        CHECK_TEXT(hexOf(sealed), g.sealed);
+        SyncPacket back;
+        CHECK_EQ(int(DecodeSyncPacket(sealed.data(), sealed.size(), kDefaultProtocolId, back)), int(DecodeStatus::Ok));
+        CHECK_MSG(back == g.packet, std::string("it decodes to the packet it was made from: ") + g.sealed);
+        SyncPacket bodyBack;
+        CHECK_EQ(int(DecodeSyncBody(body.data(), body.size(), bodyBack)), int(DecodeStatus::Ok));
+        CHECK(bodyBack == g.packet);
+    }
+    // The seal is the game's: another protocol id is another number, from the same body.
+    Bytes other;
+    CHECK(EncodeSyncPacket(syncOf(7, 128, 16383), 0, other));
+    CHECK_TEXT(hexOf(other), "21078001ff7ff3e61770");
+    SyncPacket back;
+    CHECK_EQ(int(DecodeSyncPacket(other.data(), other.size(), kDefaultProtocolId, back)), int(DecodeStatus::BadChecksum));
+    // An echo of two zeros is not no echo: the flag is what says it is there.
+    Bytes noEcho, zeroEcho;
+    CHECK(EncodeSyncBody(syncOf(1, 1, 1), noEcho));
+    CHECK(EncodeSyncBody(syncWithEcho(1, 1, 1, 0, 0), zeroEcho));
+    CHECK_MSG(noEcho != zeroEcho && noEcho.size() + 2 == zeroEcho.size(), "the echo flag and its two numbers are written, even for zeros");
+}
+
+static void testASyncPacketCannotBeMadeOfWhatItCannotSay() {
+    Bytes out{1, 2, 3};
+    CHECK_MSG(!EncodeSyncBody(syncOf(16, 0, 0), out) && out.empty(), "a slot is four bits");
+    SyncPacket stray = syncOf(1, 2, 3);
+    stray.echoSentAt = 9;
+    CHECK_MSG(!EncodeSyncBody(stray, out) && out.empty(), "echo numbers without the echo flag could not be read back: refused");
+    stray.echoSentAt = 0;
+    stray.echoRecvAt = 9;
+    CHECK(!EncodeSyncBody(stray, out));
+    out = {1};
+    CHECK_MSG(!EncodeSyncPacket(syncOf(200, 0, 0), kDefaultProtocolId, out) && out.empty(), "the sealed form refuses the same and leaves nothing");
+    CHECK(EncodeSyncPacket(syncOf(15, ~uint64_t(0), ~uint64_t(0)), kDefaultProtocolId, out));
+    CHECK_MSG(out.size() <= Transport::kMaxDatagramBytes, "the largest sync packet is a small datagram");
+}
+
+static void testASyncPacketHasOneEncodingAndEveryDamageIsRefused() {
+    Rng rng(0x5917C0DEull);
+    for (int i = 0; i < 400; ++i) {
+        SyncPacket p;
+        p.slot = uint8_t(rng.below(16));
+        p.nextNeeded = rng.next() >> rng.below(64);
+        p.sentAt = rng.next() >> rng.below(64);
+        p.hasEcho = rng.below(2) == 1;
+        if (p.hasEcho) {
+            p.echoSentAt = rng.next() >> rng.below(64);
+            p.echoRecvAt = rng.next() >> rng.below(64);
+        }
+        Bytes sealed, again;
+        CHECK(EncodeSyncPacket(p, kDefaultProtocolId, sealed));
+        SyncPacket back;
+        CHECK_EQ(int(DecodeSyncPacket(sealed.data(), sealed.size(), kDefaultProtocolId, back)), int(DecodeStatus::Ok));
+        CHECK(back == p);
+        CHECK(EncodeSyncPacket(back, kDefaultProtocolId, again));
+        CHECK_MSG(again == sealed, "what decodes re-encodes to the same bytes");
+    }
+
+    // Every strict prefix, and every flipped bit, of three real packets.
+    for (const SyncGolden& g : {syncGoldens()[0], syncGoldens()[1], syncGoldens()[5]}) {
+        Bytes sealed;
+        CHECK(EncodeSyncPacket(g.packet, kDefaultProtocolId, sealed));
+        for (size_t len = 0; len < sealed.size(); ++len) {
+            SyncPacket out;
+            const DecodeStatus status = DecodeSyncPacket(sealed.data(), len, kDefaultProtocolId, out);
+            CHECK_MSG(status != DecodeStatus::Ok, "a prefix of " + std::to_string(len) + " bytes is not a packet");
+            CHECK_MSG(out == SyncPacket{}, "and leaves nothing of it in the output");
+        }
+        for (size_t bit = 0; bit < sealed.size() * 8; ++bit) {
+            Bytes flipped = sealed;
+            flipped[bit / 8] ^= uint8_t(1u << (bit % 8));
+            SyncPacket out;
+            CHECK_EQ(int(DecodeSyncPacket(flipped.data(), flipped.size(), kDefaultProtocolId, out)), int(DecodeStatus::BadChecksum));
+        }
+    }
+
+    // What is sealed correctly and is still not one packet: the seal protects against damage and says nothing of what the bytes mean.
+    const auto status = [](const Bytes& body) {
+        const Bytes sealed = SealBody(body, kDefaultProtocolId);
+        SyncPacket out;
+        return DecodeSyncPacket(sealed.data(), sealed.size(), kDefaultProtocolId, out);
+    };
+    CHECK_EQ(int(status({0x21, 0x03, 0x05, 0x00})), int(DecodeStatus::Ok));
+    CHECK_MSG(status({0x21, 0x23, 0x05, 0x00}) == DecodeStatus::Malformed, "a flag bit that means nothing yet is refused");
+    CHECK_MSG(status({0x21, 0x83, 0x05, 0x00}) == DecodeStatus::Malformed, "the top flag bit too");
+    CHECK_MSG(status({0x21, 0x13, 0x05, 0x00}) == DecodeStatus::Malformed, "an echo flag with no echo numbers");
+    CHECK_MSG(status({0x21, 0x13, 0x05, 0x00, 0x01}) == DecodeStatus::Malformed, "and with one of them");
+    CHECK_MSG(status({0x21, 0x03, 0x05, 0x00, 0x00}) == DecodeStatus::Malformed, "a byte left over");
+    CHECK_MSG(status({0x21, 0x03, 0x85, 0x00, 0x00}) == DecodeStatus::Malformed, "a varint longer than it needs to be (5 written as two groups)");
+    CHECK_MSG(status({0x23, 0x03, 0x05, 0x00}) == DecodeStatus::BadVersion, "another version");
+    CHECK_MSG(status({0x20, 0x03, 0x05, 0x00}) == DecodeStatus::BadVersion, "version 0");
+    CHECK_MSG(status({0x11, 0x03, 0x05, 0x00}) == DecodeStatus::BadKind, "an input packet's kind");
+    CHECK_MSG(status({0x01, 0x03, 0x05, 0x00}) == DecodeStatus::BadKind, "kind 0");
+    CHECK_MSG(status({0x31, 0x03, 0x05, 0x00}) == DecodeStatus::BadKind, "kind 3, which nobody has made yet");
+    CHECK_MSG(status({0x21, 0x03, 0x05}) == DecodeStatus::TooShort, "a body under four bytes");
+    SyncPacket out;
+    CHECK_EQ(int(DecodeSyncPacket(nullptr, 20, kDefaultProtocolId, out)), int(DecodeStatus::TooShort));
+    const Bytes big(Transport::kMaxDatagramBytes + 1, 0x21);
+    CHECK_EQ(int(DecodeSyncPacket(big.data(), big.size(), kDefaultProtocolId, out)), int(DecodeStatus::TooLong));
+}
+
+static void testTheTwoKindsAreToldApartBySealedBytes() {
+    Bytes sync;
+    CHECK(EncodeSyncPacket(syncOf(2, 9, 4000), kDefaultProtocolId, sync));
+    InputPacket input;
+    CHECK_MSG(DecodeInputPacket(sync.data(), sync.size(), kDefaultProtocolId, input) == DecodeStatus::BadKind, "a sealed sync packet is an input decoder's BAD KIND, not its bad seal");
+    InputPacket real;
+    real.slot = 2;
+    real.newestTick = 9;
+    real.payloads = {{1, 2}, {3}};
+    Bytes inputBytes;
+    CHECK(EncodeInputPacket(real, kDefaultProtocolId, inputBytes));
+    SyncPacket asSync;
+    CHECK_MSG(DecodeSyncPacket(inputBytes.data(), inputBytes.size(), kDefaultProtocolId, asSync) == DecodeStatus::BadKind, "and the other way round");
+    CHECK_EQ(int(DecodeInputPacket(inputBytes.data(), inputBytes.size(), kDefaultProtocolId, input)), int(DecodeStatus::Ok));
+    CHECK_MSG(input == real, "round 1's packet is untouched by the new kind");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Step 4, network time: NetClock, the suggested input delay and the planned start
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// A sample made of what a symmetric link would produce: `rtt` (even) microseconds there and back, the other machine's clock `offset` ahead of mine, no time held by the other machine.
+ClockSample symmetricSample(uint64_t base, uint64_t rtt, int64_t offset) {
+    ClockSample s;
+    s.t0 = base;
+    s.t1 = uint64_t(int64_t(base + rtt / 2) + offset);
+    s.t2 = s.t1;
+    s.t3 = base + rtt;
+    return s;
+}
+
+static void testAFourTimeSampleGivesTheRoundTripAndTheOffset() {
+    NetClock clock;
+    CHECK_MSG(!clock.HasEstimate() && clock.RttMicros() == 0 && clock.OffsetMicros() == 0 && clock.JitterMicros() == 0 && clock.Samples() == 0, "no sample, no estimate: zeros, not guesses");
+    // I send at 1000 (my clock). It arrives at 5000 on the other clock, which is 3900 ahead of mine (so at 1100 of mine); it answers 100 later (5100); I get that at 1300.
+    CHECK(clock.AddSample({1000, 5000, 5100, 1300}));
+    CHECK_MSG(clock.HasEstimate(), "one sample is an estimate");
+    CHECK_EQ(clock.RttMicros(), uint64_t{200});
+    CHECK_EQ(clock.OffsetMicros(), int64_t{3900});
+    CHECK_EQ(clock.Samples(), size_t{1});
+    CHECK_EQ(clock.Accepted(), uint64_t{1});
+
+    // The other clock BEHIND mine: a negative offset, with the numbers worked the same way.
+    NetClock behind;
+    CHECK(behind.AddSample({10000, 4000, 4100, 10300}));
+    CHECK_EQ(behind.RttMicros(), uint64_t{200});
+    CHECK_EQ(behind.OffsetMicros(), int64_t{-6100});
+
+    // The offset is the mean of the two legs' differences and is TRUNCATED TOWARD ZERO when that is not a whole number: (3 + 2) / 2 is 2, and (-3 - 2) / 2 is -2.
+    NetClock odd;
+    CHECK(odd.AddSample({0, 3, 4, 2}));
+    CHECK_EQ(odd.RttMicros(), uint64_t{1});
+    CHECK_EQ(odd.OffsetMicros(), int64_t{2});
+    NetClock oddNegative;
+    CHECK(oddNegative.AddSample({10, 5, 6, 12}));
+    CHECK_EQ(oddNegative.RttMicros(), uint64_t{1});
+    CHECK_EQ(oddNegative.OffsetMicros(), int64_t{-5});   // ((5-10) + (6-12)) / 2 = -11 / 2 -> -5
+
+    // Time the other machine held the datagram is not part of the round trip: held 80 here, and the rtt is the same 200.
+    NetClock held;
+    CHECK(held.AddSample({1000, 5000, 5080, 1280}));
+    CHECK_EQ(held.RttMicros(), uint64_t{200});
+    CHECK_EQ(held.OffsetMicros(), int64_t{3900});
+
+    // The identical clocks and a zero-length trip are a sample, not an error.
+    NetClock same;
+    CHECK(same.AddSample({50, 50, 50, 50}));
+    CHECK_EQ(same.RttMicros(), uint64_t{0});
+    CHECK_EQ(same.OffsetMicros(), int64_t{0});
+    CHECK(same.HasEstimate());
+}
+
+static void testSamplesThatCannotBeTrueAreRefusedAndKeepNothing() {
+    NetClock clock;
+    CHECK(clock.AddSample({1000, 5000, 5100, 1300}));
+    const ClockSample bad[] = {
+        {100, 0, 0, 50},                                  // I received before I sent
+        {0, 10, 5, 100},                                  // it answered before it received
+        {0, 0, 100, 50},                                  // it held the datagram longer than the whole trip
+        {NetClock::kMaxMicros + 1, 0, 0, NetClock::kMaxMicros + 2},   // a time above what the arithmetic is built for
+        {0, NetClock::kMaxMicros + 1, NetClock::kMaxMicros + 1, 10},
+        {0, 0, NetClock::kMaxMicros + 1, 10},
+        {0, 0, 0, NetClock::kMaxMicros + 1},
+    };
+    uint64_t refused = 0;
+    for (const ClockSample& s : bad) {
+        CHECK_MSG(!clock.AddSample(s), "a sample that cannot be true is refused");
+        ++refused;
+        CHECK_EQ(clock.Refused(), refused);
+    }
+    CHECK_MSG(clock.RttMicros() == 200 && clock.OffsetMicros() == 3900 && clock.Samples() == 1 && clock.Accepted() == 1, "and nothing of it is kept");
+    // The boundary: exactly the largest time is a time, and the sums stay inside 64 bits.
+    NetClock edge;
+    CHECK(edge.AddSample({NetClock::kMaxMicros - 10, 0, 0, NetClock::kMaxMicros}));
+    CHECK_EQ(edge.RttMicros(), uint64_t{10});
+    CHECK_EQ(edge.OffsetMicros(), -int64_t(NetClock::kMaxMicros - 5));   // ((0 - (max - 10)) + (0 - max)) / 2 = -(max - 5)
+    CHECK_EQ(edge.Refused(), uint64_t{0});
+}
+
+static void testTheEstimateIsTheSampleWithTheLeastRoundTrip() {
+    NetClock clock;
+    CHECK(clock.AddSample(symmetricSample(1000, 500, 100)));
+    CHECK_EQ(clock.OffsetMicros(), int64_t{100});
+    CHECK(clock.AddSample(symmetricSample(2000, 200, 200)));
+    CHECK_MSG(clock.RttMicros() == 200 && clock.OffsetMicros() == 200, "the quieter sample replaces the estimate");
+    CHECK(clock.AddSample(symmetricSample(3000, 800, 300)));
+    CHECK_MSG(clock.RttMicros() == 200 && clock.OffsetMicros() == 200, "a noisier one does not");
+    CHECK(clock.AddSample(symmetricSample(4000, 200, 400)));
+    CHECK_MSG(clock.RttMicros() == 200 && clock.OffsetMicros() == 400, "of two equal round trips the NEWER is the estimate");
+    CHECK_EQ(clock.JitterMicros(), uint64_t{600});   // 800 - 200
+    CHECK_EQ(clock.Samples(), size_t{4});
+
+    // The window keeps the newest NetClock::kWindow samples: sixteen of 900 push the four above out, and the estimate is no longer the 200.
+    for (size_t i = 0; i < NetClock::kWindow; ++i) CHECK(clock.AddSample(symmetricSample(10000 + i * 1000, 900, 7)));
+    CHECK_EQ(clock.Samples(), NetClock::kWindow);
+    CHECK_EQ(clock.Accepted(), uint64_t{4 + NetClock::kWindow});
+    CHECK_MSG(clock.RttMicros() == 900 && clock.OffsetMicros() == 7, "an old quiet sample is forgotten when the window has moved past it");
+    CHECK_EQ(clock.JitterMicros(), uint64_t{0});
+
+    // One fewer than the window keeps the oldest of them (the boundary of the eviction).
+    NetClock edge;
+    CHECK(edge.AddSample(symmetricSample(0, 100, 5)));
+    for (size_t i = 1; i < NetClock::kWindow; ++i) CHECK(edge.AddSample(symmetricSample(i * 1000, 900, 9)));
+    CHECK_MSG(edge.Samples() == NetClock::kWindow && edge.RttMicros() == 100, "sixteen samples: the first is still in the window");
+    CHECK(edge.AddSample(symmetricSample(20000, 900, 9)));
+    CHECK_MSG(edge.Samples() == NetClock::kWindow && edge.RttMicros() == 900, "a seventeenth pushes it out");
+    CHECK_EQ(edge.JitterMicros(), uint64_t{0});
+
+    clock.Reset();
+    CHECK_MSG(!clock.HasEstimate() && clock.Samples() == 0 && clock.RttMicros() == 0 && clock.OffsetMicros() == 0, "Reset forgets the window");
+}
+
+static void testLocalAndRemoteTimeAreInverseAndClamped() {
+    NetClock none;
+    CHECK_MSG(none.RemoteFromLocal(1234) == 1234 && none.LocalFromRemote(1234) == 1234, "without an estimate the clocks are taken to agree");
+    NetClock clock;
+    CHECK(clock.AddSample({1000, 5000, 5100, 1300}));   // the other clock is 3900 ahead
+    CHECK_EQ(clock.RemoteFromLocal(1000), uint64_t{4900});
+    CHECK_EQ(clock.LocalFromRemote(4900), uint64_t{1000});
+    CHECK_EQ(clock.LocalFromRemote(clock.RemoteFromLocal(777777)), uint64_t{777777});
+    CHECK_MSG(clock.LocalFromRemote(100) == 0, "a remote time before my clock's zero is zero, never a wrapped number");
+    CHECK_MSG(clock.RemoteFromLocal(NetClock::kMaxMicros) == NetClock::kMaxMicros, "and the top stops at the largest time");
+    CHECK_MSG(clock.RemoteFromLocal(~uint64_t(0)) == NetClock::kMaxMicros, "whatever it is handed");
+    NetClock negative;
+    CHECK(negative.AddSample({10000, 4000, 4100, 10300}));   // the other clock is 6100 behind
+    CHECK_EQ(negative.RemoteFromLocal(10000), uint64_t{3900});
+    CHECK_EQ(negative.LocalFromRemote(3900), uint64_t{10000});
+    CHECK_MSG(negative.RemoteFromLocal(100) == 0, "a local time before the other clock's zero is zero");
+}
+
+static void testSuggestedInputDelayAndPlannedStart() {
+    constexpr uint64_t kTick = 16667;
+    // The suggestion is the one-way trip, the jitter and ONE TICK MORE, for the frame a datagram can wait in the inbox before anything looks at it, rounded up to whole ticks.
+    CHECK_MSG(SuggestInputDelay(0, 0, kTick) == 1, "a link with no trip needs the frame's tick and no more: and never none");
+    CHECK_EQ(SuggestInputDelay(2 * kTick, 0, kTick), 2u);
+    CHECK_MSG(SuggestInputDelay(2 * kTick + 2, 0, kTick) == 3, "a microsecond over a tick of one-way trip is another tick");
+    CHECK_MSG(SuggestInputDelay(100000, 20000, kTick) == 6, "50 ms one way, 20 ms of jitter and a frame: 5.2 ticks, rounded up");
+    CHECK_MSG(SuggestInputDelay(100000, 0, kTick) == 4, "50 ms and a frame is just under 4 ticks");
+    CHECK_MSG(SuggestInputDelay(1, 0, kTick) == 1, "an odd rtt halves down");
+    CHECK_MSG(SuggestInputDelay(2 * 30 * kTick, 0, kTick) == 31, "thirty ticks of trip");
+    CHECK_MSG(SuggestInputDelay(2 * 31 * kTick, 0, kTick) == kMaxInputDelayTicks, "thirty-one: the most a session takes");
+    CHECK_MSG(SuggestInputDelay(10000000, 0, kTick) == kMaxInputDelayTicks, "and never past it");
+    CHECK_MSG(SuggestInputDelay(~uint64_t(0), ~uint64_t(0), kTick) == kMaxInputDelayTicks, "whatever it is handed, with no overflow");
+    CHECK_MSG(SuggestInputDelay(100000, 0, 0) == kMaxInputDelayTicks, "a tick of no time cannot be divided by: the most");
+    CHECK_EQ(SuggestInputDelay(2 * 32 * kTick, 0, kTick), kMaxInputDelayTicks);
+
+    const StartPlan plan = PlanStart(1000, 7, 400, 60, 100);
+    CHECK_EQ(plan.startTick, uint64_t{7});
+    CHECK_MSG(plan.startAtHostMicros == 1000 + 200 + 60 + 100, "now, one way to the slowest peer, its jitter and a margin");
+    const StartPlan late = PlanStart(~uint64_t(0) - 5, 7, 400, 60, 100);
+    CHECK_MSG(late.startAtHostMicros == ~uint64_t(0), "the end of time is the end of time");
+    CHECK_EQ(PlanStart(0, 0, 0, 0, 0).startAtHostMicros, uint64_t{0});
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Step 4, the input exchange: one session, with the other players played by the test
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// What a game's compose function does here: the first byte of each player's payload, as the axis "P<slot>" (an empty payload, a tick before the player's first input, is 0).
+Supersonic::Input::TickInput composeBytes(uint64_t, const std::vector<Bytes>& payloads) {
+    Supersonic::Input::TickInput input;
+    for (size_t slot = 0; slot < payloads.size(); ++slot) input.axes.emplace_back("P" + std::to_string(slot), payloads[slot].empty() ? 0.0f : float(payloads[slot][0]));
+    return input;
+}
+
+// The other machine's clock is `offset` microseconds ahead of the network's.
+class OffsetTime final : public NetTimeSource {
+public:
+    OffsetTime(const VirtualTime& base, uint64_t offset) : m_base(base), m_offset(offset) {}
+    uint64_t NowMicros() const override { return m_base.NowMicros() + m_offset; }
+
+private:
+    const VirtualTime& m_base;
+    uint64_t m_offset;
+};
+
+struct Drained {
+    std::vector<InputPacket> inputs;
+    std::vector<SyncPacket> syncs;
+    size_t other = 0;
+};
+
+Drained drain(Transport& transport, uint32_t protocolId = kDefaultProtocolId) {
+    Drained d;
+    Datagram g;
+    while (transport.Receive(g)) {
+        InputPacket input;
+        const DecodeStatus status = DecodeInputPacket(g.bytes.data(), g.bytes.size(), protocolId, input);
+        SyncPacket sync;
+        if (status == DecodeStatus::Ok) d.inputs.push_back(input);
+        else if (status == DecodeStatus::BadKind && DecodeSyncPacket(g.bytes.data(), g.bytes.size(), protocolId, sync) == DecodeStatus::Ok) d.syncs.push_back(sync);
+        else ++d.other;
+    }
+    return d;
+}
+
+// `count` players on one loopback network: the session is slot 0, on the first endpoint, and the test plays the others from theirs; `strangers` more endpoints belong to nobody in the table.
+struct Table {
+    struct Composed {
+        uint64_t tick;
+        std::vector<Bytes> payloads;
+    };
+
+    VirtualTime time;
+    LoopbackNetwork net{time};
+    std::vector<LoopbackTransport*> ep;
+    QueuedInputProvider sink;
+    entt::registry registry;
+    std::vector<Composed> composed;
+    std::unique_ptr<LockstepSession> session;
+
+    explicit Table(uint8_t count, const std::function<void(LockstepConfig&)>& tweak = {}, size_t strangers = 1) {
+        for (size_t i = 0; i < size_t(count) + strangers; ++i) ep.push_back(&net.Open());
+        LockstepConfig config;
+        config.localSlot = 0;
+        config.playerCount = count;
+        config.startTick = 0;
+        config.inputDelayTicks = 0;
+        for (uint8_t i = 0; i < count; ++i) config.peers.push_back(ep[i]->LocalAddress());
+        if (tweak) tweak(config);
+        session = std::make_unique<LockstepSession>(*ep[0], time, sink, config, [this](uint64_t tick, const std::vector<Bytes>& payloads) {
+            composed.push_back({tick, payloads});
+            return composeBytes(tick, payloads);
+        });
+    }
+
+    // From endpoint `from`, a packet naming `slot`, newest tick first.
+    void input(size_t from, uint8_t slot, uint64_t newest, const std::vector<Bytes>& payloads, uint32_t protocolId = kDefaultProtocolId) {
+        InputPacket packet;
+        packet.slot = slot;
+        packet.newestTick = newest;
+        packet.payloads = payloads;
+        Bytes bytes;
+        CHECK_MSG(EncodeInputPacket(packet, protocolId, bytes), "the test's own packet encodes");
+        ep[from]->Send(ep[0]->LocalAddress(), bytes.data(), bytes.size());
+    }
+
+    // The player `slot` sends its ticks first..last (value = tick + 1 unless `valueOf` says otherwise), in packets of at most 16, newest packet first (as a game's would arrive).
+    void ticks(size_t from, uint8_t slot, uint64_t first, uint64_t last, uint8_t base = 1) {
+        for (uint64_t hi = last + 1; hi > first;) {
+            const uint64_t newest = hi - 1;
+            const uint64_t lo = newest + 1 - first >= 16 ? newest + 1 - 16 : first;
+            std::vector<Bytes> payloads;
+            for (uint64_t t = newest + 1; t > lo; --t) payloads.push_back({uint8_t(base + (t - 1) % 200)});
+            input(from, slot, newest, payloads);
+            hi = lo;
+        }
+    }
+
+    void sync(size_t from, uint8_t slot, uint64_t needed, uint64_t sentAt = 1, uint32_t protocolId = kDefaultProtocolId) {
+        Bytes bytes;
+        CHECK(EncodeSyncPacket(syncOf(slot, needed, sentAt), protocolId, bytes));
+        ep[from]->Send(ep[0]->LocalAddress(), bytes.data(), bytes.size());
+    }
+
+    void pump(uint64_t runTick = 0) { session->Pump(runTick); }
+    void advance(uint64_t micros) { time.Advance(micros); }
+    const LockstepCounters& c() const { return session->Counters(); }
+};
+
+// Whether a session built with `config` is usable; the problem it states if not.
+std::string problemOf(const std::function<void(LockstepConfig&)>& tweak) {
+    VirtualTime time;
+    LoopbackNetwork net(time);
+    LoopbackTransport& a = net.Open();
+    LoopbackTransport& b = net.Open();
+    LockstepConfig config;
+    config.localSlot = 0;
+    config.playerCount = 2;
+    config.peers = {a.LocalAddress(), b.LocalAddress()};
+    tweak(config);
+    QueuedInputProvider sink;
+    LockstepSession session(a, time, sink, config, composeBytes);
+    if (session.Valid()) return "";
+    // An inert session sends nothing and takes nothing, whatever it is pumped with.
+    CHECK_MSG(!session.PushLocal({1}) && session.Counters().localRefused == 1, "an inert session refuses a local payload");
+    b.Send(a.LocalAddress(), reinterpret_cast<const uint8_t*>("xxxx"), 4);
+    session.Pump(0);
+    CHECK_MSG(a.Counters().sent == 0 && session.Counters().datagramsReceived == 0 && sink.Queued() == 0, "and sends nothing, takes nothing and composes nothing");
+    return session.Problem();
+}
+
+static void testASessionWithAnImpossibleConfigurationIsInertAndSaysWhy() {
+    CHECK_TEXT(problemOf([](LockstepConfig&) {}), "");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.playerCount = 1; c.peers.resize(1); }).empty(), "one player is not a game for the network");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.playerCount = 17; c.peers.resize(17); }).empty(), "slots are four bits");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.playerCount = 16; c.peers.clear(); for (uint16_t i = 0; i < 16; ++i) c.peers.push_back({kLoopbackHost, uint16_t(5000 + i)}); }).empty(), "sixteen players is the most, and it works");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.localSlot = 2; }).empty(), "a local slot past the players");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.inputDelayTicks = kMaxInputDelayTicks + 1; }).empty(), "a delay past the most");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.inputDelayTicks = kMaxInputDelayTicks; }).empty(), "the most is fine");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.inputDelayTicks = 0; }).empty(), "and so is none");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.redundancy = 0; }).empty(), "no redundancy sends nothing");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.redundancy = kMaxRedundancy + 1; }).empty(), "more than a packet holds");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.redundancy = kMaxRedundancy; }).empty(), "the most is fine");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.peers.pop_back(); }).empty(), "an address missing");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.peers.push_back({kLoopbackHost, 4242}); }).empty(), "an address too many");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.playerCount = 3; c.peers.push_back(c.peers[1]); }).empty(), "two other players on one address could not be told apart");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.playerCount = 3; c.peers.push_back(c.peers[0]); }).empty(), "the local slot's address may equal another's: it is not used");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.startTick = (uint64_t(1) << 62) + 1; }).empty(), "a start tick that a run's ticks could wrap past");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.startTick = uint64_t(1) << 62; }).empty(), "and the largest that cannot");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.resendMicros = 0; }).empty(), "a resend of no time sends without end");
+    CHECK_MSG(!problemOf([](LockstepConfig& c) { c.syncMicros = 0; }).empty(), "a sync of no time too");
+    // The local slot's own address is not used, so a table that leaves it blank (or the same as another's) is not an error.
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.peers[0] = Address{}; }).empty(), "the local slot's address is nobody's business");
+    CHECK_MSG(problemOf([](LockstepConfig& c) { c.localSlot = 1; c.peers[1] = c.peers[0]; c.peers[0] = Address{kLoopbackHost, 1}; }).empty(), "even a copy of a peer's");
+}
+
+static void testTheStartIsNeutralTicksForTheDelayAndTheFirstPumpSaysSo() {
+    Table t(2, [](LockstepConfig& c) { c.startTick = 100; c.inputDelayTicks = 3; });
+    CHECK(t.session->Valid());
+    CHECK_MSG(t.session->NextLocalTick() == 103, "the first local input is for start + delay: the ticks before it are neutral");
+    CHECK_MSG(t.session->ComposedThrough() == 100 && t.session->PeerAck(1) == 100 && t.session->NextNeeded(1) == 100, "everything begins at the start tick");
+    CHECK_MSG(t.session->NeedsLocal(100), "a run at tick 100 needs the stream to reach 103, and it is at 102");
+    CHECK_MSG(!t.session->NeedsLocal(99), "a run at 99 would need only 102, which is there");
+    CHECK_MSG(!t.session->Complete(100), "nothing is complete yet");
+    t.advance(1234);
+    t.pump(100);
+    const Drained sent = drain(*t.ep[1]);
+    CHECK_EQ(sent.inputs.size(), size_t{1});
+    CHECK_EQ(sent.syncs.size(), size_t{1});
+    if (sent.inputs.size() == 1) {
+        const InputPacket& p = sent.inputs[0];
+        CHECK_MSG(p.slot == 0 && p.newestTick == 102 && p.payloads.size() == 3, "the three neutral ticks, newest first");
+        for (const Bytes& payload : p.payloads) CHECK_MSG(payload.empty(), "neutral is an empty payload");
+    }
+    if (sent.syncs.size() == 1) {
+        CHECK_MSG(sent.syncs[0].slot == 0 && sent.syncs[0].nextNeeded == 100 && sent.syncs[0].sentAt == 1234 && !sent.syncs[0].hasEcho, "the first sync: what I need, when I said it, no echo yet");
+    }
+    CHECK_MSG(t.c().inputPacketsSent == 1 && t.c().syncPacketsSent == 1 && t.c().bytesSent == t.ep[0]->Counters().bytesSent, "and the counters agree with the transport's");
+
+    CHECK(t.session->PushLocal({7}));
+    CHECK_MSG(t.session->NextLocalTick() == 104 && t.c().localPushed == 1, "a pushed payload is the next tick");
+    t.session->Flush();
+    const Drained next = drain(*t.ep[1]);
+    CHECK_EQ(next.inputs.size(), size_t{1});
+    if (next.inputs.size() == 1) {
+        CHECK_MSG(next.inputs[0].newestTick == 103 && next.inputs[0].payloads.size() == 4, "a new tick goes out at once, with the ticks before it");
+        CHECK_MSG(next.inputs[0].payloads[0] == Bytes{7} && next.inputs[0].payloads[1].empty(), "the new one first");
+    }
+    CHECK_MSG(!t.session->PushLocal(Bytes(kMaxPayloadBytes + 1, 1)), "a payload past a length byte is refused");
+    CHECK_EQ(t.c().localRefused, uint64_t{1});
+    CHECK_MSG(t.session->PushLocal(Bytes(kMaxPayloadBytes, 1)), "and the longest one is not");
+}
+
+static void testATickIsComposedOnlyWhenEveryPlayerHasItAndWithTheirOwnBytes() {
+    Table t(3);
+    CHECK(t.session->PushLocal({10}));
+    t.pump(0);
+    CHECK_MSG(t.session->Report().stalled && t.session->Report().tick == 0 && t.session->Report().missingSlots == 0x6u, "the local input is in, slots 1 and 2 are missing");
+    CHECK_MSG(t.composed.empty() && t.sink.Queued() == 0, "nothing is composed, nothing queued");
+    t.input(1, 1, 0, {{11}});
+    t.pump(0);
+    CHECK_MSG(t.session->Report().missingSlots == 0x4u && t.composed.empty() && t.sink.Queued() == 0, "two of three is not a tick");
+    CHECK(!t.session->Complete(0));
+    t.input(2, 2, 0, {{12}});
+    t.pump(0);
+    CHECK_EQ(t.composed.size(), size_t{1});
+    if (t.composed.size() == 1) {
+        CHECK_EQ(t.composed[0].tick, uint64_t{0});
+        CHECK_MSG(t.composed[0].payloads.size() == 3 && t.composed[0].payloads[0] == Bytes{10} && t.composed[0].payloads[1] == Bytes{11} && t.composed[0].payloads[2] == Bytes{12}, "each player's bytes in each player's place");
+    }
+    CHECK_MSG(t.session->ComposedThrough() == 1 && t.session->Complete(0) && !t.session->Complete(1) && !t.session->Report().stalled, "tick 0 is done and the run, now needing tick 1... is not asked yet");
+    CHECK_MSG(t.c().composed == 1 && t.sink.Queued() == 1 && t.c().ticksStored == 2, "one tick queued from two stored");
+    // And what the simulation is handed is the composed input, through the provider.
+    CHECK(t.sink.BeginTick(t.registry, 0));
+    CHECK_MSG(Supersonic::Input::GetAxis("P0") == 10.0f && Supersonic::Input::GetAxis("P1") == 11.0f && Supersonic::Input::GetAxis("P2") == 12.0f, "the three axes");
+    Supersonic::Input::EndReplayedTick();
+    CHECK_MSG(!t.sink.BeginTick(t.registry, 1), "and tick 1 is not there to be handed");
+    CHECK_EQ(t.sink.Missed(), uint64_t{1});
+}
+
+static void testTicksAreComposedInOrderWhateverOrderTheyArriveIn() {
+    Table t(2);
+    for (uint64_t tick = 0; tick < 5; ++tick) CHECK(t.session->PushLocal({uint8_t(tick + 1)}));
+    t.input(1, 1, 2, {{103}});
+    t.pump(0);
+    CHECK_MSG(t.composed.empty() && t.session->NextNeeded(1) == 0, "tick 2 first: a hole at 0 and 1, nothing composed, and the ack still says 0");
+    CHECK_MSG(t.session->Report().stalled && t.session->Report().tick == 0 && t.session->Report().missingSlots == 0x2u, "the stall is at tick 0");
+    t.input(1, 1, 1, {{102}, {101}});
+    t.pump(0);
+    CHECK_EQ(t.composed.size(), size_t{3});
+    for (size_t i = 0; i < t.composed.size(); ++i) {
+        CHECK_EQ(t.composed[i].tick, uint64_t(i));
+        CHECK_MSG(t.composed[i].payloads[0] == Bytes{uint8_t(i + 1)} && t.composed[i].payloads[1] == Bytes{uint8_t(101 + i)}, "each tick with its own two payloads");
+    }
+    CHECK_MSG(t.session->NextNeeded(1) == 3 && t.session->ComposedThrough() == 3, "the ack is the first tick not held, 3");
+    CHECK_MSG(t.sink.Queued() == 3, "and the provider holds three, in the order a run asks for them");
+    for (uint64_t tick = 0; tick < 3; ++tick) {
+        CHECK(t.sink.BeginTick(t.registry, tick));
+        CHECK_MSG(Supersonic::Input::GetAxis("P1") == float(101 + tick), "tick " + std::to_string(tick) + " carries its own value");
+        Supersonic::Input::EndReplayedTick();
+    }
+}
+
+static void testTheFirstCopyOfATickWinsAndADifferingRepeatIsCountedNotApplied() {
+    Table t(2);
+    t.input(1, 1, 0, {{5}});
+    t.pump(0);
+    CHECK_EQ(t.c().ticksStored, uint64_t{1});
+    t.input(1, 1, 0, {{5}});
+    t.pump(0);
+    CHECK_MSG(t.c().ticksDuplicate == 1 && t.c().ticksConflict == 0, "the same bytes again: a duplicate, which is what redundancy and a doubling link make");
+    t.input(1, 1, 0, {{6}});
+    t.pump(0);
+    CHECK_MSG(t.c().ticksConflict == 1 && t.c().ticksStored == 1, "other bytes for a tick that is held: a conflict, and the tick is not changed");
+    t.input(1, 1, 0, {{5, 0}});
+    t.pump(0);
+    CHECK_MSG(t.c().ticksConflict == 2, "a longer payload with the same first byte is another payload");
+    CHECK(t.session->PushLocal({9}));
+    CHECK_EQ(t.composed.size(), size_t{1});
+    if (!t.composed.empty()) CHECK_MSG(t.composed[0].payloads[1] == Bytes{5}, "what ran is the first copy");
+    t.input(1, 1, 0, {{5}});
+    t.pump(1);
+    CHECK_MSG(t.c().ticksStale == 1 && t.c().ticksDuplicate == 1, "a copy of a tick that has been composed is stale, whatever it says");
+}
+
+static void testWhatIsNotFromThePlayerItNamesIsRefusedBeforeItTouchesATick() {
+    Table t(3);
+    // endpoint 3 belongs to nobody in the table
+    t.input(3, 1, 0, {{1}});
+    t.pump(0);
+    CHECK_MSG(t.c().refusedSource == 1 && t.c().ticksStored == 0 && t.c().inputPackets == 0, "a stranger naming slot 1");
+    t.input(2, 1, 0, {{1}});
+    t.pump(0);
+    CHECK_MSG(t.c().refusedSource == 2 && t.session->NextNeeded(1) == 0, "slot 2's address naming slot 1: a forged slot, the real player 1's tick is not taken");
+    t.input(1, 0, 0, {{1}});
+    t.pump(0);
+    CHECK_MSG(t.c().refusedSource == 3, "a peer naming the LOCAL slot");
+    t.input(1, 3, 0, {{1}});
+    t.input(1, 15, 0, {{1}});
+    t.pump(0);
+    CHECK_MSG(t.c().refusedSource == 5, "a peer naming a slot that is not a player, 3 and 15");
+    t.sync(3, 1, 5);
+    t.pump(0);
+    CHECK_MSG(t.c().refusedSource == 6 && t.session->PeerAck(1) == 0 && t.c().syncPackets == 0, "a stranger's ack cannot move a player's ack");
+    t.sync(2, 1, 5);
+    t.pump(0);
+    CHECK_MSG(t.c().refusedSource == 7 && t.session->PeerAck(1) == 0, "nor can another player's");
+
+    // And the bytes that are not a packet of this game at all.
+    t.input(1, 1, 0, {{1}}, 0x12345678u);
+    Bytes damaged;
+    InputPacket p;
+    p.slot = 1;
+    p.newestTick = 0;
+    p.payloads = {{1}};
+    CHECK(EncodeInputPacket(p, kDefaultProtocolId, damaged));
+    damaged[2] ^= 0x10;
+    t.ep[1]->Send(t.ep[0]->LocalAddress(), damaged.data(), damaged.size());
+    const uint8_t garbage[3] = {1, 2, 3};
+    t.ep[1]->Send(t.ep[0]->LocalAddress(), garbage, sizeof(garbage));
+    const uint8_t one[1] = {0x21};
+    t.ep[1]->Send(t.ep[0]->LocalAddress(), one, 1);
+    t.pump(0);
+    const Bytes kind3 = SealBody({0x31, 0x03, 0x05, 0x00}, kDefaultProtocolId);
+    t.ep[1]->Send(t.ep[0]->LocalAddress(), kind3.data(), kind3.size());
+    t.pump(0);
+    CHECK_MSG(t.c().refusedMalformed == 5, "another game's seal, a flipped bit, three bytes, one byte, and a sealed packet of a kind nobody has made");
+    CHECK_MSG(t.c().datagramsReceived == 12 && t.c().inputPackets == 0 && t.c().syncPackets == 0, "twelve datagrams taken and none accepted");
+    CHECK_MSG(t.c().ticksStored == 0 && t.session->NextNeeded(1) == 0 && t.session->NextNeeded(2) == 0, "and not a tick of any of them stored");
+
+    t.input(1, 1, 0, {{1}});
+    t.pump(0);
+    CHECK_MSG(t.c().inputPackets == 1 && t.c().ticksStored == 1 && t.session->NextNeeded(1) == 1, "the player's own packet from the player's own address is taken");
+    t.sync(1, 1, 0);
+    t.pump(0);
+    CHECK_EQ(t.c().syncPackets, uint64_t{1});
+}
+
+static void testTicksBeforeTheStartBehindTheRunAndPastTheWindowAreIgnoredAndCounted() {
+    Table t(2, [](LockstepConfig& c) { c.startTick = 50; });
+    t.input(1, 1, 49, {{1}});
+    t.pump(50);
+    CHECK_MSG(t.c().ticksBeforeStart == 1 && t.c().ticksStored == 0, "the tick before the start");
+    t.input(1, 1, 50, {{2}});
+    CHECK(t.session->PushLocal({3}));
+    t.pump(50);
+    CHECK_MSG(t.c().ticksStored == 1 && t.session->ComposedThrough() == 51, "the start tick itself is taken and composed");
+    t.input(1, 1, 50, {{2}});
+    t.pump(51);
+    CHECK_EQ(t.c().ticksStale, uint64_t{1});
+    // The window is the ring's 256 ticks from the lowest tick not composed, 51.
+    constexpr uint64_t kEdge = 51 + LockstepSession::kRingTicks;
+    t.input(1, 1, kEdge - 1, {{4}});
+    t.input(1, 1, kEdge, {{5}});
+    t.input(1, 1, uint64_t(1) << 40, {{6}});
+    t.pump(51);
+    CHECK_MSG(t.c().ticksStored == 2 && t.c().ticksAhead == 2, "the last tick of the window is taken; the one past it and one a trillion ahead are not");
+    CHECK_MSG(t.session->NextNeeded(1) == 51, "and a tick far ahead moves the ack nowhere: the hole is still at 51");
+    // A packet that spans several ticks counts each of its ticks: 52 and 53 are new, 51 is behind nothing yet.
+    t.input(1, 1, 53, {{8}, {7}, {6}});
+    t.pump(51);
+    CHECK_MSG(t.c().ticksStored == 5, "three more");
+    CHECK_MSG(t.session->NextNeeded(1) == 54 && t.session->ComposedThrough() == 51, "the ack is 54 and nothing is composed: the local player's tick 51 is not pushed");
+    CHECK_MSG(!t.session->Complete(51 + 100), "a tick nobody sent is not complete, whatever else is in its cell");
+}
+
+static void testAnAckIsTheFirstTickNotHeldAndOnlyEverMovesForward() {
+    Table t(2);
+    for (uint64_t tick = 0; tick < 5; ++tick) CHECK(t.session->PushLocal({uint8_t(tick + 1)}));
+    t.sync(1, 1, 3, 100);
+    t.pump(0);
+    CHECK_EQ(t.session->PeerAck(1), uint64_t{3});
+    t.sync(1, 1, 2, 90);   // an older datagram, late
+    t.pump(0);
+    CHECK_MSG(t.session->PeerAck(1) == 3 && t.c().syncPackets == 2, "a late ack is taken as a packet and moves nothing back");
+    t.sync(1, 1, 99, 110);
+    t.pump(0);
+    CHECK_MSG(t.session->PeerAck(1) == 5 && t.c().ackBeyondNewest == 1, "an ack for ticks never scheduled is clamped to what was, and counted");
+    t.sync(1, 1, 5, 120);
+    t.pump(0);
+    CHECK_MSG(t.session->PeerAck(1) == 5 && t.c().ackBeyondNewest == 1, "an ack of exactly the next unscheduled tick is not beyond");
+    // What I send as my own ack is the first tick of theirs I do not hold, advancing as the gap closes.
+    t.advance(1000000);
+    t.input(1, 1, 1, {{1}, {1}});
+    t.input(1, 1, 4, {{4}});
+    t.pump(0);
+    const Drained d = drain(*t.ep[1]);
+    CHECK_MSG(!d.syncs.empty() && d.syncs.back().nextNeeded == 2 && d.syncs.back().slot == 0, "I hold 0, 1 and 4: the first I do not hold is 2");
+}
+
+static void testRedundancyRepeatsTheNewestTheOldestGapAndStopsWhenAcked() {
+    Table t(2, [](LockstepConfig& c) { c.redundancy = 4; c.resendMicros = 50000; c.syncMicros = 100000; });
+    for (uint64_t tick = 0; tick < 10; ++tick) CHECK(t.session->PushLocal({uint8_t(tick + 1)}));
+    t.session->Flush();
+    Drained d = drain(*t.ep[1]);
+    CHECK_EQ(d.inputs.size(), size_t{2});
+    if (d.inputs.size() == 2) {
+        CHECK_MSG(d.inputs[0].newestTick == 9 && d.inputs[0].payloads.size() == 4, "the newest window: ticks 9 to 6");
+        CHECK_MSG(d.inputs[0].payloads[0] == Bytes{10} && d.inputs[0].payloads[3] == Bytes{7}, "newest first");
+        CHECK_MSG(d.inputs[1].newestTick == 3 && d.inputs[1].payloads.size() == 4, "and the oldest gap, the four the peer needs first: ticks 3 to 0");
+        CHECK_MSG(d.inputs[1].payloads[0] == Bytes{4} && d.inputs[1].payloads[3] == Bytes{1}, "newest first inside it");
+    }
+    t.session->Flush();
+    CHECK_MSG(drain(*t.ep[1]).inputs.empty(), "nothing new and no time passed: nothing is sent");
+    t.advance(49999);
+    t.session->Flush();
+    CHECK_MSG(drain(*t.ep[1]).inputs.empty(), "49.999 ms is not the resend interval");
+    t.advance(1);
+    t.session->Flush();
+    d = drain(*t.ep[1]);
+    CHECK_MSG(d.inputs.size() == 2 && d.inputs[0].newestTick == 9 && d.inputs[1].newestTick == 3, "50 ms: both windows again, nothing having been acked");
+
+    // The peer now holds through tick 7: the newest window is [8, 9], and nothing is behind it.
+    t.sync(1, 1, 8);
+    t.pump(0);
+    d = drain(*t.ep[1]);
+    t.advance(50000);
+    t.session->Flush();
+    d = drain(*t.ep[1]);
+    CHECK_EQ(d.inputs.size(), size_t{1});
+    if (d.inputs.size() == 1) CHECK_MSG(d.inputs[0].newestTick == 9 && d.inputs[0].payloads.size() == 2, "only what is not acked: 9 and 8");
+
+    // Everything acked: nothing is repeated, however long it is left.
+    t.sync(1, 1, 10);
+    t.pump(0);
+    d = drain(*t.ep[1]);
+    t.advance(5000000);
+    t.session->Flush();
+    CHECK_MSG(drain(*t.ep[1]).inputs.empty(), "all acked: silence on the input channel");
+    // A new tick goes out at once, alone.
+    CHECK(t.session->PushLocal({11}));
+    t.session->Flush();
+    d = drain(*t.ep[1]);
+    CHECK_EQ(d.inputs.size(), size_t{1});
+    if (d.inputs.size() == 1) CHECK_MSG(d.inputs[0].newestTick == 10 && d.inputs[0].payloads.size() == 1 && d.inputs[0].payloads[0] == Bytes{11}, "tick 10, with nothing behind it that is unacked");
+}
+
+static void testAWindowTooBigForADatagramIsCutAndTheRestStillGoesOut() {
+    Table t(2);   // redundancy 16
+    for (uint64_t tick = 0; tick < 6; ++tick) CHECK(t.session->PushLocal(Bytes(kMaxPayloadBytes, uint8_t(tick + 1))));
+    t.session->Flush();
+    const Drained d = drain(*t.ep[1]);
+    std::set<uint64_t> seen;
+    for (const InputPacket& p : d.inputs) {
+        CHECK_MSG(p.slot == 0, "from the session");
+        for (size_t k = 0; k < p.payloads.size(); ++k) {
+            seen.insert(p.newestTick - k);
+            CHECK_MSG(p.payloads[k].size() == kMaxPayloadBytes && p.payloads[k][0] == uint8_t(p.newestTick - k + 1), "each payload whole and in its place");
+        }
+    }
+    CHECK_EQ(d.inputs.size(), size_t{2});
+    if (d.inputs.size() == 2) {
+        CHECK_MSG(d.inputs[0].newestTick == 5 && d.inputs[0].payloads.size() == 4, "the newest packet keeps the NEWEST four that fit (1031 bytes: a fifth would not)");
+        CHECK_MSG(d.inputs[1].newestTick == 1 && d.inputs[1].payloads.size() == 2, "the rest the peer has no ack for goes in a second packet, ticks 1 and 0");
+    }
+    CHECK_MSG(seen == std::set<uint64_t>({0, 1, 2, 3, 4, 5}), "all six ticks went out");
+}
+
+static void testLocalInputIsHeldUntilEveryoneHasItAndAFullStreamIsRefused() {
+    Table t(2);
+    constexpr uint64_t kMost = LockstepSession::kRingTicks - 1;
+    for (uint64_t tick = 0; tick < kMost; ++tick) CHECK_MSG(t.session->PushLocal({1}), "a stream may be 255 ticks ahead of the slowest");
+    CHECK_MSG(!t.session->PushLocal({1}) && t.c().localRefused == 1 && t.session->NextLocalTick() == kMost, "and the 256th is refused");
+    t.ticks(1, 1, 0, 99);
+    t.pump(0);
+    CHECK_MSG(t.session->ComposedThrough() == 100, "a hundred ticks of the peer composed");
+    CHECK_MSG(!t.session->PushLocal({1}), "composing is not enough: the peer has not said it holds what was sent");
+    t.sync(1, 1, 100);
+    t.pump(0);
+    uint64_t pushed = 0;
+    while (t.session->PushLocal({1})) ++pushed;
+    CHECK_MSG(pushed == 100 && t.session->NextLocalTick() == kMost + 100, "acked and composed through 100: a hundred ticks of room");
+    // The other bound: an ack alone, without the local run having composed, does not make room either.
+    Table u(2);
+    for (uint64_t tick = 0; tick < kMost; ++tick) u.session->PushLocal({1});
+    u.sync(1, 1, 5000);
+    u.pump(0);
+    CHECK_MSG(u.session->PeerAck(1) == kMost && !u.session->PushLocal({1}), "an ack past what was scheduled is clamped, and the stream is still as full as the run's own floor says");
+}
+
+static void testAStallIsReportedWithWhoIsMissingAndForHowLong() {
+    Table t(2);
+    CHECK(t.session->PushLocal({1}));
+    t.pump(0);
+    const StallReport first = t.session->Report();
+    CHECK_MSG(first.stalled && first.tick == 0 && first.missingSlots == 0x2u && first.frames == 1 && first.micros == 0 && first.episodes == 1, "the first stalled pump: one frame, no time yet, one episode");
+    t.session->Flush();
+    t.advance(16000);
+    t.pump(0);
+    t.session->Flush();
+    t.advance(16000);
+    t.pump(0);
+    CHECK_MSG(t.session->Report().frames == 3 && t.session->Report().micros == 32000 && t.session->Report().episodes == 1, "a Flush is not a frame: three pumps, 32 ms");
+    t.input(1, 1, 0, {{2}});
+    t.advance(16000);
+    t.pump(0);
+    StallReport r = t.session->Report();
+    CHECK_MSG(!r.stalled && r.frames == 0 && r.micros == 0 && r.missingSlots == 0, "the episode ends at the first pump that is not stalled");
+    CHECK_MSG(r.episodes == 1 && r.framesTotal == 3 && r.microsTotal == 48000 && r.longestFrames == 3 && r.longestMicros == 48000, "and is counted: three frames, 48 ms (to the pump that was not stalled)");
+
+    CHECK(t.session->PushLocal({3}));
+    t.advance(16000);
+    t.pump(1);
+    CHECK_MSG(t.session->Report().stalled && t.session->Report().tick == 1 && t.session->Report().episodes == 2 && t.session->Report().frames == 1, "a second episode, at tick 1");
+    t.advance(16000);
+    t.pump(1);
+    CHECK_MSG(t.session->Report().frames == 2 && t.session->Report().micros == 16000 && t.session->Report().microsTotal == 48000 + 16000, "the total includes the episode in progress");
+    t.input(1, 1, 1, {{4}});
+    t.advance(16000);
+    t.pump(1);
+    r = t.session->Report();
+    CHECK_MSG(!r.stalled && r.episodes == 2 && r.framesTotal == 5 && r.microsTotal == 48000 + 32000 && r.longestFrames == 3 && r.longestMicros == 48000, "the shorter second episode changes no record");
+    // A run that has not reached the start is not stalled.
+    Table early(2, [](LockstepConfig& c) { c.startTick = 100; });
+    early.pump(5);
+    CHECK_MSG(!early.session->Report().stalled && early.session->Report().episodes == 0, "before the start there is nothing to wait for");
+}
+
+static void testASilentPeerIsReportedAndNeverReplacedByAnInput() {
+    Table t(3, [](LockstepConfig& c) { c.silenceMicros = 500000; });
+    CHECK(t.session->PushLocal({1}));
+    t.input(1, 1, 0, {{2}});
+    t.advance(400000);
+    t.sync(1, 1, 1, 400000);
+    t.pump(0);
+    CHECK_MSG(t.session->Report().silentSlots == 0, "nobody has been quiet for 500 ms");
+    t.advance(99999);
+    t.pump(0);
+    CHECK_EQ(t.session->Report().silentSlots, 0u);
+    t.advance(1);
+    t.pump(0);
+    CHECK_MSG(t.session->Report().silentSlots == 0x4u, "slot 2, never heard, is silent at exactly 500 ms; slot 1 was heard 100 ms ago");
+    CHECK_MSG(t.session->Report().stalled && t.session->Report().missingSlots == 0x4u, "and it is the one the run waits for: tick 0 lacks only slot 2");
+    t.advance(100000);
+    t.input(3, 2, 0, {{99}});   // a stranger, forging slot 2
+    t.pump(0);
+    CHECK_MSG(t.session->Report().silentSlots == 0x4u && t.c().refusedSource == 1, "a forged packet does not make a player heard");
+    t.advance(10000000);
+    t.pump(0);
+    CHECK_MSG(t.session->ComposedThrough() == 0 && t.composed.empty() && t.sink.Queued() == 0 && t.c().composed == 0, "ten seconds on, nothing is composed: no input is invented for anyone");
+    CHECK_MSG(t.session->Report().stalled && t.session->Report().silentSlots == 0x6u && t.session->Report().missingSlots == 0x4u, "reported, and still waiting");
+    t.input(2, 2, 0, {{5}});
+    t.pump(0);
+    CHECK_MSG(t.session->Report().silentSlots == 0x2u && t.composed.size() == 1, "slot 2 speaks: it is heard, the tick is composed with its bytes, and slot 1 is the quiet one");
+    if (!t.composed.empty()) CHECK_MSG(t.composed[0].payloads[2] == Bytes{5} && t.composed[0].payloads[1] == Bytes{2}, "their own bytes");
+
+    // 0 never reports: a session that does not want it is not told it has silent peers.
+    Table off(3);
+    off.advance(~uint64_t(0) / 4);
+    off.pump(0);
+    CHECK_MSG(off.session->Report().silentSlots == 0, "no silence interval, no silent peer");
+}
+
+static void testAnAckThatDidNotArriveIsAskedForAgainWhenTheSenderRepeatsItself() {
+    Table t(2, [](LockstepConfig& c) { c.syncMicros = 10000000; c.ackMicros = 16000; });
+    t.pump(0);
+    CHECK_MSG(drain(*t.ep[1]).syncs.size() == 1, "the first sync goes out at once");
+    t.input(1, 1, 0, {{1}});
+    t.advance(16000);
+    t.pump(0);
+    Drained d = drain(*t.ep[1]);
+    CHECK_MSG(d.syncs.size() == 1 && d.syncs[0].nextNeeded == 1, "an ack that advanced goes out after the ack interval, long before the sync interval");
+    // The peer repeats what I hold (my ack did not reach it): the next pump after the ack interval says it again.
+    t.input(1, 1, 0, {{1}});
+    t.advance(16000);
+    t.pump(0);
+    d = drain(*t.ep[1]);
+    CHECK_MSG(d.syncs.size() == 1 && d.syncs[0].nextNeeded == 1 && t.c().ticksDuplicate == 1, "a repeat of a held tick is answered with the same ack");
+    // A new tick advances the ack again, but not twice inside the ack interval.
+    t.input(1, 1, 1, {{2}});
+    t.advance(1000);
+    t.pump(0);
+    CHECK_MSG(drain(*t.ep[1]).syncs.empty(), "1 ms after the last ack the new one waits");
+    t.advance(15000);
+    t.pump(0);
+    d = drain(*t.ep[1]);
+    CHECK_MSG(d.syncs.size() == 1 && d.syncs[0].nextNeeded == 2, "and goes at 16 ms");
+    // And nothing at all when the peer is quiet and the ack has not moved.
+    t.advance(16000);
+    t.pump(0);
+    CHECK_MSG(drain(*t.ep[1]).syncs.empty(), "no news, no ack, until the sync interval");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Step 4, network time over a link, and the agreed start
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// Two sessions over a loopback network, each over its own simulated uplink, B's clock `offsetB` ahead of the network's. The start tick is far off, so what runs here is the exchange of clock
+// stamps and acks and no tick.
+struct Duo {
+    VirtualTime time;
+    OffsetTime timeB;
+    LoopbackNetwork net;
+    LoopbackTransport& ea;
+    LoopbackTransport& eb;
+    LinkSimulator linkA;
+    LinkSimulator linkB;
+    QueuedInputProvider sinkA;
+    QueuedInputProvider sinkB;
+    std::unique_ptr<LockstepSession> a;
+    std::unique_ptr<LockstepSession> b;
+
+    Duo(const LinkProfile& upA, const LinkProfile& upB, uint64_t networkLatency, uint64_t offsetB, uint64_t seed = 1)
+        : timeB(time, offsetB), net(time), ea(net.Open()), eb(net.Open()), linkA(ea, time, upA, seed), linkB(eb, time, upB, seed + 1) {
+        net.SetLatency(networkLatency);
+        LockstepConfig ca;
+        ca.localSlot = 0;
+        ca.playerCount = 2;
+        ca.startTick = 1000000;
+        ca.peers = {ea.LocalAddress(), eb.LocalAddress()};
+        LockstepConfig cb = ca;
+        cb.localSlot = 1;
+        a = std::make_unique<LockstepSession>(linkA, time, sinkA, ca, composeBytes);
+        b = std::make_unique<LockstepSession>(linkB, timeB, sinkB, cb, composeBytes);
+    }
+
+    // Moves the network `micros` in steps of 1 ms (so that a datagram is looked for within a millisecond of its arrival).
+    void run(uint64_t micros) {
+        for (uint64_t t = 0; t < micros; t += 1000) {
+            time.Advance(1000);
+            linkA.Pump();
+            linkB.Pump();
+            a->Pump(0);
+            b->Pump(0);
+        }
+    }
+};
+
+static void testClocksAreEstimatedOverALinkWhoseOffsetIsKnown() {
+    constexpr uint64_t kOffset = 1234567;
+    {
+        Duo duo(LinkProfile{}, LinkProfile{}, 20000, kOffset);
+        duo.run(1000000);
+        const NetClock& ab = duo.a->Clock(1);
+        const NetClock& ba = duo.b->Clock(0);
+        CHECK_MSG(ab.HasEstimate() && ba.HasEstimate(), "both ends have an estimate after a second");
+        CHECK_MSG(ab.RttMicros() == 40000 && ba.RttMicros() == 40000, "20 ms each way is a 40 ms round trip, exactly");
+        CHECK_MSG(ab.OffsetMicros() == int64_t(kOffset) && ba.OffsetMicros() == -int64_t(kOffset), "and the other clock's offset is found exactly, with the sign: B's is ahead of A's");
+        CHECK_MSG(ab.JitterMicros() == 0, "a link without jitter has none");
+        CHECK_MSG(ab.Accepted() >= 5 && ab.Refused() == 0 && ba.Refused() == 0, "samples came at the sync interval, and none was impossible");
+        CHECK_MSG(duo.a->Clock(0).Samples() == 0 && duo.a->Clock(7).Samples() == 0 && !duo.a->Clock(0).HasEstimate(), "there is no clock for oneself or for a slot that is not there");
+        CHECK_MSG(duo.a->Counters().syncPackets > 0 && duo.b->Counters().refusedSource == 0, "through the sync packets");
+    }
+    {
+        // A's uplink 20 ms slower than B's: the legs are unequal, and the estimate is wrong by half the difference, which is the rtt/2 bound's worst case reached by this link.
+        LinkProfile slowUp;
+        slowUp.latencyMicros = 20000;
+        Duo duo(slowUp, LinkProfile{}, 20000, kOffset);
+        duo.run(1000000);
+        const NetClock& ab = duo.a->Clock(1);
+        const NetClock& ba = duo.b->Clock(0);
+        CHECK_MSG(ab.RttMicros() == 60000 && ba.RttMicros() == 60000, "40 ms one way and 20 ms back");
+        CHECK_MSG(ab.OffsetMicros() == int64_t(kOffset) + 10000, "A's estimate of B is 10 ms off: half of the 20 ms the legs differ by");
+        CHECK_MSG(ba.OffsetMicros() == -int64_t(kOffset) - 10000, "and B's estimate of A is off by the same, the other way (both say the other clock is 10 ms further from them)");
+        CHECK_MSG(ab.OffsetMicros() - int64_t(kOffset) <= int64_t(ab.RttMicros() / 2), "inside rtt/2, which is all an unequal link promises");
+    }
+    {
+        // With jitter the estimate is the sample of the quietest round trip, and it stays inside rtt/2 of the truth.
+        LinkProfile jittery;
+        jittery.latencyMicros = 5000;
+        jittery.jitterMicros = 8000;
+        Duo duo(jittery, jittery, 10000, kOffset, 7);
+        duo.run(3000000);
+        const NetClock& ab = duo.a->Clock(1);
+        const int64_t error = ab.OffsetMicros() - int64_t(kOffset);
+        CHECK_MSG(ab.HasEstimate() && (error < 0 ? -error : error) <= int64_t(ab.RttMicros() / 2), "inside rtt/2 of the truth");
+        CHECK_MSG(ab.RttMicros() >= 30000 && ab.RttMicros() <= 48000, "an rtt between the link's minimum (30 ms) and maximum (46 ms, and 2 ms of looking once a millisecond)");
+        CHECK_MSG(ab.JitterMicros() > 0, "jitter shows");
+    }
+}
+
+static void testThePeersBeginTheAgreedStartWithinTheClockEstimatesError() {
+    constexpr uint64_t kOffset = 987654321;
+    for (const bool unequal : {false, true}) {
+        LinkProfile aUplink;
+        if (unequal) aUplink.latencyMicros = 20000;
+        Duo duo(aUplink, LinkProfile{}, 20000, kOffset);
+        duo.run(1000000);
+        const NetClock& ab = duo.a->Clock(1);
+        const NetClock& ba = duo.b->Clock(0);
+        CHECK(ab.HasEstimate() && ba.HasEstimate());
+        // The host (A) proposes: tick 600, and a moment on its own clock.
+        const StartPlan plan = PlanStart(duo.time.NowMicros(), 600, ab.RttMicros(), ab.JitterMicros(), 10000);
+        CHECK_EQ(plan.startTick, uint64_t{600});
+        CHECK_MSG(plan.startAtHostMicros == duo.time.NowMicros() + ab.RttMicros() / 2 + ab.JitterMicros() + 10000, "now, one way, the jitter and the margin");
+        // A begins when its clock (the network's) reads that. B begins when ITS clock reads the host's moment converted by B's estimate.
+        const uint64_t beginA = plan.startAtHostMicros;
+        const uint64_t onB = ba.LocalFromRemote(plan.startAtHostMicros);
+        const int64_t beginB = int64_t(onB) - int64_t(kOffset);
+        const int64_t apart = beginB - int64_t(beginA);
+        if (!unequal) CHECK_MSG(apart == 0, "a link with equal legs: the two begin at the same instant");
+        else CHECK_MSG(apart == 10000, "the unequal link: B begins 10 ms late, half of the 20 ms the legs differ by");
+        CHECK_MSG((apart < 0 ? -apart : apart) <= int64_t(ba.RttMicros() / 2), "and either way within rtt/2");
+        CHECK_MSG(beginA > duo.time.NowMicros() + ab.RttMicros() / 2, "the proposal reaches B before anyone begins: the start is more than a one-way trip away");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Step 4, the proof: lockstep over a bad link
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//
+// Each player is a real TickPacer driving a real QueuedInputProvider (whose BeginTick is the one `input-phase` calls), fed by a real session over a real LinkSimulator, on a virtual clock. A tick the
+// provider cannot hand is refused exactly as the driver refuses it (the loop breaks and the owed time stays owed). The world the tick runs is a hash that folds in the tick and every player's input as the
+// tick READ it (Input::GetAxis), so a tick that ran without a player's input, or with another's, is a different hash. The ORACLE is the same fold over the inputs the players really had, written down
+// before any datagram is sent: a pure function of (player, tick). Nothing here reads a wall clock, and a link's loss is a seed.
+
+constexpr float kProofTick = 1.0f / 60.0f;
+constexpr uint64_t kTickMicros = 16667;
+
+// The player's real input for a tick: never 0 (0 is what an empty payload, a neutral tick and a missing input all read as), so a world that ran on a placeholder cannot match.
+uint8_t trueInput(uint8_t player, uint64_t tick) {
+    uint64_t h = (tick + 1) * 0x9E3779B97F4A7C15ull ^ (uint64_t(player) + 1) * 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 29;
+    h *= 0x94D049BB133111EBull;
+    h ^= h >> 32;
+    return uint8_t(1 + h % 250);
+}
+
+// What a player's tick `tick` holds: its true input, except for the ticks before its first (neutral, for the input delay it chose).
+uint8_t expectedInput(uint8_t player, uint64_t tick, uint64_t start, uint32_t delay) {
+    return tick < start + delay ? uint8_t(0) : trueInput(player, tick);
+}
+
+uint64_t foldTick(uint64_t h, uint64_t tick, const std::vector<uint32_t>& values) {
+    Fnv f;
+    f.h = h;
+    f.u64(tick);
+    for (uint32_t v : values) f.u32(v);
+    return f.h;
+}
+
+std::vector<uint64_t> oracleHashes(uint8_t players, uint64_t start, const std::vector<uint32_t>& delays, uint64_t ticks) {
+    std::vector<uint64_t> out;
+    uint64_t h = Fnv{}.h;
+    for (uint64_t tick = start; tick < start + ticks; ++tick) {
+        std::vector<uint32_t> values;
+        for (uint8_t q = 0; q < players; ++q) values.push_back(expectedInput(q, tick, start, delays[q]));
+        h = foldTick(h, tick, values);
+        out.push_back(h);
+    }
+    return out;
+}
+
+// A transport that hands the session what the link delivered, except that every copy of `slot`'s input for `tick` has a bit changed and is sealed again: damage the CRC cannot see.
+class TamperTransport final : public Transport {
+public:
+    TamperTransport(Transport& inner, uint8_t slot, uint64_t tick) : m_inner(inner), m_slot(slot), m_tick(tick) {}
+    Address LocalAddress() const override { return m_inner.LocalAddress(); }
+    bool Send(const Address& to, const uint8_t* data, size_t size) override { return m_inner.Send(to, data, size); }
+    bool Receive(Datagram& out) override {
+        if (!m_inner.Receive(out)) return false;
+        InputPacket packet;
+        if (DecodeInputPacket(out.bytes.data(), out.bytes.size(), kDefaultProtocolId, packet) == DecodeStatus::Ok && packet.slot == m_slot) {
+            bool changed = false;
+            for (size_t k = 0; k < packet.payloads.size(); ++k) {
+                if (packet.newestTick - k == m_tick && !packet.payloads[k].empty()) {
+                    packet.payloads[k][0] ^= 0x40;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                EncodeInputPacket(packet, kDefaultProtocolId, out.bytes);
+                ++m_tampered;
+            }
+        }
+        return true;
+    }
+    const TransportCounters& Counters() const override { return m_inner.Counters(); }
+    uint64_t Tampered() const { return m_tampered; }
+
+private:
+    Transport& m_inner;
+    uint8_t m_slot;
+    uint64_t m_tick;
+    uint64_t m_tampered{0};
+};
+
+struct ProofSetup {
+    std::string preset = "perfect";
+    uint64_t seed = 0x5EED0001ull;
+    uint8_t players = 2;
+    uint64_t ticks = 600;
+    std::vector<uint64_t> periods;        // per player: microseconds between frames (default one tick's worth)
+    std::vector<uint64_t> clockOffsets;   // per player: that machine's clock ahead of the network's (default 0)
+    std::vector<uint32_t> delays;         // per player: input delay in ticks (default what SuggestInputDelay says of the preset's own latency and jitter)
+    uint32_t redundancy = 16;
+    uint64_t resendMicros = 50000;
+    uint64_t syncMicros = 100000;
+    int64_t tamperTick = -1;              // >= 0: player 1 is handed a different byte for player 0's input at this tick
+    uint64_t limitMicros = 0;             // 0: 40 ms a tick and 20 s
+};
+
+struct ProofPlayer {
+    uint8_t slot{0};
+    uint64_t period{kTickMicros};
+    uint64_t nextFrame{0};
+    uint64_t lastFrame{0};
+    entt::registry registry;
+    QueuedInputProvider sink;
+    TimeControl time;
+    TickPacer pacer;
+    std::unique_ptr<LockstepSession> session;
+    uint64_t runTick{0};
+    uint64_t hash{Fnv{}.h};
+    std::vector<uint64_t> hashes;
+    uint64_t mismatches{0};
+    uint64_t firstMismatch{~uint64_t(0)};
+    uint64_t refusedFrames{0};
+    double dropped{0.0};
+    uint64_t maxTicksInFrame{0};
+};
+
+struct ProofResult {
+    bool finished = false;
+    uint64_t endedAtMicros = 0;
+    std::vector<uint32_t> delays;
+    std::vector<std::vector<uint64_t>> hashes;
+    std::vector<uint64_t> mismatches;
+    std::vector<uint64_t> firstMismatch;
+    std::vector<StallReport> reports;
+    std::vector<LockstepCounters> counters;
+    std::vector<LinkCounters> links;
+    std::vector<uint64_t> refusedFrames;
+    std::vector<double> dropped;
+    std::vector<uint64_t> maxTicksInFrame;
+    uint64_t tampered = 0;
+};
+
+// One frame of one player, as SimulationDriver's loop does it: pump, owe time, and for each owed tick push the local input it needs, ask the provider (a refusal ends the frame's ticks and the time stays owed),
+// run the tick, and flush what the tick pushed.
+void proofFrame(ProofPlayer& p, uint64_t now, uint8_t players, const std::vector<uint32_t>& delays) {
+    const float delta = float(double(now - p.lastFrame) / 1e6);
+    p.lastFrame = now;
+    p.session->Pump(p.runTick);
+    p.pacer.BeginFrame(p.time, delta, kProofTick);
+    bool refused = false;
+    uint64_t ran = 0;
+    while (p.pacer.NextTick()) {
+        while (p.session->NeedsLocal(p.runTick)) {
+            if (!p.session->PushLocal({trueInput(p.slot, p.session->NextLocalTick())})) break;
+        }
+        if (!p.sink.BeginTick(p.registry, p.runTick)) {
+            refused = true;
+            break;
+        }
+        p.pacer.BeginTick();
+        std::vector<uint32_t> values;
+        bool wrong = false;
+        for (uint8_t q = 0; q < players; ++q) {
+            const float v = Supersonic::Input::GetAxis("P" + std::to_string(q));
+            values.push_back(uint32_t(v));
+            if (v != float(expectedInput(q, p.runTick, 0, delays[q]))) wrong = true;
+        }
+        if (wrong) {
+            ++p.mismatches;
+            if (p.firstMismatch == ~uint64_t(0)) p.firstMismatch = p.runTick;
+        }
+        p.hash = foldTick(p.hash, p.runTick, values);
+        p.hashes.push_back(p.hash);
+        Supersonic::Input::EndReplayedTick();
+        p.pacer.EndTick();
+        ++p.runTick;
+        ++ran;
+    }
+    p.pacer.EndFrame();
+    p.dropped += p.pacer.Dropped();
+    p.session->Flush();
+    if (refused) ++p.refusedFrames;
+    p.maxTicksInFrame = std::max(p.maxTicksInFrame, ran);
+}
+
+ProofResult runProof(const ProofSetup& setup) {
+    VirtualTime time;
+    LoopbackNetwork net(time);
+    LinkProfile profile;
+    CHECK_MSG(LinkProfile::Named(setup.preset, profile), "the preset exists: " + setup.preset);
+    const uint8_t count = setup.players;
+    std::vector<uint32_t> delays = setup.delays;
+    if (delays.empty()) delays.assign(count, SuggestInputDelay(2 * profile.latencyMicros, profile.jitterMicros, kTickMicros));
+
+    std::vector<LoopbackTransport*> endpoints;
+    for (uint8_t i = 0; i < count; ++i) endpoints.push_back(&net.Open());
+    std::vector<std::unique_ptr<LinkSimulator>> links;
+    std::vector<std::unique_ptr<TamperTransport>> tampers;
+    std::vector<std::unique_ptr<OffsetTime>> clocks;
+    std::vector<std::unique_ptr<ProofPlayer>> players;
+    for (uint8_t i = 0; i < count; ++i) {
+        links.push_back(std::make_unique<LinkSimulator>(*endpoints[i], time, profile, setup.seed + i));
+        Transport* transport = links[i].get();
+        if (setup.tamperTick >= 0 && i == 1) {
+            tampers.push_back(std::make_unique<TamperTransport>(*links[i], 0, uint64_t(setup.tamperTick)));
+            transport = tampers.back().get();
+        }
+        clocks.push_back(std::make_unique<OffsetTime>(time, i < setup.clockOffsets.size() ? setup.clockOffsets[i] : 0));
+        auto player = std::make_unique<ProofPlayer>();
+        player->slot = i;
+        player->period = i < setup.periods.size() ? setup.periods[i] : kTickMicros;
+        LockstepConfig config;
+        config.localSlot = i;
+        config.playerCount = count;
+        config.startTick = 0;
+        config.inputDelayTicks = delays[i];
+        config.redundancy = setup.redundancy;
+        config.resendMicros = setup.resendMicros;
+        config.syncMicros = setup.syncMicros;
+        for (uint8_t q = 0; q < count; ++q) config.peers.push_back(endpoints[q]->LocalAddress());
+        player->session = std::make_unique<LockstepSession>(*transport, *clocks[i], player->sink, config, composeBytes);
+        CHECK_MSG(player->session->Valid(), player->session->Problem());
+        players.push_back(std::move(player));
+    }
+
+    ProofResult result;
+    result.delays = delays;
+    const uint64_t limit = setup.limitMicros != 0 ? setup.limitMicros : setup.ticks * 40000 + 20000000;
+    uint64_t now = 0;
+    while (now <= limit) {
+        for (auto& link : links) link->Pump();
+        for (auto& p : players) {
+            if (now >= p->nextFrame) {
+                proofFrame(*p, now, count, delays);
+                p->nextFrame += p->period;
+            }
+        }
+        bool done = true;
+        for (auto& p : players) done = done && p->runTick >= setup.ticks;
+        if (done) {
+            result.finished = true;
+            break;
+        }
+        time.Advance(1000);
+        now += 1000;
+    }
+    result.endedAtMicros = now;
+    for (uint8_t i = 0; i < count; ++i) {
+        result.hashes.push_back(players[i]->hashes);
+        result.mismatches.push_back(players[i]->mismatches);
+        result.firstMismatch.push_back(players[i]->firstMismatch);
+        result.reports.push_back(players[i]->session->Report());
+        result.counters.push_back(players[i]->session->Counters());
+        result.links.push_back(links[i]->Link());
+        result.refusedFrames.push_back(players[i]->refusedFrames);
+        result.dropped.push_back(players[i]->dropped);
+        result.maxTicksInFrame.push_back(players[i]->maxTicksInFrame);
+    }
+    for (auto& t : tampers) result.tampered += t->Tampered();
+    return result;
+}
+
+struct StallBounds {
+    uint64_t maxFrames;   // stalled pumps, over the whole run, for each player
+    uint64_t maxMicros;   // the longest single stall, for each player
+};
+
+// Empty when the run is a lockstep run that held; the first thing that did not otherwise.
+std::string proofFault(const ProofSetup& setup, const ProofResult& r, const StallBounds& bounds) {
+    if (!r.finished) return "the run did not reach " + std::to_string(setup.ticks) + " ticks in the time allowed";
+    const std::vector<uint64_t> oracle = oracleHashes(setup.players, 0, r.delays, setup.ticks);
+    for (size_t p = 0; p < r.hashes.size(); ++p) {
+        if (r.mismatches[p] != 0) return "player " + std::to_string(p) + " ran a tick without the true input of every player, first at tick " + std::to_string(r.firstMismatch[p]);
+        if (r.hashes[p].size() < setup.ticks) return "player " + std::to_string(p) + " ran too few ticks";
+        for (uint64_t tick = 0; tick < setup.ticks; ++tick)
+            if (r.hashes[p][tick] != oracle[tick]) return "player " + std::to_string(p) + "'s world is not the oracle's at tick " + std::to_string(tick);
+        if (r.reports[p].framesTotal > bounds.maxFrames) return "player " + std::to_string(p) + " stalled " + std::to_string(r.reports[p].framesTotal) + " frames, over " + std::to_string(bounds.maxFrames);
+        if (r.reports[p].longestMicros > bounds.maxMicros) return "player " + std::to_string(p) + "'s longest stall was " + std::to_string(r.reports[p].longestMicros) + " us, over " + std::to_string(bounds.maxMicros);
+    }
+    return "";
+}
+
+void printProof(const char* what, const ProofSetup& setup, const ProofResult& r) {
+    for (size_t p = 0; p < r.reports.size(); ++p) {
+        const StallReport& s = r.reports[p];
+        std::printf("[netlink] %-22s %-9s player %zu: ticks %zu delay %u, stalled frames %llu in %llu episodes (%llu us), longest %u frames %llu us, provider refused %llu frames, dropped %.3f s, up to %llu ticks a frame, ended %llu us, link dropped %llu duplicated %llu reordered %llu\n",
+                    what, setup.preset.c_str(), p, r.hashes[p].size(), r.delays[p], static_cast<unsigned long long>(s.framesTotal), static_cast<unsigned long long>(s.episodes),
+                    static_cast<unsigned long long>(s.microsTotal), s.longestFrames, static_cast<unsigned long long>(s.longestMicros), static_cast<unsigned long long>(r.refusedFrames[p]), r.dropped[p],
+                    static_cast<unsigned long long>(r.maxTicksInFrame[p]), static_cast<unsigned long long>(r.endedAtMicros), static_cast<unsigned long long>(dropsOf(r.links[p])),
+                    static_cast<unsigned long long>(r.links[p].duplicated), static_cast<unsigned long long>(r.links[p].reordered));
+    }
+}
+
+// The bounds, per preset, on a run of 600 ticks (ten seconds of game) by two players: the frames the run was stalled for, in all, and the longest single stall. MEASURED (GCC 13.3 and Clang 18.1.3,
+// Release, this seed) and stated with room: a change that costs a preset a quarter more stalling than that is a regression, and so is one that makes a stall longer than the bound.
+struct PresetBound {
+    const char* preset;
+    StallBounds bounds;
+};
+
+// THE STATED BOUNDS, per player over a run of 600 ticks (10 s at 60 a second): stalled frames in all, and the longest single stall in microseconds. MEASURED on Linux x64 with GCC 13.3 (Release) and
+// held equal by Clang 18.1.3: the run is integers and one float in the pacer, the same under both. The bound is the measured worst of the two players with room of about a half again and no more:
+//   preset     measured frames  measured longest      bound
+//   perfect         1                  17 ms          4 frames,   50 ms
+//   lan             1                  17 ms          4 frames,   50 ms
+//   broadband       1                  17 ms          8 frames,  100 ms
+//   wifi          147                 234 ms        220 frames,  350 ms
+//   mobile        158                 150 ms        240 frames,  230 ms
+//   congested     193                 350 ms        290 frames,  525 ms
+//   hostile       308                 900 ms        460 frames, 1350 ms
+// The input delay of each is what SuggestInputDelay says of the preset's own round trip and jitter, so the bounds say what that suggestion buys: a stall of a third of a second on a wifi link and of
+// most of a second on the hostile one. They are bounds on a REGRESSION, not a promise about a network: a session that stopped repeating itself breaks every one of them.
+const PresetBound kPresetBounds[] = {
+    {"perfect", {4, 50000}},
+    {"lan", {4, 50000}},
+    {"broadband", {8, 100000}},
+    {"wifi", {220, 350000}},
+    {"mobile", {240, 230000}},
+    {"congested", {290, 525000}},
+    {"hostile", {460, 1350000}},
+};
+
+static void testTheSimulationNeverAdvancesWithoutEveryPlayersInputOnEveryPreset() {
+    for (const PresetBound& entry : kPresetBounds) {
+        ProofSetup setup;
+        setup.preset = entry.preset;
+        const ProofResult r = runProof(setup);
+        printProof("two players", setup, r);
+        CHECK_TEXT(proofFault(setup, r, entry.bounds), "");
+        if (std::string(entry.preset) == "wifi") {
+            // The bounds can fail: one frame fewer than the run stalled for, and a longest stall of one tick, are each a fault (a bound nothing can break proves nothing).
+            CHECK_MSG(!proofFault(setup, r, StallBounds{r.reports[0].framesTotal - 1, ~uint64_t(0)}).empty(), "a frame bound under the measured count fails");
+            CHECK_MSG(!proofFault(setup, r, StallBounds{~uint64_t(0), 17000}).empty(), "a longest-stall bound of one tick fails");
+        }
+        CHECK_MSG(r.counters[0].ticksConflict == 0 && r.counters[1].ticksConflict == 0, std::string(entry.preset) + ": a duplicate from the link is never a conflict");
+        CHECK_MSG(r.counters[0].refusedSource == 0 && r.counters[0].refusedMalformed == 0 && r.counters[1].refusedSource == 0 && r.counters[1].refusedMalformed == 0, std::string(entry.preset) + ": the link delivers what was sent");
+        CHECK_MSG(r.counters[0].composed >= setup.ticks && r.counters[1].composed >= setup.ticks, std::string(entry.preset) + ": every tick the run ran was composed first");
+        // The session never composes a tick the other player has not supplied, and a tick it composed it composed once: the counts are the run's own.
+        for (size_t p = 0; p < 2; ++p) CHECK_MSG(r.counters[p].composed >= r.hashes[p].size(), "composed before it ran");
+    }
+}
+
+static void testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagree() {
+    // A machine at 30 frames a second (two ticks a frame), one at 100 (a tick every other frame), clocks that differ by a quarter of a day: the world is the same one.
+    // Measured worst of the two players (frames, longest): wifi 50 and 460 ms, mobile 56 and 360 ms, hostile 407 and 667 ms (at 100 frames a second a stall costs more frames).
+    struct Rates { const char* preset; StallBounds bounds; };
+    for (const Rates& rates : {Rates{"wifi", {80, 700000}}, Rates{"mobile", {90, 550000}}, Rates{"hostile", {610, 1000000}}}) {
+        const char* preset = rates.preset;
+        ProofSetup setup;
+        setup.preset = preset;
+        setup.periods = {33333, 10000};
+        setup.clockOffsets = {0, 987654321};
+        setup.ticks = 400;
+        const ProofResult r = runProof(setup);
+        printProof("other rates and clocks", setup, r);
+        CHECK_TEXT(proofFault(setup, r, rates.bounds), "");
+        CHECK_MSG(r.maxTicksInFrame[0] >= 2, std::string(preset) + ": the 30 Hz machine really did run more than a tick in a frame");
+        CHECK_MSG(r.maxTicksInFrame[0] <= uint64_t(TickPacer::kMaxTicksPerFrame), std::string(preset) + ": and never past the pacer's cap");
+    }
+}
+
+static void testThreePlayersOnABadLinkAgreeOnEveryTick() {
+    // Measured worst of the three players (frames, longest): broadband 1 and 17 ms, wifi 7 and 51 ms.
+    struct Group { const char* preset; StallBounds bounds; };
+    for (const Group& group : {Group{"broadband", {8, 100000}}, Group{"wifi", {40, 200000}}}) {
+        const char* preset = group.preset;
+        ProofSetup setup;
+        setup.preset = preset;
+        setup.players = 3;
+        setup.ticks = 400;
+        const ProofResult r = runProof(setup);
+        printProof("three players", setup, r);
+        CHECK_TEXT(proofFault(setup, r, group.bounds), "");
+        for (size_t p = 0; p < 3; ++p) CHECK_MSG(r.counters[p].ticksConflict == 0, "no conflict");
+    }
+}
+
+static void testLockstepRunsAtThePaceOfTheSlowestMachineAndLosesNothingToIt() {
+    ProofSetup setup;
+    setup.preset = "lan";
+    setup.periods = {kTickMicros, 100000};   // the second machine draws 10 frames a second: the pacer's cap of 5 ticks a frame is 50 ticks a second
+    setup.delays = {2, 2};                   // and a frame can run at most 2 * delay + 1 ticks (the other's inputs reach delay ticks past my last, and mine delay past theirs): 5, the cap
+    setup.ticks = 300;
+    const ProofResult r = runProof(setup);
+    printProof("a slow machine", setup, r);
+    // The fast machine waits a frame of the slow one's for nearly every tick: 300 stalled frames, none longer than 100 ms (6 frames of its own) is the pace, not a fault.
+    CHECK_TEXT(proofFault(setup, r, StallBounds{400, 150000}), "");
+    CHECK_MSG(r.maxTicksInFrame[1] == uint64_t(TickPacer::kMaxTicksPerFrame), "the slow machine runs the pacer's cap in the frames it can");
+    CHECK_MSG(r.dropped[1] > 0.0, "and writes off what the cap cannot run: time, counted in the pacer");
+    CHECK_MSG(r.endedAtMicros >= 5800000, "300 ticks at no more than 50 a second is not under six seconds: the pace is the slow machine's");
+    CHECK_MSG(r.endedAtMicros < 8000000, "and the fast machine's waiting did not make it much slower than that");
+    CHECK_MSG(r.refusedFrames[0] > 0, "the fast machine's frames were refused while it waited for the slow one's input");
+}
+
+static void testTheControlADamagedInputIsCaughtByTheOracleAndByTheOtherPlayer() {
+    ProofSetup setup;
+    setup.preset = "broadband";
+    setup.tamperTick = 200;
+    const ProofResult r = runProof(setup);
+    printProof("control: damaged input", setup, r);
+    CHECK_MSG(r.tampered > 0, "the damage was done");
+    CHECK_MSG(r.mismatches[0] == 0, "player 0 was handed what player 1 sent");
+    CHECK_MSG(r.mismatches[1] > 0 && r.firstMismatch[1] == 200, "player 1 ran tick 200 with another input than the true one, and the oracle's read of the tick says so at 200");
+    CHECK_MSG(!proofFault(setup, r, StallBounds{~uint64_t(0), ~uint64_t(0)}).empty(), "the proof's own verdict is a failure");
+    CHECK_MSG(r.hashes[0].size() > 200 && r.hashes[1].size() > 200 && r.hashes[0][199] == r.hashes[1][199] && r.hashes[0][200] != r.hashes[1][200], "and the two worlds were one up to tick 199 and are two from 200");
+}
+
+static void testTheControlASessionThatNeverRepeatsItselfStallsPastAnyBound() {
+    ProofSetup setup;
+    setup.preset = "wifi";
+    setup.delays = {1, 1};   // one neutral tick: with R = 1 a delay of four leaves three ticks of the start to the once-a-minute gap window
+    setup.redundancy = 1;
+    setup.resendMicros = 60000000;
+    setup.syncMicros = 60000000;
+    setup.ticks = 300;
+    const ProofResult r = runProof(setup);
+    printProof("control: no repeats", setup, r);
+    CHECK_MSG(!proofFault(setup, r, StallBounds{~uint64_t(0), 2000000}).empty(), "one copy of each input and no second try, over a link that loses and doubles some of what it carries: a stall past two seconds, or no end");
+    CHECK_MSG(r.mismatches[0] == 0 && r.mismatches[1] == 0, "and what it did run was still right: lockstep waits, it does not guess");
+
+    // The same run with the intervals as shipped: the repeats are what closes a hole (a frame that pushes two ticks sends one with R = 1, and a datagram the link drops is gone), so this one ends.
+    ProofSetup repeating = setup;
+    repeating.resendMicros = 50000;
+    repeating.syncMicros = 100000;
+    const ProofResult q = runProof(repeating);
+    printProof("control: repeats", repeating, q);
+    CHECK_MSG(q.finished && q.mismatches[0] == 0 && q.mismatches[1] == 0, "with the resend and sync intervals of a real session the same run ends, and right");
+    CHECK_MSG(q.endedAtMicros < r.endedAtMicros, "and long before the one that does not repeat itself");
+}
+
+static void testWhileTheProviderRefusesThePacerOwesTimeAndACatchUpFrameRunsAtMostFiveTicks() {
+    // MEASURED, not changed: the pacer is as round 1 left it. A refused tick leaves the time owed; the frame that gets the input runs what it can (the pacer's cap, 5) and writes the rest off, counted.
+    QueuedInputProvider sink;
+    entt::registry registry;
+    TimeControl time;
+    TickPacer pacer;
+    uint64_t runTick = 0;
+    const auto frame = [&](float delta) {
+        pacer.BeginFrame(time, delta, kProofTick);
+        uint64_t ran = 0;
+        while (pacer.NextTick()) {
+            if (!sink.BeginTick(registry, runTick)) break;
+            pacer.BeginTick();
+            Supersonic::Input::EndReplayedTick();
+            pacer.EndTick();
+            ++runTick;
+            ++ran;
+        }
+        pacer.EndFrame();
+        return ran;
+    };
+    for (int i = 0; i < 10; ++i) {
+        CHECK_MSG(frame(kProofTick) == 0 && pacer.Dropped() == 0.0, "a refused frame runs nothing and writes nothing off");
+    }
+    CHECK_MSG(runTick == 0 && sink.Missed() == 10, "ten refusals, no tick");
+    CHECK_MSG(std::fabs(pacer.Accumulator() - 10.0f * kProofTick) < 1e-4f, "ten ticks' time is owed");
+    for (uint64_t tick = 0; tick < 40; ++tick) CHECK(sink.Push(tick, Supersonic::Input::TickInput{}));
+    CHECK_EQ(frame(kProofTick), uint64_t{5});
+    CHECK_MSG(runTick == 5 && std::fabs(pacer.Dropped() - 6.0 / 60.0) < 1e-3, "the frame with the input runs five of the eleven it owed and writes six off");
+    CHECK_EQ(frame(kProofTick), uint64_t{1});
+    CHECK_MSG(pacer.Dropped() == 0.0, "and the next frame is steady: one tick, nothing owed");
+    // A stall of three frames is caught up whole.
+    TickPacer shorter;
+    TimeControl time2;
+    QueuedInputProvider sink2;
+    uint64_t run2 = 0;
+    const auto frame2 = [&](float delta) {
+        shorter.BeginFrame(time2, delta, kProofTick);
+        uint64_t ran = 0;
+        while (shorter.NextTick()) {
+            if (!sink2.BeginTick(registry, run2)) break;
+            shorter.BeginTick();
+            Supersonic::Input::EndReplayedTick();
+            shorter.EndTick();
+            ++run2;
+            ++ran;
+        }
+        shorter.EndFrame();
+        return ran;
+    };
+    for (int i = 0; i < 3; ++i) CHECK_EQ(frame2(kProofTick), uint64_t{0});
+    for (uint64_t tick = 0; tick < 10; ++tick) CHECK(sink2.Push(tick, Supersonic::Input::TickInput{}));
+    CHECK_EQ(frame2(kProofTick), uint64_t{4});
+    CHECK_MSG(shorter.Dropped() == 0.0, "four ticks owed, four run, nothing dropped");
+}
+
 void runTests() {
     testTheGeneratorIsSplitMix64();
     testBelowAndChanceAreIntegerArithmetic();
@@ -850,9 +2346,48 @@ void runTests() {
     testASetProfileIsForTheNextDatagramAndTheOnesHeldKeepTheirTime();
     testTheReceivePathIsTheInnerTransportsAndTheNoRouteCountIsToo();
     testTheSimulatorsLatencyAddsToTheNetworksOwn();
+
+    // Step 4: the wire, network time, the input exchange, and the proof.
+    testASyncPacketIsTheseBytes();
+    testASyncPacketCannotBeMadeOfWhatItCannotSay();
+    testASyncPacketHasOneEncodingAndEveryDamageIsRefused();
+    testTheTwoKindsAreToldApartBySealedBytes();
+
+    testAFourTimeSampleGivesTheRoundTripAndTheOffset();
+    testSamplesThatCannotBeTrueAreRefusedAndKeepNothing();
+    testTheEstimateIsTheSampleWithTheLeastRoundTrip();
+    testLocalAndRemoteTimeAreInverseAndClamped();
+    testSuggestedInputDelayAndPlannedStart();
+
+    testASessionWithAnImpossibleConfigurationIsInertAndSaysWhy();
+    testTheStartIsNeutralTicksForTheDelayAndTheFirstPumpSaysSo();
+    testATickIsComposedOnlyWhenEveryPlayerHasItAndWithTheirOwnBytes();
+    testTicksAreComposedInOrderWhateverOrderTheyArriveIn();
+    testTheFirstCopyOfATickWinsAndADifferingRepeatIsCountedNotApplied();
+    testWhatIsNotFromThePlayerItNamesIsRefusedBeforeItTouchesATick();
+    testTicksBeforeTheStartBehindTheRunAndPastTheWindowAreIgnoredAndCounted();
+    testAnAckIsTheFirstTickNotHeldAndOnlyEverMovesForward();
+    testRedundancyRepeatsTheNewestTheOldestGapAndStopsWhenAcked();
+    testAWindowTooBigForADatagramIsCutAndTheRestStillGoesOut();
+    testLocalInputIsHeldUntilEveryoneHasItAndAFullStreamIsRefused();
+    testAStallIsReportedWithWhoIsMissingAndForHowLong();
+    testASilentPeerIsReportedAndNeverReplacedByAnInput();
+    testAnAckThatDidNotArriveIsAskedForAgainWhenTheSenderRepeatsItself();
+
+    testClocksAreEstimatedOverALinkWhoseOffsetIsKnown();
+    testThePeersBeginTheAgreedStartWithinTheClockEstimatesError();
+
+    testTheSimulationNeverAdvancesWithoutEveryPlayersInputOnEveryPreset();
+    testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagree();
+    testThreePlayersOnABadLinkAgreeOnEveryTick();
+    testLockstepRunsAtThePaceOfTheSlowestMachineAndLosesNothingToIt();
+    testTheControlADamagedInputIsCaughtByTheOracleAndByTheOtherPlayer();
+    testTheControlASessionThatNeverRepeatsItselfStallsPastAnyBound();
+    testWhileTheProviderRefusesThePacerOwesTimeAndACatchUpFrameRunsAtMostFiveTicks();
 }
 
 } // namespace
 
-// S26, round 2, step 3: 273 checks (GCC 13.3 and Clang 18.1.3, Release). Nothing in the suite depends on the machine or the configuration: every case runs on a VirtualTime and the suite's own generator.
-TEST_MAIN("test_netlink", 273)
+// S26, round 2, steps 3 and 4: 3,785 checks (GCC 13.3 and Clang 18.1.3, Release, both measured; step 3 alone was 273). Nothing in the suite depends on the machine or the configuration: every case runs on a
+// VirtualTime and the suite's own generator, and the proof runs are integers and the pacer's one float, which the two compilers agree on (the `[netlink]` lines of the two are byte for byte equal).
+TEST_MAIN("test_netlink", 3785)

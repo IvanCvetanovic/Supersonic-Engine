@@ -1261,4 +1261,6 @@ void runTests() {
 // S26's review pass: a null buffer that claims bytes is TooShort from both decoders (four checks, and two that a claim over a datagram is still TooLong), and an `out` that held a packet
 // is empty after it: 361,020, measured the same way. And the no-clock scan reads the provider's two files too, with one more planted token: 361,025. The version and kind case now also pins
 // what comes BEFORE them (a size and a seal: a version this build does not know that is sealed another way is BadChecksum): three more, 361,028 (GCC 13.3 Release; Clang 18.1.3 measured the same).
-TEST_MAIN("test_netwire", 361028)
+// S26, round 2, step 4: the no-clock scan reads every file under src/core/net, and steps 3 and 4 added eight (LinkSimulator, SyncPacket, NetClock and LockstepSession, a header and a source each): 361,044
+// (GCC 13.3 Release and Clang 18.1.3 measured the same).
+TEST_MAIN("test_netwire", 361044)
