@@ -337,6 +337,21 @@ void testASendToAPortNobodyHoldsIsNotAnErrorOfTheTransport() {
     CHECK(receiveWithin(*c, out) && out.bytes == data);
 }
 
+void testASendTheSystemFailsIsCountedAndItsSentenceKept() {
+    WatchDog guard(60);
+    auto a = openOrSkip("a send the system fails");
+    if (!a) return;
+    const Bytes data{1, 2, 3};
+    // Port 0 is no destination: the system refuses the send. UDP says it was sent anyway, and so does Send; the counter and the sentence say what happened.
+    CHECK_MSG(a->Send(Address{kLoopbackHost, 0}, data.data(), data.size()), "Send says true for a datagram the system would not take (it is lost, as a path loses one)");
+    if (a->Counters().errors == 0) {
+        ::test::notChecked("a send the system fails: this system accepts a send to port 0");
+        return;
+    }
+    CHECK_MSG(a->Counters().errors == 1 && a->Counters().sent == 0 && a->Counters().bytesSent == 0, "counted as an error and not as sent");
+    CHECK_MSG(!a->LastError().empty() && a->LastError().find("send") != std::string::npos, "and the sentence is kept: '" + a->LastError() + "'");
+}
+
 void testAPortInUseAndAnAddressThatIsNotThisMachinesAreRefusedWithASentence() {
     WatchDog guard(60);
     auto a = openOrSkip("a port in use");
@@ -614,6 +629,15 @@ void testWhatIsNotTheOneEncodingIsMalformedAndTheThreeKindsAreToldApart() {
     CHECK(DecodeReliableBody(unhex("3100210000").data(), 5, q) == DecodeStatus::Malformed);    // 33 messages
     CHECK(DecodeReliableBody(unhex("310001008008").data(), 6, q) == DecodeStatus::Malformed);   // a message of 1024 bytes claimed and none present
     CHECK(DecodeReliableBody(unhex("310001008010").data(), 6, q) == DecodeStatus::Malformed);   // a message of 2048 bytes: over the limit before any byte is wanted
+    {
+        // 33 messages that are all there (each of length 0): refused by the COUNT, not by running out of bytes.
+        Bytes thirtyThree = unhex("3100" "21" "00");
+        thirtyThree.insert(thirtyThree.end(), 33, 0x00);
+        CHECK_MSG(DecodeReliableBody(thirtyThree.data(), thirtyThree.size(), q) == DecodeStatus::Malformed, "33 messages that are all there are refused for being 33");
+        Bytes thirtyTwo = unhex("3100" "20" "00");
+        thirtyTwo.insert(thirtyTwo.end(), 32, 0x00);
+        CHECK_MSG(DecodeReliableBody(thirtyTwo.data(), thirtyTwo.size(), q) == DecodeStatus::Ok && q.messages.size() == 32, "and 32 are the most");
+    }
     Bytes huge = unhex("31ffffffffffffffff3f00");   // an ack of 2^62 - 1... is held; 2^62 below is not
     CHECK(DecodeReliableBody(huge.data(), huge.size(), q) == DecodeStatus::Ok);
     Bytes over = unhex("31808080808080808040" "00");   // 2^62 exactly
@@ -951,6 +975,25 @@ void testAnUnansweredMessageIsRepeatedEveryInterval() {
         c.Pump(ea);   // twice a millisecond: the second finds nothing due
     }
     CHECK_MSG(c.Counters().packetsSent == 4, "sent at 0, 100, 200 and 300 ms and no oftener: " + std::to_string(c.Counters().packetsSent));
+    {
+        // The edge: not one microsecond early, and exactly at the interval.
+        VirtualTime edgeTime;
+        LoopbackNetwork edgeNet(edgeTime);
+        LoopbackTransport& sender = edgeNet.Open();
+        LoopbackTransport& peer = edgeNet.Open();
+        ReliableConfig edgeConfig;
+        edgeConfig.peer = peer.LocalAddress();
+        edgeConfig.resendMicros = 100000;
+        ReliableChannel edge(edgeTime, edgeConfig);
+        CHECK(edge.Send(messageNumber(0)));
+        edge.Pump(sender);
+        edgeTime.Advance(99999);
+        edge.Pump(sender);
+        CHECK_MSG(edge.Counters().packetsSent == 1, "99,999 us after the send: nothing repeated");
+        edgeTime.Advance(1);
+        edge.Pump(sender);
+        CHECK_MSG(edge.Counters().packetsSent == 2 && edge.Counters().resends == 1, "exactly the interval after it: repeated");
+    }
     CHECK_MSG(c.Counters().resends == 3, "of which three are repeats: " + std::to_string(c.Counters().resends));
     CHECK(eb.InboxSize() == 4);
 }
@@ -1014,6 +1057,54 @@ void testAnAckThatAdvancesRestartsTheTimeout() {
     c.Pump(ea);
     CHECK_MSG(c.Dead(), "dead 10 ms after the ack");
     // An ack that does not advance (the same one again) does not restart it: held by the ack-only case above, and by this one, which the dead channel above would not show.
+}
+
+// How many messages the newest datagram `peer` holds carries, or -1 when there is none.
+int messagesInNewestDatagram(LoopbackTransport& peer) {
+    Datagram d;
+    int count = -1;
+    while (peer.Receive(d)) {
+        ReliablePacket p;
+        if (DecodeReliablePacket(d.bytes.data(), d.bytes.size(), kDefaultProtocolId, p) == DecodeStatus::Ok) count = static_cast<int>(p.messages.size());
+    }
+    return count;
+}
+
+void testAWindowThatIsUnansweredShrinksAndAnAnsweredOneGoesBackToFull() {
+    VirtualTime time;
+    LoopbackNetwork net(time);
+    LoopbackTransport& sender = net.Open();
+    LoopbackTransport& peer = net.Open();
+    ReliableConfig config;
+    config.peer = peer.LocalAddress();
+    config.resendMicros = 100000;
+    config.timeoutMicros = 100000000;
+    ReliableChannel c(time, config);
+    for (uint32_t i = 0; i < 32; ++i) CHECK(c.Send(Bytes{uint8_t(i)}));
+    c.Pump(sender);
+    CHECK_MSG(messagesInNewestDatagram(peer) == 32, "the first packet carries all 32 (they are one byte each)");
+    time.Advance(100000);
+    c.Pump(sender);
+    CHECK_MSG(messagesInNewestDatagram(peer) == 32, "the first repeat is still full: one loss is not a small path");
+    time.Advance(100000);
+    c.Pump(sender);
+    CHECK_MSG(messagesInNewestDatagram(peer) == 16, "the second repeat, with the first unanswered, carries 16");
+    time.Advance(100000);
+    c.Pump(sender);
+    CHECK_MSG(messagesInNewestDatagram(peer) == 8, "the third 8");
+    time.Advance(100000);
+    c.Pump(sender);
+    CHECK_MSG(messagesInNewestDatagram(peer) == 4, "the fourth 4");
+    c.AcceptPacket(makePacket(2, 0, {}));   // an ack that advanced: the path carries what was sent
+    time.Advance(100000);
+    c.Pump(sender);
+    CHECK_MSG(messagesInNewestDatagram(peer) == 30, "and after an answer the window is full again (the 30 messages left)");
+    // The shrinking stops at one message, whatever the streak.
+    for (int i = 0; i < 12; ++i) {
+        time.Advance(100000);
+        c.Pump(sender);
+    }
+    CHECK_MSG(messagesInNewestDatagram(peer) == 1, "and goes no lower than one message a packet");
 }
 
 void testAnAckThatDoesNotAdvanceDoesNotRestartTheTimeoutAndAnIdleChannelGetsItsFullTimeoutFromTheFirstSend() {
@@ -1325,6 +1416,12 @@ void testTwoPlayersAgreeOnSlotsTheTableTheTickAndTheInstantOnEveryPreset() {
 
 void testThreePlayersAreSlottedInTheOrderTheirHellosArriveAndShareOneTable() {
     HandshakeRig rig("lan", 3, {0, kSixHours, 2 * kSixHours});
+    {
+        // The second joiner's uplink is a mobile link: its round trip is far longer than the first's, so "the slowest joiner's" is a different number from "the fastest's".
+        LinkProfile mobile;
+        LinkProfile::Named("mobile", mobile);
+        rig.links[2]->SetProfile(mobile);
+    }
     rig.startHost(hostConfig(3, 0x77, 100));
     HandshakeClient& first = rig.addClient(1, hostConfig(3, 0x77));
     for (int i = 0; i < 20; ++i) rig.step();   // the first joiner's Hello is a long way ahead of the second's
@@ -1338,6 +1435,7 @@ void testThreePlayersAreSlottedInTheOrderTheirHellosArriveAndShareOneTable() {
     CHECK(rig.host->Result().peers[1] == rig.ends[1]->LocalAddress() && rig.host->Result().peers[2] == rig.ends[2]->LocalAddress());
     CHECK(first.Result().startTick == 100 && second.Result().startTick == 100 && first.Result().playerCount == 3);
     // The slowest joiner's numbers are what the host planned with.
+    CHECK_MSG(second.Result().rttMicros > 2 * first.Result().rttMicros, "the two joiners' round trips differ a good deal: " + std::to_string(first.Result().rttMicros) + " and " + std::to_string(second.Result().rttMicros));
     CHECK_MSG(rig.host->Result().rttMicros == std::max(first.Result().rttMicros, second.Result().rttMicros), "the host's round trip is the slowest joiner's");
     CHECK_MSG(rig.host->Result().jitterMicros == std::max(first.Result().jitterMicros, second.Result().jitterMicros), "and its jitter is the largest");
     CHECK(rig.host->Joined() == 2);
@@ -1489,6 +1587,124 @@ void testAFullGameAndAnotherProtocolAreNotAnsweredAndHarmNothing() {
     CHECK_MSG(rig.host->State() == HandshakeState::Done && rig.host->Result().peers.size() == 2, "and the host's Done game is as it was");
 }
 
+void testAWelcomedJoinerThatNeverGetsStartEndsAtItsOwnTimeout() {
+    // Three players and one joiner: the host welcomes it, takes its report and waits for a second joiner that never comes. The joiner's channel is acknowledged all the while, so only the handshake's own
+    // wait can end it, and it ends at exactly its timeout, with the sentence that says what it was waiting for.
+    HandshakeRig rig("perfect", 2);
+    HandshakeConfig host = hostConfig(3, 7);
+    host.timeoutMicros = 60000000;
+    rig.startHost(host);
+    HandshakeConfig c = hostConfig(3, 7);
+    c.timeoutMicros = 1500000;
+    HandshakeClient& client = rig.addClient(1, c);
+    uint64_t firstStep = 0, failedAt = 0;
+    for (int ms = 0; ms < 1700 && failedAt == 0; ++ms) {
+        rig.step();
+        if (firstStep == 0) firstStep = rig.time.NowMicros();
+        if (client.State() == HandshakeState::Failed) failedAt = rig.time.NowMicros();
+    }
+    CHECK_MSG(failedAt != 0, "the joiner gives up");
+    CHECK_MSG(failedAt - firstStep == 1500000, "exactly its timeout after its first step: " + std::to_string(failedAt - firstStep) + " us");
+    CHECK_MSG(contains(client.Failure(), "no Start"), "and says it had no Start: '" + client.Failure() + "'");
+    CHECK_MSG(rig.host->State() == HandshakeState::Running && rig.host->Joined() == 1, "the host is still waiting for its other joiner");
+}
+
+void testAPongThatIsNotForThePingThatIsOutIsIgnored() {
+    // A scripted host: it welcomes the joiner and answers its ping with a Pong for ANOTHER t0 first. The joiner takes no sample from it, and takes the right one when it comes.
+    VirtualTime time;
+    LoopbackNetwork net(time);
+    LoopbackTransport& hostEnd = net.Open();
+    LoopbackTransport& clientEnd = net.Open();
+    ReliableConfig rc;
+    rc.peer = clientEnd.LocalAddress();
+    ReliableChannel host(time, rc);
+    HandshakeConfig config = hostConfig(2, 5);
+    config.pingRounds = 1;
+    HandshakeClient client(clientEnd, time, hostEnd.LocalAddress(), config);
+    auto say = [&](const HandshakeMessage& m) {
+        Bytes bytes;
+        CHECK(EncodeHandshakeMessage(m, bytes));
+        CHECK(host.Send(bytes));
+    };
+    uint64_t pingT0 = 0;
+    bool sentWrong = false, sentRight = false;
+    for (int ms = 0; ms < 200; ++ms) {
+        time.Advance(1000);
+        Datagram d;
+        while (hostEnd.Receive(d)) host.Accept(d);
+        Bytes message;
+        while (host.Receive(message)) {
+            HandshakeMessage m;
+            if (!DecodeHandshakeMessage(message.data(), message.size(), m)) continue;
+            if (m.type == HandshakeType::Hello) {
+                HandshakeMessage welcome;
+                welcome.type = HandshakeType::Welcome;
+                welcome.slot = 1;
+                welcome.playerCount = 2;
+                say(welcome);
+            } else if (m.type == HandshakeType::Ping) {
+                pingT0 = m.t0;
+                HandshakeMessage wrong;
+                wrong.type = HandshakeType::Pong;
+                wrong.t0 = m.t0 + 1;
+                wrong.t1 = time.NowMicros();
+                wrong.t2 = time.NowMicros();
+                say(wrong);
+                sentWrong = true;
+            }
+        }
+        host.Pump(hostEnd);
+        client.Step();
+        if (sentWrong && !sentRight && ms > 20) {
+            CHECK_MSG(client.Clock().Accepted() == 0 && client.Clock().Refused() == 0, "a Pong for another t0 gave no sample, accepted or refused");
+            HandshakeMessage right;
+            right.type = HandshakeType::Pong;
+            right.t0 = pingT0;
+            right.t1 = time.NowMicros();
+            right.t2 = time.NowMicros();
+            say(right);
+            sentRight = true;
+        }
+    }
+    CHECK(sentWrong && sentRight);
+    CHECK_MSG(client.Clock().Accepted() == 1, "and the right one gave one: " + std::to_string(client.Clock().Accepted()));
+}
+
+void testAPacketThatDoesNotBeginAtMessageZeroReservesNothing() {
+    // The host has room for one joiner. A stranger's datagram that carries message number 5 (not a first message) must not take it.
+    HandshakeRig rig("lan", 3);
+    rig.startHost(hostConfig(2, 11));
+    ReliablePacket stray;
+    stray.ack = 0;
+    stray.firstSeq = 5;
+    stray.messages = {Bytes{1, 2, 3}};
+    Bytes bytes;
+    CHECK(EncodeReliablePacket(stray, kDefaultProtocolId, bytes));
+    rig.ends[2]->Send(rig.ends[0]->LocalAddress(), bytes.data(), bytes.size());
+    for (int i = 0; i < 5; ++i) rig.step();
+    CHECK_MSG(rig.host->Ignored() >= 1, "the host counted it as not a beginning");
+    HandshakeClient& real = rig.addClient(1, hostConfig(2, 11));
+    const bool finished = rig.runUntil([&] { return rig.done(); }, 30000000);
+    CHECK_MSG(finished && real.Result().slot == 1, "the one joiner that did begin is welcomed: the stranger took nothing");
+}
+
+void testAJoinerThatArrivesWhenTheGameIsFullButNotStartedIsNotAnswered() {
+    // Two players: the first joiner is still taking its clock samples (the game is not started) when a second one says Hello. The game is full, so it is not answered, and the first goes on.
+    HandshakeRig rig("lan", 3);
+    rig.startHost(hostConfig(2, 21));
+    HandshakeClient& first = rig.addClient(1, hostConfig(2, 21));
+    for (int i = 0; i < 4; ++i) rig.step();
+    HandshakeConfig lateConfig = hostConfig(2, 21);
+    lateConfig.timeoutMicros = 1000000;
+    HandshakeClient& late = rig.addClient(2, lateConfig);
+    const bool done = rig.runUntil([&] { return first.State() == HandshakeState::Done && rig.host->State() == HandshakeState::Done; }, 30000000);
+    CHECK_MSG(done, "the first joiner and the host are Done: the late one did not hold them up (" + rig.host->Failure() + ")");
+    CHECK_MSG(done && first.Result().slot == 1 && rig.host->Result().peers.size() == 2, "a game of two");
+    rig.runUntil([&] { return late.State() != HandshakeState::Running; }, rig.time.NowMicros() + 5000000);
+    CHECK_MSG(late.State() == HandshakeState::Failed, "the late joiner ended Failed, unanswered");
+    CHECK_MSG(rig.host->Ignored() > 0, "and the host counted what it ignored");
+}
+
 void testALateRepeatOfStartIsAcknowledgedAndTheHostFinishesWhenTheFirstAckWasLost() {
     // The joiner's first acknowledgment of Start is lost: the host repeats Start, the joiner (still stepped) acknowledges again, and the host is Done. A channel that was not stepped after
     // Done would leave the host waiting for ever, which is why both objects are stepped for as long as the game plays.
@@ -1635,6 +1851,7 @@ void runTests() {
     testAnUnansweredMessageIsRepeatedEveryInterval();
     testAChannelWithNoProgressIsDeadAfterExactlyItsTimeoutAndStaysDead();
     testAnAckThatAdvancesRestartsTheTimeout();
+    testAWindowThatIsUnansweredShrinksAndAnAnsweredOneGoesBackToFull();
     testAnAckThatDoesNotAdvanceDoesNotRestartTheTimeoutAndAnIdleChannelGetsItsFullTimeoutFromTheFirstSend();
     testADuplicateIsAckedAgainAndAnAckIsOnlySentWhenOwed();
 
@@ -1647,6 +1864,10 @@ void runTests() {
     testAJoinerThatGoesSilentEndsTheHostsHandshakeInFailureWithASentence();
     testAFullGameAndAnotherProtocolAreNotAnsweredAndHarmNothing();
     testALateRepeatOfStartIsAcknowledgedAndTheHostFinishesWhenTheFirstAckWasLost();
+    testAWelcomedJoinerThatNeverGetsStartEndsAtItsOwnTimeout();
+    testAPongThatIsNotForThePingThatIsOutIsIgnored();
+    testAPacketThatDoesNotBeginAtMessageZeroReservesNothing();
+    testAJoinerThatArrivesWhenTheGameIsFullButNotStartedIsNotAnswered();
 
     testTheDemuxHandsEachKindToItsViewAndDropsTheRest();
     testTheDemuxViewsSendThroughTheInnerTransportAndShareItsAddress();
@@ -1662,6 +1883,7 @@ void runTests() {
     testWhatCannotBeSentIsRefusedAndWhatIsSentIsCounted();
     testAnEmptyOrOversizeDatagramThatArrivesIsDroppedAndCountedAndTheNextIsStillRead();
     testASendToAPortNobodyHoldsIsNotAnErrorOfTheTransport();
+    testASendTheSystemFailsIsCountedAndItsSentenceKept();
     testAPortInUseAndAnAddressThatIsNotThisMachinesAreRefusedWithASentence();
     testAPortIsFreeAgainWhenItsSocketIsGone();
     testAHundredDatagramsAllArriveOnceAndNothingIsInvented();
@@ -1669,7 +1891,7 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 5: 566,417 checks with a socket on 127.0.0.1 and 565,902 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
+// S26, round 3, step 5: 566,488 checks with a socket on 127.0.0.1 and 565,971 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
 // with no socket must still run every check it can), GCC 13.3 Release. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
 // demux, whose every-prefix and every-bit loops are most of the count; the handshake and the cases the mutation pass asked for are the rest.)
-TEST_MAIN("test_netsock", 565902)
+TEST_MAIN("test_netsock", 565971)
