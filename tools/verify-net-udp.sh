@@ -181,6 +181,18 @@ link_problems() {
 # damage_total <logs>: the datagrams the simulators dropped, duplicated or reordered, summed over the `[NetPeer] done` lines.
 damage_total() { sed -n 's/^\[NetPeer\] done .* linkDamaged=\([0-9][0-9]*\)$/\1/p' "$@" | awk '{ n += $1 } END { print n + 0 }'; }
 
+# link_run_problems <wifi|none> <logs>: what is wrong with the logs of one pair against the link it was given: each log's own link lines and, over a link, that the pair damaged something.
+link_run_problems() {
+    local link="$1" log out problems=""
+    shift
+    for log in "$@"; do
+        out="$(link_problems "$log" "$link")"
+        [ -z "$out" ] || problems="$problems$(basename "$log"): $out; "
+    done
+    if [ "$link" != none ] && [ "$(damage_total "$@")" -eq 0 ]; then problems="${problems}the link damaged no datagram in the whole run (a link that does nothing is no link); "; fi
+    printf '%s' "$problems"
+}
+
 link_control() {   # link_control <name> <expect problem|none> <preset wanted> <log text>
     printf '%s\n' "$4" > "$WORK/link.log"
     local out; out="$(link_problems "$WORK/link.log" "$3")"
@@ -203,6 +215,11 @@ for t in 0 5; do
 done
 [ "$(damage_total "$WORK/damage0.log" "$WORK/damage0.log")" -eq 0 ] || broken "the damage total of two logs with none is not 0"
 [ "$(damage_total "$WORK/damage0.log" "$WORK/damage5.log")" -eq 5 ] || broken "the damage total of logs with 0 and 5 is not 5"
+# The pair's own use of them: two wifi logs that were offered datagrams and damaged none must be refused, and a pair that damaged some must pass; a link line in a pair that was to have none is refused.
+for t in 0 5; do printf '%s\n%s\n' "$WIFI_LINE" "$(done_line 500 "$t")" > "$WORK/wifi$t.log"; done
+[ -n "$(link_run_problems wifi "$WORK/wifi0.log" "$WORK/wifi0.log")" ] || broken "a pair over wifi whose link damaged nothing was accepted"
+[ -z "$(link_run_problems wifi "$WORK/wifi0.log" "$WORK/wifi5.log")" ] || broken "a pair over wifi whose link damaged some was refused: $(link_run_problems wifi "$WORK/wifi0.log" "$WORK/wifi5.log")"
+[ -n "$(link_run_problems none "$WORK/wifi5.log")" ] || broken "a link line in a pair that was to have none was accepted"
 
 # The oracle's judge: a log of ticks whose hashes are not the oracle's, one with a gap and one that is short must each be refused.
 fake_log "$WORK/oracle.log" 300 0 no; ticks_of "$WORK/oracle.log" > "$WORK/oracle.ticks"
@@ -279,14 +296,12 @@ pair() {
     done
     local logs=("$WORK/$name-host.log") out
     for ((j = 1; j < players; j++)); do logs+=("$WORK/$name-join$j.log"); done
-    for log in "${logs[@]}"; do
-        out="$(link_problems "$log" "$link")"
-        [ -z "$out" ] || problems="$problems$(basename "$log"): $out; "
-    done
-    if [ "$link" != none ] && [ "$(damage_total "${logs[@]}")" -eq 0 ]; then problems="${problems}the link damaged no datagram in the whole run (a link that does nothing is no link); "; fi
+    problems="$problems$(link_run_problems "$link" "${logs[@]}")"
     if [ "$oracle" = yes ]; then
         out="$(oracle_problems "$WORK/$name-host.log.ticks")"
         [ -z "$out" ] || problems="${problems}against the oracle: $out; "
+        # Both were told an input delay of 2, and each says it ran at it (the oracle's trail is the trail of that delay).
+        for log in "${logs[@]}"; do grep -q '^\[NetPeer\] role=.* inputDelay=2 ' "$log" || problems="${problems}$(basename "$log") did not run at the input delay of 2 it was told; "; done
     fi
     if [ -n "$problems" ]; then fail "($name) $problems"; return 0; fi
     local summary; summary="$(compare_ticks "$WORK/$name-host.log.ticks" "$WORK/$name-join1.log.ticks")"
