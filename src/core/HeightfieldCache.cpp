@@ -58,6 +58,27 @@ HeightfieldCache::Image& HeightfieldCache::imageOf(std::string_view path, uint32
     return found->second;
 }
 
+bool HeightfieldCache::CheckNumbers(const HeightfieldColliderComponent& collider) {
+    const bool scaleOk = std::isfinite(collider.heightScale);
+    const bool thicknessOk = std::isfinite(collider.thickness);
+    if (scaleOk && thicknessOk) {
+        // A collider that is fine again may be broken again later, and say so again then.
+        if (!m_saidNotFinite.empty()) m_saidNotFinite.erase(collider.sourcePath);
+        return true;
+    }
+    if (collider.sourcePath.empty()) return false;
+    uint8_t& said = m_saidNotFinite[collider.sourcePath];
+    if (!scaleOk && (said & 1u) == 0) {
+        said |= 1u;
+        SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << collider.sourcePath << ": the Height Scale is not a finite number";
+    }
+    if (!thicknessOk && (said & 2u) == 0) {
+        said |= 2u;
+        SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << collider.sourcePath << ": the Thickness is not a finite number";
+    }
+    return false;
+}
+
 const Heightfield* HeightfieldCache::Get(const HeightfieldColliderComponent& collider) {
     const SourceShape shape = shapeOf(collider);
 
@@ -65,7 +86,7 @@ const Heightfield* HeightfieldCache::Get(const HeightfieldColliderComponent& col
     // so the map would grow by one entry per step and never find a hit. Caught
     // here rather than trusted to the inspector, which is not the only thing
     // that can write these.
-    if (!std::isfinite(collider.heightScale) || !std::isfinite(collider.thickness)) return nullptr;
+    if (!CheckNumbers(collider)) return nullptr;
 
     // The grid's own size is the collider's, unless a picture says its own: a PNG's key carries none, so 64 x 64 and 128 x 128 on one PNG are one grid.
     const KeyView view{collider.sourcePath, shape.sourced ? shape.width : collider.width, shape.sourced ? shape.depth : collider.depth, collider.heightScale,

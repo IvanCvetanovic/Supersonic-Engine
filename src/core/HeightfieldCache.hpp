@@ -77,6 +77,12 @@ public:
     // uses more than that keeps them.
     void Trim();
 
+    // False when the collider's Height Scale or Thickness is not a finite number, which no grid can be built from. It is the one refusal with no key to cache against (a NaN
+    // compares false with itself, so it could never be found again), so the cache remembers instead the files it has SAID it for: a sourced collider gets one sentence naming the
+    // file and the number, once, and again only if the number was fixed and broke again. A procedural terrain is refused without a word, as it always was. `Get` asks it first;
+    // the inspector's summary asks it too, so what it shows and what the solver does agree.
+    bool CheckNumbers(const HeightfieldColliderComponent& collider);
+
     // The registry's cache, created on first use.
     static HeightfieldCache& For(entt::registry& registry);
 
@@ -201,6 +207,9 @@ private:
     // Advanced by every Trim; what Image::lastUsed is measured in.
     uint64_t m_generation{0};
     size_t m_imageDecodes{0};
+
+    // The files CheckNumbers has said a refusal for, and which (1: the Height Scale, 2: the Thickness).
+    std::map<std::string, uint8_t> m_saidNotFinite;
 };
 
 } // namespace Supersonic

@@ -682,7 +682,29 @@ void testAFileThatCannotBeReadIsSaidOnceAndCached() {
     // A scale that is not a number never reaches the file.
     const size_t decodes = cache.ImageDecodes();
     HeightfieldColliderComponent bad = sourcedCollider(kRamp16Png, 8, 6, std::numeric_limits<float>::quiet_NaN());
+    Log::Clear();
     CHECK_MSG(cache.Get(bad) == nullptr && cache.ImageDecodes() == decodes, "a NaN scale is refused before any read, as it always was");
+    // ... and it is SAID (S25 review pass): a NaN has no key to cache the failure against, so the cache remembers the file it was said for, once, with the number's name.
+    for (int step = 0; step < 4; ++step) CHECK(cache.Get(bad) == nullptr);
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "ramp16.png") == 1 && loggedCount(Log::Level::Error, "HeightfieldCache", "Height Scale is not a finite number") == 1,
+              "a NaN scale is said once over five steps, naming the file and the number");
+    bad.thickness = std::numeric_limits<float>::infinity();
+    CHECK(cache.Get(bad) == nullptr);
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "Thickness is not a finite number") == 1 && loggedCount(Log::Level::Error, "HeightfieldCache", "ramp16.png") == 2,
+              "an infinite thickness is another sentence, said once");
+    for (int step = 0; step < 3; ++step) CHECK(cache.Get(bad) == nullptr);
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "ramp16.png") == 2, "and nothing more over three more steps");
+    bad.heightScale = 1.0f;
+    bad.thickness = 4.0f;
+    CHECK_MSG(cache.Get(bad) != nullptr, "the numbers fixed, the file reads");
+    bad.heightScale = std::numeric_limits<float>::quiet_NaN();
+    CHECK(cache.Get(bad) == nullptr);
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "Height Scale is not a finite number") == 2, "a number that breaks again is said again");
+    // The procedural terrain has always refused it without a word, and still does: the sentence names a file.
+    Log::Clear();
+    HeightfieldColliderComponent hills;
+    hills.heightScale = std::numeric_limits<float>::quiet_NaN();
+    CHECK_MSG(cache.Get(hills) == nullptr && Log::Snapshot().empty(), "a procedural terrain with a NaN scale is refused and says nothing, as before");
 
     std::error_code ignored;
     fs::remove_all(folder, ignored);
