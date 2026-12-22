@@ -10,6 +10,7 @@
 //  - The pure cases (the codecs, the channel and the handshake on a virtual clock) need no socket and run everywhere; they are the ones that can fail for a reason in the code.
 
 #include "TestHarness.hpp"
+#include "core/net/Handshake.hpp"
 #include "core/net/LinkSimulator.hpp"
 #include "core/net/LoopbackTransport.hpp"
 #include "core/net/ReliableChannel.hpp"
@@ -1024,6 +1025,406 @@ void testADuplicateIsAckedAgainAndAnAckIsOnlySentWhenOwed() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The handshake
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// A machine whose clock is `offset` microseconds ahead of the network's.
+class OffsetTime final : public NetTimeSource {
+public:
+    OffsetTime(const NetTimeSource& base, uint64_t offset) : m_base(base), m_offset(offset) {}
+    uint64_t NowMicros() const override { return m_base.NowMicros() + m_offset; }
+
+private:
+    const NetTimeSource& m_base;
+    uint64_t m_offset;
+};
+
+constexpr uint64_t kSixHours = 21600000000ull;
+
+// A host and joiners over a loopback network on a virtual clock, every endpoint behind a LinkSimulator of one preset, each machine's clock its own.
+struct HandshakeRig {
+    VirtualTime time;
+    LoopbackNetwork net{time};
+    std::vector<LoopbackTransport*> ends;
+    std::vector<std::unique_ptr<LinkSimulator>> links;
+    std::vector<std::unique_ptr<OffsetTime>> clocks;
+    std::unique_ptr<HandshakeHost> host;
+    std::vector<std::unique_ptr<HandshakeClient>> clients;
+    std::vector<size_t> clientEnd;
+    std::vector<bool> active;
+
+    HandshakeRig(const std::string& preset, size_t endpoints, const std::vector<uint64_t>& offsets = {}, uint64_t seed = 0x4A110000ull) {
+        LinkProfile profile;
+        CHECK_MSG(LinkProfile::Named(preset, profile), "the preset exists: " + preset);
+        for (size_t i = 0; i < endpoints; ++i) {
+            ends.push_back(&net.Open());
+            links.push_back(std::make_unique<LinkSimulator>(*ends[i], time, profile, seed + i));
+            clocks.push_back(std::make_unique<OffsetTime>(time, i < offsets.size() ? offsets[i] : 0));
+        }
+    }
+    void startHost(const HandshakeConfig& config) { host = std::make_unique<HandshakeHost>(*links[0], *clocks[0], config); }
+    HandshakeClient& addClient(size_t endpoint, const HandshakeConfig& config, const Address* dial = nullptr) {
+        clients.push_back(std::make_unique<HandshakeClient>(*links[endpoint], *clocks[endpoint], dial != nullptr ? *dial : ends[0]->LocalAddress(), config));
+        clientEnd.push_back(endpoint);
+        active.push_back(true);
+        return *clients.back();
+    }
+    void step() {
+        time.Advance(1000);
+        for (auto& link : links) link->Pump();
+        if (host) host->Step();
+        for (size_t i = 0; i < clients.size(); ++i)
+            if (active[i]) clients[i]->Step();
+    }
+    bool done() const {
+        if (host && host->State() != HandshakeState::Done) return false;
+        for (const auto& c : clients)
+            if (c->State() != HandshakeState::Done) return false;
+        return true;
+    }
+    // Steps until `finished()` or `limitMicros` of virtual time; returns whether it finished.
+    template <class F>
+    bool runUntil(F finished, uint64_t limitMicros) {
+        while (time.NowMicros() < limitMicros) {
+            step();
+            if (finished()) return true;
+        }
+        return false;
+    }
+};
+
+HandshakeConfig hostConfig(uint8_t players, uint64_t world, uint64_t startTick = 0) {
+    HandshakeConfig c;
+    c.playerCount = players;
+    c.worldHash = world;
+    c.startTick = startTick;
+    return c;
+}
+
+bool contains(const std::string& text, const std::string& word) {
+    return text.find(word) != std::string::npos;
+}
+
+void testEveryHandshakeMessageIsTheseBytesAndHasOneEncoding() {
+    struct Golden {
+        HandshakeMessage message;
+        const char* bytes;
+    };
+    HandshakeMessage hello;
+    hello.type = HandshakeType::Hello;
+    hello.worldHash = 0x0123456789ABCDEFull;
+    HandshakeMessage welcome;
+    welcome.type = HandshakeType::Welcome;
+    welcome.slot = 3;
+    welcome.playerCount = 5;
+    HandshakeMessage reject;
+    reject.type = HandshakeType::Reject;
+    reject.reason = RejectReason::WorldDiffers;
+    HandshakeMessage ping;
+    ping.type = HandshakeType::Ping;
+    ping.t0 = 1000000;
+    HandshakeMessage pong;
+    pong.type = HandshakeType::Pong;
+    pong.t0 = 1000000;
+    pong.t1 = 6000000000ull;
+    pong.t2 = 6000000100ull;
+    HandshakeMessage report;
+    report.type = HandshakeType::Report;
+    report.rtt = 40000;
+    report.jitter = 5000;
+    HandshakeMessage start;
+    start.type = HandshakeType::Start;
+    start.startTick = 7;
+    start.startAtHost = 123456789;
+    start.playerCount = 3;
+    start.peers = {Address{kLoopbackHost, 4000}, Address{kLoopbackHost, 4001}, Address{kLoopbackHost, 4002}};
+    // Written by hand from the layout (a 4-bit type, then each field in the order the header says, bits packed least significant first, a varint of 7 bits and a continuation bit) and packed by a second
+    // implementation in Python, so a layout that the encoder and the decoder agree on and the wire does not would still fail.
+    const Golden goldens[] = {
+        {hello, "f1debc9a7856341200"},
+        {welcome, "3205"},
+        {reject, "13"},
+        {ping, "044cd803"},
+        {pong, "054cd803882fd86a418e2fd86a01"},
+        {report, "068c2b807802"},
+        {start, "7750a9f9ae33020000fe401f020000fe421f020000fe441f00"},
+    };
+    for (const Golden& g : goldens) {
+        Bytes out;
+        CHECK_MSG(EncodeHandshakeMessage(g.message, out), std::string("encodes: ") + g.bytes);
+        CHECK_TEXT(hex(out), g.bytes);
+        HandshakeMessage back;
+        CHECK_MSG(DecodeHandshakeMessage(out.data(), out.size(), back) && back == g.message, std::string("decodes back: ") + g.bytes);
+        // Every strict prefix is refused (a message ends where it said it did), and a byte more is refused.
+        for (size_t n = 0; n < out.size(); ++n) {
+            HandshakeMessage prefix;
+            CHECK_MSG(!DecodeHandshakeMessage(out.data(), n, prefix), std::string("a prefix of ") + std::to_string(n) + " bytes of " + g.bytes + " is refused");
+        }
+        Bytes longer = out;
+        longer.push_back(0);
+        HandshakeMessage extra;
+        CHECK_MSG(!DecodeHandshakeMessage(longer.data(), longer.size(), extra), std::string("a stray byte after ") + g.bytes + " is refused");
+        // A flipped bit is refused, or is another message whose own encoding is the flipped bytes.
+        for (size_t byte = 0; byte < out.size(); ++byte) {
+            for (unsigned bit = 0; bit < 8; ++bit) {
+                Bytes flipped = out;
+                flipped[byte] ^= uint8_t(1u << bit);
+                HandshakeMessage other;
+                if (DecodeHandshakeMessage(flipped.data(), flipped.size(), other)) {
+                    Bytes again;
+                    CHECK(EncodeHandshakeMessage(other, again));
+                    CHECK_MSG(again == flipped, "what decodes is the one encoding of what it says");
+                }
+            }
+        }
+    }
+    // What cannot be said and what is not a message.
+    Bytes out{1};
+    HandshakeMessage m = welcome;
+    m.slot = 16;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out) && out.empty(), "a slot of 16");
+    m = welcome;
+    m.playerCount = 17;
+    CHECK(!EncodeHandshakeMessage(m, out));
+    m.playerCount = 1;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a game of one player");
+    m = welcome;
+    m.slot = 5;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a slot that is not below the count");
+    m = ping;
+    m.t0 = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a time that is not a time");
+    m.t0 = NetClock::kMaxMicros - 1;
+    CHECK(EncodeHandshakeMessage(m, out));
+    m = start;
+    m.peers.pop_back();
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a table that is not playerCount long");
+    m = start;
+    m.startTick = kMaxReliableNumber;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a start tick of 2^62");
+    m = reject;
+    m.reason = static_cast<RejectReason>(0);
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a reason of 0");
+    m = hello;
+    m.type = static_cast<HandshakeType>(0);
+    CHECK(!EncodeHandshakeMessage(m, out));
+    m.type = static_cast<HandshakeType>(8);
+    CHECK(!EncodeHandshakeMessage(m, out));
+    HandshakeMessage back;
+    CHECK(!DecodeHandshakeMessage(nullptr, 3, back));
+    CHECK(!DecodeHandshakeMessage(out.data(), 0, back));
+    const Bytes unknownType{0x08};
+    CHECK_MSG(!DecodeHandshakeMessage(unknownType.data(), unknownType.size(), back), "a type of 8");
+    const Bytes zeroType{0x00, 0x00};
+    CHECK(!DecodeHandshakeMessage(zeroType.data(), zeroType.size(), back));
+    const Bytes padded{0x04, 0x4c, 0xd8, 0x13};   // the Ping of the golden above with a bit set in the padding nibble of its last byte: not the one encoding
+    CHECK(!DecodeHandshakeMessage(padded.data(), padded.size(), back));
+    const Bytes unpadded{0x04, 0x4c, 0xd8, 0x03};
+    CHECK_MSG(DecodeHandshakeMessage(unpadded.data(), unpadded.size(), back) && back.t0 == 1000000, "and the golden itself reads");
+    const Bytes overlong{0x04, 0x08, 0x00};   // type 4, then a varint of 0 written as 0x80 0x00: two groups where one would do
+    CHECK_MSG(!DecodeHandshakeMessage(overlong.data(), overlong.size(), back), "a varint that is not the shortest form");
+}
+
+// The two players agree, on every preset, on who is who, what the table is, the tick and the instant, with the second machine's clock six hours ahead of the first's.
+void testTwoPlayersAgreeOnSlotsTheTableTheTickAndTheInstantOnEveryPreset() {
+    for (const std::string& preset : LinkProfile::PresetNames()) {
+        HandshakeRig rig(preset, 2, {0, kSixHours});
+        HandshakeConfig host = hostConfig(2, 0xABCDEF0123456789ull, 17);
+        host.marginMicros = 30000;
+        rig.startHost(host);
+        HandshakeClient& client = rig.addClient(1, hostConfig(2, 0xABCDEF0123456789ull));
+        const bool finished = rig.runUntil([&] { return rig.done(); }, 120000000);
+        CHECK_MSG(finished, preset + ": the handshake is Done on both sides within 120 s of virtual time: host " + rig.host->Failure() + " / client " + client.Failure());
+        if (!finished) continue;
+        const HandshakeResult& h = rig.host->Result();
+        const HandshakeResult& c = client.Result();
+        CHECK_MSG(h.slot == 0 && c.slot == 1 && h.playerCount == 2 && c.playerCount == 2, preset + ": slots 0 and 1 of 2");
+        CHECK_MSG(h.startTick == 17 && c.startTick == 17, preset + ": the start tick is the host's");
+        CHECK_MSG(h.worldHash == 0xABCDEF0123456789ull && c.worldHash == h.worldHash, preset + ": the world both loaded");
+        CHECK_MSG(h.peers.size() == 2 && h.peers == c.peers, preset + ": one table");
+        CHECK_MSG(h.peers.size() == 2 && h.peers[0] == rig.ends[0]->LocalAddress() && h.peers[1] == rig.ends[1]->LocalAddress(), preset + ": the table is the endpoints' addresses by slot");
+        // The host's start is PlanStart of its clock when it decided, the slowest joiner's one-way time, the jitter and the margin: exactly.
+        CHECK_MSG(h.startAtMicros == h.decidedAtMicros + h.rttMicros / 2 + h.jitterMicros + 30000, preset + ": the host begins at PlanStart's instant");
+        CHECK_MSG(h.hostOffsetMicros == 0, preset + ": the host's own offset to itself is nothing");
+        // The joiner's instant is the host's on the joiner's clock, to within the estimate's error, which is under the round trip it measured (the two machines' clocks are six hours apart).
+        const int64_t wanted = static_cast<int64_t>(h.startAtMicros + kSixHours);
+        const int64_t error = static_cast<int64_t>(c.startAtMicros) - wanted;
+        CHECK_MSG((error < 0 ? -error : error) <= static_cast<int64_t>(c.rttMicros) + 1, preset + ": the joiner begins within its round trip of the host: error " + std::to_string(error) + " us, rtt " + std::to_string(c.rttMicros));
+        CHECK_MSG(c.hostOffsetMicros < 0 && -c.hostOffsetMicros >= int64_t(kSixHours) - int64_t(c.rttMicros) - 1 && -c.hostOffsetMicros <= int64_t(kSixHours) + int64_t(c.rttMicros) + 1,
+                  preset + ": the host's clock is six hours behind the joiner's, as estimated: " + std::to_string(c.hostOffsetMicros));
+        LinkProfile profile;
+        LinkProfile::Named(preset, profile);
+        CHECK_MSG(c.rttMicros >= 2 * profile.latencyMicros, preset + ": no round trip is shorter than two one-way latencies");
+        CHECK_MSG(client.Clock().Samples() > 0 && client.Clock().Accepted() == 8, preset + ": eight clock samples were taken and accepted: " + std::to_string(client.Clock().Accepted()));
+    }
+}
+
+void testThreePlayersAreSlottedInTheOrderTheirHellosArriveAndShareOneTable() {
+    HandshakeRig rig("lan", 3, {0, kSixHours, 2 * kSixHours});
+    rig.startHost(hostConfig(3, 0x77, 100));
+    HandshakeClient& first = rig.addClient(1, hostConfig(3, 0x77));
+    for (int i = 0; i < 20; ++i) rig.step();   // the first joiner's Hello is a long way ahead of the second's
+    HandshakeClient& second = rig.addClient(2, hostConfig(3, 0x77));
+    const bool finished = rig.runUntil([&] { return rig.done(); }, 60000000);
+    CHECK_MSG(finished, "three players are Done within 60 s");
+    if (!finished) return;
+    CHECK_MSG(first.Result().slot == 1 && second.Result().slot == 2 && rig.host->Result().slot == 0, "slots in the order the Hellos arrived");
+    CHECK(first.Result().peers == rig.host->Result().peers && second.Result().peers == rig.host->Result().peers);
+    CHECK(rig.host->Result().peers.size() == 3);
+    CHECK(rig.host->Result().peers[1] == rig.ends[1]->LocalAddress() && rig.host->Result().peers[2] == rig.ends[2]->LocalAddress());
+    CHECK(first.Result().startTick == 100 && second.Result().startTick == 100 && first.Result().playerCount == 3);
+    // The slowest joiner's numbers are what the host planned with.
+    CHECK_MSG(rig.host->Result().rttMicros == std::max(first.Result().rttMicros, second.Result().rttMicros), "the host's round trip is the slowest joiner's");
+    CHECK_MSG(rig.host->Result().jitterMicros == std::max(first.Result().jitterMicros, second.Result().jitterMicros), "and its jitter is the largest");
+    CHECK(rig.host->Joined() == 2);
+    // Each joiner's instant is the host's on its own clock.
+    const int64_t e1 = int64_t(first.Result().startAtMicros) - int64_t(rig.host->Result().startAtMicros + kSixHours);
+    const int64_t e2 = int64_t(second.Result().startAtMicros) - int64_t(rig.host->Result().startAtMicros + 2 * kSixHours);
+    CHECK_MSG((e1 < 0 ? -e1 : e1) <= int64_t(first.Result().rttMicros) + 1 && (e2 < 0 ? -e2 : e2) <= int64_t(second.Result().rttMicros) + 1, "each begins within its own round trip of the host");
+}
+
+void testAWorldThatDiffersIsRejectedTakesNoSlotAndLeavesTheHostRunning() {
+    HandshakeRig rig("lan", 3);
+    rig.startHost(hostConfig(2, 0x1111));
+    HandshakeClient& bad = rig.addClient(1, hostConfig(2, 0x2222));
+    const bool refused = rig.runUntil([&] { return bad.State() != HandshakeState::Running; }, 30000000);
+    CHECK_MSG(refused && bad.State() == HandshakeState::Failed, "the joiner with another world ends Failed");
+    CHECK_MSG(contains(bad.Failure(), "world"), "and the sentence names the world: '" + bad.Failure() + "'");
+    CHECK_MSG(rig.host->State() == HandshakeState::Running && rig.host->Rejected() == 1 && rig.host->Joined() == 0, "the host is still waiting, with one turned away and nobody joined");
+    HandshakeClient& good = rig.addClient(2, hostConfig(2, 0x1111));
+    const bool finished = rig.runUntil([&] { return good.State() == HandshakeState::Done && rig.host->State() == HandshakeState::Done; }, 60000000);
+    CHECK_MSG(finished, "a joiner with the right world is welcomed after it and the host is Done");
+    CHECK_MSG(good.Result().slot == 1, "and takes slot 1: the rejected one took none");
+    CHECK(rig.host->Result().peers.size() == 2 && rig.host->Result().peers[1] == rig.ends[2]->LocalAddress());
+}
+
+void testNobodyAnsweringEndsInAFailureWithASentenceAtTheTimeoutAndNeverEarlier() {
+    // A joiner told an address that nobody holds.
+    {
+        HandshakeRig rig("perfect", 2);
+        HandshakeConfig c = hostConfig(2, 1);
+        c.timeoutMicros = 2000000;
+        const Address nowhere{kLoopbackHost, 9};
+        HandshakeClient& client = rig.addClient(1, c, &nowhere);
+        uint64_t failedAt = 0;
+        for (int ms = 0; ms < 2100 && failedAt == 0; ++ms) {
+            rig.step();
+            if (client.State() == HandshakeState::Failed) failedAt = rig.time.NowMicros();
+            else CHECK_MSG(client.State() == HandshakeState::Running, "Running until the end");
+        }
+        CHECK_MSG(failedAt != 0, "the joiner gives up");
+        CHECK_MSG(failedAt >= 2000000, "and not before its timeout: failed at " + std::to_string(failedAt) + " us");
+        CHECK_MSG(failedAt <= 2010000, "and at it, not after: failed at " + std::to_string(failedAt) + " us");
+        CHECK_MSG(contains(client.Failure(), "host"), "the sentence names the host: '" + client.Failure() + "'");
+        CHECK(client.Result().playerCount == 0 && client.Result().peers.empty());
+        for (int i = 0; i < 100; ++i) rig.step();
+        CHECK_MSG(client.State() == HandshakeState::Failed, "and stays failed");
+    }
+    // A host that nobody joins.
+    {
+        HandshakeRig rig("perfect", 2);
+        HandshakeConfig c = hostConfig(3, 1);
+        c.timeoutMicros = 1500000;
+        rig.startHost(c);
+        uint64_t failedAt = 0;
+        for (int ms = 0; ms < 1600 && failedAt == 0; ++ms) {
+            rig.step();
+            if (rig.host->State() == HandshakeState::Failed) failedAt = rig.time.NowMicros();
+        }
+        CHECK_MSG(failedAt >= 1500000 && failedAt <= 1510000, "the host gives up at its timeout: " + std::to_string(failedAt) + " us");
+        CHECK_MSG(contains(rig.host->Failure(), "joiner") && contains(rig.host->Failure(), "0 of 2"), "and says how many joined: '" + rig.host->Failure() + "'");
+    }
+}
+
+void testAJoinerThatGoesSilentEndsTheHostsHandshakeInFailureWithASentence() {
+    // Silent after the host has chosen the start: only the channel's own give-up can end this, since the handshake's wait for joiners is over. The joiner that never acknowledges Start is named.
+    {
+        HandshakeRig rig("lan", 2);
+        HandshakeConfig c = hostConfig(2, 5);
+        c.timeoutMicros = 3000000;
+        rig.startHost(c);
+        HandshakeClient& client = rig.addClient(1, hostConfig(2, 5));
+        CHECK(rig.runUntil([&] { return rig.host->Result().peers.size() == 2; }, 30000000));
+        rig.active[0] = false;   // the joiner is gone: it is never stepped again, so nothing it was sent is ever acknowledged
+        const uint64_t silentSince = rig.time.NowMicros();
+        uint64_t failedAt = 0;
+        for (int ms = 0; ms < 4000 && failedAt == 0; ++ms) {
+            rig.step();
+            if (rig.host->State() == HandshakeState::Failed) failedAt = rig.time.NowMicros();
+        }
+        CHECK_MSG(failedAt != 0, "the host gives up");
+        CHECK_MSG(failedAt - silentSince >= 2900000 && failedAt - silentSince <= 3100000, "about its timeout after the last ack, not before: " + std::to_string(failedAt - silentSince) + " us");
+        CHECK_MSG(contains(rig.host->Failure(), "joiner 1") && contains(rig.host->Failure(), "not answering"), "and names the joiner: '" + rig.host->Failure() + "'");
+        CHECK(client.State() == HandshakeState::Running);
+    }
+    // Silent before it reported: the wait for joiners runs out, and says how many reported.
+    {
+        HandshakeRig rig("lan", 2);
+        HandshakeConfig c = hostConfig(2, 5);
+        c.timeoutMicros = 3000000;
+        rig.startHost(c);
+        rig.addClient(1, hostConfig(2, 5));
+        for (int ms = 0; ms < 3; ++ms) rig.step();
+        rig.active[0] = false;
+        uint64_t failedAt = 0;
+        for (int ms = 0; ms < 4000 && failedAt == 0; ++ms) {
+            rig.step();
+            if (rig.host->State() == HandshakeState::Failed) failedAt = rig.time.NowMicros();
+        }
+        CHECK_MSG(failedAt >= 3000000 && failedAt <= 3050000, "the host gives up at its timeout: " + std::to_string(failedAt) + " us");
+        CHECK_MSG(contains(rig.host->Failure(), "of 1 joiners"), "and says how many reported: '" + rig.host->Failure() + "'");
+    }
+}
+
+void testAFullGameAndAnotherProtocolAreNotAnsweredAndHarmNothing() {
+    HandshakeRig rig("lan", 4);
+    rig.startHost(hostConfig(2, 9));
+    HandshakeConfig otherGame = hostConfig(2, 9);
+    otherGame.protocolId = kDefaultProtocolId + 1;
+    otherGame.timeoutMicros = 1000000;
+    HandshakeClient& stranger = rig.addClient(3, otherGame);
+    HandshakeClient& joiner = rig.addClient(1, hostConfig(2, 9));
+    const bool done = rig.runUntil([&] { return joiner.State() == HandshakeState::Done && rig.host->State() == HandshakeState::Done; }, 30000000);
+    CHECK_MSG(done, "a joiner of the right game is Done whatever the stranger does");
+    CHECK_MSG(stranger.State() == HandshakeState::Running, "the joiner of another game has had no answer yet");
+    rig.runUntil([&] { return stranger.State() != HandshakeState::Running; }, rig.time.NowMicros() + 5000000);
+    CHECK_MSG(stranger.State() == HandshakeState::Failed, "the joiner of another game is not answered and ends Failed at its own timeout: '" + stranger.Failure() + "'");
+    CHECK_MSG(rig.host->Ignored() > 0, "the host counted what it could not read");
+    // A late joiner to a game that is full is not answered either.
+    HandshakeConfig late = hostConfig(2, 9);
+    late.timeoutMicros = 1000000;
+    HandshakeClient& third = rig.addClient(2, late);
+    const bool timedOut = rig.runUntil([&] { return third.State() != HandshakeState::Running; }, rig.time.NowMicros() + 5000000);
+    CHECK_MSG(timedOut && third.State() == HandshakeState::Failed, "a joiner to a full game ends Failed by its timeout");
+    CHECK_MSG(rig.host->State() == HandshakeState::Done && rig.host->Result().peers.size() == 2, "and the host's Done game is as it was");
+}
+
+void testALateRepeatOfStartIsAcknowledgedAndTheHostFinishesWhenTheFirstAckWasLost() {
+    // The joiner's first acknowledgment of Start is lost: the host repeats Start, the joiner (still stepped) acknowledges again, and the host is Done. A channel that was not stepped after
+    // Done would leave the host waiting for ever, which is why both objects are stepped for as long as the game plays.
+    HandshakeRig rig("lan", 2);
+    rig.startHost(hostConfig(2, 3, 5));
+    HandshakeClient& client = rig.addClient(1, hostConfig(2, 3));
+    // The moment the host has chosen the start (its table is filled), the joiner's link loses everything it sends: the Start that is on its way arrives and its ack is lost, and so is the ack of every repeat.
+    CHECK(rig.runUntil([&] { return rig.host->Result().peers.size() == 2; }, 30000000));
+    CHECK_MSG(client.State() == HandshakeState::Running, "Start is still on its way");
+    LinkProfile blackout;
+    LinkProfile::Named("lan", blackout);
+    blackout.lossPpm = 1000000;
+    rig.links[1]->SetProfile(blackout);
+    for (int ms = 0; ms < 300; ++ms) rig.step();
+    CHECK_MSG(client.State() == HandshakeState::Done, "the joiner holds Start");
+    CHECK_MSG(rig.host->State() == HandshakeState::Running, "and the host, which has had no ack for 300 ms, is still waiting for one");
+    CHECK_MSG(rig.host->Failure().empty(), "without having given up");
+    LinkProfile clear;
+    LinkProfile::Named("lan", clear);
+    rig.links[1]->SetProfile(clear);
+    const bool done = rig.runUntil([&] { return rig.host->State() == HandshakeState::Done; }, rig.time.NowMicros() + 5000000);
+    CHECK_MSG(done, "the host is Done once a repeat of Start gets its ack through: " + rig.host->Failure());
+    CHECK_MSG(client.Channel().Counters().duplicates >= 1, "the joiner saw Start more than once");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // The demultiplexer
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1146,6 +1547,15 @@ void runTests() {
     testAnAckThatAdvancesRestartsTheTimeout();
     testADuplicateIsAckedAgainAndAnAckIsOnlySentWhenOwed();
 
+    testEveryHandshakeMessageIsTheseBytesAndHasOneEncoding();
+    testTwoPlayersAgreeOnSlotsTheTableTheTickAndTheInstantOnEveryPreset();
+    testThreePlayersAreSlottedInTheOrderTheirHellosArriveAndShareOneTable();
+    testAWorldThatDiffersIsRejectedTakesNoSlotAndLeavesTheHostRunning();
+    testNobodyAnsweringEndsInAFailureWithASentenceAtTheTimeoutAndNeverEarlier();
+    testAJoinerThatGoesSilentEndsTheHostsHandshakeInFailureWithASentence();
+    testAFullGameAndAnotherProtocolAreNotAnsweredAndHarmNothing();
+    testALateRepeatOfStartIsAcknowledgedAndTheHostFinishesWhenTheFirstAckWasLost();
+
     testTheDemuxHandsEachKindToItsViewAndDropsTheRest();
     testTheDemuxViewsSendThroughTheInnerTransportAndShareItsAddress();
     testAViewsQueueIsBoundedAndAFloodOfOneKindDoesNotStarveTheOther();
@@ -1166,6 +1576,7 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 5: 563,365 checks with a socket on 127.0.0.1 and 562,850 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
-// with no socket must still run every check it can), GCC 13.3 Release. (1,677 and 1,162 after the clock, the address text and the sockets; the reliable packet's every-bit loops are the rest.)
-TEST_MAIN("test_netsock", 562850)
+// S26, round 3, step 5: 566,403 checks with a socket on 127.0.0.1 and 565,888 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
+// with no socket must still run every check it can), GCC 13.3 Release. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
+// demux, whose every-prefix and every-bit loops are most of the count; the handshake is the rest.)
+TEST_MAIN("test_netsock", 565888)
