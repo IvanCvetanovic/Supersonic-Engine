@@ -32,10 +32,13 @@ sections above it.
 - **One thing a game could notice:** `SimulationHost` (and so `RunHeadless`) no longer throws for a second live host in a process when it asks for the same input bindings (same `InputMap`, game flag and
   title) as the first; it throws only for other bindings, with a sentence that says "other input bindings". A game that relied on the second host being refused will not be refused.
 - **New, additive:** `core/TickInputProvider.hpp`, `RecordingSession::SetInputProvider`/`InputKind`, `core/net/*`.
-- **Known limits of two peers in one process, measured and documented, not repaired:** the `Application` quit latch is the process's, and a host destroyed first takes the plugin's scripts from the survivor
-  (`ScriptRegistry`). Peers that run plugin scripts are processes (round 3).
+- **Known limits of two peers in one process, measured and documented, not repaired:** the `Application` quit latch is the process's, and the plugin's scripts belong to the host that LOADED the plugin
+  (`ScriptRegistry` is the process's): that host destroyed first takes them from a peer, while a peer, or a host that was refused or failed, takes nothing (the review pass changed `HotReloadEngine::unload`
+  and the host constructor for that). A tick a provider refuses has already latched the frame's pending edges and clicks (measured, not repaired). Peers that must outlive the loading host are processes (round 3).
+- **Added by the review pass (same day, all in UPGRADING's one entry):** the queue is bounded by a window of 1,024 ticks above the run and the window follows the run; `SetUp` to record or replay is refused on a
+  session that was handed a provider; the two decoders answer `TooShort` for a null buffer that claims bytes; the packet's seal is a checksum and not authentication.
 
-**Numbers to compare on your machines (suite check counts, not pins):** `test_netwire` 361014, `test_replay` 3612, `test_simdriver` 4088 with no sample plugin beside the binary and 4105 with it. A different
+**Numbers to compare on your machines (suite check counts, not pins):** `test_netwire` 361028, `test_replay` 3643, `test_simdriver` 4111 with no sample plugin beside the binary and 4149 with it, `test_scripts` 240 with no plugin and 394 with it. A different
 count on MSVC is a finding: a lower one means a block of cases fell out.
 
 ## What the cloud checked, and how far that goes
@@ -50,7 +53,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 | `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0: fifteen pin sets reproduce, every corrupted-checkpoint control fails at its tick, the stall and the seed probes' controls fail where they must |
 | the corpus compare against the Wave 1 base | `trace`, `recording.replay` and `exit` identical on 29 of 29 lines (70 files), and this build's two runs byte for byte equal |
 | `tools/check.sh headless`, and `tools/check.sh options` | both exit 0: the four legs (the pins through `SupersonicHeadless`, two processes beside one plugin over 309 polls, the exit-code table with its controls, the link check with every control held), and the options-off tree, which reproduces `MainScene`'s pin, with the subproject leg and its controls |
-| Clang 18.1.3, `SUPERSONIC_WERROR=ON`, the touched targets and suites | `test_netwire`, `test_replay`, `test_simdriver`, `GameScripts` and `SupersonicHeadless` build with no warning; the suites report `361014`, `3612` and `4105` checks and no failure, GCC's counts exactly |
+| Clang 18.1.3, `SUPERSONIC_WERROR=ON`, the touched targets and suites | `test_netwire`, `test_replay`, `test_simdriver`, `GameScripts` and `SupersonicHeadless` build with no warning; the suites report `361028`, `3643` and `4149` checks and no failure, GCC's counts exactly (`test_scripts` 394 and `test_hotreload` 116 as well; measured on the cloud box at the review pass) |
 | the mutation pass and the statement sweep | [the mutants' README](2026-12-21-s26-mutants/README.md): 89 mutants, 86 killed and 3 argued equivalent; 239 statements, 121 killed, 107 that do not build, 11 argued |
 
 ## What the cloud could not implement or test
@@ -70,7 +73,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 | What | Expected | Why |
 |---|---|---|
 | ctest on MSVC, Debug and Release | 102 entries pass; `test_hotreload` RUNS for a user who cannot write into the plugin folder; the others as on the cloud | one suite more than before (`test_netwire`) |
-| `test_netwire`, `test_replay`, `test_simdriver` last lines | `361014 checks, 0 failures`, `3612 checks, 0 failures`, `4105 checks, 0 failures` (4088 with no `GameScripts` beside the binary, and then exit 77 Skipped, which is how it says so) | no case depends on the machine |
+| `test_netwire`, `test_replay`, `test_simdriver` last lines | `361028 checks, 0 failures`, `3643 checks, 0 failures`, `4149 checks, 0 failures` (4111 with no `GameScripts` beside the binary, and then exit 77 Skipped, which is how it says so) | no case depends on the machine |
 | `MainScene` replay pins | `0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0` | the provider moved statements and nothing a run computes |
 | the corpus against a base recorded on that machine | every line identical on `trace`, `recording.replay` and `exit` | same |
 
@@ -97,7 +100,7 @@ build\Debug\tests\test_replay.exe
 build\Debug\tests\test_simdriver.exe
 ```
 
-Expect `361014`, `3612` and `4105` (or `4088` and Skipped with no plugin beside it). **A Debug run matters:** the CRT's asserts and the checked STL are on, `BitReader` reads through a raw pointer with a
+Expect `361028`, `3643` and `4149` (or `4111` and Skipped with no plugin beside it). **A Debug run matters:** the CRT's asserts and the checked STL are on, `BitReader` reads through a raw pointer with a
 bit count, and `QueuedInputProvider` erases a range of a map; an abort is a finding with the file and line.
 
 ### L2: The wire's bytes on a second architecture (any arm64 machine, once)
@@ -106,7 +109,7 @@ bit count, and `QueuedInputProvider` erases a range of a map; an abort is a find
 build/tests/test_netwire
 ```
 
-Expect `361014 checks, 0 failures`. The bytes it pins are `bdca2a00` (a hand-worked bit stream), `11230502aabb000101` sealed as `11230502aabb0001014a482ee6`, and `CBF43926` for the CRC-32 of `123456789`
+Expect `361028 checks, 0 failures`. The bytes it pins are `bdca2a00` (a hand-worked bit stream), `11230502aabb000101` sealed as `11230502aabb0001014a482ee6`, and `CBF43926` for the CRC-32 of `123456789`
 (`86999792` with the default protocol id): if one differs on that machine and not on x64, the code reads a word in host order somewhere, which it was written not to do. Stop and report it.
 
 ### L3: Two peers in one process on Windows
@@ -116,8 +119,9 @@ build\Release\tests\test_simdriver.exe
 ```
 
 Expect the section "PEERS: TWO HOSTS IN ONE PROCESS" to pass: two hosts of MainScene each fed its own input, alternating frames, each hash trail equal to the same host run alone over 120 ticks, and the swapped
-control different. Expect the plugin case (needs `GameScripts.dll` beside the executable) to pass too: it asserts that the survivor's trail DIFFERS from its solo trail after the first host is destroyed,
-because that is the measured limit. If the peers' trails differ from the solo trails on Windows, that is the most important finding of this file: option B of the card (two hosts, one `Input`) does not hold there.
+control different. Expect the four plugin cases (they need `GameScripts.dll` beside the executable) to pass too: a peer destroyed first leaves the survivor's trail equal to its solo one, a refused or failed host beside a
+live one takes nothing, and the host that loaded the plugin destroyed first leaves the survivor's trail DIFFERENT from its solo one, because that is the measured limit. Also expect the case that presses D
+between frames to pass (no key reaches a host's tick) and the one that measures what a refused tick has latched. If the peers' trails differ from the solo trails on Windows, that is the most important finding of this file: option B of the card (two hosts, one `Input`) does not hold there.
 
 ### L4: The two games (read, and run their suites against this engine)
 
