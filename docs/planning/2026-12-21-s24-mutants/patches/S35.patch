@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -544,7 +544,6 @@
+     // next cell of the list is always acceptable (that hop is the list's own, at its own price), which also makes the
+     // scan terminate.
+     std::vector<Cell> kept;
+-    kept.push_back(cells.front());
+     size_t at = 0;
+     while (at + 1 < cells.size()) {
+         size_t next = at + 1;

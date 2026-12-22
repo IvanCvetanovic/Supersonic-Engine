@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -511,7 +511,7 @@
+             y += sy;
+             ++ix;
+             ++iy;
+-        } else if (viaX < viaY) {
++        } else if (viaX <= viaY) {
+             x += sx;
+             ++ix;
+         } else {

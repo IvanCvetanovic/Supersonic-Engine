@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -534,7 +534,7 @@
+ 
+     // What the list costs up to each of its cells, priced as a hop is priced: for neighbours exactly the step, so for
+     // a path this is its running cost, and a shortcut is compared with the route it replaces on the same ruler.
+-    std::vector<uint64_t> along(cells.size(), 0);
++    std::vector<uint32_t> along(cells.size(), 0);
+     for (size_t i = 0; i + 1 < cells.size(); ++i) {
+         along[i + 1] = along[i] + DigitalLinePrice(*this, cells[i], cells[i + 1]);
+     }

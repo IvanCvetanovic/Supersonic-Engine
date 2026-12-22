@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -306,7 +306,7 @@
+ 
+     // The ring marks the END, so a path drawn without its direction still says which way it goes. It lies in the grid's plane.
+     const glm::vec3 normal = bounds.plane == NavBounds::Plane::XY ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+-    shapes.AddCircle(bounds.CellCenter(cells.back().x, cells.back().y), bounds.cellSize / 3.0f, colour, 12, normal);
++    (void)normal;
+ }
+ 
+ void NavSystem::Draw(const NavGrid& grid, const NavBounds& bounds, WorldShapes& shapes,

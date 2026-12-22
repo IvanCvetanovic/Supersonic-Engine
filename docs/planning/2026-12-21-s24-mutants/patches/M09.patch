@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -465,7 +465,7 @@
+     int64_t x = a.x;
+     int64_t y = a.y;
+     for (int64_t i = 1; i <= steps; ++i) {
+-        const int64_t nextX = static_cast<int64_t>(a.x) + sx * ((2 * i * across + steps) / (2 * steps));
++        const int64_t nextX = static_cast<int64_t>(a.x) + sx * ((2 * i * across + steps - 1) / (2 * steps));
+         const int64_t nextY = static_cast<int64_t>(a.y) + sy * ((2 * i * down + steps) / (2 * steps));
+         const bool diagonal = nextX != x && nextY != y;
+         total += static_cast<uint64_t>(diagonal ? NavGrid::kDiagonalStep : NavGrid::kStraightStep) *

@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -369,7 +369,6 @@
+ 
+     const auto push = [&](uint32_t index, uint32_t g, uint32_t h) {
+         open[{ static_cast<uint64_t>(g) + h, h }].entries.push_back(Entry{ index, g });
+-        ++result.generated;
+     };
+ 
+     buffers.m_stamp[startIndex] = search;

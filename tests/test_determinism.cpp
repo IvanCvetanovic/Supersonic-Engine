@@ -13,6 +13,7 @@
 // the same scene did not render the same way twice.
 
 #include "TestHarness.hpp"
+#include "NavFixtures.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
+#include "core/NavSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
@@ -3718,6 +3720,336 @@ static void testInterpolationRuleIsPinnedBeforeActivation() {
     CHECK_NEAR(registry.get<TransformComponent>(entity).position.x, 30.0f);
 }
 
+// --- a navigation grid in the oracle, and the paths it makes (S24) ------------------------------------------------------------------
+//
+// A game owns its NavGrid, like PretendMatch above, and a wall written on a different tick in a replay moves no component
+// and no body until a unit meets it. NavSystem::RegisterContributor puts the grid's hash in the oracle; the cases here show
+// what it buys (the first divergence is the tick the grid changed, where the registry alone sees nothing, or sees it late)
+// and that the engine's own search is a pure function of the grid, pinned to a hash that every compiler and every machine
+// reproduces.
+
+namespace {
+
+constexpr uint32_t kNavLevelWidth = 24;
+constexpr uint32_t kNavLevelHeight = 16;
+constexpr uint64_t kNavWallTick = 40;
+constexpr size_t kNavTicks = 120;
+constexpr float kNavSpeed = 0.3f;
+
+// A level with a long wall and one way round it, and a patch of mud the route avoids.
+NavGrid navLevel() {
+    NavGrid grid;
+    grid.Resize(kNavLevelWidth, kNavLevelHeight);
+    for (uint32_t y = 0; y < 12; ++y) grid.SetCost(12, y, NavGrid::kBlocked);
+    for (uint32_t y = 5; y < 8; ++y) {
+        for (uint32_t x = 6; x < 9; ++x) grid.SetCost(x, y, 3);
+    }
+    return grid;
+}
+
+// A unit that walks its smoothed route at a fixed speed, re-planning when the game writes to the grid. Arithmetic is
+// additions, multiplications, a division and a square root, all correctly rounded, so the same run is the same bits.
+struct NavRun {
+    entt::registry registry;
+    NavGrid grid{navLevel()};
+    NavBounds bounds;
+    entt::entity unit{entt::null};
+    NavGrid::Cell goal{21, 3};
+    std::vector<glm::vec3> route;
+    size_t next{0};
+
+    NavRun() {
+        unit = registry.create();
+        registry.emplace<TransformComponent>(unit, bounds.CellCenter(2, 2));
+        NavSystem::Publish(registry, "Nav", &grid);
+        replan();
+    }
+
+    void replan() {
+        uint32_t x = 0, y = 0;
+        const glm::vec3 here = registry.get<TransformComponent>(unit).position;
+        if (!bounds.CellAt(here, grid.Width(), grid.Height(), x, y)) { route.clear(); return; }
+        const NavGrid::Path path = grid.FindPath(NavGrid::Cell{ x, y }, goal);
+        route = bounds.CellCenters(grid.Smooth(path.cells));
+        next = route.empty() ? 0 : 1;
+    }
+
+    // One tick. `write` is what the game does to the grid on tick kNavWallTick: a wall, or a cost, at a cell.
+    void tick(uint64_t number, const NavGrid::Cell& cell, NavGrid::Cost cost, uint64_t writeTick = kNavWallTick) {
+        if (number == writeTick) {
+            grid.SetCost(cell.x, cell.y, cost);
+            replan();
+        }
+        if (next >= route.size()) return;
+        glm::vec3& position = registry.get<TransformComponent>(unit).position;
+        const float dx = route[next].x - position.x;
+        const float dz = route[next].z - position.z;
+        const float length = std::sqrt(dx * dx + dz * dz);
+        if (length <= kNavSpeed) {
+            position = route[next];
+            ++next;
+        } else {
+            position.x += dx / length * kNavSpeed;
+            position.z += dz / length * kNavSpeed;
+        }
+    }
+};
+
+// The state hash after each of the run's ticks.
+std::vector<uint64_t> navHashes(const NavGrid::Cell& cell, NavGrid::Cost cost, uint64_t writeTick = kNavWallTick, glm::vec3* endedAt = nullptr) {
+    NavRun run;
+    std::vector<uint64_t> hashes;
+    for (uint64_t tick = 0; tick < kNavTicks; ++tick) {
+        run.tick(tick, cell, cost, writeTick);
+        hashes.push_back(StateHash::Compute(run.registry));
+    }
+    if (endedAt) *endedAt = run.registry.get<TransformComponent>(run.unit).position;
+    return hashes;
+}
+
+// The first tick two runs' hashes differ at, or the run length when they never do.
+size_t firstDifference(const std::vector<uint64_t>& a, const std::vector<uint64_t>& b) {
+    size_t at = 0;
+    while (at < a.size() && at < b.size() && a[at] == b[at]) ++at;
+    return at;
+}
+
+} // namespace
+
+static void testAGridPublishedToTheOracleDivergesAtTheTickItChanges() {
+    StateHash::ClearContributors();
+    const NavGrid::Cell farA{ 1, 14 };
+    const NavGrid::Cell farB{ 2, 14 };
+    constexpr NavGrid::Cost wall = NavGrid::kBlocked;
+
+    // THE BLIND RUN. Without the grid in the oracle two runs that put their wall in different corners of the level, far from
+    // the route, hash the same on every tick of the run and end in the same place: a replay of one against the other
+    // reproduces, and the maps are not the same map.
+    glm::vec3 endA, endB;
+    const std::vector<uint64_t> blindA = navHashes(farA, wall, kNavWallTick, &endA);
+    const std::vector<uint64_t> blindB = navHashes(farB, wall, kNavWallTick, &endB);
+    CHECK_MSG(blindA == blindB, "the registry alone cannot tell two different maps apart");
+    CHECK_MSG(endA == endB && endA != glm::vec3(0.0f), "and the unit walked the same walk to the same place, which is why");
+    CHECK_MSG(blindA.front() != blindA.back(), "(and the run is not static: the hashes move as the unit walks)");
+
+    // THE SEEING RUN. Registered, the same two runs part on the tick the grid was written and on no tick before it.
+    CHECK(NavSystem::RegisterContributor("Nav"));
+    const std::vector<uint64_t> a = navHashes(farA, wall);
+    const std::vector<uint64_t> b = navHashes(farB, wall);
+    CHECK_EQ(firstDifference(a, b), size_t{ kNavWallTick });
+    CHECK_MSG(navHashes(farA, wall) == a, "a run is the same run twice");
+
+    // A cost where the other run has a wall; the same cell, a different thing written; the same wall a tick late.
+    CHECK_EQ(firstDifference(a, navHashes(farA, 7)), size_t{ kNavWallTick });
+    CHECK_EQ(firstDifference(a, navHashes(farA, wall, kNavWallTick + 1)), size_t{ kNavWallTick });
+    CHECK_MSG(firstDifference(a, navHashes(farA, wall)) == kNavTicks, "and the same write on the same tick is no difference at all");
+
+    // A wall ON the route: seen by the grid on the tick it is written, by the registry only when the unit walks differently.
+    const NavGrid::Cell onTheWay{ 19, 6 };   // on the last diagonal leg of the planned route, past the gap in the wall
+    const std::vector<uint64_t> blocked = navHashes(onTheWay, wall);
+    CHECK_EQ(firstDifference(a, blocked), size_t{ kNavWallTick });
+    StateHash::ClearContributors();
+    const std::vector<uint64_t> blindOne = navHashes(farA, wall);
+    const std::vector<uint64_t> blindBlocked = navHashes(onTheWay, wall);
+    const size_t seenByTheRegistry = firstDifference(blindOne, blindBlocked);
+    CHECK_MSG(seenByTheRegistry > kNavWallTick && seenByTheRegistry < kNavTicks,
+              "the registry alone sees a wall on the route only when the unit comes to walk it differently, which is later than the tick "
+              "it is written and before the run ends: tick " + std::to_string(seenByTheRegistry));
+    std::printf("  [S24] a wall on the route: the registry alone first differs at tick %zu, the grid in the oracle at tick %zu\n",
+                firstDifference(blindOne, blindBlocked), firstDifference(a, blocked));
+}
+
+static void testAPublishedGridIsFoldedByNameAndByNothingElse() {
+    StateHash::ClearContributors();
+    entt::registry nothing;
+    const uint64_t bare = StateHash::Compute(nothing);
+
+    CHECK(NavSystem::RegisterContributor("Nav"));
+    CHECK_MSG(!NavSystem::RegisterContributor("Nav"), "a name is claimed once");
+    CHECK_EQ(StateHash::ContributorCount(), size_t{ 1 });
+    CHECK_MSG(NavSystem::Published(nothing, "Nav") == nullptr, "nothing is published until it is");
+    const uint64_t registered = StateHash::Compute(nothing);
+    CHECK_MSG(registered != bare, "registering changes every hash from then on, as any contributor does");
+
+    NavGrid grid = navLevel();
+    NavSystem::Publish(nothing, "Nav", &grid);
+    CHECK_MSG(NavSystem::Published(nothing, "Nav") == &grid, "published under its name");
+    const uint64_t withGrid = StateHash::Compute(nothing);
+    CHECK_MSG(withGrid != registered, "a published grid is part of the state");
+
+    NavSystem::Publish(nothing, "Elsewhere", &grid);
+    CHECK_MSG(StateHash::Compute(nothing) == withGrid, "a grid under another name is not the one the contributor reads");
+
+    grid.SetCost(3, 3, NavGrid::kBlocked);
+    CHECK_MSG(StateHash::Compute(nothing) != withGrid, "a wall in it moves the hash");
+    grid.SetCost(3, 3, NavGrid::kNormal);
+    CHECK_MSG(StateHash::Compute(nothing) == withGrid, "and putting it back restores it: a function of the grid, not of its history");
+    grid.SetCost(3, 3, 4);
+    CHECK_MSG(StateHash::Compute(nothing) != withGrid, "a cost moves it as well");
+    grid.SetCost(3, 3, NavGrid::kNormal);
+
+    grid.Build({ NavGrid::Cell{ 21, 3 } });
+    const uint64_t built = StateHash::Compute(nothing);
+    CHECK_MSG(built != withGrid, "so does a goal being set");
+    grid.SetCost(5, 14, NavGrid::kBlocked);
+    CHECK_MSG(StateHash::Compute(nothing) != built, "and a wall written after the field was built, which makes the field stale");
+
+    NavSystem::Publish(nothing, "Nav", nullptr);
+    CHECK_MSG(NavSystem::Published(nothing, "Nav") == nullptr && StateHash::Compute(nothing) == registered,
+              "withdrawn, it folds nothing and the hash is the registered one");
+
+    // Two registries holding two grids that are equal agree; the grid's address is not state.
+    NavGrid twin = navLevel();
+    entt::registry other;
+    NavGrid copy = navLevel();
+    entt::registry first;
+    NavSystem::Publish(first, "Nav", &twin);
+    NavSystem::Publish(other, "Nav", &copy);
+    CHECK_MSG(StateHash::Compute(first) == StateHash::Compute(other), "equal grids at different addresses are one state");
+
+    // Two names are two pieces of state: a ground grid and an air grid, each read by its own contributor, never by the other's.
+    CHECK(NavSystem::RegisterContributor("Air"));
+    CHECK_EQ(StateHash::ContributorCount(), size_t{ 2 });
+    NavGrid ground = navLevel();
+    NavGrid air = navLevel();
+    air.SetCost(2, 2, 7);
+    entt::registry both;
+    NavSystem::Publish(both, "Nav", &ground);
+    NavSystem::Publish(both, "Air", &air);
+    const uint64_t pair = StateHash::Compute(both);
+    ground.SetCost(9, 9, NavGrid::kBlocked);
+    const uint64_t groundMoved = StateHash::Compute(both);
+    CHECK_MSG(groundMoved != pair, "a wall in the grid published as Nav moves the hash");
+    ground.SetCost(9, 9, NavGrid::kNormal);
+    air.SetCost(9, 9, NavGrid::kBlocked);
+    const uint64_t airMoved = StateHash::Compute(both);
+    CHECK_MSG(airMoved != pair && airMoved != groundMoved, "and so does one in the grid published as Air, to another number: each contributor reads its own name");
+    air.SetCost(9, 9, NavGrid::kNormal);
+    NavSystem::Publish(both, "Nav", &air);
+    NavSystem::Publish(both, "Air", &ground);
+    CHECK_MSG(StateHash::Compute(both) != pair, "the same two grids under swapped names are another state: the name seeds what is folded");
+
+    StateHash::ClearContributors();
+}
+
+namespace {
+
+// The paths the pinned hashes are read from: six seeded grids of different shapes and forty pairs of open cells on each.
+struct PinSpec { uint64_t seed; uint32_t width, height, wall, mud, mudMax; };
+constexpr PinSpec kPinSpecs[] = { { 21, 16, 12, 22, 18, 9 }, { 22, 24, 24, 28, 10, 5 }, { 23, 30, 20, 15, 30, 9 },
+                                  { 24, 17, 31, 35, 12, 4 }, { 25, 40, 25, 25, 20, 7 }, { 26, 9, 9, 10, 10, 3 } };
+
+struct PinnedPaths {
+    uint64_t cells{0};        // found, cost, the cells, the counts, then the smoothed cells: integers only
+    uint64_t waypoints{0};    // the bits of every world waypoint of every smoothed path, off an origin and a cell size that are exact in binary
+    uint64_t inexact{0};      // the same, off an origin and a cell size that are NOT: where a fused multiply-add rounds differently
+    size_t paths{0};
+    size_t found{0};
+    size_t smoothed{0};       // paths the smoothing shortened
+    size_t cellsFolded{0};
+};
+
+PinnedPaths pinnedPaths() {
+    PinnedPaths out;
+    navfix::Fnv integers;
+    navfix::Fnv floats;
+    navfix::Fnv inexact;
+
+    // TWO PLACEMENTS OF THE SAME GRID, because the first one cannot see what the second is for. -3.5, 0.25, 12.25 and 0.75 are
+    // all exact in binary, so every product and every sum of CellCenter is exact too and a compiler that fuses the multiply and
+    // the add (contracts, with -ffp-contract=fast or on a target whose default it is) leaves the same bits: that hash holds the
+    // arithmetic of the rule and the layout of the three components, and nothing about rounding. The second origin and cell
+    // size (-3.3, 0.7, 12.1 and 0.1) are not exact, so a product is rounded before it is added, and a fused one is not: g++
+    // -O3 -march=haswell -ffp-contract=fast measured a different hash (7e8a9efa5b907cd1, where this one is 2c298dbb6ba3e4a8
+    // on every build that does not contract). SupersonicCore is built with -ffp-contract=off so that it never does; this is the
+    // pin that says so if a build ever stops.
+    NavBounds bounds;
+    bounds.origin = glm::vec3(-3.5f, 0.25f, 12.25f);
+    bounds.cellSize = 0.75f;
+    NavBounds rounded;
+    rounded.origin = glm::vec3(-3.3f, 0.7f, 12.1f);
+    rounded.cellSize = 0.1f;
+    const auto foldPlaces = [](navfix::Fnv& into, const std::vector<glm::vec3>& places) {
+        for (const glm::vec3& place : places) {
+            for (const float component : { place.x, place.y, place.z }) {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &component, sizeof(bits));
+                into.u32(bits);
+            }
+        }
+    };
+
+    for (const PinSpec& spec : kPinSpecs) {
+        const NavGrid grid = navfix::RandomGrid(spec.width, spec.height, spec.seed, spec.wall, spec.mud, spec.mudMax);
+        std::vector<NavGrid::Cell> open;
+        for (const NavGrid::Cell& cell : navfix::AllCells(grid)) {
+            if (!grid.Blocked(cell.x, cell.y)) open.push_back(cell);
+        }
+        navfix::SplitMix64 pick(spec.seed * 17);
+        for (int i = 0; i < 40; ++i) {
+            const NavGrid::Cell from = open[pick.below(static_cast<uint32_t>(open.size()))];
+            const NavGrid::Cell to = open[pick.below(static_cast<uint32_t>(open.size()))];
+            const NavGrid::Path path = grid.FindPath(from, to);
+            const std::vector<NavGrid::Cell> kept = grid.Smooth(path.cells);
+
+            ++out.paths;
+            if (path.found) ++out.found;
+            if (kept.size() < path.cells.size()) ++out.smoothed;
+            out.cellsFolded += path.cells.size();
+
+            integers.u32(path.found ? 1u : 0u);
+            integers.u32(path.cost);
+            integers.u32(static_cast<uint32_t>(path.cells.size()));
+            for (const NavGrid::Cell& cell : path.cells) {
+                integers.u32(cell.x);
+                integers.u32(cell.y);
+            }
+            integers.u32(path.expanded);
+            integers.u32(path.generated);
+            integers.u32(static_cast<uint32_t>(kept.size()));
+            for (const NavGrid::Cell& cell : kept) {
+                integers.u32(cell.x);
+                integers.u32(cell.y);
+            }
+
+            foldPlaces(floats, bounds.CellCenters(kept));
+            foldPlaces(inexact, rounded.CellCenters(kept));
+        }
+    }
+    out.cells = integers.hash;
+    out.waypoints = floats.hash;
+    out.inexact = inexact.hash;
+    return out;
+}
+
+} // namespace
+
+static void testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild() {
+    // THE PINNED PATH HASHES. 240 searches over six seeded grids, folded as integers (the path, its cost, how many cells the search
+    // expanded and generated, the smoothed cells) and, separately, as the bits of the world waypoints twice: off an origin and a
+    // cell size that are exact in binary (which holds the rule and the layout, and is the same whatever a compiler does with a
+    // multiply and an add) and off ones that are not (which holds the rounding: it moves when a build fuses them). The first two
+    // were measured on GCC and on Clang and were the same number; the third, on GCC and on Clang with contraction off. An independent
+    // reference in Python (docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py, `hashes`) computes all three from the
+    // rules alone, rounding each float operation itself. A hash that moves is a finding: a search that changed its tie-break, a
+    // corner rule that changed, a rounding in the smoothing, or a compiler that does float arithmetic another way. It is never a
+    // value to re-pin.
+    const PinnedPaths pinned = pinnedPaths();
+    CHECK_EQ(pinned.paths, size_t{ 240 });
+    CHECK_MSG(pinned.found > 150 && pinned.found < 240, "the sample has paths and has pairs with none: " + std::to_string(pinned.found) + " found");
+    CHECK_MSG(pinned.smoothed > 100, "and smoothing had something to do: " + std::to_string(pinned.smoothed) + " shortened");
+
+    char text[64];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(pinned.cells));
+    CHECK_MSG(pinned.cells == 0xb5d74b8daa6d3242ull, std::string("the integer path hash is ") + text);
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(pinned.waypoints));
+    CHECK_MSG(pinned.waypoints == 0x158cb161a9a4d2b1ull, std::string("the waypoint float hash is ") + text);
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(pinned.inexact));
+    CHECK_MSG(pinned.inexact == 0x2c298dbb6ba3e4a8ull, std::string("the waypoint float hash off an origin and a cell size that are not exact is ") + text);
+    std::printf("  [S24] pinned paths: %zu searches, %zu found, %zu shortened by smoothing, %zu cells folded\n", pinned.paths, pinned.found,
+                pinned.smoothed, pinned.cellsFolded);
+}
+
 static void runTests() {
     testACameraMovedOnTheTickIsDrawnBetweenTicks();
     testACameraZoomIsDrawnBetweenTicksToo();
@@ -3808,8 +4140,15 @@ static void runTests() {
     testThePersistOnLoadTagIsInTheHashOnlyWhileItIsThere();
     testTheGlobalsAreInTheHashOnlyWhileThereAreAnyAndEveryPartOfAnEntryIsFolded();
     testInterpolationRuleIsPinnedBeforeActivation();
+    testAGridPublishedToTheOracleDivergesAtTheTickItChanges();
+    testAPublishedGridIsFoldedByNameAndByNothingElse();
+    testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild();
 }
 
 // S19, step 2: the run tick is carried across every kind of load and is in no hash (fourteen checks): 562; step 3: the tag a Switch keeps is hashed only while it is there (eight checks): 570; step 4: the globals are hashed only while there are any, every part of an entry is folded and the fold order is pinned (nineteen checks): 589; step 6: a world of several numbers and strings is pinned, since with one of a kind a sum and an exclusive or are the same number (one check): 590.
+// S24, step 5: a navigation grid in the oracle (the divergence at the tick a wall is written, the registry blind to it, a name and nothing else folding it) and the paths of 240 seeded searches
+// pinned as two hashes: 621 (GCC 13.3, Release; nothing in the case depends on the machine, the count is the same in every build that runs them);
+// the mutation pass added a second contributor, so that a name that was written into the code and not read from the call fails (five checks): 626;
+// the review pass added the waypoint hash off an origin and a cell size that are not exact in binary, the one a fused multiply-add moves (one check): 627.
 // Nothing in this suite depends on the machine.
-TEST_MAIN("test_determinism", 590)
+TEST_MAIN("test_determinism", 627)

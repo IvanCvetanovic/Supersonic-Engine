@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -161,7 +161,6 @@
+     for (auto [entity, world, sphere] :
+          registry.view<const WorldTransformComponent, const SphereColliderComponent>().each()) {
+         if (sphere.isTrigger) continue;
+-        if (!onLayer(sphere.layer)) continue;
+         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+ 
+         // A sphere stamped as the BOX AROUND IT, deliberately: the cells a

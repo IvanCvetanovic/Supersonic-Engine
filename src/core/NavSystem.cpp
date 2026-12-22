@@ -3,8 +3,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "core/Components.hpp"
+#include "core/ConvexHullCache.hpp"
+#include "core/StateHash.hpp"
 #include "core/WorldShapes.hpp"
 
 namespace Supersonic {
@@ -98,10 +105,33 @@ bool NavSystem::CellIsInsideBox(const NavBounds& bounds, uint32_t x, uint32_t y,
 }
 
 uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBounds& bounds,
-                                   NavGrid& grid) {
+                                   NavGrid& grid, const NavStampOptions& options) {
     uint32_t blocked = 0;
 
+    // THE FILTERS, each a no-op at its default. All ones is no layer filter, which is not the same as the mask
+    // "every bit": a collider on layer 0 shares no bit with anything and would be dropped by it. The window is tested
+    // as two negated comparisons so that NaN, which compares false with everything, excludes nothing.
+    static_assert(NavStampOptions{}.layerMask == CollisionLayer::kAll,
+                  "the options' all-ones default is the collision layers' all");
+    const bool filterLayers = options.layerMask != CollisionLayer::kAll;
+    const auto onLayer = [&](uint32_t layer) { return !filterLayers || (layer & options.layerMask) != 0u; };
+
     const auto stamp = [&](const glm::vec3& center, const glm::vec3& half) {
+        // THE HEIGHT is the axis the grid does not lie in: y on the ground plane, z on the flat one. A collider whose
+        // box stands entirely at or below the window's bottom (a floor under a walker's feet) or at or above its top (a
+        // bridge over its head) is not in the walker's way. Open at both ends: touching is not overlapping.
+        //
+        // A BOUND IS READ ONLY WHEN IT IS A BOUND: minus infinity at the bottom and plus infinity at the top are the
+        // default and mean "no window", so they are not compared at all. Compared, they would drop a collider whose own
+        // height is infinite (an entity whose position has blown up: `-inf <= -inf` is true), which the call that
+        // reads no height at all has never done, and the default has to be that call to the cell. (NaN is no bound
+        // either: `NaN > -inf` is false, as every comparison with it is.)
+        constexpr float kInfinity = std::numeric_limits<float>::infinity();
+        const float heightCentre = bounds.plane == NavBounds::Plane::XY ? center.z : center.y;
+        const float heightHalf = bounds.plane == NavBounds::Plane::XY ? half.z : half.y;
+        if (options.minHeight > -kInfinity && heightCentre + heightHalf <= options.minHeight) return;
+        if (options.maxHeight < kInfinity && heightCentre - heightHalf >= options.maxHeight) return;
+
         uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
         if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return;
 
@@ -121,6 +151,7 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
     for (auto [entity, world, box] :
          registry.view<const WorldTransformComponent, const BoxColliderComponent>().each()) {
         if (box.isTrigger) continue;
+        if (!onLayer(box.layer)) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         glm::vec3 center, half;
         WorldAabb(world.matrix, box.center, box.size * 0.5f, center, half);
@@ -130,6 +161,7 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
     for (auto [entity, world, sphere] :
          registry.view<const WorldTransformComponent, const SphereColliderComponent>().each()) {
         if (sphere.isTrigger) continue;
+        if (!onLayer(sphere.layer)) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // A sphere stamped as the BOX AROUND IT, deliberately: the cells a
@@ -156,7 +188,125 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
         stamp(center, glm::vec3(sphere.radius * scale));
     }
 
+    // CAPSULES, when asked: the box around the capsule, rotated and scaled by the entity. Its half-extent along its own
+    // axis is half its total height, never less than the radius (a capsule shorter than its two caps is a sphere), and its
+    // radius across; the bounding box of that, in the world, is the footprint and the height the window is read against.
+    if (options.capsules) {
+        for (auto [entity, world, capsule] :
+             registry.view<const WorldTransformComponent, const CapsuleColliderComponent>().each()) {
+            if (capsule.isTrigger) continue;
+            if (!onLayer(capsule.layer)) continue;
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            glm::vec3 center, half;
+            WorldAabb(world.matrix, capsule.center,
+                      glm::vec3(capsule.radius, std::max(capsule.height * 0.5f, capsule.radius), capsule.radius), center, half);
+            stamp(center, half);
+        }
+    }
+
+    // HULLS, when the caller hands the cache that builds them: the box around the hull's local bounds, carried through the
+    // entity's world matrix. The source is the collider's own when it names one, else the entity's mesh (as the physics
+    // resolves it, ConvexHullCache::Get(registry, entity, collider), which needs a registry it may write and this has not);
+    // a hull that cannot be built, or has no source at all, stamps nothing. Nothing is ever loaded from a thread but the
+    // caller's: this is the caller's cache, used on the caller's thread.
+    if (options.hulls) {
+        for (auto [entity, world, hull] :
+             registry.view<const WorldTransformComponent, const ConvexHullColliderComponent>().each()) {
+            if (hull.isTrigger) continue;
+            if (!onLayer(hull.layer)) continue;
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+
+            const ConvexDecomposition* shape = nullptr;
+            if (!hull.sourcePath.empty() || !hull.sourcePrimitive.empty()) {
+                shape = options.hulls->Get(hull.sourcePrimitive, hull.sourcePath);
+            } else if (const auto* mesh = registry.try_get<MeshComponent>(entity)) {
+                shape = options.hulls->Get(mesh->primitiveType, mesh->filePath);
+            }
+            if (!shape || !shape->valid()) continue;
+
+            const glm::vec3 localCenter = (shape->boundsMin() + shape->boundsMax()) * 0.5f;
+            const glm::vec3 localHalf = (shape->boundsMax() - shape->boundsMin()) * 0.5f;
+            glm::vec3 center, half;
+            WorldAabb(world.matrix, localCenter, localHalf, center, half);
+            stamp(center, half);
+        }
+    }
+
     return blocked;
+}
+
+namespace {
+
+// What Publish writes into a registry's context: the grids the game says are its maps, by name. Pointers, never owners (a game
+// owns its grids), and defined here so that nothing else can read the directory without going through Published.
+struct PublishedNavGrids {
+    std::map<std::string, const NavGrid*> grids;
+};
+
+} // namespace
+
+void NavSystem::Publish(entt::registry& registry, const std::string& name, const NavGrid* grid) {
+    auto* directory = registry.ctx().find<PublishedNavGrids>();
+    if (!grid) {
+        if (directory) directory->grids.erase(name);
+        return;
+    }
+    if (!directory) directory = &registry.ctx().emplace<PublishedNavGrids>();
+    directory->grids[name] = grid;
+}
+
+const NavGrid* NavSystem::Published(const entt::registry& registry, const std::string& name) {
+    const auto* directory = registry.ctx().find<PublishedNavGrids>();
+    if (!directory) return nullptr;
+    const auto found = directory->grids.find(name);
+    return found == directory->grids.end() ? nullptr : found->second;
+}
+
+bool NavSystem::RegisterContributor(const std::string& name) {
+    // The grid's own hash is the contribution: every cost, the goals, and whether the field still matches them. The name seeds
+    // the contribution (StateHash does that), so two grids published under two names are two pieces of state. What a name has
+    // nothing published under contributes nothing, which is what lets a game register once at start-up and publish when it has a
+    // grid (a menu has none).
+    return StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
+        const NavGrid* grid = NavSystem::Published(registry, name);
+        if (grid) out.U64(grid->Hash());
+    });
+}
+
+NavRoute NavSystem::FindRoute(const NavGrid& grid, const NavBounds& bounds, const glm::vec3& from, const glm::vec3& to,
+                              NavGrid::PathBuffers* buffers) {
+    NavRoute route;
+    uint32_t fromX = 0, fromY = 0, toX = 0, toY = 0;
+    // An end outside the grid is not a cell, and no search begins for it (so the counts stay zero).
+    if (!bounds.CellAt(from, grid.Width(), grid.Height(), fromX, fromY)) return route;
+    if (!bounds.CellAt(to, grid.Width(), grid.Height(), toX, toY)) return route;
+
+    const NavGrid::Cell start{ fromX, fromY };
+    const NavGrid::Cell goal{ toX, toY };
+    NavGrid::Path path = buffers ? grid.FindPath(start, goal, *buffers) : grid.FindPath(start, goal);
+    route.expanded = path.expanded;
+    route.generated = path.generated;
+    if (!path.found) return route;
+
+    route.found = true;
+    route.cost = path.cost;
+    route.smoothed = grid.Smooth(path.cells);
+    route.waypoints = bounds.CellCenters(route.smoothed);
+    route.cells = std::move(path.cells);
+    return route;
+}
+
+void NavSystem::DrawPath(const NavBounds& bounds, const std::vector<NavGrid::Cell>& cells, WorldShapes& shapes,
+                         const glm::vec4& colour) {
+    if (cells.empty()) return;
+
+    for (size_t i = 1; i < cells.size(); ++i) {
+        shapes.AddLine(bounds.CellCenter(cells[i - 1].x, cells[i - 1].y), bounds.CellCenter(cells[i].x, cells[i].y), colour);
+    }
+
+    // The ring marks the END, so a path drawn without its direction still says which way it goes. It lies in the grid's plane.
+    const glm::vec3 normal = bounds.plane == NavBounds::Plane::XY ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+    shapes.AddCircle(bounds.CellCenter(cells.back().x, cells.back().y), bounds.cellSize / 3.0f, colour, 12, normal);
 }
 
 void NavSystem::Draw(const NavGrid& grid, const NavBounds& bounds, WorldShapes& shapes,

@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -313,7 +313,6 @@
+ 
+     // NOTHING TO SEARCH FOR: an end outside the grid or on a wall. Answered before a byte of scratch is touched,
+     // so a refused search costs nothing and a caller's buffer is as it was.
+-    if (!Contains(start.x, start.y) || !Contains(goal.x, goal.y)) return result;
+     if (Blocked(start.x, start.y) || Blocked(goal.x, goal.y)) return result;
+ 
+     const size_t count = CellCount();

@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -521,7 +521,6 @@
+         if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return false;
+     }
+ 
+-    if (price) *price = DigitalLinePrice(*this, a, b);
+     return true;
+ }
+ 

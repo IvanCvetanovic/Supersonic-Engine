@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -269,7 +269,7 @@
+     // grid (a menu has none).
+     return StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
+         const NavGrid* grid = NavSystem::Published(registry, name);
+-        if (grid) out.U64(grid->Hash());
++        if (grid) out.U64(static_cast<uint64_t>(grid->CellCount()));
+     });
+ }
+ 

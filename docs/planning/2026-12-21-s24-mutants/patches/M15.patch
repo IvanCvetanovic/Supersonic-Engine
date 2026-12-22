@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -113,7 +113,7 @@
+     // as two negated comparisons so that NaN, which compares false with everything, excludes nothing.
+     static_assert(NavStampOptions{}.layerMask == CollisionLayer::kAll,
+                   "the options' all-ones default is the collision layers' all");
+-    const bool filterLayers = options.layerMask != CollisionLayer::kAll;
++    const bool filterLayers = true;
+     const auto onLayer = [&](uint32_t layer) { return !filterLayers || (layer & options.layerMask) != 0u; };
+ 
+     const auto stamp = [&](const glm::vec3& center, const glm::vec3& half) {

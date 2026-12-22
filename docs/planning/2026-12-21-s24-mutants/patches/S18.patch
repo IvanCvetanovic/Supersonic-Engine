@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -430,7 +430,6 @@
+             const size_t neighbourIndex = static_cast<size_t>(uy) * m_width + ux;
+             if (buffers.m_stamp[neighbourIndex] == search && candidate >= buffers.m_g[neighbourIndex]) continue;
+ 
+-            buffers.m_stamp[neighbourIndex] = search;
+             buffers.m_g[neighbourIndex] = candidate;
+             buffers.m_parent[neighbourIndex] = entry.index;
+             push(static_cast<uint32_t>(neighbourIndex), candidate, heuristic(ux, uy));

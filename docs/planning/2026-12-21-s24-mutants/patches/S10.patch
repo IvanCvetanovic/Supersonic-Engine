@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -388,7 +388,6 @@
+         // distance no longer agrees with the field.
+         if (entry.g != buffers.m_g[entry.index]) continue;
+ 
+-        ++result.expanded;
+ 
+         if (entry.index == goalIndex) {
+             result.found = true;

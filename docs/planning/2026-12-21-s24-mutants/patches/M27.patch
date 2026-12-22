@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -527,7 +527,7 @@
+ 
+ std::vector<NavGrid::Cell> NavGrid::Smooth(const std::vector<Cell>& cells) const {
+     // Two cells or fewer have nothing to drop; a list that is not made of open cells of this grid is not read.
+-    if (cells.size() <= 2) return cells;
++    if (cells.size() < 2) return cells;
+     for (const Cell& cell : cells) {
+         if (!Contains(cell.x, cell.y) || Blocked(cell.x, cell.y)) return cells;
+     }

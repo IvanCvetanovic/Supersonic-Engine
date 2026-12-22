@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -374,7 +374,6 @@
+ 
+     buffers.m_stamp[startIndex] = search;
+     buffers.m_g[startIndex] = 0;
+-    buffers.m_parent[startIndex] = static_cast<uint32_t>(startIndex);
+     push(static_cast<uint32_t>(startIndex), 0, heuristic(start.x, start.y));
+ 
+     while (!open.empty()) {

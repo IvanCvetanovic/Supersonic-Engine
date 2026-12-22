@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -130,7 +130,7 @@
+         const float heightCentre = bounds.plane == NavBounds::Plane::XY ? center.z : center.y;
+         const float heightHalf = bounds.plane == NavBounds::Plane::XY ? half.z : half.y;
+         if (options.minHeight > -kInfinity && heightCentre + heightHalf <= options.minHeight) return;
+-        if (options.maxHeight < kInfinity && heightCentre - heightHalf >= options.maxHeight) return;
++        if (options.maxHeight < kInfinity && !(heightCentre - heightHalf < options.maxHeight)) return;
+ 
+         uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
+         if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return;

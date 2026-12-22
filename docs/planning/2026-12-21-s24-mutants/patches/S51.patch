@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -251,7 +251,6 @@
+         if (directory) directory->grids.erase(name);
+         return;
+     }
+-    if (!directory) directory = &registry.ctx().emplace<PublishedNavGrids>();
+     directory->grids[name] = grid;
+ }
+ 

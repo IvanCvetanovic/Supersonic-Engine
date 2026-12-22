@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -505,8 +505,6 @@
+         const int64_t viaX = (2 * ix + 1) * down;
+         const int64_t viaY = (2 * iy + 1) * across;
+         if (viaX == viaY) {
+-            if (Blocked(static_cast<uint32_t>(x + sx), static_cast<uint32_t>(y))) return false;
+-            if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y + sy))) return false;
+             x += sx;
+             y += sy;
+             ++ix;

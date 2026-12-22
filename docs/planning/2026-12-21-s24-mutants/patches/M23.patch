@@ -1,0 +1,13 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -281,8 +281,8 @@
+     if (!bounds.CellAt(from, grid.Width(), grid.Height(), fromX, fromY)) return route;
+     if (!bounds.CellAt(to, grid.Width(), grid.Height(), toX, toY)) return route;
+ 
+-    const NavGrid::Cell start{ fromX, fromY };
+-    const NavGrid::Cell goal{ toX, toY };
++    const NavGrid::Cell start{ toX, toY };
++    const NavGrid::Cell goal{ fromX, fromY };
+     NavGrid::Path path = buffers ? grid.FindPath(start, goal, *buffers) : grid.FindPath(start, goal);
+     route.expanded = path.expanded;
+     route.generated = path.generated;

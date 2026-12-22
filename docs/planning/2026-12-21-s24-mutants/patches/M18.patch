@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -220,7 +220,7 @@
+             if (!hull.sourcePath.empty() || !hull.sourcePrimitive.empty()) {
+                 shape = options.hulls->Get(hull.sourcePrimitive, hull.sourcePath);
+             } else if (const auto* mesh = registry.try_get<MeshComponent>(entity)) {
+-                shape = options.hulls->Get(mesh->primitiveType, mesh->filePath);
++                (void)mesh;
+             }
+             if (!shape || !shape->valid()) continue;
+ 

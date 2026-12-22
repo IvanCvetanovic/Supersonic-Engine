@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -259,7 +259,7 @@
+     const auto* directory = registry.ctx().find<PublishedNavGrids>();
+     if (!directory) return nullptr;
+     const auto found = directory->grids.find(name);
+-    return found == directory->grids.end() ? nullptr : found->second;
++    return found->second;
+ }
+ 
+ bool NavSystem::RegisterContributor(const std::string& name) {

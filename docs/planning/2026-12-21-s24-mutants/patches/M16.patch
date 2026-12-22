@@ -1,0 +1,11 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -129,7 +129,7 @@
+         constexpr float kInfinity = std::numeric_limits<float>::infinity();
+         const float heightCentre = bounds.plane == NavBounds::Plane::XY ? center.z : center.y;
+         const float heightHalf = bounds.plane == NavBounds::Plane::XY ? half.z : half.y;
+-        if (options.minHeight > -kInfinity && heightCentre + heightHalf <= options.minHeight) return;
++        if (options.minHeight > -kInfinity && heightCentre + heightHalf < options.minHeight) return;
+         if (options.maxHeight < kInfinity && heightCentre - heightHalf >= options.maxHeight) return;
+ 
+         uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;

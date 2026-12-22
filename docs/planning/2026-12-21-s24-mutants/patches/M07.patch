@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -345,7 +345,7 @@
+         const uint32_t dy = y > goal.y ? y - goal.y : goal.y - y;
+         const uint32_t shorter = dx < dy ? dx : dy;
+         const uint32_t longer = dx < dy ? dy : dx;
+-        return kDiagonalStep * shorter + kStraightStep * (longer - shorter);
++        return 2 * (kDiagonalStep * shorter + kStraightStep * (longer - shorter));
+     };
+ 
+     // THE OPEN LIST IS AN ORDERED MAP OF FIRST-IN FIRST-OUT BUCKETS, keyed by (f, h) and for the same reason Build's

@@ -1,0 +1,10 @@
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -140,7 +140,6 @@
+                 if (grid.Blocked(x, y)) continue;
+                 if (!CellIsInsideBox(bounds, x, y, center, half)) continue;
+                 grid.SetCost(x, y, NavGrid::kBlocked);
+-                ++blocked;
+             }
+         }
+     };

@@ -1,0 +1,11 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -428,7 +428,7 @@
+             const uint32_t candidate = entry.g + stepCost;
+ 
+             const size_t neighbourIndex = static_cast<size_t>(uy) * m_width + ux;
+-            if (buffers.m_stamp[neighbourIndex] == search && candidate >= buffers.m_g[neighbourIndex]) continue;
++            if (buffers.m_stamp[neighbourIndex] == search && candidate > buffers.m_g[neighbourIndex]) continue;
+ 
+             buffers.m_stamp[neighbourIndex] = search;
+             buffers.m_g[neighbourIndex] = candidate;

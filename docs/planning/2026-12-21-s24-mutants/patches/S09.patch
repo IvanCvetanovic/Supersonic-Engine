@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -381,7 +381,6 @@
+         const auto top = open.begin();
+         Bucket& bucket = top->second;
+         const Entry entry = bucket.entries[bucket.head++];
+-        if (bucket.head == bucket.entries.size()) open.erase(top);
+ 
+         // STALE ENTRY: the cell was found again by a cheaper route after this one was pushed. The cheaper one is
+         // in the list and is expanded (or was); this one is skipped, exactly as Build skips a bucket entry whose

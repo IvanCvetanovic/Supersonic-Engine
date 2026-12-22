@@ -1,0 +1,10 @@
+--- a/src/core/NavGrid.cpp
++++ b/src/core/NavGrid.cpp
+@@ -432,7 +432,6 @@
+ 
+             buffers.m_stamp[neighbourIndex] = search;
+             buffers.m_g[neighbourIndex] = candidate;
+-            buffers.m_parent[neighbourIndex] = entry.index;
+             push(static_cast<uint32_t>(neighbourIndex), candidate, heuristic(ux, uy));
+         }
+     }
