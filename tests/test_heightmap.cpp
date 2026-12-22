@@ -782,7 +782,9 @@ void testTrimKeepsThePicturesAThrongNeedsAndBoundsTheGrids() {
     const size_t decodesNow = cache.ImageDecodes();
     CHECK_MSG(cache.Get(sourcedCollider(paths[0], 4, 4)) != nullptr && cache.ImageDecodes() == decodesNow, "and asking for it again reads nothing");
 
-    // The grids: a slider writes a new scale every frame. Thirty-one are kept, the thirty-second empties the map, and the pictures stay.
+    // The grids: a slider writes a new scale every frame. Thirty-one are kept, and with the thirty-second the cap is reached: at the top of the next step the grids the step
+    // before did NOT ask for go (the review pass: it used to be all of them, which a scene that really asks for more than thirty-one every step paid for with a rebuild of
+    // every one of them every step), the one it did ask for stays, and so do the pictures.
     entt::registry slid;
     HeightfieldCache& sliding = HeightfieldCache::For(slid);
     HeightfieldColliderComponent slider = sourcedCollider(paths[0], 4, 4);
@@ -796,8 +798,8 @@ void testTrimKeepsThePicturesAThrongNeedsAndBoundsTheGrids() {
     CHECK(sliding.Get(slider) != nullptr);
     CHECK_EQ(sliding.FieldCount(), HeightfieldCache::kMaxFields);
     sliding.Trim();
-    CHECK_MSG(sliding.FieldCount() == 0, "the thirty-second empties them, at the top of the next step");
-    CHECK_MSG(sliding.ImageCount() == 1, "and not the pictures");
+    CHECK_MSG(sliding.FieldCount() == 1, "the thirty-second reaches the cap, and at the top of the next step only the grid the last step asked for stays");
+    CHECK_MSG(sliding.ImageCount() == 1, "and the pictures are not touched");
 
     // The bytes: a 2049 x 2049 grid is 16.8 MB, and eight of them are past 128 MiB although eight is far under the count.
     const std::string big = writeRaw(folder, "big.r16", 2049, 2049, [](uint32_t x, uint32_t z) { return (x * 31 + z * 17) & 0xFFFF; });
@@ -812,7 +814,7 @@ void testTrimKeepsThePicturesAThrongNeedsAndBoundsTheGrids() {
     CHECK(fresh.Get(sourcedCollider(big, 2049, 2049, 8.0f)) != nullptr);
     CHECK_MSG(fresh.FieldBytes() == 8 * perGrid && fresh.FieldBytes() > HeightfieldCache::kMaxFieldBytes, "the eighth is past it");
     fresh.Trim();
-    CHECK_MSG(fresh.FieldCount() == 0, "and the grids are dropped, at the top of the next step");
+    CHECK_MSG(fresh.FieldCount() == 1 && fresh.FieldBytes() == perGrid, "and the seven the last step did not ask for are dropped, at the top of the next step");
     CHECK_MSG(fresh.ImageCount() == 1 && fresh.ImageDecodes() == 1, "the 8 MB file was read once for all eight");
 
     std::error_code ignored;
@@ -1674,6 +1676,162 @@ void testTheInspectorsSummaryReadsThroughTheSharedCache() {
     CHECK_MSG(missing.state == HeightmapTerrainSystem::SourceSummary::State::Failed, "and so is a file that is not there");
     HeightmapTerrainSystem::Summarize(registry, sourcedCollider("tests/fixtures/heightmap/nothing_here.png", 0, 0));
     CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "nothing_here.png") == 1, "and asking every frame does not say it every frame (the cache's one line)");
+
+    // The review pass: the summary needs the picture's size and hash and never a grid, and it is asked on every frame the inspector is drawn, so it must not be one of the
+    // things that fills the grid cache (nothing trims it in edit mode).
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    CHECK_MSG(cache.FieldCount() == 0 && cache.FieldBuilds() == 0, "no summary built or kept a grid");
+    CHECK_EQ(cache.ImageDecodes(), size_t{4});   // the PNG, the raw twin, the raw file at the wrong size and the one that is not there
+    const size_t decodes = cache.ImageDecodes();
+    for (int frame = 0; frame < 50; ++frame) {
+        HeightmapTerrainSystem::Summarize(registry, sourcedCollider(kRamp16Png, 0, 0, 1.0f + static_cast<float>(frame)));
+    }
+    CHECK_MSG(cache.FieldCount() == 0 && cache.FieldBuilds() == 0 && cache.ImageDecodes() == decodes, "fifty frames of a dragged scale: no grid, and the file is not read again");
+    HeightfieldColliderComponent notANumber = sourcedCollider(kRamp16Png, 0, 0, std::numeric_limits<float>::quiet_NaN());
+    Log::Clear();
+    auto refused = HeightmapTerrainSystem::Summarize(registry, notANumber);
+    HeightmapTerrainSystem::Summarize(registry, notANumber);
+    CHECK_MSG(refused.state == HeightmapTerrainSystem::SourceSummary::State::Failed && refused.contentHash == 0u, "a scale that is not a number is a failure, as the solver reads it");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "Height Scale is not a finite number") == 1, "said once, with the cache's own sentence, whoever asked first");
+}
+
+// The edit-mode frame (the review pass). The mesh sync and the inspector's summary are what runs every frame while a Height Scale slider is dragged, and in edit mode nothing
+// else touches the cache: the solver's step is not running and the debug view is off. Each distinct scale is a distinct grid, so a reader that kept what it read grew the
+// cache by one grid a frame without a bound (a 513 x 513 map: 300 frames of drag, 301 MB; a 1025 x 1025 one, 1.2 GB).
+void testEditModeReadersNeverGrowTheGridCache() {
+    const fs::path folder = scratchFolder("editmode");
+    const std::string path = writeRaw(folder, "drag.r16", 96, 96, [](uint32_t x, uint32_t z) { return (x * 700 + z * 300) & 0xFFFF; });
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity entity = makeHeightmapEntity(registry, sourcedCollider(path, 96, 96));
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+
+    size_t mostGrids = 0;
+    for (int frame = 0; frame < 200; ++frame) {
+        auto& collider = registry.get<HeightfieldColliderComponent>(entity);
+        collider.heightScale = 1.0f + 0.01f * static_cast<float>(frame);
+        HeightmapTerrainSystem::Sync(registry, meshes);
+        HeightmapTerrainSystem::Summarize(registry, collider);
+        mostGrids = std::max(mostGrids, cache.FieldCount());
+    }
+    CHECK_MSG(meshes.calls.size() == size_t{200}, "every frame of the drag was drawn: one upload and a hundred and ninety-nine replaces");
+    CHECK_MSG(mostGrids < HeightfieldCache::kMaxFields && cache.FieldBytes() <= HeightfieldCache::kMaxFieldBytes,
+              "and 200 frames of drag with no solver step left " + std::to_string(cache.FieldCount()) + " grids in the cache (" + std::to_string(cache.FieldBytes()) + " bytes)");
+    CHECK_MSG(cache.ImageDecodes() == 1, "from one read of the file");
+
+    // The last frame's mesh is the grid the solver would stand on, whatever route made it.
+    const auto& last = registry.get<HeightfieldColliderComponent>(entity);
+    entt::registry solverSide;
+    const Heightfield* solverGrid = HeightfieldCache::For(solverSide).Get(last);
+    CHECK_MSG(solverGrid != nullptr && solverGrid->width() == 96u, "the grid the solver makes for the same collider");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// What Read is: the grid the collider describes, from the cache when the solver has it and made on the spot and kept nowhere when it does not.
+void testReadGivesTheSolversGridAndKeepsNone() {
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    const HeightfieldColliderComponent collider = sourcedCollider(kRamp16Png, 0, 0, 2.5f, 1.5f);
+
+    const Heightfield* read = cache.Read(collider);
+    CHECK_MSG(read != nullptr && read->valid() && read->width() == 8u && read->depth() == 6u && read->thickness() == 1.5f, "a grid nobody holds is made: the picture's size, the collider's thickness");
+    CHECK_MSG(cache.FieldCount() == 0 && cache.FieldBytes() == 0 && cache.FieldBuilds() == 1, "and kept nowhere");
+    if (read == nullptr) return;
+    const std::vector<float> readHeights = read->heights();
+    CHECK_MSG(gridIsTheConversionOf(*read, ramp16Samples(), 65535, 2.5f), "whose heights are the conversion of the file's samples, every bit");
+
+    const Heightfield* held = cache.Get(collider);
+    CHECK_MSG(held != nullptr && held->heights() == readHeights && held->width() == 8u && held->thickness() == 1.5f, "the grid the solver then makes is the same array, bit for bit");
+    CHECK_MSG(cache.FieldCount() == 1 && cache.FieldBuilds() == 2, "and it is the one that is kept");
+    CHECK_MSG(cache.Read(collider) == held && cache.FieldBuilds() == 2, "a grid that is held is handed back as it is, not made again");
+
+    // Another scale is made again and replaces what the last Read made; the held grid is untouched.
+    HeightfieldColliderComponent taller = collider;
+    taller.heightScale = 7.0f;
+    const Heightfield* other = cache.Read(taller);
+    CHECK_MSG(other != nullptr && other != held && gridIsTheConversionOf(*other, ramp16Samples(), 65535, 7.0f) && cache.FieldCount() == 1 && cache.FieldBuilds() == 3,
+              "another scale is made on the spot too, and still nothing is kept");
+    CHECK_MSG(held->heights() == readHeights, "the held grid did not move");
+
+    // The refusals are the cache's: a file that is not there is said once and is no grid, and so is a number that is not one.
+    Log::Clear();
+    const HeightfieldColliderComponent missing = sourcedCollider("tests/fixtures/heightmap/nothing_here_either.png", 0, 0);
+    CHECK_MSG(cache.Read(missing) == nullptr && cache.Read(missing) == nullptr, "a file that is not there is no grid, however it is asked");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightfieldCache", "nothing_here_either.png") == 1, "and is said once");
+    HeightfieldColliderComponent notANumber = collider;
+    notANumber.thickness = std::numeric_limits<float>::infinity();
+    CHECK_MSG(cache.Read(notANumber) == nullptr && cache.FieldBuilds() == 3, "an infinite thickness is refused before anything is made");
+    CHECK_MSG(cache.Read(HeightfieldColliderComponent{}) != nullptr && cache.FieldCount() == 1, "the procedural terrain is read the same way, and kept as little");
+}
+
+// The working set (the review pass). Trim used to drop EVERY grid once there were thirty-two of them or more than 128 MiB of heights, and the next step rebuilt every one it
+// asked for: eight distinct 2049 x 2049 terrains (a tiled world; 128.1 MiB) rebuilt all eight on every step, and a single map past 5,792 x 5,792 (the caps allow 8,192) one on
+// every step, about 160 ms a grid on this box. Now what the step before asked for stays, whatever the budget says, and the budget is a ceiling for what nobody asks for.
+void testTheGridsTheLastStepAskedForStayWhateverTheCountAndTheBytes() {
+    const fs::path folder = scratchFolder("workingset");
+
+    // Forty tiny terrains (more than the count of thirty-two), all asked for every step.
+    entt::registry crowd;
+    HeightfieldCache& many = HeightfieldCache::For(crowd);
+    for (int step = 0; step < 5; ++step) {
+        many.Trim();
+        for (int i = 0; i < 40; ++i) {
+            HeightfieldColliderComponent hills;
+            hills.width = 4;
+            hills.depth = 4;
+            hills.heightScale = 1.0f + static_cast<float>(i);
+            CHECK(many.Get(hills) != nullptr);
+        }
+    }
+    CHECK_MSG(many.FieldCount() == 40 && many.FieldBuilds() == 40, "forty grids asked for on five steps are made once: " + std::to_string(many.FieldBuilds()) + " were");
+
+    // When the throng stops being asked for, it goes, down to what the last step asked for, and then nothing more is dropped under the cap.
+    many.Trim();
+    for (int i = 0; i < 3; ++i) {
+        HeightfieldColliderComponent hills;
+        hills.width = 4;
+        hills.depth = 4;
+        hills.heightScale = 1.0f + static_cast<float>(i);
+        CHECK(many.Get(hills) != nullptr);
+    }
+    CHECK_MSG(many.FieldCount() == 40, "the step that asked for three still holds all forty: they were asked for the step before");
+    many.Trim();
+    CHECK_MSG(many.FieldCount() == 3, "and the next step drops the thirty-seven that went unasked");
+    many.Trim();
+    many.Trim();
+    CHECK_MSG(many.FieldCount() == 3 && many.FieldBuilds() == 40, "three are under the cap and stay, however long they go unasked, and none was made again");
+
+    // Eight 2049 x 2049 terrains over one file: 128.1 MiB, past the byte budget, and every one of them asked for on every step.
+    const std::string big = writeRaw(folder, "big.r16", 2049, 2049, [](uint32_t x, uint32_t z) { return (x * 31 + z * 17) & 0xFFFF; });
+    entt::registry tiled;
+    HeightfieldCache& cache = HeightfieldCache::For(tiled);
+    for (int step = 0; step < 4; ++step) {
+        cache.Trim();
+        for (int i = 0; i < 8; ++i) CHECK(cache.Get(sourcedCollider(big, 2049, 2049, 1.0f + static_cast<float>(i))) != nullptr);
+    }
+    CHECK_MSG(cache.FieldBytes() > HeightfieldCache::kMaxFieldBytes, "the eight are past the byte budget");
+    CHECK_MSG(cache.FieldCount() == 8 && cache.FieldBuilds() == 8 && cache.ImageDecodes() == 1,
+              "and are made once, not on every step: " + std::to_string(cache.FieldBuilds()) + " grids were made in four steps");
+
+    // A slider still cannot grow the cache past what a step asks for and the cap: a new scale every step, for a hundred steps.
+    entt::registry sliding;
+    HeightfieldCache& slider = HeightfieldCache::For(sliding);
+    size_t most = 0;
+    for (int step = 0; step < 100; ++step) {
+        slider.Trim();
+        HeightfieldColliderComponent hills;
+        hills.width = 4;
+        hills.depth = 4;
+        hills.heightScale = 1.0f + 0.01f * static_cast<float>(step);
+        CHECK(slider.Get(hills) != nullptr);
+        most = std::max(most, slider.FieldCount());
+    }
+    CHECK_MSG(most <= HeightfieldCache::kMaxFields, "a slider's new scale every step never holds more than the cap: " + std::to_string(most));
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
 }
 
 // ---- The inspector's Source row, through a headless ImGui frame ----------------------------------------------------------------------------------------
@@ -1879,9 +2037,12 @@ void testTheDigestSaysWhetherAFileIsNamedAndWhetherItDecoded() {
     std::string error;
     CHECK_MSG(Heightmap::Load(good, 4, 4, image, error), error);
     CHECK_MSG(decoded.sourced && decoded.ok && decoded.contentHash == image.contentHash && decoded.contentHash != 0, "a file that decoded: named, ok, and its content hash");
+    CHECK_MSG(decoded.width == 4u && decoded.depth == 4u, "and the size it decoded to");
+    const HeightfieldCache::SourceDigest ownSize = HeightfieldCache::DigestOf(registry, sourcedCollider(kRamp16Png, 99, 7));
+    CHECK_MSG(ownSize.ok && ownSize.width == 8u && ownSize.depth == 6u, "a PNG says its own size, whatever the collider carries");
 
     const HeightfieldCache::SourceDigest missing = HeightfieldCache::DigestOf(registry, sourcedCollider((folder / "gone.r16").generic_string(), 4, 4));
-    CHECK_MSG(missing.sourced && !missing.ok && missing.contentHash == 0, "a file that did not: named, not ok, and no hash");
+    CHECK_MSG(missing.sourced && !missing.ok && missing.contentHash == 0 && missing.width == 0 && missing.depth == 0, "a file that did not: named, not ok, no hash and no size");
     const HeightfieldCache::SourceDigest wrongSize = HeightfieldCache::DigestOf(registry, sourcedCollider(good, 5, 5));
     CHECK_MSG(wrongSize.sourced && !wrongSize.ok && wrongSize.contentHash == 0, "and a raw file read at the wrong size is the same failure");
 
@@ -1969,6 +2130,10 @@ void runTests() {
     testAFileThatCannotBeReadIsSaidOnceAndCached();
     testInvalidateReadsTheFileAgainAndSeesOneThatAppears();
     testTrimKeepsThePicturesAThrongNeedsAndBoundsTheGrids();
+    // The review pass.
+    testReadGivesTheSolversGridAndKeepsNone();
+    testEditModeReadersNeverGrowTheGridCache();
+    testTheGridsTheLastStepAskedForStayWhateverTheCountAndTheBytes();
     testABallRestsOnWhatTheFileDescribesAndFallsThroughAFileThatIsNotThere();
     testASceneAndAPrefabCarryTheSourceAndAnEmptyOneWritesTheOldLine();
     testTheHashCoversTheFileAndNotTheCache();

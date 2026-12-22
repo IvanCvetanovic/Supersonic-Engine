@@ -61,6 +61,16 @@ public:
     // written (the collider's own string), the way the hull cache's is.
     size_t Invalidate(const std::string& path);
 
+    // The same grid Get would hand out, for a READER that keeps nothing: the mesh sync (which asks on every frame the editor draws) and any other code that wants to look at a
+    // collider's heights and has no step to Trim after it. A grid the cache holds is returned as it is; one it does not is made on the spot into one scratch grid and kept
+    // NOWHERE, so the pointer is valid until the next Read that has to make one (use it before asking again) and the cache is not a byte bigger for having been asked. The refusals
+    // are Get's (the file's one sentence, CheckNumbers').
+    //
+    // Why a second way in rather than Get: nothing Trims in edit mode (the solver's step is not running, and the debug view is off unless asked for), so everything a frame
+    // of the editor Gets stays, and each distinct Height Scale a slider passes through is a distinct grid. A 513 x 513 map measured 301 MB after 300 frames of a drag, and a
+    // 1025 x 1025 one is 4 MB a frame. A reader that does not keep what it makes cannot do that.
+    const Heightfield* Read(const HeightfieldColliderComponent& collider);
+
     // Called at the TOP of a step, before any pointer has been handed out, and
     // that is the whole of why it is a separate method rather than a check inside
     // Get. Clearing invalidates every pointer the map has ever returned; doing it
@@ -69,12 +79,20 @@ public:
     // terrains in one scene to reproduce and would therefore never be seen until
     // it was.
     //
-    // Grids: dropped whole once the map holds kMaxFields of them or more than
-    // kMaxFieldBytes of heights (a 2049 x 2049 grid is 16.8 MB, and a slider writes
-    // a new scale every frame it moves). Pictures: kept until there are more than
-    // kMaxImages, and then only the ones the previous step asked for are kept (the
-    // hull cache's rule): a decode is the expensive thing, and a scene that really
-    // uses more than that keeps them.
+    // Grids: once the map holds kMaxFields of them or more, or more than kMaxFieldBytes
+    // of heights (a 2049 x 2049 grid is 16.8 MB, and a slider writes a new scale every
+    // frame it moves), the ones the step before did NOT ask for go and the ones it did
+    // stay. (The first rule was "drop the lot", which a scene that really asks for more
+    // than the budget on every step paid for by building every grid it asked for again
+    // on every step: eight distinct 2049 x 2049 terrains are 128.1 MiB, a single map past
+    // 5,792 x 5,792 is over it alone, and a grid that size takes about 160 ms.) So the
+    // budget is a ceiling for what nobody asks for and not a limit on what a scene needs:
+    // a scene whose working set is over it is over it, and is told nothing but its frame
+    // time. "The step before" is the span between this Trim and the one before it, whoever
+    // called it (the solver's step, the debug view, a query batch): a grid any of them
+    // asked for in it stays. Pictures: kept until there are more than kMaxImages, and then
+    // only the ones the previous step asked for are kept (the hull cache's rule): a decode
+    // is the expensive thing, and a scene that really uses more than that keeps them.
     void Trim();
 
     // False when the collider's Height Scale or Thickness is not a finite number, which no grid can be built from. It is the one refusal with no key to cache against (a NaN
@@ -103,19 +121,22 @@ public:
         bool sourced{false};         // the collider names a file at all
         bool ok{false};              // and it decoded
         uint64_t contentHash{0};     // HeightmapImage::contentHash of what it decoded to, 0 when it did not
+        uint32_t width{0};           // the picture's size when it decoded, 0 when it did not (a raw file's is the collider's, a PNG says its own)
+        uint32_t depth{0};
     };
     static SourceDigest DigestOf(const entt::registry& registry, const HeightfieldColliderComponent& collider);
 
-    // How many distinct grids are kept before Trim drops the lot.
+    // How many distinct grids are kept before Trim lets go of the ones nobody asked for last step.
     //
     // Not a memory budget - it is the inspector. Dragging the Height Scale
     // slider writes a new float every frame it moves, and each distinct value
     // is a distinct descriptor, so a few seconds of dragging is hundreds of
     // permanent 16 KB grids and the 4096 sines each of them costs. The cap is
     // far above any real scene: a level built from distinct terrain tiles has a
-    // handful, not thirty-two.
+    // handful, not thirty-two. (Only in Play: the editor's own readers use Read,
+    // which keeps nothing, because nothing Trims in edit mode.)
     static constexpr size_t kMaxFields = 32;
-    // Heights held by the grids, in bytes, before Trim drops the lot (S25). The count above does not bound a handful of large grids.
+    // Heights held by the grids, in bytes, before Trim lets go of the ones nobody asked for last step (S25). The count above does not bound a handful of large grids.
     static constexpr uint64_t kMaxFieldBytes = uint64_t{128} * 1024 * 1024;
     // Pictures kept before only the previous step's are.
     static constexpr size_t kMaxImages = 8;
@@ -124,6 +145,8 @@ public:
     size_t ImageDecodes() const { return m_imageDecodes; }
     size_t FieldCount() const { return m_fields.size(); }
     size_t ImageCount() const { return m_images.size(); }
+    // How many grids were made, ever, by Get or Read (a hit costs none, and a refusal is not one): what a rebuild every step would be counted in.
+    size_t FieldBuilds() const { return m_fieldBuilds; }
     // The bytes of heights the grids hold.
     uint64_t FieldBytes() const;
 
@@ -197,16 +220,29 @@ private:
     // The picture of a source, decoded on first ask and kept (a failure too, logged once). Never null.
     Image& imageOf(std::string_view path, uint32_t rawWidth, uint32_t rawDepth);
 
-    // By value rather than behind a pointer. A map node holding a Heightfield
+    // A grid and the Trim generation it was last asked for in (what the pictures have).
+    struct Field {
+        Heightfield grid;
+        uint64_t lastUsed{0};
+    };
+
+    // Makes the grid a collider describes into `field`: the procedural generator, or the file's picture (decoded once, through imageOf) times the scale. False, with `field`
+    // empty, when it cannot; the file's refusal is said by imageOf and a grid Build refuses is said here.
+    bool buildInto(const HeightfieldColliderComponent& collider, bool sourced, uint32_t rawWidth, uint32_t rawDepth, Heightfield& field);
+
+    // By value rather than behind a pointer. A map node holding a Field
     // does not move, so a caller's pointer survives every later insertion, and
-    // a key whose build failed simply holds an INVALID field - which is the
+    // a key whose build failed simply holds an INVALID grid - which is the
     // cached failure, with nothing extra to represent it.
-    std::map<Key, Heightfield, KeyLess> m_fields;
+    std::map<Key, Field, KeyLess> m_fields;
+    // What Read made when the cache did not hold the grid: one, overwritten by the next, and in no map.
+    Heightfield m_scratch;
     std::map<ImageKey, Image, ImageKeyLess> m_images;
 
     // Advanced by every Trim; what Image::lastUsed is measured in.
     uint64_t m_generation{0};
     size_t m_imageDecodes{0};
+    size_t m_fieldBuilds{0};
 
     // The files CheckNumbers has said a refusal for, and which (1: the Height Scale, 2: the Thickness).
     std::map<std::string, uint8_t> m_saidNotFinite;

@@ -2441,7 +2441,12 @@ cast reads the one array. A file is decoded once, lazily, at the first step that
 where a 2049 x 2049 picture is read), kept as a picture under its path (and a raw file's size) and as a grid under the scale and thickness
 built from it (so a slider over the height scale re-multiplies and never decodes again); a file that cannot be read is cached as the failure and
 said once with its name; `Invalidate(path)`, called by the asset watcher's reload dispatch (`AssetReload::Targets::InvalidateHeightmap`), forgets
-a picture and every grid built from it. `Trim` bounds the grids by count and by bytes (128 MiB) and the pictures by count (8, least recently used).
+a picture and every grid built from it. `Trim`, at the top of the solver's step, lets the grids the step before did not ask for go once there are 32 of them or more than 128 MiB of heights (the ones it
+asked for stay however far over that leaves the cache: the budget is a ceiling for what nobody uses, not a limit on a working set, which a scene over it pays for in
+memory and not in a rebuild of every grid on every step), and the pictures past 8 (the ones the step before did not ask for first). The editor's own readers, the
+mesh sync and the inspector's summary, run on every frame in edit mode, where nothing Trims: they use `Read`, which hands back a grid the cache holds and otherwise
+makes one into a scratch grid and keeps nothing, and the summary reads the picture and never a grid, so dragging a Height Scale slider for a minute leaves the
+cache as it found it. A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
 A conversion from a sample to a height is ONE expression, `Heightmap::HeightOf`, in double and rounded once, so white is exactly the height scale
 in an 8-bit and a 16-bit file alike and the bits are the same on every platform (`tools/terrain_ref.py` transcribes it and the suite pins it).
 

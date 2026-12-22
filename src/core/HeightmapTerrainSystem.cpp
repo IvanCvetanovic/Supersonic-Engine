@@ -165,15 +165,22 @@ HeightmapTerrainSystem::SourceSummary HeightmapTerrainSystem::Summarize(entt::re
         summary.depth = collider.depth;
         return summary;
     }
-    const Heightfield* field = HeightfieldCache::For(registry).Get(collider);
-    if (field == nullptr) {
+    // The picture and no grid: what the summary says is the picture's size and hash, and it is asked on every frame the inspector is drawn, in edit mode, where nothing
+    // Trims the cache (the review pass: a grid per distinct Height Scale a slider passed through stayed). A scale or thickness that is not a number is the same
+    // failure the solver reads, said by the same sentence, once.
+    if (!HeightfieldCache::For(registry).CheckNumbers(collider)) {
+        summary.state = SourceSummary::State::Failed;
+        return summary;
+    }
+    const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, collider);
+    if (!digest.ok) {
         summary.state = SourceSummary::State::Failed;
         return summary;
     }
     summary.state = SourceSummary::State::Decoded;
-    summary.width = field->width();
-    summary.depth = field->depth();
-    summary.contentHash = HeightfieldCache::DigestOf(registry, collider).contentHash;
+    summary.width = digest.width;
+    summary.depth = digest.depth;
+    summary.contentHash = digest.contentHash;
     return summary;
 }
 

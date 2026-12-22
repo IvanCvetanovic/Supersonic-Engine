@@ -79,6 +79,35 @@ bool HeightfieldCache::CheckNumbers(const HeightfieldColliderComponent& collider
     return false;
 }
 
+bool HeightfieldCache::buildInto(const HeightfieldColliderComponent& collider, bool sourced, uint32_t rawWidth, uint32_t rawDepth, Heightfield& field) {
+    if (!sourced) {
+        if (!TerrainGenerator::GenerateHeightfield(collider.width, collider.depth, collider.heightScale, collider.thickness, field)) {
+            field = Heightfield{};
+            return false;
+        }
+        ++m_fieldBuilds;
+        return true;
+    }
+
+    const Image& source = imageOf(collider.sourcePath, rawWidth, rawDepth);
+    if (!source.image.valid()) {
+        field = Heightfield{};
+        return false;
+    }
+    std::vector<float> heights;
+    std::string error;
+    if (!Heightmap::ToHeights(source.image, collider.heightScale, heights, error) ||
+        !field.Build(source.image.width, source.image.depth, collider.thickness, std::move(heights))) {
+        // Not a cached picture's fault and not a file's: a thickness or a scale Build refuses (CheckNumbers has already turned away the two that are not numbers, so this is
+        // a surface Build itself will not take). The key holds the failure, which is said once like the file's.
+        SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << collider.sourcePath << ": " << (error.empty() ? "the grid was refused" : error);
+        field = Heightfield{};
+        return false;
+    }
+    ++m_fieldBuilds;
+    return true;
+}
+
 const Heightfield* HeightfieldCache::Get(const HeightfieldColliderComponent& collider) {
     const SourceShape shape = shapeOf(collider);
 
@@ -99,30 +128,29 @@ const Heightfield* HeightfieldCache::Get(const HeightfieldColliderComponent& col
             const auto picture = m_images.find(ImageKeyView{collider.sourcePath, shape.width, shape.depth});
             if (picture != m_images.end()) picture->second.lastUsed = m_generation;
         }
+        existing->second.lastUsed = m_generation;
         // An entry that failed to build is left INVALID rather than removed, so
         // a collider with a bad width costs one rejected build instead of one
         // per fixed step forever.
-        return existing->second.valid() ? &existing->second : nullptr;
+        return existing->second.grid.valid() ? &existing->second.grid : nullptr;
     }
 
-    Heightfield& field = m_fields[Key{collider.sourcePath, view.width, view.depth, view.heightScale, view.thickness}];
-    if (!shape.sourced) {
-        if (!TerrainGenerator::GenerateHeightfield(collider.width, collider.depth, collider.heightScale, collider.thickness, field)) return nullptr;
-        return &field;
-    }
+    Field& entry = m_fields[Key{collider.sourcePath, view.width, view.depth, view.heightScale, view.thickness}];
+    entry.lastUsed = m_generation;
+    return buildInto(collider, shape.sourced, shape.width, shape.depth, entry.grid) ? &entry.grid : nullptr;
+}
 
-    const Image& source = imageOf(collider.sourcePath, shape.width, shape.depth);
-    if (!source.image.valid()) return nullptr;
-    std::vector<float> heights;
-    std::string error;
-    if (!Heightmap::ToHeights(source.image, collider.heightScale, heights, error) ||
-        !field.Build(source.image.width, source.image.depth, collider.thickness, std::move(heights))) {
-        // Not a cached picture's fault and not a file's: a thickness or a scale Build refuses. The key holds the failure, which is said once like the file's.
-        SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << collider.sourcePath << ": " << (error.empty() ? "the grid was refused" : error);
-        field = Heightfield{};
-        return nullptr;
-    }
-    return &field;
+const Heightfield* HeightfieldCache::Read(const HeightfieldColliderComponent& collider) {
+    const SourceShape shape = shapeOf(collider);
+    if (!CheckNumbers(collider)) return nullptr;
+
+    const KeyView view{collider.sourcePath, shape.sourced ? shape.width : collider.width, shape.sourced ? shape.depth : collider.depth, collider.heightScale,
+                       collider.thickness};
+    const auto existing = m_fields.find(view);
+    // Nothing is stamped: a reader does not keep a grid alive, and it is the solver's asking that does.
+    if (existing != m_fields.end()) return existing->second.grid.valid() ? &existing->second.grid : nullptr;
+
+    return buildInto(collider, shape.sourced, shape.width, shape.depth, m_scratch) ? &m_scratch : nullptr;
 }
 
 size_t HeightfieldCache::Invalidate(const std::string& path) {
@@ -148,19 +176,23 @@ size_t HeightfieldCache::Invalidate(const std::string& path) {
 
 uint64_t HeightfieldCache::FieldBytes() const {
     uint64_t bytes = 0;
-    for (const auto& entry : m_fields) bytes += static_cast<uint64_t>(entry.second.heights().size()) * sizeof(float);
+    for (const auto& entry : m_fields) bytes += static_cast<uint64_t>(entry.second.grid.heights().size()) * sizeof(float);
     return bytes;
 }
 
 void HeightfieldCache::Trim() {
     ++m_generation;
 
-    // Everything, rather than one entry at a time. These are cheap to rebuild
-    // and there is no sensible recency order among four terrains, so the
-    // simplest rule that cannot grow without bound is the right one. (The bytes
-    // are the other bound: thirty-one grids of a 2049 x 2049 map are half a
-    // gigabyte.)
-    if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) m_fields.clear();
+    // Over either bound, the grids nobody asked for in the step before go, and the ones it asked for stay however far over the bound that leaves the cache: a scene that
+    // needs more than the budget every step would otherwise build every grid again every step (see the declaration). A slider writes a new scale every frame it moves, so
+    // what a step asked for is one new grid and the budget does what it is for, which is to let the old values go. (The bytes are the other bound: thirty-one grids of a
+    // 2049 x 2049 map are half a gigabyte.)
+    if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) {
+        for (auto it = m_fields.begin(); it != m_fields.end();) {
+            if (it->second.lastUsed + 1 < m_generation) it = m_fields.erase(it);
+            else ++it;
+        }
+    }
 
     // The pictures are what costs: a decode is a file read and a PNG inflate, and a grid is a multiply. Past the cap only the ones the last step asked for stay,
     // so a scene that really uses more than kMaxImages files does not re-read them all every step, and one that stopped using a file lets it go.
@@ -183,6 +215,8 @@ HeightfieldCache::SourceDigest HeightfieldCache::DigestOf(const entt::registry& 
     if (source.image.valid()) {
         digest.ok = true;
         digest.contentHash = source.image.contentHash;
+        digest.width = source.image.width;
+        digest.depth = source.image.depth;
     }
     return digest;
 }

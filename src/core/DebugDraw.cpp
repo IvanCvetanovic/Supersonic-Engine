@@ -464,7 +464,7 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
     // Nothing is held across the loops below: the hull and terrain caches' pointers are valid until the next Trim, which the
     // solver calls at the top of a step, and this runs between steps. The terrain cache is trimmed here as well, because it is
     // keyed by descriptor and dragging a height slider in the editor makes a new key every frame: the solver's Trim bounds it
-    // in Play, and in edit mode nothing would. A trim drops only past the cache's cap, never what the solver would not rebuild.
+    // in Play, and in edit mode nothing would. A trim drops only past the cache's cap, and then only what the step before did not ask for.
     HeightfieldCache::For(registry).Trim();
 
     // The debug view shows what the solver collides as, and an inactive collider is not in the world (core/Activation.hpp).
