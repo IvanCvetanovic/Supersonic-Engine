@@ -1137,9 +1137,18 @@ void testAPacketCrossesTheNetworkAsItLeftIt() {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 // The tokens of a clock, a sleep, a thread or a socket, looked for in the code of the wire's files with their comments removed (a comment may say what a file does not do).
+// The socket's own tokens: its name, its system calls and types and the headers that bring them in. The review of round 3 found that a file that named none of "socket", "<winsock" and "<sys/" (a
+// `::sendto` after `<netinet/in.h>`, a `SOCKET` after `<ws2tcpip.h>`, a `::recvfrom` after `<arpa/inet.h>`) passed the scan. Case-sensitive, on the code with its comments removed.
+std::vector<std::string> socketTokens() {
+    return {"socket", "<winsock", "<sys/", "<ws2tcpip", "<netinet/", "<arpa/", "<netdb.h>", "<fcntl.h>", "<unistd.h>", "<poll.h>", "sendto", "recvfrom", "sockaddr", "AF_INET", "SOCK_", "SOCKET", "WSA",
+            "getaddrinfo", "bind(", "::connect("};
+}
+
 std::vector<std::string> forbiddenTokens() {
-    return {"chrono", "steady_clock", "system_clock", "high_resolution_clock", "gettimeofday", "clock_gettime", "QueryPerformance", "GetTickCount", "timeGetTime", "sleep",
-            "this_thread", "<thread>", "<ctime>", "<time.h>", "std::time", "<mutex>", "<atomic>", "socket", "<winsock", "<sys/"};
+    std::vector<std::string> tokens = {"chrono", "steady_clock", "system_clock", "high_resolution_clock", "gettimeofday", "clock_gettime", "QueryPerformance", "GetTickCount", "timeGetTime", "sleep",
+                                       "this_thread", "<thread>", "<ctime>", "<time.h>", "std::time", "<mutex>", "<atomic>", "<windows.h>"};
+    for (const std::string& token : socketTokens()) tokens.push_back(token);
+    return tokens;
 }
 
 // What no file may name, the exemptions below or not: a thread is never CREATED in the network code (so nothing is added to the tsan list and no thread's timing reaches a tick). `<thread>` and
@@ -1153,7 +1162,7 @@ std::vector<std::string> neverTokens() {
 // and a socket is drained once per frame") put where a scan can hold it. A new file of the folder that wants either is a decision for this table, with a reason.
 std::vector<std::string> allowedTokensOf(const std::string& file) {
     if (file == "WallTime.cpp") return {"chrono", "steady_clock", "sleep", "this_thread", "<thread>"};
-    if (file == "UdpTransport.cpp") return {"socket", "<winsock", "<sys/"};
+    if (file == "UdpTransport.cpp") return socketTokens();
     if (file == "UdpTransport.hpp") return {"socket"};
     return {};
 }
@@ -1203,6 +1212,18 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
     CHECK_TEXT(firstForbidden("int s = ::socket(AF_INET, SOCK_DGRAM, 0);\n#include <sys/socket.h>\n#include <winsock2.h>", allowedTokensOf("UdpTransport.cpp")), "");
     CHECK_TEXT(firstForbidden("auto t = std::chrono::steady_clock::now();", allowedTokensOf("UdpTransport.cpp")), "chrono");
     CHECK_TEXT(firstForbidden("QueryPerformanceCounter(&c);", allowedTokensOf("UdpTransport.cpp")), "QueryPerformance");
+    // The socket's calls, types and headers are the socket's whether or not the text says "socket" (the review: a file with `::sendto` after `<netinet/in.h>` passed the scan), each one found on its own,
+    // each allowed to the transport's file and to no other, and `<windows.h>`, which is nobody's, found even there.
+    for (const std::string& token : socketTokens()) {
+        const std::string planted = "int use = " + token + ";";
+        CHECK_MSG(firstForbidden(planted) == token, "the scan finds '" + token + "' in code");
+        CHECK_MSG(firstForbidden(planted, allowedTokensOf("UdpTransport.cpp")).empty(), "and the transport's file may name '" + token + "'");
+        CHECK_MSG(firstForbidden(planted, allowedTokensOf("WallTime.cpp")) == token, "and the clock's file may not name '" + token + "'");
+        CHECK_MSG(firstForbidden("// " + token + " in a comment\nint x;").empty(), "and a comment may");
+    }
+    CHECK_TEXT(firstForbidden("#include <windows.h>\nint x;", allowedTokensOf("UdpTransport.cpp")), "<windows.h>");
+    CHECK_TEXT(firstForbidden("#include <windows.h>\nint x;", allowedTokensOf("WallTime.cpp")), "<windows.h>");
+    CHECK_TEXT(firstForbidden("::sendto(s, p, n, 0, a, l);\n#include <netinet/in.h>", allowedTokensOf("TransportDemux.cpp")), "<netinet/");
     CHECK_TEXT(firstForbidden("std::thread t(f);", allowedTokensOf("WallTime.cpp")), "std::thread");
     CHECK_TEXT(firstForbidden("std::thread t(f);", allowedTokensOf("UdpTransport.cpp")), "std::thread");
     CHECK_TEXT(firstForbidden("auto f = std::async(g);"), "std::async");
@@ -1301,4 +1322,6 @@ void runTests() {
 // (GCC 13.3 Release and Clang 18.1.3 measured the same).
 // S26, round 3, steps 5 and 6: the scan is per file (the clock only in WallTime, the socket only in the two UdpTransport files, no thread anywhere), its planted cases are eleven more, and it reads the twelve new
 // files (27 in all): 361,079 (GCC 13.3 Release).
-TEST_MAIN("test_netwire", 361079)
+// S26's round 3 review: the socket's calls, types and headers are scanned for too (twenty tokens, each planted four ways), and `<windows.h>` is nobody's: 361,162 (GCC 13.3 Release; the suite reads
+// source files and never a socket, so the count is the same with and without one).
+TEST_MAIN("test_netwire", 361162)
