@@ -2447,6 +2447,15 @@ memory and not in a rebuild of every grid on every step), and the pictures past 
 mesh sync and the inspector's summary, run on every frame in edit mode, where nothing Trims: they use `Read`, which hands back a grid the cache holds and otherwise
 makes one into a scratch grid and keeps nothing, and the summary reads the picture and never a grid, so dragging a Height Scale slider for a minute leaves the
 cache as it found it. A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
+A file is held to what it says before it is trusted: a raw file's length is compared with 2 x Width x Depth from its size, and a file of the wrong length is
+refused without one byte of it read (a 200 MB file named `.r16` costs no memory); a PNG's pixel data is walked by chunk, its scanline bytes computed from
+its header (the depth, the colour type, Adam7 or not), and inflated ONCE into a buffer of that size plus a slack of 4 KiB or 1/32 (whichever is larger),
+so a stream that inflates to more than its header describes is refused at that bound and not at the 8192 x 8192 caps, and a stream too short for its
+header is refused saying how many bytes the header needs; the picture is then decoded by `stb_image` as before, which is one more inflate of a
+legitimate file and the whole price of the bound. It is not small for a picture that really is compressed: the 1025 x 1025 PNG `tools/make_heightmap.py` writes is stored blocks and costs 0.15 ms
+(`Load` of it 6.5 ms, of the raw file 5.2 ms), but the same pixels deflated at zlib level 6 cost 18.7 ms at 1025 x 1025 and 73.6 ms at 2049 x 2049 (a `Load` of 154 ms in all), measured on the cloud
+box with another job running. Reading the pixels once, by unfiltering the engine's own inflate, would remove the second inflate and is not done; V5 of the S25 hand-off has a laptop measure it. An iPhone-optimised PNG (a `CgBI`
+chunk) is refused by that name.
 A conversion from a sample to a height is ONE expression, `Heightmap::HeightOf`, in double and rounded once, so white is exactly the height scale
 in an 8-bit and a 16-bit file alike and the bits are the same on every platform (`tools/terrain_ref.py` transcribes it and the suite pins it).
 
