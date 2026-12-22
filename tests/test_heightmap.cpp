@@ -599,6 +599,16 @@ void testThePngChunksAreWalkedTheWayTheDecoderWalksThem() {
     std::vector<uint8_t> headerless{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     heightmapfiles::pngAddChunk(headerless, "IEND", {});
     CHECK_MSG(!Heightmap::DecodePng(headerless.data(), headerless.size(), image, error) && contains(error, "PNG"), "no IHDR: " + error);
+    std::vector<uint8_t> pixelsFirst{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    heightmapfiles::pngAddChunk(pixelsFirst, "IDAT", {0x78, 0x01});
+    pixelsFirst.insert(pixelsFirst.end(), plain.begin() + 8, plain.end());
+    CHECK_MSG(!Heightmap::DecodePng(pixelsFirst.data(), pixelsFirst.size(), image, error) && contains(error, "PNG"), "pixel data before the header: " + error);
+
+    // An iPhone's PNG, whose CgBI chunk comes before the header, is refused by name (the pixels of one are not in the order a decoder reads, and it is always colour).
+    std::vector<uint8_t> phone{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    heightmapfiles::pngAddChunk(phone, "CgBI", {0, 0, 0, 0});
+    phone.insert(phone.end(), plain.begin() + 8, plain.end());
+    CHECK_MSG(!Heightmap::DecodePng(phone.data(), phone.size(), image, error) && contains(error, "CgBI"), "CgBI first: " + error);
 }
 
 // --- loading by path ----------------------------------------------------------------------------------------------

@@ -150,6 +150,10 @@ bool walkPng(const uint8_t* bytes, size_t size, PngStream& out, std::string& why
             return false;
         }
         const uint8_t* body = bytes + at + 8;
+        if (std::memcmp(type, "CgBI", 4) == 0) {   // the one chunk stb accepts before IHDR: an iPhone's, whose pixels are not in the order a decoder expects
+            why = "an iPhone-optimised PNG (CgBI) is not a heightmap";
+            return false;
+        }
         if (!sawHeader && std::memcmp(type, "IHDR", 4) != 0) {
             why = "the PNG does not begin with its header chunk";
             return false;
@@ -165,9 +169,6 @@ bool walkPng(const uint8_t* bytes, size_t size, PngStream& out, std::string& why
             out.bitDepth = body[8];
             out.colorType = body[9];
             out.interlace = body[12];
-        } else if (std::memcmp(type, "CgBI", 4) == 0) {
-            why = "an iPhone-optimised PNG (CgBI) is not a heightmap";
-            return false;
         } else if (std::memcmp(type, "IDAT", 4) == 0) {
             all.emplace_back(body, static_cast<size_t>(length));
             if (pieces++ == 0) {
