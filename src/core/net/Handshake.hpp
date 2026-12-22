@@ -32,6 +32,13 @@ namespace Supersonic::Net {
 // WHAT IT IS NOT. A handshake and not a lobby: no join after the start, no leaving, no reconnecting, no choosing a slot, no NAT traversal, no relay, no authentication (the seal is a checksum, an address is
 // whatever the datagram says, and a hostile peer that knows the protocol id can join: Open question 2 of the card). A peer with ANOTHER protocol id is not answered at all, because its seal cannot be read
 // (so it times out), and a game that is full or already started does not answer a late joiner either (it times out, too: a reply would be an answer to a stranger).
+//
+// WHO BEGINS A CHANNEL. A stranger's packet makes a channel only if it begins at message 0 and that message is a `Hello` (a joiner's first message always is): junk, a stray ack, another game's
+// datagram and a `Ping` or a `Report` begin nothing and take no place, so one datagram of junk cannot fill a game of two (the review of round 3 found it). WHAT REMAINS, and is the no-authentication
+// limit above and not a defect to repair here: a peer that knows the protocol id and the world hash can send a well-formed `Hello`, be welcomed into a place and then say nothing, and the host's
+// handshake fails at its timeout for want of that joiner's report (a `Hello` of another world is turned away and counted against the cap on turned-away peers, not against the places).
+// THE START IS SAID TO EVERY JOINER OR TO NONE: a joiner that asked for answers it did not read (its window of 32 unacknowledged messages is full) cannot be handed one, so the host waits for room
+// and the timeouts end the wait; it never marks a Start sent that a channel refused.
 
 enum class HandshakeState { Running, Done, Failed };
 
@@ -104,7 +111,8 @@ public:
     // Joiners welcomed so far, and strangers or joiners turned away (a world that differs).
     size_t Joined() const;
     uint64_t Rejected() const { return m_rejected; }
-    // Datagrams that were not a packet of the handshake from a known joiner and did not begin one (another game's, a late joiner's when the game is full, a stranger's ack).
+    // Datagrams that were not a packet of the handshake from a known joiner and did not begin one (another game's, a late joiner's when the game is full, a stranger's ack, a first message that is not a Hello),
+    // and the messages of a joiner that could not be read or that only a host sends.
     uint64_t Ignored() const { return m_ignored; }
 
 private:

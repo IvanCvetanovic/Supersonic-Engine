@@ -18,6 +18,8 @@ namespace Supersonic::Net {
 // transmits a message when it is queued, and, while anything is unacknowledged, repeats the OLDEST window every `resendMicros` until the ack passes it (go back N: no selective ack, no
 // congestion window, a fixed interval, on the NetTimeSource it is handed, virtual or wall). The receiver delivers a message when every one before it has been, holds up to 32 that arrive early,
 // and acks whatever it was sent, a duplicate included (its earlier ack may be what was lost). A WINDOW OF 32 unacknowledged messages is the flow control: Send answers false past it.
+// A message held early whose turn comes while the owner's queue is full (kMaxReady) stays held and is not acked; the sender's repeat of that number is then taken from the packet and the held copy
+// is dropped with it, so what was held behind it still comes out in order when ITS gap closes.
 //
 // IT DOES NOT READ THE TRANSPORT. Its owner hands it each datagram that came from its peer (Accept) and the transport to send on (Pump), so one owner can route the datagrams of many peers to
 // many channels, and a host that serves several joiners reads its socket once. A datagram from any other address than the peer's is refused and counted (the seal is a checksum and not
